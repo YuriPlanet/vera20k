@@ -281,6 +281,7 @@ pub(super) struct RetainedRadarTracker {
     /// the same buckets in whatever order they are removed.
     objects: LookupMap<u64, RadarObjectCache>,
     action40_building_tail_pending: bool,
+    dirty_pixels: Vec<(i32, i32)>,
 }
 
 /// `RadarClass::CreateTracker @ 0x006558D0` (its sole caller is the random
@@ -293,6 +294,7 @@ impl Default for RetainedRadarTracker {
             buckets: vec![Vec::new(); TRACKER_BUCKET_COUNT],
             objects: LookupMap::default(),
             action40_building_tail_pending: false,
+            dirty_pixels: Vec::new(),
         }
     }
 }
@@ -310,6 +312,7 @@ impl RetainedRadarTracker {
             cache.registered = false;
             cache.pixels.clear();
         }
+        self.dirty_pixels.clear();
         self.action40_building_tail_pending = true;
     }
 
@@ -320,11 +323,16 @@ impl RetainedRadarTracker {
             bucket.clear();
         }
         self.objects.clear();
+        self.dirty_pixels.clear();
         self.action40_building_tail_pending = false;
     }
 
     pub fn take_action40_building_tail_pending(&mut self) -> bool {
         std::mem::take(&mut self.action40_building_tail_pending)
+    }
+
+    pub fn take_dirty_pixels(&mut self) -> Vec<(i32, i32)> {
+        std::mem::take(&mut self.dirty_pixels)
     }
 
     /// Remove objects which no longer exist or have reached an unregistering
@@ -457,6 +465,7 @@ impl RetainedRadarTracker {
         for &(x, y) in pixels {
             let entry = RadarTrackerEntry { stable_id, x, y };
             if self.add(entry, local_front) {
+                self.dirty_pixels.push((x, y));
                 inserted.push((x, y));
             }
         }
@@ -483,6 +492,7 @@ impl RetainedRadarTracker {
                 .position(|entry| entry.stable_id == stable_id && entry.x == x && entry.y == y)
             {
                 bucket.remove(index);
+                self.dirty_pixels.push((x, y));
             }
         }
         cache.registered = false;

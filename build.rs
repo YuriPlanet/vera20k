@@ -29,7 +29,7 @@ fn main() {
 }
 
 /// `VERA20K_NETWORK_BUILD`, which decides with the package version which
-/// builds play together (docs/Networking.md, "Build check"). A package version
+/// builds play together (docs/en/Networking.md, "Build check"). A package version
 /// alone cannot identify two different development builds. Hash portable
 /// source inputs (`network_build::add_source`), never paths on the build
 /// machine, retail data, credentials or timestamps, and every enabled Cargo

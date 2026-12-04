@@ -1529,7 +1529,7 @@ impl Simulation {
                 }
                 let type_ref = entity.type_ref();
                 // The branch's last gate reads `[target+0x520]+0x16C0`, and
-                // `+0x520` is `BuildingClass::pType` (docs/ghidra-workflow.md):
+                // `+0x520` is `BuildingClass::pType` (docs/en/ghidra-workflow.md):
                 // the target TYPE's `FirestormWall=` byte
                 // (`ObjectType.firestorm_wall`). A Firestorm Wall building is
                 // driven by the firestorm logic, not an On/Off Line event, so

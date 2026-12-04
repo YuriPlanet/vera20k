@@ -388,7 +388,7 @@ pub enum SequencedError {
 }
 
 impl SequencedError {
-    /// The name match reports give this error (`docs/lobby-protocol.md`).
+    /// The name match reports give this error (`docs/en/lobby-protocol.md`).
     fn code(&self) -> &'static str {
         match self {
             Self::HistoryExpired => "history_expired",
@@ -2287,7 +2287,7 @@ fn watch_turn(fps: u16, delay_seconds: u32) -> u32 {
 /// match's `sources_mask` and the sources its connections hold as peers, and
 /// whether this game takes that source's seat. A roster that lacks one source
 /// is a player's own view of the match (a lobby watch, or a launcher's watcher
-/// spawn.ini, docs/spawn.md "Watching"): the watcher stands in that seat. A
+/// spawn.ini, docs/en/spawn.md "Watching"): the watcher stands in that seat. A
 /// roster that holds every source watches a match of several sources from
 /// no seat and follows the first. Any other roster is not this match's.
 fn watched_source(sources_mask: u32, roster: u32) -> Option<(u8, bool)> {

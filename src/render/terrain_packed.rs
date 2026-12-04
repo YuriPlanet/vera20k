@@ -48,7 +48,7 @@ struct Params {
     warp: u32,
     reads_depth: u32,
     /// The camera's zoom: a warp's offsets and parities are in world pixels,
-    /// `zoom`-sized blocks of the target (`docs/zoom-one-pass.md`). Fills the
+    /// `zoom`-sized blocks of the target (`docs/en/zoom-one-pass.md`). Fills the
     /// 32 bytes WGSL rounds the uniform struct up to.
     zoom: f32,
 }
@@ -961,7 +961,7 @@ fn warps(instance: &SpriteInstance, render_z: RenderZPolicy) -> bool {
 /// the stock tactical view at x 0, so VERA measures it from its tactical
 /// left. `rect` is the composite's clipped rect, in native pixels.
 ///
-/// A zoomed camera (`docs/zoom-one-pass.md`) draws each world pixel as a
+/// A zoomed camera (`docs/en/zoom-one-pass.md`) draws each world pixel as a
 /// `zoom`-sized block, so the parities are of world pixels: the tactical top
 /// and left are the world pixels holding their target pixels (target pixel
 /// `p` is world pixel `floor((p + 0.5) / zoom)`), and the clipped left is the

@@ -165,3 +165,96 @@ fn hd_radar_draws_stores_as_blocks_over_its_own_terrain() {
     // The letterbox above the HD surface keeps the shroud fill.
     assert_eq!(at((10, 15)), SHROUD);
 }
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn hd_regrowth_keeps_each_fine_texel_until_its_primary_is_marked() {
+    use crate::render::radar::visibility_cache::{
+        DirtyRadarPixels, fill_visibility, repaint_visibility,
+    };
+
+    let gpu = Gpu::new();
+    let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, FORMAT);
+    let mut terrain = terrain();
+    terrain.set_hd_scale(Some(2));
+    let geometry = terrain.geometry();
+    let (w, h) = geometry.generated_size();
+    let mut compositor = RadarCompositor::new(&gpu.device, &gpu.queue, &batch);
+    compositor.set_surface(&gpu.device, &gpu.queue, Some(&terrain));
+    compositor.set_hd(&gpu.device, &gpu.queue, &batch, Some((2, &terrain)));
+    let flags: Vec<u8> = (0..256 * 256)
+        .map(|i| {
+            if (i % 256 + i / 256) % 2 == 0 {
+                FLAG_REVEALED
+            } else {
+                0
+            }
+        })
+        .collect();
+    let old = RadarVisibility::Plane {
+        flags: &flags,
+        size: (256, 256),
+        dummy: 0,
+    };
+    compositor.set_visibility(&gpu.device, &gpu.queue, old);
+    let (before, width) = read(&gpu, &mut compositor, true);
+    let (ox, oy) = geometry.aperture_offset();
+    let block = (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .find(|&(x, y)| {
+            let p = ((x + ox) as u32 * 2, (y + oy) as u32 * 2);
+            let colors = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                .map(|(dx, dy)| pixel(&before, width, (p.0 + dx, p.1 + dy)));
+            colors.contains(&SHROUD) && colors.iter().any(|color| *color != SHROUD)
+        })
+        .expect("a 2x2 terrain block crosses a visibility boundary");
+
+    let mut cache = Vec::new();
+    fill_visibility(&mut cache, terrain.shroud_cells(), old);
+    let mut dirty = DirtyRadarPixels::new(geometry);
+    let size = (w as u16, h as u16);
+    compositor.repaint_hd_visibility(&gpu.queue, RadarVisibility::Shrouded, &dirty, false, true);
+    compositor.set_visibility(
+        &gpu.device,
+        &gpu.queue,
+        RadarVisibility::Pixels {
+            flags: &cache,
+            size,
+        },
+    );
+    assert!(
+        read(&gpu, &mut compositor, true).0 == before,
+        "the first retained frame recolored an untouched HD texel"
+    );
+
+    dirty.mark(block);
+    repaint_visibility(
+        &mut cache,
+        terrain.shroud_cells(),
+        RadarVisibility::Shrouded,
+        &dirty,
+    );
+    compositor.repaint_hd_visibility(&gpu.queue, RadarVisibility::Shrouded, &dirty, false, false);
+    compositor.set_visibility(
+        &gpu.device,
+        &gpu.queue,
+        RadarVisibility::Pixels {
+            flags: &cache,
+            size,
+        },
+    );
+    let (after, _) = read(&gpu, &mut compositor, true);
+    for (i, color) in after.chunks_exact(4).enumerate() {
+        let (x, y) = (i as u32 % width, i as u32 / width);
+        let marked = (x as i32 / 2 - ox, y as i32 / 2 - oy) == block;
+        assert_eq!(
+            color,
+            if marked {
+                SHROUD
+            } else {
+                pixel(&before, width, (x, y))
+            },
+            "HD pixel ({x},{y})"
+        );
+    }
+}

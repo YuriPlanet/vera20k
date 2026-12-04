@@ -1100,7 +1100,7 @@ impl ObjectType {
         // only loads a custom foundation's `Foundation.X` as that width and
         // resumes at 0x0045ECED. Stock buildings draw no Tiberium pips
         // (DrawPipScalePips 0x00709B61), so the Tiberium arm shows only with
-        // Ares' storage pips (docs/ares-tiberium.md).
+        // Ares' storage pips (docs/en/ares-tiberium.md).
         if self.category == ObjectCategory::Building {
             let cap = i32::from(self.foundation.dimensions().0) * 60 / 8;
             match self.pip_scale {
@@ -1638,6 +1638,15 @@ impl ObjectType {
     /// ([`Self::ra2_occupy_fire`]). `IsOccupied` and GetFireError's B1 read it.
     pub(crate) fn occupants_fire(&self) -> bool {
         self.can_occupy_fire || self.ra2_occupy_fire
+    }
+
+    /// An infantry garrison built as a base defense. The stock YR rules
+    /// give this combination to the Soviet Battle Bunker.
+    pub(crate) fn is_battle_bunker(&self) -> bool {
+        self.is_base_defense
+            && self.can_be_occupied
+            && self.can_occupy_fire
+            && !self.ra2_occupy_fire
     }
 
     /// Store the type's `SiloDamage=` resolved in `art`.

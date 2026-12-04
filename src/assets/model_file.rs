@@ -1,4 +1,4 @@
-//! VERA-only, experimental model art (`Model=`, `docs/picture-model-art.md`):
+//! VERA-only, experimental model art (`Model=`, `docs/en/picture-model-art.md`):
 //! a reader for binary glTF 2.0 (`.glb`) files.
 //!
 //! It reads the JSON and BIN chunks, triangle meshes, the node tree of the
@@ -400,7 +400,7 @@ impl ModelAnimation {
     }
 }
 
-/// A named part of a model (`docs/picture-model-art.md`, "Model: NAME.glb").
+/// A named part of a model (`docs/en/picture-model-art.md`, "Model: NAME.glb").
 /// `turret` and `turret0` are both `Turret(0)`; `turretN` stands in for
 /// `TURN.VXL`, `barrelN` for `BARLN.VXL`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

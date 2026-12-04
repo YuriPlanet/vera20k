@@ -237,6 +237,9 @@ pub struct RetailRulesSources {
     /// every game this owner loads carries into `RuleSet::npatch` and
     /// `RuleSet::npatch_fixes`.
     npatch_setting: crate::util::npatch_launch::NpatchSetting,
+    /// The selected mod supplies the rules root (`AssetManager::mod_supplies`):
+    /// its computers play Original AI unless that root sets `[General] VeraAI=`.
+    mod_rules: bool,
 }
 
 impl RetailRulesSources {
@@ -276,6 +279,7 @@ impl RetailRulesSources {
             ares_keys_off: assets.ares_setting() == crate::util::ares_launch::AresSetting::Off,
             kratos_setting: assets.kratos_setting(),
             npatch_setting: assets.npatch_setting(),
+            mod_rules: assets.mod_supplies(assets.ini_roots().rules()),
         })
     }
 
@@ -314,6 +318,7 @@ impl RetailRulesSources {
             self.ares_keys_off,
             self.kratos_setting,
             self.npatch_setting,
+            self.mod_rules,
         )
         .map_err(|error| format!("Native rules cold startup failed: {error}"))?;
         Ok(owner)
@@ -500,7 +505,7 @@ impl<'a> FolderFiles<'a> {
         Some(bytes)
     }
 
-    /// VERA-only, experimental (docs/picture-model-art.md): notes in
+    /// VERA-only, experimental (docs/en/picture-model-art.md): notes in
     /// `changed` the picture or model `file` a binder read in place of an
     /// SHP or VXL when what it took from it, `taken` (None when the file
     /// gave nothing), is not what the copy a retail install reads of the
@@ -854,7 +859,7 @@ fn same_entries(shipped: &[u8], used: &[u8], dropped: &[&str]) -> bool {
         }
 }
 
-/// VERA-only, experimental (docs/picture-model-art.md): the keys of the INI
+/// VERA-only, experimental (docs/en/picture-model-art.md): the keys of the INI
 /// `name` the game reads that only choose what is drawn, which every
 /// agreement on that INI leaves out (`IniFile::multiplayer_digest_without`):
 /// VERA's art keys in the Art root (`art_data::VERA_ART_KEYS`), the tile

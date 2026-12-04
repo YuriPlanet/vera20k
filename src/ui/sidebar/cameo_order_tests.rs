@@ -322,7 +322,7 @@ fn replay_history(context: &Value) {
 
 // The native insertion order and top row: Ares 3.0 inserts at its own
 // lower bound (1002C2D0, hook 0x6A8710) and keeps the top cameo row after
-// a removal (1002C660, hook 0x6AA600); see docs/ares-sidebar-ui-hooks.md.
+// a removal (1002C660, hook 0x6AA600); see docs/en/ares-sidebar-ui-hooks.md.
 #[test]
 fn original_histories_preserve_survivors_and_reinsert_using_current_costs() {
     let corpus = corpus();

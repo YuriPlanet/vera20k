@@ -1426,15 +1426,21 @@ impl App {
                 })
             }
             ScreenPage::LoadSavedGame => {
-                // A name prompt takes BACK as its Escape; otherwise the page
-                // leaves as its Back button does (result 2, state 1).
-                let prompt_open = state.saved_games.browser().is_some_and(|browser| {
-                    browser.prompt.is_some() || browser.is_naming_conversion()
-                });
-                if prompt_open {
-                    Self::saved_game_key(state, Some(KeyCode::Escape), None);
-                } else {
-                    Self::close_saved_game_browser(state);
+                // The box takes BACK as its negative answer. A conversion's
+                // name edit takes Escape; otherwise Back leaves the page.
+                match state.saved_games.browser() {
+                    Some(browser) if browser.prompt.is_some() => {
+                        use crate::ui::shell::saved_file_input::BrowserInputResult;
+                        Self::apply_saved_game_input(
+                            state,
+                            vec![BrowserInputResult::PromptAnswer(false)],
+                        );
+                        state.platform.window.request_redraw();
+                    }
+                    Some(browser) if browser.is_naming_conversion() => {
+                        Self::saved_game_key(state, Some(KeyCode::Escape), None);
+                    }
+                    _ => Self::close_saved_game_browser(state),
                 }
             }
             ScreenPage::Skirmish => {
@@ -2343,7 +2349,7 @@ impl App {
                         .and_then(|mismatch| mismatch.parts.clone());
                     let error = format!("CnCNet startup failed: {error:#}");
                     log::error!("{error}");
-                    // docs/spawn.md: the page keeps its engine and may start
+                    // docs/en/spawn.md: the page keeps its engine and may start
                     // another launch; the report follows the Ready status.
                     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
                     {
@@ -2699,7 +2705,7 @@ impl ApplicationHandler for App {
                 _ => state.platform.redraw_gate.note_input(),
             }
         }
-        // docs/sim-thread.md: an event may write the world, which takes it
+        // docs/en/sim-thread.md: an event may write the world, which takes it
         // back from a tick still on the simulation thread. The browser's main
         // thread cannot wait for that, and on desktop the wait would hold the
         // picture. Every event but a redraw waits, in order, for the pass that

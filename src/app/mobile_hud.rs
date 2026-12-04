@@ -20,8 +20,11 @@ use crate::ui::sidebar::{SidebarAction, SidebarTab};
 
 /// How often the overlay's state is published.
 const PUBLISH_EVERY_MS: f64 = 150.0;
+/// While a placing building or superweapon follows the pointer, its rectangle
+/// must move with it: publish far more often than the rest of the state.
+const AIM_PUBLISH_EVERY_MS: f64 = 40.0;
 
-/// The built-in layout the overlay plays under (docs/interface-layout.md):
+/// The built-in layout the overlay plays under (docs/en/interface-layout.md):
 /// the radar alone at the top left over the battlefield, no command bar, and
 /// no tooltips (a touch has no hover).
 const LAYOUT: &str = "\
@@ -76,7 +79,9 @@ pub(crate) fn sidebar_percent(
         f64::from(window.width.max(1)) / dpr,
         f64::from(window.height.max(1)) / dpr,
     );
-    let scale = (css_w / DESIGN_W).min(css_h / DESIGN_H).clamp(DESIGN_SCALE.0, DESIGN_SCALE.1);
+    let scale = (css_w / DESIGN_W)
+        .min(css_h / DESIGN_H)
+        .clamp(DESIGN_SCALE.0, DESIGN_SCALE.1);
     let window_px = RADAR_DESIGN_W * scale * dpr;
     let frame_px = window_px * f64::from(frame_width.max(1)) / f64::from(window.width.max(1));
     Some(((frame_px / RADAR_SIDEBAR_W * 100.0).round() as u32).max(50))
@@ -113,8 +118,7 @@ pub(crate) fn layout(
         .clamp(DESIGN_SCALE.0, DESIGN_SCALE.1)
         * dpr;
     let [x, y, w, h] = MESSAGES_DESIGN.map(|value| (value * scale).round() as i64);
-    let text =
-        format!("{LAYOUT}\n[TouchHud.Messages]\nX={x}\nY={y}\nWidth={w}\nHeight={h}\n");
+    let text = format!("{LAYOUT}\n[TouchHud.Messages]\nX={x}\nY={y}\nWidth={w}\nHeight={h}\n");
     let ini = crate::rules::ini_parser::IniFile::from_bytes(text.as_bytes()).ok()?;
     Some(crate::ui::match_layout::MatchLayoutFile::from_ini(&ini))
 }
@@ -214,6 +218,9 @@ struct Hud {
     lock: Option<OrderLock>,
     /// A building or a superweapon was being aimed at the last tick.
     aiming: bool,
+    /// The placing building's SHP bounds, by type and theater; read once.
+    #[cfg(target_os = "android")]
+    placement_bounds: std::collections::HashMap<(String, String, String), Option<[i32; 4]>>,
 }
 
 /// Two taps on a unit type this close select every one on the screen.
@@ -268,13 +275,21 @@ pub(crate) fn tick(state: &mut AppState) {
         hud(|hud| *hud = Hud::default());
     }
     let now = crate::app::match_runtime::frame_pacer::wall_clock_ms() as f64;
+    // Only Android's overlay moves its keys with `aimAt`; the browser page
+    // keeps the usual rate.
+    let publish_every =
+        if cfg!(target_os = "android") && state.match_state.input.targeting_mode.is_some() {
+            AIM_PUBLISH_EVERY_MS
+        } else {
+            PUBLISH_EVERY_MS
+        };
     let due = PUBLISHED.with(|published| {
         let mut published = published.borrow_mut();
         #[cfg(target_os = "android")]
         if !in_game && published.in_game == Some(true) {
             crate::touch_hud::clear_match_pictures();
         }
-        let due = published.in_game != Some(in_game) || now - published.at_ms >= PUBLISH_EVERY_MS;
+        let due = published.in_game != Some(in_game) || now - published.at_ms >= publish_every;
         if due {
             *published = Published {
                 at_ms: now,
@@ -1013,26 +1028,134 @@ pub(crate) fn radar_fraction(state: &AppState) -> Option<[f32; 4]> {
 }
 
 /// The part of the floating column the screen shows while the overlay is on:
-/// the radar's map picture, in `frame`'s pixels, a pixel wider each way. The
-/// overlay frames it; the rest of the column, empty, would cover the
-/// battlefield. `None` while the HUD is off, so the whole column is copied.
+/// the radar's map aperture in `frame`'s pixels, without expanding into the
+/// surrounding housing bezel (`composite_area` scales it to target pixels and
+/// frames it with the touch HUD's rounded border). `None` while the HUD is off,
+/// so the whole column is copied.
 pub(crate) fn column_copy_area(
     match_state: &crate::app::match_runtime::state::MatchState,
     frame: crate::ui::sidebar::SidebarFrame,
-) -> Option<(u32, u32, u32, u32)> {
+) -> Option<crate::ui::sidebar::Rect> {
     if !active() {
         return None;
     }
     let presentation = &match_state.match_presentation;
     let spec = &presentation.sidebar_layout_spec;
     let view = presentation.sidebar_projection.view()?;
-    let rect = frame.rect_to_frame(view.layout.minimap_rect(spec));
-    let (width, height) = frame.frame_size();
-    let left = (rect.x.floor() - 1.0).max(0.0) as u32;
-    let top = (rect.y.floor() - 1.0).max(0.0) as u32;
-    let right = ((rect.x + rect.w).ceil() + 1.0).min(width as f32) as u32;
-    let bottom = ((rect.y + rect.h).ceil() + 1.0).min(height as f32) as u32;
-    Some((left, top, right.saturating_sub(left), bottom.saturating_sub(top)))
+    Some(frame.rect_to_frame(view.layout.minimap_rect(spec)))
+}
+
+/// Resolve the software cursor id used to size a superweapon's `aimAt`
+/// rectangle. Prefer the live `shown_cursor()` (which includes Ares custom
+/// cursors and `NoForceShield`), falling back to the armed superweapon's
+/// `Action=` cursor when `targeting_mode` is still armed on a frame whose
+/// cursor feedback is momentarily absent or overridden.
+#[cfg(target_os = "android")]
+fn super_weapon_aim_cursor_id(
+    input: &crate::app::input::state::MatchInputState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> Option<crate::app::types::CursorId> {
+    if let Some(crate::app::types::CursorFeedbackKind::SuperWeaponTarget(id)) = input.shown_cursor()
+    {
+        return Some(id);
+    }
+    let Some(crate::app::types::TargetingMode::SuperWeapon(section)) =
+        input.targeting_mode.as_ref()
+    else {
+        return None;
+    };
+    Some(
+        rules
+            .and_then(|r| r.super_weapon(section))
+            .and_then(|sw| sw.action.as_deref())
+            .and_then(crate::app::input::cursor::super_weapon_cursor_id)
+            .unwrap_or(crate::app::types::CursorId::Default),
+    )
+}
+
+/// Where the building being placed shows on screen, as window fractions:
+/// `x/y/w/h` for its SHP's render bounds and `fieldX/Y/W/H` for the
+/// battlefield, so the overlay can decide whether the confirm keys fit above
+/// it. None while no building is placed, or when the art gives no bounds.
+/// Android's overlay alone reads it; the browser page ignores `aimAt`.
+#[cfg(target_os = "android")]
+fn aim_at(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    match_state: &crate::app::match_runtime::state::MatchState,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
+) -> Option<Value> {
+    let input = &match_state.input;
+    let presentation = &match_state.match_presentation;
+    let frame_scale = renderer.frame_scale(&frontend.screen);
+    let rect = if let Some(id) = super_weapon_aim_cursor_id(input, rules) {
+        // The superweapon targeting icon is the software cursor itself.
+        let cursor = presentation.software_cursor.as_ref()?;
+        let sequence = cursor.get(id)?;
+        let frame = sequence.frames.first()?;
+        crate::app::presentation::placement_geometry::cursor_window_rect(
+            (input.cursor_x, input.cursor_y),
+            sequence.hotspot,
+            (frame.width, frame.height),
+            frame_scale,
+        )
+    } else {
+        let preview = input.building_placement_preview.as_ref()?;
+        let type_id = input.armed_building_type()?;
+        let rules = rules?;
+        let assets = process_assets.manager()?;
+        let key = (
+            type_id.to_owned(),
+            presentation.theater_name.clone(),
+            presentation.theater_ext.clone(),
+        );
+        let bounds = hud(|hud| {
+            if let Some(bounds) = hud.placement_bounds.get(&key) {
+                return *bounds;
+            }
+            let bounds = crate::app::presentation::placement_geometry::building_bounds(
+                assets,
+                rules,
+                type_id,
+                &presentation.theater_name,
+                &presentation.theater_ext,
+            );
+            hud.placement_bounds.insert(key, bounds);
+            bounds
+        })?;
+        crate::app::presentation::placement_geometry::window_rect(
+            preview,
+            bounds,
+            (input.camera_x, input.camera_y),
+            input.zoom_level,
+            frame_scale,
+            high_terrain,
+        )?
+    };
+    let (width, height) = renderer.composition_size(&frontend.screen);
+    let (width, height) = (width.max(1), height.max(1));
+    let (field_x, field_y, field_w, field_h) = crate::app::input::camera::tactical_viewport_px(
+        platform,
+        renderer,
+        &frontend.screen,
+        presentation,
+        settings,
+    );
+    let fraction = |value: f32, total: u32| value / total as f32;
+    Some(json!({
+        "x": fraction(rect[0], width),
+        "y": fraction(rect[1], height),
+        "w": fraction(rect[2], width),
+        "h": fraction(rect[3], height),
+        "fieldX": fraction(field_x as f32 * frame_scale, width),
+        "fieldY": fraction(field_y as f32 * frame_scale, height),
+        "fieldW": fraction(field_w as f32 * frame_scale, width),
+        "fieldH": fraction(field_h as f32 * frame_scale, height),
+    }))
 }
 
 fn snapshot(state: &mut AppState) -> Value {
@@ -1064,6 +1187,22 @@ fn snapshot(state: &mut AppState) -> Value {
     });
     #[cfg(target_os = "android")]
     {
+        if let Some(aim_at) = aim_at(
+            &state.platform,
+            &state.renderer,
+            frontend,
+            match_state,
+            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            &state.settings,
+            state.config.high_terrain_building_lift(),
+        ) {
+            out["aimAt"] = aim_at;
+        }
         out["replay"] = json!(match_state.match_diagnostics.is_replay_playback());
     }
 

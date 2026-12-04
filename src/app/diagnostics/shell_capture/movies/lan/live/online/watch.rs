@@ -1,5 +1,5 @@
 //! `online-live-watch` within LiveRoundFlow: a third account watches the
-//! configured host's running match (docs/Networking.md "Watching"). Only the
+//! configured host's running match (docs/en/Networking.md "Watching"). Only the
 //! ordinary lobby mouse adapter and the watcher's own keys and mouse buttons
 //! (`match_runtime::watching::key` and `mouse`) make inputs; the lobby's list
 //! poll, the grant, the map, the relay's stream, its catch-up and the exit run

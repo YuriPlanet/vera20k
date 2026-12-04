@@ -35,7 +35,7 @@ pub enum ParticleBehavesLike {
     /// Constructor and unrecognized/empty ReadINI result.
     Unknown = -1,
     /// Firestorm 2.0's sixth name (`0x00707D20`): the webs a Webby warhead
-    /// leaves (docs/ts-webs.md). gamemd's table stops at Railgun. Declared
+    /// leaves (docs/en/ts-webs.md). gamemd's table stops at Railgun. Declared
     /// last so the saved variant order of the others stays as it was.
     Web = 5,
 }

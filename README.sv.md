@@ -1,21 +1,20 @@
 <img src="docs/images/new-conscirpt-hero-image.png" alt="VERA20K huvudbild" width="100%">
 
 <p align="center" dir="ltr">
-  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <strong>Svenska</strong> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ja.md" lang="ja">日本語</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
+  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <strong>Svenska</strong> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
 </p>
 <p align="center" dir="ltr">
   <a href="https://discord.gg/kmjRUn5m5F"><img src="https://img.shields.io/badge/dynamic/xml?url=https://badgen.net/discord/online-members/kmjRUn5m5F&amp;query=substring-after%28/%2A/%40aria-label%2C%20%27%3A%20%27%29&amp;label=VERA20K%20Discord&amp;style=flat&amp;color=5865F2&amp;logo=discord&amp;logoColor=white&amp;cacheSeconds=3600" alt="Gå med i Discord-servern" height="23" align="middle"></a>
   <img src="https://img.shields.io/badge/VERA20K_QQ-1097193563-1EBAFC?style=flat&amp;logo=qq&amp;logoColor=white" alt="QQ-grupp (VERA20K)" height="23" align="middle">
   <img src="https://img.shields.io/badge/RA20K.com_QQ-319832195-1EBAFC?style=flat&amp;logo=qq&amp;logoColor=white" alt="QQ-grupp (RA20K.com)" height="23" align="middle">
-  <a href="https://space.bilibili.com/3747591147752186"><img src="https://img.shields.io/badge/Bilibili-VERA20K-00A1D6?style=flat&amp;logo=bilibili&amp;logoColor=white" alt="VERA20K på Bilibili" height="23" align="middle"></a>
+  <a href="https://space.bilibili.com/3747591147752186"><img src="https://img.shields.io/badge/Bilibili-VERA20K-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="VERA20K på Bilibili" height="23" align="middle"></a>
+  <a href="https://space.bilibili.com/24957695"><img src="https://img.shields.io/badge/Bilibili-Rust%E7%BA%A2%E8%AD%A6-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="Rust红警 på Bilibili" height="23" align="middle"></a>
 </p>
 
 # VERA20K
 
-VERA20K är en ny motor för Red Alert 2: Yuri's Revenge. Den spelar som originalet, med samma
-enheter, kartor och utseende, och körs på Windows, macOS och Linux. Den är byggd för större
-strider med upp till 20 000 enheter på en karta. Skirmish offline har upp till 120 spelarplatser.
-Matcher över LAN eller internet har upp till 30.
+VERA20K är en communitydriven nyimplementation av originalmotorn, `gamemd.exe`. Ta med din egen kopia av
+Red Alert 2: Yuri's Revenge för att utveckla eller spela.
 
 VERA20K görs av spelare, för spelare, och det är spelarna som har sista ordet om vart projektet
 ska gå.
@@ -34,7 +33,7 @@ Spelar du på en Nintendo Switch? Testa den inofficiella [homebrew-porten](https
 
 ## Status
 
-Skirmish och matcher över LAN och internet fungerar, och VERA20K har redan funktioner som originalet aldrig hade, till exempel formationsorder, terrängdeformation och ett RA2-läge. Moddar och kartor kan också lägga till egen kod med [Wasm-moduler](docs/wasm-modules/guide.md). Kampanjerna är inte klara än. Härnäst vill vi göra klart dem, få stora slag att gå smidigt på äldre datorer och lägga till nya spellägen och funktioner. Vi vill också fixa buggar, förbättra generatorn för slumpkartor och göra gränssnittet bättre, framför allt för multiplayer.
+Skirmish och matcher över LAN och internet fungerar, och VERA20K har redan funktioner som originalet aldrig hade, till exempel formationsorder, terrängdeformation och ett RA2-läge. Moddar och kartor kan också lägga till egen kod med [Wasm-moduler](docs/en/wasm-modules/guide.md). Kampanjerna är inte klara än. Härnäst vill vi göra klart dem, få stora slag att gå smidigt på äldre datorer och lägga till nya spellägen och funktioner. Vi vill också fixa buggar, förbättra generatorn för slumpkartor och göra gränssnittet bättre, framför allt för multiplayer.
 
 ## Bidra
 
@@ -108,15 +107,15 @@ sparar dina inställningar i `VERA.INI`, med VERA:s egna alternativ i avsnittet 
 - **Moddar:** under **Options → Mods** installerar **Add Mod** en modd som du har laddat ner, och **New Mod** startar en egen. Varje modd får en egen mapp i `Mods`.
 - **Kartor:** lägg `.map`-, `.mpr`- eller `.yrm`-filer i `Maps` för att spela dem i Skirmish. Kartor som du laddar ner online sparas där också.
 - **Musik:** lägg WAV- eller AUD-filer i `musics` och lägg till en `music.ini` där med `enable=yes` under `[Music]`. Då spelas dina låtar i matcher tillsammans med spelets musik; med `ExclusiveMode=yes` spelas bara dina.
-- **HD-grafik:** ett [HD-grafikpaket](docs/hd-art.md) installeras och väljs som en modd. Slå sedan på **HD art** under **Options**.
+- **HD-grafik:** ett [HD-grafikpaket](docs/en/hd-art.md) installeras och väljs som en modd. Slå sedan på **HD art** under **Options**.
 - **Språk:** en fil `vera20k.<language>.ini` lägger till ett språk eller ändrar spelets texter. Se [översättningsguiden](src/i18n/README.md).
 
 Lobbyinställningar, moddar och kartor kan ändra reglerna för en match. Via sina INI-filer kan
-moddar och kartor aktivera de funktioner i [Ares](docs/ares.md), [Phobos](docs/phobos.md) och [Kratos](docs/kratos.md)
+moddar och kartor aktivera de funktioner i [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) och [Kratos](docs/en/kratos.md)
 som VERA20K stöder. En modd kan också aktivera Ares genom att inkludera `ares.mix`. Vissa
 Phobos-funktioner finns ännu inte i spelet, eftersom de inte har porterats än.
 
-Vill du skapa en egen modd kan du börja med [moddningsguiden](docs/modding.md).
+Vill du skapa en egen modd kan du börja med [moddningsguiden](docs/en/modding.md).
 
 ## Stöd projektet
 
@@ -132,15 +131,16 @@ Utbetalningar till medverkande:
 ## Media
 
 <p>
-  <a href="https://www.youtube.com/@cncvietnam-huydeptrai"><img src="docs/images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)"></a>
-  <a href="https://www.youtube.com/@cncvietnam-huydeptrai">Command &amp; Conquer Vietnam</a> visar upp VERA20K.<br>
+  <img src="docs/images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
+  Command &amp; Conquer Vietnam visar upp VERA20K.<br>
   <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">1 mot 29 AI-motståndare på nivån Brutal på Arctic Circle 30</a><br>
-  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br clear="all">
+  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br>
+  <a href="https://www.youtube.com/watch?v=wHDX_ixacF0&amp;t=329s">FlyingZ Elite Survival Map</a><br clear="all">
 </p>
 
 <p>
-  <a href="https://www.youtube.com/@haojunyang2337"><img src="docs/images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang"></a>
-  <a href="https://www.youtube.com/@haojunyang2337">HaoJun Yang</a> visar upp VERA20K.<br>
+  <img src="docs/images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
+  HaoJun Yang visar upp VERA20K.<br>
   <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 i VERA20K 0.41</a><br clear="all">
 </p>
 
@@ -180,20 +180,20 @@ ingen koppling till och stöds inte av Electronic Arts.
 
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
-This product includes software developed by the [Phobos Developers](docs/phobos.md#original-project-and-authors).
+This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
 
 **Läs [den juridiska informationen](LEGAL.md) innan du delar, säljer eller forkar VERA20K.**
 
 ## Dokumentation
 
-- [WebAssembly-förhandsversion](docs/wasm.md): ett valfritt enspelarbygge som körs i webbläsaren.
-- [Moddningsguide](docs/modding.md): vad moddar kan och inte kan göra och hur VERA20K skiljer sig från originalspelet.
-- [INI-profiler](docs/ini-roots.md): välja regel-, grafik- och AI-filer.
-- [Ares](docs/ares.md), [Phobos](docs/phobos.md) och [NPatch](docs/npatch.md): stöd för tilläggen och deras begränsningar.
-- [Motoröversikt](docs/index.md): kodens upplägg och hur motorns delar hänger ihop.
+- [WebAssembly-förhandsversion](docs/en/wasm.md): ett valfritt enspelarbygge som körs i webbläsaren.
+- [Moddningsguide](docs/en/modding.md): vad moddar kan och inte kan göra och hur VERA20K skiljer sig från originalspelet.
+- [INI-profiler](docs/en/ini-roots.md): välja regel-, grafik- och AI-filer.
+- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) och [NPatch](docs/en/npatch.md): stöd för tilläggen och deras begränsningar.
+- [Motoröversikt](docs/en/index.md): kodens upplägg och hur motorns delar hänger ihop.
 - [Utvecklarverktyg](tools/README.md): byggen, tester och granskning av spelresurser.
 - [Karttester](tools/map_observation.md): skriptade scenarier, skärmbilder och observationer av matcher.
 - [Jämförelser med originalet](tools/native_oracle.md): jämföra beteendet med originalspelet.
-- [Arbetsflöde i Ghidra](docs/ghidra-workflow.md): undersöka originalmotorn.
+- [Arbetsflöde i Ghidra](docs/en/ghidra-workflow.md): undersöka originalmotorn.
 
 Översättning av [README.md](README.md); håll den uppdaterad i takt med den engelska versionen.

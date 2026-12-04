@@ -374,7 +374,7 @@ fn ini_demo_mods_reach_their_marks() {
 /// The Control Bench (`sdk/examples/control-bench`) played as a mod when
 /// `VERA20K_TEST_CONTROL_BENCH` names its built module
 /// (`VERA20K_TEST_CONTROL_BENCH_FRAMES` frames, 6000 by default). The test
-/// makes the mod's folder as a modder ships it (docs/modding.md): the module
+/// makes the mod's folder as a modder ships it (docs/en/modding.md): the module
 /// as `rules.wasm`; `rulesmd.ini`, the retail file with the bench's
 /// `rulesmd.ini` merged in, since a mod's `rulesmd.ini` takes the place of
 /// the game's; `mod.ini`; and the bench's `ControlBench.map`. The match then loads through
@@ -875,8 +875,12 @@ fn muster_field_plays_from_its_interface() {
         return;
     };
     let ui = std::fs::read(ui_path).expect("ui.wasm reads");
-    let client = vera20k_wasm_ext::ClientModule::load(&ui, vera20k_wasm_ext::Limits::MOD)
-        .unwrap_or_else(|e| panic!("ui.wasm loads: {e}"));
+    let client = vera20k_wasm_ext::ClientModule::load(
+        &ui,
+        vera20k_wasm_ext::Limits::MOD,
+        vera20k_wasm_ext::client::CLIENT_FRAME_BUDGET,
+    )
+    .unwrap_or_else(|e| panic!("ui.wasm loads: {e}"));
     for export in ["client_on_start", "client_on_render", "client_on_events"] {
         assert!(client.has_export(export), "ui.wasm exports {export}");
     }

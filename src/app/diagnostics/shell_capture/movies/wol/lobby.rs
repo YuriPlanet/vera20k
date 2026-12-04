@@ -5,7 +5,7 @@
 use super::*;
 
 impl WolCapture {
-    /// The host's Lobby and Back to Room (docs/lobby-protocol.md "Visiting
+    /// The host's Lobby and Back to Room (docs/en/lobby-protocol.md "Visiting
     /// the lobby"); this plays the lobby's answers and the room's events.
     pub(super) fn lobby_visit(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
         let rules = crate::app::shell_rules::active_rules(

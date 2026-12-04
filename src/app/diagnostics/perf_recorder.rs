@@ -59,6 +59,10 @@ struct PerfRow {
 
 pub(crate) struct PerfRecorder {
     writer: Option<BufWriter<File>>,
+    /// The CSV is created at the first recorded frame, not at construction, so
+    /// a state that never presents a match frame (a unit test, a menu-only
+    /// session) leaves no empty file behind.
+    opened: bool,
     frames: u64,
     /// Own sampler so recording never competes with the dashboard's sampler.
     process: ProcessStatsSampler,
@@ -76,9 +80,9 @@ impl Default for PerfRecorder {
 
 impl PerfRecorder {
     pub(crate) fn new() -> Self {
-        let writer = Self::open().map(BufWriter::new);
         Self {
-            writer,
+            writer: None,
+            opened: false,
             frames: 0,
             process: ProcessStatsSampler::default(),
             last_tick: None,
@@ -267,6 +271,10 @@ impl PerfRecorder {
         // Build the row first: it mutably borrows self (process sampler). Only
         // then take the writer, so the two mutable borrows do not overlap.
         let row = self.row(sample);
+        if !self.opened {
+            self.opened = true;
+            self.writer = Self::open().map(BufWriter::new);
+        }
         let failed = match self.writer.as_mut() {
             Some(writer) => writer.write_all(row.as_bytes()).is_err(),
             None => return,
@@ -330,6 +338,13 @@ mod tests {
         assert_eq!(columns.last().copied(), Some("gpu_ms"));
     }
 
+    #[test]
+    fn a_new_recorder_creates_no_file_until_a_frame_is_recorded() {
+        let recorder = PerfRecorder::new();
+        assert!(!recorder.opened);
+        assert!(recorder.writer.is_none());
+    }
+
     fn perf_row(with_sim: bool) -> PerfRow {
         let sim = if with_sim {
             let mut phases = FramePhases::default();
@@ -355,6 +370,7 @@ mod tests {
     fn a_snapshot_row_has_populated_sim_cells_and_one_without_does_not() {
         let mut recorder = PerfRecorder {
             writer: None,
+            opened: true,
             frames: 0,
             process: ProcessStatsSampler::default(),
             last_tick: None,

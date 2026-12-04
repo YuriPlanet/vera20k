@@ -118,13 +118,13 @@ VERBS
   archives             Every mounted archive, with lookup reachability marked.
   extract <NAME>       Write an asset's raw bytes to disk.
   export-picture <NAME>  Write an SHP as picture art (APNG and mask) for
-                       Picture= (docs/picture-model-art.md). --palette, --out,
+                       Picture= (docs/en/picture-model-art.md). --palette, --out,
                        --theater <T> (tem, sno, urb, lun, des, ubn) to reach
                        a theater's archives, --plain for art without house
                        colour; a theater SHP or TMP by its full file name.
   export-model <NAME>  Write NAME.VXL with NAMETUR/NAMEBARL and their HVAs as
                        model art (NAME.glb, mask) for Model=, and suggest
-                       ModelSize= (docs/picture-model-art.md). --palette,
+                       ModelSize= (docs/en/picture-model-art.md). --palette,
                        --out, --theater.
   csf-get <KEY>        One string-table entry, with its normalisation flagged.
   csf-grep <TEXT>      Search keys and values of the string table.

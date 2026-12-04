@@ -21,7 +21,8 @@
 //!   simulation, the cost is a compare and select per float result, and
 //!   only presentation reads a client module's floats.
 //! - **Budget.** `client_on_events` and `client_on_render` of one render
-//!   frame share [`CLIENT_FRAME_BUDGET`]; `client_init` and `client_on_start`
+//!   frame share the budget the module was loaded with, at most
+//!   [`CLIENT_FRAME_BUDGET`]; `client_init` and `client_on_start`
 //!   each get [`CLIENT_ONE_TIME_BUDGET`]. Running out, a trap or an invalid
 //!   argument is a [`Fault`]: the caller disables the module on this machine
 //!   and tells its player (RFC 3, "Failures").
@@ -80,6 +81,8 @@ pub struct ClientModuleOn<R> {
     /// `vera.delivery`, checked against memory at load; present whenever
     /// `client_on_events` is.
     delivery: Option<Delivery>,
+    /// Operations each render frame: [`CLIENT_FRAME_BUDGET`] at most.
+    budget: u64,
     /// Operations left in this render frame.
     frame_budget: u64,
     /// Events still deliverable in this render frame.
@@ -111,8 +114,9 @@ impl<R: Runtime> ClientModuleOn<R> {
     /// Checks imports (only `vera:client@1.0`), exports, memory and the
     /// custom sections, rewrites and instantiates the module; does not run
     /// code. `limits` is the module source's ([`Limits::MAP`] or
-    /// [`Limits::MOD`]).
-    pub fn load(bytes: &[u8], limits: Limits) -> Result<Self, LoadError> {
+    /// [`Limits::MOD`]); `budget` its operations per render frame, lowered
+    /// to [`CLIENT_FRAME_BUDGET`].
+    pub fn load(bytes: &[u8], limits: Limits, budget: u64) -> Result<Self, LoadError> {
         module::check(bytes, World::Client)?;
         let sections = Sections::read(bytes).map_err(LoadError::Invalid)?;
         let delivery = sections.delivery;
@@ -134,11 +138,13 @@ impl<R: Runtime> ClientModuleOn<R> {
             rt.memory_len(),
         )
         .map_err(LoadError::Invalid)?;
+        let budget = budget.min(CLIENT_FRAME_BUDGET);
         Ok(Self {
             rt,
             exports,
             delivery,
-            frame_budget: CLIENT_FRAME_BUDGET,
+            budget,
+            frame_budget: budget,
             frame_events: CLIENT_FRAME_EVENTS,
         })
     }
@@ -151,10 +157,10 @@ impl<R: Runtime> ClientModuleOn<R> {
             .any(|(export, has)| has && export.name() == name)
     }
 
-    /// Resets the render frame's budget ([`CLIENT_FRAME_BUDGET`]) and event
-    /// count ([`CLIENT_FRAME_EVENTS`]).
+    /// Resets the render frame's budget (the one it was loaded with) and
+    /// event count ([`CLIENT_FRAME_EVENTS`]).
     pub fn begin_frame(&mut self) {
-        self.frame_budget = CLIENT_FRAME_BUDGET;
+        self.frame_budget = self.budget;
         self.frame_events = CLIENT_FRAME_EVENTS;
     }
 

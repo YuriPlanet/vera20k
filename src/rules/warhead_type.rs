@@ -310,7 +310,7 @@ pub struct WarheadType {
     /// for it (`0x00468E9F`). The one stock `EMEffect=yes`, `[EMPuls]`, is
     /// mounted by no stock weapon.
     pub em_effect: bool,
-    /// Tiberian Sun's `LimpetFactor=` (docs/ts-limpets.md): the speed a
+    /// Tiberian Sun's `LimpetFactor=` (docs/en/ts-limpets.md): the speed a
     /// limpeted vehicle loses, in percent. Firestorm 2.0
     /// `WarheadTypeClass::Read_INI @ 0x0066EE30` reads it on every pass
     /// (`0x0066F15B..0x0066F19F`) through `INIClass::Get_Double @ 0x004DD970`
@@ -320,7 +320,7 @@ pub struct WarheadType {
     /// into a limpet attach (`sim::limpet`), so `35%` truncates to 0 and
     /// fires as an ordinary bullet.
     pub limpet_factor: i32,
-    /// Tiberian Sun Firestorm's web keys (`docs/ts-webs.md`), projected from
+    /// Tiberian Sun Firestorm's web keys (`docs/en/ts-webs.md`), projected from
     /// the Rules passes. `None` is the constructor's: not `Webby=`.
     pub web: Option<WarheadWeb>,
 
@@ -430,7 +430,7 @@ pub struct WarheadType {
     pub phobos_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimRules,
 }
 
-/// Tiberian Sun Firestorm's web keys of one warhead (`docs/ts-webs.md`).
+/// Tiberian Sun Firestorm's web keys of one warhead (`docs/en/ts-webs.md`).
 /// gamemd reads none of them; Firestorm 2.0 `WarheadTypeClass::Read_INI`
 /// `0x0066EE30` reads them through `INIClass::Get_Bool` `0x004DE0C0` and
 /// `Get_Int` `0x004DD0C0`, the same readers as gamemd's `ReadBool` and

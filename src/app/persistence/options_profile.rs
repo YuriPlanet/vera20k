@@ -202,7 +202,7 @@ pub(crate) struct RetailOptionsProfile {
     /// instead of Red Alert 2's red star. Off by default on the desktop, where
     /// the installed program's own icon stays the red star either way. On
     /// Android it picks the launcher icon and is on by default, matching the
-    /// manifest's enabled alias: the VERA emblem on a radar (`docs/android.md`).
+    /// manifest's enabled alias: the VERA emblem on a radar (`docs/en/android.md`).
     vera_icon: bool,
     /// `[VERA] GraphicsAPI=`: see [`GraphicsApi`]. `auto` by default.
     graphics_api: GraphicsApi,
@@ -257,20 +257,20 @@ pub(crate) struct RetailOptionsProfile {
     shift_queue_count: u32,
     /// `[VERA] AutoRepair=`: the Options page's Auto Repair box. On, the
     /// player's own game sends the ordinary Repair order for each of their
-    /// damaged buildings (`app::input::auto_repair`, `docs/auto-repair.md`).
+    /// damaged buildings (`app::input::auto_repair`, `docs/en/auto-repair.md`).
     /// A local input preference: nothing in the rules or on the network
     /// changes. Off by default, so buildings wait for the wrench as in gamemd.
     auto_repair: bool,
     /// `[VERA] MinimapBeacons=`: the Options page's Minimap Beacons box. On,
     /// a left click on the radar in Place Beacon mode, with nothing selected,
     /// places the beacon at that cell (`app::input::radar`,
-    /// `docs/minimap-beacons.md`); gamemd's radar answers that click with no
+    /// `docs/en/minimap-beacons.md`); gamemd's radar answers that click with no
     /// action and only recentres the view. A local input preference: the
     /// beacon travels as the ordinary beacon record. Off by default.
     minimap_beacons: bool,
     /// `[VERA] TerrainDeformation=`: the skirmish Game Options' Terrain Deformation
     /// box. Explosions dent open ground as in Tiberian Sun and a nuke leaves a
-    /// crater (`docs/terrain-deformation.md`). Unlike the presentation boxes it
+    /// crater (`docs/en/terrain-deformation.md`). Unlike the presentation boxes it
     /// changes the rules each new game reads, so online peers must agree on it
     /// ([`crate::rules::personal_rules::PersonalRules::set_terrain_deformation`]).
     /// Off by default.
@@ -279,7 +279,7 @@ pub(crate) struct RetailOptionsProfile {
     skirmish_cheats: bool,
     /// `[VERA] SuperweaponLimit=`: the skirmish Game Options' Superweapon Limit.
     /// Each superweapon may be built that many times and each building
-    /// charges its own shot (`docs/superweapon-limit.md`). Like Terrain
+    /// charges its own shot (`docs/en/superweapon-limit.md`). Like Terrain
     /// Deformation it changes the rules each new game reads
     /// ([`crate::rules::personal_rules::PersonalRules::set_superweapon_limit`]).
     /// 0, off, by default; read as
@@ -305,7 +305,7 @@ pub(crate) struct RetailOptionsProfile {
     /// `[VERA] MovieSubtitleOutline=`: draw a one-movie-pixel dark stroke under
     /// movie subtitles, so dark cue colours and pale text over bright frames
     /// stay legible. Off by default: retail draws subtitles in one flat colour
-    /// and this option changes that look (`docs/movie-subtitles.md`).
+    /// and this option changes that look (`docs/en/movie-subtitles.md`).
     movie_subtitle_outline: bool,
     /// `[VERA] CommanderFeedback=`: draw the computer opponents' skirmish
     /// talking-head clips and their subtitles. On by default so a stock
@@ -356,7 +356,7 @@ pub(crate) struct RetailOptionsProfile {
     /// the game's data in charge, including `[General] NPatch=`; an unknown
     /// value reads as Auto.
     npatch: crate::util::npatch_launch::NpatchSetting,
-    /// `[VERA] RA2Mode=`: the player's saved edition (docs/ra2-mode.md).
+    /// `[VERA] RA2Mode=`: the player's saved edition (docs/en/ra2-mode.md).
     /// On, the game plays original Red Alert 2 from the installation's
     /// non-md files (`util::ra2_launch`). Read at start, like the Ares
     /// setting: a change applies from the next start. Off by default.
@@ -422,6 +422,12 @@ pub(crate) struct RetailOptionsProfile {
     /// scenarios read it as `[General] BuildingProductionQueue=yes`; network
     /// rooms play without it. Off by default, so gamemd play is unchanged.
     building_production_queue: bool,
+    /// `[VERA] OriginalAI=`: computer houses play the original game's AI in
+    /// place of VERA AI (docs/en/vera-ai.md). A rule switch
+    /// (`rules::personal_rules`): offline scenarios read it as `[General]
+    /// VeraAI=no`; network rooms and a launcher's network matches play VERA
+    /// AI. Off by default, so computers play VERA AI.
+    original_ai: bool,
     /// `[VERA] CompactSuperTimers=`: the battlefield's super weapon timer
     /// list shows at most six lines, the player's own first, with an arrow
     /// that opens and scrolls the rest
@@ -550,6 +556,7 @@ impl Default for RetailOptionsProfile {
             detailed_eva_text: false,
             convenience_help: false,
             building_production_queue: false,
+            original_ai: false,
             compact_super_timers: false,
             grouped_super_timers: false,
             superweapon_building_timers: false,
@@ -569,7 +576,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 57],
+    pub(crate) vera: [(&'static str, String); 58],
 }
 
 impl RetailOptionsLoad {
@@ -861,6 +868,7 @@ impl RetailOptionsProfile {
             self.convenience_help = vera.read_bool("ConvenienceHelp", self.convenience_help);
             self.building_production_queue =
                 vera.read_bool("BuildingProductionQueue", self.building_production_queue);
+            self.original_ai = vera.read_bool("OriginalAI", self.original_ai);
             self.compact_super_timers =
                 vera.read_bool("CompactSuperTimers", self.compact_super_timers);
             self.grouped_super_timers =
@@ -1110,6 +1118,7 @@ impl RetailOptionsProfile {
                     "BuildingProductionQueue",
                     format_bool(self.building_production_queue).to_string(),
                 ),
+                ("OriginalAI", format_bool(self.original_ai).to_string()),
                 (
                     "CompactSuperTimers",
                     format_bool(self.compact_super_timers).to_string(),
@@ -1538,6 +1547,9 @@ impl RetailOptionsProfile {
     pub(crate) fn building_production_queue(&self) -> bool {
         self.building_production_queue
     }
+    pub(crate) fn original_ai(&self) -> bool {
+        self.original_ai
+    }
     pub(crate) fn compact_super_timers(&self) -> bool {
         self.compact_super_timers
     }
@@ -1647,6 +1659,7 @@ macro_rules! stored_box {
             C::DetailedEvaText => $($borrow)+ $profile.detailed_eva_text,
             C::ConvenienceHelp => $($borrow)+ $profile.convenience_help,
             C::BuildingProductionQueue => $($borrow)+ $profile.building_production_queue,
+            C::OriginalAi => $($borrow)+ $profile.original_ai,
             C::CompactSuperTimers => $($borrow)+ $profile.compact_super_timers,
             C::GroupedSuperTimers => $($borrow)+ $profile.grouped_super_timers,
         })
@@ -1844,7 +1857,7 @@ impl RetailOptionsProfile {
         self.allow_hi_res_modes = false;
     }
 
-    /// The main menu's edition switch (docs/ra2-mode.md), read at the next
+    /// The main menu's edition switch (docs/en/ra2-mode.md), read at the next
     /// start. The profile with the new edition is written to `settings_dir`
     /// first and keeps it only once the file holds it, so a failed write
     /// leaves the edition this run saved before.

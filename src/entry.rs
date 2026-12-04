@@ -61,7 +61,7 @@ pub fn log_banner(log_path: Option<&Path>) {
     );
     // The build two games must share to play together. A release's
     // downloads.yml reads this line from its Linux program for latest.json,
-    // and the release's Linux test checks it (docs/Networking.md, "Build
+    // and the release's Linux test checks it (docs/en/Networking.md, "Build
     // check").
     log::info!(
         "Multiplayer build: {}",
@@ -94,6 +94,36 @@ pub fn adopt_android_data_dir(dir: &Path) -> Result<()> {
     std::env::set_current_dir(dir)
         .with_context(|| format!("enter the Android data directory {}", dir.display()))?;
     Ok(())
+}
+
+/// Run one of the launcher's headless commands (`--version`, `--probe ...`,
+/// `--generate-map ...`; docs/en/spawn.md) inside an Android process that never
+/// ran `android_main`, such as a launcher shell. `args` are the desktop
+/// command line without the program name and `work_dir` is the directory the
+/// desktop command would run in: `config.toml` and `VERA.INI` are read from it.
+///
+/// Returns the JSON line the desktop command prints on stdout, or the message
+/// it prints on stderr. No window, event loop, logger or `process::exit`.
+/// The working directory and the settings folder are process-wide: the first
+/// `work_dir` of the process becomes the settings folder for good
+/// (`platform_dir::set`), so a caller passes the same directory every time.
+/// Calls are serialized because they move the working directory.
+#[cfg(target_os = "android")]
+pub fn run_headless_android(args: Vec<OsString>, work_dir: &Path) -> Result<String, String> {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    crate::sim::parallel::start_worker_pool();
+    {
+        let refs: Vec<_> = args.iter().map(OsString::as_os_str).collect();
+        crate::util::ra2_launch::configure(&refs);
+    }
+    adopt_android_data_dir(work_dir).map_err(|error| format!("{error:#}"))?;
+    match crate::app::frontend::launch::headless_command(args) {
+        Some(result) => result.map_err(|error| format!("{error:#}")),
+        None => Err("not a headless command: expected --version, --probe or --generate-map".into()),
+    }
 }
 
 /// How a run ended: the process status and the fresh start it asked for.
@@ -332,7 +362,7 @@ pub fn finish(result: Result<RunEnd>) -> Result<i32> {
     {
         crate::app::restart::start_again(restart);
     }
-    // docs/spawn.md: a `-SPAWN` launch exits with its result's status.
+    // docs/en/spawn.md: a `-SPAWN` launch exits with its result's status.
     Ok(status)
 }
 

@@ -1,5 +1,5 @@
 {
-  "about": "Generated-map start records (`random_map.start_staging`, docs/lobby-protocol.md), each with its seed's player capacity and whether the game takes it there. The game's test in src/app/shell_network_setup/maps.rs checks each; a lobby gives each the same answer.",
+  "about": "Generated-map start records (`random_map.start_staging`, docs/en/lobby-protocol.md), each with its seed's player capacity and whether the game takes it there. The game's test in src/app/shell_network_setup/maps.rs checks each; a lobby gives each the same answer.",
   "cases": [
     {
       "case": "two starts in eight slots",

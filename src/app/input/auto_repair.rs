@@ -1,6 +1,6 @@
 //! VERA Auto Repair: with the Options page's Auto Repair box ticked, the
 //! player's damaged buildings are sent the Repair order by themselves. See
-//! `docs/auto-repair.md`.
+//! `docs/en/auto-repair.md`.
 //!
 //! A helper on the player's own game, like AutoLoad and the ferry: it emits
 //! only the ordinary REPAIR event, the one a wrench click on the building

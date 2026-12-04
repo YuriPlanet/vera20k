@@ -104,7 +104,11 @@ pub(super) fn apply_response(
         {
             // The wait may have ended before its queued CancelWait reaches the worker.
             // Only a still-awaited session can set the current name or saved credentials.
+            let password = std::mem::take(&mut state.frontend.wol_account.password);
             if !generated_guest {
+                if !password.is_empty() {
+                    crate::util::android_credentials::save(&nickname, &password);
+                }
                 if let Some(token) = sign_in_token {
                     remember_sign_in(
                         settings_dir(state.config.game_config()),
@@ -117,7 +121,6 @@ pub(super) fn apply_response(
             }
             service.player_id = player_id;
             state.frontend.wol_account.nickname = nickname;
-            state.frontend.wol_account.password.clear();
             // The operator's welcome is the only one: the game has none of its own.
             let motd = motd
                 .filter(|motd| !motd.trim().is_empty())
@@ -489,7 +492,7 @@ pub(super) fn apply_response(
                 }
             }
             // VERA: a refused visit leaves the player in their room
-            // (docs/lobby-protocol.md "Visiting the lobby").
+            // (docs/en/lobby-protocol.md "Visiting the lobby").
             "visit_lobby" => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
@@ -757,7 +760,7 @@ pub(super) fn apply_response(
             "ladder" => {}
             // The match ended for its players: the watcher plays on to the
             // end of the stream with the grant it holds, which outlasts the
-            // delay (docs/lobby-protocol.md "Watching").
+            // delay (docs/en/lobby-protocol.md "Watching").
             "renew_watch" if failure != http::CommandFailure::Retryable => {
                 service.relay_renewal_due = None;
             }
@@ -1117,7 +1120,7 @@ impl Chat {
 
     /// VERA: the lobby's line that a player's game differs from the host's,
     /// which no match between them can start with: another version, build or
-    /// rules (docs/lobby-protocol.md). The room shows it red
+    /// rules (docs/en/lobby-protocol.md). The room shows it red
     /// (`wol_chat::WARNING_COLOR`).
     pub(super) fn warns_of_other_game(&self) -> bool {
         self.says_any(&[
@@ -1275,7 +1278,7 @@ pub(super) fn decode_watch_grant(
 }
 
 /// A spawn.ini `[Relay]` section carries the same `game_started` grant fields
-/// (docs/spawn.md); admit it through the lobby's own decoder.
+/// (docs/en/spawn.md); admit it through the lobby's own decoder.
 pub(crate) fn decode_external_relay_grant(
     address: SocketAddrV4,
     ticket: String,

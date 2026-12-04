@@ -1,6 +1,6 @@
 //! Production VERA lobby adapter. HTTPS results enter the existing WOL reducers;
 //! MatchSession remains the sole authority for accepted participants and options.
-//! The custom protocol is documented in docs/lobby-protocol.md.
+//! The custom protocol is documented in docs/en/lobby-protocol.md.
 
 mod events;
 mod http;
@@ -89,22 +89,22 @@ const EXIT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(90);
 /// The most `ended_ago` VERA20K Online's lobby accepts in a `finish`, a day.
 const ENDED_AGO_LIMIT: u64 = 24 * 60 * 60;
 /// Gameplay grants (timing confirmation, `relay_renewed`, match resume) are
-/// issued for 300 seconds (docs/lobby-protocol.md). Their
+/// issued for 300 seconds (docs/en/lobby-protocol.md). Their
 /// `expires` is lobby wall time; a local clock running slow would renew after
 /// the relay already rejects the ticket, so renewal and lapse are timed from
 /// receipt.
 /// It uses frame_pacer::wall_clock_ms, which keeps counting through sleep;
 /// an `Instant` deadline would wait out the slept time with a dead ticket.
 const RELAY_GRANT_LIFETIME: Duration = Duration::from_secs(300);
-/// docs/lobby-protocol.md: renew at half-life. The relay refuses an expired ticket, so a
+/// docs/en/lobby-protocol.md: renew at half-life. The relay refuses an expired ticket, so a
 /// lobby outage longer than this margin freezes the match. Retrying every 10 s
-/// spends 6 of renew_relay's 12 a minute (docs/lobby-protocol.md).
+/// spends 6 of renew_relay's 12 a minute (docs/en/lobby-protocol.md).
 const RELAY_RENEWAL_MARGIN: Duration = Duration::from_secs(150);
 const RELAY_RENEWAL_RETRY_MS: u32 = 10_000;
 /// How long a launcher's watcher waits for its relay to let it in: the
 /// relay's loading limit (`LOADING_LIMIT_MS`) and some more.
 const WATCH_ADMISSION_TIMEOUT: Duration = Duration::from_secs(240);
-/// The lobby's chat limit in UTF-8 bytes (docs/lobby-protocol.md): the
+/// The lobby's chat limit in UTF-8 bytes (docs/en/lobby-protocol.md): the
 /// longest text `/v1/translate` takes, and the longest a lobby phrase fills
 /// to before its line's own text stands ([`super::lobby_phrases`]).
 pub(super) const CHAT_LIMIT_BYTES: usize = 2048;
@@ -227,7 +227,7 @@ impl OnlineCleanup {
         service.auth_attempt = service.auth_attempt.wrapping_add(1);
         if service.spawned_watch.is_some() {
             // A launcher's watcher has nothing to finish, leave or log out
-            // (docs/spawn.md "Watching"): its worker just stops.
+            // (docs/en/spawn.md "Watching"): its worker just stops.
             service.stopping.store(true, Ordering::Release);
         } else if let Some(pending) = service.pending.take()
             && service.match_id.is_none()
@@ -375,7 +375,7 @@ pub(super) struct LiveService {
     relay_lapses_at: Option<u32>,
     maps: maps::Transfers,
     translations: Translations,
-    /// A match an external launcher formed (docs/spawn.md): adopted bearer,
+    /// A match an external launcher formed (docs/en/spawn.md): adopted bearer,
     /// no lobby pages, and `finish` carries the local result.
     spawned: bool,
     /// VERA: the finish asks the lobby to give this player's game room back
@@ -389,7 +389,7 @@ pub(super) struct LiveService {
     /// VERA: when a lobby match's result was decided, which `finish` sends
     /// as `ended_ago`.
     finish_decided: Option<Instant>,
-    /// docs/spawn.md: every opponent left before the local player did.
+    /// docs/en/spawn.md: every opponent left before the local player did.
     finish_opponents_left: bool,
     /// The lobby match's network report (`network_quality`), kept as its
     /// transport returned, for its `finish`.
@@ -414,13 +414,13 @@ pub(super) struct LiveService {
     /// VERA: the match this game watches, from its `watch_started` until it
     /// leaves with `unwatch`.
     watching: Option<Watching>,
-    /// The match a launcher's watcher follows (docs/spawn.md "Watching"):
+    /// The match a launcher's watcher follows (docs/en/spawn.md "Watching"):
     /// its bearer only polls for `watch_renewed`, and this service sends no
     /// command, report, finish or leave.
     spawned_watch: Option<String>,
 }
 
-/// VERA: a match this game watches (docs/lobby-protocol.md "Watching"). It
+/// VERA: a match this game watches (docs/en/lobby-protocol.md "Watching"). It
 /// plays no part in it: it renews its grant with `renew_watch`, sends no
 /// `finish`, and leaves with `unwatch`.
 struct Watching {
@@ -498,7 +498,7 @@ impl std::fmt::Debug for LiveService {
 /// One idempotent command, sent again under its request ID until it is
 /// acknowledged. Every retry carries the payload first sent: the lobby
 /// replays a committed request ID and refuses one reused with another payload
-/// (docs/lobby-protocol.md `POST /v1/commands`).
+/// (docs/en/lobby-protocol.md `POST /v1/commands`).
 struct RetryingCommand {
     request_id: u64,
     operation: &'static str,
@@ -1365,7 +1365,7 @@ fn end_room(
 }
 
 /// The report of the online match whose transport just returned, for that
-/// match's `finish` (docs/lobby-protocol.md).
+/// match's `finish` (docs/en/lobby-protocol.md).
 pub(crate) fn keep_network_report(
     wol: Option<&mut WolVisit>,
     report: &crate::app::match_runtime::network_quality::NetworkQualityReport,

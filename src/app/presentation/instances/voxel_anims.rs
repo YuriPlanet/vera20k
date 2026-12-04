@@ -183,7 +183,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
             return;
         };
         let kind = rules.voxel_anim_type(piece.type_id());
-        // VERA-only, experimental (docs/picture-model-art.md): a type whose
+        // VERA-only, experimental (docs/en/picture-model-art.md): a type whose
         // own `Image=` art declares `Model=`, or that shares a part of a
         // type whose art does, draws the model and its shadow and has no
         // VXL; a refused model draws nothing.
@@ -272,7 +272,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
 /// admission: storage alone never draws a piece. `render` rasterizes the
 /// bound physical model at the drawing matrix and places its body and shadow
 /// on a texture of its choosing: the pose page for a VXL, the model page for
-/// a declared model (`docs/picture-model-art.md`), which samples its RGBA
+/// a declared model (`docs/en/picture-model-art.md`), which samples its RGBA
 /// texels (`source_palette` 0). Plans the draw into `objects`; `None` when it
 /// draws nothing.
 fn voxel_anim_draw_instance(
@@ -301,7 +301,7 @@ fn voxel_anim_draw_instance(
     let shadow = shadow.map(|shadow| {
         // `0x2001`: the shadow blitter darkens what lies beneath. A model's
         // shadow mask is an SHP shadow edit, whose darkening is its target's
-        // (docs/picture-model-art.md).
+        // (docs/en/picture-model-art.md).
         let draw_state = match shadow.0 {
             ObjectTexture::SpriteAtlasEdit(..) => DrawState::default(),
             _ => DrawState {

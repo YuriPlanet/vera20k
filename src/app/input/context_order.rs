@@ -220,6 +220,10 @@ pub(super) use self_click::self_detonates;
 mod building_redeploy_tests;
 
 #[cfg(all(test, tests_app_input_a_c))]
+#[path = "building_air_target_tests.rs"]
+mod building_air_target_tests;
+
+#[cfg(all(test, tests_app_input_a_c))]
 mod tests;
 
 #[cfg(all(test, tests_app_input_a_c))]

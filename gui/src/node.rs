@@ -1,4 +1,4 @@
-//! The retained node tree (docs/gui-library-api.md §2.1–§2.3).
+//! The retained node tree (docs/en/gui-library-api.md §2.1–§2.3).
 //!
 //! Rules: a failed change leaves the tree as it was; a removed id answers
 //! `Stale`; only container kinds hold children; a prop takes one value type.

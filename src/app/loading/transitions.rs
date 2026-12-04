@@ -1209,12 +1209,12 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     );
 }
 
-/// VERA watching (docs/Networking.md "Watching"): the live session that
+/// VERA watching (docs/en/Networking.md "Watching"): the live session that
 /// `install_gameplay` made says whether this game watches its match. Its world
 /// is then a watcher's before its first frame: it sends nothing, also in the
 /// seat of the player it follows, whose sight it starts with, and Tab may
 /// change its view (`match_runtime::watching`).
-/// A launcher's watcher (docs/spawn.md "Watching") stands in source 0's seat
+/// A launcher's watcher (docs/en/spawn.md "Watching") stands in source 0's seat
 /// only because a world needs a current House: it starts on the observer's
 /// sidebar (`watching::begin_on_observers_view`).
 fn install_watcher(

@@ -1,5 +1,5 @@
 //! Optional Ares transport payloads and Hospital/Armory eviction
-//! (`docs/ares-transports.md`).
+//! (`docs/en/ares-transports.md`).
 //!
 //! - `InitialPayload.Types`/`.Nums` (`rules::ares_techno_type`): an object
 //!   fills its hold or garrison once, `TechnoExt::ExtData::CreateInitialPayload

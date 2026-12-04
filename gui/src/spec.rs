@@ -1,4 +1,4 @@
-//! Declarative trees (docs/gui-library-api.md §6.1): a screen describes its
+//! Declarative trees (docs/en/gui-library-api.md §6.1): a screen describes its
 //! widgets once as data and `Gui::create_tree` builds them, all or nothing.
 
 use std::ops::ControlFlow;

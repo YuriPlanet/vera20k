@@ -597,6 +597,11 @@ impl OwnerVisibility {
         }
     }
 
+    /// Borrow the published row-major flags for presentation.
+    pub fn cell_flags(&self) -> &[u8] {
+        &self.cells
+    }
+
     /// The raw cell flags in row-major order.
     pub fn cells_raw(&self) -> Vec<u8> {
         self.cells.to_vec()
@@ -833,6 +838,13 @@ pub struct FogState {
     /// hashed, so it restarts at 0 after a load.
     #[serde(skip)]
     view_generation: u64,
+    /// A native regrowth writer ran during this scenario. The radar now
+    /// needs its retained pixel visibility instead of the current plane.
+    #[serde(skip)]
+    radar_regrowth: bool,
+    /// Full RefreshRadar requests issued by map and gap visibility writers.
+    #[serde(skip)]
+    radar_refreshes: std::collections::BTreeSet<InternedId>,
     /// Native CellClass::FoggedObjects vectors, keyed by viewer and cell. IDs
     /// may be shared across every cell in one building footprint.
     #[serde(default)]
@@ -953,7 +965,7 @@ impl FogState {
             by_owner: old,
             sensors_by_house: mut old_sensors,
             disguise_detect_by_house: mut old_disguise,
-            cloaked_by_houses: mut cloaked_by_houses,
+            mut cloaked_by_houses,
             ..
         } = reuse;
         // The previous copy's whole-map arrays take the new values in place
@@ -1001,6 +1013,8 @@ impl FogState {
                 .filter(mine)
                 .collect(),
             view_generation: self.view_generation,
+            radar_regrowth: self.radar_regrowth,
+            radar_refreshes: Default::default(),
             fogged_object_cells: self
                 .fogged_object_cells
                 .iter()
@@ -2016,6 +2030,22 @@ impl FogState {
     /// on every load.
     pub fn view_generation(&self) -> u64 {
         self.view_generation
+    }
+
+    pub fn radar_regrowth(&self) -> bool {
+        self.radar_regrowth
+    }
+
+    pub(crate) fn refresh_radar(&mut self, viewer: InternedId) {
+        self.radar_refreshes.insert(viewer);
+    }
+
+    pub(crate) fn has_radar_refreshes(&self) -> bool {
+        !self.radar_refreshes.is_empty()
+    }
+
+    pub(crate) fn take_radar_refreshes(&mut self) -> std::collections::BTreeSet<InternedId> {
+        std::mem::take(&mut self.radar_refreshes)
     }
 
     /// Store a recorded native `Cell+0x12C` ground byte for `owner`: its
@@ -3595,6 +3625,8 @@ pub(crate) fn publish_gap_generator_event(
     // admitted269 transition, including friendly events with no hostile cells.
     fog.note_map(viewer);
     fog.whole_map_revealed_owners.remove(&viewer);
+    // Both tails issue the full RefreshRadar (6FB44B/6FB728).
+    fog.refresh_radar(viewer);
     let width = usize::from(fog.width);
     let height = usize::from(fog.height);
     if let Some(vis) = fog.by_owner.get_mut(&viewer) {

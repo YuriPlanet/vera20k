@@ -122,10 +122,26 @@ where
     })())
 }
 
-/// `vera20k --version` (docs/spawn.md, "Version"): print the build's version
+/// `vera20k --version` (docs/en/spawn.md, "Version"): print the build's version
 /// as one JSON line and exit, without a game folder. Headless, like `--probe`.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub fn try_version<I>(args: I) -> Option<Result<i32>>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    version_json(args).map(print_line)
+}
+
+/// Print one headless command's JSON line, the desktop binary's whole output.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn print_line(line: Result<String>) -> Result<i32> {
+    println!("{}", line?);
+    Ok(0)
+}
+
+/// The JSON line of `--version`, or `None` when `args` is not that command.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn version_json<I>(args: I) -> Option<Result<String>>
 where
     I: IntoIterator<Item = OsString>,
 {
@@ -135,18 +151,30 @@ where
     }
     Some((|| {
         ensure!(args.next().is_none(), "usage: vera20k --version");
-        print_version()
+        version_line()
     })())
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-fn print_version() -> Result<i32> {
+fn version_line() -> Result<String> {
     let report = crate::app::spawn_probe::version_report();
-    println!("{}", serde_json::to_string(&report)?);
-    Ok(0)
+    Ok(serde_json::to_string(&report)?)
 }
 
-/// `vera20k --probe [--ra2-dir <dir>] [--map <path>]` (docs/spawn.md): print
+/// The headless commands a launcher runs (`--version`, `--probe ...`,
+/// `--generate-map ...`) with the arguments after the program name: the JSON
+/// line the desktop binary prints on stdout, or the error it prints on stderr.
+/// `None` when `args` is none of those commands. It never prints or exits, so a
+/// host that cannot run a command line (the Android launcher shell, through
+/// JNI) calls the same code the desktop `main` does.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub fn headless_command(args: Vec<OsString>) -> Option<Result<String>> {
+    version_json(args.clone())
+        .or_else(|| probe_json(args.clone()))
+        .or_else(|| generate_map_json(args))
+}
+
+/// `vera20k --probe [--ra2-dir <dir>] [--map <path>]` (docs/en/spawn.md): print
 /// one JSON object describing what a spawn launch on this installation is
 /// checked against, then exit. Headless: no logger, window or audio. `--mod
 /// <folder>` and `--no-mod` choose the mod as they do for that launch, and
@@ -159,6 +187,14 @@ pub fn try_probe<I>(args: I) -> Option<Result<i32>>
 where
     I: IntoIterator<Item = OsString>,
 {
+    probe_json(args).map(print_line)
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn probe_json<I>(args: I) -> Option<Result<String>>
+where
+    I: IntoIterator<Item = OsString>,
+{
     let mut args = args.into_iter();
     if args.next().as_deref() != Some(OsStr::new("--probe")) {
         return None;
@@ -167,7 +203,7 @@ where
     if args.iter().any(|arg| arg == OsStr::new("--version")) {
         return Some((|| {
             ensure!(args.len() == 1, "usage: vera20k --probe --version");
-            print_version()
+            version_line()
         })());
     }
     Some((|| {
@@ -191,8 +227,7 @@ where
             mod_switch.as_ref(),
             ares,
         )?;
-        println!("{}", serde_json::to_string(&report)?);
-        Ok(0)
+        Ok(serde_json::to_string(&report)?)
     })())
 }
 
@@ -221,11 +256,19 @@ fn parse_probe_args(
 }
 
 /// `vera20k --generate-map (--code <VR1-…> | --sed <file>) --output <path>`
-/// (docs/spawn.md, "Random maps"): write the random map a share code or
+/// (docs/en/spawn.md, "Random maps"): write the random map a share code or
 /// `.SED` file describes to `output` and print one JSON line reporting it.
 /// Headless, like `--probe`; `--mod <folder>` and `--no-mod` choose the mod.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub fn try_generate_map<I>(args: I) -> Option<Result<i32>>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    generate_map_json(args).map(print_line)
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn generate_map_json<I>(args: I) -> Option<Result<String>>
 where
     I: IntoIterator<Item = OsString>,
 {
@@ -247,8 +290,7 @@ where
         };
         let report =
             crate::app::random_map_file::run_desktop(&input, &output, mod_switch.as_ref())?;
-        println!("{}", serde_json::to_string(&report)?);
-        Ok(0)
+        Ok(serde_json::to_string(&report)?)
     })())
 }
 
@@ -945,6 +987,22 @@ mod tests {
                 .unwrap()
                 .is_err()
         );
+    }
+
+    #[test]
+    fn headless_command_routes_only_the_launcher_commands() {
+        let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+        let version = headless_command(args(&["--version"])).unwrap().unwrap();
+        assert_eq!(
+            version,
+            headless_command(args(&["--probe", "--version"]))
+                .unwrap()
+                .unwrap()
+        );
+        assert!(headless_command(args(&["--version", "--extra"])).unwrap().is_err());
+        assert!(headless_command(args(&["--generate-map"])).unwrap().is_err());
+        assert!(headless_command(args(&["-SPAWN"])).is_none());
+        assert!(headless_command(Vec::new()).is_none());
     }
 
     #[test]

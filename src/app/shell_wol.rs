@@ -52,8 +52,6 @@ pub(crate) use live_service::{
     local_choices_agreed, online_cleanup_pending, online_match_id, relay_pass_lapsed,
 };
 pub(crate) use login::{account_form_layout, login_layout, status_key as login_status_key};
-/// Android: BACK on the lobby's Create Game or password box.
-pub(crate) use lobby::cancel_popup;
 pub(crate) use service::{
     NET_STATUS_LOST, SERVER_STATUS_READY, WolApiStatus, WolHighScoreRecord, WolLadderRecord,
     WolLoginAccepted, WolMatch, WolProvider, WolServer, WolServerList, WolServiceEvent,
@@ -67,6 +65,19 @@ pub(crate) use test_service::{
 /// The wait box's reveal timer and the login drop list's scroll repeats;
 /// the caller schedules the earliest deadline with the other shell timers.
 pub(crate) fn poll(state: &mut AppState) -> Option<crate::util::time::Instant> {
+    login::poll_saved_credentials(
+        &mut state.frontend,
+        &mut state.dialogs,
+        &state.renderer,
+        &state.platform.window,
+    );
+    login::sync_autofill(&state.frontend, &state.dialogs, &state.renderer);
+    login::poll_autofill(
+        &mut state.frontend,
+        &mut state.dialogs,
+        &state.renderer,
+        &state.platform.window,
+    );
     [
         service::poll_wait(state),
         {
@@ -301,11 +312,11 @@ pub(crate) struct WolVisit {
     /// lands in exists.
     problem_line: Option<String>,
     /// VERA: whether the online lobby lets players watch matches, as its
-    /// list of them last answered (docs/lobby-protocol.md "Watching"); `None`
+    /// list of them last answered (docs/en/lobby-protocol.md "Watching"); `None`
     /// before the first answer.
     lobby_watches: Option<bool>,
     /// VERA: the lobby lets a room's players visit the public lobby, as
-    /// its sign-in answered (docs/lobby-protocol.md "Visiting the lobby").
+    /// its sign-in answered (docs/en/lobby-protocol.md "Visiting the lobby").
     lobby_visits: bool,
     /// VERA: the lobby takes Multiplayer Campaign rooms: its sign-in offered
     /// `campaign_rooms` and it has refused no campaign room's options since.
@@ -344,7 +355,7 @@ pub(crate) struct WolVisit {
     page_received: Option<Box<crate::ui::wol_page::WolPageReceived>>,
     /// The Quick Match runner's globals; the opponent outlives the runner.
     quick_match: quick_match::QuickMatchGlobals,
-    /// An external launch's relay match (docs/spawn.md) instead of a visit
+    /// An external launch's relay match (docs/en/spawn.md) instead of a visit
     /// the Internet button opened.
     spawned: Option<live_service::SpawnedVisit>,
 }
@@ -511,7 +522,7 @@ pub(crate) fn in_match(wol: Option<&WolVisit>) -> bool {
 }
 
 /// VERA: whether the online lobby lets players watch matches, as its list of
-/// them last answered (docs/lobby-protocol.md "Watching"); `None` before the
+/// them last answered (docs/en/lobby-protocol.md "Watching"); `None` before the
 /// first answer.
 pub(crate) fn lobby_watches(wol: Option<&WolVisit>) -> Option<bool> {
     wol.and_then(|visit| visit.lobby_watches)
@@ -1292,8 +1303,9 @@ impl App {
     /// Back: a popup cancels first, the Options and Quick Match pages close as
     /// their backs do, the chat view returns to the games, and the games leave
     /// to the welcome page.
+    #[cfg(target_os = "android")]
     pub(crate) fn back_pressed(state: &mut AppState) -> bool {
-        if cancel_popup(state) {
+        if lobby::cancel_popup(state) {
             Self::clear_back_help(state);
             return true;
         }
@@ -1380,6 +1392,7 @@ impl App {
 
     /// The pointer still reads as over the control BACK came from; move it off
     /// so the status line's next paint is empty.
+    #[cfg(target_os = "android")]
     fn clear_back_help(state: &mut AppState) {
         if let Some(visit) = state.frontend.wol.as_mut()
             && let Some(lobby) = visit.lobby_mut()
@@ -1492,6 +1505,9 @@ impl App {
     /// restored, and PrepareSession plays INTRO and builds a new `0xE2`
     /// (`0x0052E28E`).
     pub(super) fn return_from_wol(state: &mut AppState) {
+        crate::util::android_credentials::cancel();
+        crate::util::android_credentials::clear_loaded();
+        crate::util::android_autofill::cancel();
         // The UI visit ends here. Its same HTTPS cleanup owner moves into the
         // process frontend until logout acknowledgement/deadline + worker stop;
         // old callbacks never enter a later WOL visit.

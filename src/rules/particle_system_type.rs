@@ -51,7 +51,7 @@ pub enum ParticleSystemBehavesLike {
     #[default]
     Unknown = -1,
     /// Firestorm 2.0's sixth name (`0x00707B34`): the system a Webby
-    /// warhead leaves in each cell it webs (docs/ts-webs.md). gamemd's table
+    /// warhead leaves in each cell it webs (docs/en/ts-webs.md). gamemd's table
     /// stops at Railgun. Declared last so the saved variant order of the
     /// others stays as it was.
     Web = 5,

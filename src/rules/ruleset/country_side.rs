@@ -482,6 +482,19 @@ impl RuleSet {
         &self.personalities
     }
 
+    /// VERA AI's built-in values ([docs/en/vera-ai.md]).
+    pub fn vera_ai(&self) -> &crate::rules::vera_ai::VeraAiRules {
+        &self.vera_ai
+    }
+
+    /// The AI values a house that plays `profile` reads.
+    pub fn ai_rules(
+        &self,
+        profile: crate::rules::vera_ai::AiProfile,
+    ) -> crate::rules::vera_ai::AiRules<'_> {
+        crate::rules::vera_ai::AiRules::new(self, profile)
+    }
+
     /// `[CommanderFeedback]`: whether the talking-head layer runs at all, and
     /// how easily a house is considered to be in trouble.
     pub fn commander_feedback(&self) -> crate::rules::personality::CommanderFeedbackRules {

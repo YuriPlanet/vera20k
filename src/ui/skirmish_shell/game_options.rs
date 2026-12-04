@@ -21,12 +21,12 @@ use super::SkirmishShellLayout;
 /// The page's button: the room's button text.
 pub const GAME_OPTIONS_LABEL: &str = "GUI:GameOptions";
 pub const GAME_OPTIONS_HELP: &str = "VERA:SkirmishGameOptionsHelp";
-/// `docs/terrain-deformation.md`.
+/// `docs/en/terrain-deformation.md`.
 pub const TERRAIN_DEFORMATION_LABEL: &str = "VERA:TerrainDeformation";
 pub const TERRAIN_DEFORMATION_HELP: &str = "VERA:TerrainDeformationHelp";
 pub const SKIRMISH_CHEATS_LABEL: &str = "VERA:SkirmishCheats";
 pub const SKIRMISH_CHEATS_HELP: &str = "VERA:SkirmishCheatsHelp";
-/// `docs/superweapon-limit.md`.
+/// `docs/en/superweapon-limit.md`.
 pub const SUPERWEAPON_LIMIT_LABEL: &str = "VERA:SuperweaponLimit";
 pub const SUPERWEAPON_LIMIT_HELP: &str = "VERA:SuperweaponLimitHelp";
 /// The slider's plaque at its left end.
@@ -44,7 +44,7 @@ pub const MULTI_ENGINEER_LABEL: &str = "VERA:MultiEngineer";
 pub const MULTI_ENGINEER_HELP: &str = "VERA:MultiEngineerHelp";
 pub const HARVESTER_TRUCE_LABEL: &str = "VERA:HarvesterTruce";
 pub const HARVESTER_TRUCE_HELP: &str = "VERA:HarvesterTruceHelp";
-/// VERA's own match option beside them; `docs/no-harvester-auto-attack.md`.
+/// VERA's own match option beside them; `docs/en/no-harvester-auto-attack.md`.
 pub const NO_HARVESTER_AUTO_ATTACK_LABEL: &str = "VERA:NoHarvesterAutoAttack";
 pub const NO_HARVESTER_AUTO_ATTACK_HELP: &str = "VERA:NoHarvesterAutoAttackHelp";
 

@@ -237,17 +237,22 @@ pub const fn size_diamond_contains(width: i32, height: i32, cell: (i16, i16)) ->
 /// (toward zero) less the LocalSize left (`+0xFC`), Y is `y - w + x` less
 /// the LocalSize top (`+0x100`), each kept as a signed 16-bit word.
 pub(crate) const fn cell_to_local_packed(bounds: PlayfieldBounds, cell: (i16, i16)) -> (i16, i16) {
+    let (x, y) = cell_to_local_point(bounds, cell);
+    (x as i16, y as i16)
+}
+
+/// Map565520 writes the same projection to a Point with two 32-bit fields.
+/// The edge selector compares those full values even for distant waypoints.
+pub(crate) const fn cell_to_local_point(bounds: PlayfieldBounds, cell: (i16, i16)) -> (i32, i32) {
     let x = cell.0 as i32;
     let y = cell.1 as i32;
-    let half = x.wrapping_sub(y).wrapping_add(bounds.base & 1) >> 1;
-    let local_x = (half as i16)
-        .wrapping_add((bounds.base / 2) as i16)
-        .wrapping_sub(bounds.off_fc as i16);
-    let local_y = cell
-        .1
-        .wrapping_sub(bounds.base as i16)
-        .wrapping_add(cell.0)
-        .wrapping_sub(bounds.off_100 as i16);
+    let local_x = (x.wrapping_sub(y).wrapping_add(bounds.base & 1) >> 1)
+        .wrapping_add(bounds.base / 2)
+        .wrapping_sub(bounds.off_fc);
+    let local_y = y
+        .wrapping_sub(bounds.base)
+        .wrapping_add(x)
+        .wrapping_sub(bounds.off_100);
     (local_x, local_y)
 }
 
@@ -281,15 +286,7 @@ pub(crate) const fn playfield_edge_cell(
     cell: (i16, i16),
     inset: bool,
 ) -> (i16, i16) {
-    let x = cell.0 as i32;
-    let y = cell.1 as i32;
-    let mut local_x = (x.wrapping_sub(y).wrapping_add(bounds.base & 1) >> 1)
-        .wrapping_add(bounds.base / 2)
-        .wrapping_sub(bounds.off_fc);
-    let mut local_y = y
-        .wrapping_sub(bounds.base)
-        .wrapping_add(x)
-        .wrapping_sub(bounds.off_100);
+    let (mut local_x, mut local_y) = cell_to_local_point(bounds, cell);
     let half_x = bounds.off_104 / 2;
     let half_y = bounds.off_108 / 2;
     let inset = inset as i32;

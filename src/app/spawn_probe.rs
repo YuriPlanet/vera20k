@@ -1,4 +1,4 @@
-//! Launch compatibility probe for external launchers (docs/spawn.md, "Probe").
+//! Launch compatibility probe for external launchers (docs/en/spawn.md, "Probe").
 //!
 //! `vera20k --probe` (desktop) and the browser's `probe()` report what a
 //! spawn.ini launch on this installation will be checked against: the build
@@ -29,7 +29,7 @@ use crate::assets::csf_file::CsfFile;
 pub(crate) struct ProbeGameMode {
     pub id: i32,
     pub rules_digest: String,
-    /// `rules_digest` in parts (docs/spawn.md, "Rules parts").
+    /// `rules_digest` in parts (docs/en/spawn.md, "Rules parts").
     pub rules_parts: RulesParts,
 }
 
@@ -44,7 +44,7 @@ pub(crate) struct ProbeReport {
     /// folder reports the base rules with no mode override. `ExpectedRulesDigest`.
     pub rules_digest: String,
     /// `rules_digest` in parts, which say what differs when two games'
-    /// digests do (docs/spawn.md, "Rules parts"). An older build's report
+    /// digests do (docs/en/spawn.md, "Rules parts"). An older build's report
     /// lacks the field.
     pub rules_parts: RulesParts,
     /// `GameMode=` values and each one's agreement: the digest covers the mode's
@@ -63,7 +63,7 @@ pub(crate) struct ProbeReport {
     /// name), in list order.
     pub campaigns: Vec<ProbeCampaign>,
     /// This build makes random-map files: `--generate-map` on the desktop,
-    /// `generate_map()` in the browser (docs/spawn.md, "Random maps"). An
+    /// `generate_map()` in the browser (docs/en/spawn.md, "Random maps"). An
     /// older build's report lacks the field, and that build would start the
     /// game for `--generate-map` instead.
     pub generate_map: bool,
@@ -72,7 +72,7 @@ pub(crate) struct ProbeReport {
     /// An older build's report lacks the field, and that build seats thirty.
     pub max_offline_houses: u8,
     /// This build reads players who share an explicit `[SpawnLocations]`
-    /// start as one House (docs/spawn.md, "Shared starts"). An older build's
+    /// start as one House (docs/en/spawn.md, "Shared starts"). An older build's
     /// report lacks the field, and that build refuses a shared start.
     pub shared_starts: bool,
 }
@@ -131,7 +131,7 @@ pub(crate) struct BuildIdentity {
     pub commit: Option<String>,
 }
 
-/// `vera20k --version` and the browser's `version()` (docs/spawn.md,
+/// `vera20k --version` and the browser's `version()` (docs/en/spawn.md,
 /// "Version"): the probe's `version` and `build_identity`, which need no game
 /// folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -744,9 +744,9 @@ pub(crate) fn existing_personal_rules(
     // That match plays the player's own Wasm budget too (`cncnet`, which
     // shares the player's own rules), so its digest counts it.
     rules.set_wasm_budget(profile.wasm_budget());
-    // Building Production Queue stays off: the probe reports the digest a
-    // launcher's network match agrees on, which plays without it
-    // (`App::start_spawn_session`).
+    // Building Production Queue and Original AI stay off: the probe reports
+    // the digest a launcher's network match agrees on, which plays without
+    // them (`App::start_spawn_session`).
     rules
 }
 

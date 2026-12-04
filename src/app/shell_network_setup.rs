@@ -488,7 +488,7 @@ impl NetworkSetupProtocol {
         ]);
     }
 
-    /// The room's Watching as its options carry it (docs/lobby-protocol.md
+    /// The room's Watching as its options carry it (docs/en/lobby-protocol.md
     /// "Watching"): `delayed` or `live`, and nothing while it is off, which
     /// the lobby reads as off. `lobby_watches` is what the online lobby's
     /// list of matches to watch answered: a lobby from before watching
@@ -573,6 +573,7 @@ pub(crate) fn quick_match(protocol: Option<&NetworkSetupProtocol>) -> bool {
 }
 
 /// Android: Start Game's verify dialog `0x130` is up.
+#[cfg(target_os = "android")]
 pub(crate) fn verify_up(protocol: Option<&NetworkSetupProtocol>) -> bool {
     wol::verify(protocol).is_some()
 }
@@ -652,7 +653,7 @@ pub(crate) fn install_external_setup(
     Ok(())
 }
 
-/// A watcher's setup (docs/lobby-protocol.md "Watching"): the options every
+/// A watcher's setup (docs/en/lobby-protocol.md "Watching"): the options every
 /// player's game accepted, as a guest accepts them, standing in the seat of
 /// the player `options.launch.local_player_index` names. It has no dialog,
 /// changes none of this player's own preferences, and its map arrives as a
@@ -1314,7 +1315,7 @@ pub(crate) fn return_after_match(state: &mut AppState) {
 }
 
 /// VERA: the room goes on unshown while its player looks round the public
-/// lobby (docs/lobby-protocol.md "Visiting the lobby"); [`show_room`] shows
+/// lobby (docs/en/lobby-protocol.md "Visiting the lobby"); [`show_room`] shows
 /// it again and [`abandon_for_wol_runner`] ends it.
 pub(crate) fn hide_room(
     frontend: &mut FrontendState,

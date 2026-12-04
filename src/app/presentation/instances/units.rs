@@ -726,7 +726,7 @@ pub(crate) fn unit_visitor<'a>(
     let local_owner_id = local_owner.as_deref().and_then(|o| sim.interner().get(o));
     let ignore_visibility = match_state.sandbox_full_visibility;
     let art_reg: Option<&crate::rules::art_data::ArtRegistry> = rules.map(|rules| rules.art());
-    // VERA-only, experimental (docs/picture-model-art.md): the rules when a
+    // VERA-only, experimental (docs/en/picture-model-art.md): the rules when a
     // type declares a model, else None and no draw looks for one.
     let model_art = rules.filter(|rules| rules.declares_models());
     // VERA-only: HD art's pictures of voxel units, when the pack has any.
@@ -1702,6 +1702,7 @@ enum BodyDraw {
 /// and aircraft_draw_frames. Aircraft also includes this remainder in its
 /// shadow cache key (414728); its shadow uses HVA frame0 and ShadowIndex
 /// separately.
+#[cfg(test)]
 fn unit_animation_frames(
     entity: &crate::app::presentation::frame::ObjectRecord,
     model: &str,
@@ -1720,7 +1721,7 @@ fn unit_animation_frames(
 /// The voxel frame counts of the models the unit atlas holds.
 type VoxelFrameCounts = std::collections::BTreeMap<(smol_str::SmolStr, VxlLayer, i32), u32>;
 
-/// `model`'s main HVA frame count, which [`unit_animation_frames`] divides by.
+/// `model`'s main HVA frame count, which [`animation_frames_of`] divides by.
 fn body_frame_count(model: &str, frame_counts: &VoxelFrameCounts) -> u32 {
     let model = smol_str::SmolStr::new(model);
     frame_counts
@@ -1731,7 +1732,7 @@ fn body_frame_count(model: &str, frame_counts: &VoxelFrameCounts) -> u32 {
         .max(1)
 }
 
-/// [`unit_animation_frames`] with `model`'s [`body_frame_count`] in hand.
+/// Calculate the body and turret frames with `model`'s [`body_frame_count`] in hand.
 fn animation_frames_of(
     entity: &crate::app::presentation::frame::ObjectRecord,
     model: &str,
@@ -1750,7 +1751,7 @@ fn animation_frames_of(
     })
 }
 
-/// [`unit_animation_frames`] from a body frame count and the turret's,
+/// Calculate animation frames from a body frame count and the turret's,
 /// asked only when the turret takes its own frame: the voxel atlas's HVA
 /// counts, or a declared model's clip frames (`model_units::model_frames`).
 pub(super) fn animation_frames_with(
@@ -2865,7 +2866,7 @@ fn emit_lifted_unit_shadow(
     );
 }
 
-/// VERA-only, experimental (docs/picture-model-art.md): where a declared
+/// VERA-only, experimental (docs/en/picture-model-art.md): where a declared
 /// model's shadow draws, under the admission its voxel shadow takes: none
 /// for a type the unit atlas draws no voxel shadow for (`ShadowModel`, of
 /// the drawn type, else the object's own `types[1]`); an aircraft's at its

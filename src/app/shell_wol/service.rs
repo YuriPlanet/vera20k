@@ -86,9 +86,9 @@ pub(crate) struct WolLoginAccepted {
     /// The message of the day the login sink stores in `[0xB73AE0]`.
     pub(crate) motd: String,
     /// VERA: the lobby lets a room's players visit the public lobby
-    /// (docs/lobby-protocol.md "Visiting the lobby").
+    /// (docs/en/lobby-protocol.md "Visiting the lobby").
     pub(crate) lobby_visits: bool,
-    /// VERA: the lobby offers `campaign_rooms` (docs/lobby-protocol.md).
+    /// VERA: the lobby offers `campaign_rooms` (docs/en/lobby-protocol.md).
     pub(crate) campaign_rooms: bool,
 }
 
@@ -108,7 +108,7 @@ pub(crate) enum WolServiceRequest {
     /// `0x007864C0`: API+0x14 with the selected record, the nickname and
     /// password copied into it (+0xE4/+0xEE) and the changed byte. VERA
     /// online: an empty password enters as a guest or, with `remember`, as
-    /// the account this computer remembers (docs/lobby-protocol.md
+    /// the account this computer remembers (docs/en/lobby-protocol.md
     /// "Accounts").
     Connect {
         server: WolServer,
@@ -154,7 +154,7 @@ pub(crate) enum WolServiceRequest {
     /// API+0x24: leave the current channel.
     LeaveChannel,
     /// VERA: a game room's member also joins the public lobby to look round
-    /// it, staying in the room (docs/lobby-protocol.md "Visiting the lobby").
+    /// it, staying in the room (docs/en/lobby-protocol.md "Visiting the lobby").
     VisitLobby,
     /// VERA: the visitor leaves the public lobby for their room.
     EndVisit,
@@ -282,7 +282,7 @@ pub(crate) struct WolHighScoreRecord {
     pub(crate) coop: u32,
 }
 
-/// VERA online: one running match (docs/lobby-protocol.md "Watching"), with
+/// VERA online: one running match (docs/en/lobby-protocol.md "Watching"), with
 /// what the game list shows and who plays it: one the player can watch, or
 /// one the list shows only as running.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -345,7 +345,7 @@ pub(crate) enum WolServiceEvent {
     RoomReopened(super::lobby::WolJoined),
     /// VERA: the host left and the lobby made `name` the game room's host,
     /// this user or another, with the room renamed for them where it was
-    /// named as games name rooms (`host_changed`, docs/lobby-protocol.md
+    /// named as games name rooms (`host_changed`, docs/en/lobby-protocol.md
     /// "Host handover").
     HostChanged {
         name: String,
@@ -668,6 +668,8 @@ impl WolVisit {
     /// silent limit): the dialog path shows `[0xB77AD0]` and returns 0;
     /// the silent path goes on to `0x10F`.
     fn connect_failed(&mut self) -> WolStep {
+        crate::util::android_autofill::cancel();
+        crate::util::android_credentials::clear_loaded();
         match self.flow.take() {
             Some(flow) if flow.auto => WolStep::AutoLoginFailed,
             _ => self.failed_login_box(),
@@ -1041,7 +1043,7 @@ pub(super) fn begin_connect(state: &mut AppState) {
         Some(server) => connect(&mut state.frontend, server, false, persona.locale),
         None => {
             visit.flow = None;
-            visit.failed_login_box()
+            visit.connect_failed()
         }
     };
     apply(state, step);
@@ -1566,6 +1568,7 @@ fn connected_persona(
 /// `0x007864C0`'s success continuation (`0x00786795..0x00786A48`), up to
 /// the locale wait.
 fn connect_succeeded(state: &mut AppState) {
+    crate::util::android_autofill::commit();
     // 0xC4 closes. API+0xD4(0x10010) has no service request.
     if let Some(visit) = state.frontend.wol.as_mut() {
         visit.page = WolPage::Backdrop { wait: None };

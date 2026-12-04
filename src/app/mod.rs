@@ -211,7 +211,7 @@ pub struct App {
     /// use the command-line screen fields as its current-value defaults.
     startup_options: crate::app::frontend::startup_options::RetailStartupOptions,
     spawn_request: Option<crate::app::frontend::cncnet_spawn::SpawnRequest>,
-    /// `-SPAWN`: where the launch result is written (docs/spawn.md).
+    /// `-SPAWN`: where the launch result is written (docs/en/spawn.md).
     spawn_result_path: Option<std::path::PathBuf>,
     /// `-SPAWN` refused for its `ExpectedRulesDigest`: this game's rules
     /// parts, which the launch result names.
@@ -229,7 +229,7 @@ pub struct App {
     dispatching_touch: bool,
     #[cfg(target_os = "android")]
     android_pointer: input::android_mouse::PointerTracker,
-    /// docs/sim-thread.md: window events that came while a tick was on the
+    /// docs/en/sim-thread.md: window events that came while a tick was on the
     /// simulation thread, in order, for the pass that finds it back
     /// ([`Self::release_held_events`]).
     held_window_events: Vec<(winit::window::WindowId, winit::event::WindowEvent)>,
@@ -401,7 +401,7 @@ impl App {
     }
 
     /// The event loop's proxy, which a tick on the simulation thread wakes
-    /// when it ends (docs/sim-thread.md).
+    /// when it ends (docs/en/sim-thread.md).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn set_sim_wake(&mut self, proxy: winit::event_loop::EventLoopProxy<()>) {
         self.sim_wake = Some(proxy);

@@ -460,7 +460,7 @@ pub(super) fn dispatch_draw_passes(
     // canvas heights, and one pixel per source pixel in every theme.
     //
     // The battlefield's rect is in the composition's pixels, the window's
-    // (`docs/zoom-one-pass.md`); the frame's own without an Options zoom.
+    // (`docs/en/zoom-one-pass.md`); the frame's own without an Options zoom.
     let [tac_x, tac_y, tac_w, tac_h] = renderer.frame_to_composition(
         &frontend.screen,
         crate::app::input::camera::tactical_viewport_px(
@@ -827,7 +827,7 @@ pub(super) fn dispatch_draw_passes(
             // after Ground2, before Air3/Top4 and the late Extras sweep.
             // Its producer projects each anchor by the wheel zoom into frame
             // pixels: at the original's zoom it draws through the surface
-            // camera, and in a zoomed frame (`docs/zoom-one-pass.md`), whose
+            // camera, and in a zoomed frame (`docs/en/zoom-one-pass.md`), whose
             // world camera would scale it by the wheel zoom again, through
             // the UI camera, which scales frame pixels by the Options zoom.
             super::object_extras::draw_building_status_text(
@@ -1071,7 +1071,7 @@ pub(super) fn dispatch_draw_passes(
     }
     // BandBox6DA180 is between the two rally passes (native6D46BD), in
     // frame pixels through the UI camera at every zoom
-    // (`docs/zoom-one-pass.md`).
+    // (`docs/en/zoom-one-pass.md`).
     let drag_tex = match_state
         .match_presentation
         .selection_overlay
@@ -1172,7 +1172,7 @@ pub(super) fn dispatch_draw_passes(
     // Every world/depth/destination operation is done. The frame's
     // screen-fixed layers follow, drawn over the battlefield at the
     // composition's pixels with the UI camera, which scales frame pixels by
-    // the Options zoom (`docs/zoom-one-pass.md`).
+    // the Options zoom (`docs/en/zoom-one-pass.md`).
     drop(pass);
     let frame_depth = renderer.depth_target.view();
     let health_cameras = data
@@ -1376,13 +1376,14 @@ pub(super) fn dispatch_draw_passes(
             target_os = "android",
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         )))]
-        let hud_area: Option<(u32, u32, u32, u32)> = None;
+        let hud_area: Option<crate::ui::sidebar::Rect> = None;
         match hud_area {
             #[cfg(any(
                 target_os = "android",
                 all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
             ))]
             Some(area) => surface.composite_area(
+                renderer.gpu.queue(),
                 &mut pass,
                 renderer.frame_scale(&frontend.screen),
                 (target_width, target_height),

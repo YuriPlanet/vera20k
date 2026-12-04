@@ -1176,7 +1176,12 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     }
     // T38 `0x006FC705`. Its REARM arm needs `+0x2AC == target`, which T4
     // already answered, so it returns ILLEGAL.
-    if query.high_flying() && !weapon.projectile.aa {
+    let high_flying = query.high_flying();
+    // A bunker can retain an air shot during its firing animation. Check
+    // the live target again if it lands or the order changes before release.
+    if (high_flying && !weapon.projectile.aa)
+        || (!high_flying && facts.weapon_index == super::combat_weapon::BUNKER_AIR_WEAPON)
+    {
         return Illegal;
     }
     // T39 `0x006FC73C`.

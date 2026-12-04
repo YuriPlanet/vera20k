@@ -594,7 +594,7 @@ pub struct SuperWeaponInstance {
     ares_charge_origin_frame: Option<i32>,
     /// The building whose shot the native charge timer above is counting:
     /// VERA's Superweapon Limit (`SuperWeaponPerBuilding=`,
-    /// `docs/superweapon-limit.md`). `None` while no such building exists or
+    /// `docs/en/superweapon-limit.md`). `None` while no such building exists or
     /// the key is off, and then the timer is the house's one charge as in
     /// gamemd.
     #[serde(default)]
@@ -3085,7 +3085,7 @@ pub(crate) fn update_owned_supers(
 }
 
 /// VERA's Superweapon Limit (`SuperWeaponPerBuilding=`,
-/// `docs/superweapon-limit.md`): each of `owner`'s live buildings of such a
+/// `docs/en/superweapon-limit.md`): each of `owner`'s live buildings of such a
 /// type charges its own shot of each Super it provides
 /// ([`SuperWeaponInstance::set_building_count`]). The hold and grant passes
 /// call it last, once they have decided which Supers stay granted; a held

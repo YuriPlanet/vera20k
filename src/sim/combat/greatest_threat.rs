@@ -90,9 +90,10 @@ use std::ops::ControlFlow;
 use super::combat_targeting::AttackerSnapshot;
 use super::combat_weapon::{
     AttackerFacts, SelectedWeapon, attacker_facts, controlled_transport_house, current_weapon,
-    get_weapon, is_ally_by_object, is_armed, is_occupied, occupied_reach_cells,
+    get_weapon, get_weapon_against, is_ally_by_object, is_armed, is_occupied, occupied_reach_cells,
     passive_scan_class_bits, primary_warhead_spares_medium_and_wood, resolve_selected_weapon,
-    resolve_weapon_index, techno_target_facts, weapon_damage_value, what_weapon_should_i_use,
+    resolve_weapon_index_against, techno_target_facts, weapon_damage_value,
+    what_weapon_should_i_use,
 };
 use super::threat_mask::{self, InfantryScanner};
 use super::threat_range::{ScanRange, scan_range};
@@ -1370,8 +1371,9 @@ fn disguise_detection_roll(
     rules: &RuleSet,
 ) -> bool {
     let roll = rng.next_range_i32_inclusive(0, 99);
+    // VERA improvement: VERA AI's own chance (docs/en/vera-ai.md).
     roll <= house.map_or(0, |house| {
-        house.difficulty_value(&rules.general.disabled_disguise_detection_percent)
+        house.difficulty_value(house.ai_rules(rules).disabled_disguise_detection_percent())
     })
 }
 
@@ -1534,7 +1536,17 @@ pub(crate) fn greatest_threat(
         attacker,
         attacker_obj,
         facts,
-        |index| get_weapon(scanner, attacker_obj, index, entities, rules, interner),
+        |index| {
+            get_weapon_against(
+                scanner,
+                attacker_obj,
+                index,
+                entities,
+                rules,
+                interner,
+                None,
+            )
+        },
         standing.human,
         healer,
         scanner,
@@ -2585,13 +2597,14 @@ fn reaches_from_nearby_cell(
     // slot with none (a map type without a weapon) instead.
     let Some(weapon) = (weapon_index >= 0)
         .then(|| {
-            get_weapon(
+            get_weapon_against(
                 ctx.scanner,
                 ctx.attacker_obj,
                 weapon_index,
                 ctx.entities,
                 ctx.rules,
                 ctx.interner,
+                Some(super::TargetKind::Entity(candidate.stable_id())),
             )
         })
         .flatten()
@@ -2663,29 +2676,32 @@ fn evaluate_candidate(
     // path. Native tests a null WeaponType apart from its slot elsewhere (the
     // candidate's current weapon, `0x006F85D3..0x006F85DD`), so the pair can
     // diverge only on that data error.
+    let target = Some(super::TargetKind::Entity(candidate.stable_id()));
     let weapon_index = what_weapon_should_i_use(
         ctx.rules,
         ctx.attacker_obj,
         scanner_facts,
         Some(&candidate_facts),
         |index| {
-            get_weapon(
+            get_weapon_against(
                 ctx.scanner,
                 ctx.attacker_obj,
                 index,
                 ctx.entities,
                 ctx.rules,
                 ctx.interner,
+                target,
             )
         },
     );
-    let selected = resolve_weapon_index(
+    let selected = resolve_weapon_index_against(
         ctx.rules,
         ctx.scanner,
         ctx.attacker_obj,
         weapon_index,
         ctx.entities,
         ctx.interner,
+        target,
     );
     // G2b — GetFireError without range, immediately after SelectWeapon
     // (6F7CDB..6F7CF1). Its native cell getters can move the shared dummy even
@@ -2876,7 +2892,7 @@ fn evaluate_candidate(
     if ctx.harvester_immune && ctx.harvester_unit_ids.contains(&candidate.type_ref()) {
         return None;
     }
-    // VERA: No Harvester Auto-Attack (`docs/no-harvester-auto-attack.md`)
+    // VERA: No Harvester Auto-Attack (`docs/en/no-harvester-auto-attack.md`)
     // refuses its harvesters in the truce's slot, without the truce bit or
     // its area-damage skip (`0x00489710`), so they are left out of every scan
     // but still hurt.

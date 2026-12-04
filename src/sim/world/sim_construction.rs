@@ -371,6 +371,7 @@ impl Simulation {
     // and spread (queue, direction, variant, TIBTRE); the building damage-fire
     // type and start frame; a Smoke system's children's AI
     // (`ParticleSystemStore::system_and_rng_mut`).
+    #[cfg(all(test, tests_sim_world_p_s))]
     pub(crate) fn bridge_rng(&mut self) -> &mut SimRng {
         &mut self.scenario_rng
     } // bridge collapse/debris/explosion
@@ -470,7 +471,7 @@ pub fn take_looks(entities: &mut EntityStore, anims: &mut AnimStore) -> ChangedL
 
 impl Simulation {
     /// The copy of the world drawing reads while this one ticks elsewhere
-    /// (docs/sim-thread.md). It shares no storage with this world:
+    /// (docs/en/sim-thread.md). It shares no storage with this world:
     ///
     /// - it holds no objects (its entity store is [`EntityStore::detached`];
     ///   the presentation frame holds their draw records), and none of the
