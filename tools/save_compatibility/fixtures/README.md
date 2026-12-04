@@ -47,6 +47,7 @@ and executes the saved command before it accepts the fixture.
 | `vera-commander-7c6657113.sav` | `7c6657113` (Brutal VERA commander) | `skirmish` |
 | `ra2-drop-640d23603.sav` | `640d23603` (RA2 deployment sound) | `skirmish` |
 | `ra2-drop-164fa3ba3.sav` | `164fa3ba3` (commander and RA2 deployment sound) | `skirmish` |
+| `main-a37147b3f.sav` | `a37147b3f` (extension switches, PR #5524) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -99,6 +100,10 @@ fetch `pull/5388/head` before checking it out. It adds the extra storms,
 layout `0xD7451610`. The VERA AI writer `96902ab33` adds the AI each House
 plays, layout `0xE1C54EBA`. The commander writer at `7c6657113` uses layout
 `0xCB17F74B` and retains each Brutal house’s controller and scouting state.
+The extension-switch writer at `a37147b3f` stores each processed rules
+layer’s Phobos key reads and the Phobos launch setting, layout `0xC6F91C13`.
+Older writers stored neither: their games played with Phobos decided by no
+key and the setting Auto, which the conversion restores.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
