@@ -31,6 +31,7 @@ fn seat(rules: &RuleSet, name: &str, human: bool, original_ai: bool) -> Normaliz
         },
         commander: None,
         original_ai,
+        previous_vera: false,
     }
 }
 
@@ -120,5 +121,92 @@ fn only_brutal_vera_computer_seats_play_the_commander() {
     assert!(house(&sim, "Brutal").plays_commander());
     for name in ["Human", "Original", "Medium", "Easy"] {
         assert!(!house(&sim, name).plays_commander(), "{name}");
+    }
+}
+
+#[test]
+fn brutal_vera_plays_with_the_players_cash_ore_refunds_and_combat_multipliers() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nMultiplayerAICM=400,0,0\nAIVirtualPurifiers=4,2,0\nPurifierBonus=.25\nRefundPercent=50%\n\
+         [Countries]\n0=Russians\n[Russians]\nSide=Nod\n\
+         [Easy]\nArmor=1.2\nROF=.8\nBuildTime=.8\n[Normal]\nArmor=1.0\nROF=1.0\nBuildTime=1.0\n\
+         [BuildingTypes]\n0=REF\n1=PUR\n[REF]\nStrength=500\nCost=1000\n\
+         [PUR]\nStrength=500\nOrePurifier=yes\n[Tiberiums]\n0=Riparius\n[Riparius]\nValue=20\n[Clear]\nBuildable=yes\n",
+    )).unwrap();
+    let mut previous = seat(&rules, "Previous", false, false);
+    previous.previous_vera = true;
+    let mut sim = launched(
+        &rules,
+        &[
+            seat(&rules, "Human", true, false),
+            seat(&rules, "Brutal", false, false),
+            seat(&rules, "Original", false, true),
+            previous,
+        ],
+    );
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let start = house(&sim, "Human").economy().available_money();
+    assert!(start > 0);
+    let human_biases = house(&sim, "Human").scalar_difficulty_biases();
+    assert_eq!(
+        &house(&sim, "Brutal").scalar_difficulty_biases()[..7],
+        &human_biases[..7]
+    );
+    assert_ne!(
+        house(&sim, "Original").rof_bias(),
+        house(&sim, "Human").rof_bias()
+    );
+    assert_eq!(house(&sim, "Brutal").difficulty(), HouseDifficulty::Hard);
+    let policy = sim.session.rule_policy();
+    super::apply_skirmish_ai_opening_credits(&mut sim.houses, &rules, policy);
+    for (name, x, cash, ore, refund) in [
+        ("Human", 8, start, 160, 500),
+        ("Brutal", 10, start, 160, 500),
+        ("Original", 15, start * 5, 320, 1000),
+        ("Previous", 20, start * 5, 320, 1000),
+    ] {
+        let refinery = sim
+            .spawn_object("REF", name, x, 8, 0, &rules)
+            .unwrap_or_else(|| panic!("could not place {name}'s refinery at ({x}, 8)"));
+        assert_eq!(
+            house(&sim, name).economy().available_money(),
+            cash,
+            "{name}"
+        );
+        assert_eq!(
+            crate::sim::production::techno_refund(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                &rules,
+                refinery,
+            ),
+            Some(refund),
+            "{name}"
+        );
+        for bonus in [0, 40] {
+            if bonus != 0 {
+                sim.spawn_object("PUR", name, x, 12, 0, &rules).unwrap();
+            }
+            let before = house(&sim, name).economy().available_money();
+            crate::sim::miner::pay_refinery_owner(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &mut sim.houses,
+                &rules,
+                refinery,
+                crate::rules::tiberium_type::TiberiumTypeId(0),
+                8,
+            );
+            assert_eq!(
+                house(&sim, name).economy().available_money() - before,
+                ore + bonus,
+                "{name}"
+            );
+        }
     }
 }

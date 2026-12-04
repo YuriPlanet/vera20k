@@ -48,6 +48,8 @@ and executes the saved command before it accepts the fixture.
 | `ra2-drop-640d23603.sav` | `640d23603` (RA2 deployment sound) | `skirmish` |
 | `ra2-drop-164fa3ba3.sav` | `164fa3ba3` (commander and RA2 deployment sound) | `skirmish` |
 | `main-a37147b3f.sav` | `a37147b3f` (extension switches, PR #5524) | `skirmish` |
+| `brutal-queues-e54fc3786.sav` | `e54fc3786` (Brutal VERA player queues) | `commander` |
+| `brutal-queues-a4464d4c8.sav` | `a4464d4c8` (player queues and NPatch side rules) | `commander` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -133,3 +135,11 @@ serialize their type families from a HashMap. Two independent writes put
 Animation first in one file and Vehicle first in the other. Their headers,
 rules hashes and restored results matched. `SHA256SUMS` identifies the
 specific bytes frozen for the tests.
+
+The `commander` case uses the game's compressed save format for a partially paid
+APC in Brutal VERA's vehicle queue.
+The writer and the desktop loading test check that the APC, its progress and
+its unpaid balance survive loading. The production test also exercises a
+script taking over the same queue during construction.
+Two runs can store the processed INI keys in a different order. The checksum
+identifies the committed save.

@@ -8,7 +8,6 @@ fn native() -> &'static Value {
 fn point<const N: usize>(v: &Value) -> [i32; N] {
     std::array::from_fn(|i| v[i].as_i64().unwrap() as i32)
 }
-#[cfg(not(feature = "phobos"))]
 fn coord(v: &Value) -> DriveCoord {
     let [x, y, z] = point(v);
     DriveCoord { x, y, z }
@@ -25,13 +24,11 @@ fn viewport(v: &Value) -> SurfaceLineViewport {
 }
 fn style() -> FlareStyle {
     FlareStyle {
-        #[cfg(feature = "phobos")]
         color: [255, 0, 0],
-        #[cfg(feature = "phobos")]
         z_adjust: 0,
+        phobos: false,
     }
 }
-#[cfg(not(feature = "phobos"))]
 fn draws(row: &Value) -> Vec<SurfaceDraw> {
     let input = &row["input"];
     let view = viewport(input);
@@ -81,7 +78,6 @@ fn draws(row: &Value) -> Vec<SurfaceDraw> {
     result
 }
 
-#[cfg(not(feature = "phobos"))]
 #[test]
 fn original_beam_commands_match_color_boundaries_offsets_strength_and_cumulative_depth() {
     assert_eq!(native()["cases"].as_array().unwrap().len(), 18);
@@ -188,16 +184,90 @@ fn composite_preserves_opaque_beam_order_and_advances_only_the_shared_main_draws
     let view = viewport(&native()["cases"][0]["input"]);
     let mut shades = AirstrikeShades::default();
     for ms in [0, 128] {
-        shades.step(&calls, &main.draws());
+        shades.step(&calls, &main.draws(), false);
         let result = composite(&calls, ms, &shades, view);
         // Phobos's hook at 0x007058F6 resumes past the stock draw at
         // 0x00705905 and draws only its own scale.
-        #[cfg(not(feature = "phobos"))]
         reference.draws().ranged(190, 270);
-        #[cfg(feature = "phobos")]
-        reference.draws().ranged(745, 1000);
         assert_eq!(result.first(), Some(&opaque));
         assert_eq!(result.last(), Some(&opaque));
         assert_eq!(main.logical_state(), reference.logical_state());
+    }
+}
+
+fn phobos_style() -> FlareStyle {
+    FlareStyle {
+        color: [0, 0, 255],
+        z_adjust: -5,
+        phobos: true,
+    }
+}
+
+#[test]
+fn phobos_step_draws_its_own_main_range() {
+    let mut shades = AirstrikeShades::default();
+    let main = MainRng::new(31);
+    let reference = MainRng::new(31);
+    let calls = [TacticalLineCall::Designation {
+        id: 7,
+        coords: [
+            DriveCoord {
+                x: 5248,
+                y: 5248,
+                z: 0,
+            },
+            DriveCoord {
+                x: 5504,
+                y: 5248,
+                z: 0,
+            },
+        ],
+        style: phobos_style(),
+    }];
+    shades.step(&calls, &main.draws(), true);
+    reference.draws().ranged(745, 1000);
+    assert_eq!(main.logical_state(), reference.logical_state());
+}
+
+#[test]
+fn phobos_geometry_scales_the_line_and_keeps_the_unscaled_dot() {
+    let view = viewport(&native()["cases"][0]["input"]);
+    let from = DriveCoord {
+        x: 5248,
+        y: 5248,
+        z: 100,
+    };
+    let to = DriveCoord {
+        x: 5504,
+        y: 5248,
+        z: 0,
+    };
+    let draws = geometry(from, to, 745, phobos_style(), view);
+    let dot_words: Vec<_> = draws
+        .iter()
+        .filter_map(|draw| match draw {
+            SurfaceDraw::OpaqueRect { word, .. } => Some(*word),
+            _ => None,
+        })
+        .collect();
+    // The target end is lower, where retail draws no dot; Phobos draws it
+    // with the unscaled RGB565 color.
+    assert_eq!(dot_words, [0x001F; 4]);
+    let line_rgb: Vec<_> = draws
+        .iter()
+        .filter_map(|draw| match draw {
+            SurfaceDraw::Line(line) => match line.blend {
+                SurfaceLineBlend::Mix { rgb, .. } => Some(rgb),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert!(!line_rgb.is_empty());
+    assert!(line_rgb.iter().all(|rgb| *rgb == [0, 0, 189]));
+    for draw in &draws {
+        if let SurfaceDraw::Line(line) = draw {
+            assert_eq!(line.z_adjust[0], line.z_adjust[1], "one beam depth");
+        }
     }
 }

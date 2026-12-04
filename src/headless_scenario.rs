@@ -120,6 +120,7 @@ impl HeadlessScenario {
             difficulty: crate::sim::house_state::HouseDifficulty::Normal,
             commander: None,
             original_ai: false,
+            previous_vera: false,
         };
         let runtime = &mut self.runtime;
         crate::sim::scenario_bootstrap::populate_launch_houses(

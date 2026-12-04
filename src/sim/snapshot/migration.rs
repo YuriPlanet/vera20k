@@ -152,6 +152,10 @@ const PHOBOS_INPUTS: u32 = 0xC6F9_1C13;
 // Older worlds hold none: no side-indexed gate, the stock wall overlays, the
 // stock Random bound and no Ares SideExt read under NPatch.
 const NPATCH_SIDE_FEATURES: u32 = 0xE1B2_6E8B;
+// The first player-queue writer predates the NPatch side fields. It already
+// stored the commander-order bit alongside the local completion flag.
+const COMMANDER_FACTORY_ORDERS: u32 = 0xCBE3_C4AD;
+const COMMANDER_ORDERS_AND_NPATCH_SIDES: u32 = 0x9528_E5DF;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -169,6 +173,8 @@ pub enum MigrationError {
     AlreadyCurrent,
     #[error("unexpected bytes after the saved world")]
     TrailingBytes,
+    #[error("the older factory record contains an invalid completion flag")]
+    InvalidFactoryCompletion,
     #[error("entity {0} has an invalid saved map tunnel or path cursor")]
     InvalidTunnelTransit(u64),
     #[error(transparent)]
@@ -185,7 +191,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == NPATCH_SIDE_FEATURES
+        && snapshot_layout() == COMMANDER_ORDERS_AND_NPATCH_SIDES
 }
 
 fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -999,12 +1005,13 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_SIDE_FIELDS,
             NPATCH_SIDE_EXTENSION_FLAG,
         ],
-        COMMANDER_AND_BUILDING_DROP => &[
-            PHOBOS_KEYS,
-            NPATCH_SIDE_FIELDS,
-            NPATCH_SIDE_EXTENSION_FLAG,
-        ],
-        PHOBOS_INPUTS => &[NPATCH_SIDE_FIELDS, NPATCH_SIDE_EXTENSION_FLAG],
+        COMMANDER_AND_BUILDING_DROP => {
+            &[PHOBOS_KEYS, NPATCH_SIDE_FIELDS, NPATCH_SIDE_EXTENSION_FLAG]
+        }
+        PHOBOS_INPUTS | COMMANDER_FACTORY_ORDERS => {
+            &[NPATCH_SIDE_FIELDS, NPATCH_SIDE_EXTENSION_FLAG]
+        }
+        NPATCH_SIDE_FEATURES => &[],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -1012,7 +1019,13 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
         // Each appended variant kept the older tags in place.
         absent_variants: match source {
             V0_3_8_AND_0_3_9 => &[("LocomotorKind", "Mech"), ("WeaponSlot", "BunkerAir")],
-            BUNKER_AIR | VERA_AI_COMMANDER | RA2_BUILDING_DROP | COMMANDER_AND_BUILDING_DROP => &[],
+            BUNKER_AIR
+            | VERA_AI_COMMANDER
+            | RA2_BUILDING_DROP
+            | COMMANDER_AND_BUILDING_DROP
+            | PHOBOS_INPUTS
+            | COMMANDER_FACTORY_ORDERS
+            | NPATCH_SIDE_FEATURES => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -1024,7 +1037,9 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
 /// only its stock Arctic setting and latch. Keep both exactly as saved.
 pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != NPATCH_SIDE_FEATURES {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
+        || target != COMMANDER_ORDERS_AND_NPATCH_SIDES
+    {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -1043,6 +1058,20 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
             save_codec::deserialize_previous(bytes, previous, &mut missing_fields)?;
         if !remainder.is_empty() {
             return Err(MigrationError::TrailingBytes);
+        }
+        if preamble.layout != COMMANDER_FACTORY_ORDERS
+            && snapshot
+                .sim
+                .production
+                .factories()
+                .holders_insertion_ordered()
+                .any(|(_, factory)| {
+                    factory
+                        .object()
+                        .is_some_and(|object| object.commander_order)
+                })
+        {
+            return Err(MigrationError::InvalidFactoryCompletion);
         }
         GameSnapshot::validate_admitted(&mut snapshot)?;
         let resources = snapshot.require_player_resources()?;
@@ -1146,7 +1175,23 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), NPATCH_SIDE_FEATURES);
+        assert_eq!(snapshot_layout(), COMMANDER_ORDERS_AND_NPATCH_SIDES);
+    }
+
+    #[test]
+    fn previous_factory_completion_bytes_need_no_rewrite() {
+        crate::test_fixture::on_game_stack(|| {
+            let original = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/current-npatch-side.sav",
+            );
+            let preamble = GameSnapshot::read_preamble(&original).unwrap();
+            assert_eq!(preamble.layout, NPATCH_SIDE_FEATURES);
+            let prefix = save_codec::serialize(&preamble).unwrap().len();
+            let mut updated = original.to_vec();
+            migrate(&mut updated).unwrap();
+            assert_eq!(&updated[prefix..], &original[prefix..]);
+            GameSnapshot::load_with_resources(&updated).unwrap();
+        });
     }
 
     #[test]
@@ -1207,7 +1252,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != NPATCH_SIDE_FEATURES
+            || snapshot_layout() != COMMANDER_ORDERS_AND_NPATCH_SIDES
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

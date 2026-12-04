@@ -3134,6 +3134,15 @@ mod ini_trigger_tests;
 #[path = "ext_modules_decide_tests.rs"]
 mod decide_tests;
 
+#[cfg(all(test, tests_sim_c_g, tests_sim_production))]
+pub(crate) fn veto_queued_type_for_test(handle: u32) -> Vec<u8> {
+    decide_tests::module(
+        vera20k_wasm_ext::decide::EVENT_PRODUCTION_QUEUED,
+        decide_tests::REFUSE,
+        type_ref(vera20k_wasm_ext::NAME_TECHNO_TYPE, handle),
+    )
+}
+
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_flight_tests.rs"]
 mod flight_tests;
