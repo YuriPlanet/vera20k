@@ -1577,7 +1577,21 @@ pub(crate) fn exit_building(
         .get(&owner)
         .is_some_and(|house| house.plays_commander());
     let site = match (site, commander) {
-        ((0, 0), true) => match open_site(sim, rules, owner, ty) {
+        ((0, 0), true) => match open_site(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.map,
+            rules,
+            owner,
+            ty,
+        ) {
             Some(open) => {
                 if let Some(index) = node
                     && let Some(house) = sim.houses.get_mut(&owner)
@@ -1662,7 +1676,16 @@ const OPEN_SITE_REACH: i32 = 20;
 /// does not, so on a cramped or hilly base a big building still finds room.
 /// None for a naval type.
 fn open_site(
-    sim: &Simulation,
+    bounds: Option<PlayfieldBounds>,
+    placement_depth: u32,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    houses: &Houses,
+    map: &crate::sim::world::WorldMap,
     rules: &RuleSet,
     owner: InternedId,
     ty: &ObjectType,
@@ -1670,7 +1693,7 @@ fn open_site(
     if ty.naval {
         return None;
     }
-    let house = sim.houses.get(&owner)?;
+    let house = houses.get(&owner)?;
     let center = match house.base_plan_center() {
         (0, 0) => house.base_origin(),
         center => center,
@@ -1678,14 +1701,14 @@ fn open_site(
     if center == (0, 0) {
         return None;
     }
-    let terrain = sim.map.resolved_terrain.as_ref()?;
+    let terrain = map.resolved_terrain.as_ref()?;
     let level = |x: i32, y: i32| {
         i32::from(crate::sim::cell_rect::get_cellclass_fallback(Some(terrain), x, y).signed_level())
     };
     let center = (i32::from(center.0), i32::from(center.1));
     let center_level = level(center.0, center.1);
     let (width, height) = crate::sim::ai_base_site::foundation_size(ty);
-    let name = sim.interner.resolve(owner);
+    let name = interner.resolve(owner);
     for reach in 0..=OPEN_SITE_REACH {
         for dy in -reach..=reach {
             for dx in -reach..=reach {
@@ -1705,18 +1728,18 @@ fn open_site(
                     continue;
                 }
                 if !can_place_building_at(
-                    sim.playfield_bounds(),
-                    sim.object_placement_scope_depth(),
-                    &sim.substrate.occupancy,
-                    &sim.substrate.raw_cell_occupation,
-                    &sim.substrate.entities,
-                    &sim.interner,
-                    &sim.terrain_objects,
-                    &sim.session,
-                    &sim.debug_tools,
-                    &sim.houses,
+                    bounds,
+                    placement_depth,
+                    &substrate.occupancy,
+                    &substrate.raw_cell_occupation,
+                    &substrate.entities,
+                    interner,
+                    terrain_objects,
+                    session,
+                    debug_tools,
+                    houses,
                     Some(terrain),
-                    sim.map.overlay_grid.as_ref(),
+                    map.overlay_grid.as_ref(),
                     rules,
                     Some(rules.overlay_registry()),
                     ty,
@@ -1736,15 +1759,29 @@ fn open_site(
                             return true;
                         };
                         inner
-                            || sim
-                                .substrate
+                            || substrate
                                 .occupancy
                                 .first_building_on_layer(cx, cy, MovementLayer::Ground)
                                 .is_none()
-                                && !sim.terrain_objects.cell_index().contains_key(&(cx, cy))
+                                && !terrain_objects.cell_index().contains_key(&(cx, cy))
                     })
                 });
-                if ring_free && sim.is_within_build_area(rules, name, ty, ux, uy) {
+                if ring_free
+                    && crate::sim::production::is_within_build_area(
+                        &substrate.occupancy,
+                        &substrate.entities,
+                        interner,
+                        session,
+                        debug_tools,
+                        alliances,
+                        houses,
+                        rules,
+                        name,
+                        ty,
+                        ux,
+                        uy,
+                    )
+                {
                     return Some((sx, sy));
                 }
             }

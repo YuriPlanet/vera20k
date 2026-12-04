@@ -1626,11 +1626,12 @@ pub struct GeneralRules {
     /// respond to an unforced scatter.
     pub player_scatter: bool,
     /// `PlayerReturnFire=` from `[CombatDamage]` (`Rules+0x17EC`, read at
-    /// `0x0066CEBD`). When set, a human's objects retaliate on every mission;
-    /// unset (the constructor's value and stock `rulesmd.ini:899`), they do so
-    /// only on Guard, Area Guard or Patrol (`ShouldRetaliate 0x007089F7`),
-    /// and a human's building hit by a non-Aircraft source turns its `+0x388`
-    /// at random instead of taking the source (`0x00442A1B`).
+    /// `0x0066CEBD`). When set, the current mission does not restrict a
+    /// player's return fire. With the stock default of `no`, retail admits
+    /// Guard, Area Guard and Patrol (`ShouldRetaliate 0x007089F7`). VERA
+    /// also lets units on attack-move respond to a neutral attacker. A
+    /// player's building hit by a non-Aircraft source retains the random
+    /// `+0x388` turn with the default setting (`0x00442A1B`).
     pub player_return_fire: bool,
     /// `Scatter=` from `[IQ]` — the house IQ level at or above which an
     /// occupant answers an *unforced* cell scatter. Stock `rulesmd.ini:3164`

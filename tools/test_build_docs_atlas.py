@@ -25,6 +25,12 @@ class BuildDocsAtlasTest(unittest.TestCase):
                 "# 在 arm64 上构建\n\n用 cargo 构建。\n\n## 构建\n\n运行 cargo。\n",
                 encoding="utf-8",
             )
+            for lang in ("de", "ar", "ru", "sv", "th", "tr"):
+                (docs / lang).mkdir()
+                (docs / lang / "aarch64-linux.md").write_text(
+                    f"# {lang}\n\nText {lang}.\n", encoding="utf-8"
+                )
+            (docs / "index.md").write_text("# Docs\n", encoding="utf-8")
             env = os.environ.copy()
             env["VERA_DOCS_ROOT"] = str(docs)
 
@@ -47,6 +53,8 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertNotIn("langContent", data)
             self.assertEqual(translation["contentId"], canonical["id"])
             self.assertIn("zh-CN/aarch64-linux.md", data["langMeta"])
+            self.assertEqual(data["stats"]["enFlat"], 1)
+            self.assertEqual(data["stats"]["entryPages"], 1)
 
             pack = json.loads(
                 (docs / "atlas-content" / f"{canonical['contentId']}.json").read_text(
@@ -57,14 +65,75 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertIn("zh-CN/aarch64-linux.md", pack["contents"])
             self.assertIn("Build with cargo.", pack["contents"]["en/aarch64-linux.md"])
             self.assertIn("用 cargo 构建。", pack["contents"]["zh-CN/aarch64-linux.md"])
+            self.assertTrue(canonical["contentHash"])
+            self.assertEqual(canonical["contentHash"], pack["version"])
+            self.assertNotEqual(pack["version"], data["version"])
+
+            langs = {"en", "de", "zh-CN", "ar", "ru", "sv", "th", "tr"}
+            self.assertEqual(set(data["searchPacks"]), langs)
+            for lang in langs:
+                spec = data["searchPacks"][lang]
+                self.assertEqual(spec["count"], 1)
+                name = "atlas-search.json" if lang == "en" else f"atlas-search.{lang}.json"
+                self.assertTrue((docs / name).is_file())
 
             search = json.loads((docs / "atlas-search.json").read_text(encoding="utf-8"))
             self.assertEqual([doc_id for doc_id, _ in search["docs"]], [canonical["id"]])
             self.assertIn("Build with cargo.", search["docs"][0][1])
+            self.assertEqual(search["version"], data["searchPacks"]["en"]["hash"])
+            self.assertNotEqual(search["version"], data["version"])
 
             data, second_index = build()
             self.assertEqual(first_index, second_index)
             self.assertEqual(data["version"], json.loads(first_index)["version"])
+
+            html = (docs / "docs-atlas.html").read_text(encoding="utf-8")
+            self.assertIn('id="rail-toggle"', html)
+            self.assertIn('id="rail-scrim"', html)
+            self.assertIn("body.rail-open .rail", html)
+            self.assertIn('id="theme-toggle"', html)
+            self.assertIn('html[data-theme="dark"]', html)
+            self.assertIn("vera20k.atlas.theme", html)
+            self.assertIn("en/ 平铺", html)
+            self.assertIn('id="search-lang"', html)
+            for lang in langs:
+                self.assertIn(f'value="{lang}"', html)
+            self.assertIn('id="atlas-tip"', html)
+            self.assertIn("function showAtlasTip", html)
+            self.assertIn('data-tip="${MONO(label)}"', html)
+            self.assertIn(".d-outline button{flex:0 0 auto", html)
+            self.assertIn(".d-outline{padding:10px 30px;max-height:74px;flex-wrap:wrap", html)
+            self.assertNotIn("h1 .cursor{display:none}", html)
+            self.assertIn("h1 .cursor{display:inline-block", html)
+            self.assertIn("line-height:1.35;min-height:0", html)
+            self.assertIn("const RV_MARK", html)
+            self.assertIn('data-rv-mark="ai"', html)
+            self.assertIn('data-rv-mark="human"', html)
+            self.assertIn("AI 已审", html)
+            self.assertIn("人工已审", html)
+
+            (docs / "review-state.json").write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "files": {
+                            "en/aarch64-linux.md": {"status": "ok"},
+                            "zh-CN/aarch64-linux.md": {"status": "todo", "ai": True},
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            data, _ = build()
+            self.assertEqual(data["review"]["version"], 2)
+            english = data["review"]["files"]["en/aarch64-linux.md"]
+            chinese = data["review"]["files"]["zh-CN/aarch64-linux.md"]
+            self.assertEqual(english["status"], "ok")
+            self.assertTrue(english["human"])
+            self.assertFalse(english["ai"])
+            self.assertEqual(chinese["status"], "ok")
+            self.assertTrue(chinese["ai"])
+            self.assertFalse(chinese["human"])
 
 
 if __name__ == "__main__":

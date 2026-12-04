@@ -149,7 +149,7 @@ pub(crate) struct BridgeDamageDrivers<'a> {
     pub(super) rules: &'a RuleSet,
     /// A driver collapsed a span.
     pub(super) collapsed: bool,
-    frame_effects: FrameEffects<'a>,
+    pub(super) frame_effects: FrameEffects<'a>,
 }
 
 impl<'a> BridgeDamageDrivers<'a> {
@@ -239,24 +239,13 @@ impl<'a> BridgeDamageDrivers<'a> {
             DispatchPath::HighDirect | DispatchPath::HighStateMachine => Family::High,
         };
         let result = if path.is_state_machine() {
-            live_publication::run_state_machine(
-                self.sim,
-                self.rules,
-                input,
-                family,
-                &mut self.frame_effects,
-            )
+            self.publication().run_state_machine(input, family)
         } else {
-            live_publication::damage_ordinary(
-                self.sim,
-                self.rules,
-                input,
-                family,
-                &mut self.frame_effects,
-            )
-            .unwrap_or_else(|error| {
-                panic!("ordinary {family:?} bridge publication at {input:?}: {error}")
-            })
+            self.publication()
+                .damage_ordinary(input, family)
+                .unwrap_or_else(|error| {
+                    panic!("ordinary {family:?} bridge publication at {input:?}: {error}")
+                })
         };
         self.collapsed |= result.collapsed;
         result.returned

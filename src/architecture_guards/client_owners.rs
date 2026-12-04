@@ -675,6 +675,7 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("asset_tools/canvas.rs", "OnceLock", 1, BUILT_ONCE),
     ("audio/events.rs", "Once", 1, LOG_ONCE),
     ("audio/theme.rs", "Mutex", 1, LOG_ONCE),
+    ("entry.rs", "Mutex", 1, ANDROID_WORK_DIR),
     ("main.rs", "other", 1, FFI_STATIC),
     ("render/batch.rs", "OnceLock", 1, PROCESS_INPUT),
     ("render/cursor_atlas.rs", "Atomic*", 1, SERIAL),
@@ -733,6 +734,10 @@ const PANIC_HOOK: Why = Why(
     "PANIC_HOOK",
     "the panic hook, or the driver's device-loss callback, reads it: neither has a receiver \
      to reach an owner, and the hook runs on whichever thread panicked",
+);
+const ANDROID_WORK_DIR: Why = Why(
+    "ANDROID_WORK_DIR",
+    "Android launcher commands share the process working directory and must serialize changing it and running in it",
 );
 const NO_RECEIVER: Why = Why(
     "NO_RECEIVER",
@@ -1009,7 +1014,6 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("MatchPresentationState", "sidebar_layout_spec"),
     ("MatchPresentationState", "sidebar_projection"),
     ("MatchPresentationState", "sinking_waterlines"),
-    ("MatchPresentationState", "software_cursor"),
     ("MatchPresentationState", "sound_dialog"),
     ("MatchPresentationState", "sprite_atlas"),
     ("MatchPresentationState", "status_texts"),

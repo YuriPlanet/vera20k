@@ -1424,7 +1424,7 @@ fn advance_in_game_runtime_mode(
             .sync_multiplayer_pause_clock(crate::app::match_runtime::frame_pacer::wall_clock_ms());
         return completed;
     }
-    if let Some(committed) = resume_trigger_movie_frame(state) {
+    if let Some(committed) = resume_interrupted_frame(state, InterruptedFrame::TriggerMovie) {
         return committed;
     }
     crate::app::input::commands::reconcile_paid_super_weapon_cursor(&mut state.match_state);
@@ -2392,36 +2392,20 @@ fn record_replay_frame(log: Option<&mut ReplayLog>, output: &mut SimFrameOutput)
     }
 }
 
-/// Complete the exact frame suspended by ExecuteDoList's message box. Reuse
-/// every output consumer below; neither input admission nor Logic runs again.
-pub(crate) fn resume_after_network_failure(state: &mut AppState) -> bool {
-    advance_one_simulation_frame(
-        state,
-        TickLane::Ordinary,
-        None,
-        FrameResume::ChecksumModal,
-        false,
-    )
-}
-
-pub(crate) fn leave_network_wait(state: &mut AppState) -> bool {
-    advance_one_simulation_frame(
-        state,
-        TickLane::Ordinary,
-        None,
-        FrameResume::NetworkLeave,
-        false,
-    )
+/// Client boundaries that return to an interrupted simulation frame.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InterruptedFrame {
+    ChecksumModal,
+    NetworkLeave,
+    TriggerMovie,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FrameResume {
     None,
-    ChecksumModal,
+    Client(InterruptedFrame),
     NetworkWait,
-    NetworkLeave,
     OutcomeWait,
-    TriggerMovie,
     /// Queue_AI of a network frame whose Logic ran on the simulation thread
     /// (`DeferredClientEffects::hands_off_queue`). It resumes as a network
     /// wait does; the thread's part already counted the frame's cost.
@@ -2438,11 +2422,13 @@ impl FrameResume {
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, crate::sim::world::FrameAdvanceError> {
         match self {
-            Self::ChecksumModal => rt.resume_after_network_failure(effects),
+            Self::Client(InterruptedFrame::ChecksumModal) => {
+                rt.resume_after_network_failure(effects)
+            }
             Self::NetworkWait | Self::QueueHandoff => rt.resume_network_wait(effects),
-            Self::NetworkLeave => rt.leave_network_wait(effects),
+            Self::Client(InterruptedFrame::NetworkLeave) => rt.leave_network_wait(effects),
             Self::OutcomeWait => rt.resume_outcome_wait(effects),
-            Self::TriggerMovie => rt.resume_after_trigger_movie(effects),
+            Self::Client(InterruptedFrame::TriggerMovie) => rt.resume_after_trigger_movie(effects),
             Self::None => rt.advance_frame(due_commands, SIM_TICK_MS, tick_lane, effects),
         }
     }
@@ -3134,27 +3120,35 @@ fn pending_network_wait(sim_runtime: &SimHost) -> bool {
         .is_some_and(|rt| rt.simulation.pending_network_wait())
 }
 
-/// Resume only after the fullscreen owner returns. A missing movie name or
-/// failed open reaches the same check without ever starting a player.
-pub(crate) fn resume_trigger_movie_frame(state: &mut AppState) -> Option<bool> {
-    if !pending_trigger_movie(&state.match_state.sim_runtime) {
-        return None;
+/// Resume the interrupted frame through its ordinary output consumers. A movie
+/// finishes its presentation pass here, once the fullscreen player has returned.
+pub(crate) fn resume_interrupted_frame(
+    state: &mut AppState,
+    source: InterruptedFrame,
+) -> Option<bool> {
+    let movie = source == InterruptedFrame::TriggerMovie;
+    if movie {
+        if !pending_trigger_movie(&state.match_state.sim_runtime) {
+            return None;
+        }
+        if state.movie_player.is_playing() || state.frontend.screen != GameScreen::InGame {
+            return Some(false);
+        }
+        state
+            .platform
+            .frame_pacer
+            .reanchor(super::frame_pacer::wall_clock_ms());
     }
-    if state.movie_player.is_playing() || state.frontend.screen != GameScreen::InGame {
-        return Some(false);
-    }
-    state
-        .platform
-        .frame_pacer
-        .reanchor(super::frame_pacer::wall_clock_ms());
     let committed = advance_one_simulation_frame(
         state,
         TickLane::Ordinary,
         None,
-        FrameResume::TriggerMovie,
-        true,
+        FrameResume::Client(source),
+        movie,
     );
-    finish_frame_pass(state, committed);
+    if movie {
+        finish_frame_pass(state, committed);
+    }
     Some(committed)
 }
 

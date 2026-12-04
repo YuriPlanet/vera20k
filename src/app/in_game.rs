@@ -103,7 +103,8 @@ impl App {
             .runtime()
             .is_some_and(|rt| rt.simulation.pending_network_wait())
         {
-            crate::app::match_runtime::sim_tick::leave_network_wait(state);
+            use crate::app::match_runtime::sim_tick::{InterruptedFrame, resume_interrupted_frame};
+            resume_interrupted_frame(state, InterruptedFrame::NetworkLeave);
         }
         Self::return_disconnected_to_main_menu(state);
     }

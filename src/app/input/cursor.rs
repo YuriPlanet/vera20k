@@ -2438,9 +2438,9 @@ pub(crate) fn current_sidebar_view_hit(
         target_os = "android",
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     ))]
-    if crate::app::mobile_hud::active() {
+    if crate::touch_hud::active() {
         return touch_hud_sidebar_view_hit(
-            crate::app::mobile_hud::column_copy_area(match_state, frame),
+            match_state.match_presentation.radar_aperture(frame),
             cursor_x,
             cursor_y,
         );
