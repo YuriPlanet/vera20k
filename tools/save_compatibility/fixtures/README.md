@@ -106,7 +106,7 @@ layer’s Phobos key reads and the Phobos launch setting, layout `0xC6F91C13`.
 Older writers stored neither: their games played with Phobos decided by no
 key and the setting Auto, which the conversion restores. The RA2 Mode AI
 writer `171074ce0` adds each BuildingType's base defense values, layout
-`0xCF1CB380`.
+`0xCF1CB380`. It is in PR #5673: fetch `pull/5673/head` before checking it out.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
