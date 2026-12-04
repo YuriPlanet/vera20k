@@ -129,6 +129,11 @@ const NPATCH_SENSOR_DEPOSIT: u32 = 0xC2DC_4080;
 // VERA AI stores the AI each House plays (docs/en/vera-ai.md). Older worlds hold
 // none: every House converts to Original AI, the AI those matches played.
 const VERA_AI_PROFILE: u32 = 0xE1C5_4EBA;
+// Brutal VERA AI's commander stores its plan in each House
+// (`HouseState::vera_commander`), beside sim-bench's test handicap
+// (`HouseState::bench_handicap`). Older worlds hold neither: every House
+// retains its team AI and has no benchmark handicap.
+const VERA_AI_COMMANDER: u32 = 0xE24C_384B;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -162,7 +167,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == VERA_AI_PROFILE
+        && snapshot_layout() == VERA_AI_COMMANDER
 }
 
 fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -220,6 +225,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
     const NPATCH_DEPOSIT: (&str, &[&str]) = ("FogState", &["npatch_sensor_deposits"]);
     // VERA AI's per-House AI choice.
     const HOUSE_AI: (&str, &[&str]) = ("HouseState", &["ai_profile"]);
+    // Brutal VERA AI's commander and sim-bench's handicap.
+    const HOUSE_COMMANDER: (&str, &[&str]) = ("HouseState", &["vera_commander", "bench_handicap"]);
     let absent_fields: &'static [_] = match source {
         V0_3_8_AND_0_3_9 | V0_4_0 => &[
             STORM_MORE,
@@ -257,6 +264,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         ALPHA_SHAPE_LISTENER => &[
             STORM_MORE,
@@ -293,6 +301,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         ALTERNATE_THEATER_ART => &[
             STORM_MORE,
@@ -328,6 +337,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         BRIDGE_DECK_AND_FLY_SPIN => &[
             STORM_MORE,
@@ -360,6 +370,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         HOUSE_DEGRADES => &[
             STORM_MORE,
@@ -391,6 +402,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         TS_ICE => &[
             STORM_MORE,
@@ -419,6 +431,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         TERRAIN_DENT => &[
             STORM_MORE,
@@ -446,6 +459,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         TS_LIMPETS => &[
             STORM_MORE,
@@ -471,6 +485,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         TS_ANIM_SOUNDS => &[
             STORM_MORE,
@@ -495,6 +510,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         KRATOS_FLH => &[
             STORM_MORE,
@@ -517,6 +533,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         TS_WEBS => &[
             STORM_MORE,
@@ -535,6 +552,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         WASM_MODULES => &[
             STORM_MORE,
@@ -554,6 +572,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         ART_IMAGE_SWAP => &[
             STORM_MORE,
@@ -571,6 +590,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         MODULES_AND_IMAGE_SWAP => &[
             STORM_MORE,
@@ -589,6 +609,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         CONTROL_POINTS => &[
             STORM_MORE,
@@ -606,6 +627,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         NPATCH_INPUTS => &[
             STORM_MORE,
@@ -624,6 +646,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         MODULES_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -642,6 +665,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         CONTROL_POINTS_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -658,6 +682,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         CLIENT_MESSAGES => &[
             STORM_MORE,
@@ -673,6 +698,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         HELD_ANIMS => &[
             STORM_MORE,
@@ -688,6 +714,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         HELD_DOORS => &[
             STORM_MORE,
@@ -703,6 +730,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         HELD_IMAGES => &[
             STORM_MORE,
@@ -717,6 +745,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         DRIVER_POLICY => &[
             STORM_MORE,
@@ -730,6 +759,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -742,6 +772,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         NPATCH_SETTING => &[
             STORM_MORE,
@@ -758,6 +789,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
         NPATCH_SETTING_AND_SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -768,15 +800,21 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
         ],
-        HOUSE_PRODUCTION_AND_SENSOR_CENTERS => {
-            &[STORM_MORE, HARVESTER_OPTION, NPATCH_DEPOSIT, HOUSE_AI]
-        }
+        HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[
+            STORM_MORE,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+        ],
         NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => {
-            &[STORM_MORE, NPATCH_DEPOSIT, HOUSE_AI]
+            &[STORM_MORE, NPATCH_DEPOSIT, HOUSE_AI, HOUSE_COMMANDER]
         }
-        STORM_INSTANCES => &[NPATCH_DEPOSIT, HOUSE_AI],
-        NPATCH_SENSOR_DEPOSIT => &[HOUSE_AI],
+        STORM_INSTANCES => &[NPATCH_DEPOSIT, HOUSE_AI, HOUSE_COMMANDER],
+        NPATCH_SENSOR_DEPOSIT => &[HOUSE_AI, HOUSE_COMMANDER],
+        VERA_AI_PROFILE => &[HOUSE_COMMANDER],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -792,7 +830,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
 /// only its stock Arctic setting and latch. Keep both exactly as saved.
 pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != VERA_AI_PROFILE {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != VERA_AI_COMMANDER {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -914,7 +952,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), VERA_AI_PROFILE);
+        assert_eq!(snapshot_layout(), VERA_AI_COMMANDER);
     }
 
     #[test]
@@ -924,14 +962,17 @@ mod tests {
 
         let previous =
             previous_layout(NO_HARVESTER_AUTO_ATTACK).expect("the last inline-facts writer");
-        // Only the later storm, sensor-deposit and AI-profile fields are
-        // absent; the facts take no edit.
+        // Only the later storm, sensor-deposit, AI-profile and commander
+        // fields are absent; the facts take no edit.
         let owners: Vec<_> = previous
             .absent_fields
             .iter()
             .map(|(owner, _)| *owner)
             .collect();
-        assert_eq!(owners, ["LightningStorm", "FogState", "HouseState"]);
+        assert_eq!(
+            owners,
+            ["LightningStorm", "FogState", "HouseState", "HouseState"]
+        );
         // A Building stamps all six facts; nesting them one struct deeper
         // writes the same positional bytes.
         let facts = TypeFacts::new(EntityCategory::Structure);
@@ -962,7 +1003,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != VERA_AI_PROFILE
+            || snapshot_layout() != VERA_AI_COMMANDER
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -1032,6 +1073,30 @@ mod tests {
     }
 
     #[test]
+    fn an_older_brutal_vera_house_keeps_its_team_ai() {
+        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet, vera_ai::AiProfile};
+        use crate::sim::house_state::{HouseDifficulty, HouseState};
+
+        let rules = RuleSet::from_ini(&IniFile::from_str("[General]\nVeraAI=yes\n")).unwrap();
+        let mut house = HouseState::new(Default::default(), 0, None, false, 500, 10);
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        assert!(house.plays_commander());
+        let saved = save_codec::serialize(&house).unwrap();
+        let current: HouseState = save_codec::deserialize(&saved).unwrap();
+        assert!(current.plays_commander());
+
+        let previous = previous_layout(VERA_AI_PROFILE).unwrap();
+        let old = save_codec::serialize_previous(&house, &previous).unwrap();
+        let (legacy, rest) =
+            save_codec::deserialize_previous::<HouseState>(&old, previous, &mut Vec::new())
+                .unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(legacy.ai_profile(), AiProfile::Vera);
+        assert!(!legacy.plays_commander());
+    }
+
+    #[test]
     fn retired_driver_saves_resume_with_ordinary_computer_control() {
         use crate::sim::house_state::HouseState;
 
@@ -1047,9 +1112,12 @@ mod tests {
             &mut added,
         )
         .unwrap();
-        // The AI profile sits before the policy and is the later addition.
-        let &[(_, 4), (policy_offset, 4)] = added.as_slice() else {
-            panic!("the old house lacks only its AI profile and its four neutral policy bytes");
+        // The AI profile, then the commander and the bench handicap, sit
+        // before the policy and are the later additions.
+        let &[(_, 4), (_, 1), (_, 3), (policy_offset, 4)] = added.as_slice() else {
+            panic!(
+                "the old house lacks only its AI profile, commander, bench handicap and four neutral policy bytes"
+            );
         };
         // The preceding byte was the external controller's ownership flag.
         old[policy_offset - 1] = 1;

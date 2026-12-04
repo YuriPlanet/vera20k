@@ -532,6 +532,83 @@ fn a_vera_ai_house_with_money_to_spare_plans_another_war_factory() {
     );
 }
 
+/// VERA improvement: VERA AI plans its extra war factory after the war
+/// factories its plan holds, even where a node before them is still open,
+/// so one that finds no site is known as the extra one and moves to the end
+/// of the plan instead of holding up the base.
+#[test]
+fn a_vera_ai_house_plans_its_extra_war_factory_after_the_ones_it_has() {
+    use crate::rules::vera_ai::AiProfile;
+    let rules = war_factory_rules("");
+    let yard = rules.building_type_index("YARD").unwrap();
+    let weap = rules.building_type_index("WEAP").unwrap();
+    let credits = rules
+        .ai_rules(AiProfile::Vera)
+        .vera_extra_factory_credits()
+        .unwrap()[0];
+    let mut sim = Simulation::new();
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    let owner = sim.interner.intern("AIHouse");
+    let country = sim.interner.intern("Americans");
+    let mut house = HouseState::new(owner, 0, Some(country), false, credits, 10);
+    house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+    sim.houses.register(house);
+    sim.spawn_object("YARD", "AIHouse", 12, 12, 0, &rules)
+        .unwrap();
+    sim.spawn_object("WEAP", "AIHouse", 16, 16, 0, &rules)
+        .unwrap();
+    // The yard's node, a node not yet built, then the standing war factory.
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .base_plan_mut()
+        .set_nodes_for_test(
+            [(yard, 12, true), (yard, 24, false), (weap, 16, true)]
+                .into_iter()
+                .map(|(type_or_control, at, filled)| BasePlanNode {
+                    type_or_control,
+                    packed_cell: pack_base_plan_cell(at, at),
+                    filled,
+                    retry_count: 0,
+                })
+                .collect(),
+        );
+    choose_building(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        &rules,
+        owner,
+        None,
+    );
+    let types: Vec<i32> = sim.houses[&owner]
+        .base_plan()
+        .nodes()
+        .iter()
+        .map(|node| node.type_or_control)
+        .collect();
+    assert_eq!(types, [yard, yard, weap, weap]);
+}
+
 /// A computer house's CanBuild asks no build limit, so VERA AI plans no war
 /// factory past `BuildLimit=`, or past NPatch's `AIBuildLimit=` where NPatch
 /// plays: the house could not build it, and that node would stop its base

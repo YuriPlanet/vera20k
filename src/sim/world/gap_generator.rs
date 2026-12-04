@@ -148,6 +148,31 @@ fn gap_viewers(
 }
 
 impl Simulation {
+    /// The live hostile gap on a computer house's map, which has no client
+    /// fog plane. Use the same operating state, centre and radius as a
+    /// player's map callback.
+    pub(crate) fn hostile_gap_for_viewer(
+        &self,
+        entity: &crate::sim::game_entity::GameEntity,
+        viewer: InternedId,
+        rules: &RuleSet,
+    ) -> Option<vision::GapGeneratorSource> {
+        let ty = self.interner.object_type(entity.type_ref(), rules)?;
+        if !ty.gap_generator
+            || self
+                .house_alliances
+                .is_allied(&self.interner, entity.owner(), viewer)
+            || self.building_operational_state(entity.stable_id(), rules) != Some(true)
+        {
+            return None;
+        }
+        Some(building_gap_source(
+            entity,
+            ty.gap_radius_in_cells,
+            self.map.resolved_terrain.as_ref(),
+        ))
+    }
+
     /// Shared4555D0 inputs represented by Building and House owners. Native
     /// The warp's HasPower latch and Tesla charger list retain separate owners.
     pub fn building_operational_state(&self, id: u64, rules: &RuleSet) -> Option<bool> {

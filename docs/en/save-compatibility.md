@@ -126,6 +126,10 @@ The `96902ab33` writer's layout `0xE1C54EBA` adds the AI each House plays
 (`HouseState::ai_profile`, [VERA AI](vera-ai.md)). Every older save converts
 with every House on Original AI, as those games played.
 
+Layout `0xE24C384B` stores the Brutal VERA commander's memory and orders.
+Earlier saves resume their existing team AI. New Brutal VERA games resume
+scouting and production from the saved plan.
+
 Run the menu and compatibility tests with this command.
 
 ```sh

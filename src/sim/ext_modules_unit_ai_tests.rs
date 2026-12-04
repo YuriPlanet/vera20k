@@ -485,3 +485,43 @@ fn mission_step_picks_the_target_of_a_hunting_gi() {
     );
     assert!(picked, "the module's pick became the GI's target");
 }
+
+#[test]
+fn a_mod_can_take_and_release_a_brutal_vera_house() {
+    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet, vera_ai::AiProfile};
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str("[General]\nVeraAI=yes\n")).unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+    let owner = sim.interner.get("Russians").unwrap();
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+    let initial = house.vera_commander().cloned().unwrap();
+    let claim = |sim: &mut crate::sim::world::Simulation, mask: i64| {
+        assert_eq!(
+            claim_for_test(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                &mut sim.ext_modules,
+                sim.session.binary_frame(),
+                "Russians",
+                mask as u8,
+                &rules,
+            ),
+            vera20k_wasm_ext::Status::Ok
+        );
+    };
+    claim(
+        &mut sim,
+        vera20k_wasm_ext::DOMAIN_FORCES | vera20k_wasm_ext::DOMAIN_PRODUCTION,
+    );
+    sim.run_vera_commanders(&rules, &mut crate::sim::world::FrameEffects::default());
+    assert_eq!(sim.houses[&owner].vera_commander(), Some(&initial));
+    claim(&mut sim, 0);
+    sim.run_vera_commanders(&rules, &mut crate::sim::world::FrameEffects::default());
+    assert_ne!(sim.houses[&owner].vera_commander(), Some(&initial));
+}

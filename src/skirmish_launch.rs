@@ -1042,6 +1042,9 @@ pub struct SkirmishLaunchSession {
     /// such seats serializes as before. A replay rebuilds its seats without
     /// it, as it does the mod AI seats.
     pub original_ai_slots: Vec<u8>,
+    /// VERA seats that use the pre-commander team AI. Historical replays
+    /// and benchmark matches set this before the houses generate their bases.
+    pub previous_vera_slots: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
@@ -1070,6 +1073,8 @@ struct LaunchSessionView<'a> {
     mod_ai_slots: &'a [u8],
     #[serde(skip_serializing_if = "no_seats")]
     original_ai_slots: &'a [u8],
+    #[serde(skip_serializing_if = "no_seats")]
+    previous_vera_slots: &'a [u8],
 }
 
 fn no_seats(slots: &&[u8]) -> bool {
@@ -1120,6 +1125,8 @@ struct SkirmishLaunchSessionInput {
     mod_ai_slots: Vec<u8>,
     #[serde(default)]
     original_ai_slots: Vec<u8>,
+    #[serde(default)]
+    previous_vera_slots: Vec<u8>,
 }
 
 impl TryFrom<SkirmishLaunchSessionInput> for SkirmishLaunchSession {
@@ -1183,6 +1190,7 @@ impl TryFrom<SkirmishLaunchSessionInput> for SkirmishLaunchSession {
         session.retain_recorded_house_roster(input.pre_fill_house_roster);
         session.mod_ai_slots = input.mod_ai_slots;
         session.original_ai_slots = input.original_ai_slots;
+        session.previous_vera_slots = input.previous_vera_slots;
         Ok(session)
     }
 }
@@ -1347,6 +1355,7 @@ impl SkirmishLaunchSession {
             options,
             mod_ai_slots: Vec::new(),
             original_ai_slots: Vec::new(),
+            previous_vera_slots: Vec::new(),
         }
     }
 
@@ -1384,6 +1393,7 @@ impl SkirmishLaunchSession {
             options: &self.options,
             mod_ai_slots: &self.mod_ai_slots,
             original_ai_slots: &self.original_ai_slots,
+            previous_vera_slots: &self.previous_vera_slots,
         }
     }
 
