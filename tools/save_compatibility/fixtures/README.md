@@ -50,6 +50,7 @@ and executes the saved command before it accepts the fixture.
 | `main-a37147b3f.sav` | `a37147b3f` (extension switches, PR #5524) | `skirmish` |
 | `brutal-queues-e54fc3786.sav` | `e54fc3786` (Brutal VERA player queues) | `commander` |
 | `brutal-queues-a4464d4c8.sav` | `a4464d4c8` (player queues and NPatch side rules) | `commander` |
+| `main-manager-stores.sav` | `b27dea44e8` (manager stores in the snapshot envelope and the Bomb cache removed) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm

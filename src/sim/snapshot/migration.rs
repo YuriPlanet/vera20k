@@ -159,7 +159,7 @@ const COMMANDER_FACTORY_ORDERS: u32 = 0xCBE3_C4AD;
 const COMMANDER_ORDERS_AND_NPATCH_SIDES: u32 = 0x9528_E5DF;
 // The next writer stores the six manager tables in the snapshot envelope
 // instead of the entity caches, on top of the NPatch side features.
-const NPATCH_MANAGER_STORES: u32 = 0xBAF9_A481;
+const NPATCH_MANAGER_STORES: u32 = 0xA98C_3390;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
