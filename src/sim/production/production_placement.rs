@@ -205,6 +205,9 @@ pub fn placement_preview_for_owner_with_overlays(
     if !foundation_visible && reason.is_none() {
         reason = Some(BuildingPlacementError::BlockedTerrain);
     }
+    // Tactical6D53CB only draws connections when every active foundation marker
+    // passed its cursor check. The PLACE command has separate checks.
+    let foundation_allows_connections = || cells.iter().all(|cell| cell.valid);
     // Ares sub_6D5030 (10015140, hook 0x6D5455): a non-LaserFencePost
     // linkable type (a firestorm wall or a trench, IsLinkable 1000D770)
     // draws the firestorm shadow in place of the wall's.
@@ -212,6 +215,7 @@ pub fn placement_preview_for_owner_with_overlays(
         (!obj.laser_fence_post && obj.building_type_ext().is_linkable())
             .then(|| owner_id.zip(native_cells.as_ref()))
             .flatten()
+            .filter(|_| foundation_allows_connections())
             .map(|(owner_id, query)| {
                 ares_firestorm_placement_shadow(
                     sim.playfield_bounds(),
@@ -241,7 +245,9 @@ pub fn placement_preview_for_owner_with_overlays(
         cells
     } else {
         match (owner_id, wall_overlay_id, overlay_registry) {
-            (Some(owner_id), Some(overlay_id), Some(registry)) if obj.wall => {
+            (Some(owner_id), Some(overlay_id), Some(registry))
+                if foundation_allows_connections() =>
+            {
                 wall_placement::autofill_cells(
                     sim.playfield_bounds(),
                     sim.object_placement_scope_depth(),
@@ -267,8 +273,7 @@ pub fn placement_preview_for_owner_with_overlays(
             _ => Vec::new(),
         }
     };
-    // Wall filler is derived by the same production/terrain owners, refreshed
-    // with the active preview. Rendering needs no cross-owner raw Cell access.
+    // Both wall preview routines draw each accepted gap cell with PLACE frame 0.
     let wall_autofill_cells = native_cells.as_ref().map_or_else(Vec::new, |query| {
         wall_coords
             .into_iter()
@@ -277,7 +282,7 @@ pub fn placement_preview_for_owner_with_overlays(
                     query.ground_fields(query.lookup((coord.0 as i16, coord.1 as i16)));
                 BuildingPlacementCell {
                     coord,
-                    valid: reason.is_none(),
+                    valid: true,
                     level: level as i8,
                     slope,
                 }
