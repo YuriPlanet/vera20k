@@ -570,7 +570,7 @@ pub(super) fn apply_event(
                     &state.match_state.sim_runtime,
                 );
                 super::quick_match::online_start_options(
-                    &state.frontend,
+                    &mut state.frontend,
                     &state.maps,
                     state.config.game_config(),
                     rules,

@@ -518,6 +518,18 @@ pub(crate) fn spawned_visit(wol: Option<&WolVisit>) -> bool {
     wol.is_some_and(|visit| visit.spawned.is_some())
 }
 
+pub(crate) fn host_start_rules_ready(
+    wol: Option<&WolVisit>,
+    session: &crate::app::match_runtime::session::MatchSession,
+    assets: &crate::app::process_assets::ProcessAssets,
+) -> bool {
+    let official = session.network_return_context()
+        == Some(crate::app::match_runtime::session::NetworkReturnContext::Wol)
+        && wol
+            .is_some_and(|visit| visit.provider == WolProvider::Online && visit.spawned.is_none());
+    !official || assets.official_start_inputs_active(session)
+}
+
 /// `[0xB77DC1]`: a WOL match runs.
 pub(crate) fn in_match(wol: Option<&WolVisit>) -> bool {
     wol.is_some_and(|visit| visit.in_game)

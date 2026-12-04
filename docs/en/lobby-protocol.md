@@ -974,10 +974,12 @@ guest sees it listed or may join it (anyone else `room_full`), until the guest h
 From there the v4 room flow runs. When the guest joins, the host's game publishes options
 built from `quick_match`: host row 0, guest row 1, automatic starts, the first mode (Battle),
 `seed`, and the official two-player map of index `seed % count` among those of its catalog
-the mode admits. A guest colour the host holds becomes Random; each Random is then drawn from
-`seed`, a country from the game's list and a colour the other player does not hold. The host
-ignores the guest's `choices`; the guest's game accepts the options by itself, and the
-host's starts once it has.
+the mode admits. This first revision leaves both seats' countries and colours on Random.
+Once the host has loaded the pinned gameplay INIs, it resolves the matchbot's original
+requests from `seed`, host first. Random countries come from the official playable list.
+A guest colour the host holds becomes Random and draws from the remaining colours.
+The host publishes the resolved seats. The guest accepts that revision once its own
+rules and map are ready, and the host can then start the match.
 
 ## Accounts
 

@@ -1028,6 +1028,11 @@ pub(crate) fn view(
         short_game_locked: host && dialog.wol() && room.tournament_or_clan(),
         team_header: !no_team_lists,
         accept_enabled: accept_enabled(frontend, &match_state.session),
+        start_rules_ready: crate::app::shell_wol::host_start_rules_ready(
+            frontend.wol.as_ref(),
+            session,
+            process_assets,
+        ),
         start_requested: protocol.start_requested
             && !session.network_player_ready(launch.local_player_index),
         combos,

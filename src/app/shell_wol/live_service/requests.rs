@@ -613,6 +613,20 @@ pub(super) fn poll_start_preparation(
     state: &mut AppState,
     service: &mut LiveService,
 ) -> Result<()> {
+    let official_options = match super::quick_match::complete_online_pairing(state) {
+        Ok(options) => options,
+        Err(error) => {
+            super::quick_match::start_aborted(state);
+            return Err(error);
+        }
+    };
+    if let Some(options) = official_options {
+        crate::app::shell_network_setup::service_event(
+            state,
+            crate::app::shell_network_setup::NetworkSetupEvent::HostSetup(options),
+        )?;
+        request_setup(state, service, NetworkSetupRequest::PublishOptions)?;
+    }
     let Some(mut start) = service.start_preparation.take() else {
         return Ok(());
     };

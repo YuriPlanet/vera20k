@@ -17,6 +17,21 @@ pub(super) struct ActiveRoomInis {
 }
 
 impl ProcessAssets {
+    pub(crate) fn official_start_inputs_active(
+        &self,
+        session: &crate::app::match_runtime::session::MatchSession,
+    ) -> bool {
+        let (Some(pin), Some(pack), Some(setup)) = (
+            session.official_ruleset(),
+            session.verified_room_inis(),
+            session.network_setup(),
+        ) else {
+            return false;
+        };
+        pin.source_sha256 == pack.manifest.source_sha256
+            && self.room_inis_active(&pack.manifest, &setup.mode.override_file)
+    }
+
     pub(crate) fn host_ini_pack(&self, mode: &str, computers: bool) -> Result<Arc<RoomIniPack>> {
         let mut cache = self
             .host_ini_cache

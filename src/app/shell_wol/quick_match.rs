@@ -114,6 +114,8 @@ pub(crate) struct QuickMatchGlobals {
     lobby: Option<WolChannel>,
     /// `[0xB73714]`: the matchbot's last `Start` payload, decoded.
     start: Option<Box<crate::app::shell_network_setup::HostOptions>>,
+    /// The host keeps the original requests until the paired room verifies its official rules.
+    pending_online_picks: Option<MatchStart>,
     /// The guest's search for the host's game.
     search: Option<GameSearch>,
 }
@@ -1087,6 +1089,9 @@ fn matchbot_text(
     if private && starts_with(text, "Start ") {
         // strncpy(0xB73714, payload, 0xFF), then event 0x10.
         if let Some(globals) = globals_mut(frontend.wol.as_mut()) {
+            if options.is_none() {
+                globals.pending_online_picks = None;
+            }
             globals.start = options;
         }
         start(
@@ -1344,7 +1349,7 @@ pub(super) fn hosted_pairing(
 /// ([`hosted_pairing`]), which the `Start` message carries (`[0xB73714]`);
 /// `None` for a pairing that cannot be built (logged).
 pub(super) fn online_start_options(
-    frontend: &FrontendState,
+    frontend: &mut FrontendState,
     maps: &Maps,
     game_config: Option<&GameConfig>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -1360,12 +1365,82 @@ pub(super) fn online_start_options(
         &pairing,
         MatchMap::OfficialDuel,
     ) {
-        Ok(options) => Some(Box::new(options)),
+        Ok(options) => {
+            globals_mut(frontend.wol.as_mut())?.pending_online_picks = Some(pairing);
+            Some(Box::new(options))
+        }
         Err(error) => {
             log::warn!("WOL Quick Match: no host options for the matchbot's pairing: {error:#}");
             None
         }
     }
+}
+
+pub(super) fn complete_online_pairing(
+    state: &mut AppState,
+) -> anyhow::Result<Option<crate::app::shell_network_setup::HostOptions>> {
+    let session = &state.match_state.session;
+    if !session.host()
+        || !crate::app::shell_network_setup::quick_match(
+            state.frontend.network_setup_protocol.as_ref(),
+        )
+        || !awaiting_online_picks(state.frontend.wol.as_ref())
+        || !state.process_assets.official_start_inputs_active(session)
+    {
+        return Ok(None);
+    }
+    let (Some(launch), Some(metadata), Some(seed)) = (
+        session.network_setup(),
+        session.network_map_metadata(),
+        session.network_start_seed(),
+    ) else {
+        return Ok(None);
+    };
+    state
+        .process_assets
+        .refresh_room_countries(true, &mut state.shell_rules, &mut state.frontend);
+    let Some(globals) = globals_mut(state.frontend.wol.as_mut()) else {
+        return Ok(None);
+    };
+    globals.resolve_online_options(
+        seed,
+        launch,
+        metadata,
+        &pairing_countries(state.shell_rules.rules()),
+    )
+}
+
+impl QuickMatchGlobals {
+    fn resolve_online_options(
+        &mut self,
+        seed: u32,
+        launch: &crate::skirmish_launch::SkirmishLaunchSession,
+        metadata: &crate::app::match_runtime::session::NetworkMapMetadata,
+        countries: &[crate::skirmish_launch::LaunchCountry],
+    ) -> anyhow::Result<Option<crate::app::shell_network_setup::HostOptions>> {
+        let (Some(pairing), Some(opening)) = (&self.pending_online_picks, self.start.as_deref())
+        else {
+            return Ok(None);
+        };
+        if seed != pairing.seed
+            || opening.seed != Some(seed)
+            || !matches!(launch.humans.as_slice(), [host, guest] if host.name == pairing.host.name && guest.name == pairing.guest.name)
+        {
+            return Ok(None);
+        }
+        let mut options = opening.clone();
+        options.launch = launch.clone();
+        options.map_metadata = metadata.clone();
+        let resolved = resolve_pairing_picks(&mut options.launch, pairing, countries);
+        self.pending_online_picks = None;
+        resolved?;
+        self.start = Some(Box::new(options.clone()));
+        Ok(Some(options))
+    }
+}
+
+pub(crate) fn awaiting_online_picks(wol: Option<&WolVisit>) -> bool {
+    globals(wol).is_some_and(|g| g.pending_online_picks.is_some())
 }
 
 /// The host's options for a matchbot's pairing, as `0x005E3D10` parses a
@@ -1383,7 +1458,6 @@ pub(crate) fn host_options(
     pairing: &MatchStart,
     map: MatchMap<'_>,
 ) -> anyhow::Result<crate::app::shell_network_setup::HostOptions> {
-    use crate::ui::skirmish_shell::{SkirmishComboItem, SkirmishCountryChoice};
     let modes = maps.modes();
     let mode = if quick_coop(frontend.wol.as_ref()) {
         modes
@@ -1393,16 +1467,10 @@ pub(crate) fn host_options(
         modes.first()
     }
     .ok_or_else(|| anyhow::anyhow!("no mode"))?;
-    // My Information's countries (0x4E3A00).
-    let countries: Vec<_> = rules
-        .map(crate::ui::skirmish_shell::country_choices)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|item| match item {
-            SkirmishComboItem::Country(SkirmishCountryChoice::Country(country)) => Some(country),
-            _ => None,
-        })
-        .collect();
+    let countries = match map {
+        MatchMap::OfficialDuel => Vec::new(),
+        _ => pairing_countries(rules),
+    };
     build_host_options(
         mode,
         maps.catalog().records(),
@@ -1421,6 +1489,22 @@ pub(crate) fn host_options(
     )
 }
 
+fn pairing_countries(
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> Vec<crate::skirmish_launch::LaunchCountry> {
+    use crate::ui::skirmish_shell::{SkirmishComboItem, SkirmishCountryChoice};
+    // My Information's countries (0x4E3A00).
+    rules
+        .map(crate::ui::skirmish_shell::country_choices)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|item| match item {
+            SkirmishComboItem::Country(SkirmishCountryChoice::Country(country)) => Some(country),
+            _ => None,
+        })
+        .collect()
+}
+
 /// [`host_options`] over the host's mode, catalog and countries.
 fn build_host_options(
     mode: &crate::skirmish_modes::SkirmishGameMode,
@@ -1435,8 +1519,8 @@ fn build_host_options(
         -> anyhow::Result<crate::app::match_runtime::session::NetworkMapMetadata>,
 ) -> anyhow::Result<crate::app::shell_network_setup::HostOptions> {
     use crate::app::frontend::skirmish_session::{RANDOM_ITEM_DATA, persona_seat};
-    use crate::app::match_runtime::session::{NetworkAiOptions, NetworkVacancy, PeerChoicePolicy};
-    use crate::skirmish_launch::{NETWORK_PLAYER_SLOT_COUNT, SkirmishHumanSlot, SkirmishLocalSlot};
+    use crate::app::match_runtime::session::NetworkVacancy;
+    use crate::skirmish_launch::{NETWORK_PLAYER_SLOT_COUNT, SkirmishHumanSlot};
     let record = match map {
         MatchMap::Named(file) => records
             .iter()
@@ -1450,6 +1534,52 @@ fn build_host_options(
     let file = record
         .map(|record| record.file_name.clone())
         .ok_or_else(|| anyhow::anyhow!("no map for the matchbot"))?;
+    let human = |row: u8, name: &str, slot| SkirmishHumanSlot {
+        raw_slot_index: Some(row),
+        name: name.into(),
+        slot,
+        role: Default::default(),
+    };
+    let mut launch = crate::skirmish_launch::SkirmishLaunchSession::from_rows(
+        crate::skirmish_launch::SkirmishLaunchMode::from_game_mode(mode),
+        Some(file.clone()),
+        vec![
+            human(
+                0,
+                &pairing.host.name,
+                persona_seat(RANDOM_ITEM_DATA, RANDOM_ITEM_DATA),
+            ),
+            human(
+                1,
+                &pairing.guest.name,
+                persona_seat(RANDOM_ITEM_DATA, RANDOM_ITEM_DATA),
+            ),
+        ],
+        0,
+        Vec::new(),
+        options,
+    );
+    if !matches!(map, MatchMap::OfficialDuel) {
+        resolve_pairing_picks(&mut launch, pairing, countries)?;
+    }
+    Ok(crate::app::shell_network_setup::HostOptions {
+        launch,
+        map_metadata: map_metadata(&file)?,
+        vacancies: [NetworkVacancy::Open; NETWORK_PLAYER_SLOT_COUNT],
+        observer_row: None,
+        cooperative_difficulty: 0,
+        seed: Some(pairing.seed),
+    })
+}
+
+fn resolve_pairing_picks(
+    launch: &mut crate::skirmish_launch::SkirmishLaunchSession,
+    pairing: &MatchStart,
+    countries: &[crate::skirmish_launch::LaunchCountry],
+) -> anyhow::Result<()> {
+    use crate::app::frontend::skirmish_session::{RANDOM_ITEM_DATA, persona_seat};
+    use crate::app::match_runtime::session::{NetworkAiOptions, PeerChoicePolicy};
+    use crate::skirmish_launch::{NETWORK_PLAYER_SLOT_COUNT, SkirmishLocalSlot};
     // Only what My Information can store: a country it lists, a colour, or
     // Random.
     let seat = |player: &MatchPlayer| -> anyhow::Result<SkirmishLocalSlot> {
@@ -1473,31 +1603,11 @@ fn build_host_options(
         Ok(persona_seat(player.country, player.color))
     };
     let (host_seat, guest_seat) = (seat(&pairing.host)?, seat(&pairing.guest)?);
-    let human = |row: u8, name: &str, slot| SkirmishHumanSlot {
-        raw_slot_index: Some(row),
-        name: name.into(),
-        slot,
-        role: Default::default(),
-    };
-    let mut launch = crate::skirmish_launch::SkirmishLaunchSession::from_rows(
-        crate::skirmish_launch::SkirmishLaunchMode::from_game_mode(mode),
-        Some(file.clone()),
-        vec![
-            human(0, &pairing.host.name, host_seat),
-            human(
-                1,
-                &pairing.guest.name,
-                persona_seat(RANDOM_ITEM_DATA, RANDOM_ITEM_DATA),
-            ),
-        ],
-        0,
-        Vec::new(),
-        options,
-    );
+    launch.humans[0].slot = host_seat;
     // 0x0069B600: the guest's picks join as a peer's do, so a colour the
     // host holds turns Random.
     crate::app::match_runtime::session::apply_peer_choices(
-        &mut launch,
+        launch,
         &[NetworkAiOptions::INITIAL_INACTIVE; NETWORK_PLAYER_SLOT_COUNT],
         1,
         guest_seat,
@@ -1508,15 +1618,7 @@ fn build_host_options(
         },
         crate::skirmish_launch::HOUSE_COLOR_COUNT,
     );
-    draw_random_picks(&mut launch.humans, countries, pairing.seed)?;
-    Ok(crate::app::shell_network_setup::HostOptions {
-        launch,
-        map_metadata: map_metadata(&file)?,
-        vacancies: [NetworkVacancy::Open; NETWORK_PLAYER_SLOT_COUNT],
-        observer_row: None,
-        cooperative_difficulty: 0,
-        seed: Some(pairing.seed),
-    })
+    draw_random_picks(&mut launch.humans, countries, pairing.seed)
 }
 
 /// The pairing's Random picks, host first: a country of My Information's
@@ -2542,7 +2644,7 @@ mod tests {
             host: player("Host"),
             guest: player("Guest"),
         };
-        let mut provisional = build_host_options(
+        let provisional = build_host_options(
             &crate::skirmish_modes::stock_skirmish_modes()[0],
             &duel_records(),
             &[LaunchCountry::America],
@@ -2570,8 +2672,29 @@ mod tests {
                 .all(|human| human.slot.country_random && human.slot.color_random)
         );
         assert_eq!(provisional.seed, Some(pairing.seed));
-        resolve_pairing_picks(&mut provisional.launch, &pairing, &LaunchCountry::ALL).unwrap();
-        let seats = &provisional.launch.humans;
+        let mut globals = QuickMatchGlobals {
+            start: Some(Box::new(provisional.clone())),
+            pending_online_picks: Some(pairing.clone()),
+            ..Default::default()
+        };
+        let finalize = |globals: &mut QuickMatchGlobals, seed| {
+            globals
+                .resolve_online_options(
+                    seed,
+                    &provisional.launch,
+                    &provisional.map_metadata,
+                    &LaunchCountry::ALL,
+                )
+                .unwrap()
+        };
+        assert!(finalize(&mut globals, pairing.seed + 1).is_none());
+        let published = finalize(&mut globals, pairing.seed).unwrap();
+        assert!(finalize(&mut globals, pairing.seed).is_none());
+        assert_eq!(
+            globals.start.as_deref().unwrap().launch.humans,
+            published.launch.humans
+        );
+        let seats = &published.launch.humans;
         assert!(
             seats
                 .iter()
