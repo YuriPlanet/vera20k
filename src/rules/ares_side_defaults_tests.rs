@@ -10,7 +10,7 @@ use super::*;
 const TYPES: &str = "\
 [InfantryTypes]\n\
 0=ACREW\n1=SCREW\n2=TCREW\n3=ENG\n4=TECH\n5=ADIS\n6=SDIS\n7=TDIS\n8=APD\n\
-9=CREWX\n10=ENGX\n11=TECHX\n12=DISGX\n\
+9=CREWX\n10=ENGX\n11=TECHX\n12=DISGX\n13=FCREW\n14=GCREW\n\
 [VehicleTypes]\n0=UNITX\n\
 [AircraftTypes]\n0=PDPLANE\n1=PLANEX\n\
 [BuildingTypes]\n0=ABLD\n1=SBLD\n2=TBLD\n3=BLDA\n4=BLDB\n\
@@ -72,4 +72,61 @@ fn ares_side_score_files_follow_the_side_buffers_the_hooks_copy() {
     // No SideExt: every name keeps its caller's fixed table.
     assert_eq!(owner.side_score_art(9), Default::default());
     assert_eq!(owner.side_score_art(-1), Default::default());
+}
+
+/// A stock four-side game has no Ares SideExt, but sides 3 and later still get
+/// the initialized extra-side defaults the gameplay getters read.
+#[test]
+fn fourth_side_defaults_work_without_ares() {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::ruleset::{RuleSet, SideIdx};
+
+    let processed = RulesLayerStack::new(IniFile::from_str(&format!(
+        "{TYPES}{GENERAL}\
+         [AI]\nAlliedBaseDefenses=ABLD\nSovietBaseDefenses=SBLD\nThirdBaseDefenses=TBLD\n\
+         [Sides]\nGDI=x\nNod=x\nThirdSide=x\nFourth=x\n"
+    )))
+    .process()
+    .unwrap();
+    let rules = RuleSet::from_processed_rules(&processed).unwrap();
+    assert!(!rules.ares(), "this game was read without Ares");
+    assert_eq!(rules.side_crew(3), Some(Some("ACREW")));
+    assert_eq!(rules.side_disguise(3), Some(Some("ADIS")));
+    assert_eq!(
+        rules.side_base_defenses(3),
+        Some(&[String::from("ABLD")][..])
+    );
+    assert_eq!(rules.side_paradrop_aircraft(3), Some("PDPLANE"));
+    assert_eq!(rules.side_tooltip_color(3), Some([164, 210, 255]));
+    assert_eq!(rules.side_sidebar_mix_file_index(SideIdx(3)), Some(1));
+}
+
+/// NPatch without Ares reads the same per-Side Ares sections for every extra
+/// Side; it does not add a second set of `Fourth*` aliases.
+#[test]
+fn npatch_reads_ares_side_ext_for_extra_sides_without_ares() {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::ruleset::{RuleSet, SideIdx};
+
+    let general = GENERAL.replace("[General]\n", "[General]\nNPatch=yes\n");
+    let processed = RulesLayerStack::new(IniFile::from_str(&format!(
+        "{TYPES}{general}\
+         [Sides]\nGDI=x\nNod=x\nThirdSide=x\nFourth=x\nFifth=x\n\
+         [Fourth]\nCrew=FCREW\nEVA.Tag=Russian\nSidebar.MixFileIndex=4\n\
+         [Fifth]\nCrew=GCREW\nSidebar.MixFileIndex=5\n"
+    )))
+    .process()
+    .unwrap();
+    let registry = processed.native_registry_state();
+    assert!(registry.npatch_side_extensions(), "NPatch side reader ran");
+    let side = &registry.families[&RulesTypeFamily::Side][3];
+    assert!(side.ares_side.is_some(), "side 3 owns its SideExt");
+    let rules = RuleSet::from_processed_rules(&processed).unwrap();
+    assert!(!rules.ares(), "Ares itself stays off");
+    assert!(rules.npatch(), "NPatch reads the Ares per-Side keys");
+    assert_eq!(rules.side_crew(3), Some(Some("FCREW")));
+    assert_eq!(rules.side_crew(4), Some(Some("GCREW")));
+    assert_eq!(rules.side_eva_voice_index(3), Some(1));
+    assert_eq!(rules.side_sidebar_mix_file_index(SideIdx(3)), Some(4));
+    assert_eq!(rules.side_sidebar_mix_file_index(SideIdx(4)), Some(5));
 }

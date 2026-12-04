@@ -65,6 +65,9 @@ pub(crate) struct ProcessAssets {
     /// Whether the resolved startup Rules play the NPExt fix chains, retained
     /// while assets are leased and compared as the `npatch_fixes` setting part.
     startup_npatch_fixes: bool,
+    /// NPatch `[General] PlayableCountries=` from the resolved startup
+    /// projection. Only `Some` when that game plays NPatch.
+    startup_playable_countries: Option<u32>,
     rules_keep_ares_off: bool,
     /// That folder's files, read once: the pre-match check compares their
     /// digest.
@@ -230,6 +233,7 @@ impl ProcessAssets {
             startup_kratos: false,
             startup_npatch: false,
             startup_npatch_fixes: false,
+            startup_playable_countries: None,
             rules_keep_ares_off: false,
             mod_files: Default::default(),
             mod_files_ahead: false,
@@ -587,6 +591,11 @@ impl ProcessAssets {
         self.startup_phobos = rules.as_ref().is_some_and(|rules| rules.phobos());
         self.startup_npatch = rules.as_ref().is_some_and(|rules| rules.npatch());
         self.startup_npatch_fixes = rules.as_ref().is_some_and(|rules| rules.npatch_fixes());
+        self.startup_playable_countries = rules.as_ref().and_then(|rules| {
+            rules
+                .npatch()
+                .then(|| rules.general.building_types.playable_countries.unwrap_or(9))
+        });
         self.rules_keep_ares_off = rules.as_ref().is_some_and(|rules| rules.ares_kept_off());
         Ok((rules, projection))
     }
@@ -1480,11 +1489,28 @@ impl ProcessAssets {
             .flat_map(|rules| rules.multiplayer_countries())
     }
 
-    pub(crate) fn country_random_rows(&self) -> Vec<(&str, Option<&str>, bool, i32, i32)> {
+    pub(crate) fn country_random_rows(&self) -> Vec<(u32, &str, Option<&str>, bool, i32, i32)> {
         self.native_rules
             .as_ref()
             .map(|rules| rules.country_random_rows())
             .unwrap_or_default()
+    }
+
+    /// NPatch `[General] PlayableCountries=`: the highest Country index a
+    /// Random draw may reach. Absent data, or a launch that keeps NPatch off,
+    /// keeps the stock `9`.
+    pub(crate) fn playable_countries(&self) -> u32 {
+        if !self.startup_npatch {
+            return 9;
+        }
+        self.startup_playable_countries.unwrap_or(9)
+    }
+
+    /// Whether the resolved startup Rules play NPatch. The shell uses it to
+    /// decide whether its Ares weighted country draw also honors
+    /// `PlayableCountries=`.
+    pub(crate) fn npatch_plays(&self) -> bool {
+        self.startup_npatch
     }
 
     /// The side's `DialogBackground.Image/.Palette` pair for the shell dialog

@@ -471,9 +471,11 @@ fn draw_ai_trigger(
 ///   `0x005095D0`).
 /// Ares `AITriggerTypeClass_ConditionMet_SideIndex @ 0x1002F2D0` accepts
 /// every registered side: 0 is unrestricted, otherwise token-1 must equal the
-/// house's side index. Any other game keeps the stock three-token domain.
-fn side_admits(trigger_side: i32, house_side: i32, ares: bool) -> bool {
-    if ares {
+/// house's side index. NPatch uses that same mapping without Ares; NPatch
+/// supplies the extra Side registry. A game with neither extension keeps the
+/// stock three-token domain.
+fn side_admits(trigger_side: i32, house_side: i32, ares: bool, npatch: bool) -> bool {
+    if ares || npatch {
         trigger_side == 0 || house_side == trigger_side - 1
     } else {
         match trigger_side {
@@ -584,8 +586,12 @@ fn is_eligible(
             }
         }
     }
-    if !side_admits(trigger.side, house.side_index(), rules.ares_form())
-        || house.tech_level() < trigger.threshold
+    if !side_admits(
+        trigger.side,
+        house.side_index(),
+        rules.ares_form(),
+        rules.npatch(),
+    ) || house.tech_level() < trigger.threshold
     {
         return false;
     }
