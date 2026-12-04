@@ -24,6 +24,10 @@ dependencies {
     // GameActivity extends AppCompatActivity, so the activity needs an AppCompat
     // theme and this library on the classpath.
     implementation("androidx.appcompat:appcompat:1.7.0")
+    // WOL sign-in uses the system credential provider; it needs no View, so it
+    // works on the GameActivity surface.
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
 }
 
 android {
