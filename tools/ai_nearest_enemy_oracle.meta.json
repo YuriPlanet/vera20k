@@ -22,6 +22,6 @@
     "AI_Building_Strategy": "0x004FD500",
     "CellClass Get_Center_Coords": "0x00480A30"
   },
-  "command": "gamemd.exe harness kept outside the checkout",
+  "replay_command": "python -m tools.ai_nearest_enemy_oracle",
   "payload_sha256": "7f515fe9cd0053e9857b88044877c8f3ef957cdd80f3213f0c37ab3049f25710"
 }

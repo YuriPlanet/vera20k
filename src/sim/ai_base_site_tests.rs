@@ -393,9 +393,9 @@ fn inner_base_key_orders_the_perimeter_by_the_base_coordinate() {
 
 /// game.exe's FindBaseSite (`0x004F03C0`) keys a `CloakGenerator=` type's
 /// sites by the distance from its centre coordinate
-/// (`0x004F05F7..0x004F069F`). Native execution (the spec's `site.json`,
-/// "inner-base key"): perimeter cells (18..22, 18) for a centre at cell
-/// (20,20) and at cell (5,20).
+/// (`0x004F05F7..0x004F069F`). Native execution
+/// (`tools/ra2_ai_oracle/cloak_site_key.json`): perimeter cells
+/// (18..22, 18) for a centre at cell (20,20) and at cell (5,20).
 #[test]
 fn ra2_cloak_generator_keys_sites_from_the_centre() {
     let mut rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
@@ -416,18 +416,23 @@ fn ra2_cloak_generator_keys_sites_from_the_centre() {
     assert_eq!(inner_base(&rules, &gap, &house, None), None);
     rules.set_ra2_for_test(true);
     assert_eq!(inner_base(&rules, &power, &house, None), None);
-    for (centre, native) in [
-        ((20, 20), [724000, 572005, 512007, 572009, 724011]),
-        ((5, 20), [3367000, 3620005, 3873007, 4127009, 4382011]),
-    ] {
+    let oracle = crate::test_fixture::json("tools/ra2_ai_oracle/cloak_site_key.json");
+    let cases = oracle["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 2);
+    for case in cases {
+        let centre = (
+            case["centre"][0].as_u64().unwrap() as u16,
+            case["centre"][1].as_u64().unwrap() as u16,
+        );
         house.set_base_center(centre);
         let base = inner_base(&rules, &gap, &house, None).expect("the inner-base key");
-        for ((x, index), native) in [(18, 0), (19, 5), (20, 7), (21, 9), (22, 11)]
-            .into_iter()
-            .zip(native)
-        {
-            let key = SiteKey::InnerBase { base }.key(index, (x, 18), (20, 20));
-            assert_eq!(key, native, "centre {centre:?}, cell ({x},18)");
+        let keys = case["keys"].as_array().unwrap();
+        assert_eq!(keys.len(), 5);
+        for row in keys {
+            let field = |at: usize| row[at].as_i64().unwrap();
+            let cell = (field(0) as i16, field(1) as i16);
+            let key = SiteKey::InnerBase { base }.key(field(2) as i32, cell, (20, 20));
+            assert_eq!(i64::from(key), field(3), "centre {centre:?}, cell {cell:?}");
         }
     }
 }

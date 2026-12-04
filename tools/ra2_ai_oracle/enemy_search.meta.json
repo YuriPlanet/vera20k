@@ -19,6 +19,6 @@
   "entry_points": {
     "AI_Building_Strategy": "0x004E8990"
   },
-  "command": "game.exe harness kept outside the checkout",
+  "replay_command": "python -m tools.ra2_ai_oracle.enemy_search",
   "payload_sha256": "144ed605dc43990a2e54e10483b9ba4f70269a94adbf402fb301d0e0b393282c"
 }
