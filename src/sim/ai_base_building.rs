@@ -64,6 +64,7 @@
 
 use std::hash::{Hash, Hasher};
 
+use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::{FactoryType, ObjectCategory, ObjectType};
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -951,6 +952,34 @@ pub(crate) fn choose_building(
         return;
     }
     // `0x004FEA3C..0x004FEA42`.
+    if houses
+        .get(&owner)
+        .is_some_and(|house| house.commander_uses_player_rules(session.rule_policy()))
+        && crate::sim::production::player_factory_for_new_order(
+            &substrate.entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            houses,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            ty,
+        )
+        .is_none()
+    {
+        // Keep the node for a later tech unlock or a restored yard; let
+        // another currently legal building run ahead of it.
+        houses
+            .get_mut(&owner)
+            .expect("choosing house")
+            .base_plan_mut()
+            .move_to_end(index);
+        return;
+    }
     if let Some(house) = houses.get_mut(&owner) {
         house.ai_production_mut().building_choice = node.type_or_control;
     }
@@ -960,14 +989,14 @@ pub(crate) fn choose_building(
 /// VERA AI plans as its next building, and the plan index it goes in at (the
 /// first node not standing, after node 0, the Construction Yard's, and after
 /// the war factories it plans). Each war
-/// factory builds the house's vehicles alongside the others, and each past
-/// the first makes them come out sooner (`MultipleFactory=`), so money the
+/// factory accelerates the house's vehicle production (`MultipleFactory=`).
+/// Legacy computers can also run their factories in parallel. Money the
 /// house cannot spend turns into units, as much as the map and the match give
 /// it. It plans one while it holds `ExtraFactoryCredits=`, every war factory
 /// in its plan stands, the plan holds fewer than `WarFactoryCounts=`, and it
 /// may build one now. A computer house's CanBuild asks neither prerequisites
 /// nor build limits, so this asks them itself, with CanBuild's own limit route
-/// and Factory_AI's NPatch limit: a planned building the house may not build
+/// and, for legacy computers, Factory_AI's NPatch limit: a planned building the house may not build
 /// stops its base building. One that finds no site waits at the end of the
 /// plan ([`forget_failed_site`]). A destroyed war factory keeps its node and
 /// is built again, as any planned building is.
@@ -1037,7 +1066,8 @@ fn vera_extra_factory(
     };
     if !may_build(false)
         || !may_build(true)
-        || npatch_ai_limit_reached(interner, houses, rules, owner, factory)
+        || !house.commander_uses_player_rules(session.rule_policy())
+            && npatch_ai_limit_reached(interner, houses, rules, owner, factory)
         || !owns_prerequisites(&substrate.entities, interner, rules, house, factory)
     {
         return None;
@@ -1680,7 +1710,7 @@ const OPEN_SITE_REACH: i32 = 20;
 /// search also keeps its border clear of slopes, overlays and the cells the
 /// base plan reserves, and tries only sites off the base's edge; this one
 /// does not, so on a cramped or hilly base a big building still finds room.
-/// None for a naval type.
+/// A player-rules commander also searches its construction areas for a legal naval site.
 fn open_site(
     bounds: Option<PlayfieldBounds>,
     placement_depth: u32,
@@ -1696,104 +1726,144 @@ fn open_site(
     owner: InternedId,
     ty: &ObjectType,
 ) -> Option<(i16, i16)> {
-    if ty.naval {
+    let house = houses.get(&owner)?;
+    if ty.naval && !house.commander_uses_player_rules(session.rule_policy()) {
         return None;
     }
-    let house = houses.get(&owner)?;
     let center = match house.base_plan_center() {
         (0, 0) => house.base_origin(),
         center => center,
     };
-    if center == (0, 0) {
-        return None;
-    }
     let terrain = map.resolved_terrain.as_ref()?;
     let level = |x: i32, y: i32| {
         i32::from(crate::sim::cell_rect::get_cellclass_fallback(Some(terrain), x, y).signed_level())
     };
-    let center = (i32::from(center.0), i32::from(center.1));
-    let center_level = level(center.0, center.1);
     let (width, height) = crate::sim::ai_base_site::foundation_size(ty);
     let name = interner.resolve(owner);
-    for reach in 0..=OPEN_SITE_REACH {
-        for dy in -reach..=reach {
-            for dx in -reach..=reach {
-                if dx.abs().max(dy.abs()) != reach {
-                    continue;
-                }
-                let (x, y) = (center.0 + dx - width / 2, center.1 + dy - height / 2);
-                let (Ok(sx), Ok(sy), Ok(ux), Ok(uy)) = (
-                    i16::try_from(x),
-                    i16::try_from(y),
-                    u16::try_from(x),
-                    u16::try_from(y),
-                ) else {
-                    continue;
-                };
-                if (sx, sy) == (0, 0) || (level(x, y) - center_level).abs() >= 3 {
-                    continue;
-                }
-                if !can_place_building_at(
-                    bounds,
-                    placement_depth,
-                    &substrate.occupancy,
-                    &substrate.raw_cell_occupation,
-                    &substrate.entities,
-                    interner,
-                    terrain_objects,
-                    session,
-                    debug_tools,
-                    houses,
-                    Some(terrain),
-                    map.overlay_grid.as_ref(),
-                    rules,
-                    Some(rules.overlay_registry()),
-                    ty,
-                    (sx, sy),
-                    Some(owner),
-                    None,
-                    None,
-                ) {
-                    continue;
-                }
-                // The ring round the foundation holds no building or terrain
-                // object, so units pass between it and its neighbours.
-                let ring_free = (x - 1..=x + width).all(|cx| {
-                    (y - 1..=y + height).all(|cy| {
-                        let inner = (x..x + width).contains(&cx) && (y..y + height).contains(&cy);
-                        let (Ok(cx), Ok(cy)) = (u16::try_from(cx), u16::try_from(cy)) else {
-                            return true;
-                        };
-                        inner
-                            || substrate
-                                .occupancy
-                                .first_building_on_layer(cx, cy, MovementLayer::Ground)
-                                .is_none()
-                                && !terrain_objects.cell_index().contains_key(&(cx, cy))
-                    })
-                });
-                if ring_free
-                    && crate::sim::production::is_within_build_area(
+    let search = |anchor: (u16, u16), max_reach: i32| {
+        if anchor == (0, 0) {
+            return None;
+        }
+        let center = (i32::from(anchor.0), i32::from(anchor.1));
+        let center_level = level(center.0, center.1);
+        for reach in 0..=max_reach {
+            for dy in -reach..=reach {
+                for dx in -reach..=reach {
+                    if dx.abs().max(dy.abs()) != reach {
+                        continue;
+                    }
+                    let (x, y) = (center.0 + dx - width / 2, center.1 + dy - height / 2);
+                    let (Ok(sx), Ok(sy), Ok(ux), Ok(uy)) = (
+                        i16::try_from(x),
+                        i16::try_from(y),
+                        u16::try_from(x),
+                        u16::try_from(y),
+                    ) else {
+                        continue;
+                    };
+                    if (sx, sy) == (0, 0) || !ty.naval && (level(x, y) - center_level).abs() >= 3 {
+                        continue;
+                    }
+                    if !can_place_building_at(
+                        bounds,
+                        placement_depth,
                         &substrate.occupancy,
+                        &substrate.raw_cell_occupation,
                         &substrate.entities,
                         interner,
+                        terrain_objects,
                         session,
                         debug_tools,
-                        alliances,
                         houses,
+                        Some(terrain),
+                        map.overlay_grid.as_ref(),
                         rules,
-                        name,
+                        Some(rules.overlay_registry()),
                         ty,
-                        ux,
-                        uy,
-                    )
-                {
-                    return Some((sx, sy));
+                        (sx, sy),
+                        Some(owner),
+                        None,
+                        None,
+                    ) {
+                        continue;
+                    }
+                    // The ring round the foundation holds no building or terrain
+                    // object, so units pass between it and its neighbours.
+                    let ring_free = ty.naval
+                        || (x - 1..=x + width).all(|cx| {
+                            (y - 1..=y + height).all(|cy| {
+                                let inner =
+                                    (x..x + width).contains(&cx) && (y..y + height).contains(&cy);
+                                let (Ok(cx), Ok(cy)) = (u16::try_from(cx), u16::try_from(cy))
+                                else {
+                                    return true;
+                                };
+                                inner
+                                    || substrate
+                                        .occupancy
+                                        .first_building_on_layer(cx, cy, MovementLayer::Ground)
+                                        .is_none()
+                                        && !terrain_objects.cell_index().contains_key(&(cx, cy))
+                            })
+                        });
+                    if ring_free
+                        && crate::sim::production::is_within_build_area(
+                            &substrate.occupancy,
+                            &substrate.entities,
+                            interner,
+                            session,
+                            debug_tools,
+                            alliances,
+                            houses,
+                            rules,
+                            name,
+                            ty,
+                            ux,
+                            uy,
+                        )
+                    {
+                        return Some((sx, sy));
+                    }
                 }
             }
         }
+        None
+    };
+    if let Some(site) = search(center, OPEN_SITE_REACH) {
+        return Some(site);
     }
-    None
+    if !ty.naval {
+        return None;
+    }
+    // A distant expansion or an allied construction area may be the first
+    // part of this house's build area to reach a usable shore.
+    substrate.entities.iter_sorted().find_map(|(_, provider)| {
+        if provider.category() != EntityCategory::Structure
+            || provider.lifecycle.in_limbo()
+            || provider.death.is_dying()
+        {
+            return None;
+        }
+        let provider_type = interner.object_type(provider.type_ref(), rules)?;
+        let own = provider.owner() == owner;
+        let allied = session.game_options().build_off_ally
+            && provider_type.eligibile_for_ally_building
+            && (own
+                || crate::map::houses::is_allied_with(
+                    alliances.as_map(),
+                    interner.resolve(provider.owner()),
+                    name,
+                ));
+        let anchor = (provider.position.rx(), provider.position.ry());
+        if anchor == center || !(own && provider_type.base_normal || allied) {
+            return None;
+        }
+        let (w, h) = provider_type.foundation.dimensions();
+        let reach = crate::sim::production::build_area_reach_cells(ty)
+            .saturating_add(i32::from(w.max(h)))
+            .clamp(0, OPEN_SITE_REACH);
+        search(anchor, reach)
+    })
 }
 
 /// `0x00444F65..0x004451AA`: the node's cell when it has one and

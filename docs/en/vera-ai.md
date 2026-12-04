@@ -90,7 +90,7 @@ original's one.
 
 These two keys are VERA AI's own; the original game's AI reads neither. A
 computer plans no war factory it may not build: none past the build limit the
-game holds it to (`BuildLimit=`, or NPatch's `AIBuildLimit=`) and none without
+game holds a player to (`BuildLimit=`) and none without
 its prerequisites, since a planned building it may not build stops its base.
 One that finds no room waits at the end of its plan, so the rest of its base
 still goes up, and it plans no other while that one waits.
@@ -115,7 +115,9 @@ what its own units see. Its starting balance and ore deposits follow the
 player rules. It can earn an ore bonus by building or capturing a real Ore
 Purifier. Its units use the player's difficulty multipliers, including the
 weapon firing interval. Sales pay the player's refund, and each production
-category can work on one item at a time.
+category can work on one item at a time. If a factory is lost, its order keeps
+its progress while another eligible factory remains. The commander can retry a
+shipyard when a suitable shoreline comes within its construction radius.
 
 The commander reevaluates its next actions every `ThinkFrames=` frames.
 

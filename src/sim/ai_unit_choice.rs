@@ -206,7 +206,37 @@ pub(crate) fn choose(
     let Some(house) = houses.get(&owner) else {
         return;
     };
-    if house.ai_unit_choices().get(kind) != -1 {
+    let player_rules = house.commander_uses_player_rules(session.rule_policy());
+    let current = house.ai_unit_choices().get(kind);
+    let available = |object: &crate::rules::object_type::ObjectType| {
+        crate::sim::production::player_factory_for_new_order(
+            entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            houses,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            object,
+        )
+        .is_some()
+    };
+    if current != -1
+        && (!player_rules
+            || rules
+                .type_array_at(kind.category(), current)
+                .is_some_and(|ty| {
+                    production
+                        .factories()
+                        .view(owner, crate::sim::production::category_for_object(ty))
+                        .is_some_and(|factory| factory.object.is_some())
+                        || available(ty)
+                }))
+    {
         return;
     }
     let fill_earliest_percent =
@@ -215,7 +245,15 @@ pub(crate) fn choose(
     let choice = match matches!(kind, UnitChoiceKind::Unit | UnitChoiceKind::NavalUnit)
         .then(|| harvester_choice(interner, type_tech_levels, session, &*houses, rules, owner))
         .flatten()
-    {
+        .filter(|&index| {
+            !player_rules
+                || rules
+                    .type_array_at(ObjectCategory::Vehicle, index)
+                    .is_some_and(|ty| {
+                        (!rules.npatch() || ty.naval == (kind == UnitChoiceKind::NavalUnit))
+                            && available(ty)
+                    })
+        }) {
         // NPSE 2.0 C339D0..C33A34 returns from the harvester branch even
         // for the other channel's type: no team fallback or chooser RNG.
         Some(index) => (!rules.npatch()
@@ -264,10 +302,10 @@ pub(crate) fn choose(
             )
         }
     };
-    if let Some(index) = choice
+    if (choice.is_some() || current != -1)
         && let Some(house) = houses.get_mut(&owner)
     {
-        *house.ai_unit_choices_mut().slot_mut(kind) = index;
+        house.ai_unit_choices_mut().set(kind, choice.unwrap_or(-1));
     }
 }
 

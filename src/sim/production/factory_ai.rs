@@ -7,6 +7,10 @@
 //! construction order; before each try at placing its object it waits for
 //! the building's `ai_placement_timer` (`+0x550`).
 //!
+//! A new Brutal VERA commander submits its choices to the player's house-owned
+//! queues. An eligible surviving producer delivers the paid object through the
+//! same physical exit as the retail building-owned path below.
+//!
 //! Each visit, in order:
 //! - A finished object (`FactoryClass::IsComplete @ 0x004CA130`) whose wait
 //!   is over leaves through `Exit_Object` (`vt+0x100`: a building through
@@ -66,7 +70,8 @@ use super::factory_lifecycle::{
     BuiltObject, abandon_production, record_last_built, start_active_production,
 };
 use super::production_queue::exit_produced_object;
-use super::production_tech::production_category_for_object;
+use super::production_tech::{factory_category_for_building, production_category_for_object};
+use super::{ProductionCancellation, ProductionCategory, ProductionSelection};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_claims;
@@ -88,7 +93,57 @@ pub(crate) fn factory_ai(
     let Some(owner) = sim.substrate.entities.get(building).map(|b| b.owner()) else {
         return;
     };
-    exit_finished_object(sim, rules, building, owner, overlay_registry, effects);
+    let player_rules = sim
+        .houses
+        .get(&owner)
+        .is_some_and(|house| house.commander_uses_player_rules(sim.session.rule_policy()));
+    if player_rules {
+        if module_claims(
+            &sim.houses,
+            &sim.ext_modules,
+            owner,
+            vera20k_wasm_ext::DOMAIN_PRODUCTION,
+        ) {
+            return;
+        }
+        let Some(category) = sim
+            .substrate
+            .entities
+            .get(building)
+            .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
+            .and_then(factory_category_for_building)
+        else {
+            return;
+        };
+        // The player's queue belongs to the house. A surviving eligible
+        // producer can deliver it even if the original factory was destroyed.
+        let categories = if category == ProductionCategory::Building {
+            &[ProductionCategory::Building, ProductionCategory::Defense][..]
+        } else {
+            std::slice::from_ref(&category)
+        };
+        for &category in categories {
+            exit_finished_object(
+                sim,
+                rules,
+                building,
+                owner,
+                FactoryHolder::House(owner, category),
+                overlay_registry,
+                effects,
+            );
+        }
+    } else {
+        exit_finished_object(
+            sim,
+            rules,
+            building,
+            owner,
+            FactoryHolder::Building(building),
+            overlay_registry,
+            effects,
+        );
+    }
 
     // `0x00450248..0x0045028C`.
     let Some(entity) = sim.substrate.entities.get(building) else {
@@ -141,7 +196,15 @@ pub(crate) fn factory_ai(
     ) {
         return;
     }
-    start_factory(sim, rules, building, owner, factory_rtti, effects);
+    start_factory(
+        sim,
+        rules,
+        building,
+        owner,
+        factory_rtti,
+        player_rules,
+        effects,
+    );
 }
 
 /// `0x004500FA..0x00450242`: the finished object's exit once the wait is
@@ -151,13 +214,14 @@ fn exit_finished_object(
     rules: &RuleSet,
     building: u64,
     owner: InternedId,
+    holder: FactoryHolder,
     overlay_registry: Option<&OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) {
     let Some(product) = sim
         .production
         .factories()
-        .building_factory(building)
+        .factory(holder)
         .filter(|factory| factory.progress() >= PRODUCTION_STEPS)
         .and_then(|factory| factory.object())
         .map(|object| object.entity_id)
@@ -183,6 +247,20 @@ fn exit_finished_object(
         return;
     };
     let is_building = product_type.category == ObjectCategory::Building;
+    if let FactoryHolder::House(_, _) = holder {
+        let producer = sim
+            .object_find_factory(rules, product, false, true)
+            .or_else(|| {
+                if product_type.category == ObjectCategory::Aircraft {
+                    sim.object_find_factory(rules, product, true, true)
+                } else {
+                    None
+                }
+            });
+        if producer != Some(building) {
+            return;
+        }
+    }
     let exit = exit_produced_object(
         sim,
         rules,
@@ -197,6 +275,17 @@ fn exit_finished_object(
     }
     match exit {
         BuildingExit::Placed => {
+            if let FactoryHolder::House(_, category) = holder {
+                super::factory_lifecycle::release_delivered_mobile(
+                    sim,
+                    rules,
+                    owner,
+                    category,
+                    ProductionCancellation::Category(category),
+                    effects,
+                );
+                return;
+            }
             // Ares' and Phobos' `BuildingClass_KickOutUnit_BuildingType`
             // (0x44531F, Ares `10024D80`) never run: the building arm sets
             // the house's choice to -1 at its start (0x444F3F), so the compare
@@ -231,6 +320,19 @@ fn exit_finished_object(
             }
         }
         BuildingExit::Failed => {
+            if let FactoryHolder::House(_, category) = holder {
+                // Give up this failed order as a player can. Another shore
+                // may become usable as the commander's base expands.
+                super::cancel_production_for_owner(
+                    sim,
+                    rules,
+                    owner,
+                    ProductionCancellation::Category(category),
+                    false,
+                    effects,
+                );
+                return;
+            }
             // `0x004501FF..0x00450220`: the object's owner stops choosing
             // naval buildings.
             let naval_building = sim
@@ -289,6 +391,7 @@ fn start_factory(
     building: u64,
     owner: InternedId,
     factory_rtti: i32,
+    player_rules: bool,
     effects: &mut FrameEffects<'_>,
 ) {
     // The producing building's `Naval=` decides which vehicle choice
@@ -301,10 +404,6 @@ fn start_factory(
         .is_some_and(|ty| ty.naval);
     // The `0x4502F4` hooks run before the money gate, so a claimed slot
     // survives a start that stops here.
-    let player_rules = sim
-        .houses
-        .get(&owner)
-        .is_some_and(|house| house.commander_uses_player_rules(sim.session.rule_policy()));
     if !player_rules
         && !parallel_start_allowed(
             &mut sim.houses,
@@ -331,47 +430,45 @@ fn start_factory(
     };
     let category = production_category_for_object(object);
     if player_rules {
-        // A player can work on one item in each sidebar category. The live
-        // factory owns the slot until delivery or abandonment, including
-        // while funds are short. Extra factories still help the build rate.
         if sim
             .production
             .factories()
-            .holders_insertion_ordered()
-            .any(|(_, factory)| {
-                factory.owner() == owner
-                    && factory.category() == category
-                    && factory.object().is_some()
-            })
-            || sim.find_factory(rules, owner, object, false, true, true) != Some(building)
-            || super::can_build::can_build(
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.type_tech_levels,
-                &sim.production,
-                &sim.session,
-                &sim.debug_tools,
-                &sim.houses,
-                &sim.trigger_runtime,
-                &sim.ext_modules,
-                rules,
-                owner,
-                object,
-                false,
-                false,
-            ) != super::CanBuild::Yes
+            .view(owner, category)
+            .is_some_and(|f| f.object.is_some())
         {
             return;
         }
-    } else if npatch_ai_limit_reached(&sim.interner, &sim.houses, rules, owner, object) {
-        clear_aibuild_limit_choice(&mut sim.houses, owner, object, rules.npatch());
+        let producer = super::can_build::player_factory_for_new_order(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            owner,
+            object,
+        );
+        if producer.is_none() {
+            clear_rejected_choice(&mut sim.houses, owner, object, rules.npatch());
+        } else if producer == Some(building)
+            && let Some(selection) = ProductionSelection::for_type(rules, object)
+        {
+            let _ = super::enqueue_selected(sim, rules, owner, selection, effects, false);
+        }
+        return;
+    }
+    if npatch_ai_limit_reached(&sim.interner, &sim.houses, rules, owner, object) {
+        clear_rejected_choice(&mut sim.houses, owner, object, rules.npatch());
         return;
     }
     // NPSE 2.0 Factory_AI C2F07C..C2F11F reserves the fetched type's
     // class before naval admission, allocation and construction. The House
     // owner retains failed-start/expired reservations until a native release.
-    if !player_rules
-        && rules.general.disable_parallel_ai_queues
+    if rules.general.disable_parallel_ai_queues
         && !sim.houses.get_mut(&owner).is_some_and(|house| {
             house
                 .ai_production_mut()
@@ -582,7 +679,7 @@ fn ai_build_limit_blocks(
 /// its plan node stays unsatisfied, so `choose_building` returns the same
 /// type: that is the manual's warning (`AI克隆生产`) that a building at its
 /// limit leaves the computer unable to build anything, not a recovery.
-fn clear_aibuild_limit_choice(
+fn clear_rejected_choice(
     houses: &mut Houses,
     owner: InternedId,
     object: &ObjectType,

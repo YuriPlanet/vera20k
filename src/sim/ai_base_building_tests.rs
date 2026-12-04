@@ -649,23 +649,25 @@ fn a_vera_ai_house_plans_its_extra_war_factory_after_the_ones_it_has() {
     assert_eq!(types, [yard, yard, weap, weap]);
 }
 
-/// A computer house's CanBuild asks no build limit, so VERA AI plans no war
-/// factory past `BuildLimit=`, or past NPatch's `AIBuildLimit=` where NPatch
-/// plays: the house could not build it, and that node would stop its base
-/// building.
+/// A player's BuildLimit also limits Brutal VERA. NPatch's AI-only limit
+/// belongs to the legacy computer production rules.
 #[test]
-fn a_vera_ai_house_plans_no_war_factory_past_its_build_limit() {
+fn brutal_vera_plans_an_extra_war_factory_under_the_players_build_limit() {
     use crate::rules::vera_ai::AiProfile;
-    for limit in ["BuildLimit=1", "AIBuildLimit=1"] {
+    for (limit, expected) in [
+        ("BuildLimit=1", 1),
+        ("AIBuildLimit=1", 2),
+        ("BuildLimit=1\nAIBuildLimit=2", 1),
+    ] {
         let rules = war_factory_rules(limit);
-        assert_eq!(rules.npatch(), limit.starts_with("AI"), "{limit}");
+        assert_eq!(rules.npatch(), limit.contains("AIBuildLimit"), "{limit}");
         let credits = rules
             .ai_rules(AiProfile::Vera)
             .vera_extra_factory_credits()
             .unwrap()[0];
         assert_eq!(
             war_factories_planned(&rules, AiProfile::Vera, credits),
-            1,
+            expected,
             "{limit}"
         );
     }

@@ -178,7 +178,7 @@ pub(crate) fn can_build(
     let Some(house) = houses.get(&owner) else {
         return CanBuild::No;
     };
-    let controlled_by_human = house.uses_player_rules(session.rule_policy());
+    let player_rules = house.uses_player_rules(session.rule_policy());
     let ares = rules.ares_form();
     let status = requirements_met(
         entities,
@@ -213,11 +213,11 @@ pub(crate) fn can_build(
     if status < RequirementStatus::Complete {
         return CanBuild::No;
     }
-    if !rules.ares_form() && !controlled_by_human {
+    if !rules.ares_form() && !player_rules {
         return CanBuild::Yes;
     }
     if !bypass_prerequisites
-        && controlled_by_human
+        && player_rules
         && !owns_prerequisites(entities, interner, rules, house, obj)
     {
         return CanBuild::No;
@@ -256,6 +256,60 @@ pub(crate) fn can_build(
         owner,
         obj,
         count_in_production,
+    )
+}
+
+/// The eligible online producer for a new player order. A type at its
+/// build limit can remain on the sidebar, but cannot start another item.
+pub(crate) fn player_factory_for_new_order(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    owner: InternedId,
+    obj: &ObjectType,
+) -> Option<u64> {
+    if can_build(
+        entities,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        houses,
+        triggers,
+        ext_modules,
+        rules,
+        owner,
+        obj,
+        false,
+        false,
+    ) != CanBuild::Yes
+    {
+        return None;
+    }
+    find_factory(
+        entities,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        houses,
+        triggers,
+        ext_modules,
+        rules,
+        owner,
+        obj,
+        false,
+        true,
+        true,
     )
 }
 
@@ -371,7 +425,7 @@ pub(crate) fn requirements_met(
     let trainer = debug_flags_for(session, debug_tools, houses, owner);
     #[cfg(not(feature = "debug-tools"))]
     let _ = owner;
-    let controlled_by_human = house.uses_player_rules(session.rule_policy());
+    let player_rules = house.uses_player_rules(session.rule_policy());
     let override_on_map = obj.prerequisite_override.iter().any(|&entry| {
         if rules.ares_form() {
             // Ares3.0 qualification10021FF0 calls
@@ -426,7 +480,7 @@ pub(crate) fn requirements_met(
     let type_tech_level = type_tech_levels.get(obj);
     // Installed qualification100220FE calls10020AD0, the same session-
     //aware human predicate; only its human arm rejects TechLevel=-1.
-    if (type_tech_level == -1 && (!rules.ares_form() || controlled_by_human))
+    if (type_tech_level == -1 && (!rules.ares_form() || player_rules))
         || !house.has_stolen_tech_for(obj)
     {
         return RequirementStatus::Incomplete;
