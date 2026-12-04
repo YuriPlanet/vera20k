@@ -124,6 +124,7 @@ pub(crate) mod presentation;
 pub(crate) mod process_assets;
 mod process_exit;
 mod process_random;
+mod recent_replays;
 #[cfg(any(feature = "telemetry-dashboard", feature = "perf"))]
 pub(crate) mod process_stats;
 pub(crate) mod radar_movie;
@@ -138,6 +139,7 @@ pub(crate) mod scenario_catalog;
 mod shell_campaign;
 pub(crate) mod shell_lan;
 mod shell_load_saved_game;
+mod shell_replays;
 mod shell_main_menu;
 pub(crate) mod shell_maps;
 mod shell_menu;

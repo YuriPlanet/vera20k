@@ -493,6 +493,7 @@ impl App {
                 }
             }
             ScreenPage::Mods if left => Self::handle_mods_mouse(state, down),
+            ScreenPage::Replays if left => Self::handle_replays_mouse(state, down),
             ScreenPage::Campaign if left => match down {
                 None => {
                     let rules = crate::app::shell_rules::active_rules(
@@ -1244,7 +1245,9 @@ impl App {
     /// finishes the task on BACK (`input::android_back`).
     #[cfg(target_os = "android")]
     fn android_back_consumes(state: &AppState) -> bool {
-        if state.frontend.shell_message_box.is_some() || state.frontend.screen == GameScreen::InGame
+        if state.frontend.replay_from_shell
+            || state.frontend.shell_message_box.is_some()
+            || state.frontend.screen == GameScreen::InGame
         {
             return true;
         }
@@ -1277,6 +1280,7 @@ impl App {
                 | ScreenPage::SinglePlayer
                 | ScreenPage::MoviesAndCredits
                 | ScreenPage::MovieList
+                | ScreenPage::Replays
                 | ScreenPage::Mods
                 | ScreenPage::Campaign
                 | ScreenPage::LoadSavedGame
@@ -1318,6 +1322,10 @@ impl App {
         // The shell's own box answers Back as its Cancel before any page.
         if state.frontend.shell_message_box.is_some() {
             Self::resolve_shell_message_box(state, 1);
+            return;
+        }
+        if state.frontend.replay_from_shell {
+            Self::leave_shell_replay(state);
             return;
         }
         if state.frontend.screen == GameScreen::InGame {
@@ -1397,6 +1405,7 @@ impl App {
                     )
                 })
             }
+            ScreenPage::Replays => Self::close_replays(state),
             ScreenPage::Mods => Self::leave_shell_dialog(state, ShellSlideKind::Mods, |state| {
                 Self::close_mods_page(&mut state.frontend, &mut state.dialogs);
                 Self::open_launcher_options_dialog(
@@ -1957,6 +1966,16 @@ impl App {
             ScreenPage::Wol => {
                 return Self::handle_wol_key(state, Some(code), pressed, event.text.as_deref());
             }
+            ScreenPage::Replays => {
+                if fresh_press {
+                    match code {
+                        KeyCode::Escape => Self::close_replays(state),
+                        KeyCode::Enter | KeyCode::NumpadEnter => Self::watch_selected_replay(state),
+                        _ => {}
+                    }
+                }
+                return;
+            }
             // The saved-game loop takes the key on the menu's page and in
             // the in-game dialog alike.
             ScreenPage::LoadSavedGame | ScreenPage::InGameShell(InGameMenuState::SavedGame(_)) => {
@@ -2140,6 +2159,7 @@ impl App {
                 &state.shell_layout,
                 lines,
             ),
+            ScreenPage::Replays => Self::handle_replays_wheel(state, lines),
             ScreenPage::Skirmish => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
@@ -2219,7 +2239,9 @@ impl App {
         sfx_player: &mut Option<SfxPlayer>,
     ) -> Option<Instant> {
         match crate::app::input::precedence::route_page(frontend, saved_games, movies) {
-            ScreenPage::MovieList | ScreenPage::Mods => Self::poll_family_list(window, dialogs),
+            ScreenPage::MovieList | ScreenPage::Mods | ScreenPage::Replays => {
+                Self::poll_family_list(window, dialogs)
+            }
             // A mission catalog's or Ares's list, which shows no emblem.
             ScreenPage::Campaign
                 if process_assets.client_campaigns().is_some()
@@ -2918,7 +2940,7 @@ impl ApplicationHandler for App {
             && crate::app::match_runtime::watching::active(&state.match_state);
         if replay || watching {
             match &event {
-                WindowEvent::CloseRequested if replay => {
+                WindowEvent::CloseRequested if replay && !state.frontend.replay_from_shell => {
                     event_loop.exit();
                     return;
                 }
@@ -2947,7 +2969,9 @@ impl ApplicationHandler for App {
                             // Esc dismissed a client module's node before
                             // the viewer's own Esc (RFC 0001 section 10).
                         } else if replay && code == KeyCode::Escape {
-                            if pressed {
+                            if pressed && !event.repeat && state.frontend.replay_from_shell {
+                                Self::leave_shell_replay(state);
+                            } else if pressed && !state.frontend.replay_from_shell {
                                 event_loop.exit();
                             }
                         } else if watching
@@ -3052,7 +3076,8 @@ impl ApplicationHandler for App {
                     crate::app::input::camera::wheel_zoom(&mut state.match_state.input, lines);
                     return;
                 }
-                // A watcher's window closes as a player's does.
+                // A watcher or a replay opened from the shell uses the normal
+                // close path, including any pending online match cleanup.
                 WindowEvent::CloseRequested
                 | WindowEvent::Resized(_)
                 | WindowEvent::ScaleFactorChanged { .. }
@@ -4292,7 +4317,7 @@ impl ApplicationHandler for App {
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(state) = self.state.as_mut() {
-            crate::app::match_runtime::sim_tick::flush_replay_log(state);
+            let _ = crate::app::match_runtime::sim_tick::flush_replay_log(state);
             state.maps.stop_pictures_for_exit();
             crate::app::mods::left(&mut state.frontend);
         }

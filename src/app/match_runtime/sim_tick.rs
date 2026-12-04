@@ -32,13 +32,36 @@ use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::assets::asset_manager::AssetManager;
 use crate::map::terrain;
 use crate::sim::production;
-use crate::sim::replay::ReplayLog;
+use crate::sim::replay::{ReplayLog, ReplayStartup};
 use crate::sim::trigger_runtime::TriggerEffect;
 use crate::sim::world::{FrameEffects, LifecycleOutput, SimFrameOutput, TickLane};
 use crate::ui::game_screen::GameScreen;
 
 /// Directory for Rust-only deterministic diagnostic logs.
-const REPLAYS_DIR: &str = "replays";
+pub(crate) const REPLAYS_DIR: &str = "replays";
+
+/// A score page only needs an early flush when it can offer Watch Replay.
+/// Other diagnostic segments still flush when their match is retired.
+pub(crate) fn flush_results_replay(state: &mut AppState) -> Option<std::path::PathBuf> {
+    if state.external_launch.is_external() {
+        return None;
+    }
+    let startup = state
+        .match_state
+        .match_diagnostics
+        .replay_log
+        .as_ref()?
+        .startup
+        .as_deref()?;
+    recent_replay_map(startup)?;
+    flush_replay_log(state)
+}
+
+fn recent_replay_map(startup: &ReplayStartup) -> Option<&str> {
+    (!cfg!(all(target_arch = "wasm32", target_os = "unknown"))
+        && crate::app::recent_replays::records_mode(startup.game_mode()))
+    .then(|| startup.map_name())
+}
 
 /// Persist and consume the in-memory deterministic diagnostic log.
 ///
@@ -53,7 +76,7 @@ const REPLAYS_DIR: &str = "replays";
 /// `replays/replay_tick{tick}_{unix_secs}.json`, taking an incrementing
 /// `_n` suffix instead of replacing a segment already published under the
 /// same `(tick, unix second)`.
-pub(crate) fn flush_replay_log(state: &mut AppState) {
+pub(crate) fn flush_replay_log(state: &mut AppState) -> Option<std::path::PathBuf> {
     let can_finish_queue = state.match_state.live_network.is_some();
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let can_finish_queue = can_finish_queue && !state.device_loss.is_lost();
@@ -77,7 +100,32 @@ pub(crate) fn flush_replay_log(state: &mut AppState) {
             )
         }
     };
-    write_replay_log(&mut state.match_state.match_diagnostics, session_tick);
+    let active = &mut state.match_state;
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let replay_map = active
+        .match_diagnostics
+        .replay_log
+        .as_ref()
+        .and_then(|log| log.standalone_startup().ok())
+        .and_then(recent_replay_map)
+        .map(str::to_owned);
+    let path = write_replay_log(&mut active.match_diagnostics, session_tick)?;
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    if let Some(map_name) = replay_map {
+        return Some(
+            crate::app::recent_replays::archive(
+                &path,
+                &map_name,
+                active.loaded_map_source.as_ref(),
+            )
+            .unwrap_or_else(|error| {
+                log::warn!("Could not archive recent replay: {error:#}");
+                path
+            }),
+        );
+    }
+    let _ = path;
+    None
 }
 
 /// A panicked frame may have written only a prefix. Keep the recorded
@@ -87,21 +135,27 @@ pub(crate) fn preserve_replay_after_panic(match_state: &mut MatchState) {
         .sim_runtime
         .runtime()
         .map_or(0, |rt| rt.simulation.session().tick());
-    write_replay_log(&mut match_state.match_diagnostics, session_tick);
+    let _ = write_replay_log(&mut match_state.match_diagnostics, session_tick);
 }
 
 fn write_replay_log(
     match_diagnostics: &mut crate::app::match_diagnostics::MatchDiagnosticsState,
     session_tick: u64,
-) {
+) -> Option<std::path::PathBuf> {
     match match_diagnostics.flush_to(session_tick, Path::new(REPLAYS_DIR), replay_flush_time()) {
-        Ok(Some(flush)) => log::info!(
-            "Deterministic diagnostic log flushed: {} ticks -> {}",
-            flush.tick_count,
-            flush.path.display()
-        ),
-        Ok(None) => {}
-        Err(e) => log::error!("Diagnostic-log flush failed: {e}"),
+        Ok(Some(flush)) => {
+            log::info!(
+                "Deterministic diagnostic log flushed: {} ticks -> {}",
+                flush.tick_count,
+                flush.path.display()
+            );
+            Some(flush.path)
+        }
+        Ok(None) => None,
+        Err(e) => {
+            log::error!("Diagnostic-log flush failed: {e}");
+            None
+        }
     }
 }
 
@@ -2956,7 +3010,9 @@ fn advance_one_simulation_frame(
                 Err(error) => {
                     let message = format!("Replay failed: {error:#}");
                     log::error!("{message}");
-                    state.external_launch.replace_failure(message);
+                    if !state.frontend.replay_from_shell {
+                        state.external_launch.replace_failure(message);
+                    }
                     return false;
                 }
             }

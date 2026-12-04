@@ -156,6 +156,7 @@ pub(crate) const RENDERED_SHELL_SLIDES: &[SlideDialogSpec] = &[
     SlideDialogSpec::new(0x0100, 3),
     SlideDialogSpec::new(0x0101, 3),
     SlideDialogSpec::new(0x0129, 1),
+    SlideDialogSpec::new(crate::ui::replays_shell::DIALOG.0, 1),
     SlideDialogSpec::new(0x0102, 2).map_button().top_panel(),
     SlideDialogSpec::new(0x0094, 0),
     SlideDialogSpec::new(0x00B7, 1),

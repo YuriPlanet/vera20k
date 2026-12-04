@@ -183,25 +183,41 @@ impl App {
         wide_main_menu: bool,
     ) -> crate::ui::movies_credits_shell::MovieListLayout {
         let layout = crate::app::frontend::shell_layout::movie_list_layout(gpu, wide_main_menu);
-        let controller = dialogs;
-        controller.ensure_active(MOVIE_LIST_DIALOG);
-        controller.set_scale(layout.page.scale);
         if let Some((rows, retained)) = movies.list_rows() {
-            // The buttons and the prompt first: the list's id counts as built.
-            if let Some(root) = controller.root_in(MOVIE_LIST_DIALOG) {
-                let nodes = crate::ui::movies_credits_shell::movie_list_nodes;
-                crate::ui::shell::page::ensure_built(controller.gui_mut(), root, nodes);
-            }
-            let list = (rows, retained, 0);
-            if let Some(node) = family_list_node(controller, MOVIE_LIST_DIALOG, layout.list, list) {
-                // Its rows draw top-left (`Shell__DrawTextAligned`, flags 0).
-                let gui = controller.gui_mut();
-                let id = crate::ui::movies_credits_shell::FAMILY_LIST_ID;
-                let _ = gui.set(node, vera20k_gui::Prop::Id, vera20k_gui::Value::Int(id));
-                let _ = gui.set(node, vera20k_gui::Prop::Align, vera20k_gui::Value::Int(0));
-            }
+            Self::sync_family_list(
+                dialogs,
+                MOVIE_LIST_DIALOG,
+                &layout,
+                crate::ui::movies_credits_shell::movie_list_nodes,
+                (rows, retained, 0),
+            );
         }
         layout
+    }
+
+    pub(super) fn sync_family_list(
+        dialogs: &mut DialogController,
+        dialog: crate::ui::shell::descriptor::DialogResourceId,
+        layout: &crate::ui::movies_credits_shell::MovieListLayout,
+        nodes: impl FnOnce() -> vera20k_gui::NodeSpec,
+        list: (usize, Option<usize>, usize),
+    ) {
+        use vera20k_gui::{Prop, Value};
+        dialogs.ensure_active(dialog);
+        dialogs.set_scale(layout.page.scale);
+        // Build the buttons and prompt first; the list's id counts as built.
+        if let Some(root) = dialogs.root_in(dialog) {
+            crate::ui::shell::page::ensure_built(dialogs.gui_mut(), root, nodes);
+        }
+        if let Some(node) = family_list_node(dialogs, dialog, layout.list, list) {
+            let gui = dialogs.gui_mut();
+            let _ = gui.set(
+                node,
+                Prop::Id,
+                Value::Int(crate::ui::movies_credits_shell::FAMILY_LIST_ID),
+            );
+            let _ = gui.set(node, Prop::Align, Value::Int(0));
+        }
     }
 
     /// The movie or Mods list's scrollbar arrow repeat

@@ -1436,10 +1436,12 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     ) {
         state.process_assets.clear_room_inis();
     }
-    state
-        .frontend
-        .multiplayer_shell_runtime
-        .begin_fresh_scenario_load();
+    if !state.frontend.replay_from_shell {
+        state
+            .frontend
+            .multiplayer_shell_runtime
+            .begin_fresh_scenario_load();
+    }
     let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
@@ -1886,10 +1888,12 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
         context: fresh_scenario_context,
         rules_prefix: mut prepared_rules_prefix,
     } = prepared;
-    state
-        .frontend
-        .multiplayer_shell_runtime
-        .observe_loaded_scenario_header(&initial.map_data().ini);
+    if !state.frontend.replay_from_shell {
+        state
+            .frontend
+            .multiplayer_shell_runtime
+            .observe_loaded_scenario_header(&initial.map_data().ini);
+    }
     log::debug!(target: "vera20k::loading_attempt", "remaining_load_begin");
     let mut continuing = None;
     let result = (|| -> anyhow::Result<Option<MapLoadResult>> {
@@ -3538,6 +3542,13 @@ fn fail_loading_with(
         policy,
     );
     reset_loading_presentation(&mut state.renderer, &mut state.loading);
+    if state.frontend.replay_from_shell {
+        crate::app::App::leave_shell_replay(state);
+        if notify {
+            crate::app::App::replay_error(state, &err);
+        }
+        return;
+    }
     if state.external_launch.is_external() {
         state
             .external_launch

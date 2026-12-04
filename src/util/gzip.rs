@@ -31,12 +31,19 @@ pub fn gzip_file(path: &Path) -> io::Result<Option<PathBuf>> {
         return Ok(None);
     }
 
+    gzip_copy(path, &archive)?;
+    std::fs::remove_file(path)?;
+    Ok(Some(archive))
+}
+
+/// Write a gzip copy to a newly created file, keeping the source.
+pub fn gzip_copy(source: &Path, archive: &Path) -> io::Result<()> {
     let mut output = OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&archive)?;
+        .open(archive)?;
     let result = (|| {
-        let mut input = File::open(path)?;
+        let mut input = File::open(source)?;
         {
             let mut encoder = GzEncoder::new(&mut output, Compression::fast());
             io::copy(&mut input, &mut encoder)?;
@@ -45,12 +52,11 @@ pub fn gzip_file(path: &Path) -> io::Result<Option<PathBuf>> {
         output.flush()?;
         output.sync_all()
     })();
-    if let Err(error) = result {
-        let _ = std::fs::remove_file(&archive);
-        return Err(error);
+    drop(output);
+    if result.is_err() {
+        let _ = std::fs::remove_file(archive);
     }
-    std::fs::remove_file(path)?;
-    Ok(Some(archive))
+    result
 }
 
 #[cfg(all(test, tests_util))]

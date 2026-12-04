@@ -677,7 +677,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     // loading preserves the process Theme state until ThemeLoad721040.
     state.audio.cancel_scenario_theme_request();
     let startup = result.scenario.startup;
-    let returns_scenario_rng_to_multiplayer_shell = startup.launch_session().is_some();
+    let returns_scenario_rng_to_multiplayer_shell =
+        !state.frontend.replay_from_shell && startup.launch_session().is_some();
     // A loaded world is not timed until the launch handoff reaches InGame.
     state.match_state.scenario_elapsed_clock.reset();
     #[cfg(feature = "telemetry-dashboard")]
@@ -1108,15 +1109,17 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 Ok(effects) => initial_replay_effects = effects,
                 Err(error) => {
                     log::error!("Replay startup failed: {error:#}");
-                    let message = if matches!(
-                        startup,
-                        crate::app::match_bootstrap::LoadingStartup::AuthoredCampaignReplay { .. }
-                    ) {
-                        crate::i18n::tr("VERA:CampaignReplayUnavailable")
-                    } else {
-                        format!("Replay startup failed: {error:#}")
-                    };
-                    state.external_launch.replace_failure(message);
+                    if !state.frontend.replay_from_shell {
+                        let message = if matches!(
+                            startup,
+                            crate::app::match_bootstrap::LoadingStartup::AuthoredCampaignReplay { .. }
+                        ) {
+                            crate::i18n::tr("VERA:CampaignReplayUnavailable")
+                        } else {
+                            format!("Replay startup failed: {error:#}")
+                        };
+                        state.external_launch.replace_failure(message);
+                    }
                 }
             }
             // A rejected replay is a frozen inspection view, never a fresh

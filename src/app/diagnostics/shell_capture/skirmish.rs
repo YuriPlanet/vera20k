@@ -17,6 +17,7 @@ pub(crate) enum PresentedShell {
     SinglePlayer,
     MoviesAndCredits,
     MovieList,
+    Replays,
     Mods,
     FullscreenMovie,
     CreditsRoll,
@@ -73,6 +74,10 @@ enum Phase {
     InGameMenu,
     /// Continue was pressed on the settled score page.
     Continuing,
+    WatchingReplay,
+    ReplayHistory,
+    WatchingHistoryReplay,
+    ReplayHistoryVerified,
 }
 
 /// What a Start Game checkpoint captures.
@@ -90,6 +95,8 @@ pub(super) enum LoadingTarget {
     DefeatScore,
     /// The same, then Continue: the new `0x102` settled.
     DefeatContinue,
+    /// Watch the completed match, then return to the local history.
+    DefeatReplay,
     /// The game runs [`QUIT_AFTER_FRAMES`] frames, then Tab opens the
     /// Diplomacy dialog `0x73` through the production key path; it settled.
     Diplomacy,
@@ -658,6 +665,8 @@ impl SkirmishCapture {
                     | Phase::Defeating
                     | Phase::Scoring
                     | Phase::Continuing
+                    | Phase::WatchingReplay
+                    | Phase::WatchingHistoryReplay
                     | Phase::Diplomacy
                     | Phase::InGameMenu
             ),
@@ -720,7 +729,11 @@ impl SkirmishCapture {
     fn defeat_route(&self) -> bool {
         matches!(
             self.loading,
-            Some(LoadingTarget::DefeatScore | LoadingTarget::DefeatContinue)
+            Some(
+                LoadingTarget::DefeatScore
+                    | LoadingTarget::DefeatContinue
+                    | LoadingTarget::DefeatReplay
+            )
         )
     }
 
@@ -869,6 +882,7 @@ impl SkirmishCapture {
                 LoadingTarget::AfterQuit
                     | LoadingTarget::DefeatScore
                     | LoadingTarget::DefeatContinue
+                    | LoadingTarget::DefeatReplay
                     | LoadingTarget::Diplomacy
                     | LoadingTarget::InGameMenu(_)
             )
@@ -2201,7 +2215,102 @@ impl SkirmishCapture {
                     self.route
                         .push(json!({"dialog": 0x108, "frame": frame, "action": "Continue"}));
                     self.phase = Phase::Continuing;
+                } else if self.loading == Some(LoadingTarget::DefeatReplay) {
+                    use crate::ui::score_shell::WATCH_REPLAY;
+                    ensure!(
+                        state.frontend.result_replay.is_some(),
+                        "score has no replay"
+                    );
+                    let layout = crate::app::frontend::shell_layout::score_layout(
+                        &state.renderer.gpu,
+                        state.shell_layout.wide(),
+                    );
+                    let button = layout
+                        .page
+                        .button_rect(WATCH_REPLAY)
+                        .context("Watch Replay button")?;
+                    Self::set_pointer(
+                        &mut state.match_state.input,
+                        (button.x + button.w / 2, button.y + button.h / 2),
+                    );
+                    for down in [None, Some(true), Some(false)] {
+                        App::handle_score_shell_mouse(state, down);
+                    }
+                    Self::set_pointer(&mut state.match_state.input, self.rest_point());
+                    ensure!(
+                        state.frontend.shell_exit.is_some(),
+                        "Watch Replay did not leave the score page"
+                    );
+                    self.route
+                        .push(json!({"frame": frame, "action": "Watch Replay", "dialog": 0x108}));
+                    self.phase = Phase::WatchingReplay;
                 }
+            }
+            (Phase::WatchingReplay | Phase::WatchingHistoryReplay, _)
+                if state.frontend.screen == GameScreen::InGame =>
+            {
+                let diagnostics = &state.match_state.match_diagnostics;
+                if let Some(error) = diagnostics.playback_failure() {
+                    bail!("score replay playback failed: {error}");
+                }
+                let runtime = state
+                    .match_state
+                    .sim_runtime
+                    .runtime()
+                    .context("replay world")?;
+                if let Some(verification) = diagnostics.playback_verification(runtime)? {
+                    ensure!(verification.ticks > 0, "the scored match replayed no ticks");
+                    self.route.push(json!({"frame": frame, "action": "verified replay", "ticks": verification.ticks}));
+                    App::leave_shell_replay(state);
+                    Self::set_pointer(&mut state.match_state.input, self.rest_point());
+                    ensure!(
+                        !state.frontend.recent_replays.is_empty(),
+                        "replayed match missing from history"
+                    );
+                    self.phase = if self.phase == Phase::WatchingReplay {
+                        Phase::ReplayHistory
+                    } else {
+                        Phase::ReplayHistoryVerified
+                    };
+                }
+            }
+            (Phase::ReplayHistory, PresentedShell::Replays)
+                if state.frontend.shell_first_paint_slide.is_none() =>
+            {
+                let layout = crate::app::frontend::shell_layout::replays_layout(
+                    &state.renderer.gpu,
+                    state.shell_layout.wide(),
+                );
+                let button = layout
+                    .page
+                    .button_rect(crate::ui::replays_shell::WATCH)
+                    .context("history Watch Replay button")?;
+                let gui = state.dialogs.gui();
+                let root = state
+                    .dialogs
+                    .root_in(crate::ui::replays_shell::DIALOG)
+                    .context("history dialog")?;
+                let watch = gui
+                    .find_id(root, i32::from(crate::ui::replays_shell::WATCH))
+                    .context("history Watch Replay control")?;
+                ensure!(
+                    gui.tree().screen_rect(watch).is_ok_and(|rect| rect == button),
+                    "Watch Replay is missing its painted rect"
+                );
+                let point = (button.x + button.w / 2, button.y + button.h / 2);
+                Self::set_pointer(&mut state.match_state.input, point);
+                for down in [None, Some(true), Some(false)] {
+                    App::handle_replays_mouse(state, down);
+                }
+                Self::set_pointer(&mut state.match_state.input, self.rest_point());
+                ensure!(
+                    state.frontend.shell_exit.is_some(),
+                    "Watch Replay at {point:?} did not leave the history page"
+                );
+                self.route.push(
+                    json!({"frame": frame, "action": "Watch Replay from history", "point": point}),
+                );
+                self.phase = Phase::WatchingHistoryReplay;
             }
             (Phase::SlideOut, PresentedShell::Skirmish) => {
                 let target = self
@@ -2594,6 +2703,12 @@ impl SkirmishCapture {
                     settings,
                 )?);
         }
+        if self.loading == Some(LoadingTarget::DefeatReplay) {
+            return Ok(self.phase == Phase::ReplayHistoryVerified
+                && self.last_presented == Some(PresentedShell::Replays)
+                && frontend.shell_first_paint_slide.is_none()
+                && frontend.shell_page_title.is_terminal());
+        }
         if self.loading == Some(LoadingTarget::Diplomacy) {
             return Ok(self.phase == Phase::Diplomacy && self.diplomacy_frames >= 2);
         }
@@ -2633,6 +2748,7 @@ impl SkirmishCapture {
                 | LoadingTarget::AfterQuit
                 | LoadingTarget::DefeatScore
                 | LoadingTarget::DefeatContinue
+                | LoadingTarget::DefeatReplay
                 | LoadingTarget::Diplomacy
                 | LoadingTarget::InGameMenu(_) => {
                     crate::app::loading::pump::NextLoadingFrame::First
