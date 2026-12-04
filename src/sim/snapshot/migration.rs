@@ -143,6 +143,10 @@ const RA2_BUILDING_DROP: u32 = 0xDD5A_65C7;
 // The combined writer retains the RA2 Voc ID alongside the commander.
 // A converted save recovers a missing ID from its saved AudioVisual layers.
 const COMMANDER_AND_BUILDING_DROP: u32 = 0xBB2B_A4EA;
+// The extension-switch writer stores the Phobos pass reads and launch setting
+// (`ProcessedRulesLayers::phobos_inputs`) beside the fields above. Older worlds
+// read no Phobos key and played under the setting Auto.
+const PHOBOS_INPUTS: u32 = 0xC6F9_1C13;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -176,7 +180,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == COMMANDER_AND_BUILDING_DROP
+        && snapshot_layout() == PHOBOS_INPUTS
 }
 
 fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -208,6 +212,9 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
     // Worlds older than the NPatch switch stored no key reads either: their
     // rules kept the switch off, which the all-zero empty read list restores.
     const NPATCH_KEYS: (&str, &[&str]) = ("ProcessedRulesLayers", &["npatch_inputs"]);
+    // Worlds older than the Phobos switch stored no Phobos key reads either:
+    // their rules kept Phobos off, which the empty read list restores.
+    const PHOBOS_KEYS: (&str, &[&str]) = ("ProcessedRulesLayers", &["phobos_inputs"]);
     // The NPatch branch writer added the launch setting; earlier saves decode
     // it as Auto.
     const NPATCH_SETTING_FIELD: (&str, &[&str]) = ("NPatchInputs", &["setting"]);
@@ -275,6 +282,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         ALPHA_SHAPE_LISTENER => &[
@@ -313,6 +321,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         ALTERNATE_THEATER_ART => &[
@@ -350,6 +359,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         BRIDGE_DECK_AND_FLY_SPIN => &[
@@ -384,6 +394,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         HOUSE_DEGRADES => &[
@@ -417,6 +428,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         TS_ICE => &[
@@ -447,6 +459,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         TERRAIN_DENT => &[
@@ -476,6 +489,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         TS_LIMPETS => &[
@@ -503,6 +517,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         TS_ANIM_SOUNDS => &[
@@ -529,6 +544,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         KRATOS_FLH => &[
@@ -553,6 +569,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         TS_WEBS => &[
@@ -573,6 +590,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         WASM_MODULES => &[
@@ -594,6 +612,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         ART_IMAGE_SWAP => &[
@@ -613,6 +632,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         MODULES_AND_IMAGE_SWAP => &[
@@ -633,6 +653,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         CONTROL_POINTS => &[
@@ -652,6 +673,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         NPATCH_INPUTS => &[
@@ -672,6 +694,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         MODULES_SWAP_AND_NPATCH => &[
@@ -692,6 +715,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         CONTROL_POINTS_SWAP_AND_NPATCH => &[
@@ -710,6 +734,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         CLIENT_MESSAGES => &[
@@ -727,6 +752,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         HELD_ANIMS => &[
@@ -744,6 +770,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         HELD_DOORS => &[
@@ -761,6 +788,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         HELD_IMAGES => &[
@@ -777,6 +805,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         DRIVER_POLICY => &[
@@ -792,6 +821,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         SHARED_WARP_OUT => &[
@@ -806,6 +836,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         NPATCH_SETTING => &[
@@ -824,6 +855,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         NPATCH_SETTING_AND_SHARED_WARP_OUT => &[
@@ -836,6 +868,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[
@@ -844,6 +877,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
         NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => &[
@@ -851,13 +885,21 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            PHOBOS_KEYS,
             BUILDING_DROP,
         ],
-        STORM_INSTANCES => &[NPATCH_DEPOSIT, HOUSE_AI, HOUSE_COMMANDER, BUILDING_DROP],
-        NPATCH_SENSOR_DEPOSIT => &[HOUSE_AI, HOUSE_COMMANDER, BUILDING_DROP],
-        VERA_AI_PROFILE | BUNKER_AIR => &[HOUSE_COMMANDER, BUILDING_DROP],
-        VERA_AI_COMMANDER => &[BUILDING_DROP],
-        RA2_BUILDING_DROP => &[HOUSE_COMMANDER],
+        STORM_INSTANCES => &[
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+        ],
+        NPATCH_SENSOR_DEPOSIT => &[HOUSE_AI, HOUSE_COMMANDER, PHOBOS_KEYS, BUILDING_DROP],
+        VERA_AI_PROFILE | BUNKER_AIR => &[HOUSE_COMMANDER, PHOBOS_KEYS, BUILDING_DROP],
+        VERA_AI_COMMANDER => &[PHOBOS_KEYS, BUILDING_DROP],
+        RA2_BUILDING_DROP => &[HOUSE_COMMANDER, PHOBOS_KEYS],
+        COMMANDER_AND_BUILDING_DROP => &[PHOBOS_KEYS],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -877,9 +919,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
 /// only its stock Arctic setting and latch. Keep both exactly as saved.
 pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-        || target != COMMANDER_AND_BUILDING_DROP
-    {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_INPUTS {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -1001,7 +1041,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), COMMANDER_AND_BUILDING_DROP);
+        assert_eq!(snapshot_layout(), PHOBOS_INPUTS);
     }
 
     #[test]
@@ -1011,8 +1051,9 @@ mod tests {
 
         let previous =
             previous_layout(NO_HARVESTER_AUTO_ATTACK).expect("the last inline-facts writer");
-        // Later saves added the storm, sensor deposit, AI profile, commander
-        // and deployment cue. The building facts keep their original bytes.
+        // Later saves added the storm, sensor deposit, AI profile, commander,
+        // Phobos key reads and deployment cue. The building facts keep their
+        // original bytes.
         let owners: Vec<_> = previous
             .absent_fields
             .iter()
@@ -1025,6 +1066,7 @@ mod tests {
                 "FogState",
                 "HouseState",
                 "HouseState",
+                "ProcessedRulesLayers",
                 "GlobalSoundReferences"
             ]
         );
@@ -1058,7 +1100,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != COMMANDER_AND_BUILDING_DROP
+            || snapshot_layout() != PHOBOS_INPUTS
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

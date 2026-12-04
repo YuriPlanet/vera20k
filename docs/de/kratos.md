@@ -20,7 +20,16 @@ Ein Schlüssel, den ein Original-, Ares- oder Phobos-Leser auch in diesem Abschn
 
 ## Das Kratos-Setting
 
-Kratos PP hat keinen Hauptschalter: Durch die Installation von `Kratos.dll` wird es abgespielt, einschließlich seiner Standardwerte. VERA hat keine DLL, daher enthält die Seite „Erweiterungen“ des Optionsbildschirms eine Starteinstellung, `[VERA] Kratos=Auto|On|Off` in VERA.INI:
+Kratos PP hat keinen Hauptschalter: Die Installation von `Kratos.dll` spielt es, einschließlich seiner Standardwerte. VERA hat keine DLL, daher folgt der Schalter den drei Ebenen von NPatch: dem Datenhauptschalter des Spiels `[General] Kratos=`, der Starteinstellung unten und der automatischen Schlüsselerkennung oben.
+
+```ini
+[General]
+Kratos=yes
+```
+
+`[General] Kratos=` ist der Datenhauptschalter. `yes` spielt Kratos mit seinen Standardwerten, auch wenn kein Kratos-Schlüssel vorhanden ist; `no` hält sie ausgeschaltet, auch wenn einer vorhanden ist; fehlt er, entscheiden die Schlüssel. Der Schlüssel wird nur gelesen; sein bloßes Vorhandensein schaltet Kratos nie ein, und das Protokoll benennt ihn, wenn er entscheidet.
+
+Die Seite „Erweiterungen“ des Optionsbildschirms enthält die Starteinstellung, `[VERA] Kratos=Auto|On|Off` in VERA.INI:
 
 - **Auto**, die Standardeinstellung, lässt die Spieldaten entscheiden (die Tasten oben).
 - **On** spielt Kratos in jedem Spiel, sodass ein Mod, der sich nur auf die Standardwerte von Kratos verlässt, wie z. B. das anfällige `Z=20`, sie erhält, ohne einen Schlüssel zu schreiben.

@@ -165,8 +165,11 @@ pub mod phobos_shields;
 /// False in every build: `phobos` is no Cargo feature, so the unported Phobos
 /// code still behind `cfg(feature = "phobos")` is compiled by no build. Whether
 /// Phobos plays in a game is the per-game switch [`ruleset::RuleSet::phobos`],
-/// decided from the game's data by [`phobos_switch`]; this marks the sites not
-/// yet moved to that switch, and launch and network identity.
+/// decided from the game's data (`[General] Phobos=`), the launch setting
+/// (`[VERA] Phobos=`) and its keys by [`phobos_switch`]; the pieces still behind
+/// the feature and the launch and network identity are what this marks now.
+/// Every piece's PR moves its sites to the switch and deletes its feature
+/// (issue #5361).
 pub const PHOBOS_ENABLED: bool = cfg!(feature = "phobos");
 /// False in every build: `verax` is no Cargo feature, so VERA20K's own
 /// extension code still behind `cfg(feature = "verax")` is compiled by no build.
@@ -231,6 +234,8 @@ mod country_veterancy_tests;
 pub mod effect_asset_catalog;
 pub mod end_game;
 pub mod error;
+#[cfg(all(test, tests_rules_a_n))]
+mod extension_switch_tests;
 pub mod flh;
 pub mod foundation;
 pub mod gattling_type;

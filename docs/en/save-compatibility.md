@@ -131,6 +131,16 @@ weapon selections carry over. Layout `0xCB17F74B` stores the Brutal VERA command
 Earlier saves resume their existing team AI. New Brutal VERA games resume
 scouting and production from the saved plan.
 
+The `a37147b3f` writer's layout `0xC6F91C13` adds each processed rules
+layer's [`PhobosInputs`](../../src/rules/phobos_switch.rs) — the `[General]`
+keys the passes read — and the launch setting. Older saves kept neither, and
+they also predate the new `[General] Ares`, `[General] Kratos` and
+`[General] Phobos` master switches: conversion restores the empty read list and
+the setting Auto, and keeps those older games on the answer their own keys
+decided instead of letting a master key in their saved INI turn an extension
+on. A saved world keeps the answer those decided (`RuleSet::phobos`), so a game
+resumed under a different `[VERA] Phobos=` keeps playing the one it saved.
+
 Run the menu and compatibility tests with this command.
 
 ```sh
