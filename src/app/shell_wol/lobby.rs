@@ -869,9 +869,7 @@ fn admission_context(wol: Option<&WolVisit>, process_assets: &ProcessAssets) -> 
     AdmissionContext {
         quick_match: super::quick_match::mode_active(wol),
         clan_id: squad_id(wol),
-        local_hash: if wol.is_some_and(|visit| visit.lobby_host_inis)
-            && !super::quick_match::mode_active(wol)
-        {
+        local_hash: if wol.is_some_and(|visit| visit.lobby_official_rulesets) {
             None
         } else {
             local_ini_hash(process_assets)

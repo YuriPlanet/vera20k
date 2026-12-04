@@ -93,7 +93,7 @@ pub(crate) fn local(
         process_assets.multiplayer_match_rules_digest(&mode, seats_computers)
     }
     .map_err(anyhow::Error::msg)?;
-    let digest = match session.host_inis() {
+    let digest = match session.room_inis() {
         Some(pack) => crate::util::sha256::sha256_hex(
             format!("VERA room INIs v1\0{digest}\0{}", pack.source_sha256).as_bytes(),
         ),
@@ -144,6 +144,19 @@ pub(crate) fn rules_differ_text(mods: &Mods, process_assets: &ProcessAssets) -> 
     let own = own_changes_text(mods, process_assets)
         .unwrap_or_else(|| crate::i18n::tr("VERA:RulesDifferOriginal"));
     format!("{} {own}", crate::i18n::tr("VERA:RulesDiffer"))
+}
+
+/// A published online ruleset replaces these loose gameplay INIs before play.
+pub(crate) fn online_original_game_changes<'a>(
+    mod_title: Option<&'a str>,
+    assets: &'a ProcessAssets,
+) -> Vec<OriginalGameChange<'a>> {
+    let mut changes = original_game_changes(mod_title, assets);
+    changes.retain(|change| !matches!(change, OriginalGameChange::ChangedFiles(files) if files.iter().all(|file| {
+        ["rulesmd.ini", "aimd.ini", "artmd.ini"].iter().any(|name| file.eq_ignore_ascii_case(name))
+            || (1..=9).filter_map(crate::skirmish_launch::SkirmishLaunchMode::stock).any(|mode| file.eq_ignore_ascii_case(&mode.override_file))
+    })));
+    changes
 }
 
 /// One way this game changes the original game, which other players'

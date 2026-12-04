@@ -88,7 +88,7 @@ impl Key {
                 total: manifest.preview.byte_length,
             });
         }
-        if let Some(rules) = session.host_inis() {
+        if let Some(rules) = session.room_inis() {
             ensure!(rules.valid(), "invalid room rules manifest");
             assets.insert(
                 0,
@@ -108,7 +108,7 @@ impl Key {
             &metadata.digest,
             metadata.player_capacity,
             &generated,
-            session.host_inis(),
+            session.room_inis(),
         ))?);
         let identity = digest.finalize();
         Ok(Self {
@@ -476,13 +476,13 @@ impl Transfers {
         let host = key.host;
         if asset.resource == TransferResource::Rules {
             let session = &mut state.match_state.session;
-            if session.verified_host_inis().is_none()
+            if session.verified_room_inis().is_none()
                 && let Ok(local) = state.process_assets.local_room_pack(session)
-                && session.host_inis() == Some(&local.manifest)
+                && session.room_inis() == Some(&local.manifest)
             {
-                session.accept_host_inis(local)?;
+                session.accept_room_inis(local)?;
             }
-            if let Some(pack) = session.verified_host_inis() {
+            if let Some(pack) = session.verified_room_inis() {
                 if host {
                     self.host_bytes
                         .push((TransferResource::Rules, pack.bytes.to_vec()));
@@ -701,10 +701,10 @@ impl Transfers {
         if let Flow::InstallRules(bytes) = &mut self.flow {
             let session = &mut state.match_state.session;
             let manifest = session
-                .host_inis()
+                .room_inis()
                 .cloned()
                 .ok_or_else(|| anyhow!("the room rules changed"))?;
-            session.accept_host_inis(std::sync::Arc::new(
+            session.accept_room_inis(std::sync::Arc::new(
                 crate::rules::room_inis::RoomIniPack {
                     manifest,
                     bytes: std::mem::take(bytes).into(),

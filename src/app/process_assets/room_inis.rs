@@ -74,7 +74,7 @@ impl ProcessAssets {
             Ok(startup) => startup,
             Err(error) => {
                 assets.room_inis = previous;
-                anyhow::bail!("the host's gameplay INIs could not load: {error}");
+                anyhow::bail!("the room's gameplay INIs could not load: {error}");
             }
         };
         let (rules, _, owner) = startup.into_parts();
@@ -114,7 +114,7 @@ impl ProcessAssets {
         &mut self,
         session: &crate::app::match_runtime::session::MatchSession,
     ) -> Result<bool> {
-        let Some(manifest) = session.host_inis() else {
+        let Some(manifest) = session.room_inis() else {
             self.clear_room_inis();
             return Ok(true);
         };
@@ -123,7 +123,7 @@ impl ProcessAssets {
             .ok_or_else(|| anyhow!("no room setup"))?
             .mode
             .override_file;
-        let Some(pack) = session.verified_host_inis() else {
+        let Some(pack) = session.verified_room_inis() else {
             self.clear_room_inis();
             return Ok(false);
         };

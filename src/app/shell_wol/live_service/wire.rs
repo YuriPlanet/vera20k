@@ -140,8 +140,6 @@ impl Member {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Options {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub host_inis: Option<crate::rules::room_inis::RoomIniManifest>,
     /// Authored campaign room record, sent only to a lobby that offers
     /// `campaign_rooms` (docs/en/lobby-protocol.md, HostOptions). The older
     /// fields carry only the lobby's participant/control and map proofs.
@@ -359,6 +357,7 @@ pub(super) struct Joined {
 
 #[derive(Deserialize)]
 pub(super) struct OptionsEvent {
+    pub official_ruleset: crate::rules::room_inis::OfficialRuleset,
     pub revision: u64,
     pub options: Options,
 }
@@ -387,6 +386,8 @@ pub(super) struct RelayGrant {
 
 #[derive(Deserialize)]
 pub(super) struct Start {
+    #[serde(default)]
+    pub official_ruleset: Option<crate::rules::room_inis::OfficialRuleset>,
     pub match_id: String,
     pub revision: u64,
     pub version: String,
@@ -400,6 +401,7 @@ pub(super) struct Start {
 /// player's game got, with the timing it agreed, and this watcher's grant.
 #[derive(Deserialize)]
 pub(super) struct WatchStarted {
+    pub official_ruleset: crate::rules::room_inis::OfficialRuleset,
     pub match_id: String,
     pub version: String,
     pub rules_digest: String,
@@ -669,7 +671,6 @@ mod tests {
             options,
         );
         Options {
-            host_inis: None,
             launch,
             map_metadata: map,
             random_map: None,

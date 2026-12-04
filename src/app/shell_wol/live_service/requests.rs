@@ -68,7 +68,7 @@ pub(super) fn request_service(
             // What this game changes from the original game, which a room
             // names when its rules differ from the host's.
             use crate::app::shell_network_setup::agreement;
-            let changes = agreement::changes_header(&agreement::original_game_changes(
+            let changes = agreement::changes_header(&agreement::online_original_game_changes(
                 state.frontend.mods.title(),
                 &state.process_assets,
             ));
@@ -348,8 +348,9 @@ pub(super) fn local_agreement(
     let agreement =
         crate::app::shell_network_setup::agreement::local(game_config, session, process_assets)?;
     let mut report = json!({"revision":revision,"version":agreement.version,"rules_digest":agreement.rules_digest,"map_digest":map_digest,"effective_map_digest":effective_map_digest,"staging_digest":staging_digest});
-    if let Some(pack) = session.verified_host_inis() {
-        report["host_ini_digest"] = json!(pack.manifest.source_sha256);
+    if let (Some(pin), Some(pack)) = (session.official_ruleset(), session.verified_room_inis()) {
+        report["official_rules_version"] = json!(pin.version);
+        report["official_rules_digest"] = json!(pack.manifest.source_sha256);
     }
     Ok(report)
 }
@@ -445,19 +446,7 @@ pub(super) fn options(
             .cloned()
             .ok_or_else(|| anyhow!("no admitted map metadata"))?
     };
-    let host_inis = if campaign.is_none()
-        && frontend
-            .wol
-            .as_ref()
-            .is_some_and(|visit| visit.lobby_host_inis)
-        && !super::lobby::quick_match_runner(frontend.wol.as_ref())
-    {
-        Some(process_assets.local_room_pack(session)?.manifest.clone())
-    } else {
-        None
-    };
     let options = wire::Options {
-        host_inis,
         campaign: campaign.clone(),
         launch,
         map_metadata,

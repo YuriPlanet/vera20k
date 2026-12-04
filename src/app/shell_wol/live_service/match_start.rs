@@ -91,6 +91,12 @@ pub(super) fn begin_start(
                 .is_some_and(|request| request.submitted_request.is_some()),
         "host start was not submitted for this preparation"
     );
+    ensure!(
+        start.official_ruleset.is_some()
+            && start.official_ruleset.as_ref() == state.match_state.session.official_ruleset()
+            && state.match_state.session.verified_room_inis().is_some(),
+        StartDataMismatch("official online rules differ")
+    );
     let agreement = local_agreement(
         &state.frontend,
         state.config.game_config(),
@@ -233,11 +239,6 @@ pub(super) fn prepare_watch(
     if let Some(room) = &room {
         campaign_room::verify_current(game_config, process_assets, room)?;
     }
-    let host_inis = started.options.host_inis.clone();
-    ensure!(
-        host_inis.is_none() || (room.is_none() && started.tournament == 0 && !started.quick_coop),
-        "unexpected watched room rules"
-    );
     let options = started.options.into_options(&followed)?;
     let speed = options.launch.options.game_speed;
     crate::app::shell_network_setup::install_watch_setup(
@@ -250,7 +251,9 @@ pub(super) fn prepare_watch(
             clan: false,
         },
     )?;
-    match_state.session.select_host_inis(host_inis)?;
+    match_state
+        .session
+        .select_official_ruleset(started.official_ruleset)?;
     match_state.session.canonicalize_online_roster(&names)?;
     if let Some(room) = room {
         match_state

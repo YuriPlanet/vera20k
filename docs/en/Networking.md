@@ -101,15 +101,19 @@ and the player's launch setting (`settings.phobos`, `settings.ini.VERA.Phobos`),
 two games of one build either agree or are refused for their rules. Older builds
 are refused by the build check.
 
-In a custom LAN room or an online room whose lobby advertises `host_inis`,
-the host supplies the gameplay INIs for the selected mode. Each player loads
-the same Rules, Art, AI, mode and applicable LANGRULE sources for the room,
-including their gameplay INI dependencies. A matching local snapshot skips
-the download. Files on disk stay as the player installed them. The room can
-start once each copy has loaded and its effective rules and map agree.
-Required non-INI mod assets and the retail archives referenced by the host
-still have to match. Quick Match, authored campaigns and direct launcher
-sessions keep their existing rules selection. See [Host gameplay INIs](lobby-protocol.md#host-gameplay-inis).
+Online rooms use a maintainer-published gameplay INI release. Everyone,
+including the host, loads the lobby's pinned version and SHA-256 before Start.
+A matching retail installation supplies the files locally. Cloudflare serves
+the official snapshot to games that need it. Starting credits, game speed
+and the selected map remain room settings. Maps can override gameplay values
+after the official base is loaded. The effective map digest also has to agree.
+See [Official online rulesets](lobby-protocol.md#official-online-rulesets).
+
+Custom LAN rooms instead load a snapshot of the host's Rules, Art, match AI,
+mode and applicable LANGRULE INIs. Resolved INI dependencies travel with the
+snapshot. Other included resources must match locally. Required game and mod
+assets still have to be installed. The game restores local INIs when leaving.
+Direct launcher sessions and authored LAN campaigns retain their own selection.
 
 The rules agreement is one digest of the process's rules sources
 (`ProcessAssets::multiplayer_rules_digest`). With **No mod** selected, the
@@ -1121,7 +1125,7 @@ launchers can ignore this field. The room's
 door, the native rules hash (LAN's join check, online the room's `ex_info`), leaves
 the switches out, while the rules
 digest compares the ones each game plays.
-For custom rooms that share the host’s INIs, the build check runs at the door and the effective rules check runs after synchronization. In rooms that retain the original INI admission check, the two checks read different files. The door
+For LAN rooms with shared INIs and online rooms with an official ruleset, the build check runs at the door and the effective rules check runs after synchronization. In rooms that retain the original INI admission check, the two checks read different files. The door
 (`rules::native_ini_hash`, `0x00679D90`/`0x00679ED0`/`0x00679EC0`, compared on LAN at
 `0x005E1711..0x005E174D` and online at `0x0079BB16..0x0079BBAE`) hashes the rules root,
 every mode's INI, CoopCampMD, AIMD and ARTMD whatever mode the room plays, but no

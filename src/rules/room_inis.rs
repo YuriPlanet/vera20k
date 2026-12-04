@@ -1,6 +1,8 @@
 //! Frozen gameplay INI sources for a VERA multiplayer room. Roles are selected by the
 //! game. Only the host's resolved INI dependencies travel, and guests expand includes
 //! against those supplied bytes. Retail data is addressed by digest in local archives.
+mod official;
+pub use official::OfficialRuleset;
 use crate::assets::asset_manager::AssetManager;
 use crate::rules::ini_parser::{
     IniFile,

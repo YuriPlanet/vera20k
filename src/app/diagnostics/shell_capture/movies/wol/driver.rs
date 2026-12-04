@@ -261,7 +261,7 @@ impl WolCapture {
                                     motd: "Controlled message of the day".into(),
                                     lobby_visits: true,
                                     campaign_rooms: false,
-                                    host_inis: false,
+                                    official_rulesets: false,
                                 })),
                             );
                             self.event(frame, "controlled login accepted");
@@ -543,7 +543,7 @@ impl WolCapture {
                             motd: "Controlled message of the day".into(),
                             lobby_visits: true,
                             campaign_rooms: false,
-                            host_inis: false,
+                            official_rulesets: false,
                         })),
                     );
                     self.event(frame, "controlled login accepted");

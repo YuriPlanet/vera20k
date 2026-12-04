@@ -389,7 +389,8 @@ pub(crate) enum NetworkSendRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NetworkSession {
-    host_inis: Option<crate::rules::room_inis::RoomIniManifest>,
+    official_ruleset: Option<crate::rules::room_inis::OfficialRuleset>,
+    room_inis: Option<crate::rules::room_inis::RoomIniManifest>,
     verified_inis: Option<std::sync::Arc<crate::rules::room_inis::RoomIniPack>>,
     campaign_room: Option<crate::app::shell_network_setup::campaign_room::CampaignRoom>,
     /// The WOL game channel's kind (`0x0077D940`/`0x0077D970`), fixed for
@@ -674,7 +675,8 @@ impl MatchSession {
         self.host = false;
         self.offline_player_name = None;
         self.network = Some(NetworkSession {
-            host_inis: None,
+            official_ruleset: None,
+            room_inis: None,
             verified_inis: None,
             campaign_room: None,
             room: NetworkRoom::default(),
@@ -863,7 +865,24 @@ impl MatchSession {
         Some(self.network_setup()?.options.host_rules.personal_rules())
     }
 
-    pub(crate) fn select_host_inis(
+    pub(crate) fn official_ruleset(&self) -> Option<&crate::rules::room_inis::OfficialRuleset> {
+        self.network.as_ref()?.official_ruleset.as_ref()
+    }
+
+    pub(crate) fn select_official_ruleset(
+        &mut self,
+        pin: crate::rules::room_inis::OfficialRuleset,
+    ) -> anyhow::Result<()> {
+        let setup = self
+            .network_setup()
+            .ok_or_else(|| anyhow::anyhow!("no online room"))?;
+        pin.validate(&setup.mode.override_file)?;
+        self.select_room_inis(Some(pin.manifest()))?;
+        self.network.as_mut().unwrap().official_ruleset = Some(pin);
+        Ok(())
+    }
+
+    pub(crate) fn select_room_inis(
         &mut self,
         manifest: Option<crate::rules::room_inis::RoomIniManifest>,
     ) -> anyhow::Result<()> {
@@ -875,29 +894,30 @@ impl MatchSession {
             .network
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("no room"))?;
-        if network.host_inis != manifest {
-            network.host_inis = manifest;
+        network.official_ruleset = None;
+        if network.room_inis != manifest {
+            network.room_inis = manifest;
             network.verified_inis = None;
         }
         Ok(())
     }
 
-    pub(crate) fn host_inis(&self) -> Option<&crate::rules::room_inis::RoomIniManifest> {
-        self.network.as_ref()?.host_inis.as_ref()
+    pub(crate) fn room_inis(&self) -> Option<&crate::rules::room_inis::RoomIniManifest> {
+        self.network.as_ref()?.room_inis.as_ref()
     }
 
-    pub(crate) fn verified_host_inis(
+    pub(crate) fn verified_room_inis(
         &self,
     ) -> Option<&std::sync::Arc<crate::rules::room_inis::RoomIniPack>> {
         self.network.as_ref()?.verified_inis.as_ref()
     }
 
-    pub(crate) fn accept_host_inis(
+    pub(crate) fn accept_room_inis(
         &mut self,
         pack: std::sync::Arc<crate::rules::room_inis::RoomIniPack>,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(
-            self.host_inis() == Some(&pack.manifest),
+            self.room_inis() == Some(&pack.manifest),
             "room rules changed before transfer completed"
         );
         pack.manifest.verify(&pack.bytes)?;

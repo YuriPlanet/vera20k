@@ -1,4 +1,4 @@
-//! Bounded, cancellable transfers of the selected physical map/seed and preview.
+//! Bounded, cancellable downloads of official rules and transfers of maps, seeds and previews.
 //! Existing source, staging, generation and UI owners decide what those bytes mean.
 use super::{LiveService, http};
 use crate::app::PlatformState;
@@ -112,7 +112,6 @@ enum FailureNotice<'a> {
 #[derive(Default)]
 pub(super) struct Transfers {
     syncing_rules: bool,
-    uploaded_rules: Option<(String, crate::rules::room_inis::RoomIniManifest)>,
     active: bool,
     generation: u64,
     key: Option<Key>,
@@ -164,7 +163,6 @@ pub(super) fn cancel(
     session: &MatchSession,
     service: &mut LiveService,
 ) {
-    service.maps.uploaded_rules = None;
     service.maps.syncing_rules = false;
     service.maps.active = false;
     service.maps.watching = None;
@@ -248,7 +246,7 @@ impl Transfers {
                 && key.total == usize::try_from(metadata.byte_length).unwrap_or(0)
                 && key.effective_digest == metadata.effective_digest
                 && key.host == (session.host() && self.watching.is_none())
-                && key.rules.as_ref() == session.host_inis()
+                && key.rules.as_ref() == session.room_inis()
                 && key.random == self.generated
                 && self.scope(wol).is_some_and(|scope| scope == key.room)
         })
@@ -336,7 +334,7 @@ impl Transfers {
             return None;
         }
         let notice = match retry_map {
-            _ if self.syncing_rules => FailureNotice::Notice("VERA:RoomInisUnavailable"),
+            _ if self.syncing_rules => FailureNotice::Notice("VERA:OfficialInisUnavailable"),
             // The guest's source lookup and final verification can fail on either
             // side of the chunk phase, when no transfer buffer exists.
             Some(name) => FailureNotice::Retry(name),
@@ -393,7 +391,7 @@ impl Transfers {
         }
         let key = Key {
             host: match_state.session.host() && self.watching.is_none(),
-            rules: match_state.session.host_inis().cloned(),
+            rules: match_state.session.room_inis().cloned(),
             room: scope,
             digest: metadata.source_sha256.clone(),
             total: shared_maps::transfer_length(&metadata)?,
@@ -415,7 +413,7 @@ impl Transfers {
         if self.failed || self.complete {
             return Ok(());
         }
-        if match_state.session.verified_host_inis().is_some() {
+        if match_state.session.verified_room_inis().is_some() {
             process_assets.sync_room_inis(&match_state.session)?;
             if self.next_resource != Some(TransferResource::Rules)
                 && self
@@ -483,13 +481,20 @@ impl Transfers {
                     bytes: transfer.bytes[transfer.offset..end].to_vec(),
                 }
             }
+            Direction::Download if transfer.resource == TransferResource::Rules => {
+                let pin = match_state
+                    .session
+                    .official_ruleset()
+                    .ok_or_else(|| anyhow!("no official ruleset"))?;
+                http::MapIo::OfficialRulesChunk {
+                    version: pin.version.clone(),
+                    digest: digest.to_owned(),
+                    offset: transfer.offset,
+                }
+            }
             Direction::Download => http::MapIo::MapChunk {
                 resource: transfer.resource,
-                seed_digest: if transfer.resource == TransferResource::Rules {
-                    digest.to_owned()
-                } else {
-                    key.digest.clone()
-                },
+                seed_digest: key.digest.clone(),
                 digest: digest.to_owned(),
                 offset: transfer.offset,
                 match_id: self.watching.clone(),
@@ -509,11 +514,6 @@ impl Transfers {
             self.transfer = None;
             self.complete = false;
             self.failed = false;
-            if self.key.as_ref().is_none_or(|old| {
-                old.room != key.room || old.host != key.host || old.rules != key.rules
-            }) {
-                self.uploaded_rules = None;
-            }
             self.syncing_rules = key.rules.is_some();
             self.next_resource = Some(if key.rules.is_some() {
                 TransferResource::Rules
@@ -546,21 +546,24 @@ impl Transfers {
         let key = self.key.as_ref().expect("transfer key");
         let (digest, total) = key.asset(resource);
         if resource == TransferResource::Rules {
-            let manifest = key.rules.as_ref().expect("selected room rules");
-            let host = match_state.session.host() && self.watching.is_none();
-            if match_state.session.verified_host_inis().is_none()
-                && let Ok(local) = process_assets.local_room_pack(&match_state.session)
-                && local.manifest == *manifest
-            {
-                match_state.session.accept_host_inis(local)?;
+            let session = &mut match_state.session;
+            let pin = session
+                .official_ruleset()
+                .ok_or_else(|| anyhow!("the lobby has no official ruleset"))?;
+            let mode = &session
+                .network_setup()
+                .ok_or_else(|| anyhow!("no setup"))?
+                .mode
+                .override_file;
+            if session.verified_room_inis().is_none() {
+                let assets = process_assets
+                    .manager()
+                    .ok_or_else(|| anyhow!("room assets are loading"))?;
+                if let Some(local) = pin.local_pack(assets, mode)? {
+                    session.accept_room_inis(Arc::new(local))?;
+                }
             }
-            if match_state.session.verified_host_inis().is_some()
-                && (!host
-                    || self
-                        .uploaded_rules
-                        .as_ref()
-                        .is_some_and(|(room, m)| room == &key.room && m == manifest))
-            {
+            if session.verified_room_inis().is_some() {
                 self.next_resource = Some(if key.random.is_some() {
                     TransferResource::Seed
                 } else {
@@ -568,44 +571,28 @@ impl Transfers {
                 });
                 return Ok(());
             }
-            let bytes = if host {
-                match_state
-                    .session
-                    .verified_host_inis()
-                    .ok_or_else(|| anyhow!("the host's rules changed"))?
-                    .bytes
-                    .to_vec()
-            } else {
-                Vec::new()
-            };
-            if !host {
-                crate::app::shell_network_setup::room_notice(
-                    renderer,
-                    frontend,
-                    dialogs,
-                    shell_layout,
-                    maps,
-                    match_state,
-                    crate::app::shell_rules::active_rules(
-                        rules_source,
-                        shell_rules,
-                        &match_state.sim_runtime,
-                    ),
-                    process_assets,
-                    strings,
-                    &crate::i18n::tr("VERA:SyncingHostInis"),
-                );
-            }
+            crate::app::shell_network_setup::room_notice(
+                renderer,
+                frontend,
+                dialogs,
+                shell_layout,
+                maps,
+                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                process_assets,
+                strings,
+                &crate::i18n::tr("VERA:SyncingOfficialInis"),
+            );
             let now = Instant::now();
             self.transfer = Some(Transfer {
                 active: Arc::new(()),
                 resource,
-                direction: if host {
-                    Direction::Upload
-                } else {
-                    Direction::Download
-                },
-                bytes,
+                direction: Direction::Download,
+                bytes: Vec::new(),
                 offset: 0,
                 in_flight: false,
                 retry_at: now,
@@ -837,12 +824,6 @@ impl Transfers {
         self.transfer = None;
         if resource == TransferResource::Rules {
             let key = self.key.as_ref().expect("room files");
-            if match_state.session.host() && self.watching.is_none() {
-                self.uploaded_rules = key
-                    .rules
-                    .clone()
-                    .map(|manifest| (key.room.clone(), manifest));
-            }
             self.next_resource = Some(if key.random.is_some() {
                 TransferResource::Seed
             } else {
@@ -1118,12 +1099,16 @@ impl Transfers {
                 );
                 if complete && resource == TransferResource::Rules {
                     let bytes = std::mem::take(&mut transfer.bytes);
-                    match_state.session.accept_host_inis(Arc::new(
-                        crate::rules::room_inis::RoomIniPack {
-                            manifest: key.rules.clone().expect("room rules"),
-                            bytes: bytes.into(),
-                        },
-                    ))?;
+                    let session = &mut match_state.session;
+                    let pin = session
+                        .official_ruleset()
+                        .ok_or_else(|| anyhow!("the official ruleset changed"))?;
+                    let mode = &session
+                        .network_setup()
+                        .ok_or_else(|| anyhow!("no room"))?
+                        .mode
+                        .override_file;
+                    session.accept_room_inis(Arc::new(pin.verify_download(&bytes, mode)?))?;
                     self.finish_resource(
                         frontend,
                         dialogs,
@@ -1562,7 +1547,7 @@ mod tests {
         assert!(transfer.retry_after_failure(false).is_err());
     }
     #[test]
-    fn host_inis_use_their_own_digest_and_cancel_stale_chunks_when_the_host_changes() {
+    fn official_inis_use_their_own_digest_and_cancel_stale_chunks_when_the_host_changes() {
         let bytes = vec![3; MAP_CHUNK_BYTES + 2];
         let manifest = crate::rules::room_inis::RoomIniManifest {
             source_sha256: crate::util::sha256::sha256_hex(&bytes),
@@ -1606,14 +1591,12 @@ mod tests {
             .unwrap();
         }
         manifest.verify(&file.bytes).unwrap();
-        transfers.uploaded_rules = Some(("room".into(), manifest.clone()));
         transfers.transfer = Some(file);
         assert!(transfers.select_map(selection(true), false));
-        assert!(transfers.uploaded_rules.is_none());
         assert!(transfers.transfer_for_response(generation).is_none());
         assert!(matches!(
             transfers.stop_failed(Some("map")),
-            Some(FailureNotice::Notice("VERA:RoomInisUnavailable"))
+            Some(FailureNotice::Notice("VERA:OfficialInisUnavailable"))
         ));
     }
 

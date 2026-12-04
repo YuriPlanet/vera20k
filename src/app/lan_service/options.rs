@@ -55,9 +55,9 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
     state
         .match_state
         .session
-        .select_host_inis(host_inis.clone())?;
+        .select_room_inis(host_inis.clone())?;
     if let Some(pack) = pack {
-        state.match_state.session.accept_host_inis(pack)?;
+        state.match_state.session.accept_room_inis(pack)?;
     }
     let agreement = crate::app::shell_network_setup::agreement::local(
         state.config.game_config(),
@@ -637,7 +637,7 @@ fn receive_host_options(
     state
         .match_state
         .session
-        .select_host_inis(options.host_inis.clone())?;
+        .select_room_inis(options.host_inis.clone())?;
     match &options.body {
         TaggedOptionsBody::Stock { random_map, .. } => {
             super::maps::received_options(state, scope, random_map.clone())?

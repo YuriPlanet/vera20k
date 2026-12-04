@@ -483,7 +483,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_network_setup::agreement::{
-    OriginalGameChange, changed_files_text, original_game_changes,
+    OriginalGameChange, changed_files_text, online_original_game_changes,
 };
 use crate::render::gpu::GpuContext;
 use crate::util::config::GameConfig;
@@ -497,12 +497,12 @@ use crate::util::config::GameConfig;
 /// other changed game files, the Ares setting On) fails the start's rules
 /// digest. The Ares setting Off is no change: without a mod it opens the
 /// game Auto opens. The box says what to turn off for the first change
-/// ([`original_game_changes`]), and the runner ends before it queues.
+/// ([`online_original_game_changes`]), and the runner ends before it queues.
 fn original_game_refusal(
     mod_title: Option<&str>,
     assets: &crate::app::process_assets::ProcessAssets,
 ) -> Option<&'static str> {
-    Some(match original_game_changes(mod_title, assets).first()? {
+    Some(match online_original_game_changes(mod_title, assets).first()? {
         OriginalGameChange::Mod(_) => "VERA:QuickMatchNoMod",
         #[cfg(target_os = "android")]
         OriginalGameChange::Ra2 => "VERA:QuickMatchRa2ModeAndroid",

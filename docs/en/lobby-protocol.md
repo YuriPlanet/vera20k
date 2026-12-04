@@ -779,31 +779,34 @@ another version when both name what they compare and it differs: they could neve
 a match together, so neither sees the other's game room or match to watch. Quick Match
 pairs only games whose compared values are equal, where two that name nothing are equal.
 
-## Host gameplay INIs
+## Official online rulesets
 
-A lobby that accepts room INI transfers advertises `host_inis` in its sign-in
-features. In a custom room the host adds `host_inis: {source_sha256, byte_length}`
-to the options. This describes one room snapshot, up to 8 MiB. It covers the host's
-selected Rules, Art, match AI, active mode and applicable LANGRULE sources, including
-the gameplay INIs their reader includes. Unchanged retail files can be identified by
-hash and read from each installation's own archives. Quick Match and authored
-campaign rooms keep their own rules selection.
+The lobby advertises `official_rulesets` at sign-in. VERA20k maintainers publish
+a versioned set of gameplay INIs through Cloudflare. The lobby selects the
+release and the approved INIs for the room's game mode. It sends
+`official_ruleset` alongside the host's options, on every published revision.
+The pin contains the release version, package SHA-256, byte length and individual
+file identities. The match retains that pin at Start, including for its watchers.
 
-The host uploads the snapshot with `map_upload` and `resource: "rules"`. Members
-download it at `GET /v1/maps/<snapshot SHA-256>?resource=rules&offset=<offset>`.
-The same chunk ordering, 32 KiB chunk size and final hash checks apply as for the
-map. Selecting a different map preserves the room's rules transfer. Selecting a
-different snapshot invalidates previous rules chunks and start agreements. An
-admitted watcher can use the match's frozen options and its existing `match_id`
-download grant.
+Each client, including the host, builds the pinned package from matching local
+retail or loose files when possible. Otherwise it downloads the immutable
+package from `GET /v1/rulesets/<version>/<sha256>?offset=<offset>` in 32 KiB
+chunks. It verifies the package and the individual gameplay files and loads
+them in memory. Players keep their personal files. The host can select such
+room settings as starting credits, game speed and the map. Only a maintainer
+release can change the online INI package.
 
-A game that already has the exact snapshot can use it immediately. Each game
-checks the length and hash, loads the host's INIs in memory, and computes its
-own effective rules digest. It sends the snapshot hash as `host_ini_digest` in
-its `map_status`, `ready` and `start` reports. Start requires every current
-player to agree on the selected snapshot, build, effective rules and map.
-Dependencies outside the snapshot, including required mod assets and compatible
-retail archives, must still be present. Leaving the room restores local INIs.
+After loading, each player reports `official_rules_version` and
+`official_rules_digest` alongside its independently calculated effective rules
+and map digests. Start requires the current pin and matching effective inputs
+from every participant. A client without support for this protocol cannot
+start a new online match on this lobby.
+
+The pin guarantees the starting Rules, Art, AI and selected mode INIs. The
+engine then applies the selected map's rules sections. For example, a map
+can set a tank's price to 650 even if the official INI sets it to 900. All
+players verify that map's effective digest. A claim of unchanged official
+balance therefore requires a map whose overrides have also been reviewed.
 
 ## Room list summaries
 
