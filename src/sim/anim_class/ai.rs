@@ -1998,18 +1998,19 @@ fn reaches_middle(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool {
 /// `AnimClass::Middle @ 0x00424F00`'s height gate (`0x00425057`).
 pub(crate) const ANIM_MIDDLE_MAX_HEIGHT: i32 = 30;
 
-/// The type's middle frame, `AnimTypeClass+0x298`: the raw SHP frame count
-/// halved (`AnimTypeClass::Load_Image @ 0x00427B50`). None when it is zero,
-/// where Start runs Middle instead.
+/// The type's bound middle frame (`AnimTypeClass+0x298` in YR). Start runs
+/// Middle immediately when that frame is zero.
 pub(super) fn middle_frame(config: &AnimTypeRuntimeConfig) -> Option<i32> {
-    // AnimTypeLoad428855 calls generic LoadSHP, not bounds resolver427B50;
-    // an unread type's newly resident header must not replace ctor Middle0.
-    if !config.art_body_read {
-        return None;
-    }
+    // Only a reached YR ART reader can derive Middle from a bare count.
+    // An unread type uses the value its edition's constructor bound.
     config
         .middle_frame
-        .or_else(|| config.raw_shp_frame_count.map(|raw| raw / 2))
+        .or_else(|| {
+            config
+                .raw_shp_frame_count
+                .filter(|_| config.art_body_read)
+                .map(|raw| raw / 2)
+        })
         .filter(|&middle| middle != 0)
 }
 

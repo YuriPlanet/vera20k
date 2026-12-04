@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
+use crate::assets::shp_file::ShpFile;
 use crate::rules::flh::Flh;
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::native_processing::anim_type_runtime_keys;
@@ -496,8 +497,8 @@ pub struct AnimTypeRuntimeConfig {
     pub explicit_loop_end: Option<i32>,
     /// Signed SHP frame count read from header offset +6 during asset binding.
     pub raw_shp_frame_count: Option<i32>,
-    /// Resolver427C62's raw-count/2; InitTheater427940 can replace Shape
-    /// without replacing this numeric value. None precedes asset binding.
+    /// YR resolver427C62's raw-count/2, or the largest frame when bound by
+    /// RA2's named constructor. InitTheater can later replace just the image.
     pub middle_frame: Option<i32>,
     /// Signed SHP height read from header offset +4 during asset binding:
     /// `MOVSX [image+4]`, as `LightningStorm::CreateCloudBolt` reads its first
@@ -1389,9 +1390,9 @@ pub struct ArtRegistry {
     /// every insert, rebuilds it with
     /// [`ArtRegistry::refresh_anim_types_affecting_play`].
     anim_types_affecting_play: LookupSet<String>,
-    /// VERA: by AnimType key, the game-folder files whose SHP has another
-    /// frame count than the copy a retail install reads
-    /// (`retail_sources::FolderFiles`), and the ones whose image has another
+    /// VERA: by AnimType key, the game-folder files whose SHP frame count or
+    /// bound middle frame differs from the retail copy (`retail_sources::FolderFiles`),
+    /// and the ones whose image has another
     /// height: what its bound frame count, bounds and height came from.
     anim_folder_files: BTreeMap<String, AnimFolderFiles>,
     /// VERA: the game-folder files whose middle frame puts a smudging
@@ -1411,7 +1412,7 @@ pub struct AnimConfigHandle(u32);
 /// give ([`ArtRegistry::anim_folder_files`]).
 #[derive(Debug, Clone, Default)]
 struct AnimFolderFiles {
-    /// Another frame count than the retail copy's.
+    /// Files that change the frame count or the bound middle frame.
     frames: BTreeSet<String>,
     /// Another image height than the retail copy's.
     height: BTreeSet<String>,
@@ -2337,11 +2338,9 @@ impl ArtRegistry {
 
     /// Bind registered combat-explosion roots to the common animation runtime.
     /// Canonical processing records whether each AnimType reached fixed-ART
-    /// ReadINI. Unread types retain constructor End0/LoopEnd0/Rate1:427D22 exits
-    /// before427DDD's image loader, and the lazy bounds gates require End=-1.
-    /// They still construct real AnimClass identities and enter Logic; the
-    /// first-AI guard runs before their later expiration. Orphan SHP files do
-    /// not authorize asset loading or drawing for these types.
+    /// ReadINI. For an unread type, RA2's named constructor resolves the
+    /// own-name SHP and sets the frame bounds. YR keeps End0/LoopEnd0/Rate1:
+    /// 427D22 exits before 427DDD's image loader. Both types enter Logic.
     ///
     /// Missing registered ART is therefore handled by the canonical receipt,
     /// not this loader. A name with no AnimType stays unbound and is counted
@@ -2404,9 +2403,15 @@ impl ArtRegistry {
             theater_ext,
             theater_name,
         );
-        // VERA-only: a section of only VERA's drawing keys declares the
-        // picture of a type whose ART body is never read, as the own-name
-        // SHP such a type still loads (AnimTypeLoad428855).
+        let bounds_loads = self
+            .anim_type_images
+            .get(name)
+            .and_then(|image| image.anim_bounds_loads());
+        // RA2 retains the constructor's bounds when the fixed ART reader is
+        // skipped or its blank Image skips the bounds resolver at 425710.
+        let constructor_bounds =
+            bounds_loads.is_some() && (!config.art_body_read || config.image.is_empty());
+        // A declared picture supplies the same frame and height inputs as the SHP.
         if let Some(decl) = self
             .declared_entry(name)
             .and_then(|(_, entry)| entry.picture.clone())
@@ -2418,6 +2423,7 @@ impl ArtRegistry {
                 &candidates,
                 asset_manager,
                 theater_name,
+                constructor_bounds,
             );
             return;
         }
@@ -2453,8 +2459,8 @@ impl ArtRegistry {
                 .unwrap_or(0)
         };
         let raw_count = header_word(data, 6);
-        if !config.art_body_read {
-            // AnimTypeLoad428855 binds physical bytes without427B50: keep
+        if !config.art_body_read && !constructor_bounds {
+            // YR AnimTypeLoad428855 binds physical bytes without427B50: keep
             // constructor End/LoopEnd/Middle0, including after resave/load.
             let bound = self.anim_runtime_configs.get_mut(name).unwrap();
             bound.raw_shp_frame_count = Some(raw_count);
@@ -2466,16 +2472,23 @@ impl ArtRegistry {
         // Read_Map4AD092 / MouseLoad5BE689 -> InitTheater427940 can replace
         // Shape after427B50 wrote End/LoopEnd/Middle. Bind that earlier image
         // for those numbers; drawing and image dimensions use the final one.
-        let bounds_data = match self
-            .anim_type_images
-            .get(name)
-            .and_then(|image| image.anim_bounds_loads())
-        {
+        let middle_frame = |bytes: &[u8]| {
+            if constructor_bounds {
+                ShpFile::largest_frame_from_bytes(bytes)
+            } else {
+                i32::from(word(bytes, 6).unwrap_or(0)) / 2
+            }
+        };
+        let bounds_data = match bounds_loads {
             Some(loads) => loads
                 .iter()
                 .flat_map(|load| load.shp_names(theater_ext, theater_name))
                 .find_map(|candidate| {
-                    folder.read_noting(&candidate, |bytes| word(bytes, 6), &mut folder_files.frames)
+                    folder.read_noting(
+                        &candidate,
+                        |bytes| (word(bytes, 6), middle_frame(bytes)),
+                        &mut folder_files.frames,
+                    )
                 }),
             None => data,
         };
@@ -2495,7 +2508,7 @@ impl ArtRegistry {
                 config.explicit_loop_end.unwrap_or(0),
             )
         };
-        let mut middle = bounds_count / 2;
+        let mut middle = bounds_data.map_or(0, middle_frame);
         if let Some(loads) = self
             .anim_type_images
             .get(name)
@@ -2545,10 +2558,9 @@ impl ArtRegistry {
     /// picture's own, for the header's `+4`; the SHP is never opened. A picture
     /// that is missing or unreadable binds as a missing SHP does. A type whose
     /// ART body was never read (its section holds only VERA's drawing keys)
-    /// binds it as such a type binds its SHP: the count and height, Middle 0,
-    /// the constructor's End and LoopEnd. The picture is noted where its
-    /// frame count or height is not that of the first of the SHP
-    /// `candidates` a retail install ships.
+    /// binds the count and height. In RA2 its constructor also sets End and
+    /// LoopEnd to the frame count. The picture is noted when its frame count,
+    /// middle frame or height differs from the first shipped SHP candidate.
     fn bind_one_anim_picture(
         &mut self,
         name: &str,
@@ -2557,6 +2569,7 @@ impl ArtRegistry {
         candidates: &[String],
         asset_manager: &crate::assets::asset_manager::AssetManager,
         theater_name: &str,
+        constructor_bounds: bool,
     ) {
         let section = self
             .declared_entry(name)
@@ -2564,6 +2577,17 @@ impl ArtRegistry {
         let header = self.picture_header(&section, decl, asset_manager, theater_name);
         let folder = crate::rules::retail_sources::FolderFiles::new(asset_manager);
         let file = header.as_ref().map_or(&decl.file, |header| &header.file);
+        let picture_middle = header
+            .as_ref()
+            .filter(|header| constructor_bounds && header.frames > 1)
+            .and_then(|header| {
+                crate::assets::picture_file::largest_drawn_frame(
+                    &asset_manager.get_shared(&header.file)?,
+                    header.size,
+                )
+            })
+            .unwrap_or(0);
+
         // The SHP header's signed frame and height words (`+6`, `+4`).
         fn word(bytes: &[u8], offset: usize) -> Option<i32> {
             bytes
@@ -2573,9 +2597,22 @@ impl ArtRegistry {
         let mut folder_files = AnimFolderFiles::default();
         folder.note_stand_in(
             file,
-            header.as_ref().map(|header| header.frames),
+            header
+                .as_ref()
+                .map(|header| (header.frames, picture_middle)),
             candidates,
-            |bytes| word(bytes, 6),
+            |bytes| {
+                word(bytes, 6).map(|frames| {
+                    (
+                        frames,
+                        if constructor_bounds {
+                            ShpFile::largest_frame_from_bytes(bytes)
+                        } else {
+                            0
+                        },
+                    )
+                })
+            },
             &mut folder_files.frames,
         );
         folder.note_stand_in(
@@ -2594,7 +2631,11 @@ impl ArtRegistry {
             let bound = self.anim_runtime_configs.get_mut(name).unwrap();
             bound.raw_shp_frame_count = Some(raw_count);
             bound.raw_shp_height = Some(header.as_ref().map_or(0, |header| header.size[1]));
-            bound.middle_frame = Some(0);
+            bound.middle_frame = Some(picture_middle);
+            if constructor_bounds {
+                bound.end = raw_count;
+                bound.loop_end = raw_count;
+            }
             return;
         }
         let (loaded_end, loaded_loop_end) = if header.is_some() {
@@ -2613,7 +2654,11 @@ impl ArtRegistry {
         let bound = self.anim_runtime_configs.get_mut(name).unwrap();
         bound.raw_shp_frame_count = Some(raw_count);
         bound.raw_shp_height = Some(header.as_ref().map_or(0, |header| header.size[1]));
-        bound.middle_frame = Some(raw_count / 2);
+        bound.middle_frame = Some(if constructor_bounds {
+            picture_middle
+        } else {
+            raw_count / 2
+        });
         bound.end = loaded_end;
         bound.loop_end = loaded_loop_end;
     }
