@@ -89,6 +89,40 @@ fn the_master_switch_keeps_a_key_from_turning_an_extension_on() {
     );
 }
 
+/// The airstrike flare's Phobos keys turn Phobos on in the rules projection,
+/// while `[AudioVisual] LaserTargetColor` is a stock key and turns nothing on.
+/// The data master switch still keeps them off.
+#[test]
+fn the_airstrike_flare_keys_are_phobos_inputs() {
+    let rules = rules_with(
+        "[AudioVisual]\nAirstrikeLineColor=0,64,0\nAirstrikeLineZAdjust=-5\n\
+         [InfantryTypes]\n0=FLARE\n\
+         [FLARE]\nLaserTargetColor=4\nAirstrikeLineColor=0,0,255\n",
+    );
+    assert!(rules.phobos(), "an airstrike flare key turns Phobos on");
+    assert_eq!(rules.general.airstrike_line_color, [0, 64, 0]);
+    assert_eq!(rules.general.airstrike_line_z_adjust, -5);
+    assert_eq!(rules.object("FLARE").unwrap().laser_target_color(), Some(4));
+    assert_eq!(
+        rules.object("FLARE").unwrap().airstrike_line_color(),
+        Some([0, 0, 255])
+    );
+
+    let stock = rules_with("[AudioVisual]\nLaserTargetColor=4\n");
+    assert!(!stock.phobos(), "the stock global key is not a Phobos key");
+
+    let z_adjust = rules_with("[AudioVisual]\nAirstrikeLineZAdjust=-5\n");
+    assert!(z_adjust.phobos(), "the depth key turns Phobos on");
+    assert_eq!(z_adjust.general.airstrike_line_z_adjust, -5);
+
+    let off = rules_with_phobos(
+        "[General]\nPhobos=no\n[AudioVisual]\nAirstrikeLineColor=0,64,0\n",
+        PhobosSetting::Auto,
+    );
+    assert!(!off.phobos(), "[General] Phobos=no keeps the chain off");
+    assert_eq!(off.general.airstrike_line_color, [0, 64, 0]);
+}
+
 /// The launch setting is the stronger, outer answer: On plays an extension the
 /// data keeps off, Off plays none of one the data turns on, and the processed
 /// rules carry it into a save, so a loaded game reaches the same answer.

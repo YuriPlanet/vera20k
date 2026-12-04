@@ -959,6 +959,11 @@ pub(crate) fn render_game(
     // with the action stores (6D48F1), then LineTrail556D40 (6D4673) and the
     // radiation beams. A draw that owes no composite steps none of them.
     let frame_rate = presentation.detail.borrow().frame_rate();
+    let phobos = state
+        .match_state
+        .sim_runtime
+        .presentation()
+        .is_some_and(|runtime| runtime.resources.rules.phobos());
     for _ in 0..steps {
         presentation.lasers.composite(&mut main);
         presentation
@@ -968,7 +973,7 @@ pub(crate) fn render_game(
             });
         presentation
             .airstrike_shades
-            .step(&ui.tactical_line_calls, &main);
+            .step(&ui.tactical_line_calls, &main, phobos);
         presentation.line_trails.composite(
             |id| Some(sim?.projectiles().get(id)?.position()),
             |owner, coord| {

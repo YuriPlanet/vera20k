@@ -102,7 +102,6 @@ impl ColorAddTable {
     ///
     /// RESIDUAL: Phobos `[AudioVisual] ColorAddUse8BitRGB=yes` (default no)
     /// reads the entry as 8-bit RGB instead; VERA does not read that key.
-    #[cfg(feature = "phobos")]
     pub fn phobos_word(&self, index: i32) -> u16 {
         let Some(entry) = usize::try_from(index).ok().and_then(|i| self.slots.get(i)) else {
             return 0;
