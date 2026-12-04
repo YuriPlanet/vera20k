@@ -299,8 +299,7 @@ pub(crate) fn dispatch_bridge_collapse_from_hut_with_overlay_registry(
         run_hut_fallback(&mut host, family, hut_center)
     };
     let collapsed = host.collapsed;
-    let changed =
-        live_publication::finish_hut_fallback(sim, rules, fallback, frame_effects) || collapsed;
+    let changed = host.publication().finish_hut_fallback(fallback) || collapsed;
     if changed {
         sim.navigation_requests.bridge_changed();
     }

@@ -159,7 +159,7 @@ pub(crate) enum CursorId {
 
 /// The cursor sequences and source artwork for a menu or battlefield.
 pub(crate) struct SoftwareCursor {
-    pub(crate) sequences: HashMap<CursorId, SoftwareCursorSequence>,
+    sequences: HashMap<CursorId, SoftwareCursorSequence>,
     /// PlanNode63D630 reuses the loaded mouse shape, rows76/77, through the
     /// same mouse palette. CPU logical pixels preserve its interleaving with
     /// line/rectangle stores without adding a second asset loader or atlas.

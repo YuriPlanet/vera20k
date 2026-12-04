@@ -212,6 +212,122 @@ fn exercise(
     );
 }
 
+#[test]
+fn ra2_save_with_unbound_impact_hash_restores_the_current_animation() {
+    crate::test_fixture::on_game_stack(|| {
+        // The pre-fix RA2 writer used the same empty construction receipt as YR.
+        crate::util::ra2_launch::set_override(false);
+        let directory = TestDirectory::new("ra2-constructor-save");
+        directory.write(
+            "temperat.ini",
+            b"[TileSet0000]\nFileName=clear\nTilesInSet=1\n",
+        );
+        let mut assets = theater_assets(&directory);
+        let initial = IniFile::from_str(
+            "[VehicleTypes]\n0=APC\n[APC]\nStrength=100\nSpeed=4\n[Animations]\n0=COMPATGLOW\n",
+        );
+        let art = IniFile::from_str("[COMPATGLOW]\n; no native ART keys\n");
+        let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
+            initial,
+            None,
+            art,
+            Default::default(),
+            Default::default(),
+        )
+        .unwrap();
+        owner
+            .load_scenario(
+                crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(None),
+                &IniFile::empty(),
+            )
+            .unwrap();
+        crate::util::ra2_launch::set_override(true);
+        let mut rules = owner
+            .project_saved_scenario_rules(owner.saved_scenario_rules().unwrap())
+            .unwrap();
+        assert!(rules.ra2());
+        init_helpers::bind_rules_art_metadata(
+            &mut rules,
+            owner.fixed_art(),
+            &assets,
+            "tem",
+            "TEMPERATE",
+        );
+        init_helpers::bind_rules_asset_closure(
+            &mut rules,
+            &["COMPATGLOW".into()],
+            &[],
+            &assets,
+            "tem",
+            "TEMPERATE",
+            crate::rules::terrain_asset_catalog::TerrainAssetLoadPhase::Saved,
+        )
+        .unwrap();
+        assert_eq!(
+            rules.art().anim_runtime_config("COMPATGLOW").unwrap().end,
+            0
+        );
+        let old_hash = rules.simulation_config_hash();
+
+        // Borrow the authored map, world and UI state from a frozen player save.
+        // Save the RA2 rules and their old digest in this writer's current layout.
+        let original =
+            crate::sim::snapshot::migration::migrate_named(fixture("v0.4.0"), "fixture").unwrap();
+        let mut snapshot = GameSnapshot::load_with_resources(&original).unwrap();
+        let player_view = snapshot.take_local_view().unwrap();
+        let donor = snapshot.take_scenario_resources().unwrap();
+        let sim = snapshot.into_simulation_for_test();
+        let resources = SimResources::new(rules);
+        let saved = SavedScenarioResourcesRef::capture(
+            &resources,
+            owner.saved_scenario_rules().unwrap(),
+            owner.fixed_art().content_hash(),
+            donor.terrain().clone(),
+            donor.map().clone(),
+        );
+        let repository = SaveRepository::at(directory.path().join("saves"));
+        let view = SavedGamePreparationView {
+            repository: &repository,
+            current_simulation: None,
+            frontend_main: &MainRng::new(1),
+            rules_owner: &owner,
+            tile_cache: &TileVariantSelectorCache::default(),
+            lighting: &Default::default(),
+            load_clock: &|| 1000,
+        };
+        let mut load = |hash| {
+            let bytes = GameSnapshot::save_validated_with_presentation(
+                &sim,
+                donor.map().map_hash(),
+                hash,
+                "RA2 impact",
+                123,
+                &[],
+                &[],
+                None,
+                None,
+                Some(&player_view),
+                Some(&saved),
+            )
+            .unwrap();
+            assets.prepare_saved_load(|assets| {
+                PreparedSavedGame::prepare_resources(&bytes, &view, assets)
+            })
+        };
+        let loaded = load(old_hash).unwrap();
+        let current = &loaded.resources.rules;
+        assert_eq!(
+            current.art().anim_runtime_config("COMPATGLOW").unwrap().end,
+            1
+        );
+        assert_ne!(old_hash, current.simulation_config_hash());
+        assert!(
+            matches!(load(old_hash ^ 1), Err(PreparedLoadError::Snapshot(SnapshotError::RulesMismatch { found, .. })) if found == (old_hash ^ 1))
+        );
+        crate::util::ra2_launch::clear_override();
+    });
+}
+
 fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
     let check_world = |sim: &Simulation| {
         assert!(sim.alpha_shape_slots_for_test().is_empty(), "{release}");

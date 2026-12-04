@@ -3,9 +3,10 @@
 
 The page keeps a compact metadata index in ``atlas-data.json`` and an embedded
 fallback. A document body is fetched from ``atlas-content/<id>.json`` only when
-it is opened, and the full-text search payload from ``atlas-search.json`` only
-on the first search. Translations live in the same body file as their canonical
-document, so a language switch does not fetch another copy.
+it is opened, with a per-body cache key, and the matching full-text search payload
+(``atlas-search.json`` for English, ``atlas-search.<lang>.json`` otherwise) only
+when that language is searched. Translations live in the same body file as their
+canonical document, so a language switch does not fetch another copy.
 
 Run from the repository root with ``python -m tools.build_docs_atlas``.
 """
@@ -31,6 +32,7 @@ SHELL = Path(__file__).resolve().parent / "docs_atlas_shell.json"
 REVIEW_STATUSES = {"todo", "ok", "issue", "fixed"}
 
 LANGS = ["de", "zh-CN", "ar", "ru", "sv", "th", "tr"]
+SEARCH_LANGS = ["en", *LANGS]
 LANG_LABEL = {
     "en": "English", "de": "Deutsch", "zh-CN": "简体中文", "ar": "العربية",
     "ru": "Русский", "sv": "Svenska", "th": "ไทย", "tr": "Türkçe",
@@ -73,14 +75,14 @@ def is_chinese_source(path: Path) -> bool:
     return cjk > 50 and cjk > latin * 0.3
 
 PILLARS = [
-    {"id": "extensions", "label": "扩展", "en": "EXTENSIONS", "color": "#f2a12a"},
-    {"id": "gameplay", "label": "玩法", "en": "GAMEPLAY", "color": "#45c9b8"},
-    {"id": "rules", "label": "规则与数据", "en": "RULES & DATA", "color": "#5aa9e6"},
-    {"id": "ui", "label": "界面", "en": "INTERFACE", "color": "#ef8354"},
-    {"id": "architecture", "label": "引擎与联机", "en": "ENGINE & NET", "color": "#6fcf97"},
-    {"id": "rfcs", "label": "设计提案", "en": "RFC", "color": "#e05d5d"},
-    {"id": "i18n", "label": "译文", "en": "I18N", "color": "#8496a1"},
-    {"id": "misc", "label": "入口", "en": "PORTAL", "color": "#b0bec5"},
+    {"id": "extensions", "label": "扩展", "en": "EXTENSIONS", "color": "#b5622f"},
+    {"id": "gameplay", "label": "玩法", "en": "GAMEPLAY", "color": "#4e7468"},
+    {"id": "rules", "label": "规则与数据", "en": "RULES & DATA", "color": "#4d6f87"},
+    {"id": "ui", "label": "界面", "en": "INTERFACE", "color": "#b06548"},
+    {"id": "architecture", "label": "引擎与联机", "en": "ENGINE & NET", "color": "#6c7359"},
+    {"id": "rfcs", "label": "设计提案", "en": "RFC", "color": "#8b5e5a"},
+    {"id": "i18n", "label": "译文", "en": "I18N", "color": "#8d8371"},
+    {"id": "misc", "label": "入口", "en": "PORTAL", "color": "#9a9a8e"},
 ]
 
 RULES = [
@@ -126,6 +128,14 @@ def file_sha(path: Path) -> str:
     """A text file's hash, with line endings normalized so a CRLF checkout
     does not make an unchanged page look edited."""
     return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def digest_json(value) -> str:
+    """A stable cache key for one JSON payload, independent of build order."""
+    payload = json.dumps(
+        value, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()[:16]
 
 
 def target_of(rel: str):
@@ -550,16 +560,29 @@ def main():
                 status = rec.get("status")
                 if status not in REVIEW_STATUSES:
                     continue
+                ai = bool(rec.get("ai"))
+                human = bool(rec.get("human"))
+                if status == "ok" and not ai and not human:
+                    human = True
+                if status == "todo" and (ai or human):
+                    status = "ok"
                 review_files[path] = {
                     "status": status,
                     "note": str(rec.get("note") or ""),
                     "hash": str(rec.get("hash") or ""),
                     "updated": str(rec.get("updated") or ""),
+                    "ai": ai,
+                    "human": human,
                 }
 
     total_bytes = sum(d["bytes"] for d in docs)
     canonical = [d for d in docs if d["pillar"] != "i18n"]
     dirs = sorted({str(Path(d["target"]).parent).replace("\\", "/") for d in docs})
+    entry_pages = 1 if (ROOT / "index.md").exists() else 0
+    en_flat = sum(
+        1 for d in canonical
+        if d["path"].startswith("en/") and "/" not in d["path"][3:]
+    )
 
     # The index keeps metadata only. Bodies are split by canonical document and
     # include every language variant, so switching language is a local read.
@@ -576,6 +599,7 @@ def main():
     if CONTENT_DIR.exists():
         shutil.rmtree(CONTENT_DIR)
     CONTENT_DIR.mkdir(parents=True, exist_ok=True)
+    content_hash_by_id = {}
     for d in canonical:
         contents = {}
         for path in (d.get("langs") or {}).values():
@@ -583,9 +607,11 @@ def main():
                 contents[path] = content_by_path[path]
         if not contents:
             continue
-        pack = {"version": BUILD_ID, "id": d["id"], "contents": contents}
+        content_hash = digest_json(contents)
+        pack = {"version": content_hash, "id": d["id"], "contents": contents}
         (CONTENT_DIR / f"{d['id']}.json").write_text(
             json.dumps(pack, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        content_hash_by_id[d["id"]] = content_hash
 
     # A translation without a canonical owner still needs its own body file.
     for d in docs:
@@ -595,16 +621,41 @@ def main():
         if content is None:
             continue
         d["contentId"] = d["id"]
-        pack = {"version": BUILD_ID, "id": d["id"], "contents": {d["path"]: content}}
+        content_hash = digest_json({d["path"]: content})
+        pack = {"version": content_hash, "id": d["id"], "contents": {d["path"]: content}}
         (CONTENT_DIR / f"{d['id']}.json").write_text(
             json.dumps(pack, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        content_hash_by_id[d["id"]] = content_hash
 
-    search_docs = [[d["id"], content_by_path[d["path"]]]
-                   for d in canonical if content_by_path.get(d["path"])]
-    SEARCH.write_text(
-        json.dumps({"version": BUILD_ID, "docs": search_docs},
-                   ensure_ascii=False, separators=(",", ":")),
-        encoding="utf-8")
+    for d in docs:
+        if d.get("contentId") is not None:
+            d["contentHash"] = content_hash_by_id.get(d["contentId"])
+
+    search_by_lang = {}
+    for d in docs:
+        content = content_by_path.get(d["path"])
+        if content is None:
+            continue
+        lang = d.get("defaultLang") or "en"
+        search_by_lang.setdefault(lang, []).append([d["id"], content])
+
+    for old in ROOT.glob("atlas-search.*.json"):
+        old.unlink()
+    search_packs = {}
+    for lang in SEARCH_LANGS:
+        entries = search_by_lang.get(lang)
+        if not entries:
+            continue
+        path = SEARCH if lang == "en" else ROOT / f"atlas-search.{lang}.json"
+        search_hash = digest_json(entries)
+        pack = {"version": search_hash, "lang": lang, "docs": entries}
+        path.write_text(
+            json.dumps(pack, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        search_packs[lang] = {
+            "url": path.name,
+            "hash": search_hash,
+            "count": len(entries),
+        }
 
     for d in docs:
         d.pop("content", None)
@@ -619,6 +670,7 @@ def main():
         "version": BUILD_ID,
         "contentBase": "atlas-content",
         "searchUrl": "atlas-search.json",
+        "searchPacks": search_packs,
         "docs": docs,
         "langMeta": lang_meta,
         "stats": {
@@ -628,13 +680,15 @@ def main():
             "bytes": total_bytes,
             "bytesLabel": f"{total_bytes/1048576:.2f} MB",
             "rootFlat": sum(1 for d in docs if "/" not in d["path"]),
+            "enFlat": en_flat,
+            "entryPages": entry_pages,
             "dirCount": len(dirs),
-            "moves": sum(1 for d in docs if d["target"] != d["path"]),
+            "moves": sum(1 for d in canonical if d["target"] != d["path"]),
             "groups": dirs,
         },
         "pillars": PILLARS,
         "files": records,
-        "review": {"version": 1, "generated": TODAY, "files": review_files},
+        "review": {"version": 2, "generated": TODAY, "files": review_files},
         "reviewMeta": {
             "total": len(records),
             "english": sum(1 for r in records if r["lang"] == "en"),
