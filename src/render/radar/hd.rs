@@ -19,9 +19,10 @@
 
 use crate::render::batch::{BatchRenderer, BatchTexture};
 
-use super::compose::{PICTURE_FORMAT, SurfaceTextures};
+use super::compose::{PICTURE_FORMAT, RadarVisibility, SurfaceTextures, input_texture, write_rows};
 use super::geometry::NativeRadarSurfaceGeometry;
 use super::helpers::{MINIMAP_HEIGHT, MINIMAP_WIDTH};
+use super::visibility_cache::{DirtyRadarPixels, fill_visibility, sample_visibility};
 
 /// The HD radar's inputs and picture on the GPU.
 pub(super) struct HdRadar {
@@ -30,6 +31,9 @@ pub(super) struct HdRadar {
     /// frame reads it with the native texture's normalized coordinates.
     picture: BatchTexture,
     textures: SurfaceTextures,
+    cells: Vec<[u32; 2]>,
+    flags: Vec<u8>,
+    pub(super) visibility: wgpu::Texture,
     /// The HD terrain revision `textures` holds.
     revision: u64,
     /// Where the HD surface starts in the HD aperture: native's centring
@@ -45,7 +49,7 @@ impl HdRadar {
         batch: &BatchRenderer,
         native: NativeRadarSurfaceGeometry,
         scale: u32,
-        shroud_cells: &[[u32; 2]],
+        shroud_cells: Vec<[u32; 2]>,
         (words, revision): (&[u16], u64),
     ) -> Self {
         let geometry = native.subdivided(scale);
@@ -60,7 +64,15 @@ impl HdRadar {
                 MINIMAP_HEIGHT * scale,
                 PICTURE_FORMAT,
             ),
-            textures: SurfaceTextures::new(device, queue, (width, height), shroud_cells, words),
+            textures: SurfaceTextures::new(device, queue, (width, height), &shroud_cells, words),
+            cells: shroud_cells,
+            flags: Vec::new(),
+            visibility: input_texture(
+                device,
+                "HD radar visibility",
+                [width.max(1) as u32, height.max(1) as u32],
+                wgpu::TextureFormat::R8Uint,
+            ),
             revision,
             origin: [offset.0.max(0) * scaled, offset.1.max(0) * scaled],
             size: [width, height],
@@ -85,6 +97,54 @@ impl HdRadar {
 
     pub(super) fn textures(&self) -> &SurfaceTextures {
         &self.textures
+    }
+
+    pub fn has_cached_visibility(&self) -> bool {
+        !self.flags.is_empty()
+    }
+
+    /// Each fine texel keeps its own last visible cell pair. A mark on the
+    /// primary repaints exactly the HD block corresponding to that pixel.
+    pub fn repaint_visibility(
+        &mut self,
+        queue: &wgpu::Queue,
+        seed: Option<RadarVisibility<'_>>,
+        live: RadarVisibility<'_>,
+        dirty: &DirtyRadarPixels,
+    ) -> bool {
+        let [w, h] = self.size;
+        let mut rows = h..0;
+        if let Some(plane) = seed {
+            fill_visibility(&mut self.flags, &self.cells, plane);
+            rows = 0..h;
+        }
+        let scale = self.scale as i32;
+        for (x, y) in dirty.marked_aperture_pixels() {
+            let left = x * scale - self.origin[0];
+            let top = y * scale - self.origin[1];
+            for v in top.max(0)..(top + scale).min(h) {
+                for u in left.max(0)..(left + scale).min(w) {
+                    let i = (v * w + u) as usize;
+                    let flag = sample_visibility(live, self.cells[i]);
+                    if self.flags[i] != flag {
+                        self.flags[i] = flag;
+                        rows.start = rows.start.min(v);
+                        rows.end = rows.end.max(v + 1);
+                    }
+                }
+            }
+        }
+        if self.flags.is_empty() || rows.is_empty() {
+            return false;
+        }
+        write_rows(
+            queue,
+            &self.visibility,
+            rows.start as u32,
+            w as u32,
+            &self.flags[(rows.start * w) as usize..(rows.end * w) as usize],
+        );
+        true
     }
 
     /// Upload the HD terrain where its revision changed.

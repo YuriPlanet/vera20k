@@ -705,12 +705,12 @@ pub(crate) fn render_game(
         }
     }
 
-    // Phase 4: Update minimap + build UI instances (selection, health, placement).
+    // Phase 4: Prepare the minimap and build UI instances (selection, health, placement).
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
         &state.frontend.screen,
     );
-    build_instances::update_minimap(
+    build_instances::prepare_minimap(
         &state.platform,
         &state.renderer,
         &state.frontend,
@@ -718,7 +718,6 @@ pub(crate) fn render_game(
         rules_source,
         &state.shell_rules,
         &state.settings,
-        &local_owner,
     );
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
@@ -768,6 +767,11 @@ pub(crate) fn render_game(
         &state.shell_rules,
         &state.strings,
         &state.settings,
+    );
+    build_instances::update_minimap(
+        &state.renderer,
+        &mut state.match_state,
+        local_owner.as_deref(),
     );
     let after_sidebar = render_started.map(|_| Instant::now());
 

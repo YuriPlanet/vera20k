@@ -941,6 +941,7 @@ impl FogState {
         size: (i32, i32),
         native_cells: Option<&NativeCellQuery<'_>>,
     ) {
+        self.radar_regrowth = true;
         let vis = self
             .by_owner
             .get_or_insert_with(viewer, || OwnerVisibility::new(self.width, self.height));
@@ -1116,6 +1117,7 @@ impl FogState {
         cell: (u16, u16),
         native_cells: Option<&NativeCellQuery<'_>>,
     ) -> bool {
+        self.radar_regrowth = true;
         let vis = self
             .by_owner
             .get_or_insert_with(viewer, || OwnerVisibility::new(self.width, self.height));

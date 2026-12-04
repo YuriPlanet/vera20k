@@ -422,24 +422,32 @@ impl SimHost {
             .unwrap_or_default()
     }
 
-    /// The simulation's pending radar-terrain marks
-    /// (`SimRuntime::take_radar_terrain_dirty`), or `None` with none to take
-    /// or no world; asked read-only first, as [`Self::take_departed_senders`].
+    /// The simulation's pending radar terrain and visibility marks, or
+    /// `None` with none to take or no world. Check read-only first, as
+    /// [`Self::take_departed_senders`] does.
     /// The marks are hand-off state for the minimap that no frame records, so
     /// taking them keeps the frame: a lent tick comes back first, as for any
     /// write, but a frame captured since stands.
-    pub(crate) fn take_radar_terrain_marks(&mut self) -> Option<Vec<(u16, u16)>> {
+    pub(crate) fn take_radar_marks(
+        &mut self,
+    ) -> Option<(
+        Vec<(u16, u16)>,
+        crate::sim::dirty_cells::RadarVisibilityMarks,
+    )> {
         if !self.lent
             && !self
                 .runtime()
-                .is_some_and(SimRuntime::has_radar_terrain_dirty)
+                .is_some_and(|rt| rt.has_radar_terrain_dirty() || rt.has_radar_visibility_marks())
         {
             return None;
         }
         self.reclaim(true);
-        self.runtime
-            .as_mut()
-            .map(SimRuntime::take_radar_terrain_dirty)
+        self.runtime.as_mut().map(|rt| {
+            (
+                rt.take_radar_terrain_dirty(),
+                rt.take_radar_visibility_marks(),
+            )
+        })
     }
 
     /// The simulation's client outbox (`Simulation::take_client_outbox`):

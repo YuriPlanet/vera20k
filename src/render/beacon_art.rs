@@ -194,6 +194,31 @@ impl BeaconArt {
         Some(instance)
     }
 
+    /// MarkPixelDirty in 0x00430650 covers the whole canvas through the
+    /// first dark frame. An explicit erase visits it in any phase.
+    pub(crate) fn radar_erase_rect(
+        &self,
+        center: (i32, i32),
+        frame: Option<u32>,
+    ) -> Option<[i32; 4]> {
+        let ([width, height], frames) = if let Some(picture) = &self.radar_picture {
+            (picture.canvas, picture.frames)
+        } else {
+            let shp = self.radar.as_ref()?;
+            (
+                [u32::from(shp.width), u32::from(shp.height)],
+                shp.frames.len() as u32,
+            )
+        };
+        let period = frames.checked_mul(4).filter(|v| *v != 0)?;
+        if frame.is_some_and(|frame| frame % period > frames) {
+            return None;
+        }
+        let left = center.0 - (width / 2) as i32;
+        let top = center.1 - (height / 2) as i32;
+        Some([left, top, left + width as i32, top + height as i32])
+    }
+
     /// `0x00430650`'s shape centred on `center`, the beacon's radar surface
     /// pixel (`0x006557F0` with clamping, `0x0043067D`). `put` receives each
     /// drawn surface pixel and its colour; index 0 is not drawn.

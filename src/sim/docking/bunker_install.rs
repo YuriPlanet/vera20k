@@ -235,6 +235,15 @@ pub(crate) fn update_bunker(
         // State 4 (0x0045923F..0x00459300): wall slots 10 and 11.
         BunkerState::TurnSouth => {
             if !is_turning(&sim.substrate.entities, sim.session.binary_frame(), unit_id) {
+                if !arrived_and_stopped(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    building_id,
+                    unit_id,
+                ) {
+                    sim.abort_pending_bunker_install(building_id, rules, false);
+                    return;
+                }
                 bunker_link::emit_bunker_wall_anim(
                     sim.object_placement_scope_depth(),
                     &mut sim.substrate,
@@ -269,6 +278,15 @@ pub(crate) fn update_bunker(
         }
         // State 5 (0x00459301..0x00459373).
         BunkerState::WallsUp => {
+            if !arrived_and_stopped(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                building_id,
+                unit_id,
+            ) {
+                sim.abort_pending_bunker_install(building_id, rules, true);
+                return;
+            }
             bunker_link::install_bunker_link(
                 &mut sim.substrate,
                 &sim.interner,
@@ -566,6 +584,22 @@ mod tests {
         set_state(substrate, building, state);
     }
 
+    fn prepared_bunker_with_tank_at(rx: u16, ry: u16) -> (Simulation, RuleSet) {
+        let rules = rules_with_foundation("2x2");
+        let mut sim = Simulation::new();
+        spawn_bunker(&mut sim.substrate.entities, &mut sim.interner, 2);
+        sim.substrate
+            .entities
+            .get_mut(2)
+            .unwrap()
+            .seldom
+            .type_facts
+            .set_foundation_for_test("2x2".into());
+        assert!(matches!(sim.reveal(2), RevealOutcome::Revealed { .. }));
+        spawn_tank_on(&mut sim.substrate.entities, &mut sim.interner, 1, rx, ry);
+        (sim, rules)
+    }
+
     /// Original UpdateBunker state3 reads Drive Is_Moving; a retained
     /// destination remains movement even with no NavCom/head/track selector.
     /// The joined bunker_entry corpus executes this prepared counterexample.
@@ -613,6 +647,52 @@ mod tests {
         );
         assert_eq!(movement::motion_query::is_moving(unit), Some(true));
         assert_eq!(unit.body_facing.destination(), 0x6000);
+    }
+
+    /// Issue #5636: a partner that left the bunker after state 3 must not be
+    /// installed remotely when the next Repair visit raises the walls. State 5
+    /// writes both links from the partner resolved at entry; native does not
+    /// repeat the state 0/3 arrival test.
+    #[test]
+    fn walls_up_aborts_when_the_partner_left_the_bunker() {
+        let (mut sim, rules) = prepared_bunker_with_tank_at(20, 20);
+        prepare_install(&mut sim.substrate, 2, BunkerState::WallsUp);
+
+        update_bunker(&mut sim, &rules, None, 2, &mut FrameEffects::default());
+
+        let building = sim.substrate.entities.get(2).unwrap();
+        assert_eq!(rt(&sim.substrate.entities, 2).state(), BunkerState::Idle);
+        assert_eq!(building.bunker.occupant(), None);
+        assert_eq!(
+            sim.substrate.entities.get(1).unwrap().bunker.link(),
+            BunkerLink::None
+        );
+        assert_eq!(
+            building.seldom.radio_contacts.slot(0),
+            None,
+            "the abandoned approach contact is broken, not left occupying the bunker"
+        );
+    }
+
+    /// The last chance before the walls rise: a partner that left while the
+    /// body was turning South makes state 4 abort instead of raising the wall
+    /// art and reaching state 5 on the next visit.
+    #[test]
+    fn turn_south_aborts_before_raising_walls_when_the_partner_left() {
+        let (mut sim, rules) = prepared_bunker_with_tank_at(20, 20);
+        prepare_install(&mut sim.substrate, 2, BunkerState::TurnSouth);
+
+        update_bunker(&mut sim, &rules, None, 2, &mut FrameEffects::default());
+
+        let building = sim.substrate.entities.get(2).unwrap();
+        assert_eq!(rt(&sim.substrate.entities, 2).state(), BunkerState::Idle);
+        assert_eq!(building.bunker.occupant(), None);
+        assert!(building.building_art.anim_slots()[10].is_none());
+        assert!(building.building_art.anim_slots()[11].is_none());
+        assert_eq!(
+            sim.substrate.entities.get(1).unwrap().bunker.link(),
+            BunkerLink::None
+        );
     }
 
     /// Issue #2235: a Rocketeer hovering over the bunker must not keep the
