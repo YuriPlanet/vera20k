@@ -56,6 +56,54 @@ fn world_with(rules: RuleSet, seed: u64) -> (Simulation, RuleSet, InternedId) {
     (sim, rules, owner)
 }
 
+/// #5619: a neutral map building that starts offline (the random map's
+/// Derelicts) must come online when captured, or FindFactory's stock
+/// `require_online` skips its primary flag forever.
+#[test]
+fn a_captured_offline_neutral_barracks_becomes_online_and_wins_as_primary_factory() {
+    use crate::sim::house_state::HouseState;
+    use crate::sim::world::FrameEffects;
+
+    let (mut sim, rules, owner) = world(0x5619);
+    let neutral = sim.interner.intern("Neutral");
+    let mut house = HouseState::new(neutral, 0, None, false, 0, 10);
+    house.set_multiplay_passive_for_test(true);
+    sim.houses.register(house);
+    spawn_structure(&mut sim, &rules, 9, "Neutral", "GAPILE", 26, 10);
+    sim.substrate
+        .entities
+        .get_mut(9)
+        .unwrap()
+        .set_building_online_for_test(false);
+
+    sim.change_owner_with_rules(9, owner, &rules, None, &mut FrameEffects::default());
+    assert!(
+        sim.substrate.entities.get(9).unwrap().building_online(),
+        "capturing an offline neutral barracks must power it up"
+    );
+
+    sim.production.clear_primary_factory(2);
+    sim.production.set_primary_factory(9);
+    let found = super::can_build::find_factory(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        &rules,
+        owner,
+        rules.object("E1").unwrap(),
+        false,
+        true,
+        true,
+    );
+    assert_eq!(found, Some(9), "the captured primary must be the producer");
+}
+
 /// Original Record_Last_Built4FB6B0 controls supply actor/type layouts and
 /// existing Counter capacity as priors. This compares its four last-type slots,
 /// the existing aggregate built total and all three complete RNG states.
