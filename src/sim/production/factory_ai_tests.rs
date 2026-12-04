@@ -675,6 +675,137 @@ fn brutal_vera_retries_a_shipyard_and_uses_a_legal_shore() {
 }
 
 #[test]
+fn commander_and_module_keep_their_own_building_delivery_across_a_claim() {
+    use super::super::{ProductionPlacement, place_production_with_overlays};
+    use crate::sim::snapshot::{GameSnapshot, PlayerSaveCells};
+    use crate::sim::world::SnapshotProcessState;
+
+    fn claim(f: &mut Fixture, bits: u8) {
+        assert_eq!(
+            crate::sim::ext_modules::claim_for_test(
+                &f.sim.substrate.occupancy,
+                &mut f.sim.substrate.entities,
+                &f.sim.interner,
+                &f.sim.houses,
+                f.sim.map.resolved_terrain.as_ref(),
+                &mut f.sim.ext_modules,
+                f.sim.session.binary_frame(),
+                "AIHouse",
+                bits,
+                &f.rules,
+            ),
+            vera20k_wasm_ext::Status::Ok
+        );
+    }
+
+    crate::test_fixture::on_game_stack(|| {
+        let types = RULES
+            .replace("[YARD]\n", "[YARD]\nOwner=AIHouse\n")
+            .replace("[PLAIN]\n", "[PLAIN]\nOwner=AIHouse\nTechLevel=1\n");
+        let mut f = fixture_with(&format!(
+            "[Countries]\n0=AIHouse\n[AIHouse]\nSide=Nod\n{types}"
+        ));
+        f.sim.intern_rule_type_ids(&f.rules);
+        f.sim.resolve_type_handles(&f.rules);
+        *f.sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+        let plain = f.rules.building_type_index("PLAIN").unwrap();
+        let house = f.sim.houses.get_mut(&f.owner).unwrap();
+        house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+        house.play_ai_profile(crate::rules::vera_ai::AiProfile::Vera, &f.rules, 0, 0);
+        house.set_base_center((12, 12));
+        house.ai_production_mut().set_for_test(0, plain, true);
+        let yard = f.yard;
+        let current = |f: &Fixture| {
+            f.sim
+                .production
+                .factories()
+                .view(f.owner, ProductionCategory::Building)
+                .and_then(|factory| factory.object)
+                .and_then(|object| object.entity_id)
+        };
+        let finish = |f: &mut Fixture| {
+            f.sim.production.edit_factories().complete_now(
+                &mut f.sim.houses,
+                f.sim.session.binary_frame(),
+                f.owner,
+                super::super::factory::ALL_FACTORY_KINDS,
+            );
+        };
+        ai_limit_visit(&mut f, yard);
+        let ordered = current(&f).expect("commander ordered PLAIN");
+        let terrain = f.sim.map.resolved_terrain.as_ref().unwrap().clone();
+        let saved = GameSnapshot::save(&f.sim, 0, f.rules.simulation_config_hash(), "handoff", 0);
+        f.sim = GameSnapshot::load(&saved)
+            .unwrap()
+            .restore_player_world(
+                SnapshotProcessState::Live(&f.sim),
+                &f.rules,
+                terrain,
+                Default::default(),
+                PlayerSaveCells::FixtureBaseline,
+            )
+            .unwrap()
+            .0;
+        claim(&mut f, vera20k_wasm_ext::DOMAIN_PRODUCTION as u8);
+        finish(&mut f);
+        ai_limit_visit(&mut f, yard);
+        let placed = f.sim.substrate.entities.get(ordered).unwrap();
+        assert!(
+            !placed.lifecycle.in_limbo(),
+            "the commander finishes its earlier order"
+        );
+        let cell = (placed.position.rx(), placed.position.ry());
+        assert!(current(&f).is_none());
+        f.sim.techno_limbo_with_rules(ordered, &f.rules);
+
+        super::super::enqueue_by_type(
+            &mut f.sim,
+            &f.rules,
+            f.owner,
+            "PLAIN",
+            &mut FrameEffects::default(),
+            false,
+        )
+        .unwrap();
+        let scripted = current(&f).expect("module ordered PLAIN");
+        claim(&mut f, 0);
+        finish(&mut f);
+        ai_limit_visit(&mut f, yard);
+        assert_eq!(current(&f), Some(scripted));
+        assert!(
+            f.sim
+                .substrate
+                .entities
+                .get(scripted)
+                .unwrap()
+                .lifecycle
+                .in_limbo()
+        );
+        place_production_with_overlays(
+            &mut f.sim,
+            &f.rules,
+            f.owner,
+            ProductionPlacement::Building {
+                type_id: "PLAIN".into(),
+                cell,
+            },
+            None,
+            &mut FrameEffects::default(),
+        )
+        .expect("the explicit placement order delivers the module's building");
+        assert!(
+            !f.sim
+                .substrate
+                .entities
+                .get(scripted)
+                .unwrap()
+                .lifecycle
+                .in_limbo()
+        );
+    });
+}
+
+#[test]
 fn legacy_brutal_save_keeps_its_ore_bonus_and_finishes_its_factory_order() {
     use crate::sim::snapshot::{GameSnapshot, migration};
     crate::test_fixture::on_game_stack(|| {

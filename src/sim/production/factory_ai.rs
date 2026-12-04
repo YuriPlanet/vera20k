@@ -98,14 +98,6 @@ pub(crate) fn factory_ai(
         .get(&owner)
         .is_some_and(|house| house.commander_uses_player_rules(sim.session.rule_policy()));
     if player_rules {
-        if module_claims(
-            &sim.houses,
-            &sim.ext_modules,
-            owner,
-            vera20k_wasm_ext::DOMAIN_PRODUCTION,
-        ) {
-            return;
-        }
         let Some(category) = sim
             .substrate
             .entities
@@ -224,7 +216,8 @@ fn exit_finished_object(
         .factory(holder)
         .filter(|factory| factory.progress() >= PRODUCTION_STEPS)
         .and_then(|factory| factory.object())
-        .map(|object| object.entity_id)
+        .filter(|object| matches!(holder, FactoryHolder::Building(_)) || object.commander_order)
+        .and_then(|object| object.entity_id)
     else {
         return;
     };
@@ -235,9 +228,6 @@ fn exit_finished_object(
     ) {
         return;
     }
-    let Some(product) = product else {
-        return;
-    };
     let Some(product_type) = sim
         .substrate
         .entities
@@ -456,8 +446,11 @@ fn start_factory(
             clear_rejected_choice(&mut sim.houses, owner, object, rules.npatch());
         } else if producer == Some(building)
             && let Some(selection) = ProductionSelection::for_type(rules, object)
+            && super::enqueue_selected(sim, rules, owner, selection, effects, false).is_ok()
         {
-            let _ = super::enqueue_selected(sim, rules, owner, selection, effects, false);
+            sim.production
+                .edit_factories()
+                .mark_commander_order(owner, category);
         }
         return;
     }

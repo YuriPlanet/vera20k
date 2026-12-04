@@ -147,6 +147,9 @@ const COMMANDER_AND_BUILDING_DROP: u32 = 0xBB2B_A4EA;
 // (`ProcessedRulesLayers::phobos_inputs`) beside the fields above. Older worlds
 // read no Phobos key and played under the setting Auto.
 const PHOBOS_INPUTS: u32 = 0xC6F9_1C13;
+// PendingObject now uses the next bit of its completion byte to identify
+// commander orders. Every previous writer used only the low bit.
+const COMMANDER_FACTORY_ORDERS: u32 = 0xCBE3_C4AD;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -164,6 +167,8 @@ pub enum MigrationError {
     AlreadyCurrent,
     #[error("unexpected bytes after the saved world")]
     TrailingBytes,
+    #[error("the older factory record contains an invalid completion flag")]
+    InvalidFactoryCompletion,
     #[error("entity {0} has an invalid saved map tunnel or path cursor")]
     InvalidTunnelTransit(u64),
     #[error(transparent)]
@@ -180,7 +185,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_INPUTS
+        && snapshot_layout() == COMMANDER_FACTORY_ORDERS
 }
 
 fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -900,6 +905,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
         VERA_AI_COMMANDER => &[PHOBOS_KEYS, BUILDING_DROP],
         RA2_BUILDING_DROP => &[HOUSE_COMMANDER, PHOBOS_KEYS],
         COMMANDER_AND_BUILDING_DROP => &[PHOBOS_KEYS],
+        PHOBOS_INPUTS => &[],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -907,7 +913,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
         // Each appended variant kept the older tags in place.
         absent_variants: match source {
             V0_3_8_AND_0_3_9 => &[("LocomotorKind", "Mech"), ("WeaponSlot", "BunkerAir")],
-            BUNKER_AIR | VERA_AI_COMMANDER | RA2_BUILDING_DROP => &[],
+            BUNKER_AIR | VERA_AI_COMMANDER | RA2_BUILDING_DROP | PHOBOS_INPUTS => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -919,7 +925,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
 /// only its stock Arctic setting and latch. Keep both exactly as saved.
 pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_INPUTS {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != COMMANDER_FACTORY_ORDERS
+    {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -938,6 +945,19 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
             save_codec::deserialize_previous(bytes, previous, &mut missing_fields)?;
         if !remainder.is_empty() {
             return Err(MigrationError::TrailingBytes);
+        }
+        if snapshot
+            .sim
+            .production
+            .factories()
+            .holders_insertion_ordered()
+            .any(|(_, factory)| {
+                factory
+                    .object()
+                    .is_some_and(|object| object.commander_order)
+            })
+        {
+            return Err(MigrationError::InvalidFactoryCompletion);
         }
         GameSnapshot::validate_admitted(&mut snapshot)?;
         let resources = snapshot.require_player_resources()?;
@@ -1041,7 +1061,22 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_INPUTS);
+        assert_eq!(snapshot_layout(), COMMANDER_FACTORY_ORDERS);
+    }
+
+    #[test]
+    fn previous_factory_completion_bytes_need_no_rewrite() {
+        crate::test_fixture::on_game_stack(|| {
+            let original =
+                crate::test_fixture::bytes("tools/save_compatibility/fixtures/main-a37147b3f.sav");
+            let preamble = GameSnapshot::read_preamble(&original).unwrap();
+            assert_eq!(preamble.layout, PHOBOS_INPUTS);
+            let prefix = save_codec::serialize(&preamble).unwrap().len();
+            let mut updated = original.to_vec();
+            migrate(&mut updated).unwrap();
+            assert_eq!(&updated[prefix..], &original[prefix..]);
+            GameSnapshot::load_with_resources(&updated).unwrap();
+        });
     }
 
     #[test]
@@ -1100,7 +1135,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_INPUTS
+            || snapshot_layout() != COMMANDER_FACTORY_ORDERS
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
