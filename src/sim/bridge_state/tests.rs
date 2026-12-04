@@ -191,7 +191,7 @@ fn gsi_04_12_topology_uses_final_subtile_and_requires_active_set_base() {
 fn invalidate_bridge_zones_ignores_records_outside_radius() {
     let terrain = make_bridge_terrain();
     let mut state = BridgeRuntimeState::from_resolved_terrain(&terrain, true, 50);
-    assert!(!state.invalidate_bridge_zones(&terrain, (2, 4)));
+    assert!(!state.invalidate_bridge_zones(&terrain, (2, 4), |_| {}));
     assert!(state.endpoint_records()[0].active);
 }
 

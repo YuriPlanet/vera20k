@@ -438,10 +438,8 @@ fn bridge_publication_production_nonanchor_collapse_keeps_other_overlay_and_runs
         terrain.cells_mut_for_test()[index].bridge_walkable = true;
         terrain.cells_mut_for_test()[index].bridge_transition = true;
     }
-    let before = crate::sim::pathfinding::PathGrid::from_resolved_terrain_with_bridges(
-        sim.map.resolved_terrain.as_ref().unwrap(),
-        sim.map.overlay_grid.as_ref(),
-    );
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+    let before = sim.path_grid_snapshot().unwrap();
     for coord in [(4, 4), (3, 4), (2, 4), (5, 4)] {
         assert!(before.cell(coord.0, coord.1).unwrap().bridge_walkable);
     }
@@ -476,6 +474,10 @@ fn bridge_publication_production_nonanchor_collapse_keeps_other_overlay_and_runs
             .entities
             .get(tank)
             .is_none_or(|unit| unit.health.current() == 0)
+    );
+    assert!(
+        before.cell(4, 4).unwrap().bridge_walkable,
+        "the previous path snapshot keeps its deck"
     );
     let grid = sim.map.overlay_grid.as_ref().unwrap();
     assert_eq!(
