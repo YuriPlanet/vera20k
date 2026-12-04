@@ -22,7 +22,7 @@
 //!   2026-10-12), so it admits the house's own country only, as VERA does.
 
 use crate::map::entities::EntityCategory;
-use crate::rules::object_type::{FactoryType, ObjectCategory, ObjectType};
+use crate::rules::object_type::{FactoryType, ObjectCategory, ObjectType, TechnoTypeCategory};
 use crate::rules::prerequisite::{Prerequisite, PrerequisiteGroup};
 use crate::rules::rule_policy::DoubleOwnedPolicy;
 use crate::rules::ruleset::RuleSet;
@@ -34,7 +34,7 @@ use crate::sim::ext_modules::ExtModules;
 use crate::sim::ext_modules::ext_module_forbids;
 use crate::sim::ext_modules::module_refuses_production;
 use crate::sim::ext_modules::{ext_module_ignores_prerequisites, module_grants_production};
-use crate::sim::house_state::HouseState;
+use crate::sim::house_state::{HouseDifficulty, HouseState};
 use crate::sim::house_tracking::HouseTracking;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
@@ -64,6 +64,22 @@ pub enum CanBuild {
     Yes,
     /// -1: the house is at the type's build limit.
     AtLimit,
+}
+
+/// Brutal VERA leaves civilians out of its production roster, including
+/// when scenario rules or a Secret Lab unlock one for ordinary production.
+pub(super) fn brutal_vera_bans_civilian(
+    houses: &Houses,
+    owner: InternedId,
+    obj: &ObjectType,
+) -> bool {
+    obj.category != ObjectCategory::Building
+        && (obj.civilian || obj.techno_category == TechnoTypeCategory::Civilian)
+        && houses.get(&owner).is_some_and(|house| {
+            !house.is_human()
+                && house.ai_profile() == crate::rules::vera_ai::AiProfile::Vera
+                && house.difficulty() == HouseDifficulty::Hard
+        })
 }
 
 /// `HouseClass::CanBuild @ 0x004F7870` for house `owner` and type `obj`.
@@ -121,6 +137,9 @@ pub(crate) fn can_build(
     skip_tech: bool,
     count_in_production: bool,
 ) -> CanBuild {
+    if brutal_vera_bans_civilian(houses, owner, obj) {
+        return CanBuild::No;
+    }
     #[cfg(feature = "debug-tools")]
     let trainer = debug_flags_for(session, debug_tools, houses, owner);
     #[cfg(feature = "debug-tools")]
