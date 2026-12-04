@@ -23,10 +23,9 @@ switch away.
 ## In RA2 Mode
 
 The computers of a [RA2 Mode](ra2-mode.md) skirmish or network match play VERA
-AI too, on Red Alert 2's own AI: where Red Alert 2's computer plays differently
-from Yuri's Revenge's, both VERA AI and the original game's AI follow Red
-Alert 2. VERA AI's values apply as below, with two differences that follow
-what Red Alert 2 reads:
+AI too. Where RA2 Mode plays Red Alert 2's computer AI, as for base defenses,
+both VERA AI and the original game's AI follow Red Alert 2. VERA AI's values
+apply as below, with two differences that follow what Red Alert 2 reads:
 
 - Red Alert 2 counts base defenses for the Soviets and the Allies only, so a
   computer on any side but the Soviets' takes `AlliedBaseDefenseCounts=`,
