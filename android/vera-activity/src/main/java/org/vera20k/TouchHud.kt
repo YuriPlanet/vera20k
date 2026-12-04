@@ -2,6 +2,7 @@ package org.vera20k
 
 import android.app.AlertDialog
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
@@ -12,8 +13,10 @@ import android.os.Looper
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.RoundedCorner
 import android.view.View
 import android.view.View.MeasureSpec
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -25,6 +28,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /** Android's window layer; the engine still owns selection, orders and the radar. */
@@ -46,13 +50,29 @@ internal class TouchHud(
     private var chatDialog: AlertDialog? = null
     private var hardwarePress = false
     private val cutout = Rect()
+    private val safeCutout = Rect()
     private val hitRect = Rect()
+    private val screenOrigin = IntArray(2)
     private val bitmaps = mutableMapOf<String, Bitmap?>()
     private val waitingPictures = mutableSetOf<String>()
     private val panelKeys = mutableListOf<String>()
     private var rowViews = emptyList<HudRow>()
     private var renderedPanel: Panel? = null
     private var renderedTab = -1
+    private var lastDrawerWire = ""
+    private var lastDockWire = ""
+    private var lastSafeWire = ""
+    private val prefs = context.getSharedPreferences("touch_hud", Context.MODE_PRIVATE)
+    private val wideScreen get() = resources.configuration.smallestScreenWidthDp >= 600
+    private var dockMode = DockMode.BottomRight
+    private var dockDragging = false
+    private var dockDownX = 0f
+    private var dockDownY = 0f
+    private val dockDragDelay = Runnable {
+        if (!canDragDock()) return@Runnable
+        dockDragging = true
+        dock.alpha = 0.7f
+    }
 
     private val stats = text()
     private val chat = button(R.string.hud_chat, ::openChat)
@@ -71,7 +91,13 @@ internal class TouchHud(
     private val teams = toggle(R.string.hud_teams, Panel.Teams)
     private val units = toggle(R.string.hud_units, Panel.Units)
     private val powers = toggle(R.string.hud_powers, Panel.Powers)
+    private val dockGrip = text().apply {
+        text = "\u22ee\u22ee"
+        setPadding(dp(4), 0, dp(4), 0)
+        alpha = 0.7f
+    }
     private val dock = row().apply {
+        addView(dockGrip, wrap())
         listOf(build, orders, teams, units, powers).forEach { addView(it, wrap()) }
     }
     private val tabs = row()
@@ -130,6 +156,12 @@ internal class TouchHud(
     }
 
     init {
+        dockMode = if (prefs.getString("dock_mode", "bottom") == "top") {
+            DockMode.TopRight
+        } else {
+            DockMode.BottomRight
+        }
+        installDockDrag()
         visibility = GONE
         isMotionEventSplittingEnabled = false
         controls.forEach { addView(it) }
@@ -142,16 +174,46 @@ internal class TouchHud(
                 }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
             }
         setOnApplyWindowInsetsListener { _, insets ->
-            if (Build.VERSION.SDK_INT >= 28) {
-                val display = insets.displayCutout
-                cutout.set(
-                    display?.safeInsetLeft ?: 0, display?.safeInsetTop ?: 0,
-                    display?.safeInsetRight ?: 0, display?.safeInsetBottom ?: 0,
-                )
-                placeControls()
-            }
+            updateSafeInsets(insets)
+            placeControls()
             insets
         }
+    }
+
+    private fun updateSafeInsets(insets: WindowInsets?) {
+        if (insets == null || Build.VERSION.SDK_INT < 28) return
+        val display = insets.displayCutout
+        val cutoutLeft = display?.safeInsetLeft ?: 0
+        val cutoutTop = display?.safeInsetTop ?: 0
+        val cutoutRight = display?.safeInsetRight ?: 0
+        val cutoutBottom = display?.safeInsetBottom ?: 0
+        var left = cutoutLeft
+        var top = cutoutTop
+        var right = cutoutRight
+        var bottom = cutoutBottom
+        if (Build.VERSION.SDK_INT >= 31) {
+            fun radius(position: Int): Int =
+                insets.getRoundedCorner(position)?.radius ?: 0
+            val topLeft = radius(RoundedCorner.POSITION_TOP_LEFT)
+            val topRight = radius(RoundedCorner.POSITION_TOP_RIGHT)
+            val bottomLeft = radius(RoundedCorner.POSITION_BOTTOM_LEFT)
+            val bottomRight = radius(RoundedCorner.POSITION_BOTTOM_RIGHT)
+            safeCutout.set(
+                maxOf(cutoutLeft, topLeft, bottomLeft),
+                maxOf(cutoutTop, topLeft, topRight),
+                maxOf(cutoutRight, topRight, bottomRight),
+                maxOf(cutoutBottom, bottomLeft, bottomRight),
+            )
+            // A phone keeps the original vertical insets so the corner radius
+            // does not eat the drawer's rows; only its sides clear the corners.
+            left = safeCutout.left
+            top = if (wideScreen) safeCutout.top else cutoutTop
+            right = safeCutout.right
+            bottom = if (wideScreen) safeCutout.bottom else cutoutBottom
+        } else {
+            safeCutout.set(cutoutLeft, cutoutTop, cutoutRight, cutoutBottom)
+        }
+        cutout.set(left, top, right, bottom)
     }
 
     fun setForeground(resumed: Boolean) {
@@ -159,8 +221,12 @@ internal class TouchHud(
         main.removeCallbacks(poll)
         if (resumed) {
             lastWire = ""
+            lastDrawerWire = ""
+            lastDockWire = ""
+            lastSafeWire = ""
             main.post(poll)
         } else {
+            cancelDockDrag()
             visibility = GONE
             camera.release()
             chatDialog?.dismiss()
@@ -189,13 +255,28 @@ internal class TouchHud(
         return owned
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration?) {
+        super.onConfigurationChanged(newConfig)
+        if (!wideScreen) cancelDockDrag()
+        dockGrip.show(wideScreen && !state.optBoolean("observer") && !state.optBoolean("replay"))
+        placeControls()
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         placeControls()
     }
 
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        reportDrawer()
+        reportDock()
+        reportSafe()
+    }
+
     private fun placeControls() {
         if (width <= 0 || height <= 0) return
+        updateSafeInsets(rootWindowInsets)
         val margin = dp(6)
         val start = cutout.left + margin
         val end = cutout.right + margin
@@ -211,14 +292,129 @@ internal class TouchHud(
         val drawerWidth = minOf(width - start - end - dp(92), (width * 0.44f).roundToInt()
             .coerceIn(dp(228), dp(360))).coerceAtLeast(dp(128))
         place(top, Gravity.TOP or Gravity.RIGHT, right = end, top = upper)
+        top.measure(
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+        )
+        val topHeight = maxOf(top.measuredHeight, dp(36))
         place(mapTools, Gravity.TOP or Gravity.LEFT, left = start, top = mapTop)
-        place(dock, Gravity.BOTTOM or Gravity.RIGHT, right = end, bottom = lower)
+        if (!dockDragging) {
+            when (if (wideScreen) dockMode else DockMode.BottomRight) {
+                DockMode.BottomRight ->
+                    place(dock, Gravity.BOTTOM or Gravity.RIGHT, right = end, bottom = lower)
+                DockMode.TopRight ->
+                    place(dock, Gravity.TOP or Gravity.RIGHT, right = end,
+                        top = upper + topDockTop(topHeight, margin))
+            }
+        }
+        dock.measure(
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+        )
+        val dockHeight = maxOf(dock.measuredHeight, dp(36))
+        val dockedTop = wideScreen && dockMode == DockMode.TopRight
+        val dockTop = if (dockedTop) {
+            upper + topDockTop(topHeight, margin)
+        } else {
+            height - lower - dockHeight
+        }
+        val drawerTop = if (dockedTop) {
+            dockTop + dockHeight + margin
+        } else {
+            upper + topHeight + margin
+        }
+        // A bottom dock sets the drawer's floor; a docked one leaves the drawer
+        // at the safe bottom, where the bottom dock's edge would be.
+        val drawerBottom = if (dockedTop) height - lower else dockTop - margin
+        place(drawer, Gravity.TOP or Gravity.RIGHT, drawerWidth,
+            (drawerBottom - drawerTop).coerceAtLeast(dp(58)),
+            right = end, top = drawerTop)
         place(camera, Gravity.BOTTOM or Gravity.LEFT, dp(76), dp(76), left = start, bottom = lower)
         place(info, Gravity.BOTTOM or Gravity.LEFT, left = start, bottom = lower + dp(80))
-        place(drawer, Gravity.TOP or Gravity.RIGHT, drawerWidth,
-            (height - upper - lower - dp(98)).coerceAtLeast(dp(58)),
-            right = end, top = upper + dp(48))
         placeAim(margin, upper, lower)
+    }
+
+    private fun canDragDock(): Boolean =
+        wideScreen && !state.optBoolean("observer") && !state.optBoolean("replay") &&
+            state.isNull("aim") && !state.optBoolean("menu")
+
+    private fun cancelDockDrag() {
+        main.removeCallbacks(dockDragDelay)
+        if (dockDragging) {
+            dockDragging = false
+            dock.alpha = 1f
+            placeControls()
+        }
+    }
+
+    /**
+     * A long press on the dock's grip drags the dock; releasing in the upper or
+     * lower half snaps it below the top row or back to the bottom right, and the
+     * choice survives the next launch. Touching the grip otherwise does nothing.
+     */
+    private fun installDockDrag() {
+        dockGrip.setOnTouchListener { _, event ->
+            if (!wideScreen) return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (!canDragDock()) return@setOnTouchListener false
+                    dockDownX = event.rawX
+                    dockDownY = event.rawY
+                    dockDragging = false
+                    main.removeCallbacks(dockDragDelay)
+                    main.postDelayed(dockDragDelay, 250L)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!dockDragging &&
+                        hypot(event.rawX - dockDownX, event.rawY - dockDownY) > dp(8)
+                    ) {
+                        main.removeCallbacks(dockDragDelay)
+                    }
+                    if (dockDragging) {
+                        getLocationOnScreen(screenOrigin)
+                        val localX = event.rawX - screenOrigin[0]
+                        val localY = event.rawY - screenOrigin[1]
+                        val margin = dp(6)
+                        val maxLeft = (width - cutout.right - margin - dock.width)
+                            .coerceAtLeast(cutout.left + margin)
+                        val maxTop = (height - cutout.bottom - margin - dock.height)
+                            .coerceAtLeast(cutout.top + margin)
+                        // Keep the grip's centre under the finger, not the
+                        // whole dock's centre, so grabbing the grip does not
+                        // jump the dock sideways.
+                        val gripX = dockGrip.left + dockGrip.width / 2f
+                        val gripY = dockGrip.top + dockGrip.height / 2f
+                        val left = (localX - gripX).roundToInt()
+                            .coerceIn(cutout.left + margin, maxLeft)
+                        val top = (localY - gripY).roundToInt()
+                            .coerceIn(cutout.top + margin, maxTop)
+                        place(dock, Gravity.TOP or Gravity.LEFT, left = left, top = top)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    main.removeCallbacks(dockDragDelay)
+                    if (dockDragging) {
+                        dockDragging = false
+                        dock.alpha = 1f
+                        getLocationOnScreen(screenOrigin)
+                        val localY = event.rawY - screenOrigin[1]
+                        dockMode = snapDockMode(localY, height)
+                        prefs.edit()
+                            .putString("dock_mode", if (dockMode == DockMode.TopRight) "top" else "bottom")
+                            .apply()
+                        placeControls()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    cancelDockDrag()
+                    true
+                }
+                else -> true
+            }
+        }
     }
 
     /**
@@ -293,6 +489,7 @@ internal class TouchHud(
         val visible = foreground && playing && !state.optBoolean("menu")
         show(visible)
         if (!visible) {
+            cancelDockDrag()
             camera.release()
             return
         }
@@ -306,9 +503,11 @@ internal class TouchHud(
         val observer = state.optBoolean("observer") || replay
         chat.show(!replay)
         val aiming = !state.isNull("aim")
+        if (observer || aiming) cancelDockDrag()
         val alert = state.optJSONArray("alert")
         event.show(alert != null)
         aim.show(aiming && !observer)
+        dockGrip.show(wideScreen && !observer)
         build.show(!observer)
         orders.show(!observer)
         teams.show(!observer)
@@ -322,6 +521,90 @@ internal class TouchHud(
         if (displayed != null) renderPanel(displayed)
         renderInfo(state.optJSONObject("info").takeUnless { aiming })
         placeControls()
+        if (!isLayoutRequested) {
+            reportDrawer()
+            reportDock()
+            reportSafe()
+        }
+    }
+
+    /**
+     * Tell the engine the cutout-and-rounded-corner safe rect, so the timer
+     * lines can end at its bottom right when the dock is at the top.
+     */
+    private fun reportSafe() {
+        if (!foreground || !playing || state.optBoolean("menu") || width <= 0 || height <= 0) return
+        val left = safeCutout.left
+        val top = safeCutout.top
+        val right = width - safeCutout.right
+        val bottom = height - safeCutout.bottom
+        if (right <= left || bottom <= top) return
+        val wire = "$left,$top,$right,$bottom,$width,$height"
+        if (wire == lastSafeWire) return
+        lastSafeWire = wire
+        command(
+            "safe",
+            "x" to left.toDouble() / width,
+            "y" to top.toDouble() / height,
+            "w" to (right - left).toDouble() / width,
+            "h" to (bottom - top).toDouble() / height,
+        )
+    }
+
+    /**
+     * Tell the engine where the category dock is, so the superweapon timer
+     * lines stay above it. Sent only when the rect changes and not mid-drag.
+     */
+    private fun reportDock() {
+        if (!foreground || !playing || state.optBoolean("menu") || width <= 0 || height <= 0 || dockDragging) return
+        val shown = dock.isShown && dock.width > 0 && dock.height > 0
+        val wire = if (shown) {
+            "${dock.left},${dock.top},${dock.right},${dock.bottom},$width,$height"
+        } else {
+            "-"
+        }
+        if (wire == lastDockWire) return
+        lastDockWire = wire
+        if (!shown) {
+            command("dock", "open" to false)
+        } else {
+            command(
+                "dock",
+                "open" to true,
+                "x" to dock.left.toDouble() / width,
+                "y" to dock.top.toDouble() / height,
+                "w" to dock.width.toDouble() / width,
+                "h" to dock.height.toDouble() / height,
+            )
+        }
+    }
+
+    /**
+     * Tell the engine where the open production drawer ends, so the superweapon
+     * timer lines can stay left of it. Sent only when the rect changes.
+     */
+    private fun reportDrawer() {
+        if (!foreground || !playing || state.optBoolean("menu") || width <= 0 || height <= 0) return
+        val open = drawer.isShown && drawer.width > 0 && drawer.height > 0
+        val wire = if (open) {
+            "${drawer.left},${drawer.top},${drawer.right},${drawer.bottom},$width,$height"
+        } else {
+            "-"
+        }
+        if (wire == lastDrawerWire) return
+        lastDrawerWire = wire
+        if (!open) {
+            command("drawer", "open" to false)
+        } else {
+            command(
+                "drawer",
+                "open" to true,
+                "x" to drawer.left.toDouble() / width,
+                "y" to drawer.top.toDouble() / height,
+                "w" to drawer.width.toDouble() / width,
+                "h" to drawer.height.toDouble() / height,
+            )
+        }
     }
 
     private fun renderPanel(panel: Panel) {
@@ -537,10 +820,14 @@ internal class TouchHud(
     }
 
     private fun resetMatch() {
+        cancelDockDrag()
         camera.release()
         panel = null
         activeTab = 0
         renderedPanel = null
+        lastDrawerWire = ""
+        lastDockWire = ""
+        lastSafeWire = ""
         bitmaps.clear()
         waitingPictures.clear()
         chatDialog?.dismiss()
