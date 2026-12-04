@@ -1091,9 +1091,15 @@ pub fn can_fire_at_target_in_query(
     };
     // CanFireAt6F77B0 reads GetWeapon(index), not a Warhead pointer. Keep
     // selection's index even when the selected slot has no resolved warhead.
-    let Some(weapon) =
-        combat_weapon::get_weapon(attacker, attacker_obj, index, entities, rules, interner)
-    else {
+    let Some(weapon) = combat_weapon::get_weapon_against(
+        attacker,
+        attacker_obj,
+        index,
+        entities,
+        rules,
+        interner,
+        selection_target.copied(),
+    ) else {
         return false;
     };
     let target = RangeTarget::from_target(target, entities, terrain_objects, cells.terrain());

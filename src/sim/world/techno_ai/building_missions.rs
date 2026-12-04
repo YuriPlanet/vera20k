@@ -2177,11 +2177,7 @@ fn fire_arm(
         .filter(|art| art.is_anim_delayed_fire)
     {
         Some(art) => {
-            let slot = if weapon == 1 {
-                WeaponSlot::Secondary
-            } else {
-                WeaponSlot::Primary
-            };
+            let slot = WeaponSlot::from_index(weapon);
             arm_delayed_fire(
                 object_placement_scope.depth(),
                 substrate,
@@ -2615,10 +2611,7 @@ fn stock_delayed_fire(
     match fire {
         DelayedFire::Weapon(slot) => {
             let target = entity.attack_target.target()?;
-            let weapon = match slot {
-                WeaponSlot::Primary => 0,
-                WeaponSlot::Secondary => 1,
-            };
+            let weapon = slot.index();
             let fires = fire_error_at(
                 occupancy,
                 entities,

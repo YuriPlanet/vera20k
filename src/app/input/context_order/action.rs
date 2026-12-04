@@ -1027,13 +1027,14 @@ pub(crate) fn resolved_unit_in_range(
     ) else {
         return false;
     };
-    let Some(weapon) = crate::sim::combat::combat_weapon::get_weapon(
+    let Some(weapon) = crate::sim::combat::combat_weapon::get_weapon_against(
         actor,
         object,
         index,
         sim.entities(),
         rules,
         sim.interner(),
+        selection_target.copied(),
     ) else {
         return false;
     };

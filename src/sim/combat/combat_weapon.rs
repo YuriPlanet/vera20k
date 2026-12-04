@@ -55,6 +55,30 @@ use crate::sim::terrain_object::TerrainObjectStore;
 pub enum WeaponSlot {
     Primary,
     Secondary,
+    /// Battle Bunker crew selection. Value 2 is already the delayed support-beam hash tag.
+    BunkerAir = 3,
+}
+
+// Occupants supply this gun. Keeping it outside the authored slots leaves
+// primary/secondary queries (including a garrison's healing role) intact.
+pub(super) const BUNKER_AIR_WEAPON: i32 = i32::MAX;
+
+impl WeaponSlot {
+    pub(crate) fn from_index(index: i32) -> Self {
+        match index {
+            BUNKER_AIR_WEAPON => Self::BunkerAir,
+            1 => Self::Secondary,
+            _ => Self::Primary,
+        }
+    }
+
+    pub(crate) fn index(self) -> i32 {
+        match self {
+            Self::Primary => 0,
+            Self::Secondary => 1,
+            Self::BunkerAir => BUNKER_AIR_WEAPON,
+        }
+    }
 }
 
 /// The modeled fields of a native WeaponStruct, borrowed at the query point.
@@ -89,6 +113,17 @@ pub struct SelectedWeapon<'a> {
     /// Native weapon-array index returned by the selection ladder.
     pub index: i32,
     pub(super) air_garrison: Option<GarrisonSnapshot>,
+}
+
+impl SelectedWeapon<'_> {
+    /// Modules receive a regular secondary-fire slot for an occupant's AA shot.
+    pub(super) fn module_slot(&self) -> i64 {
+        if self.slot == WeaponSlot::BunkerAir {
+            1
+        } else {
+            i64::from(self.index)
+        }
+    }
 }
 
 /// Native `AbstractClass::WhatAmI` families the ladder distinguishes.
@@ -302,6 +337,13 @@ impl TargetFacts<'_> {
             TargetFacts::Techno { flight, .. } => flight.high(),
             // `CellClass` vtable `+0x54` @ `0x00410530` returns 0.
             TargetFacts::Cell { .. } | TargetFacts::Terrain => false,
+        }
+    }
+
+    fn armor(&self) -> Option<ArmorId> {
+        match self {
+            Self::Techno { obj, .. } => Some(obj.armor_id()),
+            _ => None,
         }
     }
 
@@ -734,7 +776,10 @@ pub(crate) fn passive_scan_class_bits<'r>(
     if attacker.kind == TechnoKind::Unit && obj.turret_count > 0 && !obj.is_gattling {
         slot_bits(attacker.current_weapon_number)
     } else {
-        slot_bits(0) | slot_bits(1)
+        let crew_air = attacker.is_occupied_building
+            && obj.is_battle_bunker()
+            && get_weapon(BUNKER_AIR_WEAPON).is_some();
+        slot_bits(0) | slot_bits(1) | if crew_air { 4 } else { 0 }
     }
 }
 
@@ -790,7 +835,7 @@ fn target_independent_weapon_index(obj: &ObjectType, attacker: &AttackerFacts) -
     }
     // B @ 0x006F337D: retail garrisons use the occupant's gun in slot 0.
     // VERA's Battle Bunker checks the target before choosing its slot.
-    if attacker.is_occupied_building && !obj.is_battle_bunker() {
+    if attacker.is_occupied_building {
         return Some(0);
     }
     None
@@ -812,16 +857,15 @@ pub(crate) fn what_weapon_should_i_use<'r>(
     target: Option<&TargetFacts>,
     get_weapon: impl Fn(i32) -> Option<&'r WeaponType>,
 ) -> i32 {
+    if attacker.is_occupied_building
+        && obj.is_battle_bunker()
+        && target.is_some_and(TargetFacts::is_high_flying)
+        && get_weapon(BUNKER_AIR_WEAPON).is_some()
+    {
+        return BUNKER_AIR_WEAPON;
+    }
     if let Some(index) = target_independent_weapon_index(obj, attacker) {
         return index;
-    }
-    if attacker.is_occupied_building {
-        // A Battle Bunker's second slot is the next occupant who can fire
-        // at aircraft. Ground targets retain the ordinary garrison rotation.
-        return i32::from(
-            target.is_some_and(TargetFacts::is_high_flying)
-                && get_weapon(1).is_some_and(|weapon| projectile_aa(rules, weapon)),
-        );
     }
     techno_what_weapon_should_i_use(rules, obj, attacker, target, get_weapon)
 }
@@ -1059,10 +1103,15 @@ pub(crate) fn resolve_selected_weapon<'a>(
     entities: &EntityStore,
     interner: &StringInterner,
 ) -> Option<SelectedWeapon<'a>> {
+    let record = |index| {
+        weapon_record_for_armor(entity, obj, index, entities, rules, interner, || {
+            target.and_then(TargetFacts::armor)
+        })
+    };
     let index = what_weapon_should_i_use(rules, obj, attacker, target, |index| {
-        get_weapon(entity, obj, index, entities, rules, interner)
+        record(index)?.weapon(rules)
     });
-    resolve_weapon_index(rules, entity, obj, index, entities, interner)
+    selected_weapon(rules, index, record(index)?)
 }
 
 /// GetWeapon (vt+0x3F8, [`get_weapon`]) of an index SelectWeapon answered,
@@ -1077,17 +1126,41 @@ pub(crate) fn resolve_weapon_index<'a>(
     entities: &EntityStore,
     interner: &StringInterner,
 ) -> Option<SelectedWeapon<'a>> {
-    let record = get_weapon_record(entity, obj, index, entities, rules, interner)?;
+    resolve_weapon_index_against(
+        rules,
+        entity,
+        obj,
+        index,
+        entities,
+        interner,
+        entity.attack_target.target(),
+    )
+}
+
+pub(super) fn resolve_weapon_index_against<'a>(
+    rules: &'a RuleSet,
+    entity: &GameEntity,
+    obj: &'a ObjectType,
+    index: i32,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    target: Option<TargetKind>,
+) -> Option<SelectedWeapon<'a>> {
+    let record = weapon_record_against(entity, obj, index, entities, rules, interner, target)?;
+    selected_weapon(rules, index, record)
+}
+
+fn selected_weapon<'a>(
+    rules: &'a RuleSet,
+    index: i32,
+    record: WeaponRecord<'a>,
+) -> Option<SelectedWeapon<'a>> {
     let weapon = record.weapon(rules)?;
     Some(SelectedWeapon {
         weapon_id: &weapon.id,
         weapon,
         warhead: rules.weapon_warhead(weapon)?,
-        slot: if index == 1 {
-            WeaponSlot::Secondary
-        } else {
-            WeaponSlot::Primary
-        },
+        slot: WeaponSlot::from_index(index),
         index,
         air_garrison: record.air_garrison,
     })
@@ -1297,13 +1370,14 @@ pub fn select_weapon_against_in_query<'a>(
     )?;
     Some((
         index,
-        resolve_weapon_index(
+        resolve_weapon_index_against(
             rules,
             attacker_entity,
             attacker_obj,
             index,
             entities,
             interner,
+            target.copied(),
         ),
     ))
 }
@@ -1326,7 +1400,9 @@ pub(crate) fn select_weapon_index_against_in_query(
     cells: Option<&NativeCellQuery<'_>>,
     alliances: Option<&HouseAlliances>,
 ) -> Option<i32> {
-    if let Some(index) = target_independent_weapon_index(attacker_obj, attacker) {
+    if !(attacker.is_occupied_building && attacker_obj.is_battle_bunker())
+        && let Some(index) = target_independent_weapon_index(attacker_obj, attacker)
+    {
         return Some(index);
     }
     let terrain = cells.map(NativeCellQuery::terrain);
@@ -1382,13 +1458,14 @@ pub(crate) fn select_weapon_index_against_in_query(
         attacker,
         target_facts.as_ref(),
         |index| {
-            get_weapon(
+            get_weapon_against(
                 attacker_entity,
                 attacker_obj,
                 index,
                 entities,
                 rules,
                 interner,
+                target.copied(),
             )
         },
     ))
@@ -1422,6 +1499,27 @@ fn occupant_weapon_record(occupant: &ObjectType, veterancy: u16) -> Option<Weapo
     }
 }
 
+fn air_gun_admits(
+    record: &WeaponRecord<'_>,
+    rules: &RuleSet,
+    armor: Option<ArmorId>,
+    passive_only: bool,
+) -> bool {
+    let Some(weapon) = record.weapon(rules) else {
+        return false;
+    };
+    if weapon.never_use || !projectile_aa(rules, weapon) {
+        return false;
+    }
+    let Some(warhead) = rules.weapon_warhead(weapon) else {
+        return false;
+    };
+    armor.is_none_or(|armor| {
+        let interaction = warhead.interaction(armor);
+        interaction.can_fire() && (!passive_only || interaction.can_passively_acquire())
+    })
+}
+
 /// The first anti-air gun in firing order and the number of infantry who can
 /// take that shot. Each soldier prefers their garrison gun, then their own
 /// primary and secondary at their current rank. Probing never moves the port.
@@ -1430,6 +1528,7 @@ fn bunker_air_weapon<'r>(
     entities: &EntityStore,
     rules: &'r RuleSet,
     interner: &StringInterner,
+    armor: Option<ArmorId>,
 ) -> Option<WeaponRecord<'r>> {
     let occupants = building.passenger_role().occupants();
     let ids = occupants.ids();
@@ -1439,41 +1538,42 @@ fn bunker_air_weapon<'r>(
         .filter(|&i| i < ids.len())
         .unwrap_or(0);
     let (before, after) = ids.split_at(start);
-    let mut shooters = after
-        .iter()
-        .enumerate()
-        .map(|(i, id)| (start + i, id))
-        .chain(before.iter().enumerate())
-        .filter_map(|(index, id)| {
-            let occupant = entities.get(*id)?;
-            let kind = interner.object_type_in_category(
-                occupant.type_ref(),
-                crate::rules::object_type::ObjectCategory::Infantry,
-                rules,
-            )?;
-            let rank = occupant.veterancy.rank();
-            let gun = [
-                occupant_weapon_record(kind, rank),
-                weapon_for_index(kind, rank, 0),
-                weapon_for_index(kind, rank, 1),
-            ]
-            .into_iter()
-            .flatten()
-            .find(|record| {
-                record
-                    .weapon(rules)
-                    .is_some_and(|weapon| !weapon.never_use && projectile_aa(rules, weapon))
-            })?;
-            Some((index as i32, gun))
-        });
-    let (fire_index, gun) = shooters.next()?;
-    Some(WeaponRecord {
-        air_garrison: Some(GarrisonSnapshot {
-            fire_index,
-            occupant_count: 1 + shooters.count() as i32,
-        }),
-        ..gun
-    })
+    let choose = |passive_only: bool| {
+        let mut shooters = after
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (start + i, id))
+            .chain(before.iter().enumerate())
+            .filter_map(|(index, id)| {
+                let occupant = entities.get(*id)?;
+                let kind = interner.object_type_in_category(
+                    occupant.type_ref(),
+                    crate::rules::object_type::ObjectCategory::Infantry,
+                    rules,
+                )?;
+                let rank = occupant.veterancy.rank();
+                let gun = [
+                    occupant_weapon_record(kind, rank),
+                    weapon_for_index(kind, rank, 0),
+                    weapon_for_index(kind, rank, 1),
+                ]
+                .into_iter()
+                .flatten()
+                .find(|record| air_gun_admits(record, rules, armor, passive_only))?;
+                Some((index as i32, gun))
+            });
+        let (fire_index, gun) = shooters.next()?;
+        Some(WeaponRecord {
+            air_garrison: Some(GarrisonSnapshot {
+                fire_index,
+                occupant_count: 1 + shooters.count() as i32,
+            }),
+            ..gun
+        })
+    };
+    // Prefer a gun that can acquire this armor. A manually ordered shot
+    // can still use a weapon whose warhead allows firing but forbids acquisition.
+    choose(true).or_else(|| armor.and_then(|_| choose(false)))
 }
 
 /// `BuildingClass::IsOccupied @ 0x00458DD0` (vt+0x400; every other class
@@ -1561,6 +1661,20 @@ pub fn get_weapon<'r>(
     get_weapon_record(entity, obj, index, entities, rules, interner)?.weapon(rules)
 }
 
+/// Get the gun for a particular target, including an object being probed
+/// before a bunker has accepted it as its attack target.
+pub fn get_weapon_against<'r>(
+    entity: &GameEntity,
+    obj: &'r ObjectType,
+    index: i32,
+    entities: &EntityStore,
+    rules: &'r RuleSet,
+    interner: &StringInterner,
+    target: Option<TargetKind>,
+) -> Option<&'r WeaponType> {
+    weapon_record_against(entity, obj, index, entities, rules, interner, target)?.weapon(rules)
+}
+
 /// `BuildingClass::GetWeapon4526F0`: first armed normal upgrade record in
 /// the installed prefix, then the firing occupant's record, then the host's
 /// own base/elite record (`Techno70E140`). GetFLH6F3B28 reads this same
@@ -1573,6 +1687,46 @@ pub(crate) fn get_weapon_record<'r>(
     rules: &'r RuleSet,
     interner: &StringInterner,
 ) -> Option<WeaponRecord<'r>> {
+    weapon_record_against(
+        entity,
+        obj,
+        index,
+        entities,
+        rules,
+        interner,
+        entity.attack_target.target(),
+    )
+}
+
+fn weapon_record_against<'r>(
+    entity: &GameEntity,
+    obj: &'r ObjectType,
+    index: i32,
+    entities: &EntityStore,
+    rules: &'r RuleSet,
+    interner: &StringInterner,
+    target: Option<TargetKind>,
+) -> Option<WeaponRecord<'r>> {
+    weapon_record_for_armor(entity, obj, index, entities, rules, interner, || {
+        let target = entities.get(target?.object_id()?)?;
+        Some(interner.object_type(target.type_ref(), rules)?.armor_id())
+    })
+}
+
+fn weapon_record_for_armor<'r>(
+    entity: &GameEntity,
+    obj: &'r ObjectType,
+    index: i32,
+    entities: &EntityStore,
+    rules: &'r RuleSet,
+    interner: &StringInterner,
+    armor: impl FnOnce() -> Option<ArmorId>,
+) -> Option<WeaponRecord<'r>> {
+    if index == BUNKER_AIR_WEAPON {
+        return (obj.is_battle_bunker() && is_occupied(entity, obj))
+            .then(|| bunker_air_weapon(entity, entities, rules, interner, armor()))
+            .flatten();
+    }
     if entity.category() == EntityCategory::Structure {
         let upgrades = entity.building_upgrades();
         for &kind in upgrades
@@ -1595,12 +1749,6 @@ pub(crate) fn get_weapon_record<'r>(
             {
                 return Some(record);
             }
-        }
-        if index == 1
-            && obj.is_battle_bunker()
-            && let Some(record) = bunker_air_weapon(entity, entities, rules, interner)
-        {
-            return Some(record);
         }
     }
     if let Some(id) = firing_occupant_id(entity, obj) {

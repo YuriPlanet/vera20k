@@ -178,6 +178,71 @@ fn ctrl_click_fires_at_the_players_own_airborne_unit() {
 }
 
 #[test]
+fn patriot_accepts_a_harrier_after_it_takes_off() {
+    let Some(battle) = retail_battle_rules() else {
+        return;
+    };
+    let rules = &battle.rules;
+    let (mut sim, defense, _) = air_target_scene(rules, "NASAM", "Americans");
+    sim.spawn_object("GAAIRC", "Americans", 10, 12, 0, rules)
+        .unwrap();
+    let jet = sim
+        .spawn_object("ORCA", "Americans", 18, 14, 0, rules)
+        .unwrap();
+    let target = TargetKind::Entity(jet);
+    let orders = |sim: &Simulation| {
+        attack_branch_orders(
+            sim,
+            rules,
+            &[defense],
+            target,
+            true,
+            OrderMode::Move,
+            rules.overlay_registry(),
+        )
+        .commands
+    };
+    assert!(orders(&sim).is_empty(), "a parked Harrier is on the ground");
+    let enemy = sim
+        .spawn_object("HTNK", "Russians", 24, 19, 0, rules)
+        .unwrap();
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Attack {
+            attacker_id: jet,
+            target_id: enemy
+        },
+        Some(rules)
+    ));
+    let height = |sim: &Simulation| {
+        sim.entities()
+            .get(jet)
+            .unwrap()
+            .position
+            .exact_z_leptons()
+            .unwrap_or(0)
+    };
+    let high = crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32;
+    for _ in 0..180 {
+        advance(&mut sim, rules);
+        if height(&sim) >= high {
+            break;
+        }
+    }
+    assert!(
+        height(&sim) >= high,
+        "the attack order must take the Harrier into flight"
+    );
+    assert_eq!(
+        orders(&sim),
+        [Command::Attack {
+            attacker_id: defense,
+            target_id: jet
+        }]
+    );
+}
+
+#[test]
 fn battle_bunker_uses_the_air_capable_occupants_in_firing_order() {
     let Some(stock) = retail_battle_rules() else {
         return;
@@ -254,6 +319,43 @@ fn battle_bunker_uses_the_air_capable_occupants_in_firing_order() {
             .unwrap();
         board(&mut sim, rules, man, bunker);
     }
+    // A saved air shot may finish after the target has changed to a ground unit.
+    let mut resumed = sim.clone();
+    assert!(resumed.apply_command(
+        "Americans",
+        &Command::Attack {
+            attacker_id: bunker,
+            target_id: tank
+        },
+        Some(rules)
+    ));
+    resumed
+        .entity_mut_for_test(bunker)
+        .unwrap()
+        .building
+        .pending_building_fire = serde_json::from_value(
+        serde_json::json!({"remaining_ticks":1, "fire":{"Weapon":"BunkerAir"}}),
+    )
+    .unwrap();
+    let frame = advance(&mut resumed, rules);
+    assert!(
+        resumed
+            .entities()
+            .get(bunker)
+            .unwrap()
+            .building
+            .pending_building_fire
+            .pending()
+            .is_none()
+    );
+    assert!(
+        frame
+            .fire_events
+            .iter()
+            .all(|shot| shot.attacker_id != bunker
+                || resumed.interner().resolve(shot.weapon_id) != "FlakGuyAAGun")
+    );
+
     for gun in ["UCM1Carbine", "FlakGuyGun"] {
         let shot = first_shot(&mut sim, rules, bunker).expect("fire on the enemy tank");
         assert_eq!(shot.target, TargetKind::Entity(tank));
@@ -273,5 +375,70 @@ fn board(sim: &mut Simulation, rules: &RuleSet, man: u64, bunker: u64) {
             &mut FrameEffects::default()
         )
         .unwrap()
+    );
+}
+
+#[test]
+fn turreted_bunker_skips_flak_against_steel_and_keeps_its_ground_healing_gun() {
+    let patch = IniFile::from_str(
+        "[NABNKR]\nTurretCount=1\n[FLAKT]\nOccupier=yes\n[GGI]\nOccupier=yes\nOccupyWeapon=RepairBullet\n[RepairBullet]\nDamage=-10\n[ZEP]\nArmor=steel",
+    );
+    let Some(battle) = retail_battle_rules_for_map_with_patch("Hills.mmx", &patch) else {
+        return;
+    };
+    let rules = &battle.rules;
+    let (mut sim, bunker, kirov) = air_target_scene(rules, "NABNKR", "Russians");
+    for (i, kind) in ["FLAKT", "GGI"].into_iter().enumerate() {
+        let man = sim
+            .spawn_object(kind, "Americans", 14, 15 + i as u16, 0, rules)
+            .unwrap();
+        board(&mut sim, rules, man, bunker);
+    }
+    // FlakGuyWH has 0% against steel. GUARDWH has 10%.
+    for _ in 0..2 {
+        let shot = first_shot(&mut sim, rules, bunker).expect("the Guardian GI can hit steel");
+        assert_eq!(shot.target, TargetKind::Entity(kirov));
+        assert_eq!(sim.interner().resolve(shot.weapon_id), "MissileLauncher");
+    }
+
+    // Use the ordinary two-slot damage calculation for a turretless bunker.
+    let patch = IniFile::from_str(
+        "[GGI]\nOccupier=yes\nOccupyWeapon=RepairBullet\n[RepairBullet]\nDamage=-10",
+    );
+    let Some(battle) = retail_battle_rules_for_map_with_patch("Hills.mmx", &patch) else {
+        return;
+    };
+    let rules = &battle.rules;
+    let (mut sim, bunker, _) = air_target_scene(rules, "NABNKR", "Americans");
+    let medic = sim
+        .spawn_object("GGI", "Americans", 14, 16, 0, rules)
+        .unwrap();
+    board(&mut sim, rules, medic, bunker);
+    let building = sim.entities().get(bunker).unwrap();
+    assert_eq!(
+        crate::sim::combat::combat_weapon::weapon_damage_value(
+            building,
+            rules.object("NABNKR").unwrap(),
+            sim.entities(),
+            rules,
+            sim.interner()
+        ),
+        -10
+    );
+    let patient = sim
+        .spawn_object("MTNK", "Americans", 18, 16, 0, rules)
+        .unwrap();
+    sim.entity_mut_for_test(patient)
+        .unwrap()
+        .health
+        .set_for_test(100);
+    assert_eq!(
+        sim.direct_greatest_threat_for_test(
+            rules,
+            Some(rules.overlay_registry()),
+            bunker,
+            crate::sim::combat::ScanMission::Guard
+        ),
+        Some(TargetKind::Entity(patient))
     );
 }
