@@ -2251,8 +2251,9 @@ impl Simulation {
     /// the slot's victim goes back first, whatever follows. A Techno of
     /// another house, not `ImmuneToPsionics=`, not controlled and not
     /// Iron-Curtained (`vt+0x32C`) changes to the controller's house
-    /// (announce 1); a Foot leaves its team (`0x006B8FB0`) and takes
-    /// [`Self::queue_guard_orders`]; a Temporal it holds lets go. No
+    /// (announce 1); a Foot leaves its team (`0x006B8FB0`), every captured
+    /// Techno takes [`Self::queue_guard_orders`] (mission 5), and a Temporal
+    /// it holds lets go. No
     /// DecideUnitFate (no draw, no AICapture), no ring, none of gamemd's
     /// Selling, Construction or bunker gates.
     fn ra2_capture_unit(
