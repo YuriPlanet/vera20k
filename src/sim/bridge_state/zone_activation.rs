@@ -43,21 +43,14 @@ impl BridgeRuntimeState {
         Ok(connectivity)
     }
 
-    /// MapClass::InvalidateBridgeZones (56DAE0), called by both structural
-    /// damage machines after a collapse. Every matching active record is
-    /// deactivated; the return requests56C510.
-    ///
-    /// Residual: the per-record RemoveBridgeZoneEdges (584E50) hierarchy edge
-    /// removal is not ported. Whenever a bridge span falls, the caller's full
-    /// navigation rebuild derives the graph from the active records instead,
-    /// discarding 56DB70's append order and the zone IDs and holes of earlier
-    /// 584550 repairs. Base zones and Can_Reach_Zone answers are the same, so
-    /// only ties in Zone_precheck (42C290) can differ: a unit may take another
-    /// equal-cost corridor after a bridge falls, which no player can tell.
+    /// MapClass::InvalidateBridgeZones (0x56DAE0). Remove each active
+    /// record's edges at 56DB3B before clearing its byte at 56DB48.
+    /// The caller runs 56C510 once if any record deactivated.
     pub(crate) fn invalidate_bridge_zones(
         &mut self,
         terrain: &ResolvedTerrainGrid,
         query: (i16, i16),
+        mut removing: impl FnMut(&BridgeEndpointRecord),
     ) -> bool {
         let query = (query.0 as u16, query.1 as u16);
         let mut next = self.first_query_record(terrain, query);
@@ -65,6 +58,7 @@ impl BridgeRuntimeState {
         while let Some(index) = next {
             let record = &mut self.endpoint_records[index];
             if record.active {
+                removing(record);
                 record.active = false;
                 changed = true;
             }
