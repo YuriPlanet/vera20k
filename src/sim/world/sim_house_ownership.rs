@@ -1561,6 +1561,23 @@ impl Simulation {
                 Some(rules.overlay_registry()),
                 effects,
             );
+            // VERA random-map Derelicts stand neutral and unpowered.
+            // BuildingClass::ChangeOwner @ 0x00448260 leaves the map's online
+            // latch alone, so a captured Derelict factory would never satisfy
+            // FindFactory's online gate (#5619). VERA deviation: a non-passive
+            // new owner powers the captured neutral building.
+            if old_owner != new_owner
+                && self
+                    .houses
+                    .get(&old_owner)
+                    .is_some_and(|house| house.multiplay_passive())
+                && self
+                    .houses
+                    .get(&new_owner)
+                    .is_some_and(|house| !house.multiplay_passive())
+            {
+                self.go_building_online(stable_id, rules, effects);
+            }
         }
         // `FootClass::ChangeOwner @ 0x004DBF13..0x004DBF32`: a Foot given to
         // a human house leaves its team.
