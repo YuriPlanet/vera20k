@@ -77,6 +77,14 @@ enum Shown {
     Game(Shape),
 }
 
+/// The draw supplies the source of the frame. Both a shell and the battlefield
+/// can show the default arrow during a match.
+#[derive(Clone, Copy)]
+pub(crate) enum CursorFrame {
+    Shell,
+    Battlefield(CursorId, usize),
+}
+
 /// The owner of what the window system shows at the pointer.
 #[derive(Default)]
 pub(crate) struct HardwareCursor {
@@ -85,7 +93,7 @@ pub(crate) struct HardwareCursor {
     /// The shape this draw offered, until [`show`] takes it. A `Cell`: the
     /// match draw (`ui_overlays::build_software_cursor_instances`) offers it
     /// ([`takes_cursor`]) through `&PlatformState`.
-    offered: Cell<Option<(CursorId, usize)>>,
+    offered: Cell<Option<CursorFrame>>,
     shown: Shown,
     /// Images made so far: one mouse.sha load at one size. A new image of
     /// another load or size drops the rest.
@@ -108,15 +116,14 @@ impl HardwareCursor {
     }
 }
 
-/// Whether the window system shows this draw's cursor, `frame` of `id`, so
+/// Whether the window system shows the cursor frame this draw offers, so
 /// the draw paints no sprite for it. A true answer is remembered for [`show`].
 pub(crate) fn takes_cursor(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
     input: &MatchInputState,
-    id: CursorId,
-    frame: usize,
+    frame: CursorFrame,
 ) -> bool {
     let cursor = &platform.hardware_cursor;
     let takes = WINDOW_SYSTEM_DRAWS_CURSORS
@@ -131,7 +138,7 @@ pub(crate) fn takes_cursor(
             )
         });
     if takes {
-        cursor.offered.set(Some((id, frame)));
+        cursor.offered.set(Some(frame));
     }
     takes
 }
@@ -170,7 +177,7 @@ pub(crate) fn show<R>(
     arrow: bool,
 ) {
     let offered = platform.hardware_cursor.offered.take();
-    let next = match offered.filter(|_| !arrow).and_then(|(id, frame)| {
+    let next = match offered.filter(|_| !arrow).and_then(|frame| {
         prepare_image(
             platform,
             renderer,
@@ -184,7 +191,6 @@ pub(crate) fn show<R>(
             settings,
             saved_games,
             run,
-            id,
             frame,
         )
     }) {
@@ -209,7 +215,7 @@ pub(crate) fn hide_game_cursor(platform: &mut PlatformState) {
     }
 }
 
-/// The image for `frame` of `id` at the window's current size, made on its
+/// The offered frame at the window's current size, made on its
 /// first use. `None` leaves this draw without a cursor and the next ones with
 /// the sprite.
 fn prepare_image<R>(
@@ -225,8 +231,7 @@ fn prepare_image<R>(
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
     run: &dyn crate::app::RunHost,
-    id: CursorId,
-    frame: usize,
+    offered: CursorFrame,
 ) -> Option<Shape> {
     let scale = crate::app::frontend::shell_layout::menu_cursor_scale(
         platform,
@@ -242,7 +247,11 @@ fn prepare_image<R>(
         saved_games,
     ) * zoom_scale(renderer, &frontend.screen);
     let backing = platform.window.scale_factor();
-    let art = match_state.match_presentation.software_cursor.as_ref()?;
+    let presentation = &match_state.match_presentation;
+    let (art, id, frame) = match offered {
+        CursorFrame::Shell => (presentation.shell_cursor()?, CursorId::Default, 0),
+        CursorFrame::Battlefield(id, frame) => (presentation.software_cursor.as_ref()?, id, frame),
+    };
     let shape = Shape {
         id,
         frame,

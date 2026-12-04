@@ -81,6 +81,8 @@ pub(crate) struct MatchPresentationState {
     pub(crate) outcome_banner_presentation:
         crate::app::presentation::outcome_banner::OutcomeBannerPresentation,
     pub(crate) software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
+    /// RA2's menu arrow belongs to the graphics device and survives match loads.
+    pub(crate) ra2_shell_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
     pub(crate) terrain_grid: Option<TerrainGrid>,
     /// Overlay entries from map for per-frame instance generation.
     pub(crate) overlays: crate::app::presentation::overlay_index::OverlayRenderIndex,
@@ -368,6 +370,12 @@ pub(crate) struct MatchPresentationState {
 }
 
 impl MatchPresentationState {
+    pub(crate) fn shell_cursor(&self) -> Option<&crate::app::presentation::render::SoftwareCursor> {
+        self.ra2_shell_cursor
+            .as_ref()
+            .or(self.software_cursor.as_ref())
+    }
+
     /// PALETTE.PAL in gamemd's converted form, for every per-frame reader:
     /// action lines, lasers, bolts and the selected building's brackets. A
     /// missing archive is not remembered, so a later draw can still find it.

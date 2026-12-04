@@ -1243,8 +1243,7 @@ pub(crate) fn render_skirmish_shell_to_target(
     let cursor_texture = state
         .match_state
         .match_presentation
-        .software_cursor
-        .as_ref()
+        .shell_cursor()
         .and_then(|cursor| cursor.get(crate::app::types::CursorId::Default))
         .and_then(|sequence| sequence.frames.first())
         .map(|frame| &frame.texture);

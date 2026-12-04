@@ -1312,7 +1312,7 @@ impl App {
                             settings,
                         ) && match_state.input.cursor_visibility.is_visible()
                     } else {
-                        match_state.match_presentation.software_cursor.is_none()
+                        match_state.match_presentation.shell_cursor().is_none()
                     }
             };
         crate::app::input::hardware_cursor::show(
