@@ -34,7 +34,7 @@ mod occupants;
 #[path = "bridge_ordinary_publication.rs"]
 mod ordinary_publication;
 
-pub(crate) use ordinary_publication::{damage_ordinary, repair_from_engineer};
+pub(crate) use ordinary_publication::repair_from_engineer;
 
 use crate::sim::world::cell_content::cell_overlay;
 #[cfg(test)]
@@ -64,101 +64,88 @@ impl BodyResult {
     }
 }
 
-/// ProcessBridgeDamageStateMachine_High 0x00576BA0 or _Low 0x00571490. A
-/// structural cell runs the anchor switch (0x005776D6, 0x00571FEB); any other
-/// cell runs the middle-tile bridgehead branch. Both use the family's
-/// instruction-identical helpers.
-pub(super) fn run_state_machine(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    input: CellCoord,
-    family: Family,
-    frame_effects: &mut FrameEffects<'_>,
-) -> BodyResult {
-    let terrain = sim
-        .map
-        .resolved_terrain
-        .as_ref()
-        .expect("bridge damage terrain");
-    let selected = terrain.native_cell_identity(input);
-    if terrain.native_cell_flags(selected) & BRIDGE_FLAG_STRUCTURAL == 0 {
-        let mut host = LivePublication {
-            sim,
-            rules,
+impl BridgeDamageDrivers<'_> {
+    /// Each damage step reports the collapse it caused, borrowing the driver's
+    /// live effects for just that step.
+    pub(super) fn publication(&mut self) -> LivePublication<'_> {
+        LivePublication {
+            sim: self.sim,
+            rules: self.rules,
             collapsed: false,
-            frame_effects: frame_effects.reborrow(),
-        };
-        let returned = publication::advance_bridgehead(&mut host, input, family);
-        return BodyResult {
-            returned,
-            collapsed: host.collapsed,
-        };
-    }
-    let anchor = if terrain.native_cell_flags(selected) & BRIDGE_FLAG_ANCHOR_SELF != 0 {
-        selected
-    } else {
-        match terrain.native_cell_anchor(selected) {
-            Some(anchor) => anchor,
-            None => return BodyResult::no_change(),
+            frame_effects: self.frame_effects.reborrow(),
         }
-    };
-    let overlay = cell_overlay(
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        anchor,
-    )
-    .overlay_id;
-    // Residual: ApplyDamageToCell 0x00587180 also admits a state machine by
-    // a middle tile, and neither driver tests the anchor overlay before its
-    // +11E switch. This gate keeps the pre-existing concrete behavior for
-    // both families; its no-change result for a structural cell whose anchor
-    // lacks these overlays is unproven against native.
-    let anchor_overlays = match family {
-        Family::High => [0x18, 0x19],
-        Family::Low => [0xed, 0xee],
-    };
-    if !overlay.is_some_and(|overlay| anchor_overlays.contains(&overlay)) {
-        return BodyResult::no_change();
-    }
-    let mut host = LivePublication {
-        sim,
-        rules,
-        collapsed: false,
-        frame_effects: frame_effects.reborrow(),
-    };
-    let returned = publication::advance_body_at_anchor(&mut host, input, anchor, family);
-    BodyResult {
-        returned,
-        collapsed: host.collapsed,
     }
 }
 
-/// The CABHUT fallback refreshes the rim at 5745B4/5751D0. Its 5745CC
-/// base connectivity flood also preserves the existing hierarchy.
-pub(super) fn finish_hut_fallback(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    extra: HutFallbackExecution,
-    frame_effects: &mut FrameEffects<'_>,
-) -> bool {
-    let mut host = LivePublication {
-        sim,
-        rules,
-        collapsed: false,
-        frame_effects: frame_effects.reborrow(),
-    };
-    if let Some(ramp) = extra.rim_cell {
-        rim_publication::update(&mut host, ramp, Family::High);
+impl LivePublication<'_> {
+    /// ProcessBridgeDamageStateMachine_High 0x00576BA0 or _Low 0x00571490. A
+    /// structural cell runs the anchor switch (0x005776D6, 0x00571FEB); any other
+    /// cell runs the middle-tile bridgehead branch. Both use the family's
+    /// instruction-identical helpers.
+    pub(super) fn run_state_machine(mut self, input: CellCoord, family: Family) -> BodyResult {
+        let terrain = self
+            .sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .expect("bridge damage terrain");
+        let selected = terrain.native_cell_identity(input);
+        if terrain.native_cell_flags(selected) & BRIDGE_FLAG_STRUCTURAL == 0 {
+            let returned = publication::advance_bridgehead(&mut self, input, family);
+            return BodyResult {
+                returned,
+                collapsed: self.collapsed,
+            };
+        }
+        let anchor = if terrain.native_cell_flags(selected) & BRIDGE_FLAG_ANCHOR_SELF != 0 {
+            selected
+        } else {
+            match terrain.native_cell_anchor(selected) {
+                Some(anchor) => anchor,
+                None => return BodyResult::no_change(),
+            }
+        };
+        let overlay = cell_overlay(
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
+            anchor,
+        )
+        .overlay_id;
+        // Residual: ApplyDamageToCell 0x00587180 also admits a state machine by
+        // a middle tile, and neither driver tests the anchor overlay before its
+        // +11E switch. This gate keeps the pre-existing concrete behavior for
+        // both families; its no-change result for a structural cell whose anchor
+        // lacks these overlays is unproven against native.
+        let anchor_overlays = match family {
+            Family::High => [0x18, 0x19],
+            Family::Low => [0xed, 0xee],
+        };
+        if !overlay.is_some_and(|overlay| anchor_overlays.contains(&overlay)) {
+            return BodyResult::no_change();
+        }
+        let returned = publication::advance_body_at_anchor(&mut self, input, anchor, family);
+        BodyResult {
+            returned,
+            collapsed: self.collapsed,
+        }
     }
-    if extra.zones_dirty
-        && let Err(error) = host.update_bridge_connectivity(true)
-    {
-        log::error!("bridge hut connectivity failed: {error}");
+
+    /// The CABHUT fallback refreshes the rim at 5745B4/5751D0. Its 5745CC
+    /// base connectivity flood also preserves the existing hierarchy.
+    pub(super) fn finish_hut_fallback(mut self, extra: HutFallbackExecution) -> bool {
+        if let Some(ramp) = extra.rim_cell {
+            rim_publication::update(&mut self, ramp, Family::High);
+        }
+        if extra.zones_dirty
+            && let Err(error) = self.update_bridge_connectivity(true)
+        {
+            log::error!("bridge hut connectivity failed: {error}");
+        }
+        extra.zones_dirty || self.collapsed
     }
-    extra.zones_dirty || host.collapsed
 }
 
-struct LivePublication<'a> {
+pub(super) struct LivePublication<'a> {
     sim: &'a mut Simulation,
     rules: &'a RuleSet,
     collapsed: bool,

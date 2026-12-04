@@ -1013,7 +1013,6 @@ fn attack_fraction(state: &AppState) -> Option<[f32; 2]> {
 pub(crate) fn radar_fraction(state: &AppState) -> Option<[f32; 4]> {
     let presentation = &state.match_state.match_presentation;
     let spec = &presentation.sidebar_layout_spec;
-    let view = presentation.sidebar_projection.view()?;
     let frame = crate::app::state::sidebar_frame(
         &state.platform,
         &state.settings,
@@ -1021,7 +1020,7 @@ pub(crate) fn radar_fraction(state: &AppState) -> Option<[f32; 4]> {
         &state.frontend.screen,
         spec,
     );
-    let rect = frame.rect_to_frame(view.layout.minimap_rect(spec));
+    let rect = presentation.radar_aperture(frame)?;
     let (w, h) = frame.frame_size();
     let (w, h) = (w.max(1) as f32, h.max(1) as f32);
     Some([rect.x / w, rect.y / h, rect.w / w, rect.h / h])
@@ -1039,10 +1038,7 @@ pub(crate) fn column_copy_area(
     if !active() {
         return None;
     }
-    let presentation = &match_state.match_presentation;
-    let spec = &presentation.sidebar_layout_spec;
-    let view = presentation.sidebar_projection.view()?;
-    Some(frame.rect_to_frame(view.layout.minimap_rect(spec)))
+    match_state.match_presentation.radar_aperture(frame)
 }
 
 /// Resolve the software cursor id used to size a superweapon's `aimAt`
@@ -1082,7 +1078,7 @@ fn super_weapon_aim_cursor_id(
 fn aim_at(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
-    frontend: &crate::app::frontend::state::FrontendState,
+    screen: &GameScreen,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -1091,7 +1087,7 @@ fn aim_at(
 ) -> Option<Value> {
     let input = &match_state.input;
     let presentation = &match_state.match_presentation;
-    let frame_scale = renderer.frame_scale(&frontend.screen);
+    let frame_scale = renderer.frame_scale(screen);
     let rect = if let Some(id) = super_weapon_aim_cursor_id(input, rules) {
         // The superweapon targeting icon is the software cursor itself.
         let cursor = presentation.software_cursor.as_ref()?;
@@ -1136,12 +1132,12 @@ fn aim_at(
             high_terrain,
         )?
     };
-    let (width, height) = renderer.composition_size(&frontend.screen);
+    let (width, height) = renderer.composition_size(screen);
     let (width, height) = (width.max(1), height.max(1));
     let (field_x, field_y, field_w, field_h) = crate::app::input::camera::tactical_viewport_px(
         platform,
         renderer,
-        &frontend.screen,
+        screen,
         presentation,
         settings,
     );
@@ -1190,7 +1186,7 @@ fn snapshot(state: &mut AppState) -> Value {
         if let Some(aim_at) = aim_at(
             &state.platform,
             &state.renderer,
-            frontend,
+            &frontend.screen,
             match_state,
             &state.process_assets,
             crate::app::shell_rules::active_rules(

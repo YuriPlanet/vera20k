@@ -295,13 +295,16 @@ impl Simulation {
         // Even a finite authored chain otherwise multiplies that frame until a
         // client with a smaller thread stack aborts before the depth guard.
         if action.entry.kind == ACTION_FORCE_TRIGGER {
-            self.force_live_triggers(
-                action.reference,
-                effects,
-                rules,
-                overlay_registry,
-                frame_effects,
-            );
+            if let Some(DefinitionReference::Trigger(target)) = action.reference {
+                super::dispatch::TriggerDispatch::new(
+                    self,
+                    effects,
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                )
+                .run_forced_triggers(target, 0);
+            }
             return true;
         }
         let handled = self.execute_live_trigger_action(
@@ -616,9 +619,8 @@ impl Simulation {
                 //with the existing input/display/audio service boundaries.
                 //Movie admission belongs to that shared app owner; Execute
                 //still returns AL1 even for an absent movie name.
-                if frame_effects.hold_for_trigger_movie
-                    && self.session.game_mode()
-                        == crate::sim::scenario_session::ScenarioGameMode::Campaign
+                if frame_effects.holds_for_trigger_movie()
+                    && self.session.can_suspend_for_campaign_movie()
                     && self.trigger_runtime.spring_depth != 0
                 {
                     self.trigger_runtime.movie.waiting = true;

@@ -6,7 +6,7 @@
 //! - Part of sim/ — depends on map/ and sim/cell_rect.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
-use super::Simulation;
+use super::{ObjectSubstrate, WorldMap};
 use crate::map::playfield::{PlayfieldBounds, cell_to_local_point, local_to_packed_cell};
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
@@ -94,84 +94,85 @@ pub fn find_paradrop_edge_cell(
     ))
 }
 
-impl Simulation {
-    /// Both Foot4DA2C0 calls pass `ValidateReachability=1, MovZone=0`
-    /// (4DA362..4DA364 / 4DA40D..4DA40F). For a real reference the
-    /// selector reads its Normal bridge-aware zone before trying cells.
-    pub(crate) fn pick_retreat_edge_cell(
-        &mut self,
-        house_edge: Edge,
-        reference: (i16, i16),
-        speed: SpeedType,
-    ) -> Option<(u16, u16)> {
-        let bounds = self.playfield_bounds()?;
-        let terrain = self.map.resolved_terrain.as_ref()?;
-        let reference = (reference != (0, 0)).then_some(reference);
-        let cells = NativeCellQuery::canonical(terrain);
-        let mut passability = cell_passability_map(
-            &self.substrate.raw_cell_occupation,
-            self.map.zone_grid.as_ref(),
-            Some(terrain),
-            self.map.overlay_grid.as_ref(),
-        );
-        passability.native_cells = Some(&cells);
-        let zone = reference.and_then(|(x, y)| {
-            passability.zones?.get_zone_id_native_in_query(
-                terrain,
-                (x as u16, y as u16),
-                MovementZone::Normal,
-                true,
-                Some(&cells),
+/// Both Foot4DA2C0 calls pass `ValidateReachability=1, MovZone=0`
+/// (4DA362..4DA364 / 4DA40D..4DA40F). For a real reference the
+/// selector reads its Normal bridge-aware zone before trying cells.
+pub(crate) fn pick_retreat_edge_cell(
+    bounds: Option<PlayfieldBounds>,
+    map: &WorldMap,
+    substrate: &ObjectSubstrate,
+    scenario_rng: &mut SimRng,
+    house_edge: Edge,
+    reference: (i16, i16),
+    speed: SpeedType,
+) -> Option<(u16, u16)> {
+    let bounds = bounds?;
+    let terrain = map.resolved_terrain.as_ref()?;
+    let reference = (reference != (0, 0)).then_some(reference);
+    let cells = NativeCellQuery::canonical(terrain);
+    let mut passability = cell_passability_map(
+        &substrate.raw_cell_occupation,
+        map.zone_grid.as_ref(),
+        Some(terrain),
+        map.overlay_grid.as_ref(),
+    );
+    passability.native_cells = Some(&cells);
+    let zone = reference.and_then(|(x, y)| {
+        passability.zones?.get_zone_id_native_in_query(
+            terrain,
+            (x as u16, y as u16),
+            MovementZone::Normal,
+            true,
+            Some(&cells),
+        )
+    });
+    let pair_clear = |entry, inside| {
+        if speed == SpeedType::Winged {
+            return true;
+        }
+        // CanUseEdgeCellPair4AAB30 checks passability of both cells first,
+        // then asks the ground list for an eligible object in each cell.
+        let passable = |(x, y): (i32, i32), zone| {
+            let cell = native_cell_ref(&cells, cells.lookup((x as i16, y as i16)));
+            check_cell_passability(
+                &cell,
+                CellPassabilityArgs {
+                    speed_type: speed,
+                    ignore_infantry: true,
+                    ignore_vehicles: true,
+                    zone,
+                    movement_zone: MovementZone::Normal,
+                    level: None,
+                    is_bridge: true,
+                },
+                &passability,
             )
-        });
-        let pair_clear = |entry, inside| {
-            if speed == SpeedType::Winged {
-                return true;
-            }
-            // CanUseEdgeCellPair4AAB30 checks passability of both cells first,
-            // then asks the ground list for an eligible object in each cell.
-            let passable = |(x, y): (i32, i32), zone| {
-                let cell = native_cell_ref(&cells, cells.lookup((x as i16, y as i16)));
-                check_cell_passability(
-                    &cell,
-                    CellPassabilityArgs {
-                        speed_type: speed,
-                        ignore_infantry: true,
-                        ignore_vehicles: true,
-                        zone,
-                        movement_zone: MovementZone::Normal,
-                        level: None,
-                        is_bridge: true,
-                    },
-                    &passability,
-                )
-                .admits()
-            };
-            let empty = |(x, y): (i32, i32)| {
-                let cell = native_cell_ref(&cells, cells.lookup((x as i16, y as i16)));
-                match cell {
-                    CellRef::Real(cell) => nearest_cell_object(
-                        &self.substrate.occupancy,
-                        &self.substrate.entities,
-                        (cell.rx, cell.ry),
-                        MovementLayer::Ground,
-                        None,
-                    )
-                    .is_none(),
-                    CellRef::Dummy { .. } => true,
-                }
-            };
-            passable(entry, None) && passable(inside, zone) && empty(entry) && empty(inside)
+            .admits()
         };
-        Some(pick_on_edge(
-            bounds,
-            Some(terrain),
-            house_edge,
-            reference,
-            &mut self.scenario_rng,
-            pair_clear,
-        ))
-    }
+        let empty = |(x, y): (i32, i32)| {
+            let cell = native_cell_ref(&cells, cells.lookup((x as i16, y as i16)));
+            match cell {
+                CellRef::Real(cell) => nearest_cell_object(
+                    &substrate.occupancy,
+                    &substrate.entities,
+                    (cell.rx, cell.ry),
+                    MovementLayer::Ground,
+                    None,
+                )
+                .is_none(),
+                CellRef::Dummy { .. } => true,
+            }
+        };
+        passable(entry, None) && passable(inside, zone) && empty(entry) && empty(inside)
+    };
+    Some(pick_on_edge(
+        bounds,
+        Some(terrain),
+        house_edge,
+        reference,
+        scenario_rng,
+        pair_clear,
+    ))
 }
 
 fn pick_on_edge(
@@ -409,7 +410,15 @@ mod tests {
             .unwrap();
         water.land_type = crate::rules::terrain_rules::LandType::Water.as_index();
         water.speed_costs = Default::default();
-        let chosen = sim.pick_retreat_edge_cell(Edge::South, (40, 32), SpeedType::Track);
+        let chosen = pick_retreat_edge_cell(
+            sim.playfield_bounds(),
+            &sim.map,
+            &sim.substrate,
+            &mut sim.scenario_rng,
+            Edge::South,
+            (40, 32),
+            SpeedType::Track,
+        );
         assert_eq!(chosen, Some((38, 29)));
     }
 

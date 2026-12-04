@@ -13,33 +13,27 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::cell_content::cell_overlay;
 use crate::sim::world::sim_map_services::map_size_diamond;
 
-/// Already-admitted57BAA0/57CCF0 receiver. The area-damage caller owns strength RNG
-/// and detaches the original impact cell only when this driver returns true.
-pub(crate) fn damage_ordinary(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    input: CellCoord,
-    family: Family,
-    frame_effects: &mut FrameEffects<'_>,
-) -> Result<BodyResult, String> {
-    let mut live = LivePublication {
-        sim,
-        rules,
-        collapsed: false,
-        frame_effects: frame_effects.reborrow(),
-    };
-    let returned = ordinary_damage::damage(
-        &mut LiveOrdinary {
-            live: &mut live,
-            changed: false,
-        },
-        input,
-        family,
-    )?;
-    Ok(BodyResult {
-        returned,
-        collapsed: live.collapsed,
-    })
+impl LivePublication<'_> {
+    /// Already-admitted57BAA0/57CCF0 receiver. The area-damage caller owns strength RNG
+    /// and detaches the original impact cell only when this driver returns true.
+    pub(crate) fn damage_ordinary(
+        mut self,
+        input: CellCoord,
+        family: Family,
+    ) -> Result<BodyResult, String> {
+        let returned = ordinary_damage::damage(
+            &mut LiveOrdinary {
+                live: &mut self,
+                changed: false,
+            },
+            input,
+            family,
+        )?;
+        Ok(BodyResult {
+            returned,
+            collapsed: self.collapsed,
+        })
+    }
 }
 
 /// The caller has admitted Infantry PerCell2's live engineer/hut receiver.
