@@ -929,8 +929,9 @@ impl NativeRulesProcessOwner {
 
     /// Commit the validated saved registry, replacing the outgoing authority.
     /// Deserialization excludes constructor receipts, so load cannot replay IDs.
-    pub fn install_saved_scenario_rules(&mut self, processed: ProcessedRulesLayers) {
+    pub fn install_saved_scenario_rules(&mut self, mut processed: ProcessedRulesLayers) {
         self.assert_no_prepared_prefix();
+        processed.restore_building_drop(&self.sources.fixed_sounds);
         self.registry = Some(NativeRulesRegistryOwner::Scenario(Box::new(processed)));
     }
 
@@ -1914,6 +1915,70 @@ mod tests {
                 Some("Overload".into())
             ]
         );
+    }
+
+    #[test]
+    fn ra2_building_drop_survives_type_reset_and_saved_rules() {
+        use crate::util::{ra2_launch, save_codec};
+
+        ra2_launch::set_override(true);
+        let invalid = IniFile::from_str("[AudioVisual]\nBuildingDrop=Unknown\n");
+        let cue = IniFile::from_str("[AudioVisual]\nBuildingDrop=LocalDrop\n");
+        let sounds = Arc::new(SoundRegistry::from_ini(&IniFile::from_str(
+            "[SoundList]\n0=LocalDrop\n",
+        )));
+        let owner = || {
+            NativeRulesProcessOwner::from_cold_start_sources(
+                invalid.clone(),
+                None,
+                IniFile::empty(),
+                Arc::clone(&sounds),
+                Arc::default(),
+            )
+            .unwrap()
+        };
+        let mut game = owner();
+        let load = |game: &mut NativeRulesProcessOwner, early: Option<&IniFile>, map: &IniFile| {
+            game.load_scenario(NativeScenarioRulesPrefix::Campaign(early), map)
+                .unwrap()
+                .rules
+                .general
+                .building_drop
+        };
+        assert_eq!(
+            load(&mut game, Some(&cue), &invalid).as_deref(),
+            Some("LocalDrop")
+        );
+        let bytes = save_codec::serialize(game.saved_scenario_rules().unwrap()).unwrap();
+        game = owner();
+        game.install_saved_scenario_rules(save_codec::deserialize(&bytes).unwrap());
+        assert_eq!(
+            load(&mut game, None, &invalid).as_deref(),
+            Some("LocalDrop")
+        );
+
+        // The previous writer kept the ordinary map INI but had no retained
+        // BuildingDrop field. Convert those actual bytes, then retire the
+        // restored scenario into another one whose only reads are invalid.
+        assert_eq!(load(&mut game, None, &cue).as_deref(), Some("LocalDrop"));
+        let previous = save_codec::PreviousLayout {
+            absent_fields: &[("GlobalSoundReferences", &["building_drop"])],
+            absent_variant: None,
+        };
+        let old = save_codec::serialize_previous(game.saved_scenario_rules().unwrap(), &previous)
+            .unwrap();
+        let (converted, rest): (ProcessedRulesLayers, _) =
+            save_codec::deserialize_previous(&old, previous, &mut Vec::new()).unwrap();
+        assert!(rest.is_empty());
+        game = owner();
+        let restored = game.project_saved_scenario_rules(&converted).unwrap();
+        assert_eq!(restored.general.building_drop.as_deref(), Some("LocalDrop"));
+        game.install_saved_scenario_rules(converted);
+        assert_eq!(
+            load(&mut game, None, &invalid).as_deref(),
+            Some("LocalDrop")
+        );
+        ra2_launch::clear_override();
     }
 
     #[test]

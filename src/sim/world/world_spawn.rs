@@ -3674,7 +3674,12 @@ impl Simulation {
         }
         // Read deploy data from EntityStore before mutating.
         let deploy_data = self.substrate.entities.get(stable_id).and_then(|entity| {
-            let type_str = self.interner.resolve(entity.type_ref());
+            let unit_type = self.interner.object_type(entity.type_ref(), rules)?;
+            let deploy_sound = if rules.ra2() {
+                rules.general.building_drop.as_deref()
+            } else {
+                unit_type.deploy_sound.as_deref()
+            };
             let yard_obj = crate::sim::mcv_deploy::deploys_into(&self.interner, entity, rules)?;
             let origin = deploy_origin_from_unit_cell(
                 entity.position.rx(),
@@ -3696,24 +3701,17 @@ impl Simulation {
                 // Native rounds FacingClass::Current, including wrap at 0xff80.
                 entity.body_facing_dir(self.session.binary_frame()),
                 yard_obj.construction_yard,
-                // The MCV's Location for `0x00739A21..0x00739A54`, read now:
-                // VERA uninits the MCV before that cue.
-                rules
-                    .object(type_str)
-                    .and_then(|obj| obj.deploy_sound.clone())
-                    .filter(|sound| !sound.is_empty())
-                    .map(|sound| {
-                        (
-                            sound,
-                            crate::sim::movement::ground_pose::object_location(
-                                entity,
-                                self.map.resolved_terrain.as_ref(),
-                            ),
-                        )
-                    }),
-                rules
-                    .object(type_str)
-                    .is_some_and(|obj| obj.resource_gatherer),
+                // Both editions play at the source vehicle's Location.
+                deploy_sound.filter(|sound| !sound.is_empty()).map(|sound| {
+                    (
+                        sound,
+                        crate::sim::movement::ground_pose::object_location(
+                            entity,
+                            self.map.resolved_terrain.as_ref(),
+                        ),
+                    )
+                }),
+                unit_type.resource_gatherer,
             ))
         });
         let Some((
@@ -4209,6 +4207,19 @@ impl Simulation {
         if let Some(building) = self.substrate.entities.get_mut(new_sid) {
             building.veterancy.inherit(&veterancy);
         }
+        // RA2 game.exe 6FE393..6FE3BE plays BuildingDrop after the yard
+        // inherits veterancy. The positional sound's listener checks the
+        // deploying owner (House4F52B0), so peers keep identical simulation state.
+        if rules.ra2()
+            && let Some((sound, location)) = deploy_cue
+        {
+            self.sound_events
+                .emit(SimSoundEvent::voc_at_world_coord_for(
+                    rules.sound_name(sound),
+                    location.into(),
+                    Some([owner_id; 2]),
+                ));
+        }
         // UnitClass::Deploy 0x007397E4..0x007397F4 calls House50B6F0 before
         // granting the repairable byte (+0x6CB). VERA uses the shared human
         // classification so the retained byte is the same on every peer.
@@ -4362,8 +4373,10 @@ impl Simulation {
         // Unlimbo succeeded. This accompanies build-up; it is not a sound on
         // the turn request or an animation-completion cue. Stock MCVs use
         // PlaceBuilding -> uplace (RULESMD.INI / SOUNDMD.INI).
-        if let Some((sound, location)) = deploy_cue {
-            let deploy_sound_id = self.interner.intern(&sound);
+        if !rules.ra2()
+            && let Some((sound, location)) = deploy_cue
+        {
+            let deploy_sound_id = self.interner.intern(sound);
             self.sound_events.emit(SimSoundEvent::EntityDeployed {
                 deploy_sound_id,
                 world: location.into(),
