@@ -137,6 +137,12 @@ const BUNKER_AIR: u32 = 0xC85F_82C5;
 // (`HouseState::bench_handicap`). Older worlds hold neither: every House
 // retains its team AI and has no benchmark handicap.
 const VERA_AI_COMMANDER: u32 = 0xCB17_F74B;
+// The MCV sound writer before the commander joined it stored BuildingDrop
+// and the BunkerAir selector. Its Houses still used the team AI.
+const RA2_BUILDING_DROP: u32 = 0xDD5A_65C7;
+// The combined writer retains the RA2 Voc ID alongside the commander.
+// A converted save recovers a missing ID from its saved AudioVisual layers.
+const COMMANDER_AND_BUILDING_DROP: u32 = 0xBB2B_A4EA;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -170,7 +176,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == VERA_AI_COMMANDER
+        && snapshot_layout() == COMMANDER_AND_BUILDING_DROP
 }
 
 fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -230,6 +236,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
     const HOUSE_AI: (&str, &[&str]) = ("HouseState", &["ai_profile"]);
     // Brutal VERA AI's commander and sim-bench's handicap.
     const HOUSE_COMMANDER: (&str, &[&str]) = ("HouseState", &["vera_commander", "bench_handicap"]);
+    const BUILDING_DROP: (&str, &[&str]) = ("GlobalSoundReferences", &["building_drop"]);
     let absent_fields: &'static [_] = match source {
         V0_3_8_AND_0_3_9 | V0_4_0 => &[
             STORM_MORE,
@@ -268,6 +275,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         ALPHA_SHAPE_LISTENER => &[
             STORM_MORE,
@@ -305,6 +313,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         ALTERNATE_THEATER_ART => &[
             STORM_MORE,
@@ -341,6 +350,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         BRIDGE_DECK_AND_FLY_SPIN => &[
             STORM_MORE,
@@ -374,6 +384,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         HOUSE_DEGRADES => &[
             STORM_MORE,
@@ -406,6 +417,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         TS_ICE => &[
             STORM_MORE,
@@ -435,6 +447,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         TERRAIN_DENT => &[
             STORM_MORE,
@@ -463,6 +476,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         TS_LIMPETS => &[
             STORM_MORE,
@@ -489,6 +503,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         TS_ANIM_SOUNDS => &[
             STORM_MORE,
@@ -514,6 +529,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         KRATOS_FLH => &[
             STORM_MORE,
@@ -537,6 +553,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         TS_WEBS => &[
             STORM_MORE,
@@ -556,6 +573,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         WASM_MODULES => &[
             STORM_MORE,
@@ -576,6 +594,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         ART_IMAGE_SWAP => &[
             STORM_MORE,
@@ -594,6 +613,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         MODULES_AND_IMAGE_SWAP => &[
             STORM_MORE,
@@ -613,6 +633,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         CONTROL_POINTS => &[
             STORM_MORE,
@@ -631,6 +652,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         NPATCH_INPUTS => &[
             STORM_MORE,
@@ -650,6 +672,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         MODULES_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -669,6 +692,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         CONTROL_POINTS_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -686,6 +710,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         CLIENT_MESSAGES => &[
             STORM_MORE,
@@ -702,6 +727,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         HELD_ANIMS => &[
             STORM_MORE,
@@ -718,6 +744,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         HELD_DOORS => &[
             STORM_MORE,
@@ -734,6 +761,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         HELD_IMAGES => &[
             STORM_MORE,
@@ -749,6 +777,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         DRIVER_POLICY => &[
             STORM_MORE,
@@ -763,6 +792,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -776,6 +806,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         NPATCH_SETTING => &[
             STORM_MORE,
@@ -793,6 +824,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         NPATCH_SETTING_AND_SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -804,6 +836,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
         HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[
             STORM_MORE,
@@ -811,13 +844,20 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
+            BUILDING_DROP,
         ],
-        NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => {
-            &[STORM_MORE, NPATCH_DEPOSIT, HOUSE_AI, HOUSE_COMMANDER]
-        }
-        STORM_INSTANCES => &[NPATCH_DEPOSIT, HOUSE_AI, HOUSE_COMMANDER],
-        NPATCH_SENSOR_DEPOSIT => &[HOUSE_AI, HOUSE_COMMANDER],
-        VERA_AI_PROFILE | BUNKER_AIR => &[HOUSE_COMMANDER],
+        NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => &[
+            STORM_MORE,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            BUILDING_DROP,
+        ],
+        STORM_INSTANCES => &[NPATCH_DEPOSIT, HOUSE_AI, HOUSE_COMMANDER, BUILDING_DROP],
+        NPATCH_SENSOR_DEPOSIT => &[HOUSE_AI, HOUSE_COMMANDER, BUILDING_DROP],
+        VERA_AI_PROFILE | BUNKER_AIR => &[HOUSE_COMMANDER, BUILDING_DROP],
+        VERA_AI_COMMANDER => &[BUILDING_DROP],
+        RA2_BUILDING_DROP => &[HOUSE_COMMANDER],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -825,7 +865,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
         // Each appended variant kept the older tags in place.
         absent_variants: match source {
             V0_3_8_AND_0_3_9 => &[("LocomotorKind", "Mech"), ("WeaponSlot", "BunkerAir")],
-            BUNKER_AIR => &[],
+            BUNKER_AIR | VERA_AI_COMMANDER | RA2_BUILDING_DROP => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -837,7 +877,9 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
 /// only its stock Arctic setting and latch. Keep both exactly as saved.
 pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != VERA_AI_COMMANDER {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
+        || target != COMMANDER_AND_BUILDING_DROP
+    {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -959,7 +1001,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), VERA_AI_COMMANDER);
+        assert_eq!(snapshot_layout(), COMMANDER_AND_BUILDING_DROP);
     }
 
     #[test]
@@ -969,8 +1011,8 @@ mod tests {
 
         let previous =
             previous_layout(NO_HARVESTER_AUTO_ATTACK).expect("the last inline-facts writer");
-        // Only the later storm, sensor-deposit, AI-profile and commander
-        // fields are absent; the facts take no edit.
+        // Later saves added the storm, sensor deposit, AI profile, commander
+        // and deployment cue. The building facts keep their original bytes.
         let owners: Vec<_> = previous
             .absent_fields
             .iter()
@@ -978,7 +1020,13 @@ mod tests {
             .collect();
         assert_eq!(
             owners,
-            ["LightningStorm", "FogState", "HouseState", "HouseState"]
+            [
+                "LightningStorm",
+                "FogState",
+                "HouseState",
+                "HouseState",
+                "GlobalSoundReferences"
+            ]
         );
         // A Building stamps all six facts; nesting them one struct deeper
         // writes the same positional bytes.
@@ -1010,7 +1058,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != VERA_AI_COMMANDER
+            || snapshot_layout() != COMMANDER_AND_BUILDING_DROP
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

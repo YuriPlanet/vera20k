@@ -50,6 +50,9 @@ impl RuleSet {
             &self.general.building_slam,
         ]
         .hash(&mut hasher);
+        if self.ra2() {
+            self.general.building_drop.hash(&mut hasher);
+        }
         b"mind-control-sound-references-v1".hash(&mut hasher);
         (
             &self.mind_control.mind_control_sound,

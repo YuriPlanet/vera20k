@@ -1060,6 +1060,8 @@ pub struct GeneralRules {
     /// building's Unlimbo succeeds. GlobalSoundReferences retains its fixed
     /// Voc binding; constructor666009 starts at -1.
     pub building_slam: Option<String>,
+    /// RA2 `[AudioVisual] BuildingDrop`, played at a locally owned deploying vehicle.
+    pub(crate) building_drop: Option<String>,
     /// Sidebar tab click sound from [AudioVisual] GUITabSound (retail
     /// `MenuTab`; `Rules+0x190`, read at `0x00669402..0x0066942C`).
     /// `SidebarClass::Action 0x006A7780` plays it (`VocClass::PlayAt
@@ -2145,6 +2147,7 @@ impl Default for GeneralRules {
             ore_twinkle_chance: 50,
             gui_build_sound: None,
             building_slam: None,
+            building_drop: None,
             gui_tab_sound: None,
             incoming_message_sound: None,
             message_char_typed_sound: None,
@@ -3141,6 +3144,7 @@ impl GeneralRules {
             // The process projection supplies retained fixed Voc bindings.
             gui_build_sound: None,
             building_slam: None,
+            building_drop: None,
             gui_tab_sound: None,
             // The fixed sound registry binds these readers below, including
             // current-ID retention through the actual Rules pass history.

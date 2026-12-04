@@ -45,6 +45,8 @@ and executes the saved command before it accepts the fixture.
 | `storms-272bc4f52.sav` | `272bc4f52` (concurrent Lightning Storms, PR #5388) | `skirmish` |
 | `vera-ai-96902ab33.sav` | `96902ab33` (VERA AI) | `skirmish` |
 | `vera-commander-7c6657113.sav` | `7c6657113` (Brutal VERA commander) | `skirmish` |
+| `ra2-drop-640d23603.sav` | `640d23603` (RA2 deployment sound) | `skirmish` |
+| `ra2-drop-164fa3ba3.sav` | `164fa3ba3` (commander and RA2 deployment sound) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
