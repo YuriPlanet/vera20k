@@ -231,7 +231,7 @@ pub(super) fn build_world_instances(
     let hover = cursor.hover;
     let terrain_started = Instant::now();
     // The draw before hands its tile list back (`render_game`).
-    let terrain_buffer =
+    let mut terrain_scratch =
         std::mem::take(&mut match_state.match_presentation.cached_terrain_instances);
     // Terrain tiles use the selected TMP owner exactly. A sparse/null cell in
     // a positive suffix remains absent instead of borrowing pristine UVs.
@@ -257,7 +257,7 @@ pub(super) fn build_world_instances(
         // Terrain draws regardless of shroud — the native tile walk has no
         // explored gate (`CellOverlay_TileDraw @ 0x00480350`); the flat shroud
         // curtain blacks out unexplored ground in the multiply pass.
-        crate::render::terrain_instances::build_visible_instances(
+        crate::render::terrain_instances::build_visible_instances_with_scratch(
             grid,
             Some(match_state.match_presentation.lighting.grid()),
             match_state.input.camera_x,
@@ -269,14 +269,16 @@ pub(super) fn build_world_instances(
                 .sim_runtime
                 .presentation()
                 .and_then(|rt| rt.view().resolved_terrain()),
-            terrain_buffer,
+            &mut terrain_scratch,
         )
     } else {
-        crate::render::terrain_instances::TerrainInstances {
-            normal: terrain_buffer,
-            walk: Vec::new(),
-        }
+        let mut normal = std::mem::take(&mut terrain_scratch.normal);
+        let mut walk = std::mem::take(&mut terrain_scratch.walk);
+        normal.clear();
+        walk.clear();
+        crate::render::terrain_instances::TerrainInstances { normal, walk }
     };
+    match_state.match_presentation.cached_terrain_instances = terrain_scratch;
     let terrain_span = terrain_started.elapsed();
 
     // Map overlays and walls remain in the fixed per-cell draw plan. Terrain

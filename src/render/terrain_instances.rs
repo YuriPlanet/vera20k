@@ -15,6 +15,15 @@ use crate::render::native_z;
 /// Cull margin in screen pixels beyond the viewport on every side.
 const CULL_MARGIN: f32 = 120.0;
 
+/// Reusable scratch allocations for [`build_visible_instances_with_scratch`].
+#[derive(Default)]
+pub struct TerrainInstanceScratch {
+    pub normal: Vec<SpriteInstance>,
+    pub walk: Vec<u32>,
+    spare_normal: Vec<SpriteInstance>,
+    order: Vec<(u32, u32)>,
+}
+
 /// Visible ordinary terrain instances drawn in the base terrain pass.
 pub struct TerrainInstances {
     /// Normal terrain — drawn in the base terrain pass, in walk order.
@@ -61,18 +70,49 @@ pub fn build_visible_instances(
     screen_height: f32,
     uv_fn: UvLookupFn<'_>,
     live_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    mut buffer: Vec<SpriteInstance>,
+    buffer: Vec<SpriteInstance>,
+) -> TerrainInstances {
+    let mut scratch = TerrainInstanceScratch {
+        normal: buffer,
+        ..Default::default()
+    };
+    build_visible_instances_with_scratch(
+        grid,
+        lighting_grid,
+        camera_x,
+        camera_y,
+        screen_width,
+        screen_height,
+        uv_fn,
+        live_terrain,
+        &mut scratch,
+    )
+}
+
+/// Generate visible terrain `SpriteInstance`s while reusing every vector
+/// allocation (`normal`, `walk`, and the walk-order sort scratch) across frames.
+#[allow(clippy::too_many_arguments)]
+pub fn build_visible_instances_with_scratch(
+    grid: &TerrainGrid,
+    lighting_grid: Option<&CellLightGrid>,
+    camera_x: f32,
+    camera_y: f32,
+    screen_width: f32,
+    screen_height: f32,
+    uv_fn: UvLookupFn<'_>,
+    live_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    scratch: &mut TerrainInstanceScratch,
 ) -> TerrainInstances {
     let view_left: f32 = camera_x - CULL_MARGIN;
     let view_right: f32 = camera_x + screen_width + CULL_MARGIN;
     let view_top: f32 = camera_y - CULL_MARGIN;
     let view_bottom: f32 = camera_y + screen_height + CULL_MARGIN;
 
-    buffer.clear();
-    let mut instances = TerrainInstances {
-        normal: buffer,
-        walk: Vec::new(),
-    };
+    let mut normal = std::mem::take(&mut scratch.normal);
+    let mut walk = std::mem::take(&mut scratch.walk);
+    normal.clear();
+    walk.clear();
+    let mut instances = TerrainInstances { normal, walk };
 
     for cell in visible_cell_slice(grid, view_top, view_bottom) {
         // AABB visibility test against viewport.
@@ -173,18 +213,28 @@ pub fn build_visible_instances(
         instances.walk.push(walk_key(cell.rx, cell.ry));
     }
     // The grid is sorted by lifted screen row for the cull above; the walk
-    // orders by cell.
+    // orders by cell. Sort 8-byte `(walk_key, index)` pairs in reused scratch
+    // buffers rather than allocating and sorting full `SpriteInstance`s.
     if !instances.walk.is_sorted() {
-        let mut walked: Vec<(u32, SpriteInstance)> = instances
-            .walk
-            .drain(..)
-            .zip(instances.normal.drain(..))
-            .collect();
-        walked.sort_unstable_by_key(|&(key, _)| key);
-        for (key, instance) in walked {
+        scratch.order.clear();
+        scratch.order.extend(
+            instances
+                .walk
+                .iter()
+                .copied()
+                .enumerate()
+                .map(|(index, key)| (key, index as u32)),
+        );
+        scratch.order.sort_unstable_by_key(|&(key, _)| key);
+        scratch.spare_normal.clear();
+        scratch.spare_normal.reserve(instances.normal.len());
+        instances.walk.clear();
+        for &(key, index) in &scratch.order {
             instances.walk.push(key);
-            instances.normal.push(instance);
+            scratch.spare_normal.push(instances.normal[index as usize]);
         }
+        std::mem::swap(&mut instances.normal, &mut scratch.spare_normal);
+        scratch.spare_normal.clear();
     }
 
     instances

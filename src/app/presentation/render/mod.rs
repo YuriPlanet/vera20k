@@ -1150,10 +1150,12 @@ pub(crate) fn render_game(
                 .unwrap()
                 .duration_since(after_lights.unwrap()),
     });
-    state
+    let cached_terrain = &mut state
         .match_state
         .match_presentation
-        .cached_terrain_instances = std::mem::take(&mut world.terrain.normal);
+        .cached_terrain_instances;
+    cached_terrain.normal = std::mem::take(&mut world.terrain.normal);
+    cached_terrain.walk = std::mem::take(&mut world.terrain.walk);
     Ok(GameRenderOutput {
         instance_counts: sidebar.emitted_instance_counts(),
         sidebar_view_revision: sidebar.view_revision,

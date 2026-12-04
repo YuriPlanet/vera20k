@@ -1607,29 +1607,6 @@ impl App {
             return Ok(FrameRenderOutcome::Unavailable);
         }
 
-        // With VSync the acquire waits for a free picture, for most of a
-        // refresh once two are queued: the draw's wait, not its work.
-        let acquire_started = Instant::now();
-        let Some(output) = state
-            .renderer
-            .gpu
-            .acquire_frame()
-            .map_err(|e| anyhow::anyhow!("Surface texture: {}", e))?
-        else {
-            Self::follow_window_size(
-                &mut state.platform,
-                &mut state.renderer,
-                &state.diag,
-                &mut state.frontend,
-                &mut state.match_state,
-                &state.process_assets,
-                &mut state.audio,
-                &state.persistence,
-            );
-            return Ok(FrameRenderOutcome::Unavailable);
-        };
-        let screen_wait = Instant::now().saturating_duration_since(acquire_started);
-        let view: wgpu::TextureView = output.texture.create_view(&Default::default());
         let mut encoder: wgpu::CommandEncoder =
             state
                 .renderer
@@ -1718,7 +1695,41 @@ impl App {
         {
             crate::app::frontend::preview_zoom::close(&state.platform.window, &mut state.frontend);
         }
-        match &state.frontend.screen {
+        let capture_or_hidden = shell_capture.is_some() || hidden_run.is_some();
+        let (output, view, screen_wait) = if matches!(state.frontend.screen, GameScreen::InGame)
+            && page.is_none()
+            && screen_page == ScreenPage::Battlefield
+            && !pointer_only
+        {
+            // Render the battlefield into offscreen targets while the previous
+            // frame's swapchain present finishes on `frame-handoff`.
+            let game_output = Self::render_battlefield_to_offscreen(
+                state,
+                &mut encoder,
+                verdict,
+                capture_or_hidden,
+                motion_frame,
+                motion_clock,
+                tooltip_ms,
+                message_ms,
+            )?;
+            let Some((output, view, screen_wait)) = Self::acquire_frame_or_follow(state)? else {
+                return Ok(FrameRenderOutcome::Unavailable);
+            };
+            present_battlefield_layers(
+                state,
+                &mut encoder,
+                &output.texture,
+                &view,
+                game_output.software_cursor,
+            );
+            game_render_output = Some(game_output);
+            (output, view, screen_wait)
+        } else {
+            let Some((output, view, screen_wait)) = Self::acquire_frame_or_follow(state)? else {
+                return Ok(FrameRenderOutcome::Unavailable);
+            };
+            match &state.frontend.screen {
             _ if page == Some(ModalPage::ShellError) => {
                 Self::render_shell_error(
                     state.platform.game_config.as_ref(),
@@ -2105,80 +2116,16 @@ impl App {
                 present_battlefield_layers(state, &mut encoder, &output.texture, &view, cursor);
             }
             GameScreen::InGame => {
-                // Sample after acquiring the surface: VSync may have waited
-                // nearly a refresh since the probe judged the picture.
-                state.match_state.match_presentation.unit_motion.begin_draw(
+                let game_output = Self::render_battlefield_to_offscreen(
+                    state,
+                    &mut encoder,
+                    verdict,
+                    capture_or_hidden,
                     motion_frame,
-                    motion_clock.map(|span| span.fraction(Instant::now())),
-                    state.match_state.input.zoom_level,
-                );
-                //53B460 copies the already-composed surface, before this
-                //frame's world replaces it. The effect owns the retained copy.
-                //The composition is at the window's pixels
-                //(`docs/zoom-one-pass.md`), and so is the battlefield's rect.
-                let chrono_tactical = state.renderer.frame_to_composition(
-                    &state.frontend.screen,
-                    crate::app::input::camera::tactical_viewport_px(
-                        &state.platform,
-                        &state.renderer,
-                        &state.frontend.screen,
-                        &state.match_state.match_presentation,
-                        &state.persistence,
-                    ),
-                );
-                state
-                    .match_state
-                    .match_presentation
-                    .chrono_screen
-                    .before_frame(
-                        &state.renderer.gpu,
-                        &mut encoder,
-                        state.renderer.game_frame_texture(),
-                        chrono_tactical,
-                    );
-                let times = render::GameRenderTimes {
-                    radar_ms: crate::app::diagnostics::state::radar_presentation_ms(
-                        &state.diag,
-                        &state.match_state,
-                    ),
+                    motion_clock,
                     tooltip_ms,
                     message_ms,
-                };
-                // Offline, Main_Tick draws the tactical view once per tick;
-                // online, ThrottleFrame also draws while it waits
-                // (`tactical_composite`). Captures and the actor observer
-                // record every draw's composite.
-                let cadence = if verdict == Some(ProbeVerdict::DrawMotion) {
-                    crate::app::presentation::tactical_composite::CompositeCadence::PerMainTick
-                } else if shell_capture.is_some()
-                    || hidden_run.is_some()
-                    || state.match_state.live_network.is_some()
-                    || state
-                        .match_state
-                        .match_diagnostics
-                        .actor_presentation_observer_active()
-                {
-                    crate::app::presentation::tactical_composite::CompositeCadence::PerDraw
-                } else {
-                    crate::app::presentation::tactical_composite::CompositeCadence::PerMainTick
-                };
-                // Drawing reads the simulation and never writes it: the
-                // minimap keeps its own radar-terrain backlog, so the frame
-                // moves the simulation's newly marked cells there first.
-                Self::drain_radar_terrain_marks(&mut state.match_state);
-                let game_output = if let Some(up) = state.renderer.upscale_pass.as_ref() {
-                    // The frame's rect in the window: the game draws its
-                    // composition at the window's pixels with that rect's
-                    // depth (`docs/zoom-one-pass.md`), which the zoom pass
-                    // then puts between the bars.
-                    let game_depth = up.depth_view().clone();
-                    let saved_depth = std::mem::replace(&mut state.renderer.depth_view, game_depth);
-                    let result = render::render_game(state, &mut encoder, times, cadence);
-                    state.renderer.depth_view = saved_depth;
-                    result?
-                } else {
-                    render::render_game(state, &mut encoder, times, cadence)?
-                };
+                )?;
                 present_battlefield_layers(
                     state,
                     &mut encoder,
@@ -2251,7 +2198,9 @@ impl App {
                     );
                 }
             }
-        }
+            }
+            (output, view, screen_wait)
+        };
         state.renderer.performance_overlay.encode(
             &state.renderer.gpu,
             &state.renderer.batch_renderer,
@@ -2842,6 +2791,120 @@ impl App {
         );
 
         Ok(FrameRenderOutcome::Presented)
+    }
+
+    fn acquire_frame_or_follow(
+        state: &mut AppState,
+    ) -> Result<Option<(crate::render::gpu::GpuFrame, wgpu::TextureView, crate::util::time::Duration)>> {
+        // With VSync the acquire waits for a free picture, for most of a
+        // refresh once two are queued: the draw's wait, not its work.
+        let acquire_started = Instant::now();
+        let Some(output) = state
+            .renderer
+            .gpu
+            .acquire_frame()
+            .map_err(|e| anyhow::anyhow!("Surface texture: {}", e))?
+        else {
+            Self::follow_window_size(
+                &mut state.platform,
+                &mut state.renderer,
+                &state.diag,
+                &mut state.frontend,
+                &mut state.match_state,
+                &state.process_assets,
+                &mut state.audio,
+                &state.persistence,
+            );
+            return Ok(None);
+        };
+        let screen_wait = Instant::now().saturating_duration_since(acquire_started);
+        let view = output.texture.create_view(&Default::default());
+        Ok(Some((output, view, screen_wait)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_battlefield_to_offscreen(
+        state: &mut AppState,
+        encoder: &mut wgpu::CommandEncoder,
+        verdict: Option<crate::app::match_runtime::redraw_gate::ProbeVerdict>,
+        capture_or_hidden: bool,
+        motion_frame: u32,
+        motion_clock: Option<MotionInterval>,
+        tooltip_ms: u64,
+        message_ms: Option<u64>,
+    ) -> Result<crate::app::presentation::render::GameRenderOutput> {
+        state.match_state.match_presentation.unit_motion.begin_draw(
+            motion_frame,
+            motion_clock.map(|span| span.fraction(Instant::now())),
+            state.match_state.input.zoom_level,
+        );
+        //53B460 copies the already-composed surface, before this
+        //frame's world replaces it. The effect owns the retained copy.
+        //The composition is at the window's pixels
+        //(`docs/zoom-one-pass.md`), and so is the battlefield's rect.
+        let chrono_tactical = state.renderer.frame_to_composition(
+            &state.frontend.screen,
+            crate::app::input::camera::tactical_viewport_px(
+                &state.platform,
+                &state.renderer,
+                &state.frontend.screen,
+                &state.match_state.match_presentation,
+                &state.persistence,
+            ),
+        );
+        state
+            .match_state
+            .match_presentation
+            .chrono_screen
+            .before_frame(
+                &state.renderer.gpu,
+                encoder,
+                state.renderer.game_frame_texture(),
+                chrono_tactical,
+            );
+        let times = render::GameRenderTimes {
+            radar_ms: crate::app::diagnostics::state::radar_presentation_ms(
+                &state.diag,
+                &state.match_state,
+            ),
+            tooltip_ms,
+            message_ms,
+        };
+        // Offline, Main_Tick draws the tactical view once per tick;
+        // online, ThrottleFrame also draws while it waits
+        // (`tactical_composite`). Captures and the actor observer
+        // record every draw's composite.
+        let cadence =
+            if verdict == Some(crate::app::match_runtime::redraw_gate::ProbeVerdict::DrawMotion) {
+                crate::app::presentation::tactical_composite::CompositeCadence::PerMainTick
+            } else if capture_or_hidden
+                || state.match_state.live_network.is_some()
+                || state
+                    .match_state
+                    .match_diagnostics
+                    .actor_presentation_observer_active()
+            {
+                crate::app::presentation::tactical_composite::CompositeCadence::PerDraw
+            } else {
+                crate::app::presentation::tactical_composite::CompositeCadence::PerMainTick
+            };
+        // Drawing reads the simulation and never writes it: the
+        // minimap keeps its own radar-terrain backlog, so the frame
+        // moves the simulation's newly marked cells there first.
+        Self::drain_radar_terrain_marks(&mut state.match_state);
+        if let Some(up) = state.renderer.upscale_pass.as_ref() {
+            // The frame's rect in the window: the game draws its
+            // composition at the window's pixels with that rect's
+            // depth (`docs/zoom-one-pass.md`), which the zoom pass
+            // then puts between the bars.
+            let game_depth = up.depth_view().clone();
+            let saved_depth = std::mem::replace(&mut state.renderer.depth_view, game_depth);
+            let result = render::render_game(state, encoder, times, cadence);
+            state.renderer.depth_view = saved_depth;
+            result
+        } else {
+            render::render_game(state, encoder, times, cadence)
+        }
     }
 }
 

@@ -756,10 +756,12 @@ impl GpuContext {
         } else {
             None
         };
-        self.handoff.send(move || {
+        self.handoff.send_with_submit(move |submit_signal| {
             #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
             let submitting = generation.map(|_| std::time::Instant::now());
             let _ = submitted.set(queue.submit(std::iter::once(encoder.finish())));
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            submit_signal.mark_submitted();
             #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
             if let (Some(generation), Some(started), Some(match_frame)) =
                 (generation, submitting, match_frame)

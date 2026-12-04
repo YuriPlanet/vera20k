@@ -24,7 +24,9 @@ use crate::util::time::{Duration, Instant};
 type Panic = Box<dyn Any + Send>;
 
 struct Shared {
-    /// True from a job's send until it finished; every wait's fast path.
+    /// True from a job's send until its `Queue::submit` finishes (or the job ends).
+    submit_outstanding: AtomicBool,
+    /// True from a job's send until it finished; every full-frame wait's fast path.
     outstanding: AtomicBool,
     /// A job's panic, kept for the next wait to raise on the waiting thread.
     panic: Mutex<Option<Panic>>,
@@ -39,8 +41,16 @@ impl Shared {
     }
 
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    fn finish_submit(&self) {
+        let _slot = self.lock();
+        self.submit_outstanding.store(false, Ordering::Release);
+        self.changed.notify_all();
+    }
+
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     fn finish(&self, panic: Option<Panic>) {
         let mut slot = self.lock();
+        self.submit_outstanding.store(false, Ordering::Release);
         match panic {
             // Left outstanding, so the next wait takes the slow path and sees it.
             Some(panic) => *slot = Some(panic),
@@ -50,15 +60,21 @@ impl Shared {
         self.changed.notify_all();
     }
 
-    fn block(&self) {
+    fn block(&self, wait_present: bool) {
         let started = Instant::now();
         let mut slot = self.lock();
+        let flag = if wait_present {
+            &self.outstanding
+        } else {
+            &self.submit_outstanding
+        };
         let panic = loop {
             if let Some(panic) = slot.take() {
+                self.submit_outstanding.store(false, Ordering::Release);
                 self.outstanding.store(false, Ordering::Release);
                 break Some(panic);
             }
-            if !self.outstanding.load(Ordering::Acquire) {
+            if !flag.load(Ordering::Acquire) {
                 break None;
             }
             slot = self
@@ -75,16 +91,37 @@ impl Shared {
     }
 }
 
+/// Signals from the hand-off thread that `Queue::submit` has completed and
+/// subsequent `Queue::write_*` calls will order after it without waiting for
+/// `present` to return.
+#[derive(Clone)]
+pub(crate) struct SubmitSignal(Arc<Shared>);
+
+impl SubmitSignal {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) fn mark_submitted(&self) {
+        self.0.finish_submit();
+    }
+}
+
 /// Waits for the frame on its way to the driver.
 #[derive(Clone)]
 pub(crate) struct HandoffWaiter(Arc<Shared>);
 
 impl HandoffWaiter {
-    /// Return once no frame is on its way. A panic on the hand-off thread
-    /// continues here.
+    /// Return once the entire handed-off job (`submit` + `present`) has finished.
+    /// A panic on the hand-off thread continues here.
     pub(crate) fn wait(&self) {
         if self.0.outstanding.load(Ordering::Acquire) {
-            self.0.block();
+            self.0.block(true);
+        }
+    }
+
+    /// Return once the handed-off `Queue::submit` has finished (without waiting
+    /// for swapchain `present`), so subsequent `Queue::write_*` calls stay ordered.
+    pub(crate) fn wait_submit(&self) {
+        if self.0.submit_outstanding.load(Ordering::Acquire) {
+            self.0.block(false);
         }
     }
 
@@ -114,7 +151,7 @@ impl Deref for HandoffQueue {
     type Target = wgpu::Queue;
 
     fn deref(&self) -> &wgpu::Queue {
-        self.handoff.wait();
+        self.handoff.wait_submit();
         &self.queue
     }
 }
@@ -137,6 +174,7 @@ pub(crate) struct FrameHandoff {
 impl FrameHandoff {
     pub(crate) fn new() -> Self {
         let shared = Arc::new(Shared {
+            submit_outstanding: AtomicBool::new(false),
             outstanding: AtomicBool::new(false),
             panic: Mutex::new(None),
             changed: Condvar::new(),
@@ -184,17 +222,31 @@ impl FrameHandoff {
 
     /// Run `job` on the hand-off thread, after any job before it.
     pub(crate) fn send(&self, job: impl FnOnce() + wgpu::WasmNotSend + 'static) {
+        self.send_with_submit(move |_| job());
+    }
+
+    /// Run `job` on the hand-off thread, releasing `HandoffWaiter::wait_submit`
+    /// as soon as `SubmitSignal::mark_submitted` fires while keeping `wait()`
+    /// blocked until `present` completes.
+    pub(crate) fn send_with_submit(
+        &self,
+        job: impl FnOnce(SubmitSignal) + wgpu::WasmNotSend + 'static,
+    ) {
         self.waiter().wait();
+        let signal = SubmitSignal(Arc::clone(&self.shared));
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         if let Some(worker) = &self.worker {
+            self.shared
+                .submit_outstanding
+                .store(true, Ordering::Release);
             self.shared.outstanding.store(true, Ordering::Release);
             worker
                 .jobs
-                .send(Box::new(job))
+                .send(Box::new(move || job(signal)))
                 .expect("the frame hand-off thread outlives its sender");
             return;
         }
-        job();
+        job(signal);
     }
 }
 
@@ -230,7 +282,7 @@ impl FrameSubmission {
     }
 
     pub(crate) fn index(&self) -> wgpu::SubmissionIndex {
-        self.handoff.wait();
+        self.handoff.wait_submit();
         self.index
             .get()
             .expect("a finished hand-off has its submission")
@@ -266,6 +318,44 @@ mod tests {
         waiting.join().unwrap();
         assert!(done.load(Ordering::SeqCst));
         assert!(handoff.waiter().take_waited() > Duration::ZERO);
+    }
+
+    #[test]
+    fn wait_submit_releases_before_present_tail_completes() {
+        let handoff = FrameHandoff::new();
+        let (tx_submit, rx_submit) = mpsc::channel::<()>();
+        let (tx_present, rx_present) = mpsc::channel::<()>();
+        let present_done = Arc::new(AtomicBool::new(false));
+        let finished = Arc::clone(&present_done);
+        handoff.send_with_submit(move |signal| {
+            rx_submit.recv().unwrap();
+            signal.mark_submitted();
+            rx_present.recv().unwrap();
+            finished.store(true, Ordering::SeqCst);
+        });
+
+        let waiter = handoff.waiter();
+        let submit_waiter = waiter.clone();
+        let waiting_submit = std::thread::spawn(move || {
+            submit_waiter.wait_submit();
+        });
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(!waiting_submit.is_finished());
+
+        tx_submit.send(()).unwrap();
+        waiting_submit.join().unwrap();
+        assert!(!present_done.load(Ordering::SeqCst));
+
+        let full_waiter = waiter.clone();
+        let waiting_full = std::thread::spawn(move || {
+            full_waiter.wait();
+        });
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(!waiting_full.is_finished());
+
+        tx_present.send(()).unwrap();
+        waiting_full.join().unwrap();
+        assert!(present_done.load(Ordering::SeqCst));
     }
 
     #[test]
