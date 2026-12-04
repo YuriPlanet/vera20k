@@ -16,10 +16,11 @@ Alles Android-Spezifische liegt in `android/`: Es ist zugleich das Cargo-Paket `
 |---|---|
 | `android/lib_main/` | Die `vera20k-android`-cdylib (`libvera20k_android.so`): `android_main`, die Korrektur des Arbeitsverzeichnisses und die Übergabe an `vera20k::entry::run_with_loop`. Sie installiert die Hooks, die die Engine über Statics erreicht — die Texteingabe-Brücke (`util::android_ime`), die Display-Insets, das Launcher-Symbol, die Geräteidentität, die WLAN-Bindung und den Start des Kartenbilds —, und ihr Rumpf ist `#![cfg(target_os = "android")]`, Desktop-Builds kompilieren sie also leer. `build.rs` linkt `-Wl,--wrap=pthread_create`, was die Threads des Spiels auf einen 8-MiB-Stack hebt. |
 | `android/lib_mappic/` | Die `vera20k-mappic`-cdylib (`libvera20k_mappic.so`): `MapPictureService.nativeRun`, das `app::run_map_picture_helper` aufruft, um die von den Menüs geschriebene Anfrage zu zeichnen. Es linkt den Client ohne `ui-fonts`, bettet die Ersatzschriften also nicht ein, und deklariert die Symbole `android_main`/`__wrap_pthread_create`, die der Android-Kleber des Clients weiterhin referenziert. |
-| `android/app/` | Das einzige Gradle-Modul: `VeraActivity`, `hasCode="true"`. |
-| `android/app/src/main/java/org/vera20k/VeraActivity.kt` | Öffnet die Systemordnerauswahl oder für eine ZIP die Dateiauswahl und liest die Auswahl über Androids `ContentResolver` ([Game-Dateien importieren](#importing-the-game-files)). Es verantwortet außerdem BACK: ein `OnBackPressedCallback` für die prädiktive Zurück-Geste und `dispatchKeyEvent` für eine `KEYCODE_BACK`-Taste, die ein Gerät mit abgeschalteter 侧滑跟手动画 (prädiktives Zurück) statt der Geste liefert. |
-| `android/app/src/main/java/org/vera20k/AssetImportJob.kt` | Verantwortet Importzulassung, Abbruch, sichere Zielpfade, das Entpacken einer ZIP, die atomare Veröffentlichung der fertigen Kopie und das Entfernen dessen, was ein abgebrochener Import hinterließ. Seine Dateisystemtests laufen auf der JVM. |
-| `android/app/src/main/jniLibs/` | Wohin `cargo ndk -o` beide Bibliotheken schreibt: `libvera20k_android.so` und `libvera20k_mappic.so`. Generiert, von Git ignoriert. |
+| `android/vera-activity/` | Das Bibliotheksmodul (`com.android.library`, Namespace `org.vera20k`): `VeraActivity`, das Touch-HUD, die Hilfsklassen, Ressourcen und mitgelieferte Karte, der Activity-Manifest-Eintrag mit `android:process="${veraGameProcess}"` sowie `jniLibs/`, wohin die Rust-Bibliotheken landen. Die JVM-Tests liegen in dessen `src/test`. |
+| `android/app/` | Das eigenständige Engine-APK: ein dünnes Anwendungsmodul (`applicationId` `org.vera20k`) über `:vera-activity` für Launcher-Symbol-Aliase, Version, Signatur und ABI-Liste; setzt `veraGameProcess` auf den eigenen Prozess, sodass das APK ein einzelner Prozess bleibt. |
+| `android/vera-activity/src/main/java/org/vera20k/VeraActivity.kt` | Öffnet die Systemordnerauswahl oder für eine ZIP die Dateiauswahl und liest die Auswahl über Androids `ContentResolver` ([Game-Dateien importieren](#importing-the-game-files)). Es verantwortet außerdem BACK: ein `OnBackPressedCallback` für die prädiktive Zurück-Geste und `dispatchKeyEvent` für eine `KEYCODE_BACK`-Taste, die ein Gerät mit abgeschalteter 侧滑跟手动画 (prädiktives Zurück) statt der Geste liefert. |
+| `android/vera-activity/src/main/java/org/vera20k/AssetImportJob.kt` | Verantwortet Importzulassung, Abbruch, sichere Zielpfade, das Entpacken einer ZIP, die atomare Veröffentlichung der fertigen Kopie und das Entfernen dessen, was ein abgebrochener Import hinterließ. Seine Dateisystemtests laufen auf der JVM. |
+| `android/vera-activity/src/main/jniLibs/` | Wohin `cargo ndk -o` beide Bibliotheken schreibt: `libvera20k_android.so` und `libvera20k_mappic.so`. Generiert, von Git ignoriert. |
 | `src/app/input/android_back.rs` | BACKs Tastenwarteschlange und das Match-Flag. Ein Druck wird gespeichert, nie verworfen, und weckt die Ereignisschleife über ihren Proxy, sodass eine untätige Shell-Seite in ihrem nächsten Frame antwortet; das Flag entscheidet nur, ob die Activity die Randgesten des Systems in Ruhe lässt. |
 | `src/app/handler.rs` (BACK-Router) | `App::android_back`: zuerst die Boxen (die VERA-Dialoge, die Spieloptionen des Netzwerkraums, die Prüfung von Start Game), dann die eigene Messagebox der Shell, die Escape-Kante im Match, dann die Seite des Bildschirms (`App::android_back_page`). Jede Zuordnung läuft über denselben Owner wie ihr Bedienelement auf dem Bildschirm, BACK und Schaltfläche können also nicht auseinanderlaufen. |
 | `src/entry.rs` | Start, den die Desktop-Binary teilt: Logging, Panic-Hook, Banner, Ereignisschleife, Exit-Status. `main.rs` ist jetzt nur noch die CLI-Schalter plus ein Aufruf dorthin. |
@@ -53,12 +54,12 @@ rustup target add aarch64-linux-android
 #    cargo-ndk otherwise links at its default level (21) and fails with
 #    "ld.lld: error: unable to find library -laaudio".
 $env:CARGO_PROFILE_SHIPPING_STRIP = "symbols"
-cargo ndk -t arm64-v8a --platform 26 -o android\app\src\main\jniLibs build `
+cargo ndk -t arm64-v8a --platform 26 -o android\vera-activity\src\main\jniLibs build `
   --profile shipping -p vera20k-android --no-default-features
 
 # 1b. The map-picture helper library, in a Cargo run of its own: in one with
 #     the game's library it would get that library's 27 MB of fallback fonts.
-cargo ndk -t arm64-v8a --platform 26 -o android\app\src\main\jniLibs build `
+cargo ndk -t arm64-v8a --platform 26 -o android\vera-activity\src\main\jniLibs build `
   --profile shipping -p vera20k-mappic
 
 # 2. Package. Point android\local.properties at the SDK first:
