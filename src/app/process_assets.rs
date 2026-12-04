@@ -1702,6 +1702,7 @@ mod tests {
             "tools/map_observation.command-bar.example.json",
         ))
         .unwrap();
+        let mut digests = Vec::new();
         for (host, personal_price) in [(true, 321), (false, 777)] {
             let dir = audio_test_install(if host {
                 "official-price-host"
@@ -1719,10 +1720,27 @@ mod tests {
             .unwrap();
             let personal =
                 format!("[VehicleTypes]\n0=TESTTANK\n[TESTTANK]\nCost={personal_price}\n");
-            let path = dir.path().join("rulesmd.ini");
+            let path = dir
+                .path()
+                .join(if host { "rulesmd.ini" } else { "my-rules.ini" });
             std::fs::write(&path, &personal).unwrap();
+            std::fs::write(dir.path().join("my-art.ini"), "[TESTTANK]\nVoxel=no\n").unwrap();
+            std::fs::write(dir.path().join("my-ai.ini"), "[AI]\nValue=8\n").unwrap();
             let assets =
                 AssetManager::with_mod(dir.path(), None, MediaArchiveMode::STOCK_DIGITAL).unwrap();
+            let assets = if host {
+                assets
+            } else {
+                assets
+                    .with_ini_roots(&crate::util::ini_roots::IniRootConfig {
+                        profile: crate::util::ini_roots::IniProfile::Custom,
+                        rules: Some("my-rules.ini".into()),
+                        art: Some("my-art.ini".into()),
+                        ai: Some("my-ai.ini".into()),
+                        ..Default::default()
+                    })
+                    .unwrap()
+            };
             let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
             process.initialize_sources_if_needed(&assets).unwrap();
             process.return_from_loading(assets);
@@ -1754,6 +1772,11 @@ mod tests {
             );
             session.accept_room_inis(std::sync::Arc::new(pack)).unwrap();
             assert!(process.sync_room_inis(&session).unwrap());
+            digests.push(
+                process
+                    .multiplayer_match_rules_digest("MPBattleMD.ini", true)
+                    .unwrap(),
+            );
             let price = |process: &mut ProcessAssets, map: &str| {
                 let owner = process.native_rules_mut_with_tile_cache().0.unwrap();
                 owner.reset_for_network_match().unwrap();
@@ -1768,11 +1791,34 @@ mod tests {
             };
             assert_eq!(price(&mut process, ""), 900);
             assert_eq!(price(&mut process, "[TESTTANK]\nCost=650\n"), 650);
+            let recorded = session.record_room_inis().unwrap().unwrap();
+            let saved = serde_json::to_vec(&recorded).unwrap();
             session.leave_network();
             assert!(process.sync_room_inis(&session).unwrap());
             assert_eq!(price(&mut process, ""), personal_price);
-            assert_eq!(std::fs::read_to_string(path).unwrap(), personal);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), personal);
+            let reopened: crate::rules::room_inis::RecordedRoomRules =
+                serde_json::from_slice(&saved).unwrap();
+            let mut manager = process.lease_for_loading().unwrap();
+            let mut damaged = serde_json::to_value(&recorded).unwrap();
+            damaged["zlib_base64"] = serde_json::Value::String("YQ==".into());
+            let damaged = serde_json::from_value(damaged).unwrap();
+            assert!(process.restore_replay_inis(&mut manager, &damaged).is_err());
+            process
+                .restore_replay_inis(&mut manager, &reopened)
+                .unwrap();
+            process.return_from_loading(manager);
+            assert_eq!(price(&mut process, ""), 900);
+            assert_eq!(price(&mut process, "[TESTTANK]\nCost=650\n"), 650);
+            process.clear_room_inis();
+            assert_eq!(price(&mut process, ""), personal_price);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), personal);
+            assert_eq!(
+                process.manager().unwrap().ini_roots().rules(),
+                if host { "rulesmd.ini" } else { "my-rules.ini" }
+            );
         }
+        assert_eq!(digests[0], digests[1]);
     }
 
     #[test]
