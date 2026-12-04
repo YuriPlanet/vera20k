@@ -327,8 +327,10 @@ at 60,000 frames.
 
 | Opponent | Commander wins | Opponent wins | Undecided |
 | --- | ---: | ---: | ---: |
-| Brutal Original AI | 113 | 0 | 7 |
-| Previous Brutal VERA AI | 32 | 1 | 7 |
+| Brutal Original AI | 109 | 0 | 11 |
+| Previous Brutal VERA AI | 27 | 5 | 8 |
+
+All eight undecided games against the previous VERA AI were played as Yuri.
 
 ## Code
 
