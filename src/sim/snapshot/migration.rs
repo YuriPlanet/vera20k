@@ -129,11 +129,14 @@ const NPATCH_SENSOR_DEPOSIT: u32 = 0xC2DC_4080;
 // VERA AI stores the AI each House plays (docs/en/vera-ai.md). Older worlds hold
 // none: every House converts to Original AI, the AI those matches played.
 const VERA_AI_PROFILE: u32 = 0xE1C5_4EBA;
+// The bunker air-target writer appended WeaponSlot::BunkerAir. Its house
+// still uses the earlier VERA team AI and has no commander fields.
+const BUNKER_AIR: u32 = 0xC85F_82C5;
 // Brutal VERA AI's commander stores its plan in each House
 // (`HouseState::vera_commander`), beside sim-bench's test handicap
 // (`HouseState::bench_handicap`). Older worlds hold neither: every House
 // retains its team AI and has no benchmark handicap.
-const VERA_AI_COMMANDER: u32 = 0xE24C_384B;
+const VERA_AI_COMMANDER: u32 = 0xCB17_F74B;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -814,13 +817,17 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
         }
         STORM_INSTANCES => &[NPATCH_DEPOSIT, HOUSE_AI, HOUSE_COMMANDER],
         NPATCH_SENSOR_DEPOSIT => &[HOUSE_AI, HOUSE_COMMANDER],
-        VERA_AI_PROFILE => &[HOUSE_COMMANDER],
+        VERA_AI_PROFILE | BUNKER_AIR => &[HOUSE_COMMANDER],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
         absent_fields,
-        // v0.4.0 appended Mech without changing the earlier discriminants.
-        absent_variant: (source == V0_3_8_AND_0_3_9).then_some(("LocomotorKind", "Mech")),
+        // Each appended variant kept the older tags in place.
+        absent_variants: match source {
+            V0_3_8_AND_0_3_9 => &[("LocomotorKind", "Mech"), ("WeaponSlot", "BunkerAir")],
+            BUNKER_AIR => &[],
+            _ => &[("WeaponSlot", "BunkerAir")],
+        },
     })
 }
 
@@ -1152,6 +1159,24 @@ mod tests {
             assert_eq!(restored.economy().credits(), 500);
             assert_eq!(save_codec::serialize(&restored).unwrap(), neutral);
         }
+    }
+
+    #[test]
+    fn bunker_air_targets_load_from_the_writer_that_introduced_them() {
+        use crate::sim::combat::combat_weapon::WeaponSlot;
+        let bytes = save_codec::serialize(&WeaponSlot::BunkerAir).unwrap();
+        let decode = |layout| {
+            save_codec::deserialize_previous::<WeaponSlot>(
+                &bytes,
+                previous_layout(layout).unwrap(),
+                &mut Vec::new(),
+            )
+        };
+        assert!(decode(VERA_AI_PROFILE).is_err());
+        assert_eq!(
+            decode(BUNKER_AIR).unwrap(),
+            (WeaponSlot::BunkerAir, &[][..])
+        );
     }
 
     #[test]

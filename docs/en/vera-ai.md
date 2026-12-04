@@ -284,7 +284,9 @@ rules, which the rules check compares.
 other:
 
 ```sh
-python -m tools.cargo_run -- run --profile fast -p vera20k-core --bin sim-bench -- \
+python3 -m tools.cargo_run -- build --profile fast -p vera20k-core --bin sim-bench
+sim_bench="$(python3 -m tools.cargo_run --resolve sim-bench --profile fast)"
+"$sim_bench" \
   --map Death.mmx --scenario skirmish --computers 2 --watchers 1 \
   --difficulty hard --country Russia --original-ai 2 --seed 1 --ticks 60000
 ```
@@ -316,6 +318,17 @@ Apocalypses, flak tracks and flak troopers (the testing keys `FavorUnits=`
 and `Turtle=` in `[VeraAIBrain]` make those two). Some of the matches against
 itself are on maps with bridges and bunkers, to check bridge orders
 and bunker use. A change stays when it does not lose these rounds.
+
+A separate 20-map check played both starting seats. Against Brutal Original AI,
+each map used three seeds and rotated through the Soviets, Allies and Yuri.
+Against the previous Brutal VERA AI, the commander played both seats on a
+fourth seed with 10% less starting cash and harvester income. Games stopped
+at 60,000 frames.
+
+| Opponent | Commander wins | Opponent wins | Undecided |
+| --- | ---: | ---: | ---: |
+| Brutal Original AI | 113 | 0 | 7 |
+| Previous Brutal VERA AI | 32 | 1 | 7 |
 
 ## Code
 
