@@ -130,3 +130,111 @@ fn npatch_reads_ares_side_ext_for_extra_sides_without_ares() {
     assert_eq!(rules.side_sidebar_mix_file_index(SideIdx(3)), Some(4));
     assert_eq!(rules.side_sidebar_mix_file_index(SideIdx(4)), Some(5));
 }
+
+/// Ares and NPatch together keep one SideExt vocabulary: Ares reads the
+/// per-Side sections, while NPatch's generic keys remain available. The old
+/// `[General] FourthCrew=` alias stays ignored even in this combination.
+#[test]
+fn both_extensions_keep_ares_side_keys_and_npatch_generic_keys() {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::ruleset::RuleSet;
+    use crate::util::npatch_launch::NpatchSetting;
+
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let general = GENERAL.replace(
+        "[General]\n",
+        "[General]\nNPatch=yes\nFourthCrew=NCREW\n\
+         SideGateOne=,,YAGATE,FGATE,XGATE\n\
+         SideGateTwo=,,YAGATE2,FGATE2,XGATE2\n\
+         OverlayWalls=2,26,243,250,6\nPlayableCountries=12\n",
+    );
+    let processed = RulesLayerStack::new(IniFile::from_str(&format!(
+        "{TYPES}{general}\
+         [Sides]\nGDI=x\nNod=x\nThirdSide=x\nFourth=x\nFifth=x\n\
+         [Fourth]\nCrew=FCREW\nSidebar.MixFileIndex=4\n\
+         [Fifth]\nCrew=GCREW\nSidebar.MixFileIndex=5\n"
+    )))
+    .with_npatch_setting(NpatchSetting::On)
+    .process()
+    .unwrap();
+
+    let registry = processed.native_registry_state();
+    assert!(registry.reads_ares_way(), "Ares owns the SideExt reader");
+    assert!(
+        registry.npatch_side_extensions(),
+        "NPatch's layer is active"
+    );
+    assert!(
+        registry.families[&RulesTypeFamily::Side][3]
+            .ares_side
+            .is_some(),
+        "Ares allocated side 3"
+    );
+
+    let rules = RuleSet::from_processed_rules(&processed).unwrap();
+    assert!(rules.ares());
+    assert!(rules.npatch());
+    assert_eq!(rules.side_crew(3), Some(Some("FCREW")));
+    assert_eq!(rules.side_crew(4), Some(Some("GCREW")));
+    assert_eq!(
+        rules.side_sidebar_mix_file_index(crate::rules::ruleset::SideIdx(3)),
+        Some(4)
+    );
+    assert_eq!(
+        rules.side_sidebar_mix_file_index(crate::rules::ruleset::SideIdx(4)),
+        Some(5)
+    );
+
+    let building_types = &rules.general.building_types;
+    assert_eq!(building_types.side_gate_one[3].as_deref(), Some("FGATE"));
+    assert_eq!(building_types.side_gate_one[4].as_deref(), Some("XGATE"));
+    assert_eq!(building_types.side_gate_two[3].as_deref(), Some("FGATE2"));
+    assert_eq!(building_types.overlay_walls, vec![2, 26, 243, 250, 6]);
+    assert_eq!(building_types.playable_countries, Some(12));
+}
+
+/// NPatch's extra-Side reader flag and the SideExt values it read are part of
+/// the processed-rules save, so a loaded game keeps the extra Side's values
+/// without re-reading the source INI.
+#[test]
+fn npatch_side_extensions_survive_a_processed_rules_save() {
+    use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+    use crate::util::npatch_launch::NpatchSetting;
+    use crate::util::save_codec;
+
+    let general = GENERAL.replace(
+        "[General]\n",
+        "[General]\nNPatch=yes\nSideGateOne=,,YAGATE,FGATE\n\
+         OverlayWalls=2,26,243,250\nPlayableCountries=12\n",
+    );
+    let processed = RulesLayerStack::new(IniFile::from_str(&format!(
+        "{TYPES}{general}\
+         [Sides]\nGDI=x\nNod=x\nThirdSide=x\nFourth=x\n\
+         [Fourth]\nCrew=FCREW\nSidebar.MixFileIndex=4\n"
+    )))
+    .with_npatch_setting(NpatchSetting::On)
+    .process()
+    .unwrap();
+
+    let bytes = save_codec::serialize(&processed).unwrap();
+    let restored: ProcessedRulesLayers = save_codec::deserialize(&bytes).unwrap();
+    assert!(
+        restored.native_registry_state().npatch_side_extensions(),
+        "the saved registry keeps the extra-Side reader flag"
+    );
+
+    let rules = RuleSet::from_processed_rules(&restored).unwrap();
+    assert!(!rules.ares());
+    assert!(rules.npatch());
+    assert_eq!(rules.side_crew(3), Some(Some("FCREW")));
+    assert_eq!(
+        rules.side_sidebar_mix_file_index(crate::rules::ruleset::SideIdx(3)),
+        Some(4)
+    );
+    assert_eq!(
+        rules.general.building_types.side_gate_one[3].as_deref(),
+        Some("FGATE")
+    );
+    assert_eq!(rules.general.building_types.playable_countries, Some(12));
+}
