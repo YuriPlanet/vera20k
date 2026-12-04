@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="56" height="24" viewBox="0 0 56 24" lang="ar">
+  <title>العربية</title>
+  <style>
+    text { fill: #0969da; }
+    text:target { fill: #1f2328; font-weight: 600; }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #4493f8; }
+      text:target { fill: #f0f6fc; }
+    }
+  </style>
+  <text id="current" x="28" y="17" direction="rtl" text-anchor="middle" font-family="system-ui, sans-serif" font-size="19">العربية</text>
+</svg>
