@@ -560,11 +560,19 @@ def main():
                 status = rec.get("status")
                 if status not in REVIEW_STATUSES:
                     continue
+                ai = bool(rec.get("ai"))
+                human = bool(rec.get("human"))
+                if status == "ok" and not ai and not human:
+                    human = True
+                if status == "todo" and (ai or human):
+                    status = "ok"
                 review_files[path] = {
                     "status": status,
                     "note": str(rec.get("note") or ""),
                     "hash": str(rec.get("hash") or ""),
                     "updated": str(rec.get("updated") or ""),
+                    "ai": ai,
+                    "human": human,
                 }
 
     total_bytes = sum(d["bytes"] for d in docs)
@@ -680,7 +688,7 @@ def main():
         },
         "pillars": PILLARS,
         "files": records,
-        "review": {"version": 1, "generated": TODAY, "files": review_files},
+        "review": {"version": 2, "generated": TODAY, "files": review_files},
         "reviewMeta": {
             "total": len(records),
             "english": sum(1 for r in records if r["lang"] == "en"),

@@ -106,6 +106,34 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertNotIn("h1 .cursor{display:none}", html)
             self.assertIn("h1 .cursor{display:inline-block", html)
             self.assertIn("line-height:1.35;min-height:0", html)
+            self.assertIn("const RV_MARK", html)
+            self.assertIn('data-rv-mark="ai"', html)
+            self.assertIn('data-rv-mark="human"', html)
+            self.assertIn("AI 已审", html)
+            self.assertIn("人工已审", html)
+
+            (docs / "review-state.json").write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "files": {
+                            "en/aarch64-linux.md": {"status": "ok"},
+                            "zh-CN/aarch64-linux.md": {"status": "todo", "ai": True},
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            data, _ = build()
+            self.assertEqual(data["review"]["version"], 2)
+            english = data["review"]["files"]["en/aarch64-linux.md"]
+            chinese = data["review"]["files"]["zh-CN/aarch64-linux.md"]
+            self.assertEqual(english["status"], "ok")
+            self.assertTrue(english["human"])
+            self.assertFalse(english["ai"])
+            self.assertEqual(chinese["status"], "ok")
+            self.assertTrue(chinese["ai"])
+            self.assertFalse(chinese["human"])
 
 
 if __name__ == "__main__":
