@@ -1267,6 +1267,9 @@ impl ScanContext<'_> {
             && candidate.owner() != self.attacker.owner;
         capture
             || (self.attacker_obj.occupier
+                // This exception is for entry. Without the matching mission conversion,
+                // an attack-moving Conscript would fire on an empty farmhouse.
+                && self.standing.house.is_none_or(|house| house.garrisons_attack_targets(self.rules))
                 && self.fire_world.is_some_and(|world| {
                     let Some(scanner) = self.entities.get(self.attacker.stable_id) else {
                         return false;
