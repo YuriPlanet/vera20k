@@ -92,8 +92,8 @@ agree.
 ```
 
 `v` is 2: the agreed INI always names `VERA.Phobos`, including when Phobos is off.
-A launcher that reads the fields (as `src/lib/rulesDiff.ts` does) needs no change;
-this is a later form, not a new decision.
+A launcher that reads the fields needs no change; this is a later form, not a new
+decision.
 
 - `digest`: the first 16 hex digits of the SHA-256 of the object as compact JSON without `digest`,
   keys in the order shown. The same parts give the same digest on every platform.
@@ -113,9 +113,9 @@ this is a later form, not a new decision.
   section they leave empty, as their digests do: an art pack's INI that only adds them is
   `changed: false` and its digest is the retail one's. A changed INI names in
   `sections` the sections that differ from the retail copy (added, removed or changed), sorted, at
-  most 20, and counts the rest in `sections_more`, those keys left out alike. A launcher's
-  `src/lib/rulesDiff.ts` needs no change: it compares `digest`, `changed` and `sections` as
-  before, and a build without this reads such an INI as changed (its digest differs too).
+  most 20, and counts the rest in `sections_more`, those keys left out alike. A launcher
+  that compares `digest`, `changed` and `sections` as before needs no change: a build
+  without this reads such an INI as changed (its digest differs too).
   The `ai` part and `rules_digest` name the game folder's AI INI. A network match that seats no
   computer reads the retail copy instead ([Networking](Networking.md)), so two games that differ
   only in `ai` would play such a match together, though their digests differ: a launcher that
