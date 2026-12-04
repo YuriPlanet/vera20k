@@ -18,6 +18,6 @@
   "entry_points": {
     "TeamClass script action 55": "0x006BE010"
   },
-  "command": "game.exe harness kept outside the checkout",
+  "replay_command": "python -m tools.ra2_ai_oracle.super_action",
   "payload_sha256": "84306f2090e85e202e9ee60132659ed257ad0f6f50a67e9c516d47fe883f3e7b"
 }

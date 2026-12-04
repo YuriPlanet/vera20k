@@ -458,6 +458,25 @@ a shared helper fails no check whose native output is unchanged. The runner stil
 hashes the sources a producer declares in `source_paths` and refuses to compare or
 publish if one changed while it ran; it records nothing.
 
+### Original RA2 computer AI
+
+RA2 Mode's computer AI compares with the original Red Alert 2 `game.exe`, not
+`gamemd.exe`. `tools/ra2_ai_oracle/` runs it through `map_pe32_image` and
+`run_checked`, with its own loader (`emu.py`): set `VERA20K_RA2_GAME_EXE` to
+that `game.exe`. As with `gamemd.exe`, any copy is the same game and no hash
+of it is recorded. Producers that read retail data take Red Alert 2's
+`rules.ini` from `VERA20K_RA2_RULES_INI`, or extract it from the `RA2_DIR`
+installation's `ra2.mix` with the `asset` binary (`VERA20K_ASSET_BIN`).
+
+```sh
+VERA20K_RA2_GAME_EXE=/path/to/RA2/game.exe RA2_DIR=/path/to/YR \
+  python -m tools.ra2_ai_oracle.<producer> --check
+```
+
+Each producer's docstring names the native entry it runs and the Rust test
+that reads its reference; the reference's sidecar records its replay
+command. The oracle lifecycle test finds every producer in the package.
+
 ## Add a comparison
 
 Read native instructions for ordinary control flow and arithmetic. Execute native
