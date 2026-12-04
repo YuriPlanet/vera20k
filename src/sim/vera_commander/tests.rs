@@ -1212,17 +1212,21 @@ fn wall_breaking_shells_can_drop_a_bridge() {
 /// may claim the one by its base while a distant unoccupied building stays intact.
 #[test]
 fn a_brutal_conscript_garrisons_the_nearby_farm_and_spares_the_empty_one() {
-    use crate::rules::retail_ini_fixture::retail_battle_rules;
+    let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    for abilities_claimed in [false, true] {
+        check_civilian_garrison_orders(&battle.rules, abilities_claimed);
+    }
+}
+
+fn check_civilian_garrison_orders(rules: &RuleSet, abilities_claimed: bool) {
     use crate::rules::vera_ai::AiProfile;
     use crate::sim::combat::TargetKind;
     use crate::sim::house_state::{HouseDifficulty, HouseState};
     use crate::sim::scenario_session::ScenarioGameMode;
     use crate::sim::world::{FrameEffects, TickLane};
 
-    let Some(battle) = retail_battle_rules() else {
-        return;
-    };
-    let rules = &battle.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 379, 56);
     let ai = sim.intern("Russians");
     let player = sim.intern("Americans");
@@ -1266,6 +1270,27 @@ fn a_brutal_conscript_garrisons_the_nearby_farm_and_spares_the_empty_one() {
         },
         Some(rules)
     ));
+    // A mapped army bunker can accept infantry but keeps its passive owner.
+    let passive_bunker = sim
+        .spawn_object("NABNKR", "Neutral", 11, 8, 0, rules)
+        .expect("neutral bunker on clear ground");
+    if abilities_claimed {
+        assert_eq!(
+            crate::sim::ext_modules::claim_for_test(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                &mut sim.ext_modules,
+                sim.session.binary_frame(),
+                "Russians",
+                vera20k_wasm_ext::DOMAIN_ABILITIES as u8,
+                rules,
+            ),
+            vera20k_wasm_ext::Status::Ok
+        );
+    }
     let initial_health = sim.entities().get(remote).unwrap().health.current();
     let mut manned = false;
     for _ in 0..600 {
@@ -1284,6 +1309,15 @@ fn a_brutal_conscript_garrisons_the_nearby_farm_and_spares_the_empty_one() {
             ),
             "the Conscripts opened fire on a civilian farmhouse"
         );
+        assert!(
+            sim.entities()
+                .get(passive_bunker)
+                .unwrap()
+                .passenger_role()
+                .occupants()
+                .is_empty(),
+            "the commander cannot claim an authored army bunker from the civilian house"
+        );
         if sim
             .entities()
             .get(nearby)
@@ -1301,9 +1335,9 @@ fn a_brutal_conscript_garrisons_the_nearby_farm_and_spares_the_empty_one() {
             manned = true;
         }
     }
-    assert!(
-        manned,
-        "a nearby visible farmhouse should receive a defender"
+    assert_eq!(
+        manned, !abilities_claimed,
+        "only the controller that owns garrison orders assigns a defender"
     );
     let untouched = sim.entities().get(remote).unwrap();
     assert_eq!(untouched.health.current(), initial_health);

@@ -1900,7 +1900,13 @@ pub(crate) fn think(
     }
 
     // Nearby garrisons get infantry from home (`RateGarrisons=`).
-    let manning = if tuning.rate_garrisons {
+    let manning = if tuning.rate_garrisons
+        && !module_claims(
+            &sim.houses,
+            &sim.ext_modules,
+            view.owner,
+            vera20k_wasm_ext::DOMAIN_ABILITIES,
+        ) {
         man_bunkers(
             sim,
             rules,

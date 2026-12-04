@@ -230,7 +230,8 @@ adds no bonuses. Every `ThinkFrames=` frames it:
   closer, is met on its way, out of reach of the enemy's defenses
   (`ReadGroups=`). Up to a third of its infantry at home defends nearby
   garrisons. It fills its own bunkers first, then sends one infantryman to
-  claim each visible civilian building its troops can enter (`RateGarrisons=`).
+  take over nearby empty civilian buildings that change hands when occupied
+  (`RateGarrisons=`). A mod controlling the house’s Abilities chooses its garrisons.
   Its attack-moving infantry passes empty civilian buildings along the route.
 - **Uses each unit for what it does.** Its GIs and Guardian GIs deploy
   where an enemy their deployed weapon hurts more is in reach (a Guardian

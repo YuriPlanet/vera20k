@@ -231,7 +231,7 @@ pub(crate) struct View {
     /// Bridge repair huts it has seen whose bridge is broken: what an
     /// engineer's cursor offers to mend.
     pub huts: Vec<(u64, (u16, u16))>,
-    /// Visible passive-house buildings infantry could defend, nearest the base first.
+    /// Empty civilian buildings the first occupant can claim, nearest the base first.
     pub neutral_garrisons: Vec<(u64, (u16, u16))>,
 }
 
@@ -276,6 +276,15 @@ impl View {
         let mut tech = Vec::new();
         let mut huts = Vec::new();
         let mut neutral_garrisons = Vec::new();
+        let civilian_owner = if garrisons {
+            crate::sim::world::civilian_side_house(interner, houses, rules).filter(|id| {
+                houses
+                    .get(id)
+                    .is_some_and(|house| house.multiplay_passive())
+            })
+        } else {
+            None
+        };
         for entity in sim.substrate.entities.values() {
             if !entity.is_alive() || entity.in_limbo() {
                 continue;
@@ -393,11 +402,14 @@ impl View {
                 {
                     huts.push((entity.stable_id(), cell));
                 }
-                if garrisons
+                if Some(entity.owner()) == civilian_owner
                     && profile.occupy_fire
-                    && houses
-                        .get(&entity.owner())
-                        .is_some_and(|house| house.multiplay_passive())
+                    && entity.passenger_role().occupants().is_empty()
+                    && interner
+                        .object_type(entity.type_ref(), rules)
+                        .is_some_and(|ty| {
+                            crate::sim::passenger::uses_civilian_garrison_ownership(sim, entity, ty)
+                        })
                 {
                     neutral_garrisons.push((entity.stable_id(), cell));
                 }
