@@ -35,6 +35,34 @@ pub(crate) fn transfer_outgoing_simulation_rules(
 
 mod room_inis;
 
+/// Gameplay settings the shell needs while the active native rules are leased.
+/// A room overlay and its restoration carry these settings with their rules owner.
+#[derive(Clone, Copy, Default)]
+struct StartupRuleSettings {
+    kratos: bool,
+    phobos: bool,
+    npatch: bool,
+    npatch_fixes: bool,
+    playable_countries: Option<u32>,
+    keep_ares_off: bool,
+}
+
+impl StartupRuleSettings {
+    fn from_rules(rules: Option<&crate::rules::ruleset::RuleSet>) -> Self {
+        let Some(rules) = rules else {
+            return Self::default();
+        };
+        Self {
+            kratos: rules.kratos(),
+            phobos: rules.phobos(),
+            npatch: rules.npatch(),
+            npatch_fixes: rules.npatch_fixes(),
+            playable_countries: rules.general.building_types.playable_countries,
+            keep_ares_off: rules.ares_kept_off(),
+        }
+    }
+}
+
 pub(crate) struct ProcessAssets {
     active_room_inis: Option<room_inis::ActiveRoomInis>,
     room_countries_changed: bool,
@@ -60,27 +88,10 @@ pub(crate) struct ProcessAssets {
     /// The launch's Phobos setting (`util::phobos_launch::PhobosSetting`),
     /// kept so a rebuilt manager selects the same games.
     phobos_setting: crate::util::phobos_launch::PhobosSetting,
-    /// Whether that setting on Auto mounts `ares.mix` for this game
-    /// (`AssetManager::auto_mounts_ares`), and whether set to Off it keeps
-    /// the startup Rules' own Ares keys from turning Ares on
-    /// (`RuleSet::ares_kept_off`): kept with the Rules for
-    /// [`Self::agreed_ares_setting`] while the manager is away at a load.
+    /// Whether Auto mounts `ares.mix`, retained for [`Self::agreed_ares_setting`]
+    /// while the manager is away at a load.
     auto_mounts_ares: bool,
-    /// Whether the resolved startup rules play Kratos, retained while assets are leased.
-    startup_kratos: bool,
-    /// Whether the resolved startup Rules play Phobos, retained while assets
-    /// are leased and compared as the `phobos` setting part.
-    startup_phobos: bool,
-    /// Whether the resolved startup Rules play any NPatch feature, retained
-    /// while assets are leased and compared as the `npatch` setting part.
-    startup_npatch: bool,
-    /// Whether the resolved startup Rules play the NPExt fix chains, retained
-    /// while assets are leased and compared as the `npatch_fixes` setting part.
-    startup_npatch_fixes: bool,
-    /// NPatch `[General] PlayableCountries=` from the resolved startup
-    /// projection. Only `Some` when that game plays NPatch.
-    startup_playable_countries: Option<u32>,
-    rules_keep_ares_off: bool,
+    startup_rules: StartupRuleSettings,
     /// That folder's files, read once: the pre-match check compares their
     /// digest.
     mod_files: std::sync::Arc<std::sync::OnceLock<Result<ModFiles, String>>>,
@@ -242,13 +253,8 @@ impl ProcessAssets {
             kratos_setting: Default::default(),
             npatch_setting: Default::default(),
             phobos_setting: Default::default(),
-            startup_phobos: false,
             auto_mounts_ares: false,
-            startup_kratos: false,
-            startup_npatch: false,
-            startup_npatch_fixes: false,
-            startup_playable_countries: None,
-            rules_keep_ares_off: false,
+            startup_rules: StartupRuleSettings::default(),
             mod_files: Default::default(),
             mod_files_ahead: false,
             map_additions: Default::default(),
@@ -357,15 +363,15 @@ impl ProcessAssets {
             Some(assets) => (assets.ares_setting(), assets.auto_mounts_ares()),
             None => (self.ares_setting, self.auto_mounts_ares),
         };
-        setting.where_it_decides(auto_mounts, self.rules_keep_ares_off)
+        setting.where_it_decides(auto_mounts, self.startup_rules.keep_ares_off)
     }
 
     pub(crate) fn startup_kratos(&self) -> bool {
-        self.startup_kratos
+        self.startup_rules.kratos
     }
 
     pub(crate) fn startup_phobos(&self) -> bool {
-        self.startup_phobos
+        self.startup_rules.phobos
     }
 
     /// The player opened a multiplayer menu: start reading the mod's files
@@ -649,16 +655,7 @@ impl ProcessAssets {
         let (rules, projection, owner) = startup.into_parts();
         self.native_rules = Some(owner);
         self.auto_mounts_ares = assets.auto_mounts_ares();
-        self.startup_kratos = rules.as_ref().is_some_and(|rules| rules.kratos());
-        self.startup_phobos = rules.as_ref().is_some_and(|rules| rules.phobos());
-        self.startup_npatch = rules.as_ref().is_some_and(|rules| rules.npatch());
-        self.startup_npatch_fixes = rules.as_ref().is_some_and(|rules| rules.npatch_fixes());
-        self.startup_playable_countries = rules.as_ref().and_then(|rules| {
-            rules
-                .npatch()
-                .then(|| rules.general.building_types.playable_countries.unwrap_or(9))
-        });
-        self.rules_keep_ares_off = rules.as_ref().is_some_and(|rules| rules.ares_kept_off());
+        self.startup_rules = StartupRuleSettings::from_rules(rules.as_ref());
         Ok((rules, projection))
     }
 
@@ -864,10 +861,10 @@ impl ProcessAssets {
             }
             crate::util::ares_launch::AresSetting::Off => bytes.extend_from_slice(b"ares off\0"),
         }
-        if self.startup_kratos {
+        if self.startup_rules.kratos {
             bytes.extend_from_slice(b"kratos on\0");
         }
-        if self.startup_phobos {
+        if self.startup_rules.phobos {
             // VERA: the launch's Phobos answer, which the digested sources
             // leave out; a peer that plays Phobos from the same files must not
             // agree with one that does not.
@@ -877,10 +874,10 @@ impl ProcessAssets {
         // which the digested sources leave out: On adds both, Off disables
         // both, and Auto follows the data. A peer whose same files play the
         // other answer must not agree.
-        if self.startup_npatch {
+        if self.startup_rules.npatch {
             bytes.extend_from_slice(b"npatch features on\0");
         }
-        if self.startup_npatch_fixes {
+        if self.startup_rules.npatch_fixes {
             bytes.extend_from_slice(b"npatch fixes on\0");
         }
         // VERA: RA2 mode (docs/en/ra2-mode.md) also plays RA2's rules in the
@@ -1135,10 +1132,10 @@ impl ProcessAssets {
             // (its byte) or with a mod that ships it (`ships_ares`); without
             // a mod only On mounts it, and Off never does.
             ares_mix: assets.ares_mix_mounted(),
-            kratos: self.startup_kratos,
-            npatch: self.startup_npatch,
-            npatch_fixes: self.startup_npatch_fixes,
-            phobos: self.startup_phobos,
+            kratos: self.startup_rules.kratos,
+            npatch: self.startup_rules.npatch,
+            npatch_fixes: self.startup_rules.npatch_fixes,
+            phobos: self.startup_rules.phobos,
             ini_roots_stock: self.stock_ini_roots(),
             // As the digest counts it.
             ra2: crate::util::ra2_launch::enabled(),
@@ -1575,17 +1572,17 @@ impl ProcessAssets {
     /// Random draw may reach. Absent data, or a launch that keeps NPatch off,
     /// keeps the stock `9`.
     pub(crate) fn playable_countries(&self) -> u32 {
-        if !self.startup_npatch {
+        if !self.startup_rules.npatch {
             return 9;
         }
-        self.startup_playable_countries.unwrap_or(9)
+        self.startup_rules.playable_countries.unwrap_or(9)
     }
 
     /// Whether the resolved startup Rules play NPatch. The shell uses it to
     /// decide whether its Ares weighted country draw also honors
     /// `PlayableCountries=`.
     pub(crate) fn npatch_plays(&self) -> bool {
-        self.startup_npatch
+        self.startup_rules.npatch
     }
 
     /// The side's `DialogBackground.Image/.Palette` pair for the shell dialog

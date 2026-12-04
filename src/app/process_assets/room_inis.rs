@@ -1,4 +1,4 @@
-use super::ProcessAssets;
+use super::{ProcessAssets, StartupRuleSettings};
 use crate::rules::{
     process_owner::NativeRulesProcessOwner,
     retail_sources::RetailRulesSources,
@@ -13,7 +13,7 @@ pub(super) struct ActiveRoomInis {
     pub(super) bound: Arc<BoundRoomInis>,
     pub(super) other_mod_files: std::sync::OnceLock<Option<[u8; 32]>>,
     original: NativeRulesProcessOwner,
-    original_flags: [bool; 5],
+    original_settings: StartupRuleSettings,
 }
 
 impl ProcessAssets {
@@ -112,13 +112,6 @@ impl ProcessAssets {
         };
         let (rules, _, owner) = startup.into_parts();
         let original = self.native_rules.replace(owner).expect("checked above");
-        let flags = [
-            self.startup_kratos,
-            self.startup_phobos,
-            self.startup_npatch,
-            self.startup_npatch_fixes,
-            self.rules_keep_ares_off,
-        ];
         if let Some(active) = &mut self.active_room_inis {
             active.manifest = manifest.clone();
             active.mode = mode.to_owned();
@@ -130,16 +123,12 @@ impl ProcessAssets {
                 mode: mode.to_owned(),
                 bound,
                 original,
-                original_flags: flags,
+                original_settings: self.startup_rules,
                 other_mod_files: Default::default(),
             });
         }
         self.room_countries_changed = true;
-        self.startup_kratos = rules.as_ref().is_some_and(|r| r.kratos());
-        self.startup_phobos = rules.as_ref().is_some_and(|r| r.phobos());
-        self.startup_npatch = rules.as_ref().is_some_and(|r| r.npatch());
-        self.startup_npatch_fixes = rules.as_ref().is_some_and(|r| r.npatch_fixes());
-        self.rules_keep_ares_off = rules.as_ref().is_some_and(|r| r.ares_kept_off());
+        self.startup_rules = StartupRuleSettings::from_rules(rules.as_ref());
         Ok(())
     }
 
@@ -219,13 +208,7 @@ impl ProcessAssets {
                 manager.room_inis = None;
             }
             self.native_rules = Some(active.original);
-            [
-                self.startup_kratos,
-                self.startup_phobos,
-                self.startup_npatch,
-                self.startup_npatch_fixes,
-                self.rules_keep_ares_off,
-            ] = active.original_flags;
+            self.startup_rules = active.original_settings;
         }
     }
 }
