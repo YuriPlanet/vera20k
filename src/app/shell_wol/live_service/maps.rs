@@ -606,22 +606,6 @@ impl Transfers {
                 });
                 return Ok(());
             }
-            crate::app::shell_network_setup::room_notice(
-                renderer,
-                frontend,
-                dialogs,
-                shell_layout,
-                maps,
-                match_state,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    &match_state.sim_runtime,
-                ),
-                process_assets,
-                strings,
-                &crate::i18n::tr("VERA:SyncingOfficialInis"),
-            );
             let now = Instant::now();
             self.transfer = Some(Transfer {
                 active: Arc::new(()),
