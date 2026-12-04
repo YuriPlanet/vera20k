@@ -1,12 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="56" height="24" viewBox="0 0 56 24" lang="ar">
+<svg xmlns="http://www.w3.org/2000/svg" width="46" height="24" viewBox="0 0 46 24" lang="ar">
   <title>العربية</title>
   <style>
-    text { fill: #0969da; }
-    text:target { fill: #1f2328; font-weight: 600; }
+    svg { fill: #0969da; }
+    #current:target { fill: #1f2328; font-weight: 600; }
+    #current:target rect { display: none; }
     @media (prefers-color-scheme: dark) {
-      text { fill: #4493f8; }
-      text:target { fill: #f0f6fc; }
+      svg { fill: #4493f8; }
+      #current:target { fill: #f0f6fc; }
     }
   </style>
-  <text id="current" x="28" y="17" direction="rtl" text-anchor="middle" font-family="system-ui, sans-serif" font-size="19">العربية</text>
+  <g id="current">
+    <text x="23" y="18" direction="rtl" text-anchor="middle" font-family="Arial, sans-serif" font-size="19" textLength="42" lengthAdjust="spacingAndGlyphs">العربية</text>
+    <rect x="2" y="21" width="42" height="1"/>
+  </g>
 </svg>
