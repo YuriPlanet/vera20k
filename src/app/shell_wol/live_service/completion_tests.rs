@@ -209,6 +209,74 @@ fn a_refused_start_shows_the_lobbys_reason() {
 }
 
 #[test]
+fn temporary_room_publication_failures_retry_the_same_seats_until_acknowledged() {
+    let (mut service, input, _) = control_service(None);
+    let options: wire::Options = serde_json::from_value(
+        crate::test_fixture::json("tests/fixtures/lobby/options.json")["rooms"]["cooperative"]
+            .clone(),
+    )
+    .unwrap();
+    let receive = || {
+        let http::Request::Command {
+            id,
+            operation: "options",
+            payload,
+        } = input.try_recv().unwrap()
+        else {
+            panic!("expected room options")
+        };
+        (id, payload)
+    };
+    let now = Instant::now();
+    service.publish_room_options(options.clone());
+    let original = receive();
+    assert!(service.note_room_options_failure(original.0, http::CommandFailure::Retryable, now));
+    service.poll_room_options(now + Duration::from_secs(1));
+    assert!(input.try_recv().is_err());
+    service.poll_room_options(now + Duration::from_secs(2));
+    assert_eq!(receive(), original);
+    assert!(service.note_room_options_failure(
+        original.0,
+        http::CommandFailure::Retryable,
+        now + Duration::from_secs(2)
+    ));
+    service.poll_room_options(now + Duration::from_secs(5));
+    assert!(input.try_recv().is_err());
+    service.poll_room_options(now + Duration::from_secs(6));
+    assert_eq!(receive(), original);
+    service.complete_room_publication(original.0);
+    service.poll_room_options(now + Duration::from_secs(90));
+    assert!(input.try_recv().is_err());
+
+    service.publish_room_options(options.clone());
+    let superseded = receive();
+    assert!(service.note_room_options_failure(superseded.0, http::CommandFailure::Retryable, now));
+    let mut changed = options.clone();
+    changed.launch.options.short_game = !changed.launch.options.short_game;
+    service.publish_room_options(changed);
+    let latest = receive();
+    assert_ne!(superseded, latest);
+    service.complete_room_publication(superseded.0);
+    assert!(service.is_room_publication(latest.0));
+    service.poll_room_options(now + Duration::from_secs(90));
+    assert!(input.try_recv().is_err());
+    assert!(service.note_room_options_failure(latest.0, http::CommandFailure::Retryable, now));
+    assert!(!service.note_room_options_failure(
+        latest.0,
+        http::CommandFailure::InvalidOptions,
+        now
+    ));
+    service.poll_room_options(now + Duration::from_secs(90));
+    assert!(input.try_recv().is_err());
+    service.publish_room_options(options);
+    let leaving = receive();
+    assert!(service.note_room_options_failure(leaving.0, http::CommandFailure::Retryable, now));
+    service.room.stop_waiting();
+    service.poll_room_options(now + Duration::from_secs(90));
+    assert!(input.try_recv().is_err());
+}
+
+#[test]
 fn a_legacy_reply_can_only_retry_its_unchanged_publication_once() {
     let (mut service, input, _) = control_service(None);
     let options: wire::Options = serde_json::from_value(

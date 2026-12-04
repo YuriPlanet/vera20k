@@ -855,6 +855,8 @@ pub struct ReplayStartOptions {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReplayStartup {
     version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_inis: Option<crate::rules::room_inis::RecordedRoomRules>,
     #[serde(default)]
     native_id_prefix: Option<u32>,
     /// The raw computer slots that used the adaptive commander at frame zero.
@@ -993,6 +995,7 @@ impl ReplayStartup {
         let blueprint = MatchStartBlueprint::capture(launch, sim.session(), options)?;
         Ok(Self {
             version: REPLAY_STARTUP_VERSION,
+            room_inis: None,
             vera_commander_slots: match launch {
                 ReplayLaunchInput::MapHouses(_) => Vec::new(),
                 ReplayLaunchInput::Slots(session) => session

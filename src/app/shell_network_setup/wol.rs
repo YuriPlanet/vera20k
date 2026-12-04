@@ -404,6 +404,7 @@ fn quick_match_start(frontend: &mut FrontendState, session: &MatchSession, name:
         .is_some_and(|human| human.name.eq_ignore_ascii_case(name));
     if !session.host()
         || !second
+        || crate::app::shell_wol::quick_match::awaiting_online_picks(frontend.wol.as_ref())
         || crate::app::shell_wol::lobby::member_count(frontend.wol.as_ref()) != 2
     {
         return;

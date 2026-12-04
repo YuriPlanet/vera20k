@@ -84,10 +84,10 @@ enum WorkResult {
 }
 
 fn resource_name(resource: TransferResource) -> &'static str {
-    if resource == TransferResource::Preview {
-        "preview"
-    } else {
-        "map"
+    match resource {
+        TransferResource::Preview => "preview",
+        TransferResource::Rules => unreachable!("official rules use their read-only endpoint"),
+        TransferResource::Map | TransferResource::Seed => "map",
     }
 }
 
@@ -179,6 +179,11 @@ macro_rules! map_driver {
                             },
                         },
                     ),
+                    MapIo::OfficialRulesChunk {version, digest, offset} => {
+                        let path = format!("/v1/rulesets/{version}/{digest}?offset={offset}");
+                        let result = platform_await!(self.request(&path, None)).map(|value| downloaded_chunk(transfer, value));
+                        WorkResult::Download(result)
+                    }
                     MapIo::MapChunk {
                         resource,
                         seed_digest,

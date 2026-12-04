@@ -22,7 +22,7 @@ pub(super) fn request_start(
     maps: &Maps,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    shell_rules: &mut crate::app::shell_rules::ShellRules,
     process_assets: &mut ProcessAssets,
     strings: &Strings,
 ) -> anyhow::Result<()> {
@@ -42,6 +42,18 @@ pub(super) fn request_start(
     // C2 ignores Start while its StartGame request is pending (00B77DEC).
     if super::super::start_phase(frontend.network_setup_protocol.as_ref()).in_progress() {
         return Ok(());
+    }
+    if !crate::app::shell_wol::host_start_rules_ready(
+        frontend.wol.as_ref(),
+        &match_state.session,
+        process_assets,
+    ) {
+        return Ok(());
+    }
+    // Applying a pack can precede the next service poll. Project its Countries
+    // before consulting mode rules or consuming any Random assignments.
+    if match_state.session.room_inis().is_some() {
+        process_assets.refresh_room_countries(true, shell_rules, frontend);
     }
     if match_state.session.campaign_room().is_some() {
         return request_campaign_start(
