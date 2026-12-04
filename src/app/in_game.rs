@@ -1390,7 +1390,7 @@ impl App {
                 detail,
                 model,
             } => {
-                let replay = crate::app::match_runtime::sim_tick::flush_replay_log(state);
+                let replay = crate::app::match_runtime::sim_tick::flush_results_replay(state);
                 Self::open_score_page(
                     &state.renderer,
                     &mut state.shell_art,
@@ -1403,11 +1403,7 @@ impl App {
                     title,
                     detail,
                 );
-                state.frontend.result_replay = if state.external_launch.is_external() {
-                    None
-                } else {
-                    replay
-                };
+                state.frontend.result_replay = replay;
             }
             ScenarioExitDestination::CampaignScore {
                 title,

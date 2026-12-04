@@ -32,13 +32,36 @@ use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::assets::asset_manager::AssetManager;
 use crate::map::terrain;
 use crate::sim::production;
-use crate::sim::replay::ReplayLog;
+use crate::sim::replay::{ReplayLog, ReplayStartup};
 use crate::sim::trigger_runtime::TriggerEffect;
 use crate::sim::world::{FrameEffects, LifecycleOutput, SimFrameOutput, TickLane};
 use crate::ui::game_screen::GameScreen;
 
 /// Directory for Rust-only deterministic diagnostic logs.
 pub(crate) const REPLAYS_DIR: &str = "replays";
+
+/// A score page only needs an early flush when it can offer Watch Replay.
+/// Other diagnostic segments still flush when their match is retired.
+pub(crate) fn flush_results_replay(state: &mut AppState) -> Option<std::path::PathBuf> {
+    if state.external_launch.is_external() {
+        return None;
+    }
+    let startup = state
+        .match_state
+        .match_diagnostics
+        .replay_log
+        .as_ref()?
+        .startup
+        .as_deref()?;
+    recent_replay_map(startup)?;
+    flush_replay_log(state)
+}
+
+fn recent_replay_map(startup: &ReplayStartup) -> Option<&str> {
+    (!cfg!(all(target_arch = "wasm32", target_os = "unknown"))
+        && crate::app::recent_replays::records_mode(startup.game_mode()))
+    .then(|| startup.map_name())
+}
 
 /// Persist and consume the in-memory deterministic diagnostic log.
 ///
@@ -84,8 +107,8 @@ pub(crate) fn flush_replay_log(state: &mut AppState) -> Option<std::path::PathBu
         .replay_log
         .as_ref()
         .and_then(|log| log.standalone_startup().ok())
-        .filter(|startup| crate::app::recent_replays::records_mode(startup.game_mode()))
-        .map(|startup| startup.map_name().to_owned());
+        .and_then(recent_replay_map)
+        .map(str::to_owned);
     let path = write_replay_log(&mut active.match_diagnostics, session_tick)?;
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     if let Some(map_name) = replay_map {

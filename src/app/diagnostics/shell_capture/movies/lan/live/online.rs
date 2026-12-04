@@ -6,6 +6,7 @@ use super::*;
 use crate::app::diagnostics::shell_capture::LiveOnlineConfig;
 use crate::app::maps::Maps;
 use crate::app::strings::Strings;
+use crate::sim::scenario_session::ScenarioGameMode;
 use crate::ui::wol_lobby;
 
 mod watch;
@@ -33,6 +34,9 @@ enum RoundPhase {
     HoldFailureGuest,
     EndRound,
     Results,
+    ReplayFromScore,
+    ReplayReturn,
+    ReplayHistory,
     Returning,
     LeaveRoom,
     LeaveLobby,
@@ -52,6 +56,7 @@ pub(super) struct LiveRoundFlow {
     latency_failure: Option<String>,
     menu_return: Option<Value>,
     result_rows: Vec<[String; 5]>,
+    replay_path: Option<PathBuf>,
     abort: Option<super::super::super::abort_return::AbortReturnInput>,
     route: Vec<Value>,
     last_refresh: Instant,
@@ -97,6 +102,7 @@ impl LiveRoundFlow {
             latency_failure: None,
             menu_return: None,
             result_rows: Vec::new(),
+            replay_path: None,
             abort: None,
             route: Vec::new(),
             last_refresh: Instant::now(),
@@ -719,6 +725,12 @@ impl LiveRoundFlow {
                     return Ok(());
                 }
                 if core.host() {
+                    if self.online_config().replay_opponent.is_some() {
+                        state.frontend.room_limits.players = 2;
+                        state.frontend.room_limits.spectators = false;
+                        state.frontend.wol_room_unranked = true;
+                        state.frontend.wol_room_watching = wol_lobby::RoomWatching::Off;
+                    }
                     let layout = crate::app::shell_wol::lobby::layout(
                         state.frontend.wol.as_ref(),
                         &state.renderer.gpu,
@@ -900,6 +912,18 @@ impl LiveRoundFlow {
                     return Ok(());
                 }
                 let session = &state.match_state.session;
+                if let Some(opponent) = self.online_config().replay_opponent.as_deref()
+                    && let Some(launch) = session.network_setup()
+                {
+                    let account = &self.online_config().account;
+                    ensure!(
+                        launch.humans.iter().all(|human| {
+                            human.name.eq_ignore_ascii_case(account)
+                                || human.name.eq_ignore_ascii_case(opponent)
+                        }),
+                        "replay test room contains a player other than the two capture guests"
+                    );
+                }
                 let ready = session.network_setup().is_some_and(|launch| {
                     launch.humans.len() == self.players()
                         && launch.humans.iter().enumerate().all(|(i, human)| {
@@ -960,6 +984,13 @@ impl LiveRoundFlow {
                     self.phase != RoundPhase::QuickMatch || self.quick_match_room.is_some(),
                     "Quick Match reached gameplay before its room was checked"
                 );
+                if self.online_config().replay_opponent.is_some() {
+                    ensure!(
+                        crate::app::shell_wol::online_match_id(state.frontend.wol.as_ref())
+                            .is_some(),
+                        "online replay test reached gameplay without a live match ID"
+                    );
+                }
                 core.startup = Some(startup_receipt(&state.frontend.wol, &state.match_state)?);
                 if let Some(run) = core.cooperative.as_mut() {
                     run.match_loaded(&state.match_state.session);
@@ -1269,14 +1300,36 @@ impl LiveRoundFlow {
                 self.current_round.as_mut().context("completed round")?["result"]["displayed_table_rows"] =
                     json!(self.result_rows);
                 self.current_round.as_mut().context("completed round")?["terminal_simulation"] =
-                    terminal_simulation_receipt(&state.match_state)?;
+                    terminal_simulation_receipt(
+                        &state.match_state,
+                        state.frontend.result_replay.as_deref(),
+                    )?;
+                let check_replay = self
+                    .config
+                    .as_ref()
+                    .is_some_and(|config| config.replay_opponent.is_some());
+                let button = if check_replay {
+                    let path = state
+                        .frontend
+                        .result_replay
+                        .clone()
+                        .context("online score has no saved replay")?;
+                    ensure!(
+                        ReplayLog::inspect(&path)?.1 == ScenarioGameMode::Wol,
+                        "results replay does not record an online match"
+                    );
+                    self.replay_path = Some(path);
+                    crate::ui::score_shell::WATCH_REPLAY
+                } else {
+                    crate::ui::score_shell::CONTINUE_BUTTON
+                };
                 let rect = crate::app::frontend::shell_layout::score_layout(
                     &state.renderer.gpu,
                     state.shell_layout.wide(),
                 )
                 .page
-                .button_rect(crate::ui::score_shell::CONTINUE_BUTTON)
-                .context("score Continue")?;
+                .button_rect(button)
+                .context("score action button")?;
                 set_window_pointer_to_rect_center(
                     &state.renderer,
                     &state.frontend.screen,
@@ -1290,8 +1343,75 @@ impl LiveRoundFlow {
                     &state.renderer.gpu,
                     &mut state.match_state.input,
                 );
-                self.record(frame, "Real multiplayer results acknowledged");
-                self.phase = RoundPhase::Returning;
+                if check_replay {
+                    ensure!(
+                        state.frontend.shell_exit.is_some(),
+                        "Watch Replay did not leave the online score page"
+                    );
+                    self.record(frame, "Watch Replay selected on actual online results");
+                    self.phase = RoundPhase::ReplayFromScore;
+                } else {
+                    self.record(frame, "Real multiplayer results acknowledged");
+                    self.phase = RoundPhase::Returning;
+                }
+            }
+            RoundPhase::ReplayFromScore => {
+                let diagnostics = &state.match_state.match_diagnostics;
+                if let Some(error) = diagnostics.playback_failure() {
+                    bail!("online results replay failed: {error}");
+                }
+                ensure!(
+                    state.frontend.replay_from_shell || state.frontend.shell_exit.is_some(),
+                    "online results replay closed before playback finished"
+                );
+                if state.frontend.screen == GameScreen::InGame {
+                    let runtime = state
+                        .match_state
+                        .sim_runtime
+                        .runtime()
+                        .context("replay world")?;
+                    if let Some(verified) = diagnostics.playback_verification(runtime)? {
+                        ensure!(
+                            verified.ticks > 0 && verified.checked_hashes > 0,
+                            "online results replay verified no recorded state"
+                        );
+                        self.current_round.as_mut().context("completed round")?["replay"] = json!({
+                            "file":self.replay_path,
+                            "ticks":verified.ticks,
+                            "checked_hashes":verified.checked_hashes,
+                            "final_tick":verified.final_tick,
+                            "final_state_hash":verified.final_state_hash,
+                        });
+                        self.record(frame, "Results replay verified through its recorded ending");
+                        App::leave_shell_replay(state);
+                        MoviesCapture::restore_neutral_pointer(
+                            &state.renderer.gpu,
+                            &mut state.match_state.input,
+                        );
+                        self.phase = RoundPhase::ReplayReturn;
+                    }
+                }
+            }
+            RoundPhase::ReplayReturn | RoundPhase::ReplayHistory
+                if rendered == PresentedShell::Replays
+                    && MoviesCapture::slide_settled(&state.frontend, ShellSlideKind::Replays) =>
+            {
+                if self.phase == RoundPhase::ReplayReturn {
+                    App::close_replays(state);
+                    self.phase = RoundPhase::MainReturn;
+                } else {
+                    let path = self.replay_path.as_ref().context("online replay path")?;
+                    let row = state.frontend.recent_replays.iter().position(|entry| &entry.path == path)
+                        .context("the online match is missing from the Replays list opened from the main menu")?;
+                    let mut round = self.current_round.take().context("completed round")?;
+                    round["replay"]["history_row"] = json!(row + 1);
+                    self.record(
+                        frame,
+                        "Main Menu Replays shows the same completed online match",
+                    );
+                    self.rounds.push(round);
+                    self.phase = RoundPhase::Finished;
+                }
             }
             RoundPhase::Results
                 if self
@@ -1560,7 +1680,15 @@ impl LiveRoundFlow {
                     frame,
                     "Settled Main Menu and acknowledged quiescent cleanup observed",
                 );
-                self.phase = RoundPhase::Finished;
+                if self.replay_path.is_some() {
+                    click_main_menu(
+                        state,
+                        crate::ui::main_menu_shell::MainMenuControlId::Replays,
+                    )?;
+                    self.phase = RoundPhase::ReplayHistory;
+                } else {
+                    self.phase = RoundPhase::Finished;
+                }
             }
             _ => {}
         }
@@ -1580,7 +1708,7 @@ impl LiveRoundFlow {
                 && self.rounds.len()
                     == if self.profile.is_some() {
                         0
-                    } else if self.failure_prefix_written {
+                    } else if self.failure_prefix_written || self.replay_path.is_some() {
                         1
                     } else {
                         2
@@ -1593,7 +1721,7 @@ impl LiveRoundFlow {
         );
         ensure!(
             self.failure_prefix_written || self.menu_return.is_some(),
-            "successful rematch capture did not return to the settled Main Menu"
+            "successful network capture did not return to the settled Main Menu"
         );
         Ok(
             json!({"target":if self.config.is_some() {"online-live"} else {"lan-live"},
@@ -1604,7 +1732,7 @@ impl LiveRoundFlow {
             "players":self.players(),"required_frames":self.config.as_ref().map_or(300, |config|config.frames),"simple_input":self.config.as_ref().is_none_or(|config|config.simple_input),
             "failure_prefix":self.config.as_ref().and_then(|config|config.failure_prefix_output.as_ref()),
             "profile_check":self.profile.as_ref().map(|profile|profile.receipt()).transpose()?,
-            "scope":if self.profile.is_some() { "host-only actual map/page/combo/Back/Create profile reconstruction followed by settled Menu; no match or30-human acceptance claim" } else if self.config.as_ref().is_some_and(|config|config.ai.is_some()) { "two one-human/one-CPU games with ordinary AI dropdown input, actual CPU House/activity, local command/checksum progress, actual B6 Leave, lobby rematch and acknowledged Main Menu return; results are recorded only when shown, with no cross-client determinism claim" } else if self.failure_prefix_written && self.config.is_none() { "real300-frame CRC and strong-hash prefix, external scoped FRAMEINFO corruption, actual checksum CE Stop and settled LAN lobby cleanup" } else if self.failure_prefix_written { "real300-frame command/checksum prefix, externally terminated peer, expected ordinary connection timeout/removal or Quit, and authenticated lobby return" } else { "two complete games with tactical input, shared simulation checksums, Observe defeat, real results, lobby rematch and settled Main Menu return; unit scale is measured from each runtime snapshot" },
+            "scope":if self.replay_path.is_some() { "one live online game, verified Watch Replay from results, acknowledged logout and the same match in Main Menu Replays" } else if self.profile.is_some() { "host-only actual map/page/combo/Back/Create profile reconstruction followed by settled Menu; no match or30-human acceptance claim" } else if self.config.as_ref().is_some_and(|config|config.ai.is_some()) { "two one-human/one-CPU games with ordinary AI dropdown input, actual CPU House/activity, local command/checksum progress, actual B6 Leave, lobby rematch and acknowledged Main Menu return; results are recorded only when shown, with no cross-client determinism claim" } else if self.failure_prefix_written && self.config.is_none() { "real300-frame CRC and strong-hash prefix, external scoped FRAMEINFO corruption, actual checksum CE Stop and settled LAN lobby cleanup" } else if self.failure_prefix_written { "real300-frame command/checksum prefix, externally terminated peer, expected ordinary connection timeout/removal or Quit, and authenticated lobby return" } else { "two complete games with tactical input, shared simulation checksums, Observe defeat, real results, lobby rematch and settled Main Menu return; unit scale is measured from each runtime snapshot" },
             "returned_to_menu":self.menu_return.is_some(),"menu_return":self.menu_return,
             "rounds":self.rounds,"route":self.route}),
         )
