@@ -38,6 +38,21 @@ its supported features need.
 
 ## The Ares setting
 
+Ares has no master switch of its own in the original: mounting `ares.mix` plays it. VERA
+follows NPatch's three layers: the game's data master switch, the launch setting below, and
+the automatic key detection.
+
+```ini
+[General]
+Ares=yes
+```
+
+`[General] Ares=` is the data master switch. `yes` plays Ares with its default values even
+when no Ares key is present; `no` keeps them off even when one is; absent leaves the answer
+to the keys. The key is a plain read, so its own presence never turns Ares on, and the log
+names it when it decides. A mounted `ares.mix` still plays Ares under `Ares=no`: its INIs
+are already read the Ares way.
+
 **Options → Game Options → Ares** (`[VERA] Ares=` in VERA.INI) chooses how a start
 treats Ares. Like the mod, it is read at start and holds until the next one:
 

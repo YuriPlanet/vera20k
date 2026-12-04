@@ -26,7 +26,7 @@ HTTPS 服务在同样的加载与命令交接之前提供本场比赛的中继�
 
 每场新的局域网或在线对局还会依据冻结的启动来源与房间当前选项重建可变规则，包括加载前显示的国家/颜色选择，以及随机地图协议与生成所用的规则。上一张地图的标量或额外类型不能成为下一个房间的默认值。离线读档保留原版的保留式重置。无需更改数据包：混合构建沿用既有拒绝，回滚恢复早先的保留行为。
 
-Ares 是否参与对局由同一组数据决定：规则、模式与地图，所选 mod 是否加载 `ares.mix`，以及玩家的 [Ares 设置](ares.md#the-ares-setting)。规则协议覆盖决定由哪个游戏开局的部分，对局开始则覆盖决定 Ares 是否参与的部分（[见下](#room-rules)）。选择 **No mod** 且设置为“自动”时，安装目录中的 `ares.mix` 被忽略，游戏保留原版的存档顺序与 INI 读取器。选中的 mod 可以加载自己的 `ares.mix`，或使用安装副本；该游戏的 INI 与规则按 Ares 方式读取。没有它时，Ares 只能靠规则、模式或地图中的 Ares 键参与，且按原版方式读取（[Ares](ares.md)）。加载 `ares.mix` 的游戏会在规则摘要中多加一个字节，因此其摘要与不加载时读取同样文件所得不同；不加载的游戏不加任何东西。同一构建上的玩家得到相同答案。旧版本——包括选择 No mod 却加载了已安装 `ares.mix` 的版本——会被既有构建检查拒绝。回滚恢复该构建早先的选择与 INI 读取。Ares 不需要构建特性；已退役的 `ares` 特性的 `false` 只保留在回放与存档的规则哈希中（`RuleSet::simulation_config_hash`）。Phobos 是否参与由同样的规则、模式与地图决定（[Phobos 开关](phobos.md#the-phobos-switch)），且不向摘要添加任何东西，因此同一构建上的玩家答案相同；旧构建由构建检查拒绝。
+Ares 是否参与对局由同一组数据决定：规则、模式与地图，所选 mod 是否加载 `ares.mix`，以及玩家的 [Ares 设置](ares.md#the-ares-setting)。规则协议覆盖决定由哪个游戏开局的部分，对局开始则覆盖决定 Ares 是否参与的部分（[见下](#room-rules)）。选择 **No mod** 且设置为“自动”时，安装目录中的 `ares.mix` 被忽略，游戏保留原版的存档顺序与 INI 读取器。选中的 mod 可以加载自己的 `ares.mix`，或使用安装副本；该游戏的 INI 与规则按 Ares 方式读取。没有它时，Ares 只能靠规则、模式或地图中的 Ares 键参与，且按原版方式读取（[Ares](ares.md)）。加载 `ares.mix` 的游戏会在规则摘要中多加一个字节，因此其摘要与不加载时读取同样文件所得不同；不加载的游戏不加任何东西。同一构建上的玩家得到相同答案。旧版本——包括选择 No mod 却加载了已安装 `ares.mix` 的版本——会被既有构建检查拒绝。回滚恢复该构建早先的选择与 INI 读取。Ares 不需要构建特性；已退役的 `ares` 特性的 `false` 只保留在回放与存档的规则哈希中（`RuleSet::simulation_config_hash`）。Phobos 是否参与由同样的规则、模式与地图决定（[Phobos 开关](phobos.md#the-phobos-switch)）；规则部件会点名答案与玩家的启动设置（`settings.phobos`、`settings.ini.VERA.Phobos`），因此同一构建上的两场游戏要么一致，要么因规则被拒。旧构建由构建检查拒绝。
 
 规则协议是进程内各规则来源的一份摘要（`ProcessAssets::multiplayer_rules_digest`）。选择 **No mod** 时，可选的 `langrule.ini` 既不加载，也不进入协议或改动文件检查，即使它来自语言压缩包。所选 mod 保留该层并加以比较。翻译后的 `.csf` 文本仍会加载。混合构建由既有构建检查拒绝；回滚恢复该构建的 LANGRULE 选择。
 
@@ -225,6 +225,8 @@ VERA 房间的房主还可以从访客所在的行设置其阵营、颜色、起
 启动器探针与房间会比较开局规则是否启用 Kratos。命名的规则部件是 `settings.kratos: true`。Kratos 关闭时，协议字节与规则部件都保持原样。最终开局还会比较已加载的场景，因为它可能改变可用步兵及其美术。Kratos 启用时，客户端会点名它。较早的大厅可以忽略可选的登录细节 `kratos`。较旧的客户端与回滚后的客户端沿用既有的版本与规则检查；不一致即拒绝开局。
 
 NPatch 遵循同一规则，既有其启动设置，也有其数据答案。规则部件是 `settings.npatch`（任何 NPatch 功能或修复参与）与 `settings.npatch_fixes`（NPExt 修复链参与）；`settings.ini.VERA.NPatch` 携带启动器复制的 VERA.INI 值。启动协议字节携带同样两个生效答案。没有 NPatch 且为 Auto 的游戏不添加任何内容，保留以前的形态。On 与 Off 通过启动规则实际参与的内容比较；改变答案的地图或模式在已加载对局的开局处比较。含无 NPatch 设置构建的混合房间会被构建检查拒绝，回滚则读取其旧的纯数据答案。
+
+Phobos 遵循同一规则，既有其启动设置，也有其数据答案。规则部件是 `settings.phobos`（Phobos 参与启动规则），`settings.ini.VERA.Phobos` 携带启动器复制的 VERA.INI 值。Phobos 关闭时该部件省略 `settings.phobos`，如同没有该开关的游戏；约定 INI 始终点名该设置。`Vera-Changes` 头在启动规则启用它时点名 `phobos: true`；开启它的模式或地图会在已加载对局的开局处像 Kratos 一样被点名。答案本身来自每个玩家加载的相同规则、模式与地图，因此同一构建无需新的启动字段就能得到同一答案。含无 Phobos 设置构建的混合房间会被构建检查拒绝，回滚则读取其旧的纯数据答案。
 
 [RA2 模式](ra2-mode.md)（`[VERA] RA2Mode=` 或 `-ra2`）也不是房间规则：每个游戏在开局时读取，它会给规则摘要加上自己的字（`ProcessAssets::multiplayer_rules_digest`），并给规则部件加上 `ra2: true`，因此 RA2 模式的玩家会在《尤里的复仇》玩家的房间里被拒，其游戏会点名该设置。它的 `Vera-Changes` 头写 `ini_roots: true`——大厅与较旧游戏已知的键，因此不交换新内容；本版本的 `LobbyChangeIniRoots` 文本会连带 INI 文件点名 RA2 模式。较旧的游戏不读取 RA2 模式，玩《尤里的复仇》；它是另一个构建，会先被构建检查拒绝。
 

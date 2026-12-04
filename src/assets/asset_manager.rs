@@ -455,6 +455,10 @@ pub struct AssetManager {
     /// and `RuleSet::npatch_fixes` in every game whose rules this manager
     /// selects.
     npatch_setting: crate::util::npatch_launch::NpatchSetting,
+    /// VERA: the player's Phobos setting this game opened with
+    /// (`util::phobos_launch::PhobosSetting`). It decides `RuleSet::phobos` in
+    /// every game whose rules this manager selects.
+    phobos_setting: crate::util::phobos_launch::PhobosSetting,
     /// VERA: names every lookup reads from fixed archives alone
     /// ([`Self::pin_names`]); `None` reads all names as found.
     pinned_names: Option<PinnedNames>,
@@ -492,6 +496,7 @@ impl Clone for AssetManager {
             ares_setting: self.ares_setting,
             kratos_setting: self.kratos_setting,
             npatch_setting: self.npatch_setting,
+            phobos_setting: self.phobos_setting,
             pinned_names: self.pinned_names.clone(),
         }
     }
@@ -821,6 +826,11 @@ impl AssetManager {
         self.npatch_setting
     }
 
+    /// The player's Phobos setting this game opened with.
+    pub fn phobos_setting(&self) -> crate::util::phobos_launch::PhobosSetting {
+        self.phobos_setting
+    }
+
     /// Read the launch's Kratos setting before the game's rules are selected.
     /// A launch does this once, from the Options profile, as it sets the Ares
     /// setting when it opens its archives.
@@ -831,6 +841,11 @@ impl AssetManager {
     /// Read the launch's NPatch setting before the game's rules are selected.
     pub fn set_npatch_setting(&mut self, setting: crate::util::npatch_launch::NpatchSetting) {
         self.npatch_setting = setting;
+    }
+
+    /// Read the launch's Phobos setting before the game's rules are selected.
+    pub fn set_phobos_setting(&mut self, setting: crate::util::phobos_launch::PhobosSetting) {
+        self.phobos_setting = setting;
     }
 
     /// Whether the Ares setting Auto mounts `ares.mix` for this game: a mod
@@ -890,6 +905,7 @@ impl AssetManager {
             ares_setting: Default::default(),
             kratos_setting: Default::default(),
             npatch_setting: Default::default(),
+            phobos_setting: Default::default(),
             pinned_names: None,
         })
     }
@@ -1013,11 +1029,7 @@ impl AssetManager {
         // — a ra2 launch plays the base game, not a mod's md expansion stack.
         let ra2_names = ArchiveNames::ra2();
         let ra2_mode = crate::util::ra2_launch::enabled();
-        let archive_names = if ra2_mode {
-            &ra2_names
-        } else {
-            archive_names
-        };
+        let archive_names = if ra2_mode { &ra2_names } else { archive_names };
         // RA2 shipped movies/maps as a numbered family from the discs
         // (MOVIES01.., MAPS01..), not YR's single index-3 slot. The wildcard
         // mode mounts the whole family, so use it for a ra2 launch unless the
@@ -3142,6 +3154,7 @@ mod tests {
             ares_setting: Default::default(),
             kratos_setting: Default::default(),
             npatch_setting: Default::default(),
+            phobos_setting: Default::default(),
             pinned_names: None,
         };
         manager.rebuild_indexes();
@@ -3184,6 +3197,7 @@ mod tests {
             ares_setting: Default::default(),
             kratos_setting: Default::default(),
             npatch_setting: Default::default(),
+            phobos_setting: Default::default(),
             pinned_names: None,
         };
         manager.rebuild_indexes();

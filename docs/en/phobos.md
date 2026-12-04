@@ -5,23 +5,44 @@ Phobos DLL and is not general mod support.
 
 ## The Phobos switch
 
-Four of these extensions are in every build, the release build too, and play in a game whose rules,
+Five of these extensions are in every build, the release build too, and play in a game whose rules,
 mode or map hold one of their keys. Such a key turns Phobos on for that game, as loading Phobos.dll
 would, and the game's log names it, e.g.
 `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`.
 `AllowParallelAIQueues`, which Ares reads too, turns neither extension on. Retail data holds no
 such key, so a retail game plays as the original. A save, a replay and every player in an online
 match reach the same answer from the same rules, mode and map
-([Networking](Networking.md)). The four are:
+([Networking](Networking.md)). The five are:
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
 - [AI spare power](phobos-power-surplus.md)
 - [Target zone scan](phobos-target-zone.md)
+- The image swap (`[General] ArtImageSwap`)
 
 The rest is not ported yet, so no build has it. Its code is still behind
 `cfg(feature = "phobos")`, which is no Cargo feature any more; each piece moves into every build
-behind the Phobos switch as it is ported.
+behind the Phobos switch as it is ported. That switch has NPatch's three layers: the keys above,
+the game's data master switch and the launch setting.
+
+```ini
+[General]
+Phobos=yes
+```
+
+`[General] Phobos=` is the data master switch. `yes` plays the Phobos pieces every build has,
+their default values included, even when no Phobos key is present; `no` keeps them off even when
+one is; absent leaves the answer to the keys. The key is a plain read, so its own presence never
+turns Phobos on, and the log names the deciding input.
+
+**Options → Game Options → Extensions → Phobos** (`[VERA] Phobos=` in VERA.INI) is the
+stronger, outer answer for a whole launch: **On** plays every such piece, its default values
+included, **Off** plays none, so a Phobos mod reads as the original game, and **Auto**, the
+default, leaves the answer to the data. The processed rules carry the setting and the pass reads,
+so a save, a replay and every peer decide the same answer, and the effective switch is part of the
+network agreement (`settings.phobos`, `[VERA] Phobos=` in the agreed INI). On reaches only the
+pieces every build compiles: the code still behind the build feature runs without asking the
+switch.
 
 Phobos is independent of Ares and NPatch and needs neither, since both are
 in every build and a game's data switches them on ([Ares](ares.md),
