@@ -30,6 +30,16 @@ A new profile starts in Yuri's Revenge.
   computer players get the difficulty values Red Alert 2 has built in; and the
   health bars, rank and ammo pips use Red Alert 2's frames.
 
+## Computers against the humans
+
+Each time a computer deploys its MCV into a Construction Yard, whatever
+`[AI] Paranoid=` says, the computers ally with one another and turn on every
+human player, where the mode allows alliances (`AlliesAllowed=`, or
+Cooperative), no computer is on a team, and `AINearestEnemy=` is off. Red
+Alert 2's lobbies have no teams: in RA2 Mode they are a VERA extension, and
+computers start on none in every lobby. A remembered skirmish setup may put a
+computer back on a team, and then the teams hold.
+
 ## Online
 
 RA2 Mode is part of your game's rules, which players compare before a match.
