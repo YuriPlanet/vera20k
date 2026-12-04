@@ -103,6 +103,8 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertIn('data-tip="${MONO(label)}"', html)
             self.assertIn(".d-outline button{flex:0 0 auto", html)
             self.assertIn(".d-outline{padding:10px 30px;max-height:74px;flex-wrap:wrap", html)
+            self.assertNotIn("h1 .cursor{display:none}", html)
+            self.assertIn("h1 .cursor{display:inline-block", html)
 
 
 if __name__ == "__main__":
