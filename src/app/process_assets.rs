@@ -1678,6 +1678,60 @@ mod tests {
     use crate::assets::asset_manager::AssetManager;
 
     #[test]
+    fn official_online_tank_price_overrides_both_personal_copies_but_maps_can_change_it() {
+        use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};
+        use crate::assets::asset_manager::test_support::audio_test_install;
+        use crate::rules::{ini_parser::IniFile, process_owner::NativeScenarioRulesPrefix, room_inis::OfficialRuleset};
+        let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text("tests/fixtures/lobby/official_ruleset.json")).unwrap();
+        let official: OfficialRuleset = serde_json::from_value(fixture["pin"].clone()).unwrap();
+        let downloaded = fixture["pack"].as_str().unwrap().as_bytes();
+        let original = b"[VehicleTypes]\n0=TESTTANK\n[TESTTANK]\nCost=900\n";
+        let inputs = [("rulesmd.ini", &original[..]), ("artmd.ini", &b"[TESTTANK]\nVoxel=yes\n"[..]), ("aimd.ini", &b"[AI]\nValue=1\n"[..]), ("mpbattlemd.ini", &b"[General]\nMaximumCheerRate=12\n"[..])];
+        let launch: serde_json::Value = serde_json::from_str(crate::test_fixture::text("tools/map_observation.command-bar.example.json")).unwrap();
+        for (host, personal_price) in [(true, 321), (false, 777)] {
+            let dir = audio_test_install(if host { "official-price-host" } else { "official-price-guest" });
+            let mut retail = inputs;
+            if !host { retail[0].1 = b"[VehicleTypes]\n0=TESTTANK\n[TESTTANK]\nCost=444\n"; }
+            std::fs::write(dir.path().join("expandmd01.mix"), crate::map::source::test_support::make_new_format_mix_bytes(&retail)).unwrap();
+            let personal = format!("[VehicleTypes]\n0=TESTTANK\n[TESTTANK]\nCost={personal_price}\n");
+            let path = dir.path().join("rulesmd.ini");
+            std::fs::write(&path, &personal).unwrap();
+            let assets = AssetManager::with_mod(dir.path(), None, MediaArchiveMode::STOCK_DIGITAL).unwrap();
+            let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+            process.initialize_sources_if_needed(&assets).unwrap();
+            process.return_from_loading(assets);
+            let mut setup: crate::skirmish_launch::SkirmishLaunchSession = serde_json::from_value(launch["launch"].clone()).unwrap();
+            setup.mode.override_file = "MPBattleMD.ini".into();
+            let mut session = MatchSession::default();
+            session.enter_network(NetworkReturnContext::Wol);
+            session.accept_network_setup(setup, host, None, false).unwrap();
+            session.select_official_ruleset(official.clone()).unwrap();
+            assert!(!process.sync_room_inis(&session).unwrap());
+            let local = official.local_pack(process.manager().unwrap(), "MPBattleMD.ini").unwrap();
+            assert_eq!(local.is_some(), host);
+            let pack = local.unwrap_or_else(|| official.verify_download(downloaded, "MPBattleMD.ini").unwrap());
+            let mut substituted = downloaded.to_vec();
+            substituted[12] ^= 1;
+            assert!(official.verify_download(&substituted, "MPBattleMD.ini").is_err());
+            session.accept_room_inis(std::sync::Arc::new(pack)).unwrap();
+            assert!(process.sync_room_inis(&session).unwrap());
+            let price = |process: &mut ProcessAssets, map: &str| {
+                let owner = process.native_rules_mut_with_tile_cache().0.unwrap();
+                owner.reset_for_network_match().unwrap();
+                let rules = owner.load_scenario(NativeScenarioRulesPrefix::NonCampaign(None), &IniFile::from_str(map)).unwrap();
+                let rules = rules.rules();
+                rules.cost_of(rules.object("TESTTANK").unwrap(), None)
+            };
+            assert_eq!(price(&mut process, ""), 900);
+            assert_eq!(price(&mut process, "[TESTTANK]\nCost=650\n"), 650);
+            session.leave_network();
+            assert!(process.sync_room_inis(&session).unwrap());
+            assert_eq!(price(&mut process, ""), personal_price);
+            assert_eq!(std::fs::read_to_string(path).unwrap(), personal);
+        }
+    }
+
+    #[test]
     fn host_inis_two_installations_play_one_room_then_restore_their_own_rules() {
         use crate::assets::asset_manager::test_support::audio_test_install;
         use crate::rules::{
