@@ -395,8 +395,15 @@ pub(crate) fn collect_area(
                 air_impact,
                 impact_z,
             };
-            let spread_cell =
-                collector.prepare_cell(dx, dy, warhead, &mut context, &mut Some(prelude));
+            let buildings = world.substrate.wall_buildings(&world.interner, rules);
+            let spread_cell = collector.prepare_cell(
+                dx,
+                dy,
+                warhead,
+                Some(buildings),
+                &mut context,
+                &mut Some(prelude),
+            );
             let detached_cell = spread_cell.detached_cell(&context);
             (spread_cell, detached_cell)
         };

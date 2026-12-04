@@ -26,6 +26,83 @@ use crate::sim::world::world_commands::begin_wall_sale;
 use crate::sim::world::{FrameEffects, UninitContext};
 
 impl Simulation {
+    /// Building440F6C..44115E and Building445AE1..445C73 update the ends
+    /// of the configured gates and the four sides of a wall tower.
+    pub(in crate::sim::world) fn refresh_building_walls(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        removing: bool,
+    ) {
+        use crate::sim::cell_kernel::WallBuildingRoles;
+        use crate::sim::overlay_grid::{WallPointerTarget, refresh_wall_connections};
+        use crate::sim::world::SimulationWallRuntimeHost;
+
+        let Some(building) = self
+            .substrate
+            .entities
+            .get(id)
+            .filter(|entity| entity.category() == EntityCategory::Structure)
+        else {
+            return;
+        };
+        let Some(type_id) = self.interner.try_resolve(building.type_ref()) else {
+            return;
+        };
+        let roles = WallBuildingRoles::for_type(rules, type_id);
+        let east_west_gate = roles.gdi_ew || roles.nod_ew;
+        let north_south_gate = roles.gdi_ns || roles.nod_ns;
+        if !(roles.tower || east_west_gate || north_south_gate) {
+            return;
+        }
+        let origin = (building.position.rx() as i16, building.position.ry() as i16);
+        let playfield_bounds = self.playfield_bounds();
+        let (Some(grid), Some(terrain)) = (
+            self.map.overlay_grid.as_mut(),
+            self.map.resolved_terrain.as_mut(),
+        ) else {
+            return;
+        };
+        let origin = if removing {
+            origin
+        } else {
+            terrain.native_cell_coord(terrain.native_cell_identity(origin))
+        };
+        let registry = rules.overlay_registry();
+        let mut host = SimulationWallRuntimeHost {
+            buildings: self.substrate.wall_buildings(&self.interner, rules),
+            dirty_cells: &mut self.dirty_cells,
+            zone_grid: &mut self.map.zone_grid,
+            path_grid: &mut self.map.path_grid,
+            bridge_state: self.map.bridge_state.as_ref(),
+            playfield_bounds,
+        };
+        let mut update = |(dx, dy): (i16, i16)| {
+            let cell = terrain
+                .native_cell_identity((origin.0.wrapping_add(dx), origin.1.wrapping_add(dy)));
+            let target = WallPointerTarget::from_cell(terrain, cell);
+            refresh_wall_connections(grid, registry, terrain, target, &mut host);
+        };
+        if roles.tower {
+            let neighbors = if removing {
+                [(0, -1), (1, 0), (0, 1), (-1, 0)]
+            } else {
+                [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            };
+            for offset in neighbors {
+                update(offset);
+            }
+        }
+        if east_west_gate {
+            update((-1, 0));
+            update((3, 0));
+        }
+        if north_south_gate {
+            update((0, -1));
+            update((0, 3));
+        }
+    }
+
     /// None delegates nonwalls to the existing class/generic Reveal path,
     /// after [`Self::clear_site_before_building_unlimbo`] has removed what
     /// they stand on. The native wall arm never reaches Building's live
@@ -543,6 +620,7 @@ impl Simulation {
                 if let Some(wall) = begin_wall_sale(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
+                    &self.substrate,
                     &self.interner,
                     &self.session,
                     &mut self.sound_events,

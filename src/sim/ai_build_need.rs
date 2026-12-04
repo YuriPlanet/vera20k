@@ -469,6 +469,7 @@ fn sell_node(
         if let Some(wall) = begin_wall_sale(
             sim.playfield_bounds(),
             sim.playfield_size_height(),
+            &sim.substrate,
             &sim.interner,
             &sim.session,
             &mut sim.sound_events,

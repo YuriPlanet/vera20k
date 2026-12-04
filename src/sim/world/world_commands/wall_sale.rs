@@ -146,6 +146,7 @@ pub(crate) struct SoldWall {
 pub(crate) fn begin_wall_sale(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
+    substrate: &crate::sim::world::ObjectSubstrate,
     interner: &StringInterner,
     session: &ScenarioSession,
     sounds: &mut FrameChannel<SimSoundEvent>,
@@ -234,6 +235,7 @@ pub(crate) fn begin_wall_sale(
     for (dx, dy) in CROSS {
         let visit = {
             let mut host = SimulationWallRuntimeHost {
+                buildings: substrate.wall_buildings(interner, rules),
                 dirty_cells: dirty_cells,
                 zone_grid: &mut map.zone_grid,
                 path_grid: &mut map.path_grid,
@@ -247,7 +249,7 @@ pub(crate) fn begin_wall_sale(
                     map.resolved_terrain.as_ref(),
                     i32::from(rx) + dx,
                     i32::from(ry) + dy,
-                    Some(&mut host),
+                    &mut host,
                 )
             })
         };
@@ -341,6 +343,7 @@ impl Simulation {
         let Some(wall) = begin_wall_sale(
             self.playfield_bounds(),
             self.playfield_size_height(),
+            &self.substrate,
             &self.interner,
             &self.session,
             &mut self.sound_events,
