@@ -88,7 +88,6 @@ impl Fixture {
 /// `Parser<BYTE,3>` rejects (two channels, or one above 255), like an unknown
 /// techno, leaves `[AudioVisual]`'s value. `AirstrikeLineZAdjust` is read from
 /// `[AudioVisual]` too.
-#[cfg(feature = "phobos")]
 #[test]
 fn airstrike_line_color_resolves_from_the_owner_type_then_the_global() {
     use crate::rules::ini_parser::IniFile;
@@ -119,6 +118,38 @@ fn airstrike_line_color_resolves_from_the_owner_type_then_the_global() {
         );
     }
     assert_eq!(rules.general.airstrike_line_z_adjust, -5);
+}
+
+#[test]
+fn airstrike_laser_target_color_resolves_from_the_strike_owner_type_then_the_global() {
+    use crate::rules::ini_parser::IniFile;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[AudioVisual]\nLaserTargetColor=0\n\
+         [InfantryTypes]\n0=RED\n1=GREEN\n\
+         [RED]\nLaserTargetColor=1\n[GREEN]\nLaserTargetColor=2\n",
+    ))
+    .unwrap();
+    assert!(rules.phobos(), "the per-type key turns Phobos on");
+    let mut sim = Simulation::new();
+    for (id, name) in [(1, "RED"), (2, "GREEN")] {
+        let ty = sim.interner_mut_for_test().intern(name);
+        let mut techno = GameEntity::test_default(id, name, "Americans", 10, 10);
+        techno.set_type_ref_for_test(ty);
+        sim.entities_mut_for_test().insert(techno);
+    }
+    let mut marker = GameEntity::test_default(3, "MARKER", "Americans", 10, 10);
+    marker.seldom.airstrike.link = Some(1);
+    sim.entities_mut_for_test().insert(marker);
+    assert_eq!(
+        airstrike_laser_target_color(&sim.substrate.entities, &sim.interner, 3, &rules),
+        1
+    );
+    assert_eq!(
+        airstrike_laser_target_color(&sim.substrate.entities, &sim.interner, 2, &rules),
+        0,
+        "a target with no strike owner uses [AudioVisual]"
+    );
 }
 
 #[test]
