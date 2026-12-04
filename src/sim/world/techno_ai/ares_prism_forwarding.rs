@@ -1323,10 +1323,7 @@ pub(super) fn update_prism(
             }
         }
         DelayedFire::Weapon(slot) => {
-            let weapon = match slot {
-                WeaponSlot::Primary => 0,
-                WeaponSlot::Secondary => 1,
-            };
+            let weapon = slot.index();
             if let Some(target) = sim
                 .substrate
                 .entities

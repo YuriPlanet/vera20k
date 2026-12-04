@@ -405,11 +405,12 @@ impl BuildingOccupants {
         self.ids.push(id);
     }
 
-    /// FireAt6FF065..6FF085: INC DWORD, then signed IDIV by live count.
-    pub(crate) fn advance_fire_index(&mut self) {
+    /// FireAt6FF065..6FF085 advances the port modulo the live count. An air
+    /// shot can supply the port of the soldier who actually fired.
+    pub(crate) fn advance_fire_index(&mut self, fired_from: Option<i32>) {
         let count = self.count();
         if count > 0 {
-            self.fire_index = self.fire_index.wrapping_add(1) % count;
+            self.fire_index = fired_from.unwrap_or(self.fire_index).wrapping_add(1) % count;
         }
     }
     /// SellBuilding457DEB and KillOccupants4585CA clear the cursor first.
