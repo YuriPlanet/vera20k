@@ -492,6 +492,247 @@ pub extern "system" fn Java_org_vera20k_VeraHeadless_nativeRun<'local>(
     }
 }
 
+fn autofill_begin() {
+    let _ = with_activity(|env, activity| {
+        if env
+            .call_method(activity, "jniBeginAutofillFields", "()V", &[])
+            .is_err()
+        {
+            let _ = env.exception_clear();
+        }
+    });
+}
+
+fn autofill_add(
+    id: i32,
+    hint: &str,
+    input_type: i32,
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+    visible: bool,
+    text: &str,
+) {
+    let _ = with_activity(|env, activity| {
+        let Ok(hint) = env.new_string(hint) else {
+            let _ = env.exception_clear();
+            return;
+        };
+        let Ok(text) = env.new_string(text) else {
+            let _ = env.exception_clear();
+            return;
+        };
+        if env
+            .call_method(
+                activity,
+                "jniAddAutofillField",
+                "(ILjava/lang/String;IIIIIZLjava/lang/String;)V",
+                &[
+                    jni::objects::JValue::Int(id),
+                    (&hint).into(),
+                    jni::objects::JValue::Int(input_type),
+                    jni::objects::JValue::Int(left),
+                    jni::objects::JValue::Int(top),
+                    jni::objects::JValue::Int(width),
+                    jni::objects::JValue::Int(height),
+                    jni::objects::JValue::Bool(visible as u8),
+                    (&text).into(),
+                ],
+            )
+            .is_err()
+        {
+            let _ = env.exception_clear();
+        }
+    });
+}
+
+fn autofill_end(focused: i32) {
+    let _ = with_activity(|env, activity| {
+        if env
+            .call_method(
+                activity,
+                "jniEndAutofillFields",
+                "(I)V",
+                &[jni::objects::JValue::Int(focused)],
+            )
+            .is_err()
+        {
+            let _ = env.exception_clear();
+        }
+    });
+}
+
+fn autofill_hold() {
+    let _ = with_activity(|env, activity| {
+        if env
+            .call_method(activity, "jniHoldAutofill", "()V", &[])
+            .is_err()
+        {
+            let _ = env.exception_clear();
+        }
+    });
+}
+
+fn autofill_commit() {
+    let _ = with_activity(|env, activity| {
+        if env
+            .call_method(activity, "jniCommitAutofill", "()V", &[])
+            .is_err()
+        {
+            let _ = env.exception_clear();
+        }
+    });
+}
+
+fn autofill_cancel() {
+    let _ = with_activity(|env, activity| {
+        if env
+            .call_method(activity, "jniCancelAutofill", "()V", &[])
+            .is_err()
+        {
+            let _ = env.exception_clear();
+        }
+    });
+}
+
+/// The system filled one atomic Autofill dataset across virtual fields.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vera20k_VeraActivity_nativeAutofillBatch(
+    mut env: jni::JNIEnv,
+    _activity: JObject,
+    ids: jni::objects::JIntArray,
+    texts: jni::objects::JObjectArray,
+) {
+    if ids.is_null() || texts.is_null() {
+        return;
+    }
+    let Ok(id_len) = env.get_array_length(&ids) else {
+        let _ = env.exception_clear();
+        return;
+    };
+    let Ok(text_len) = env.get_array_length(&texts) else {
+        let _ = env.exception_clear();
+        return;
+    };
+    let count = id_len.min(text_len).max(0) as usize;
+    if count == 0 {
+        return;
+    }
+    let mut id_buf = vec![0i32; count];
+    if env.get_int_array_region(&ids, 0, &mut id_buf).is_err() {
+        let _ = env.exception_clear();
+        return;
+    }
+    let mut batch = Vec::with_capacity(count);
+    for (index, &id) in id_buf.iter().enumerate() {
+        let Ok(obj) = env.get_object_array_element(&texts, index as i32) else {
+            let _ = env.exception_clear();
+            continue;
+        };
+        if obj.is_null() {
+            continue;
+        }
+        let jstr = JString::from(obj);
+        if let Ok(text) = env.get_string(&jstr) {
+            batch.push((id, text.to_string_lossy().into_owned()));
+        } else {
+            let _ = env.exception_clear();
+        }
+    }
+    if !batch.is_empty() {
+        vera20k::util::android_autofill::push_batch(batch);
+        if let Some(proxy) = POINTER_WAKE.get() {
+            let _ = proxy.send_event(());
+        }
+    }
+}
+
+/// Ask the activity for a saved WOL password.
+fn wol_credential_request(id: i64) {
+    let _ = with_activity(|env, activity| {
+        if env
+            .call_method(
+                activity,
+                "requestWolCredential",
+                "(J)V",
+                &[jni::objects::JValue::Long(id)],
+            )
+            .is_err()
+        {
+            let _ = env.exception_clear();
+        }
+    });
+}
+
+/// Cancel any in-flight WOL password request.
+fn wol_credential_cancel() {
+    let _ = with_activity(|env, activity| {
+        if env
+            .call_method(activity, "cancelWolCredential", "()V", &[])
+            .is_err()
+        {
+            let _ = env.exception_clear();
+        }
+    });
+}
+
+/// Offer a successful WOL sign-in to the system provider.
+fn wol_credential_save(name: &str, password: &str) {
+    let _ = with_activity(|env, activity| {
+        let Ok(name) = env.new_string(name) else {
+            let _ = env.exception_clear();
+            return;
+        };
+        let Ok(password) = env.new_string(password) else {
+            let _ = env.exception_clear();
+            return;
+        };
+        if env
+            .call_method(
+                activity,
+                "saveWolCredential",
+                "(Ljava/lang/String;Ljava/lang/String;)V",
+                &[(&name).into(), (&password).into()],
+            )
+            .is_err()
+        {
+            let _ = env.exception_clear();
+        }
+    });
+}
+
+/// The activity's answer from the system credential provider.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vera20k_VeraActivity_nativeWolCredential(
+    mut env: jni::JNIEnv,
+    _activity: JObject,
+    id: jni::sys::jlong,
+    name: jni::objects::JString,
+    password: jni::objects::JString,
+    error: jni::objects::JString,
+) {
+    let mut text = |value: &jni::objects::JString| {
+        if value.is_null() {
+            return None;
+        }
+        match env.get_string(value) {
+            Ok(text) => Some(text.to_string_lossy().into_owned()),
+            Err(_) => {
+                let _ = env.exception_clear();
+                None
+            }
+        }
+    };
+    let name = text(&name);
+    let password = text(&password);
+    let error = text(&error);
+    vera20k::util::android_credentials::push_result(id, name, password, error);
+    if let Some(proxy) = POINTER_WAKE.get() {
+        let _ = proxy.send_event(());
+    }
+}
+
 static POINTER_WAKE: std::sync::OnceLock<winit::event_loop::EventLoopProxy<()>> = std::sync::OnceLock::new();
 
 /// One hardware mouse or touchpad event the activity consumed.
@@ -862,6 +1103,23 @@ fn android_main(app: AndroidApp) {
         state: ime_state,
         set_state: ime_set_state,
         set_secret: ime_set_secret,
+    });
+    // The WOL account form asks the system password provider for saved
+    // credentials; the answer comes back through the JNI callback above.
+    vera20k::util::android_credentials::install(vera20k::util::android_credentials::Hooks {
+        request: wol_credential_request,
+        cancel: wol_credential_cancel,
+        save: wol_credential_save,
+    });
+    // The account form's virtual Autofill nodes live on a transparent View in
+    // the activity; this is the field/geometry side of that bridge.
+    vera20k::util::android_autofill::install(vera20k::util::android_autofill::Hooks {
+        begin: autofill_begin,
+        add: autofill_add,
+        end: autofill_end,
+        hold: autofill_hold,
+        commit: autofill_commit,
+        cancel: autofill_cancel,
     });
     // Android starts every process in "/" with no writable home. Hand the app's
     // private folder to the engine before anything opens a file: it becomes

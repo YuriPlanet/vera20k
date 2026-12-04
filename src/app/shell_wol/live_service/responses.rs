@@ -104,7 +104,11 @@ pub(super) fn apply_response(
         {
             // The wait may have ended before its queued CancelWait reaches the worker.
             // Only a still-awaited session can set the current name or saved credentials.
+            let password = std::mem::take(&mut state.frontend.wol_account.password);
             if !generated_guest {
+                if !password.is_empty() {
+                    crate::util::android_credentials::save(&nickname, &password);
+                }
                 if let Some(token) = sign_in_token {
                     remember_sign_in(
                         settings_dir(state.config.game_config()),
@@ -117,7 +121,6 @@ pub(super) fn apply_response(
             }
             service.player_id = player_id;
             state.frontend.wol_account.nickname = nickname;
-            state.frontend.wol_account.password.clear();
             // The operator's welcome is the only one: the game has none of its own.
             let motd = motd
                 .filter(|motd| !motd.trim().is_empty())

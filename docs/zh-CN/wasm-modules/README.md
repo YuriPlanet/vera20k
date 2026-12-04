@@ -19,4 +19,4 @@ mod 和地图可以带一个模拟模块（`rules.wasm`）和一个客户端模�
 | TypeScript 教程（`rules.wasm`） | [ts-tutorial.md](ts-tutorial.md) |
 | TypeScript 客户端模块教程（`ui.wasm`） | [ts-ui-tutorial.md](ts-ui-tutorial.md) |
 | TypeScript SDK 参考 | [ts-sdk.md](ts-sdk.md) |
-| 开发进度（英文） | [status.md](../../en/wasm-modules/status.md) |
+| 开发进度 | [status.md](status.md) |

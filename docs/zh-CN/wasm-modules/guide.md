@@ -17,7 +17,7 @@ mod 或地图可以带上小程序，也就是 WebAssembly 模块，用来实现
 | [教程：客户端模块](rust-ui-tutorial.md)（[English](../../en/wasm-modules/rust-ui-tutorial.md)） | 第一个 `ui.wasm`：一个购买援军的按钮 |
 | [Rust SDK 参考](rust-sdk.md)（[English](../../en/wasm-modules/rust-sdk.md)） | Rust SDK 的每个函数、事件、动作和限制 |
 | [RFC 0001](../rfcs/0001-wasm-extension-modules.md) 及其[附录](../rfcs/0001-wasm-extension-modules-api.md) | 设计说明，以及每个导入、事件、动作、属性和枚举及其编号 |
-| [开发状态](../../en/wasm-modules/status.md) | 当前版本实现了什么，写给贡献者 |
+| [开发状态](status.md) | 当前版本实现了什么，写给贡献者 |
 
 这是预览版。在接口 1.0 版之前，名字和编号还可能变；模块需要更新的接口时，游戏会告诉你。可以使用 [Rust SDK](rust-sdk.md) 或 [TypeScript SDK](ts-sdk.md) 编写模块。
 
