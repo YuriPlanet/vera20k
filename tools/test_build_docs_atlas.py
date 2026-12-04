@@ -66,6 +66,11 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertEqual(first_index, second_index)
             self.assertEqual(data["version"], json.loads(first_index)["version"])
 
+            html = (docs / "docs-atlas.html").read_text(encoding="utf-8")
+            self.assertIn('id="rail-toggle"', html)
+            self.assertIn('id="rail-scrim"', html)
+            self.assertIn("body.rail-open .rail", html)
+
 
 if __name__ == "__main__":
     unittest.main()

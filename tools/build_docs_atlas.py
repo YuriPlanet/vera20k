@@ -73,14 +73,14 @@ def is_chinese_source(path: Path) -> bool:
     return cjk > 50 and cjk > latin * 0.3
 
 PILLARS = [
-    {"id": "extensions", "label": "扩展", "en": "EXTENSIONS", "color": "#f2a12a"},
-    {"id": "gameplay", "label": "玩法", "en": "GAMEPLAY", "color": "#45c9b8"},
-    {"id": "rules", "label": "规则与数据", "en": "RULES & DATA", "color": "#5aa9e6"},
-    {"id": "ui", "label": "界面", "en": "INTERFACE", "color": "#ef8354"},
-    {"id": "architecture", "label": "引擎与联机", "en": "ENGINE & NET", "color": "#6fcf97"},
-    {"id": "rfcs", "label": "设计提案", "en": "RFC", "color": "#e05d5d"},
-    {"id": "i18n", "label": "译文", "en": "I18N", "color": "#8496a1"},
-    {"id": "misc", "label": "入口", "en": "PORTAL", "color": "#b0bec5"},
+    {"id": "extensions", "label": "扩展", "en": "EXTENSIONS", "color": "#b5622f"},
+    {"id": "gameplay", "label": "玩法", "en": "GAMEPLAY", "color": "#4e7468"},
+    {"id": "rules", "label": "规则与数据", "en": "RULES & DATA", "color": "#4d6f87"},
+    {"id": "ui", "label": "界面", "en": "INTERFACE", "color": "#b06548"},
+    {"id": "architecture", "label": "引擎与联机", "en": "ENGINE & NET", "color": "#6c7359"},
+    {"id": "rfcs", "label": "设计提案", "en": "RFC", "color": "#8b5e5a"},
+    {"id": "i18n", "label": "译文", "en": "I18N", "color": "#8d8371"},
+    {"id": "misc", "label": "入口", "en": "PORTAL", "color": "#9a9a8e"},
 ]
 
 RULES = [
