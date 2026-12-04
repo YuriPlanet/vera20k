@@ -51,15 +51,14 @@ pub(crate) fn load_hd_voxels(state: &mut AppState, camera_zoom: f32, hd_art_on: 
     state.match_state.match_presentation.sprite_atlas = Some(atlas);
 }
 
-/// `part`'s VXL image, when it has one HVA frame: a picture shows one.
-fn still(part: &VoxelPart) -> Option<SmolStr> {
-    let frames = part.hva().map_or(1, |hva| hva.frame_count);
-    (frames <= 1).then(|| part.identity().0.into())
+/// `part`'s VXL image stem.
+fn image_name(part: &VoxelPart) -> SmolStr {
+    part.identity().0.into()
 }
 
 /// The pictures of `voxel`'s body, for [`HdVoxels::entry`].
 pub(super) fn body_pictures(hd: &HdVoxels, voxel: &LoadedVoxelModel) -> Option<usize> {
-    hd.model([still(voxel.main()?)?, SmolStr::default()])
+    hd.model([image_name(voxel.main()?), SmolStr::default()])
 }
 
 /// The pictures of `voxel`'s turret and barrel: the indexed ones of a type
@@ -79,10 +78,10 @@ pub(super) fn gun_pictures(
     };
     let barrel = match barrel {
         Some(_) if turret_offset != 0 => return None,
-        Some(barrel) => still(barrel)?,
+        Some(barrel) => image_name(barrel),
         None => SmolStr::default(),
     };
-    hd.model([still(turret?)?, barrel])
+    hd.model([image_name(turret?), barrel])
 }
 
 /// Draw `picture` at the draw point `center` with everything but its place
