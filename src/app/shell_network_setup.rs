@@ -464,6 +464,17 @@ impl NetworkSetupProtocol {
         )
     }
 
+    pub(crate) fn finish_campaign_rules(&mut self, map_verified: bool, watching: bool) {
+        self.transfer_progress = None;
+        self.accept_eligible = map_verified;
+        if !watching { self.report_map_status(u8::from(map_verified)); }
+    }
+
+    pub(crate) fn report_map_status(&mut self, status: u8) {
+        self.requests.retain(|request| !matches!(request, NetworkSetupRequest::MapStatus(_)));
+        self.requests.push(NetworkSetupRequest::MapStatus(status));
+    }
+
     pub(crate) fn take_service_requests(&mut self) -> Vec<NetworkSetupRequest> {
         std::mem::take(&mut self.requests)
     }

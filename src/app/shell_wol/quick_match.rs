@@ -488,34 +488,28 @@ use crate::app::shell_network_setup::agreement::{
 use crate::render::gpu::GpuContext;
 use crate::util::config::GameConfig;
 
-/// VERA: Quick Match pairs players who agreed on nothing, so it plays the
-/// original game. A mod fails the pre-match check. Rules, Art, AI or mode
-/// INIs that differ, by root, changed file or the original game's own files
-/// (a missing patch 1.001, an edited archive), fail the join's rules hash
-/// (`0x0079BA60`, silently in Quick Match) against any opponent without the
-/// same; every other change (another compared INI root, the theater suffix,
-/// other changed game files, the Ares setting On) fails the start's rules
-/// digest. The Ares setting Off is no change: without a mod it opens the
-/// game Auto opens. The box says what to turn off for the first change
-/// ([`online_original_game_changes`]), and the runner ends before it queues.
+/// Quick Match uses the official gameplay INIs. Before queueing, report an
+/// installation difference that will still matter after those files load.
 fn original_game_refusal(
     mod_title: Option<&str>,
     assets: &crate::app::process_assets::ProcessAssets,
 ) -> Option<&'static str> {
-    Some(match online_original_game_changes(mod_title, assets).first()? {
-        OriginalGameChange::Mod(_) => "VERA:QuickMatchNoMod",
-        #[cfg(target_os = "android")]
-        OriginalGameChange::Ra2 => "VERA:QuickMatchRa2ModeAndroid",
-        #[cfg(not(target_os = "android"))]
-        OriginalGameChange::Ra2 => "VERA:QuickMatchRa2Mode",
-        OriginalGameChange::IniRoots => "VERA:QuickMatchIniProfile",
-        OriginalGameChange::Ares(_) => "VERA:QuickMatchAresSetting",
-        OriginalGameChange::Kratos => "VERA:QuickMatchKratos",
-        OriginalGameChange::Phobos => "VERA:QuickMatchPhobos",
-        OriginalGameChange::ChangedFiles(_) => CHANGED_FILES,
-        OriginalGameChange::Unpatched => "VERA:QuickMatchUnpatched",
-        OriginalGameChange::EditedOriginalFiles(_) => EDITED_FILES,
-    })
+    Some(
+        match online_original_game_changes(mod_title, assets).first()? {
+            OriginalGameChange::Mod(_) => "VERA:QuickMatchNoMod",
+            #[cfg(target_os = "android")]
+            OriginalGameChange::Ra2 => "VERA:QuickMatchRa2ModeAndroid",
+            #[cfg(not(target_os = "android"))]
+            OriginalGameChange::Ra2 => "VERA:QuickMatchRa2Mode",
+            OriginalGameChange::IniRoots => "VERA:QuickMatchIniProfile",
+            OriginalGameChange::Ares(_) => "VERA:QuickMatchAresSetting",
+            OriginalGameChange::Kratos => "VERA:QuickMatchKratos",
+            OriginalGameChange::Phobos => "VERA:QuickMatchPhobos",
+            OriginalGameChange::ChangedFiles(_) => CHANGED_FILES,
+            OriginalGameChange::Unpatched => "VERA:QuickMatchUnpatched",
+            OriginalGameChange::EditedOriginalFiles(_) => EDITED_FILES,
+        },
+    )
 }
 
 /// The lobby list arrived (`0x0079FD37..0x0079FE44`): the first lobby whose
@@ -2401,6 +2395,48 @@ pub(crate) fn add_buddy_answered(
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn original_game_queue_accepts_the_personal_ini_triplet_that_official_rules_replace() {
+        use crate::app::process_assets::ProcessAssets;
+        use crate::assets::asset_manager::{
+            AssetManager, MediaArchiveMode, test_support::audio_test_install,
+        };
+        use crate::util::ini_roots::{IniProfile, IniRootConfig};
+        let dir = audio_test_install("quick-official-filenames");
+        for (name, data) in [
+            (
+                "my-rules.ini",
+                "[VehicleTypes]\n0=TESTTANK\n[TESTTANK]\nCost=411\n",
+            ),
+            ("my-art.ini", "[TESTTANK]\nVoxel=yes\n"),
+            ("my-ai.ini", "[AI]\nValue=2\n"),
+        ] {
+            std::fs::write(dir.path().join(name), data).unwrap();
+        }
+        let assets = AssetManager::with_mod(dir.path(), None, MediaArchiveMode::STOCK_DIGITAL)
+            .unwrap()
+            .with_ini_roots(&IniRootConfig {
+                profile: IniProfile::Custom,
+                rules: Some("my-rules.ini".into()),
+                art: Some("my-art.ini".into()),
+                ai: Some("my-ai.ini".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+        process.initialize_sources_if_needed(&assets).unwrap();
+        process.install_native_ini_hashes(&assets, &crate::skirmish_modes::stock_skirmish_modes());
+        assert!(
+            process
+                .changed_game_files()
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case("my-rules.ini"))
+        );
+        assert!(!process.official_online_replaces_loose_file("expandmd09.mix"));
+        assert!(!process.official_online_replaces_loose_file("MPModesMD.ini"));
+        assert_eq!(original_game_refusal(None, &process), None);
+    }
 
     #[test]
     fn the_changed_files_box_names_three_and_counts_the_rest() {

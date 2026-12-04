@@ -485,6 +485,39 @@ impl ProcessAssets {
             .is_none_or(crate::util::ini_roots::IniRoots::is_stock)
     }
 
+    pub(crate) fn official_online_replaces_loose_file(&self, file: &str) -> bool {
+        let defaults = crate::util::ini_roots::IniRoots::default();
+        let roots = self.selected_ini_roots.as_ref().unwrap_or(&defaults);
+        // Keep independently used catalogs and archives in the original-game check.
+        let other = [
+            roots.modes(),
+            roots.map_catalog(),
+            roots.battle(),
+            roots.mission(),
+            roots.mapsel(),
+            roots.sound(),
+            roots.eva(),
+            roots.theme(),
+            crate::app::frontend::skirmish_session::cooperative::COOPERATIVE_CAMPAIGN_INI,
+        ];
+        if other.iter().any(|name| file.eq_ignore_ascii_case(name)) {
+            return false;
+        }
+        [
+            roots.rules(),
+            roots.art(),
+            roots.ai(),
+            defaults.rules(),
+            defaults.art(),
+            defaults.ai(),
+        ]
+        .iter()
+        .any(|name| file.eq_ignore_ascii_case(name))
+            || (1..=9)
+                .filter_map(crate::skirmish_launch::SkirmishLaunchMode::stock)
+                .any(|mode| file.eq_ignore_ascii_case(&mode.override_file))
+    }
+
     pub(crate) fn official_online_ini_roots_are_stock(&self) -> bool {
         self.selected_ini_roots
             .as_ref()

@@ -441,6 +441,13 @@ impl Transfers {
                 self.transfer = None;
                 self.next_resource = None;
                 self.syncing_rules = false;
+                if let Some(protocol) = &mut frontend.network_setup_protocol {
+                    let verified =
+                        crate::app::shell_network_setup::campaign_room::local_map_verified(
+                            &match_state.session,
+                        ) == Some(true);
+                    protocol.finish_campaign_rules(verified, self.watching.is_some());
+                }
                 return Ok(());
             }
             if self.next_resource != Some(TransferResource::Rules)
@@ -635,45 +642,65 @@ impl Transfers {
             );
             return Ok(());
         }
-        if resource == TransferResource::Map
-            && key.host
-            && match_state.session.official_ruleset().is_some()
-        {
-            let file = match_state
-                .session
-                .network_setup()
-                .and_then(|setup| setup.selected_map_file.as_deref())
-                .ok_or_else(|| anyhow!("no selected online map"))?;
-            // An included rules/mode INI may have been personal when this map
-            // was first picked. Certify the host's map with the installed release.
-            let verified = crate::app::shell_network_setup::local_map_metadata(
-                config.game_config(),
-                maps.catalog(),
-                process_assets,
-                file,
-            )?;
-            if shared_maps::republish_changed_map(
-                verified,
-                &mut match_state.session,
-                &mut frontend.network_setup_protocol,
-            )? {
-                self.active = false;
-                return Ok(());
-            }
-        }
         let game_config = config
             .game_config()
             .ok_or_else(|| anyhow!("no asset directory"))?;
         let directory = game_config.paths.settings_dir().join("NetworkMaps");
-        let host = match_state.session.host();
-        let local = shared_maps::local_transfer_source(
-            config.game_config(),
-            frontend,
-            maps,
-            &match_state.session,
-            process_assets,
-            resource,
-        )?;
+        let host = key.host;
+        let local = if resource == TransferResource::Map
+            && host
+            && match_state.session.official_ruleset().is_some()
+        {
+            let session = &mut match_state.session;
+            let file = session
+                .network_setup()
+                .and_then(|setup| setup.selected_map_file.as_deref())
+                .ok_or_else(|| anyhow!("no selected online map"))?;
+            let metadata = session
+                .network_map_metadata()
+                .ok_or_else(|| anyhow!("no selected map metadata"))?;
+            let assets = process_assets
+                .manager()
+                .ok_or_else(|| anyhow!("assets missing"))?;
+            let ares = process_assets.reads_ares_way();
+            let loaded = maps.catalog().recheck_host_map(
+                file,
+                metadata,
+                &game_config.paths.ra2_dir,
+                assets,
+                ares,
+                session.network_local_map_source(),
+            );
+            if let Some(loaded) = loaded {
+                let effective =
+                    crate::map::source::effective_network_map_digest(&loaded.ini, false, ares);
+                if shared_maps::republish_changed_map(
+                    effective.clone(),
+                    session,
+                    &mut frontend.network_setup_protocol,
+                )? {
+                    session.accept_external_network_map_source(loaded.source, effective)?;
+                    self.active = false;
+                    return Ok(());
+                }
+                shared_maps::install_authored_preview(
+                    &mut frontend.network_setup_protocol,
+                    &loaded,
+                )?;
+                Some(loaded.source)
+            } else {
+                None
+            }
+        } else {
+            shared_maps::local_transfer_source(
+                config.game_config(),
+                frontend,
+                maps,
+                &match_state.session,
+                process_assets,
+                resource,
+            )?
+        };
         let assets = process_assets
             .manager()
             .ok_or_else(|| anyhow!("assets missing"))?;

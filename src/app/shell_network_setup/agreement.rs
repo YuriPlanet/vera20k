@@ -155,10 +155,9 @@ pub(crate) fn online_original_game_changes<'a>(
     if assets.official_online_ini_roots_are_stock() {
         changes.retain(|change| !matches!(change, OriginalGameChange::IniRoots));
     }
-    changes.retain(|change| !matches!(change, OriginalGameChange::ChangedFiles(files) if files.iter().all(|file| {
-        ["rulesmd.ini", "aimd.ini", "artmd.ini"].iter().any(|name| file.eq_ignore_ascii_case(name))
-            || (1..=9).filter_map(crate::skirmish_launch::SkirmishLaunchMode::stock).any(|mode| file.eq_ignore_ascii_case(&mode.override_file))
-    })));
+    changes.retain(|change| !matches!(change,
+        OriginalGameChange::ChangedFiles(files) if files.iter().all(|file| assets.official_online_replaces_loose_file(file))
+    ));
     changes
 }
 

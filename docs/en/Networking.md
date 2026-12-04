@@ -147,22 +147,14 @@ whose terrain files differ are refused at that start, each game naming the terra
 it read, and not before. Skirmish and campaign read the game folder's terrain as before.
 A game from before this rule is another version and is refused by the build check first;
 a rollback compares the terrain files as that build did.
-The AI INI (`aimd.ini`) is read by a like rule. A network match of the original game
-that seats no computer (`SkirmishLaunchSession::seats_computers`: no computer player and
-not Cooperative; a campaign room always seats one) reads the AI INI a retail install
-ships, whatever the game folder holds (`retail_sources::match_ai_file`): no house in it
-runs the computer's teams, and a team a map's trigger creates is the original game's for
-every player. Its rules agreement compares that copy
-(`ProcessAssets::multiplayer_match_rules_digest`), and so does the join, which is made
-before a room knows whom it seats. So a player whose game folder changes only the AI INI
-joins any room and plays its matches of human players. When the host seats a computer the
-room's settings change, every game sends its agreement again, now with the AI INI its
-folder supplies, and the player whose file differs is named and refused as on any rules
-difference, before the match loads. A match that seats a computer, a selected mod's game,
-a game whose AI root is not YR's, skirmish and campaign read the game folder's AI INI as
-before. A launcher's digest and parts (`--probe`, `ExpectedRulesDigest`) are taken before
-anyone is seated and still compare the folder's; its match reads by the same rule as a
-room's. Quick Match still ends a search for a changed AI INI before it queues. With a
+Online matches read the AI INI in the official release, including when a
+computer is seated. For a LAN snapshot the host selects the AI file its match
+would play. In unmodified Yuri's Revenge with no computer that is the retail
+AI file. With a computer or a selected mod the host supplies its game-folder AI.
+A new roster is checked again. Skirmish, local campaign and launcher sessions
+continue to use their existing AI selection.
+
+With a
 mod in use ([modding guide](modding.md#the-mods-folder)) it also covers every file in the mod's
 folder but `mod.ini`, `veraui.ini` and `mod-files.txt`, by path and content. For a room snapshot, its shared INIs are compared through that snapshot. Players whose remaining mod files differ are
 refused as on any rules difference. A file that only shows, plays or tells one player
@@ -202,19 +194,13 @@ the build check, and a rollback plays them as an ordinary mod's files. The files
 opens Network or Internet, and nothing more is exchanged. A game from before the mod
 files, the theater INIs or their tiles were compared is another version and is
 refused by the build check first; a rollback returns to the earlier digest for everyone
-on that build. Quick Match plays the original game, and the matchbot pairs without the
-rules hash, so a client ends its search before it queues with a message saying what to
-turn off, for the first of what it changes from the original game
-(`agreement::original_game_changes`): a mod in use; Rules, Art, AI, mode roster or map
-catalog `[ini]` roots or a `theater_suffix` in config.toml other than YR's; the
-[Ares setting](ares.md#the-ares-setting) On (Off opens the game Auto opens and is no
-change); game-folder files that change a compared INI (Rules, Art, AI, MPModesMD and the mode INIs, CoopCampMD)
-from the retail copy; a copy from a retail
-archive (`langmd.mix`, `language.mix`, `expandmd01.mix`, `ra2md.mix`, `ra2.mix`) counts as
-the original, and another INI is compared with the retail archives' own entry, else
-`ra2md.mix`'s `localmd.mix` (`retail_sources::files_changing_shipped_inis`), found at
-startup; the message names three and counts the rest, which the log lists; and last the
-retail archives themselves where they are not the original game's. Each INI the join's
+on that build. Quick Match checks the parts of an installation that the official
+release does not supply. Loose Rules, Art, AI and stock mode edits, including
+personal filenames configured for those three roots, can be replaced by the
+official files. An active mod, incompatible engine extensions, a different
+mode/map catalog or theater suffix, or an independently changed archive can
+still prevent queueing. The first reason is shown before the search
+(`agreement::online_original_game_changes`). Each INI the join's
 rules hash reads is held against the CRC of Yuri's Revenge with patch 1.001
 (`NativeIniCrcs::not_original`), and one that differs though no game-folder file changes
 it (nor, for a mode INI, the mode roster that names it) comes from a retail archive
@@ -768,7 +754,8 @@ collide, the loader chooses an installed copy by the recorded digest. For
 recordings with a bare map filename, the launcher can use an exact SHA-256
 match from the replay directory or its parent. Generated maps, solo campaigns and
 restored mid-match segments lack standalone diagnostic startup.
-`--replay-verify` uses retail rules.
+`--replay-verify` uses the recorded room rules when present. Older recordings
+use the installation’s rules and still check the recorded simulation hash.
 
 Diagnostic JSON checks the log and startup versions before decoding the body.
 Save a new recording after upgrading from an incompatible version. The
@@ -1142,10 +1129,9 @@ GetCRC's. The digest
 (`ProcessAssets::multiplayer_rules_digest`) covers only the mode played, and adds
 LANGRULE, the theater INIs (a mod's with its changed tiles, else the retail copies), the
 switches and a mod's other files.
-So a player whose only change is another mode's INI is refused at the join though the
-match would agree, and one whose mod's theater INI or tiles differ is let in and refused at
-the start. This is kept on purpose: the door is gamemd's admission check, which
-released games rely on. When the door
+A legacy admission check can refuse a player for a changed unused mode file.
+Official online rooms compare the pinned files after loading. The effective
+start comparison also covers the map and its required assets. When the door
 still refuses a join because the rules files differ, or the digest a start, each game
 says what it changes from the original game, its mod, `config.toml`'s INI roots, its
 Ares setting where it decides which game opens, changed game files, and a missing patch

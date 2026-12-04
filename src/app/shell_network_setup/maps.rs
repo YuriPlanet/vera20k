@@ -380,7 +380,7 @@ fn keep_for_choose_map(
 /// preview, without adding a chooser record. Header metadata uses its existing
 /// reader; maps without a Header reuse the loading compositor's sole cell and
 /// playfield projection over the admitted MapFile.
-fn install_authored_preview(
+pub(crate) fn install_authored_preview(
     protocol: &mut Option<NetworkSetupProtocol>,
     loaded: &LoadedMapIni,
 ) -> Result<()> {
@@ -434,18 +434,20 @@ fn authored_preview_bounds(
 }
 
 pub(crate) fn republish_changed_map(
-    verified: NetworkMapMetadata,
+    effective: String,
     session: &mut MatchSession,
     protocol: &mut Option<NetworkSetupProtocol>,
 ) -> Result<bool> {
     let current = session
         .network_map_metadata()
         .ok_or_else(|| anyhow!("no current map"))?;
-    if current.effective_digest == verified.effective_digest
-        && current.source_sha256 == verified.source_sha256
-    {
+    if current.effective_digest == effective {
         return Ok(false);
     }
+    let verified = NetworkMapMetadata {
+        effective_digest: effective,
+        ..current.clone()
+    };
     let protocol = protocol.as_mut().ok_or_else(|| anyhow!("room closed"))?;
     session.accept_network_map_metadata(verified, None, true)?;
     protocol
@@ -457,6 +459,40 @@ pub(crate) fn republish_changed_map(
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
+    #[test]
+    fn completing_a_campaign_rules_download_reports_the_verified_map_for_host_and_guest() {
+        use crate::app::shell_network_setup::NetworkSetupRequest;
+        use crate::ui::multiplayer_setup::{SetupDialog, SetupFlavor};
+        for host in [true, false] {
+            let mut protocol = NetworkSetupProtocol::new(
+                SetupDialog {
+                    host,
+                    flavor: SetupFlavor::Lan,
+                    modern: false,
+                },
+                false,
+            );
+            protocol.take_service_requests();
+            protocol.transfer_progress = Some((10, 20));
+            protocol.report_map_status(0);
+            protocol.finish_campaign_rules(true, false);
+            assert_eq!(protocol.transfer_progress(), None);
+            assert!(protocol.accept_eligible);
+            assert!(matches!(
+                protocol.take_service_requests().as_slice(),
+                [NetworkSetupRequest::MapStatus(1)]
+            ));
+            protocol.finish_campaign_rules(false, false);
+            assert!(!protocol.accept_eligible);
+            assert!(matches!(
+                protocol.take_service_requests().as_slice(),
+                [NetworkSetupRequest::MapStatus(0)]
+            ));
+            protocol.finish_campaign_rules(true, true);
+            assert!(protocol.take_service_requests().is_empty());
+        }
+    }
+
     #[test]
     fn host_republishes_an_effective_map_digest_changed_by_the_official_inputs() {
         use crate::app::match_runtime::session::{
@@ -492,12 +528,18 @@ mod tests {
             false,
         ));
         protocol.as_mut().unwrap().take_service_requests();
-        assert!(!republish_changed_map(before.clone(), &mut session, &mut protocol).unwrap());
+        assert!(
+            !republish_changed_map(before.effective_digest.clone(), &mut session, &mut protocol)
+                .unwrap()
+        );
         let after = NetworkMapMetadata {
             effective_digest: "c".repeat(64),
             ..before
         };
-        assert!(republish_changed_map(after.clone(), &mut session, &mut protocol).unwrap());
+        assert!(
+            republish_changed_map(after.effective_digest.clone(), &mut session, &mut protocol)
+                .unwrap()
+        );
         assert_eq!(
             session.network_map_metadata().unwrap().effective_digest,
             after.effective_digest
