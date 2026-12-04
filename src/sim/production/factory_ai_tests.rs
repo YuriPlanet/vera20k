@@ -382,6 +382,103 @@ fn brutal_factory_fixture_with(overrides: &[(&str, &str)]) -> (Fixture, u64, u64
 }
 
 #[test]
+fn only_brutal_vera_refuses_unlocked_civilian_infantry() {
+    use crate::rules::vera_ai::AiProfile::{Original, Vera};
+    use crate::sim::house_state::HouseDifficulty::{Easy, Hard, Normal};
+
+    // Make both civilians available through ordinary skirmish training.
+    // Leave each with a different civilian marker to exercise both INI keys.
+    let patch = IniFile::from_str(
+        "[MUMY]\nTechLevel=1\nCivilian=no\n[STLN]\nTechLevel=1\nCategory=Soldier\n",
+    );
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(&patch)
+    else {
+        return;
+    };
+    let rules = &retail.rules;
+    for (profile, difficulty, human, player_rules, ban) in [
+        (Vera, Hard, false, true, true),
+        (Vera, Hard, false, false, true),
+        (Vera, Normal, false, true, false),
+        (Vera, Easy, false, true, false),
+        (Original, Hard, false, true, false),
+        (Original, Hard, true, true, false),
+    ] {
+        let mut sim = Simulation::new();
+        crate::sim::arena_fixture::flat_arena(&mut sim, rules);
+        let mode = crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true);
+        sim.install_session_admission(
+            mode,
+            sim.session.multiplayer_mode_class(),
+            sim.session
+                .rule_policy()
+                .with_vera_commander_player_rules(player_rules),
+        );
+        let owner = sim.interner.intern("Russians");
+        let mut house = HouseState::new(owner, 1, None, human, 5000, 10);
+        house.set_difficulty_for_test(difficulty);
+        house.play_ai_profile(profile, rules, 0, 0);
+        house.enable_ai_deploy_latches();
+        sim.houses.register(house);
+        sim.intern_rule_type_ids(rules);
+        sim.resolve_type_handles(rules);
+        sim.spawn_object("NAPOWR", "Russians", 8, 8, 0, rules)
+            .unwrap();
+        let barracks = sim
+            .spawn_object("NAHAND", "Russians", 16, 16, 0, rules)
+            .unwrap();
+
+        for name in ["MUMY", "STLN", "E2"] {
+            let allowed = !ban || name == "E2";
+            let ty = rules.object(name).unwrap();
+            assert_eq!(
+                sim.find_factory(rules, owner, ty, false, true, true),
+                allowed.then_some(barracks),
+                "{profile:?} {difficulty:?} human={human}: {name}"
+            );
+
+            if ban {
+                // Both AI factory paths can receive a standing choice from a saved plan.
+                let index = rules
+                    .type_array_index(ObjectCategory::Infantry, name)
+                    .unwrap();
+                sim.houses
+                    .get_mut(&owner)
+                    .unwrap()
+                    .ai_unit_choices_mut()
+                    .set(UnitChoiceKind::Infantry, index);
+                factory_ai(
+                    &mut sim,
+                    rules,
+                    barracks,
+                    None,
+                    &mut FrameEffects::default(),
+                );
+                let product = sim
+                    .production
+                    .factories()
+                    .owner_view(owner, ProductionCategory::Infantry)
+                    .and_then(|factory| factory.object)
+                    .map(|p| sim.interner.resolve(p.type_id));
+                assert_eq!(
+                    product,
+                    allowed.then_some(name),
+                    "player_rules={player_rules}: {name}"
+                );
+                if !allowed {
+                    assert_eq!(
+                        sim.houses[&owner]
+                            .ai_unit_choices()
+                            .get(UnitChoiceKind::Infantry),
+                        -1
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn brutal_vera_uses_one_vehicle_queue_at_the_players_price_and_build_rate() {
     let (mut f, first, second) = brutal_factory_fixture();
     let player = f.sim.interner.intern("Player");
