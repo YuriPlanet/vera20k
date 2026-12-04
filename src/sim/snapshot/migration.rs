@@ -147,9 +147,15 @@ const COMMANDER_AND_BUILDING_DROP: u32 = 0xBB2B_A4EA;
 // (`ProcessedRulesLayers::phobos_inputs`) beside the fields above. Older worlds
 // read no Phobos key and played under the setting Auto.
 const PHOBOS_INPUTS: u32 = 0xC6F9_1C13;
-// PendingObject now uses the next bit of its completion byte to identify
-// commander orders. Every previous writer used only the low bit.
+// The next writer stores NPatch's side-indexed gate lists, `OverlayWalls=` and
+// `PlayableCountries=` in the rules registry, and the extra-Side reader flag.
+// Older worlds hold none: no side-indexed gate, the stock wall overlays, the
+// stock Random bound and no Ares SideExt read under NPatch.
+const NPATCH_SIDE_FEATURES: u32 = 0xE1B2_6E8B;
+// The first player-queue writer predates the NPatch side fields. It already
+// stored the commander-order bit alongside the local completion flag.
 const COMMANDER_FACTORY_ORDERS: u32 = 0xCBE3_C4AD;
+const COMMANDER_ORDERS_AND_NPATCH_SIDES: u32 = 0x9528_E5DF;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -185,7 +191,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == COMMANDER_FACTORY_ORDERS
+        && snapshot_layout() == COMMANDER_ORDERS_AND_NPATCH_SIDES
 }
 
 fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -249,6 +255,20 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
     // Brutal VERA AI's commander and sim-bench's handicap.
     const HOUSE_COMMANDER: (&str, &[&str]) = ("HouseState", &["vera_commander", "bench_handicap"]);
     const BUILDING_DROP: (&str, &[&str]) = ("GlobalSoundReferences", &["building_drop"]);
+    // The side-feature writer's rules fields, absent from every earlier world.
+    const NPATCH_SIDE_FIELDS: (&str, &[&str]) = (
+        "GeneralBuildingTypes",
+        &[
+            "side_gate_one",
+            "side_gate_two",
+            "overlay_walls",
+            "playable_countries",
+        ],
+    );
+    // NPatch's extra-Side reader flag joined the retained rules registry with
+    // the same writer; earlier worlds read no Ares SideExt under NPatch.
+    const NPATCH_SIDE_EXTENSION_FLAG: (&str, &[&str]) =
+        ("NativeRulesRegistryState", &["npatch_side_extensions"]);
     let absent_fields: &'static [_] = match source {
         V0_3_8_AND_0_3_9 | V0_4_0 => &[
             STORM_MORE,
@@ -289,6 +309,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         ALPHA_SHAPE_LISTENER => &[
             STORM_MORE,
@@ -328,6 +350,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         ALTERNATE_THEATER_ART => &[
             STORM_MORE,
@@ -366,6 +390,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         BRIDGE_DECK_AND_FLY_SPIN => &[
             STORM_MORE,
@@ -401,6 +427,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         HOUSE_DEGRADES => &[
             STORM_MORE,
@@ -435,6 +463,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         TS_ICE => &[
             STORM_MORE,
@@ -466,6 +496,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         TERRAIN_DENT => &[
             STORM_MORE,
@@ -496,6 +528,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         TS_LIMPETS => &[
             STORM_MORE,
@@ -524,6 +558,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         TS_ANIM_SOUNDS => &[
             STORM_MORE,
@@ -551,6 +587,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         KRATOS_FLH => &[
             STORM_MORE,
@@ -576,6 +614,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         TS_WEBS => &[
             STORM_MORE,
@@ -597,6 +637,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         WASM_MODULES => &[
             STORM_MORE,
@@ -619,6 +661,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         ART_IMAGE_SWAP => &[
             STORM_MORE,
@@ -639,6 +683,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         MODULES_AND_IMAGE_SWAP => &[
             STORM_MORE,
@@ -660,6 +706,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         CONTROL_POINTS => &[
             STORM_MORE,
@@ -680,6 +728,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         NPATCH_INPUTS => &[
             STORM_MORE,
@@ -701,6 +751,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         MODULES_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -722,6 +774,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         CONTROL_POINTS_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -741,6 +795,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         CLIENT_MESSAGES => &[
             STORM_MORE,
@@ -759,6 +815,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         HELD_ANIMS => &[
             STORM_MORE,
@@ -777,6 +835,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         HELD_DOORS => &[
             STORM_MORE,
@@ -795,6 +855,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         HELD_IMAGES => &[
             STORM_MORE,
@@ -812,6 +874,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         DRIVER_POLICY => &[
             STORM_MORE,
@@ -828,6 +892,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -843,6 +909,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         NPATCH_SETTING => &[
             STORM_MORE,
@@ -862,6 +930,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         NPATCH_SETTING_AND_SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -875,6 +945,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[
             STORM_MORE,
@@ -884,6 +956,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => &[
             STORM_MORE,
@@ -892,6 +966,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
         STORM_INSTANCES => &[
             NPATCH_DEPOSIT,
@@ -899,13 +975,43 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
         ],
-        NPATCH_SENSOR_DEPOSIT => &[HOUSE_AI, HOUSE_COMMANDER, PHOBOS_KEYS, BUILDING_DROP],
-        VERA_AI_PROFILE | BUNKER_AIR => &[HOUSE_COMMANDER, PHOBOS_KEYS, BUILDING_DROP],
-        VERA_AI_COMMANDER => &[PHOBOS_KEYS, BUILDING_DROP],
-        RA2_BUILDING_DROP => &[HOUSE_COMMANDER, PHOBOS_KEYS],
-        COMMANDER_AND_BUILDING_DROP => &[PHOBOS_KEYS],
-        PHOBOS_INPUTS => &[],
+        NPATCH_SENSOR_DEPOSIT => &[
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+        ],
+        VERA_AI_PROFILE | BUNKER_AIR => &[
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+        ],
+        VERA_AI_COMMANDER => &[
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+        ],
+        RA2_BUILDING_DROP => &[
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+        ],
+        COMMANDER_AND_BUILDING_DROP => {
+            &[PHOBOS_KEYS, NPATCH_SIDE_FIELDS, NPATCH_SIDE_EXTENSION_FLAG]
+        }
+        PHOBOS_INPUTS | COMMANDER_FACTORY_ORDERS => {
+            &[NPATCH_SIDE_FIELDS, NPATCH_SIDE_EXTENSION_FLAG]
+        }
+        NPATCH_SIDE_FEATURES => &[],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -913,7 +1019,13 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
         // Each appended variant kept the older tags in place.
         absent_variants: match source {
             V0_3_8_AND_0_3_9 => &[("LocomotorKind", "Mech"), ("WeaponSlot", "BunkerAir")],
-            BUNKER_AIR | VERA_AI_COMMANDER | RA2_BUILDING_DROP | PHOBOS_INPUTS => &[],
+            BUNKER_AIR
+            | VERA_AI_COMMANDER
+            | RA2_BUILDING_DROP
+            | COMMANDER_AND_BUILDING_DROP
+            | PHOBOS_INPUTS
+            | COMMANDER_FACTORY_ORDERS
+            | NPATCH_SIDE_FEATURES => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -925,7 +1037,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
 /// only its stock Arctic setting and latch. Keep both exactly as saved.
 pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != COMMANDER_FACTORY_ORDERS
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
+        || target != COMMANDER_ORDERS_AND_NPATCH_SIDES
     {
         return Err(MigrationError::UnsupportedTarget(target));
     }
@@ -946,16 +1059,17 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
         if !remainder.is_empty() {
             return Err(MigrationError::TrailingBytes);
         }
-        if snapshot
-            .sim
-            .production
-            .factories()
-            .holders_insertion_ordered()
-            .any(|(_, factory)| {
-                factory
-                    .object()
-                    .is_some_and(|object| object.commander_order)
-            })
+        if preamble.layout != COMMANDER_FACTORY_ORDERS
+            && snapshot
+                .sim
+                .production
+                .factories()
+                .holders_insertion_ordered()
+                .any(|(_, factory)| {
+                    factory
+                        .object()
+                        .is_some_and(|object| object.commander_order)
+                })
         {
             return Err(MigrationError::InvalidFactoryCompletion);
         }
@@ -1061,16 +1175,17 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), COMMANDER_FACTORY_ORDERS);
+        assert_eq!(snapshot_layout(), COMMANDER_ORDERS_AND_NPATCH_SIDES);
     }
 
     #[test]
     fn previous_factory_completion_bytes_need_no_rewrite() {
         crate::test_fixture::on_game_stack(|| {
-            let original =
-                crate::test_fixture::bytes("tools/save_compatibility/fixtures/main-a37147b3f.sav");
+            let original = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/current-npatch-side.sav",
+            );
             let preamble = GameSnapshot::read_preamble(&original).unwrap();
-            assert_eq!(preamble.layout, PHOBOS_INPUTS);
+            assert_eq!(preamble.layout, NPATCH_SIDE_FEATURES);
             let prefix = save_codec::serialize(&preamble).unwrap().len();
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
@@ -1087,8 +1202,8 @@ mod tests {
         let previous =
             previous_layout(NO_HARVESTER_AUTO_ATTACK).expect("the last inline-facts writer");
         // Later saves added the storm, sensor deposit, AI profile, commander,
-        // Phobos key reads and deployment cue. The building facts keep their
-        // original bytes.
+        // Phobos key reads, deployment cue, NPatch's side rules fields and its
+        // extra-Side reader flag. The building facts keep their original bytes.
         let owners: Vec<_> = previous
             .absent_fields
             .iter()
@@ -1102,7 +1217,9 @@ mod tests {
                 "HouseState",
                 "HouseState",
                 "ProcessedRulesLayers",
-                "GlobalSoundReferences"
+                "GlobalSoundReferences",
+                "GeneralBuildingTypes",
+                "NativeRulesRegistryState"
             ]
         );
         // A Building stamps all six facts; nesting them one struct deeper
@@ -1135,7 +1252,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != COMMANDER_FACTORY_ORDERS
+            || snapshot_layout() != COMMANDER_ORDERS_AND_NPATCH_SIDES
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

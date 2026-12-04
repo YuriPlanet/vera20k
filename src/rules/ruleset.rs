@@ -450,8 +450,14 @@ pub struct SideScoreArt<'a> {
     pub campaign_animation: Option<&'a str>,
     pub campaign_palette: Option<&'a str>,
     pub multiplayer_background: Option<&'a str>,
-    /// Pattern whose first `~~` receives the two-digit band number (band + 1).
+    /// Pattern whose first `~~` receives the two-digit band number. Ares and
+    /// the stock tables number the first band `01`; NPatch's extra Sides use
+    /// `00` through `10`, so [`Self::multiplayer_bars_start`] carries the
+    /// first number.
     pub multiplayer_bars: Option<&'a str>,
+    /// First two-digit number substituted for `~~`; `None` keeps the native
+    /// `01` first band.
+    pub multiplayer_bars_start: Option<u32>,
     pub multiplayer_palette: Option<&'a str>,
 }
 
@@ -857,7 +863,8 @@ pub struct RuleSet {
     end_game_screens: crate::rules::end_game::EndGameCatalog,
     /// Read-only projection of the live SideExt owner, in the same native
     /// array order as side_ids. Rebuilt after every Process/reset/save restore.
-    /// Empty when the Rules were read the stock way, which allocates no SideExt.
+    /// A stock three-side game leaves it empty; a stock four-or-more-side game
+    /// carries the initialized extra-side defaults for sides 3 and later.
     side_extensions: Vec<crate::rules::ares_side_extension::AresSideExtension>,
     /// Uppercase side identity -> source-order index.
     side_indices: HashMap<String, SideIdx>,

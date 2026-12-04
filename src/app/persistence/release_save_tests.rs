@@ -58,6 +58,7 @@ released_saves! {
     ra2_drop_640d23603: "ra2-drop-640d23603", 0xDD5A_65C7, Skirmish;
     ra2_drop_164fa3ba3: "ra2-drop-164fa3ba3", 0xBB2B_A4EA, Skirmish;
     main_a37147b3f: "main-a37147b3f", 0xC6F9_1C13, Skirmish;
+    current_npatch_side: "current-npatch-side", 0xE1B2_6E8B, Skirmish;
     brutal_queues_e54fc3786: "brutal-queues-e54fc3786", 0xCBE3_C4AD, Skirmish;
 }
 

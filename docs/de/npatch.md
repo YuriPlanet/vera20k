@@ -23,7 +23,7 @@ Fehlerbehebungs-Ketten sind strenger: `RuleSet::npatch_fixes` ist nur mit `NPatc
 
 Die Starteinstellung des Spielers, `[VERA] NPatch=Auto|On|Off` (Optionen → Spieloptionen → Erweiterungen), ist die stärkere äußere Antwort und gilt von einem Start zum nächsten. **On** spielt jede NPatch-Funktion und jede NPExt-Korrektur, `[General] NPatch=no` eingeschlossen; **Off** ignoriert den globalen Schalter und jeden Funktionsschlüssel; **Auto** behält die Datenantwort oben. Die verarbeiteten Regeln tragen die Einstellung, sodass ein Spielstand, eine Wiedergabe und jeder Teilnehmer dieselbe Antwort erreichen, und die wirksamen Schalter sind Teil der Netzwerkvereinbarung (`settings.npatch` und `settings.npatch_fixes`); der Start der geladenen Partie vergleicht außerdem die NPatch-Antwort, die eine Karte oder ein Modus ändern kann.
 
-Ohne den globalen Schlüssel entscheidet `rules::npatch_switch` pro Spiel aus jedem Schlüssel, den nur ein NPatch-Leser findet (`VehicleParachute`, `DisableParallelAIQueues` oder dessen ext173-Name `DisableAIParallelProduction`, `EnableAIBuildLimitation`, ein `AIBuildLimit=` eines TechnoTyps, ein `AIPlanningCount=` eines BuildingTyps). Retail-Daten enthalten keinen davon, ein Retail-Spiel spielt also wie gamemd. Es gibt keine Build-Funktion: ein schlichtes `cargo run` trägt den Code, und ein Mod, der `NPatch=yes` oder NPatch-Schlüssel mitliefert, spielt NPatch.
+Ohne den globalen Schlüssel entscheidet `rules::npatch_switch` pro Spiel aus jedem Schlüssel, den nur ein NPatch-Leser findet (`VehicleParachute`, `DisableParallelAIQueues` oder dessen ext173-Name `DisableAIParallelProduction`, `EnableAIBuildLimitation`, ein `AIBuildLimit=` eines TechnoTyps, ein `AIPlanningCount=` eines BuildingTyps, `OverlayWalls`, `PlayableCountries` und `SideGateOne/Two`). Retail-Daten enthalten keinen davon, ein Retail-Spiel spielt also wie gamemd. Es gibt keine Build-Funktion: ein schlichtes `cargo run` trägt den Code, und ein Mod, der `NPatch=yes` oder NPatch-Schlüssel mitliefert, spielt NPatch.
 
 Das ältere automatische Beispiel bleibt gültig:
 
@@ -48,6 +48,61 @@ Der alte `[General] EnableAIBuildLimitation=yes`-Schalter wendet den gleichen Ve
 `[General] DisableParallelAIQueues=` ist standardmäßig „Nein"; sein Schlüssel schaltet NPatch ein. NPatch Extended (ext173) schreibt denselben globalen Schalter `DisableAIParallelProduction=` („ob wir verhindern sollten, dass KI-Fabriken Einheiten ‚klonen'"). Der `ReadGeneral`-Hook von ext173 erreicht den Leser bei `0xC2BDDA..0xC2BDE7`, der `Rules+0x640` schreibt, unmittelbar vor `EnableAIBuildLimitation` bei `Rules+0x641`; `0xC2D482` steuert dieselben fünf Zähler. VERA liest zuerst den NPSE-Namen und wechselt zum ext173-Namen, wenn dieser fehlt oder nicht analysierbar ist. Die Revision aus der Zeit um 2022, die [PR #2877](https://github.com/YuriPlanet/vera20k/pull/2877) diskutiert, legt den Namen pro Typ fest; hier wird nur `[General]` herangezogen, sodass ein Schlüssel in einem Typabschnitt ungelesen bleibt, anstatt diesen globalen Schalter anzusteuern. Der native NPSE-Leser behält das aktuelle Byte (`0xC30303..0xC3031A`); der Rules-Konstruktor setzt es auf Null (`0x66569B`). Mit „Ja" reserviert Factory_AI einen von fünf Hausproduktionszählern vor Kompatibilität, Zuteilung und Bau (`0xC2F07C`): Flugzeuge, Landfahrzeuge, Marinefahrzeuge, Infanterie und Gebäude. Nur Fahrzeuge werden durch `Naval=` geteilt. Der bestehende Eigentümer der Haus-KI-Produktion speichert und hasht diese Zähler.
 
 Mobile Exits werden mit ihrem nativen Klassen-Zulassungspräfix freigegeben, bevor eine spätere Platzierung fehlschlagen kann; Gebäude werden nach erfolgreichem Unlimbo freigegeben (`0xC33940`, `0xC2F184`, `0xC2F1A3`). Abbruch gibt das Haus des gehaltenen Objekts vor der Rückerstattung frei (`0xC2EFB4`). Fehlgeschlagene Starts und PointerExpired behalten ihre Reservierung. Freigaben laufen unabhängig vom Schalter und klemmen vorzeichenbehaftete negative Zählungen auf Null, passend zu den ursprünglichen Hooks.
+
+## Zusätzliche Seiten ohne Ares
+
+`[Sides]` registriert bereits eine vierte und weitere Seiten; `Side=` eines Country wählt sie. Wenn NPatch läuft und Ares aus ist, liest VERA für jede Seite ab Index 3 denselben Ares-Abschnitt pro Seite. Der Abschnittsname ist der Schlüssel aus `[Sides]` (`[Fourth]`, `[Fifth]`, ...), und die Felder tragen die Ares-Namen:
+
+```ini
+[Sides]
+...
+Fourth=x
+Fifth=y
+
+[Fourth]
+Crew=PLA
+Engineer=PLAENG
+Technician=PLATECH
+DefaultDisguise=PLA
+SurvivorDivisor=100
+AI.BaseDefenses=FACAN,FASAM
+AI.BaseDefenseCounts=25,22,6
+ParaDrop.Types=PLA
+ParaDrop.Num=8
+EVA.Tag=...
+Sidebar.MixFileIndex=4
+CampaignScore.Background=...
+CampaignScore.Name=...
+CampaignScore.Transmission=...
+CampaignScore.Score=...
+MultiplayerScore.Background=...
+MultiplayerScore.Name=...
+MultiplayerScore.Sidebar=...
+MultiplayerScore.Palette=...
+ToolTipColor=...
+MessageTextColor=...
+
+[Fifth]
+Crew=...
+Sidebar.MixFileIndex=5
+```
+
+Das sind keine NPatch-Aliase: Ein Spiel mit Ares liest sie genauso, ein Spiel ohne beide Erweiterungen liest keine und behält die Stock-Pfade. `Sidebar.MixFileIndex=4` lädt `sidec04.mix`, `5` lädt `sidec05.mix` und so weiter; ohne den Schlüssel gilt der initialisierte Wert der Seite. Es gibt keine NPatch-Vorgaben für `Fourth*`, `FourthLoad`, `[Maximums] _StillUseYuriUI`, EVAMD `Fourth=`, S04/MP04 oder `sidec04`. Für eine andere Datei oder Farbe wird der Ares-Schlüssel direkt in den Abschnitt dieser Seite geschrieben.
+
+`NPatch=yes`, die Starteinstellung **On** oder ein NPatch-eigener Schlüssel aktiviert den Leser für zusätzliche Seiten. Die Ares-SideExt-Schlüssel allein schalten NPatch nicht ein; eine Ares-Mod wird also nicht als NPatch missverstanden.
+
+NPatch ergänzt nur die Optionen, die Ares nicht hat:
+
+```ini
+[General]
+; seitindizierte Listen für die dritte und weitere Seiten (Seiten 0/1 behalten Stock-Tore)
+SideGateOne=,,YAGATE,FGATE,XGATE
+SideGateTwo=,,YAGATE,FGATE,XGATE
+OverlayWalls=2,26,243,250,6
+PlayableCountries=9
+```
+
+`OverlayWalls` ordnet der Seite am selben Index ihr Wand-Overlay zu; fehlende Einträge behalten die Stock-Fallbacks GAWALL, NAWALL, Yuri-Wand und vierte Wand. Dieselbe Liste beantwortet auch normale Wandabfragen und Funkenkollisionen. `SideGateOne/Two` sind seitindizierte Torlisten: Eine leere Kommaposition behält den Index, `SideGateOne=,,YAGATE,FGATE,XGATE` legt also `YAGATE` auf Seite 2, `FGATE` auf Seite 3 und `XGATE` auf Seite 4. Ein Tor steht auf der Wand seines eigenen Hauses, wenn das Overlay dem `OverlayWalls`-Eintrag dieser Seite entspricht; eine beschädigte Wand des passenden Overlays darf wieder aufgebaut werden. `PlayableCountries` ist der höchste Country-Index, den eine Random-Ziehung erreichen darf; ohne ihn bleibt es beim Stock-Wert `9`. Er begrenzt die Stock-Ziehung und, während NPatch läuft, auch die gewichtete Ares-Ziehung. Diese Schlüssel sind NPatch-eigen, ihr Vorhandensein schaltet NPatch also ein; die Ares-Schlüssel der zusätzlichen Seiten oben tun das nicht.
 
 ## Fehlerbehebungs-Ketten (NPExt-Änderungsprotokoll)
 
@@ -156,5 +211,7 @@ Das NPSE-2.0-Handbuch nennt seine Tester **我爱二次元**, **蓝天白云fd**
 Ares, Phobos und NPatch sind orthogonal und mischbar. Ares und NPatch stecken in jedem Build, und die Daten eines Spiels schalten sie ein ([Ares](ares.md), `rules::npatch_switch`), ebenso wie den portierten Teil von Phobos; der Rest von Phobos ist noch nicht portiert, daher hat ihn kein Build ([Phobos](phobos.md)).
 
 Jede implementierte Funktion muss weiterhin arbeiten, wenn Ares läuft oder die anderen Fähigkeiten einkompiliert sind. Eine Kette darf vom **eigenen** Zustand einer anderen Fähigkeit abhängen (zum Beispiel einem Phobos-Schlüssel, den nur ein Phobos-Typ liest), aber sie darf nicht annehmen, dass die anderen Funktionen fehlen, und sie darf keinen Zustand erneut besitzen, den eine andere Fähigkeit bereits besitzt. Wenn zwei Erweiterungen dieselbe native Stelle berühren, gewinnt eine von ihnen durch nativen Vorrang, und die andere behält ihren eigenen Eigentümer — die Phobos-Strahlungsaktivierung, die die Retail-Aktivierung ersetzt, wobei die Retail-Substitution für Builds ohne die Fähigkeit erhalten bleibt, ist das Muster, dem zu folgen ist.
+
+Zusätzliche Seiten haben nur ein Vokabular: den Ares-Abschnitt pro Seite (`[Fourth]`, `[Fifth]`, ...). NPatch aktiviert diesen Leser für Seiten ab 3, wenn Ares aus ist, definiert aber keine parallelen `[General] Fourth*`, `[AI] FourthBaseDefenses=`, EVAMD `Fourth=` oder `FourthLoad`-Sätze. Ares und NPatch können sich daher nicht Feld für Feld widersprechen: Beide lesen denselben Schlüssel, und der initialisierte Wert der Seite ist der einzige Fallback.
 
 Die Build-Fähigkeit wird pro Kombination aufgezeichnet: Ein Spielstand aus einer Kombination lässt sich nicht in einer anderen laden, sodass ein gemischter Build nie einen Spielstand liest, der von einem Build mit einer einzelnen Erweiterung geschrieben wurde. NPatch verließ diese Matrix, als es ein Schalter pro Spiel wurde: Jeder Build trägt es, und ein Spiel mit NPatch-Schlüsseln unterscheidet sich von einem Stock-Spiel durch seinen Rules-Digest, nicht durch den Build-Stempel. Ein Spielstand, der von einem Build mit noch vorhandener `npatch`-Funktion geschrieben wurde, nennt diese Fähigkeit und wird vom aktuellen Build abgelehnt, der die Abweichung benennt.

@@ -2,11 +2,11 @@
 //! order, family lookup and allocation, type-data dispatch and the final receipt.
 
 use super::{
-    AresGlobalControls, EXPLICIT_RULE_TYPE_FAMILIES, GeneralTypeLists, NativeRulesRegistryState,
-    NativeTypeConstructionEvent, NativeTypeConstructionTrace, PROJECTED_RULE_TYPE_FAMILIES,
-    ProcessedType, RulesTypeFamily, SelectAnimRulesState, SideRegisteredTypes,
-    anim_type_runtime_key, ares_type_index_of_name, find_existing_type, find_or_construct_type,
-    house_type_index_of_name, super_weapon_index_of_name,
+    AresGlobalControls, AresSideState, EXPLICIT_RULE_TYPE_FAMILIES, GeneralTypeLists,
+    NativeRulesRegistryState, NativeTypeConstructionEvent, NativeTypeConstructionTrace,
+    PROJECTED_RULE_TYPE_FAMILIES, ProcessedType, RulesTypeFamily, SelectAnimRulesState,
+    SideRegisteredTypes, anim_type_runtime_key, ares_type_index_of_name, find_existing_type,
+    find_or_construct_type, house_type_index_of_name, super_weapon_index_of_name,
 };
 use crate::rules::ares_armor::ArmorCatalog;
 use crate::rules::ares_prerequisites::GenericPrerequisites;
@@ -169,6 +169,11 @@ pub(super) struct RulesPassProcessor {
     /// layer stack computes it from its final `[General] NPatch=` and launch
     /// setting before the first pass; it is not retained with the registry.
     pub(super) npatch_fixes: bool,
+    /// Whether NPatch's extra-Side layer applies in this Process call. The
+    /// layer stack decides it before the first pass; shared SideExt fields are
+    /// then read from each extra Side's Ares section, and NPatch's own keys
+    /// provide the gates, wall overlays and Country bound.
+    pub(super) npatch_side_extensions: bool,
 }
 
 impl Default for RulesPassProcessor {
@@ -186,6 +191,7 @@ impl RulesPassProcessor {
             image_theater: ImageTheater::Uninitialized,
             compatibility: registry_state.compatibility,
             reads_ares_way: registry_state.reads_ares_way,
+            npatch_side_extensions: registry_state.npatch_side_extensions,
             ares_prerequisites: registry_state.ares_prerequisites,
             ares_armors: registry_state.ares_armors,
             phobos_radiation_types: registry_state.phobos_radiation_types,
@@ -1069,6 +1075,33 @@ impl RulesPassProcessor {
         Some(raw)
     }
 
+    /// The same SideExt reader for Ares and for NPatch's extra-Side layer.
+    /// NPatch records these reads under its own owner so KeyReads still names
+    /// the extension that supplied the answer.
+    #[allow(clippy::too_many_arguments)]
+    fn read_side_extension(
+        &self,
+        side: &mut AresSideState,
+        id: &str,
+        array_index: i32,
+        pass: &IniFile,
+        eva: &EvaRegistry,
+        types: &SideRegisteredTypes,
+        npatch: bool,
+    ) {
+        let read = |side: &mut AresSideState| {
+            side.read_pass(id, array_index, pass, eva, types, |name| {
+                self.loading_color_index(name)
+            });
+        };
+        if npatch {
+            let _npatch = crate::rules::ares_switch::npatch_reads();
+            read(side);
+        } else {
+            read(side);
+        }
+    }
+
     fn process_type_data(
         &mut self,
         pass: &IniFile,
@@ -1081,29 +1114,42 @@ impl RulesPassProcessor {
         // Country bodies. It does not require [Sides] or a Side section.
         // Country-only prepasses do not enter this hook. The live loop sees
         // only Sides allocated now, not any allocated by later Country reads.
-        if crate::rules::ares_switch::ares_way() {
+        //
+        // NPatch turns on the same reader for sides 3 and later when Ares is
+        // off. Those are Ares' own key names, so NPatch is not adding a second
+        // SideExt vocabulary; it only makes the existing one available.
+        let ares_way = crate::rules::ares_switch::ares_way();
+        let npatch_sides = !ares_way && self.npatch_side_extensions;
+        if ares_way || npatch_sides {
             let side_types = SideRegisteredTypes::collect(&self.families);
             let side_count = self
                 .families
                 .get(&RulesTypeFamily::Side)
                 .map_or(0, Vec::len);
             for array_index in 0..side_count {
+                if npatch_sides && array_index < 3 {
+                    continue;
+                }
                 // Move the extension out so the shared ColorScheme lookup can
                 // read the retained registry; it goes back to the same Side.
                 let member = &mut self.family_mut(RulesTypeFamily::Side)[array_index];
+                if member.ares_side.is_none() {
+                    member.ares_side = Some(AresSideState::default());
+                }
                 let id = member.native_stored_id.clone();
                 let mut side = member
                     .ares_side
                     .take()
                     .expect("allocated Side owns its Ares extension");
-                side.read_pass(
+                self.read_side_extension(
+                    &mut side,
                     &id,
                     i32::try_from(array_index)
                         .expect("SIDE_LIMIT keeps the Side registry within u8"),
                     pass,
                     _fixed_eva,
                     &side_types,
-                    |name| self.loading_color_index(name),
+                    npatch_sides,
                 );
                 self.family_mut(RulesTypeFamily::Side)[array_index].ares_side = Some(side);
             }
@@ -1268,6 +1314,7 @@ impl RulesPassProcessor {
                     rules_threat_coefficient_defaults: self.rules_threat_coefficient_defaults,
                     compatibility: self.compatibility,
                     reads_ares_way: self.reads_ares_way,
+                    npatch_side_extensions: self.npatch_side_extensions,
                     ares_prerequisites: self.ares_prerequisites,
                     ares_armors: self.ares_armors,
                     phobos_radiation_types: self.phobos_radiation_types,
