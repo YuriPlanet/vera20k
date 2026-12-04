@@ -179,6 +179,10 @@ pub(crate) fn sync_autofill(
 ) {
     use crate::util::android_editable::{EditableField, EditableRect, EditableSnapshot};
 
+    if !crate::util::android_autofill::is_editing() {
+        return;
+    }
+
     let Some(visit) = frontend.wol.as_ref() else {
         crate::util::android_autofill::sync(&EditableSnapshot::empty());
         return;
@@ -347,19 +351,16 @@ pub(crate) fn poll_saved_credentials(
     renderer: &RendererState,
     window: &crate::app::state::PlatformWindow,
 ) {
-    let mut changed = false;
-    for result in crate::util::android_credentials::take() {
-        if let Some(error) = result.error {
-            log::debug!("WOL credential provider: {error}");
-            continue;
-        }
-        if let (Some(name), Some(password)) = (result.name, result.password)
-            && saved_credential(frontend, dialogs, &name, &password)
-        {
-            changed = true;
-        }
+    let Some(result) = crate::util::android_credentials::take() else {
+        return;
+    };
+    if let Some(error) = result.error {
+        log::debug!("WOL credential provider: {error}");
+        return;
     }
-    if changed {
+    if let (Some(name), Some(password)) = (result.name, result.password)
+        && saved_credential(frontend, dialogs, &name, &password)
+    {
         sync(frontend, dialogs, renderer);
         window.request_redraw();
     }

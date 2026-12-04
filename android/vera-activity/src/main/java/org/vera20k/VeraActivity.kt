@@ -582,14 +582,14 @@ class VeraActivity : GameActivity() {
 
     private fun ensureWolCredentials(): WolCredentials? {
         if (isFinishing || isDestroyed) return null
-        return wolCredentials ?: WolCredentials(this) { name, password, error ->
-            nativeWolCredential(name, password, error)
+        return wolCredentials ?: WolCredentials(this) { requestId, name, password, error ->
+            nativeWolCredential(requestId, name, password, error)
         }.also { wolCredentials = it }
     }
 
     /** Ask the system credential provider for a saved WOL password. */
-    fun requestWolCredential() {
-        runOnUiThread { ensureWolCredentials()?.request() }
+    fun requestWolCredential(requestId: Long) {
+        runOnUiThread { ensureWolCredentials()?.request(requestId) }
     }
 
     /** Cancel any in-flight WOL saved-password request. */
@@ -602,7 +602,7 @@ class VeraActivity : GameActivity() {
         runOnUiThread { ensureWolCredentials()?.save(name, password) }
     }
 
-    private external fun nativeWolCredential(name: String?, password: String?, error: String?)
+    private external fun nativeWolCredential(requestId: Long, name: String?, password: String?, error: String?)
 
     private val stylusInput = StylusInput(
         this,

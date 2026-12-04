@@ -638,10 +638,15 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativeAutofillBatch(
 }
 
 /// Ask the activity for a saved WOL password.
-fn wol_credential_request() {
+fn wol_credential_request(id: i64) {
     let _ = with_activity(|env, activity| {
         if env
-            .call_method(activity, "requestWolCredential", "()V", &[])
+            .call_method(
+                activity,
+                "requestWolCredential",
+                "(J)V",
+                &[jni::objects::JValue::Long(id)],
+            )
             .is_err()
         {
             let _ = env.exception_clear();
@@ -691,6 +696,7 @@ fn wol_credential_save(name: &str, password: &str) {
 pub extern "system" fn Java_org_vera20k_VeraActivity_nativeWolCredential(
     mut env: jni::JNIEnv,
     _activity: JObject,
+    id: jni::sys::jlong,
     name: jni::objects::JString,
     password: jni::objects::JString,
     error: jni::objects::JString,
@@ -710,7 +716,7 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativeWolCredential(
     let name = text(&name);
     let password = text(&password);
     let error = text(&error);
-    vera20k::util::android_credentials::push_result(name, password, error);
+    vera20k::util::android_credentials::push_result(id, name, password, error);
     if let Some(proxy) = POINTER_WAKE.get() {
         let _ = proxy.send_event(());
     }

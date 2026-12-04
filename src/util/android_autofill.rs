@@ -20,10 +20,52 @@ pub struct Hooks {
 
 static HOOKS: OnceLock<Hooks> = OnceLock::new();
 static BATCHES: Mutex<Vec<Vec<(i32, String)>>> = Mutex::new(Vec::new());
-static LAST: Mutex<Option<u64>> = Mutex::new(None);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Session {
+    Editing(Option<u64>),
+    AwaitingAuthentication,
+}
+
+impl Session {
+    fn publish(&mut self, signature: u64) -> bool {
+        let Self::Editing(last) = self else {
+            return false;
+        };
+        if *last == Some(signature) {
+            return false;
+        }
+        *last = Some(signature);
+        true
+    }
+
+    fn finish(&mut self) -> bool {
+        matches!(
+            std::mem::replace(self, Self::Editing(None)),
+            Self::AwaitingAuthentication
+        )
+    }
+}
+
+static SESSION: Mutex<Session> = Mutex::new(Session::Editing(None));
 
 pub fn install(hooks: Hooks) {
     let _ = HOOKS.set(hooks);
+}
+
+pub fn is_editing() -> bool {
+    HOOKS.get().is_some()
+        && SESSION
+            .lock()
+            .is_ok_and(|session| matches!(*session, Session::Editing(_)))
+}
+
+/// Keep the submitted fields while the login dialog closes and the lobby replies.
+pub fn await_authentication() {
+    if HOOKS.get().is_some()
+        && let Ok(mut session) = SESSION.lock()
+    {
+        *session = Session::AwaitingAuthentication;
+    }
 }
 
 struct Fnv1a(u64);
@@ -77,11 +119,11 @@ pub fn sync(snapshot: &EditableSnapshot) {
         return;
     };
     let (signature, focused) = autofill_signature(snapshot);
-    if let Ok(mut last) = LAST.lock() {
-        if *last == Some(signature) {
-            return;
-        }
-        *last = Some(signature);
+    if !SESSION
+        .lock()
+        .is_ok_and(|mut session| session.publish(signature))
+    {
+        return;
     }
     (hooks.begin)();
     for field in &snapshot.fields {
@@ -104,17 +146,21 @@ pub fn sync(snapshot: &EditableSnapshot) {
 }
 
 pub fn commit() {
-    if let Ok(mut last) = LAST.lock() {
-        *last = None;
-    }
     if let Some(hooks) = HOOKS.get() {
-        (hooks.commit)();
+        if SESSION.lock().is_ok_and(|mut session| session.finish()) {
+            (hooks.commit)();
+        } else {
+            (hooks.cancel)();
+        }
     }
 }
 
 pub fn cancel() {
-    if let Ok(mut last) = LAST.lock() {
-        *last = None;
+    if let Ok(mut session) = SESSION.lock() {
+        session.finish();
+    }
+    if let Ok(mut batches) = BATCHES.lock() {
+        batches.clear();
     }
     if let Some(hooks) = HOOKS.get() {
         (hooks.cancel)();
@@ -141,9 +187,15 @@ pub fn take_batches() -> Vec<Vec<(i32, String)>> {
 #[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
-    use crate::util::android_editable::{EditableField, EditableRect, HINT_PASSWORD, INPUT_PASSWORD};
+    use crate::util::android_editable::{
+        EditableField, EditableRect, HINT_PASSWORD, INPUT_PASSWORD,
+    };
 
-    fn sample_snapshot(caret: usize, composing: Option<(usize, usize)>, text: &str) -> EditableSnapshot {
+    fn sample_snapshot(
+        caret: usize,
+        composing: Option<(usize, usize)>,
+        text: &str,
+    ) -> EditableSnapshot {
         EditableSnapshot {
             fields: vec![EditableField {
                 id: 3,
@@ -176,14 +228,18 @@ mod tests {
     }
 
     #[test]
-    fn commit_and_cancel_reset_cached_signature() {
-        *LAST.lock().unwrap() = Some(42);
-        commit();
-        assert_eq!(*LAST.lock().unwrap(), None);
-
-        *LAST.lock().unwrap() = Some(99);
-        cancel();
-        assert_eq!(*LAST.lock().unwrap(), None);
+    fn submitted_fields_survive_the_popup_close_and_empty_connect_backdrop() {
+        let (form, _) = autofill_signature(&sample_snapshot(0, None, "typed"));
+        let (empty, _) = autofill_signature(&EditableSnapshot::empty());
+        let mut session = Session::Editing(None);
+        assert!(session.publish(form));
+        assert!(!session.publish(form));
+        session = Session::AwaitingAuthentication;
+        assert!(!session.publish(empty));
+        assert!(!session.publish(form));
+        assert!(session.finish());
+        assert!(!session.finish());
+        assert!(session.publish(form));
     }
 
     #[test]

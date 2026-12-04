@@ -8,7 +8,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Mutex, OnceLock};
 
 /// One answer from the system provider. `error` is set when the request was
-/// refused or no provider exists; a cancelled request has both fields empty.
+/// refused or no provider exists. Cancelling discards its pending answer.
 pub struct CredentialResult {
     pub name: Option<String>,
     pub password: Option<String>,
@@ -17,13 +17,35 @@ pub struct CredentialResult {
 
 /// What the Android crate installs.
 pub struct Hooks {
-    pub request: fn(),
+    pub request: fn(i64),
     pub cancel: fn(),
     pub save: fn(&str, &str),
 }
 
 static HOOKS: OnceLock<Hooks> = OnceLock::new();
-static RESULTS: Mutex<Vec<CredentialResult>> = Mutex::new(Vec::new());
+struct CredentialRequest {
+    id: i64,
+    result: Option<CredentialResult>,
+}
+
+impl CredentialRequest {
+    fn advance(&mut self) -> i64 {
+        self.id = self.id.wrapping_add(1);
+        self.result = None;
+        self.id
+    }
+
+    fn receive(&mut self, id: i64, result: CredentialResult) {
+        if self.id == id {
+            self.result = Some(result);
+        }
+    }
+}
+
+static REQUEST: Mutex<CredentialRequest> = Mutex::new(CredentialRequest {
+    id: 0,
+    result: None,
+});
 /// Hash of the credential last filled by the system provider, so a sign-in
 /// using that exact saved credential does not immediately re-prompt to save it.
 static LOADED_DIGEST: Mutex<Option<u64>> = Mutex::new(None);
@@ -62,13 +84,19 @@ pub fn install(hooks: Hooks) {
 
 /// Ask for a saved password. Does nothing on platforms without a provider.
 pub fn request() {
-    if let Some(hooks) = HOOKS.get() {
-        (hooks.request)();
-    }
+    let Some(hooks) = HOOKS.get() else { return };
+    let Ok(id) = REQUEST.lock().map(|mut request| request.advance()) else {
+        return;
+    };
+    (hooks.request)(id);
 }
 
 /// Cancel any in-flight saved-password request.
 pub fn cancel() {
+    // Invalidate queued replies before the activity handles its UI-thread cancellation.
+    if let Ok(mut request) = REQUEST.lock() {
+        request.advance();
+    }
     if let Some(hooks) = HOOKS.get() {
         (hooks.cancel)();
     }
@@ -108,22 +136,22 @@ pub fn save(name: &str, password: &str) {
 }
 
 /// Queue an answer from the Android callback.
-pub fn push_result(name: Option<String>, password: Option<String>, error: Option<String>) {
-    if let Ok(mut queue) = RESULTS.lock() {
-        queue.push(CredentialResult {
-            name,
-            password,
-            error,
-        });
+pub fn push_result(id: i64, name: Option<String>, password: Option<String>, error: Option<String>) {
+    if let Ok(mut request) = REQUEST.lock() {
+        request.receive(
+            id,
+            CredentialResult {
+                name,
+                password,
+                error,
+            },
+        );
     }
 }
 
-/// Take the answers received since the last call.
-pub fn take() -> Vec<CredentialResult> {
-    RESULTS
-        .lock()
-        .map(|mut queue| std::mem::take(&mut *queue))
-        .unwrap_or_default()
+/// Take the current sign-in form's answer once.
+pub fn take() -> Option<CredentialResult> {
+    REQUEST.lock().ok()?.result.take()
 }
 
 #[cfg(all(test, tests_util))]
@@ -161,15 +189,27 @@ mod tests {
     }
 
     #[test]
-    fn push_and_take_drain_queue() {
-        let _ = take();
-        push_result(Some("Tanya".into()), Some("s3cret-pw".into()), None);
-        push_result(None, None, Some("cancelled".into()));
-        let results = take();
-        assert_eq!(results.len(), 2);
-        assert_eq!(results[0].name.as_deref(), Some("Tanya"));
-        assert_eq!(results[0].password.as_deref(), Some("s3cret-pw"));
-        assert_eq!(results[1].error.as_deref(), Some("cancelled"));
-        assert!(take().is_empty());
+    fn cancelled_picker_cannot_fill_a_reopened_form() {
+        let answer = |name: &str| CredentialResult {
+            name: Some(name.into()),
+            password: None,
+            error: None,
+        };
+        let mut request = CredentialRequest {
+            id: 0,
+            result: None,
+        };
+        let first = request.advance();
+        request.receive(first, answer("first"));
+        request.advance();
+        assert!(request.result.is_none());
+        let reopened = request.advance();
+        request.receive(reopened, answer("current"));
+        request.receive(first, answer("late"));
+        assert_eq!(
+            request.result.take().unwrap().name.as_deref(),
+            Some("current")
+        );
+        assert!(request.result.is_none());
     }
 }

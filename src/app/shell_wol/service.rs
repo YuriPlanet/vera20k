@@ -1043,7 +1043,7 @@ pub(super) fn begin_connect(state: &mut AppState) {
         Some(server) => connect(&mut state.frontend, server, false, persona.locale),
         None => {
             visit.flow = None;
-            visit.failed_login_box()
+            visit.connect_failed()
         }
     };
     apply(state, step);

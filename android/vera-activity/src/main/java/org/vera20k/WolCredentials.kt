@@ -23,24 +23,24 @@ import androidx.credentials.exceptions.GetCredentialException
  */
 class WolCredentials(
     private val activity: Activity,
-    private val onResult: (String?, String?, String?) -> Unit,
+    private val deliver: (Long, String?, String?, String?) -> Unit,
 ) {
     private val manager: CredentialManager? = try {
         CredentialManager.create(activity)
     } catch (error: Throwable) {
-        android.util.Log.w("Vera20k", "credential manager unavailable: $error")
+        android.util.Log.w("Vera20k", "credential manager unavailable: ${error.javaClass.simpleName}")
         null
     }
 
     private var pendingGet: CancellationSignal? = null
 
-    fun request() {
+    fun request(requestId: Long) {
         if (activity.isFinishing || activity.isDestroyed) return
+        cancelRequest()
         val credentialManager = manager ?: run {
-            onResult(null, null, "credential manager unavailable")
+            deliver(requestId, null, null, "credential manager unavailable")
             return
         }
-        if (pendingGet != null) return
         val signal = CancellationSignal()
         pendingGet = signal
         val request = GetCredentialRequest.Builder()
@@ -54,25 +54,27 @@ class WolCredentials(
                 ContextCompat.getMainExecutor(activity),
                 object : CredentialManagerCallback<GetCredentialResponse, GetCredentialException> {
                     override fun onResult(result: GetCredentialResponse) {
-                        if (pendingGet === signal) pendingGet = null
+                        if (pendingGet !== signal) return
+                        pendingGet = null
                         val password = result.credential as? PasswordCredential
                         if (password == null) {
-                            onResult(null, null, "unsupported credential")
+                            deliver(requestId, null, null, "unsupported credential")
                             return
                         }
-                        onResult(password.id, password.password, null)
+                        deliver(requestId, password.id, password.password, null)
                     }
 
                     override fun onError(error: GetCredentialException) {
-                        if (pendingGet === signal) pendingGet = null
-                        onResult(null, null, error.message ?: error.type)
+                        if (pendingGet !== signal) return
+                        pendingGet = null
+                        deliver(requestId, null, null, error.type)
                     }
                 },
             )
         } catch (error: Throwable) {
-            if (pendingGet === signal) pendingGet = null
-            android.util.Log.w("Vera20k", "credential request failed: $error")
-            onResult(null, null, error.message ?: error.javaClass.simpleName)
+            if (pendingGet !== signal) return
+            pendingGet = null
+            deliver(requestId, null, null, error.javaClass.simpleName)
         }
     }
 
@@ -104,7 +106,7 @@ class WolCredentials(
                 },
             )
         } catch (error: Throwable) {
-            android.util.Log.w("Vera20k", "credential save failed: $error")
+            android.util.Log.w("Vera20k", "credential save failed: ${error.javaClass.simpleName}")
         }
     }
 }

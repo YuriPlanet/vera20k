@@ -136,8 +136,10 @@ internal class AutofillVirtualState {
         return AutofillSyncDiff(valueChanges, restartSession, exitedId, entered)
     }
 
-    fun updateFilledText(id: Int, text: String) {
-        fields[id]?.text = text
+    fun updateFilledText(id: Int, text: String): Boolean {
+        val field = fields[id]?.takeIf { it.visible } ?: return false
+        field.text = text
+        return true
     }
 
     /** Visible virtual nodes in deterministic ascending-id order. */
@@ -273,7 +275,7 @@ class AutofillOverlayView(
             val value = values.valueAt(i) ?: continue
             if (!value.isText) continue
             val text = value.textValue?.toString() ?: continue
-            state.updateFilledText(id, text)
+            if (!state.updateFilledText(id, text)) continue
             manager?.notifyValueChanged(this, id, AutofillValue.forText(text))
             ids.add(id)
             texts.add(text)

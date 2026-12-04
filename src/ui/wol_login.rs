@@ -762,12 +762,11 @@ impl WolLoginState {
             LOGIN => return Some(WolLoginAction::Close(LOGIN)),
             MANAGE => return Some(WolLoginAction::Manage),
             FORGET => return self.forget(cx),
-            // A new account starts empty: the sign-in page's name belongs to
-            // another account, and Google's saved-credential dataset would
-            // otherwise carry it into Create Account.
             CREATE_ACCOUNT => {
                 crate::util::android_credentials::cancel();
-                WolAccountForm::register(cx.ui, "")
+                // Android's password provider starts a new registration dataset.
+                let name = if cfg!(target_os = "android") { "" } else { &last };
+                WolAccountForm::register(cx.ui, name)
             }
             FORGOT_PASSWORD => {
                 crate::util::android_credentials::cancel();
@@ -818,6 +817,8 @@ impl WolLoginState {
         sign_in: AccountSignIn,
         remember: bool,
     ) -> WolLoginAction {
+        crate::util::android_credentials::cancel();
+        crate::util::android_autofill::await_authentication();
         self.close_account(cx.ui);
         cx.globals.generated_guest = false;
         cx.globals.nickname = sign_in.name;

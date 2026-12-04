@@ -23,6 +23,11 @@ class AutofillVirtualStateTest {
         assertEquals(emptyList<Pair<Int, String>>(), diff.valueChanges)
         assertNull(diff.exitedId)
         assertEquals(1 to AutofillRect(110, 70, 200, 40), diff.entered)
+        assertTrue(state.updateFilledText(1, "new user"))
+        assertFalse(state.updateFilledText(2, "hidden"))
+        assertFalse(state.updateFilledText(5, "invalid"))
+        state.clear()
+        assertFalse(state.updateFilledText(1, "late"))
     }
 
     @Test
