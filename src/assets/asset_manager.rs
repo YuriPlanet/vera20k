@@ -401,6 +401,7 @@ pub struct MixFileLoad {
 /// and theater-dependent assets want current-resolution; anything mirroring
 /// the native `LoadFileFromMIX` contract wants the sticky path.
 pub struct AssetManager {
+    pub room_inis: Option<Arc<crate::rules::room_inis::BoundRoomInis>>,
     /// Loaded MIX archives in search priority order.
     archives: Vec<NamedArchive>,
     /// `-ra2`: MD archives deferred until after the base stack is mounted, so
@@ -483,6 +484,7 @@ impl Clone for AssetManager {
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .clone(),
             ),
+            room_inis: self.room_inis.clone(),
             loose_files: self.loose_files.clone(),
             audio_pairs: self.audio_pairs.clone(),
             ini_roots: self.ini_roots.clone(),
@@ -891,6 +893,7 @@ impl AssetManager {
             archive_catalog: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
+            room_inis: None,
             loose_files,
             audio_pairs: Vec::new(),
             ini_roots: Default::default(),
@@ -1389,6 +1392,9 @@ impl AssetManager {
 
     /// Look up a file by name across all loaded archives.
     pub fn get(&self, name: &str) -> Option<Vec<u8>> {
+        if let Some(file) = self.room_inis.as_ref().and_then(|room| room.raw(name)) {
+            return file.map(<[u8]>::to_vec);
+        }
         if let Some((loose, bytes)) = self.loose_bytes(name) {
             log::trace!("Found loose '{}' at {}", name, loose.path.display());
             return Some(bytes.to_vec());
@@ -1408,6 +1414,9 @@ impl AssetManager {
 
     /// Look up a file by name without copying the asset bytes.
     pub fn get_ref(&self, name: &str) -> Option<&[u8]> {
+        if let Some(file) = self.room_inis.as_ref().and_then(|room| room.raw(name)) {
+            return file;
+        }
         if let Some((loose, bytes)) = self.loose_bytes(name) {
             log::trace!("Found loose '{}' at {}", name, loose.path.display());
             return Some(bytes);
@@ -1468,6 +1477,13 @@ impl AssetManager {
 
     /// Resolve one file through the normal first-match archive lookup.
     pub fn resolve_ref(&self, name: &str) -> Option<AssetResolutionRef<'_>> {
+        if let Some(file) = self.room_inis.as_ref().and_then(|room| room.raw(name)) {
+            return file.map(|bytes| AssetResolutionRef {
+                bytes,
+                source_archive: "room",
+                entry_id: mix_hash(name),
+            });
+        }
         self.resolve_file(name).map(ResolvedAssetFile::entry)
     }
 
@@ -1480,6 +1496,29 @@ impl AssetManager {
     /// An oversized winner is an error, never permission to select a smaller
     /// archive fallback. Existing snapshots and mapped MIX entries stay borrowed.
     pub fn resolve_ref_bounded(
+        &self,
+        name: &str,
+        maximum: usize,
+    ) -> Result<Option<AssetResolutionRef<'_>>, AssetError> {
+        if let Some(file) = self.room_inis.as_ref().and_then(|room| room.raw(name)) {
+            if let Some(bytes) = file
+                && bytes.len() > maximum
+            {
+                return Err(AssetError::ReadLimitExceeded {
+                    maximum,
+                    actual: bytes.len() as u64,
+                });
+            }
+            return Ok(file.map(|bytes| AssetResolutionRef {
+                bytes,
+                source_archive: "room",
+                entry_id: mix_hash(name),
+            }));
+        }
+        self.local_ref_bounded(name, maximum)
+    }
+
+    pub(crate) fn local_ref_bounded(
         &self,
         name: &str,
         maximum: usize,
@@ -3141,6 +3180,7 @@ mod tests {
             deferred_md_archives: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
+            room_inis: None,
             loose_files: HashMap::new(),
             audio_pairs: Vec::new(),
             ini_roots: Default::default(),
@@ -3184,6 +3224,7 @@ mod tests {
             deferred_md_archives: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
+            room_inis: None,
             loose_files: HashMap::new(),
             audio_pairs: Vec::new(),
             ini_roots: Default::default(),

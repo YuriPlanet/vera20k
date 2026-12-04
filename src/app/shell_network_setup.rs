@@ -726,7 +726,7 @@ fn chat_notice(
     );
 }
 
-fn room_notice(
+pub(super) fn room_notice(
     renderer: &RendererState,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,

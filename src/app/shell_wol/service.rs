@@ -90,6 +90,7 @@ pub(crate) struct WolLoginAccepted {
     pub(crate) lobby_visits: bool,
     /// VERA: the lobby offers `campaign_rooms` (docs/en/lobby-protocol.md).
     pub(crate) campaign_rooms: bool,
+    pub(crate) host_inis: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -746,6 +747,7 @@ impl WolVisit {
                 self.motd = Some(accepted.motd);
                 self.lobby_visits = accepted.lobby_visits;
                 self.lobby_campaign_rooms = accepted.campaign_rooms;
+                self.lobby_host_inis = accepted.host_inis;
                 self.authenticated = true;
                 // The connect clears [0xB77DC0] (0x007867E6) and the login
                 // sink [0xB77DC2] (0x007A559D).
@@ -2085,6 +2087,7 @@ mod tests {
                 motd: "Welcome".into(),
                 lobby_visits: false,
                 campaign_rooms: true,
+                host_inis: false,
             }))),
             WolStep::Accepted
         );

@@ -31,6 +31,12 @@ pub(crate) fn local(
     session: &MatchSession,
     process_assets: &mut ProcessAssets,
 ) -> Result<MultiplayerAgreement> {
+    if !process_assets.sync_room_inis(session)? {
+        return Ok(MultiplayerAgreement {
+            version: version(),
+            rules_digest: "0".repeat(64),
+        });
+    }
     let rules = session
         .network_personal_rules()
         .ok_or_else(|| anyhow!("no setup"))?
@@ -87,6 +93,12 @@ pub(crate) fn local(
         process_assets.multiplayer_match_rules_digest(&mode, seats_computers)
     }
     .map_err(anyhow::Error::msg)?;
+    let digest = match session.host_inis() {
+        Some(pack) => crate::util::sha256::sha256_hex(
+            format!("VERA room INIs v1\0{digest}\0{}", pack.source_sha256).as_bytes(),
+        ),
+        None => digest,
+    };
     Ok(MultiplayerAgreement {
         version: version(),
         rules_digest: digest,

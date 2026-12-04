@@ -347,9 +347,11 @@ pub(super) fn local_agreement(
     let effective_map_digest = effective_map_digest.unwrap_or_else(|| "0".repeat(64));
     let agreement =
         crate::app::shell_network_setup::agreement::local(game_config, session, process_assets)?;
-    Ok(
-        json!({"revision":revision,"version":agreement.version,"rules_digest":agreement.rules_digest,"map_digest":map_digest,"effective_map_digest":effective_map_digest,"staging_digest":staging_digest}),
-    )
+    let mut report = json!({"revision":revision,"version":agreement.version,"rules_digest":agreement.rules_digest,"map_digest":map_digest,"effective_map_digest":effective_map_digest,"staging_digest":staging_digest});
+    if let Some(pack) = session.verified_host_inis() {
+        report["host_ini_digest"] = json!(pack.manifest.source_sha256);
+    }
+    Ok(report)
 }
 
 pub(super) fn local_map_status(
@@ -443,7 +445,19 @@ pub(super) fn options(
             .cloned()
             .ok_or_else(|| anyhow!("no admitted map metadata"))?
     };
+    let host_inis = if campaign.is_none()
+        && frontend
+            .wol
+            .as_ref()
+            .is_some_and(|visit| visit.lobby_host_inis)
+        && !super::lobby::quick_match_runner(frontend.wol.as_ref())
+    {
+        Some(process_assets.local_room_pack(session)?.manifest.clone())
+    } else {
+        None
+    };
     let options = wire::Options {
+        host_inis,
         campaign: campaign.clone(),
         launch,
         map_metadata,

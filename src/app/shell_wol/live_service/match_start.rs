@@ -233,6 +233,11 @@ pub(super) fn prepare_watch(
     if let Some(room) = &room {
         campaign_room::verify_current(game_config, process_assets, room)?;
     }
+    let host_inis = started.options.host_inis.clone();
+    ensure!(
+        host_inis.is_none() || (room.is_none() && started.tournament == 0 && !started.quick_coop),
+        "unexpected watched room rules"
+    );
     let options = started.options.into_options(&followed)?;
     let speed = options.launch.options.game_speed;
     crate::app::shell_network_setup::install_watch_setup(
@@ -245,6 +250,7 @@ pub(super) fn prepare_watch(
             clan: false,
         },
     )?;
+    match_state.session.select_host_inis(host_inis)?;
     match_state.session.canonicalize_online_roster(&names)?;
     if let Some(room) = room {
         match_state

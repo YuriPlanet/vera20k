@@ -345,6 +345,18 @@ pub(super) fn apply_event(
                 )?;
             }
             let generated = p.options.random_map.clone();
+            let host_inis = p.options.host_inis.clone();
+            anyhow::ensure!(
+                host_inis.is_none()
+                    || (!authored
+                        && state
+                            .frontend
+                            .wol
+                            .as_ref()
+                            .is_some_and(|visit| visit.lobby_host_inis)
+                        && !super::lobby::quick_match_runner(state.frontend.wol.as_ref())),
+                "unexpected room rules"
+            );
             if !state.match_state.session.host() {
                 // VERA: Quick Match plays the original game, whatever rules
                 // its host sends.
@@ -376,6 +388,7 @@ pub(super) fn apply_event(
                     )?;
                 }
             }
+            state.match_state.session.select_host_inis(host_inis)?;
             if authored {
                 maps::cancel(
                     &mut state.frontend,
@@ -409,7 +422,7 @@ pub(super) fn apply_event(
                         &mut state.match_state,
                         rules_source,
                         &state.shell_rules,
-                        &state.process_assets,
+                        &mut state.process_assets,
                         &state.strings,
                         &state.renderer,
                         service,
@@ -504,6 +517,9 @@ pub(super) fn apply_event(
             service_event(state, WolServiceEvent::MapStatus { from: name, status });
         }
         "map_available" => {
+            if payload["resource"].as_str() == Some("rules") {
+                return Ok(());
+            }
             let digest = payload["digest"]
                 .as_str()
                 .ok_or_else(|| anyhow!("missing map digest"))?;

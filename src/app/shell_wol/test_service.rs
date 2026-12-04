@@ -401,6 +401,7 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
             motd: crate::i18n::tr(MOTD),
             lobby_visits: true,
             campaign_rooms: false,
+            host_inis: false,
         })),
         WolServiceRequest::ListChannels { kind, .. } => WolServiceEvent::Channels {
             kind,

@@ -140,6 +140,8 @@ impl Member {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Options {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_inis: Option<crate::rules::room_inis::RoomIniManifest>,
     /// Authored campaign room record, sent only to a lobby that offers
     /// `campaign_rooms` (docs/en/lobby-protocol.md, HostOptions). The older
     /// fields carry only the lobby's participant/control and map proofs.
@@ -667,6 +669,7 @@ mod tests {
             options,
         );
         Options {
+            host_inis: None,
             launch,
             map_metadata: map,
             random_map: None,

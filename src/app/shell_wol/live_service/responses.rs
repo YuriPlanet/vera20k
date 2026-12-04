@@ -94,6 +94,7 @@ pub(super) fn apply_response(
             sign_in_token,
             lobby_visits,
             campaign_rooms,
+            host_inis,
         } if attempt == service.auth_attempt
             && state.frontend.wol.as_ref().is_some_and(|visit| {
                 matches!(
@@ -131,6 +132,7 @@ pub(super) fn apply_response(
                     motd,
                     lobby_visits,
                     campaign_rooms,
+                    host_inis,
                 })),
             );
         }

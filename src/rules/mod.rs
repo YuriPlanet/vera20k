@@ -279,6 +279,7 @@ mod radial_indicator_tests;
 pub mod recoil;
 pub mod secret_lab;
 pub mod retail_sources;
+pub mod room_inis;
 pub mod rule_policy;
 pub(crate) mod rules_type_references;
 pub mod ruleset;

@@ -1569,6 +1569,12 @@ pub(crate) fn report_ports_unavailable(
 /// Network_ServiceLoop48D080 runs across shell, loading, modal and gameplay
 /// waits. Its private receive queue is consumed only by the frame boundary.
 pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
+    // All network shell routes pass here, including the first frame after leaving.
+    state.process_assets.refresh_room_countries(
+        state.match_state.session.network_setup().is_some(),
+        &mut state.shell_rules,
+        &mut state.frontend,
+    );
     let mode = state
         .match_state
         .session

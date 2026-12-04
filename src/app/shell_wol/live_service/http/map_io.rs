@@ -84,10 +84,10 @@ enum WorkResult {
 }
 
 fn resource_name(resource: TransferResource) -> &'static str {
-    if resource == TransferResource::Preview {
-        "preview"
-    } else {
-        "map"
+    match resource {
+        TransferResource::Preview => "preview",
+        TransferResource::Rules => "rules",
+        TransferResource::Map | TransferResource::Seed => "map",
     }
 }
 

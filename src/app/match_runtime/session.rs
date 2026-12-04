@@ -389,6 +389,8 @@ pub(crate) enum NetworkSendRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NetworkSession {
+    host_inis: Option<crate::rules::room_inis::RoomIniManifest>,
+    verified_inis: Option<std::sync::Arc<crate::rules::room_inis::RoomIniPack>>,
     campaign_room: Option<crate::app::shell_network_setup::campaign_room::CampaignRoom>,
     /// The WOL game channel's kind (`0x0077D940`/`0x0077D970`), fixed for
     /// the setup it hosts.
@@ -672,6 +674,8 @@ impl MatchSession {
         self.host = false;
         self.offline_player_name = None;
         self.network = Some(NetworkSession {
+            host_inis: None,
+            verified_inis: None,
             campaign_room: None,
             room: NetworkRoom::default(),
             wol_start: WolStartTerms::default(),
@@ -857,6 +861,48 @@ impl MatchSession {
             return Some(Ok(Default::default()));
         }
         Some(self.network_setup()?.options.host_rules.personal_rules())
+    }
+
+    pub(crate) fn select_host_inis(
+        &mut self,
+        manifest: Option<crate::rules::room_inis::RoomIniManifest>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            manifest.as_ref().is_none_or(|m| m.valid()),
+            "invalid room rules manifest"
+        );
+        let network = self
+            .network
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("no room"))?;
+        if network.host_inis != manifest {
+            network.host_inis = manifest;
+            network.verified_inis = None;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn host_inis(&self) -> Option<&crate::rules::room_inis::RoomIniManifest> {
+        self.network.as_ref()?.host_inis.as_ref()
+    }
+
+    pub(crate) fn verified_host_inis(
+        &self,
+    ) -> Option<&std::sync::Arc<crate::rules::room_inis::RoomIniPack>> {
+        self.network.as_ref()?.verified_inis.as_ref()
+    }
+
+    pub(crate) fn accept_host_inis(
+        &mut self,
+        pack: std::sync::Arc<crate::rules::room_inis::RoomIniPack>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.host_inis() == Some(&pack.manifest),
+            "room rules changed before transfer completed"
+        );
+        pack.manifest.verify(&pack.bytes)?;
+        self.network.as_mut().unwrap().verified_inis = Some(pack);
+        Ok(())
     }
 
     pub(crate) fn network_authored_start(

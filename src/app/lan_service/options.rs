@@ -42,6 +42,23 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
     if let Some(room) = &campaign {
         campaign_room::verify_current(state.config.game_config(), &state.process_assets, room)?;
     }
+    let pack = if campaign.is_none() {
+        Some(
+            state
+                .process_assets
+                .local_room_pack(&state.match_state.session)?,
+        )
+    } else {
+        None
+    };
+    let host_inis = pack.as_ref().map(|p| p.manifest.clone());
+    state
+        .match_state
+        .session
+        .select_host_inis(host_inis.clone())?;
+    if let Some(pack) = pack {
+        state.match_state.session.accept_host_inis(pack)?;
+    }
     let agreement = crate::app::shell_network_setup::agreement::local(
         state.config.game_config(),
         &state.match_state.session,
@@ -102,6 +119,7 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
         })
         .collect();
     let payload = serde_json::to_vec(&ExtendedOptions {
+        host_inis,
         agreement: agreement.clone(),
         current_speed,
         game_speed,
@@ -172,6 +190,8 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ExtendedOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host_inis: Option<crate::rules::room_inis::RoomIniManifest>,
     agreement: MultiplayerAgreement,
     /// Live OptionsClass speed, written by the options parser at 0x005E4DE1.
     current_speed: u32,
@@ -614,6 +634,10 @@ fn receive_host_options(
         &mut state.match_state.session,
     )?;
     apply_host_room(state, &options, host_setup)?;
+    state
+        .match_state
+        .session
+        .select_host_inis(options.host_inis.clone())?;
     match &options.body {
         TaggedOptionsBody::Stock { random_map, .. } => {
             super::maps::received_options(state, scope, random_map.clone())?
@@ -651,6 +675,13 @@ fn admit_host_room(
     ensure!(
         crate::map::source::valid_source_sha256(&options.agreement.rules_digest),
         "invalid LAN rules agreement"
+    );
+    ensure!(
+        options
+            .host_inis
+            .as_ref()
+            .is_none_or(|m| m.valid() && matches!(options.body, TaggedOptionsBody::Stock { .. })),
+        "invalid LAN room rules"
     );
     if let TaggedOptionsBody::Stock { room, .. } = &options.body {
         crate::app::shell_network_setup::maps::validate_room_map_name(&room.selected_map_file)?;
@@ -1041,6 +1072,7 @@ mod tests {
     fn projected_envelope(host: &MatchSession) -> ExtendedOptions {
         let room = projected_room(host, 1).unwrap();
         ExtendedOptions {
+            host_inis: None,
             agreement: MultiplayerAgreement {
                 version: crate::app::shell_network_setup::agreement::version(),
                 rules_digest: "0".repeat(64),
