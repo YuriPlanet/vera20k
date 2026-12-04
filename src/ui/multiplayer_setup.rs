@@ -2876,6 +2876,15 @@ mod tests {
     }
 
     /// VERA's online room for its host, with nothing in it.
+    #[test]
+    fn the_host_can_start_after_its_room_rules_are_loaded() {
+        let mut view = vera_room_view();
+        view.start_rules_ready = false;
+        assert!(!view.enabled(START));
+        view.start_rules_ready = true;
+        assert!(view.enabled(START));
+    }
+
     fn vera_room_view() -> SetupView {
         SetupView {
             campaign: false,

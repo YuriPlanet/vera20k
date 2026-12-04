@@ -2528,6 +2528,77 @@ mod tests {
     }
 
     #[test]
+    fn online_pairing_waits_for_official_countries_before_drawing_either_seat() {
+        use crate::app::frontend::skirmish_session::RANDOM_ITEM_DATA;
+        use crate::skirmish_launch::LaunchCountry;
+
+        let player = |name: &str| MatchPlayer {
+            name: name.into(),
+            country: RANDOM_ITEM_DATA,
+            color: 3,
+        };
+        let pairing = MatchStart {
+            seed: 17,
+            host: player("Host"),
+            guest: player("Guest"),
+        };
+        let mut provisional = build_host_options(
+            &crate::skirmish_modes::stock_skirmish_modes()[0],
+            &duel_records(),
+            &[LaunchCountry::America],
+            &pairing,
+            MatchMap::OfficialDuel,
+            Default::default(),
+            |file| {
+                Ok(crate::app::match_runtime::session::NetworkMapMetadata {
+                    display_name: file.into(),
+                    player_capacity: 2,
+                    official: true,
+                    byte_length: 1,
+                    digest: "map".into(),
+                    source_sha256: "11".repeat(32),
+                    effective_digest: "22".repeat(32),
+                })
+            },
+        )
+        .unwrap();
+        assert!(
+            provisional
+                .launch
+                .humans
+                .iter()
+                .all(|human| human.slot.country_random && human.slot.color_random)
+        );
+        assert_eq!(provisional.seed, Some(pairing.seed));
+        resolve_pairing_picks(&mut provisional.launch, &pairing, &LaunchCountry::ALL).unwrap();
+        let seats = &provisional.launch.humans;
+        assert!(
+            seats
+                .iter()
+                .all(|human| !human.slot.country_random && !human.slot.color_random)
+        );
+        assert_eq!(
+            seats[0].slot.country,
+            LaunchCountry::ALL[seat_draw(17, 0) as usize % 10]
+        );
+        assert_eq!(
+            seats[1].slot.country,
+            LaunchCountry::ALL[seat_draw(17, 1) as usize % 10]
+        );
+        assert!(
+            seats
+                .iter()
+                .any(|human| human.slot.country != LaunchCountry::America)
+        );
+        assert_eq!(seats[0].slot.color_index, 3);
+        let free = [0, 1, 2, 4, 5, 6, 7];
+        assert_eq!(
+            seats[1].slot.color_index,
+            free[seat_draw(17, 2) as usize % free.len()]
+        );
+    }
+
+    #[test]
     fn the_online_map_is_the_seeds_official_duel() {
         let records = duel_records();
         let battle = &crate::skirmish_modes::stock_skirmish_modes()[0];

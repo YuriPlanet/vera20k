@@ -1820,8 +1820,10 @@ mod tests {
                 .accept_network_setup(setup, host, None, false)
                 .unwrap();
             assert!(session.select_lan_inis(Some(official.manifest())).is_err());
+            assert!(!process.official_start_inputs_active(&session));
             session.select_official_ruleset(official.clone()).unwrap();
             assert!(!process.sync_room_inis(&session).unwrap());
+            assert!(!process.official_start_inputs_active(&session));
             let local = official
                 .local_pack(process.manager().unwrap(), "MPBattleMD.ini")
                 .unwrap();
@@ -1839,7 +1841,9 @@ mod tests {
                     .is_err()
             );
             session.accept_room_inis(std::sync::Arc::new(pack)).unwrap();
+            assert!(!process.official_start_inputs_active(&session));
             assert!(process.sync_room_inis(&session).unwrap());
+            assert!(process.official_start_inputs_active(&session));
             digests.push(
                 process
                     .multiplayer_match_rules_digest("MPBattleMD.ini", true)
