@@ -176,8 +176,8 @@ pub struct BrainTuning {
     pub hidden_army: bool,
     /// A building infantry occupies and fires out of counts as a defense of
     /// what its occupants fire (`OccupyWeapon=`, `OccupyDamageMultiplier=`,
-    /// `OccupyROFMultiplier=`), behind its armor; its own such buildings
-    /// near its base get its infantry inside.
+    /// `OccupyROFMultiplier=`), behind its armor. Infantry at home also
+    /// defends owned bunkers and visible civilian garrisons near the base.
     pub rate_garrisons: bool,
     /// Its factories weigh the enemy's fliers as a front of their own, by
     /// their share of the worth of the enemy units it knows, so that

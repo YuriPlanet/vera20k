@@ -231,6 +231,8 @@ pub(crate) struct View {
     /// Bridge repair huts it has seen whose bridge is broken: what an
     /// engineer's cursor offers to mend.
     pub huts: Vec<(u64, (u16, u16))>,
+    /// Visible passive-house buildings infantry could defend, nearest the base first.
+    pub neutral_garrisons: Vec<(u64, (u16, u16))>,
 }
 
 impl View {
@@ -273,6 +275,7 @@ impl View {
         let mut enemy_objects = Vec::new();
         let mut tech = Vec::new();
         let mut huts = Vec::new();
+        let mut neutral_garrisons = Vec::new();
         for entity in sim.substrate.entities.values() {
             if !entity.is_alive() || entity.in_limbo() {
                 continue;
@@ -390,6 +393,14 @@ impl View {
                 {
                     huts.push((entity.stable_id(), cell));
                 }
+                if garrisons
+                    && profile.occupy_fire
+                    && houses
+                        .get(&entity.owner())
+                        .is_some_and(|house| house.multiplay_passive())
+                {
+                    neutral_garrisons.push((entity.stable_id(), cell));
+                }
                 if enemies.contains(&entity.owner()) {
                     enemy_objects.push(Seen {
                         id: entity.stable_id(),
@@ -449,6 +460,8 @@ impl View {
                     .map(|object| object.cell)
             })
             .or_else(|| own.first().map(|object| object.cell))?;
+        neutral_garrisons.retain(|&(_, cell)| sight.sees(cell));
+        neutral_garrisons.sort_by_key(|&(id, cell)| (distance_sq(cell, base_center), id));
         let mut starts = starts;
         // The house's own start place first.
         if let Some(index) =
@@ -470,6 +483,7 @@ impl View {
             map_size,
             tech,
             huts,
+            neutral_garrisons,
         })
     }
 

@@ -228,8 +228,10 @@ adds no bonuses. Every `ThinkFrames=` frames it:
   buildings, miners and ways in call an attack home. An enemy group on its
   way to one of its buildings or miners elsewhere, within 30 cells and come
   closer, is met on its way, out of reach of the enemy's defenses
-  (`ReadGroups=`). Its infantry goes into its own Battle Bunkers near its
-  base (`RateGarrisons=`).
+  (`ReadGroups=`). Up to a third of its infantry at home defends nearby
+  garrisons. It fills its own bunkers first, then sends one infantryman to
+  claim each visible civilian building its troops can enter (`RateGarrisons=`).
+  Its attack-moving infantry passes empty civilian buildings along the route.
 - **Uses each unit for what it does.** Its GIs and Guardian GIs deploy
   where an enemy their deployed weapon hurts more is in reach (a Guardian
   GI's missiles: vehicles and aircraft), hold there while one is, and

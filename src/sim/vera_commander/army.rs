@@ -1047,17 +1047,16 @@ const MANNED_REACH: i32 = 8;
 /// not goes back to the army and is not sent again.
 const MAN_FRAMES: u32 = 900;
 
-/// Its own buildings infantry occupies and fires out of (a Battle Bunker)
-/// near its base get the infantry at home that fires best from them, the
-/// nearest first, till they are full or a third of the infantry at home
-/// stands in them (`RateGarrisons=`): five GIs in a bunker hold a way in
-/// against far more than five in the open. Returns the units on their way in.
+/// Assign up to a third of the infantry at home to defend nearby garrisons. Fill
+/// owned bunkers first, then send one soldier to claim each visible civilian building.
+/// Once a building joins the house it can receive reinforcements on the next think.
 #[allow(
     clippy::too_many_arguments,
     reason = "the think's inputs, kept explicit"
 )]
 fn man_bunkers(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     tuning: &BrainTuning,
@@ -1068,17 +1067,28 @@ fn man_bunkers(
     log: &mut Vec<String>,
 ) -> Vec<u64> {
     let reach = tuning.base_radius + MANNED_REACH;
-    let bunkers: Vec<(&Own, i32)> = view
+    let own_sites = view
         .own
         .iter()
-        .filter(|object| {
-            object.kind.building() && distance_sq(object.cell, view.base_center) <= reach * reach
-        })
-        .filter_map(|object| {
-            let profile = profiles.get(object.type_id)?;
-            (profile.occupy_fire
-                && object.cargo.len() < usize::try_from(profile.occupants_most).unwrap_or(0))
-            .then_some((object, profile.occupants_most))
+        .filter(|object| object.kind.building())
+        .map(|object| (object.id, object.cell));
+    let bunkers: Vec<_> = own_sites
+        .chain(view.neutral_garrisons.iter().copied())
+        .filter(|&(_, cell)| distance_sq(cell, view.base_center) <= reach * reach)
+        .filter_map(|(id, cell)| {
+            let building = sim.substrate.entities.get(id)?;
+            let profile = profiles.get(building.type_ref())?;
+            if !profile.occupy_fire {
+                return None;
+            }
+            let free = if building.owner() == view.owner {
+                profile
+                    .occupants_most
+                    .saturating_sub(building.passenger_role().occupants().count())
+            } else {
+                1
+            };
+            (free > 0).then_some((building, cell, free as usize))
         })
         .collect();
     if bunkers.is_empty() {
@@ -1111,7 +1121,9 @@ fn man_bunkers(
         if let Some(order) = state.orders.get(&unit.id)
             && order.kind == CAPTURE
             && frame.saturating_sub(order.frame) < MAN_FRAMES
-            && bunkers.iter().any(|(bunker, _)| bunker.id == order.target)
+            && bunkers
+                .iter()
+                .any(|(bunker, _, _)| bunker.stable_id() == order.target)
         {
             coming.entry(order.target).or_default().push(*unit);
         }
@@ -1119,12 +1131,13 @@ fn man_bunkers(
     let on_way: usize = coming.values().map(Vec::len).sum();
     let mut room = ((home.len() + inside) * MANNED_PERCENT / 100).saturating_sub(inside + on_way);
     let mut sent: Vec<u64> = coming.values().flatten().map(|unit| unit.id).collect();
-    for &(bunker, most) in &bunkers {
-        let going = coming.get(&bunker.id).map_or(0, Vec::len);
-        let mut open = usize::try_from(most)
-            .unwrap_or(0)
-            .saturating_sub(bunker.cargo.len() + going);
-        if open == 0 || room == 0 {
+    for &(bunker, cell, free) in &bunkers {
+        if room == 0 {
+            break;
+        }
+        let bunker_id = bunker.stable_id();
+        let mut open = free.saturating_sub(coming.get(&bunker_id).map_or(0, Vec::len));
+        if open == 0 {
             continue;
         }
         let mut able: Vec<&Own> = home
@@ -1151,11 +1164,25 @@ fn man_bunkers(
             })
             .filter(|unit| {
                 profiles
-                    .part(Part::Rider(bunker.type_id, unit.type_id))
+                    .part(Part::Rider(bunker.type_ref(), unit.type_id))
                     .is_some()
+                    && crate::sim::passenger::building_can_be_occupied_by(
+                        sim.playfield_bounds(),
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.type_tech_levels,
+                        &sim.house_alliances,
+                        &sim.houses,
+                        sim.map.resolved_terrain.as_ref(),
+                        rules,
+                        bunker_id,
+                        unit.id,
+                    )
+                    && reach_of(sim, profiles, unit)
+                        .is_none_or(|reach| reaches(sim, reach, cell, 2))
             })
             .collect();
-        able.sort_by_key(|unit| (distance_sq(unit.cell, bunker.cell), unit.id));
+        able.sort_by_key(|unit| (distance_sq(unit.cell, cell), unit.id));
         let mut chosen = Vec::new();
         for unit in able {
             if open == 0 || room == 0 {
@@ -1169,16 +1196,15 @@ fn man_bunkers(
             continue;
         }
         log.push(format!(
-            "{} infantry go into its {} at {:?} ({} inside)",
+            "{} infantry go into {} at {:?}",
             chosen.len(),
-            sim.interner.resolve(bunker.type_id),
-            bunker.cell,
-            bunker.cargo.len()
+            sim.interner.resolve(bunker.type_ref()),
+            cell
         ));
         sent.extend(chosen.iter().map(|unit| unit.id));
         // A player garrisons a building with the click that captures one.
         for unit in chosen {
-            orders.capture(state, unit, bunker.id);
+            orders.capture(state, unit, bunker_id);
         }
     }
     // Those already on their way keep going.
@@ -1873,11 +1899,11 @@ pub(crate) fn think(
         state.blowing = None;
     }
 
-    // Its own buildings infantry fires out of get infantry from home
-    // (`RateGarrisons=`); those on their way in leave the army.
+    // Nearby garrisons get infantry from home (`RateGarrisons=`).
     let manning = if tuning.rate_garrisons {
         man_bunkers(
             sim,
+            rules,
             view,
             profiles,
             tuning,
