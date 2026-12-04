@@ -181,6 +181,7 @@ This product includes software developed by the [Kratos Authors](docs/zh-CN/krat
 
 ## 文档
 
+- [文档地形图](https://yuriplanet.github.io/vera20k/docs-atlas.html)：按玩法、扩展、构建、规则、界面与联机等主题，在线浏览全部文档。
 - [WebAssembly 预览版](docs/wasm.zh-CN.md)：在浏览器中运行的可选单人版本。
 - [模组制作指南](docs/en/modding.md)：模组能做什么、不能做什么，以及 VERA20K 与原版游戏的区别。
 - [INI 配置方案](docs/en/ini-roots.md)：选择规则、美术和 AI 文件。

@@ -189,6 +189,7 @@ This product includes software developed by the [Phobos Developers](docs/en/phob
 
 ## Belgeler
 
+- [Belge Atlası](https://yuriplanet.github.io/vera20k/docs-atlas.html): tüm belgelere tarayıcıda oynanış, eklentiler, derleme, kurallar, arayüz ve çok oyunculu oyun gibi konulara göre göz atın.
 - [WebAssembly önizlemesi](docs/en/wasm.md): tarayıcıda çalışan, isteğe bağlı tek oyunculu bir derleme.
 - [Mod yapım kılavuzu](docs/en/modding.md): modların neleri yapıp neleri yapamayacağı ve VERA20K ile orijinal oyun arasındaki farklar.
 - [INI profilleri](docs/en/ini-roots.md): kural, grafik ve yapay zekâ dosyalarını seçme.
