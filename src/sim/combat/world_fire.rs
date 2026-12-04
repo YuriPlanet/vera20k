@@ -1914,13 +1914,16 @@ pub(super) fn emit_admitted_fire(
         actor.mission_leaf.set_foot_firing_sequence(0);
     }
     let AdmittedFire {
-        snap,
+        mut snap,
         obj,
         selected,
         target_coords: (target_rx, target_ry, target_sub_x, target_sub_y),
         target_type_ref,
         is_garrison,
     } = shot;
+    if let Some(crew) = selected.air_garrison {
+        snap.garrison = Some(crew);
+    }
     let snap = &snap;
     let weapon = selected.weapon;
     // ObjectCtor5F3B37 sets Abstract flag0x2 (Object, not Foot0x4).
@@ -2739,7 +2742,7 @@ pub(super) fn emit_admitted_fire(
         building
             .passenger_role_mut()
             .occupants_mut()
-            .advance_fire_index();
+            .advance_fire_index(selected.air_garrison.map(|crew| crew.fire_index));
     }
     // Techno6FF0B7..6FF15B: only a successfully launched shot arms recoil.
     // FireAt6FF0BB dispatches HasTurret; Building4527D0 includes upgrades,

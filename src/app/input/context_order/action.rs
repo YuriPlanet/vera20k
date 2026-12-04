@@ -535,9 +535,11 @@ pub(in crate::app::input) fn attack_action_with(
                 rules,
                 sim.interner(),
             )
-            && (rules
-                .weapon_projectile(weapon)
-                .is_some_and(|projectile| !projectile.ag)
+            // Retail tests AG even over aircraft (447394). Let the building
+            // use its AA projectile when the clicked object is in flight.
+            && (rules.weapon_projectile(weapon).is_some_and(|projectile| {
+                !projectile.ag && !(projectile.aa && airborne_object(sim, rules, target))
+            })
                 || kind.emp_pulse_cannon
                 || kind.is_limpet_mine
                 || actor.mission.current().known()
@@ -847,6 +849,26 @@ pub(in crate::app::input) fn object_action_answers_friendly(
 ) -> bool {
     sim.entities().get(actor_id).is_some_and(|actor| {
         actor.category() != EntityCategory::Aircraft || selected != [target_id]
+    })
+}
+
+fn airborne_object(
+    sim: &crate::sim::world::Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    target: &TargetKind,
+) -> bool {
+    let TargetKind::Entity(id) = *target else {
+        return false;
+    };
+    let Some(unit) = sim.entities().get(id) else {
+        return false;
+    };
+    sim.resolved_terrain().is_some_and(|terrain| {
+        crate::sim::movement::air_movement::is_high_flying_in_query(
+            unit,
+            &crate::map::resolved_terrain::NativeCellQuery::isolated(terrain),
+            Some((rules, sim.interner())),
+        )
     })
 }
 
