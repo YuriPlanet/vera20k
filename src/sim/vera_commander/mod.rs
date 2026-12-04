@@ -39,6 +39,7 @@ use serde::{Deserialize, Serialize};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::BrainTuning;
 use crate::sim::command::CommandEnvelope;
+use crate::sim::ext_modules::module_claims;
 use crate::sim::intern::InternedId;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -123,8 +124,18 @@ impl Simulation {
                 {
                     return None;
                 }
-                let forces = !self.module_claims(owner, vera20k_wasm_ext::DOMAIN_FORCES);
-                let production = !self.module_claims(owner, vera20k_wasm_ext::DOMAIN_PRODUCTION);
+                let forces = !module_claims(
+                    &self.houses,
+                    &self.ext_modules,
+                    owner,
+                    vera20k_wasm_ext::DOMAIN_FORCES,
+                );
+                let production = !module_claims(
+                    &self.houses,
+                    &self.ext_modules,
+                    owner,
+                    vera20k_wasm_ext::DOMAIN_PRODUCTION,
+                );
                 (forces || production).then_some((owner, forces, production))
             })
             .collect();

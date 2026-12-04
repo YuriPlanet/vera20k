@@ -48,6 +48,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::BrainTuning;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::ext_modules::module_claims;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::pathfinding::zone_map::{ZONE_INVALID, ZoneId, ZoneMap};
@@ -1836,8 +1837,13 @@ pub(crate) fn think(
         })
         .map(|object| object.id)
         .collect();
-    if !sim.module_claims(view.owner, vera20k_wasm_ext::DOMAIN_PRODUCTION)
-        && (state.factories_rally != state.rally || frame % 900 < tuning.think_frames.max(1) as u32)
+    if !module_claims(
+        &sim.houses,
+        &sim.ext_modules,
+        view.owner,
+        vera20k_wasm_ext::DOMAIN_PRODUCTION,
+    ) && (state.factories_rally != state.rally
+        || frame % 900 < tuning.think_frames.max(1) as u32)
     {
         state.factories_rally = state.rally;
         orders.rally(producers, state.rally);
