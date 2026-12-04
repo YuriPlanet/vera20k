@@ -1060,6 +1060,7 @@ impl Simulation {
                     {
                         let _wall = {
                             let mut host = SimulationWallRuntimeHost {
+                                buildings: self.substrate.wall_buildings(&self.interner, rules),
                                 dirty_cells: &mut self.dirty_cells,
                                 zone_grid: &mut self.map.zone_grid,
                                 path_grid: &mut self.map.path_grid,

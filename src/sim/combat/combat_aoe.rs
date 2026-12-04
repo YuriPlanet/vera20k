@@ -89,10 +89,15 @@ pub(crate) trait AoECellPrelude {
 }
 
 struct AoEWallDamageHost<'borrow, 'prelude> {
+    buildings: Option<crate::sim::cell_kernel::WallBuildings<'borrow>>,
     prelude: &'borrow mut Option<&'prelude mut dyn AoECellPrelude>,
 }
 
 impl WallDamageTransactionHost for AoEWallDamageHost<'_, '_> {
+    fn wall_buildings(&self) -> Option<crate::sim::cell_kernel::WallBuildings<'_>> {
+        self.buildings
+    }
+
     fn dirty_step(&mut self, step: WallDirtyStep, packed_coord: (u16, u16)) {
         if let Some(prelude) = self.prelude.as_deref_mut() {
             prelude.wall_dirty_step(step, packed_coord);
@@ -709,6 +714,7 @@ impl AoECollector {
         dx: i16,
         dy: i16,
         warhead: &WarheadType,
+        buildings: Option<crate::sim::cell_kernel::WallBuildings<'_>>,
         layer_context: &mut AoELayerContext<'_>,
         cell_prelude: &mut Option<&mut dyn AoECellPrelude>,
     ) -> AoESpreadCell {
@@ -760,6 +766,7 @@ impl AoECollector {
             initial_wall,
             self.base_damage,
             warhead,
+            buildings,
             layer_context,
             cell_prelude,
             &mut self.result,
@@ -1027,7 +1034,23 @@ pub(crate) fn apply_aoe_damage_with_terrain_and_scenario<O: Into<AoEDamageOrigin
         return AoEDamageResult::default();
     };
     for (dx, dy) in cell_spread::area_damage_cells(warhead.cell_spread_f64, rules.ares()) {
-        let cell = collector.prepare_cell(dx, dy, warhead, &mut layer_context, &mut cell_prelude);
+        let buildings =
+            layer_context
+                .occupancy
+                .map(|occupancy| crate::sim::cell_kernel::WallBuildings {
+                    occupancy,
+                    entities,
+                    interner,
+                    rules,
+                });
+        let cell = collector.prepare_cell(
+            dx,
+            dy,
+            warhead,
+            buildings,
+            &mut layer_context,
+            &mut cell_prelude,
+        );
         collector.capture_cell(&cell, entities, &layer_context, terrain_objects);
     }
     collector.finish(entities, &layer_context, warhead)
@@ -1038,6 +1061,7 @@ fn route_wall_before_cell_objects(
     initial_wall: Option<(bool, bool)>,
     raw_damage: i32,
     warhead: &WarheadType,
+    buildings: Option<crate::sim::cell_kernel::WallBuildings<'_>>,
     context: &mut AoELayerContext<'_>,
     cell_prelude: &mut Option<&mut dyn AoECellPrelude>,
     _result: &mut AoEDamageResult,
@@ -1065,6 +1089,7 @@ fn route_wall_before_cell_objects(
 
     let _wall_result = {
         let mut host = AoEWallDamageHost {
+            buildings,
             prelude: cell_prelude,
         };
         damage_wall_overlay_with_runtime_host(

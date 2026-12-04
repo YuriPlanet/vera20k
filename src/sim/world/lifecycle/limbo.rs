@@ -441,7 +441,16 @@ impl Simulation {
     pub fn techno_limbo_with_context(
         &mut self,
         stable_id: u64,
+        context: UninitContext<'_>,
+    ) -> ConcealOutcome {
+        self.techno_limbo_in_game_state(stable_id, context, true)
+    }
+
+    pub(super) fn techno_limbo_in_game_state(
+        &mut self,
+        stable_id: u64,
         mut context: UninitContext<'_>,
+        game_active: bool,
     ) -> ConcealOutcome {
         if !self.substrate.entities.contains(stable_id) {
             return ConcealOutcome::MissingOrDead;
@@ -965,6 +974,17 @@ impl Simulation {
             stable_id,
             context.reborrow(),
         );
+        // 445AC6 tests GameActive before wall cleanup. The departing building
+        // is still on the ground list here, with its current health.
+        if game_active
+            && self
+                .substrate
+                .entities
+                .get(stable_id)
+                .is_some_and(|e| !e.lifecycle.in_limbo)
+        {
+            self.refresh_building_walls(stable_id, context.rules(), true);
+        }
         // The same TechnoClass::Limbo sound cleanup releases the turret
         // rotation loop's `+0x488` handle before the gattling report handle,
         // and re-arms its latch.

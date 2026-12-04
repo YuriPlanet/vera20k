@@ -1064,6 +1064,7 @@ impl Simulation {
                 context.rules(),
             );
         }
+        self.refresh_building_walls(stable_id, context.rules(), false);
         // While Ares plays, BuildingClass_Put_DontSpawnSpotlight (1004EA10,
         // hook 0x441163) skips this: TechnoClass's Put hook built the light.
         if !context.rules.ares() {
