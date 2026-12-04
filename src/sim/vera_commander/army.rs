@@ -617,7 +617,11 @@ impl Orders {
         );
     }
 
-    pub(crate) fn attack(&mut self, state: &mut ArmyState, units: &[&Own], target: u64) {
+    pub(crate) fn attack(&mut self, state: &mut ArmyState, units: &[&Own], enemy: &Seen) {
+        self.issue_attack(state, units, enemy.id);
+    }
+
+    fn issue_attack(&mut self, state: &mut ArmyState, units: &[&Own], target: u64) {
         let ids = self.needing(state, units, ATTACK, target, None);
         self.push(
             ids.into_iter()
@@ -3406,16 +3410,12 @@ fn advance(
             .filter(|enemy| enemy.kind == Kind::Defense || !enemy.cargo.is_empty())
             .filter(|enemy| distance_sq(enemy.cell, center) <= 12 * 12)
             .min_by_key(|enemy| distance_sq(enemy.cell, center))
-            .map(|enemy| enemy.id)
-            .or(state
-                .target
-                .filter(|id| view.seen.iter().any(|enemy| enemy.id == *id)))
+            .or_else(|| state.target.and_then(|id| view.contact(id)))
             .or_else(|| {
                 view.seen
                     .iter()
                     .filter(|enemy| enemy.kind.building())
                     .min_by_key(|enemy| distance_sq(enemy.cell, center))
-                    .map(|enemy| enemy.id)
             });
         match focus {
             Some(focus) => {
@@ -3883,21 +3883,18 @@ fn watch_places(
 /// The ore fields of the map away from the base: a cell of each block of
 /// `BLOCK` cells that holds at least `ORE_CELLS` cells of ore or gems, the
 /// richest first, none within `ORE_APART` cells of a richer one.
-fn ore_fields(sim: &Simulation, view: &View) -> Vec<(u16, u16)> {
-    let Some(terrain) = sim.map.resolved_terrain.as_ref() else {
-        return Vec::new();
-    };
-    let tiberium = crate::rules::terrain_rules::LandType::Tiberium.as_index();
+fn ore_fields(
+    view: &View,
+    previous: &[(u16, u16)],
+    is_ore: impl Fn((u16, u16)) -> bool,
+) -> Vec<(u16, u16)> {
     let block = super::view::BLOCK;
     let (width, height) = view.map_size;
     let columns = usize::from(width / block + 1);
     let mut counts = vec![0u16; columns * usize::from(height / block + 1)];
     for y in 0..height {
         for x in 0..width {
-            if terrain
-                .cell(x, y)
-                .is_some_and(|cell| cell.land_type == tiberium)
-            {
+            if view.sight.sees((x, y)) && is_ore((x, y)) {
                 counts[usize::from(y / block) * columns + usize::from(x / block)] += 1;
             }
         }
@@ -3913,7 +3910,18 @@ fn ore_fields(sim: &Simulation, view: &View) -> Vec<(u16, u16)> {
         .filter(|&(_, cell)| distance_sq(cell, view.base_center) > ORE_APART * ORE_APART)
         .collect();
     blocks.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    let mut fields: Vec<(u16, u16)> = Vec::new();
+    // Keep an old field until its block is in view again. Mining under fog
+    // must not change the scout's waypoints.
+    let mut fields: Vec<_> = previous
+        .iter()
+        .copied()
+        .filter(|&(x, y)| {
+            let (left, top) = (x / block * block, y / block * block);
+            (top..top.saturating_add(block).min(height)).any(|ry| {
+                (left..left.saturating_add(block).min(width)).any(|rx| !view.sight.sees((rx, ry)))
+            })
+        })
+        .collect();
     for (_, cell) in blocks {
         if fields
             .iter()
@@ -3959,7 +3967,12 @@ fn scout(
     if tuning.keep_scouting
         && (state.ore_frame == 0 || frame.saturating_sub(state.ore_frame) >= ORE_FRAMES)
     {
-        state.ore = ore_fields(sim, view);
+        if let Some(terrain) = sim.map.resolved_terrain.as_ref() {
+            let ore = crate::rules::terrain_rules::LandType::Tiberium.as_index();
+            state.ore = ore_fields(view, &state.ore, |(x, y)| {
+                terrain.cell(x, y).is_some_and(|cell| cell.land_type == ore)
+            });
+        }
         state.ore_frame = frame.max(1);
     }
     let alive = state
@@ -4628,7 +4641,11 @@ fn air_drops(
                 .map(|&(other, _, _)| other)
         };
         if let Some(next) = next {
-            orders.attack(state, &[unit], next);
+            if let Some(contact) = view.contact(next) {
+                orders.attack(state, &[unit], contact);
+            } else if let Some(last) = memory.objects.get(&next) {
+                orders.attack_move(state, &[unit], last.cell);
+            }
             state.raiders.insert(id, next);
         }
     }
@@ -5135,13 +5152,23 @@ fn strike_air(
         return;
     }
     let air = force_of(&ready, profiles);
-    // Candidates: raiders first, then what it sees, then buildings it knows.
-    let frame = view.frame;
-    let mut best: Option<(i64, u64, (u16, u16))> = None;
-    for (&id, object) in &memory.objects {
-        if frame.saturating_sub(object.seen) > 300 && !object.building {
-            continue;
+    // A new airstrike needs a current contact. Remembered anti-air cover
+    // still informs the risk of flying there.
+    const COVER_RADIUS: u16 = 10;
+    let mut anti_air_by_cell = BTreeMap::<(u16, u16), Vec<_>>::new();
+    for other in memory.objects.values() {
+        if let Some(profile) = profiles.get(other.type_id)
+            && profile.hits_air()
+        {
+            anti_air_by_cell
+                .entry(other.cell)
+                .or_default()
+                .push((other, profile));
         }
+    }
+    let mut best: Option<(i64, &Seen)> = None;
+    for object in &view.seen {
+        let id = object.id;
         let Some(profile) = profiles.get(object.type_id) else {
             continue;
         };
@@ -5150,14 +5177,18 @@ fn strike_air(
         }
         // Its anti-aircraft cover.
         let mut cover = Force::default();
-        for other in memory.objects.values() {
-            if distance_sq(other.cell, object.cell) > 10 * 10 {
-                continue;
-            }
-            if let Some(p) = profiles.get(other.type_id)
-                && p.hits_air()
-            {
-                cover.add(other.type_id, p, other.hp);
+        let (x, y) = object.cell;
+        let (top, bottom) = (
+            y.saturating_sub(COVER_RADIUS),
+            y.saturating_add(COVER_RADIUS),
+        );
+        for column in x.saturating_sub(COVER_RADIUS)..=x.saturating_add(COVER_RADIUS) {
+            for (&cell, defenders) in anti_air_by_cell.range((column, top)..=(column, bottom)) {
+                if distance_sq(cell, object.cell) <= i32::from(COVER_RADIUS).pow(2) {
+                    for &(other, profile) in defenders {
+                        cover.add(other.type_id, profile, other.hp);
+                    }
+                }
             }
         }
         let anti_air = cover.anti_air_vs(&air, profiles);
@@ -5188,24 +5219,22 @@ fn strike_air(
         let risk = (anti_air * STRIKE_EXPOSURE_FRAMES / 1000 * 100 / air.hp.max(1)).min(100);
         let distance = i64::from(isqrt(distance_sq(object.cell, view.base_center)));
         let score = taken * (100 - risk) / 100 * 100 / (60 + distance);
-        if best.is_none_or(|(s, b, _)| score > s || score == s && id < b) {
-            best = Some((score, id, object.cell));
+        if best.is_none_or(|(s, other)| score > s || score == s && id < other.id) {
+            best = Some((score, object));
         }
     }
-    if let Some((_, id, cell)) = best {
+    if let Some((_, target)) = best {
+        let id = target.id;
         if state.strike_target != Some(id) {
             log.push(format!(
                 "air strike: {} aircraft on {} at {:?}",
                 ready.len(),
-                memory
-                    .objects
-                    .get(&id)
-                    .map_or("?", |object| sim.interner.resolve(object.type_id)),
-                cell
+                sim.interner.resolve(target.type_id),
+                target.cell
             ));
         }
         state.strike_target = Some(id);
-        orders.attack(state, &ready, id);
+        orders.attack(state, &ready, target);
     }
 }
 
@@ -5453,7 +5482,11 @@ fn hunt_with_drones(
         });
         match turn {
             Some(turn) => orders.move_to(state, &[*unit], turn),
-            None => orders.attack(state, &[*unit], victim),
+            None => {
+                if let Some(prey) = view.contact(victim) {
+                    orders.attack(state, &[*unit], prey);
+                }
+            }
         }
     }
     sent.into_iter().map(|(drone, _)| drone).collect()
@@ -5518,14 +5551,16 @@ fn lead_navy(
             }
             state.naval_target = Some(id);
             let center = centroid(naval).unwrap_or(from);
-            if distance_sq(center, water) <= 12 * 12 {
+            if distance_sq(center, water) <= 12 * 12
+                && let Some(contact) = view.contact(id)
+            {
                 let (sieging, others): (Vec<&Own>, Vec<&Own>) =
                     naval.iter().copied().partition(|unit| {
                         profiles
                             .get(unit.type_id)
                             .is_some_and(|p| p.rate_vs_buildings() > 0)
                     });
-                orders.attack(state, &sieging, id);
+                orders.attack(state, &sieging, contact);
                 orders.attack_move(state, &others, water);
             } else {
                 orders.attack_move(state, naval, water);
@@ -6161,7 +6196,7 @@ fn repair_vehicles(
                     profiles.get(vehicle.type_id).map_or(0, |p| p.hp)
                 ));
             }
-            orders.attack(state, &[*repairer], vehicle.id);
+            orders.issue_attack(state, &[*repairer], vehicle.id);
         } else if let Some(spot) = behind
             && distance_sq(repairer.cell, spot) > 9
         {

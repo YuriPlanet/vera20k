@@ -41,6 +41,7 @@ fn setup() -> (StringInterner, Profiles) {
 
 fn view(frame: u32, own: Vec<Own>, seen: Vec<Seen>) -> View {
     View {
+        sight: Default::default(),
         frame,
         owner: InternedId::default(),
         enemies: Vec::new(),
@@ -235,4 +236,22 @@ fn a_hunt_keeps_off_where_one_was_called_off_lately() {
         (10, 10),
         (70, 65)
     ));
+}
+
+#[test]
+fn ten_thousand_contacts_form_their_two_separate_armies() {
+    let (interner, profiles) = setup();
+    let units = (0..10000u16)
+        .map(|i| {
+            // Half of the units share a cell with another unit. The nearest
+            // edges of the two formations are seven cells apart.
+            let index = (i % 5000) / 2;
+            let cell = ((i / 5000) * 56 + index % 50, index / 50);
+            tank(&interner, u64::from(i), cell)
+        })
+        .collect();
+    let groups = track(&view(0, Vec::new(), units), &profiles, &[]);
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].members.len(), 5000);
+    assert_eq!(groups[1].members.len(), 5000);
 }

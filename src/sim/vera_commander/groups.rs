@@ -100,15 +100,27 @@ pub(crate) fn track(view: &View, profiles: &Profiles, old: &[EnemyGroup]) -> Vec
         }
         index
     }
-    for a in 0..units.len() {
-        for b in a + 1..units.len() {
-            if distance_sq(units[a].cell, units[b].cell) <= GROUP_LINK * GROUP_LINK {
-                let (ra, rb) = (top(&mut root, a), top(&mut root, b));
-                if ra != rb {
-                    root[ra.max(rb)] = ra.min(rb);
+    // One representative per occupied cell suffices. Any other unit on
+    // that cell has exactly the same neighbours. The ordered cell index
+    // limits each search to the six-cell circle, even on a large map.
+    let mut occupied = BTreeMap::<(u16, u16), usize>::new();
+    let reach = GROUP_LINK as u16;
+    for (index, unit) in units.iter().enumerate() {
+        let cell = unit.cell;
+        if let Some(&first) = occupied.get(&cell) {
+            root[index] = top(&mut root, first);
+            continue;
+        }
+        let (low, high) = (cell.1.saturating_sub(reach), cell.1.saturating_add(reach));
+        for x in cell.0.saturating_sub(reach)..=cell.0.saturating_add(reach) {
+            for (&neighbour, &other) in occupied.range((x, low)..=(x, high)) {
+                if distance_sq(cell, neighbour) <= GROUP_LINK * GROUP_LINK {
+                    let (a, b) = (top(&mut root, index), top(&mut root, other));
+                    root[a.max(b)] = a.min(b);
                 }
             }
         }
+        occupied.insert(cell, index);
     }
     let mut clusters: BTreeMap<usize, Vec<&Seen>> = BTreeMap::new();
     for (index, unit) in units.iter().enumerate() {
@@ -609,8 +621,8 @@ pub(crate) fn hunt(
                 }
             }
         }
-        if view.seen.iter().any(|enemy| enemy.id == hunt.target) {
-            orders.attack(state, &hunters, hunt.target);
+        if let Some(prey) = view.contact(hunt.target) {
+            orders.attack(state, &hunters, prey);
         } else {
             orders.attack_move(state, &hunters, hunt.cell);
         }

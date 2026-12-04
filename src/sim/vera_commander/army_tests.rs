@@ -105,6 +105,7 @@ fn engineer_at(id: u64, cell: (u16, u16)) -> Own {
 
 fn huts_view(frame: u32, own: Vec<Own>, huts: Vec<(u64, (u16, u16))>) -> View {
     View {
+        sight: Default::default(),
         frame,
         owner: InternedId::default(),
         enemies: Vec::new(),
@@ -169,4 +170,103 @@ fn an_engineers_way_to_a_bridge_hut_ends_mended_lost_or_given_up() {
     assert!(hut_given_up(&state, 12, later));
     assert!(!hut_given_up(&state, 11, later));
     assert!(!hut_given_up(&state, 12, later + HUT_SHUN_FRAMES));
+}
+
+#[test]
+fn a_ready_aircraft_needs_a_current_contact_to_attack() {
+    use crate::map::entities::EntityCategory;
+    use crate::rules::ini_parser::IniFile;
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[AircraftTypes]\n0=JET\n[VehicleTypes]\n0=TANK\n[Warheads]\n0=AP\n\
+         [JET]\nStrength=200\nAmmo=3\nAirportBound=yes\nSpeed=12\nPrimary=Rocket\n\
+         [TANK]\nStrength=300\nCost=800\nSpeed=6\nArmor=heavy\nPrimary=Rocket\n\
+         [Rocket]\nDamage=100\nROF=30\nRange=7\nWarhead=AP\nProjectile=MISSILE\n\
+         [MISSILE]\nAG=yes\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = Simulation::with_seed(5);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(&sim.interner, &rules);
+    let aircraft = Own {
+        type_id: sim.interner.get("JET").unwrap(),
+        kind: Kind::Air,
+        hp: 200,
+        category: EntityCategory::Aircraft,
+        ..engineer_at(1, (10, 10))
+    };
+    let mut view = huts_view(130, vec![aircraft.clone()], Vec::new());
+    let contact = Seen {
+        id: 2,
+        owner: sim.intern("Enemy"),
+        type_id: sim.interner.get("TANK").unwrap(),
+        kind: Kind::Vehicle,
+        cell: (30, 30),
+        hp: 300,
+        on_bridge: false,
+        cargo: Vec::new(),
+    };
+    let mut memory = Memory::default();
+    memory.objects.insert(
+        contact.id,
+        super::super::view::Remembered {
+            owner: contact.owner,
+            type_id: contact.type_id,
+            cell: contact.cell,
+            hp: contact.hp,
+            seen: 100,
+            building: false,
+            lost: true,
+            cargo: Vec::new(),
+        },
+    );
+    let orders_for = |view: &View| {
+        let mut orders = Orders::new(view.owner, 130, 130);
+        strike_air(
+            &sim,
+            &rules,
+            view,
+            &memory,
+            &profiles,
+            &BrainTuning::default(),
+            &mut ArmyState::default(),
+            &mut orders,
+            &[&aircraft],
+            &[],
+            &mut Vec::new(),
+        );
+        orders.groups
+    };
+    assert!(orders_for(&view).is_empty());
+    view.seen.push(contact);
+    let groups = orders_for(&view);
+    assert!(matches!(
+        groups[0][0].payload,
+        Command::Attack {
+            attacker_id: 1,
+            target_id: 2
+        }
+    ));
+}
+
+#[test]
+fn scouting_learns_ore_and_depletion_only_inside_current_sight() {
+    let mut view = huts_view(0, Vec::new(), Vec::new());
+    view.map_size = (64, 64);
+    let field = (44, 44);
+    let ore = |(x, y)| (40..48).contains(&x) && (40..48).contains(&y);
+    assert!(ore_fields(&view, &[], |_| panic!("read unseen terrain")).is_empty());
+    view.sight.add_source(field, 9);
+    let known = ore_fields(&view, &[], |cell| {
+        assert!(view.sight.sees(cell));
+        ore(cell)
+    });
+    assert_eq!(known, [field]);
+    view.sight = Default::default();
+    assert_eq!(
+        ore_fields(&view, &known, |_| panic!("read depleted ore under fog")),
+        known
+    );
+    view.sight.add_source(field, 9);
+    assert!(ore_fields(&view, &known, |_| false).is_empty());
 }

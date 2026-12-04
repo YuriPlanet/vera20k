@@ -166,8 +166,56 @@ pub(crate) struct Seen {
     pub cargo: Vec<InternedId>,
 }
 
+/// Current sight for a computer house, which has no client shroud plane.
+#[derive(Default)]
+pub(super) struct Sight {
+    sources: BTreeMap<(u16, u16), Vec<((u16, u16), i32)>>,
+    satellite: bool,
+    hostile_gaps: Vec<crate::sim::vision::GapGeneratorSource>,
+}
+
+impl Sight {
+    pub(super) fn add_source(&mut self, cell: (u16, u16), radius: i32) {
+        self.sources
+            .entry((cell.0 / 16, cell.1 / 16))
+            .or_default()
+            .push((cell, radius));
+    }
+
+    pub(super) fn sees(&self, cell: (u16, u16)) -> bool {
+        if self.satellite
+            && !self
+                .hostile_gaps
+                .iter()
+                .any(|gap| gap.covers(i32::from(cell.0), i32::from(cell.1)))
+        {
+            return true;
+        }
+        let (bx, by) = (i32::from(cell.0 / 16), i32::from(cell.1 / 16));
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let (x, y) = (bx + dx, by + dy);
+                if x < 0 || y < 0 {
+                    continue;
+                }
+                let Some(list) = self.sources.get(&(x as u16, y as u16)) else {
+                    continue;
+                };
+                if list
+                    .iter()
+                    .any(|&(source, sight)| distance_sq(source, cell) <= sight * sight)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
 /// The house's reading of the match at one think.
 pub(crate) struct View {
+    pub(super) sight: Sight,
     pub frame: u32,
     pub owner: InternedId,
     pub enemies: Vec<InternedId>,
@@ -186,6 +234,10 @@ pub(crate) struct View {
 }
 
 impl View {
+    pub(super) fn contact(&self, id: u64) -> Option<&Seen> {
+        self.seen.iter().find(|enemy| enemy.id == id)
+    }
+
     /// With `garrisons` (`RateGarrisons=`) it reads who occupies the
     /// buildings infantry fires out of, its own and the enemy's.
     pub(crate) fn read(
@@ -371,51 +423,23 @@ impl View {
                 }
             }
         }
-        // Sight: the house's objects' `Sight=`, in blocks of 16 cells.
-        // Each block's objects: their cell and sight.
-        type Sources = BTreeMap<(u16, u16), Vec<((u16, u16), i32)>>;
-        let mut sources = Sources::new();
-        for object in &own {
-            let sight = profiles.get(object.type_id).map_or(1, |p| p.sight);
-            sources
-                .entry((object.cell.0 / 16, object.cell.1 / 16))
-                .or_default()
-                .push((object.cell, sight));
-        }
-        let sees = |cell: (u16, u16)| {
-            if satellite
-                && !hostile_gaps
-                    .iter()
-                    .any(|gap| gap.covers(i32::from(cell.0), i32::from(cell.1)))
-            {
-                return true;
-            }
-            let (bx, by) = (i32::from(cell.0 / 16), i32::from(cell.1 / 16));
-            for dy in -1..=1 {
-                for dx in -1..=1 {
-                    let (x, y) = (bx + dx, by + dy);
-                    if x < 0 || y < 0 {
-                        continue;
-                    }
-                    let Some(list) = sources.get(&(x as u16, y as u16)) else {
-                        continue;
-                    };
-                    if list
-                        .iter()
-                        .any(|&(source, sight)| distance_sq(source, cell) <= sight * sight)
-                    {
-                        return true;
-                    }
-                }
-            }
-            false
+        let mut sight = Sight {
+            satellite,
+            hostile_gaps,
+            ..Sight::default()
         };
+        for object in &own {
+            sight.add_source(
+                object.cell,
+                profiles.get(object.type_id).map_or(0, |p| p.sight),
+            );
+        }
         let seen: Vec<Seen> = enemy_objects
             .into_iter()
-            .filter(|object| sees(object.cell))
+            .filter(|object| sight.sees(object.cell))
             .collect();
-        tech.retain(|&(_, cell)| sees(cell));
-        huts.retain(|&(_, cell)| sees(cell));
+        tech.retain(|&(_, cell)| sight.sees(cell));
+        huts.retain(|&(_, cell)| sight.sees(cell));
         let starts = start_places(sim);
         let base_center = house
             .base_center()
@@ -435,6 +459,7 @@ impl View {
         }
         let map_size = (sim.fog.width(), sim.fog.height());
         Some(Self {
+            sight,
             frame: sim.session.binary_frame(),
             owner,
             enemies,
