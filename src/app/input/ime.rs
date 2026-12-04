@@ -422,6 +422,8 @@ struct GuiEdit {
     rect: RectPx,
     /// The edit hides its text (a password box).
     secret: bool,
+    /// The edit admits single-byte ASCII only (never CJK composition).
+    byte_only: bool,
 }
 
 /// Android: the GUI page whose focused edit takes text now, and how its text
@@ -582,11 +584,16 @@ fn focused_edit(gui: &vera20k_gui::Gui) -> Option<GuiEdit> {
         gui.get(node, Prop::Password).ok().flatten(),
         Some(Value::Bool(true))
     );
+    let byte_only = matches!(
+        gui.get(node, Prop::ByteOnly).ok().flatten(),
+        Some(Value::Bool(true))
+    );
     Some(GuiEdit {
         text,
         caret,
         rect: RectPx::new(rect.x, rect.y, rect.w, rect.h),
         secret,
+        byte_only,
     })
 }
 
@@ -776,15 +783,15 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
 mod android {
     use super::*;
 
-    /// The focused edit's text and caret, whichever screen owns it, and
-    /// whether it hides what it holds (a password box).
-    fn seed(state: &AppState, focused: ImeTarget) -> Option<(String, usize, bool)> {
+    /// The focused edit's text and caret, whichever screen owns it, whether it
+    /// hides what it holds (a password box), and whether it is ASCII-only.
+    fn seed(state: &AppState, focused: ImeTarget) -> Option<(String, usize, bool, bool)> {
         match focused {
             ImeTarget::InGameChat => crate::app::input::messages::ime_edit_state(state)
-                .map(|(text, caret)| (text, caret, false)),
+                .map(|(text, caret)| (text, caret, false, false)),
             ImeTarget::Gui => {
                 let (_, edit) = gui_edit(state)?;
-                Some((edit.text, edit.caret, edit.secret))
+                Some((edit.text, edit.caret, edit.secret, edit.byte_only))
             }
         }
     }
@@ -804,7 +811,7 @@ mod android {
             ime.android_secret = None;
             return;
         };
-        let Some((text, cursor, secret)) = seed(state, focused) else {
+        let Some((text, cursor, secret, byte_only)) = seed(state, focused) else {
             return;
         };
         // A password box tells the input method to stop learning and suggesting
@@ -861,10 +868,14 @@ mod android {
         let current = crate::util::android_ime::state();
         // The composing range is the input method's, not the game's: hold it
         // back from the commits and hand it to the drawing paths instead.
-        let units: Vec<u16> = current.text.encode_utf16().collect();
-        let (committed, preedit) =
-            crate::util::android_ime::split_composition(&units, current.compose, current.cursor);
-        let committed = String::from_utf16_lossy(&committed);
+        // Byte-only ASCII fields keep the full text committed so Android's
+        // spellcheck `setComposingRegion` on focus never deletes existing text.
+        let (committed, preedit) = crate::util::android_ime::committed_and_preedit(
+            &current.text,
+            current.compose,
+            current.cursor,
+            byte_only,
+        );
         state.platform.ime.composition = preedit
             .as_ref()
             .map(|(text, _)| text.clone())
@@ -901,7 +912,7 @@ mod android {
         // composition is open: re-seeding would fight the input method's own
         // buffer.
         if preedit.is_none()
-            && let Some((text, cursor, _)) = seed(state, focused)
+            && let Some((text, cursor, _, _)) = seed(state, focused)
             && let Some(resync) =
                 crate::util::android_ime::resync_to(&text, &state.platform.ime.android_text)
         {

@@ -206,13 +206,14 @@ impl<'a> FireSubject<'a> {
     /// occupied building's firing occupant's weapon for every slot, else the
     /// rank-selected slot.
     pub(crate) fn weapon_at(&self, index: i32) -> Option<&'a WeaponType> {
-        combat_weapon::get_weapon(
+        combat_weapon::get_weapon_against(
             self.firer,
             self.obj,
             index,
             self.entities,
             self.rules,
             self.interner,
+            self.target,
         )
     }
 

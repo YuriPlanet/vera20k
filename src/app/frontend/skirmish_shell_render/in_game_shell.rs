@@ -939,8 +939,7 @@ pub(super) fn render_shell_frame<R>(
     let cursor_buffer = batch.create_instance_buffer(gpu, &cursor);
     let cursor_texture = match_state
         .match_presentation
-        .software_cursor
-        .as_ref()
+        .shell_cursor()
         .and_then(|c| c.get(crate::app::types::CursorId::Default))
         .and_then(|s| s.frames.first())
         .map(|f| &f.texture);

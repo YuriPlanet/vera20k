@@ -1640,6 +1640,15 @@ impl ObjectType {
         self.can_occupy_fire || self.ra2_occupy_fire
     }
 
+    /// An infantry garrison built as a base defense. The stock YR rules
+    /// give this combination to the Soviet Battle Bunker.
+    pub(crate) fn is_battle_bunker(&self) -> bool {
+        self.is_base_defense
+            && self.can_be_occupied
+            && self.can_occupy_fire
+            && !self.ra2_occupy_fire
+    }
+
     /// Store the type's `SiloDamage=` resolved in `art`.
     pub(crate) fn project_silo_damage(&mut self, art: &crate::rules::art_data::ArtRegistry) {
         self.silo_damage = self.art_silo_damage(art);

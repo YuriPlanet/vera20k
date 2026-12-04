@@ -1604,13 +1604,13 @@
     },
     "zh-CN/wasm-modules/README.md": {
       "source": "en/wasm-modules/README.md",
-      "sourceHash": "cc317428cef6cd7dddb4395c534990fbcd64682cd07b1bbe27a23fe4967f5221",
-      "translationHash": "25064e02ea7e07ac3448a92cdb375b634d229fff54e425e6b0ffb3584e841524"
+      "sourceHash": "c62582e961153e6ff17f73101dd55483556d90001482580f3047fb9e8f43052b",
+      "translationHash": "00c26101b1cf4043853d1d469d041a6da1d180f6a3d9ca423170776ec428a82f"
     },
     "zh-CN/wasm-modules/guide.md": {
       "source": "en/wasm-modules/guide.md",
       "sourceHash": "65051eedb6ae3aad04b99a76bd7ee1458101256f5da5d1247f775a7d58c37cdf",
-      "translationHash": "8a58ae6165d1748049887d115a6bc87961a8c5a87d74847cca6bca13625bb026"
+      "translationHash": "0bbbeb64e49caab2ab7616fa4e6353e841a1c75cb44a93fe6267a55108badebd"
     },
     "zh-CN/wasm-modules/rust-sdk.md": {
       "source": "en/wasm-modules/rust-sdk.md",
@@ -1620,7 +1620,7 @@
     "zh-CN/wasm-modules/rust-tutorial.md": {
       "source": "en/wasm-modules/rust-tutorial.md",
       "sourceHash": "b5e816da69c59b3f08a4b4dceff7442dc28aaabb854055c7b3397176b9cad008",
-      "translationHash": "dad6cf285f84aa292e52b9c7dff8ebd4925a2b57cb6aa182b511c2208709c935"
+      "translationHash": "c08e6670ca5c6ad8564e62724693a9e07b559a938083e7521d7da6a538e41ddf"
     },
     "zh-CN/wasm-modules/rust-ui-tutorial.md": {
       "source": "en/wasm-modules/rust-ui-tutorial.md",
@@ -1631,6 +1631,11 @@
       "source": "en/wasm-modules/status-templates.md",
       "sourceHash": "e18c2674b8546fdd98072b3d13ef8873fc8ce13530e5595ab7e2164ff437fd61",
       "translationHash": "d43374532acee06f296a6b4d9586ff41f6375ece7399fce9cd703937e661122a"
+    },
+    "zh-CN/wasm-modules/status.md": {
+      "source": "en/wasm-modules/status.md",
+      "sourceHash": "468d59a80d417b088b107da3a136cbbb161d1232f549e9c97c4f3a45e2cc8bd7",
+      "translationHash": "1eaf13b4310401699a661aeeca774dbf6162e216ea92963fbeec4f02b4942560"
     },
     "zh-CN/wasm-modules/ts-sdk.md": {
       "source": "en/wasm-modules/ts-sdk.md",

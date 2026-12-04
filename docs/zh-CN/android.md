@@ -12,20 +12,25 @@ lang: zh-CN
 
 ## 目录结构
 
-Android 专属的一切都在 `android/` 下：它既是 `vera20k-android` 这个 Cargo 包，也是 Gradle 工程根目录。
+Android 的 Activity、Java/Kotlin 桥接层与原生库位于 `android/` 下：它既是 `vera20k-android` 这个 Cargo 包，也是 Gradle 工程根目录。它们写入的平台无关队列（`src/util/android_*`）位于共享 crate 中，桌面构建在不安装钩子的情况下即可正常编译。
 
 | 路径 | 是什么 |
 |---|---|
 | `android/lib_main/` | `vera20k-android` cdylib（`libvera20k_android.so`）：`android_main`、工作目录修正，以及交给 `vera20k::entry::run_with_loop` 的交接。它安装引擎通过静态量访问的钩子——文本输入桥（`util::android_ime`）、显示内边距、启动器图标、设备标识、Wi-Fi 绑定与地图图片启动——函数体是 `#![cfg(target_os = "android")]`，桌面构建编译为空。`build.rs` 链接 `-Wl,--wrap=pthread_create`，把游戏线程的栈抬到 8 MiB。 |
 | `android/lib_mappic/` | `vera20k-mappic` cdylib（`libvera20k_mappic.so`）：`MapPictureService.nativeRun`，调用 `app::run_map_picture_helper` 绘制菜单写下的请求。它链接客户端时关掉 `ui-fonts`，因此不内嵌后备字体，并声明客户端 Android 胶水仍引用的 `android_main`/`__wrap_pthread_create` 符号。 |
 | `android/app/` | 唯一的 Gradle 模块：`VeraActivity`，`hasCode="true"`。 |
-| `android/app/src/main/java/org/vera20k/VeraActivity.kt` | 启动系统文件夹选择器，或针对 ZIP 的文件选择器，并通过 Android 的 `ContentResolver` 读取所选内容（[导入游戏文件](#importing-the-game-files)）。它还负责 BACK：预测式返回手势用 `OnBackPressedCallback`，`KEYCODE_BACK` 键用 `dispatchKeyEvent`——关闭侧滑跟手动画（预测式返回）的设备发的是后者。 |
+| `android/app/src/main/java/org/vera20k/VeraActivity.kt` | 启动系统文件夹选择器，或针对 ZIP 的文件选择器，并通过 Android 的 `ContentResolver` 读取所选内容（[导入游戏文件](#importing-the-game-files)）；同时提供硬件指针、触控笔、Credential Manager 与虚拟 Autofill 的 JNI 方法。它还负责 BACK：预测式返回手势用 `OnBackPressedCallback`，`KEYCODE_BACK` 键用 `dispatchKeyEvent`——关闭侧滑跟手动画（预测式返回）的设备发的是后者。 |
+| `android/vera-activity/src/main/java/org/vera20k/WolCredentials.kt` | WOL 登录使用的系统 Credential Manager 客户端：已存密码选择与创建密码保存。 |
+| `android/vera-activity/src/main/java/org/vera20k/AutofillOverlayView.kt` | 覆盖在 GameActivity 表面上的透明 `View`，将 WOL 账号表单字段作为带屏幕矩形、提示类型与焦点的虚拟 `ViewStructure` 节点暴露给 Google 密码管理器。 |
 | `android/app/src/main/java/org/vera20k/AssetImportJob.kt` | 负责导入准入、取消、安全目标路径、解包 ZIP、完成副本的原子发布，以及清理被杀死的导入留下的残留。其文件系统测试跑在 JVM 上。 |
 | `android/app/src/main/jniLibs/` | `cargo ndk -o` 写出两个库的位置：`libvera20k_android.so` 与 `libvera20k_mappic.so`。生成物，已被 git 忽略。 |
 | `src/app/input/android_back.rs` | BACK 的按键队列与对局内标志。按键会被存下、绝不丢弃，并通过其代理唤醒事件循环，空闲的外壳页也会在下一帧应答；该标志只决定活动是否让系统边缘手势通过。 |
 | `src/app/handler.rs`（BACK 路由） | `App::android_back`：先弹框（VERA 对话框、网络房间的游戏选项、开始游戏的校验），再是外壳自己的消息框、对局内的 Escape 边缘，最后是当前页面的返回（`App::android_back_page`）。每个映射都走与屏幕上控件相同的所有者，BACK 与按钮因此不会走偏。 |
 | `src/entry.rs` | 与桌面二进制共用的启动逻辑：日志、panic 钩子、横幅、事件循环、退出状态。`main.rs` 现在只剩 CLI 开关加一次调用。 |
 | `src/util/display_insets.rs` | 屏幕左上角的挖孔与圆角内边距。活动按屏幕像素从窗口内边距量出两者；`frame_offset` 把它们换算成渲染帧单位，消息栏与性能面板据此内移。 |
+| `src/util/android_credentials.rs` | `WolCredentials.kt` 与 WOL 外壳之间的平台无关队列；桌面构建不安装钩子。 |
+| `src/util/android_autofill.rs` | 将 WOL 表单的 `EditableSnapshot` 发布到虚拟 Autofill 覆盖层，并接收回填文本。 |
+| `src/util/android_editable.rs` | 共享的编辑框快照：id、屏幕矩形、文本、光标、组合区间、焦点、自动填充提示与输入类型；当前由 Autofill 消费，未来 IME 光标锚点亦可复用。 |
 
 库名必须保持同步：crate 是 `vera20k-android`，产物就是 `libvera20k_android.so`。GameActivity 不带 `android.app.lib_name` 元数据，因此 `VeraActivity` 的伴生对象自己加载该库，`MapPictureService` 也以同样方式加载 `libvera20k_mappic.so`。
 
@@ -234,6 +239,18 @@ BACK 永远交给游戏；活动绝不因它结束任务。对局把它当作 Es
 `VeraActivity` 从 `OnBackPressedCallback` 调用 `nativeBackPressed()`：`app::input::android_back` 为下一帧排队一次按键，帧泵负责路由（`src/app/handler.rs` 中的 `App::android_back`）：先是弹框（`App::android_back_cancel_dialog`），再是外壳自己的消息框，对局中的 Escape 边缘（`App::android_back_in_game`），最后是页面的返回（`App::android_back_page`）。清单设置 `enableOnBackInvokedCallback`，因此同一回调也服务 Android 13+ 的预测式返回手势。关闭该设置（侧滑跟手动画）时系统改发 `KEYCODE_BACK` 键，由 `dispatchKeyEvent` 自行应答：否则 GameActivity 的表面会在 `onBackPressed` 之前消费它，BACK 完全无效。对局中活动让系统边缘手势离开游戏表面（`nativeInMatch`），沿边缘的掌触或笔划因此无法离开对局；菜单保留该手势。
 
 对局中，鼠标、笔或触控板产生的 BACK 是该设备自己的按键，不是导航：Android 会为鼠标右键抬起一个，而指针桥已处理该键，因此 `dispatchKeyEvent` 丢弃它，而不是打开暂停菜单。在菜单里它像任何 BACK 一样是页面返回，所以鼠标的返回键仍会离开页面。
+
+## WOL 凭据
+
+在线登录表单通过 `WolCredentials.kt`（`androidx.credentials`）接入 Android 的 Credential Manager。它只需要 Activity 而无需真实的 `EditText`，因此可直接工作在 GameActivity 表面之上：打开表单时会向系统凭据提供方请求已保存的密码（离开表单或打开弹窗时通过 `CancellationSignal` 取消），并将结果回填到用户名/密码 `Edit` 节点。仅在大厅接受登录（`http::Response::Authenticated`）后才向系统提议保存密码，覆盖登录、注册与密码重置流程，同时对刚由凭据提供方填入的同一组凭据跳过重复保存提示。凭据仍由系统保管，现有的 `Account.json` 登录令牌则在无可用提供方（例如缺少 GMS 的构建）时作为回退保留。提供方缺失或报错都会被捕获并记录日志，不会导致崩溃，手动输入保持完整可用。
+
+`src/util/android_credentials.rs` 是平台无关队列：Android crate 安装其 JNI 钩子（`request`、`cancel`、`save`），外壳在 `shell_wol::poll` 中消费结果，桌面构建则不安装钩子。
+
+`src/util/android_editable.rs` 持有共享的 `EditableSnapshot`：字段 id、屏幕矩形、文本、光标、组合区间、焦点、自动填充提示与输入类型。当前由 Autofill 消费，未来 IME 光标锚点亦可直接复用该快照而无需重新遍历 GUI 表单。`login::sync_autofill` 根据 `WolAccountForm` 与 GUI 编辑框状态构建快照（跳过已记住令牌的 `********` 占位符，避免被上报为真实密码）；Android Autofill 覆盖层再把每个字段转换为 `ViewStructure` 子节点。
+
+同一套表单还通过覆盖在 GameActivity 表面上的透明 View（`AutofillOverlayView.kt`）暴露虚拟 Autofill 节点。`login::sync_autofill` 发布每个账号字段的 id、提示（username、password、仅在注册/重置时使用的 `newPassword`、email）、输入类型、矩形和文本。在创建账号（`FormKind::Register`）时，邮箱行与密码行相互隔离：聚焦邮箱时仅暴露 `emailAddress`（确保 Google 自动填充给出已存邮箱而非之前保存的 `org.vera20k` 用户名），聚焦密码/确认密码时仅暴露 `newUsername` + `newPassword` 而不包含邮箱，聚焦用户名时在密码未填写前隐藏 Autofill（生成或填写密码后则保持凭据会话活跃但不弹窗，以便修改用户名时通过 `notifyValueChanged` 同步更新）。`AutofillVirtualState` 会将每次更新原子暂存至 `endFields`，在可见的 `(id, hint)` 结构变化时重启 Autofill 会话（在 `notifyViewEntered` 之前调用 `cancel()`），文本变化时仅发 `notifyValueChanged`，仅在焦点或屏幕位置变化时发 `notifyViewExited`/`notifyViewEntered`，`autofill()` 则通过单次原子 JNI 批处理（`nativeAutofillBatch`）回填整组数据。这样 Google 密码管理器就能在创建账号时提供强密码生成而不污染邮箱行，并在邮箱验证码校验步骤期间保持注册字段存活，直到 `connect_succeeded` 时提交会话（仅在退出或登录失败时取消）。每个子节点按虚拟 id 升序通过 `ViewStructure.setDimens`（API 名称为 `setDimens`，而非 `setDims`）设置相对父视图的边界，`AutofillManager.notifyViewEntered` 则叠加覆盖层的 `getLocationOnScreen` 偏移，确保多窗口与分屏模式下弹窗对齐。
+
+切换表单或可见字段时，Android 会收到一组新的虚拟字段 ID。在同一表单中编辑文本时，ID 保持不变。这样即使自动填充结果延迟返回，也只会填入原来的表单。
 
 ## 触摸聊天
 

@@ -253,6 +253,17 @@ impl App {
                 &parts.batch_renderer,
             ),
         };
+        if crate::util::ra2_launch::enabled() {
+            state.match_state.match_presentation.ra2_shell_cursor =
+                state.process_assets.manager().and_then(|assets| {
+                    crate::render::cursor_atlas::build_ra2_shell_cursor(
+                        &gpu,
+                        &parts.batch_renderer,
+                        assets,
+                        state.process_assets.shell_cursor_picture_sizes(),
+                    )
+                });
+        }
         let outcome_banner_art = state.process_assets.manager().and_then(|assets| {
             crate::app::presentation::outcome_banner::OutcomeBannerArt::build(
                 &gpu,
@@ -336,6 +347,7 @@ impl App {
         presentation.outcome_banner_side_art = None;
         presentation.end_game_banner = None;
         presentation.software_cursor = None;
+        presentation.ra2_shell_cursor = None;
         presentation.minimap = None;
         presentation.radar_anim = None;
         presentation.radar_animation_source = None;

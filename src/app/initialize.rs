@@ -6,6 +6,7 @@ use anyhow::Context;
 
 use crate::app::frontend::startup_options::{RetailStartupOptions, ScreenSize};
 use crate::app::persistence::options_profile::{RetailOptionsLoad, RetailOptionsProfile};
+use crate::render::cursor_atlas::{build_ra2_shell_cursor, build_software_cursor};
 
 use super::{
     ActiveEventLoop, App, AppState, Arc, AssetManager, BTreeMap, BasicSection,
@@ -1119,22 +1120,18 @@ impl App {
                 // Build the software cursor at startup so the main menu draws the SHP
                 // arrow and hides the OS cursor, matching the original which hides the
                 // OS cursor for the whole process and blits the cursor SHP every frame.
-                let startup_software_cursor = startup_asset_manager.as_ref().and_then(|assets| {
-                    // Before a match, `mouse.png`'s `PictureSize=` comes
-                    // from the process's fixed art INI.
-                    let sizes = process_assets.native_rules().map_or(
-                        crate::render::interface_picture::PictureSizes::None,
-                        |rules| {
-                            crate::render::interface_picture::PictureSizes::Ini(rules.fixed_art())
-                        },
-                    );
-                    crate::render::cursor_atlas::build_software_cursor(
-                        &gpu,
-                        &batch_renderer,
-                        assets,
-                        sizes,
-                    )
-                });
+                let sizes = process_assets.shell_cursor_picture_sizes();
+                let (software_cursor, ra2_shell_cursor) = match startup_asset_manager.as_ref() {
+                    Some(assets) if crate::util::ra2_launch::enabled() => (
+                        None,
+                        build_ra2_shell_cursor(&gpu, &batch_renderer, assets, sizes),
+                    ),
+                    Some(assets) => (
+                        build_software_cursor(&gpu, &batch_renderer, assets, sizes),
+                        None,
+                    ),
+                    None => (None, None),
+                };
                 let hotkey_bindings = game_config.as_ref().map_or_else(
                     || crate::app::input::hotkeys::HotkeyBindings::from_ini_bytes(None),
                     |config| {
@@ -1393,7 +1390,8 @@ impl App {
                                 status_texts: Default::default(),
                                 end_game_banner: None,
                                 outcome_banner_presentation: Default::default(),
-                                software_cursor: startup_software_cursor,
+                                software_cursor,
+                                ra2_shell_cursor,
                             },
                         match_audio: Default::default(),
                         match_diagnostics: Default::default(),
