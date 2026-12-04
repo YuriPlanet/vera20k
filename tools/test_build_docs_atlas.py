@@ -70,6 +70,9 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertIn('id="rail-toggle"', html)
             self.assertIn('id="rail-scrim"', html)
             self.assertIn("body.rail-open .rail", html)
+            self.assertIn('id="theme-toggle"', html)
+            self.assertIn('html[data-theme="dark"]', html)
+            self.assertIn("vera20k.atlas.theme", html)
 
 
 if __name__ == "__main__":
