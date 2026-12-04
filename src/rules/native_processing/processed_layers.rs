@@ -256,6 +256,12 @@ impl ProcessedRulesLayers {
                         );
                     }
                     image.init_anim_theater(&member.native_stored_id, theater);
+                    // Saves from before the RA2 constructor fix have already
+                    // passed the rules hash check with their original requests.
+                    // Restore the missing bounds while retaining the drawing image.
+                    if image.anim_bounds_loads().is_none() && crate::util::ra2_launch::enabled() {
+                        image.load_ra2_anim_constructor(&member.native_stored_id);
+                    }
                 }
                 if family == RulesTypeFamily::Overlay {
                     image.append_saved_overlay_shp();
