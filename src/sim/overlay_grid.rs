@@ -1153,12 +1153,29 @@ pub(crate) enum WallPointerTarget {
     SharedDummy,
 }
 
+impl WallPointerTarget {
+    pub(crate) fn from_cell(
+        terrain: &ResolvedTerrainGrid,
+        cell: crate::map::cell_index::NativeCellIdentity,
+    ) -> Self {
+        match cell {
+            crate::map::cell_index::NativeCellIdentity::Real(index) => {
+                let cell = &terrain.cells()[index];
+                Self::Real(cell.rx, cell.ry)
+            }
+            crate::map::cell_index::NativeCellIdentity::Dummy => Self::SharedDummy,
+        }
+    }
+}
+
 /// World-owned synchronous effects inside one native DestroyOverlay call.
 /// Implementations publish dirty state, update live navigation authority, and
 /// broadcast the distinct cell-pointer expiry callback. None can be
 /// reconstructed from an after-return mutation list without losing native
 /// recursive and cleanup-visit order.
 pub(crate) trait WallDamageTransactionHost {
+    fn wall_buildings(&self) -> Option<crate::sim::cell_kernel::WallBuildings<'_>>;
+
     fn dirty_step(&mut self, step: WallDirtyStep, packed_coord: (u16, u16));
 
     fn navigation_step(
@@ -1312,16 +1329,6 @@ fn publish_wall_dirty_step(
     #[cfg(any(test, feature = "test-support"))]
     if step == WallDirtyStep::Radar {
         push_wall_radar_dirty(_result, packed_coord);
-    }
-}
-
-fn publish_wall_dirty_step_without_result(
-    host: &mut Option<&mut dyn WallDamageTransactionHost>,
-    step: WallDirtyStep,
-    packed_coord: (u16, u16),
-) {
-    if let Some(host) = host.as_deref_mut() {
-        host.dirty_step(step, packed_coord);
     }
 }
 
@@ -1623,7 +1630,7 @@ fn auto_destruct_threshold(overlay_id: u8, full_byte: u8) -> bool {
 /// Refresh one cell's connectivity nibble against its 4 cardinal neighbors,
 /// then apply the per-type auto-destruct safety net.
 ///
-/// Same-type-only matching.
+/// Overlay-only fixture with no building occupants.
 #[cfg(any(test, feature = "test-support"))]
 pub fn recompute_wall_connectivity_at(
     grid: &mut OverlayGrid,
@@ -1650,6 +1657,7 @@ pub(crate) fn recompute_wall_connectivity_at_with_terrain(
         registry,
         resolved_terrain,
         NativeRuntimeOverlayCell::Real(rx, ry),
+        None,
     )
 }
 
@@ -1743,6 +1751,7 @@ fn recompute_wall_connectivity_target(
     registry: &OverlayTypeRegistry,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     target: NativeRuntimeOverlayCell,
+    buildings: Option<crate::sim::cell_kernel::WallBuildings<'_>>,
 ) -> RecomputeResult {
     let (overlay_id, overlay_data) =
         native_runtime_overlay_target_state(grid, resolved_terrain, target);
@@ -1787,11 +1796,11 @@ fn recompute_wall_connectivity_target(
             None,
         ) {
             crate::sim::cell_kernel::WallConnectionStep::Return(connected) => connected,
-            // Existing residual: this cleanup view does not implement native
-            //480552..620's Building/Gate list arms for requested0/2/26. Retain
-            // its prior false answer there; CAFNCB203 resolves in the prefix.
-            crate::sim::cell_kernel::WallConnectionStep::GdiBuildings
-            | crate::sim::cell_kernel::WallConnectionStep::NodBuildings => false,
+            crate::sim::cell_kernel::WallConnectionStep::Buildings(family) => match neighbor {
+                NativeRuntimeOverlayCell::Real(rx, ry) => buildings
+                    .is_some_and(|buildings| buildings.connects((rx, ry), family, *dx != 0)),
+                NativeRuntimeOverlayCell::Dummy => false,
+            },
         };
         if connects {
             connectivity |= 1 << bit;
@@ -1833,25 +1842,39 @@ pub(crate) fn runtime_wall_cleanup_visit_at(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     x: i32,
     y: i32,
-    mut host: Option<&mut dyn WallDamageTransactionHost>,
+    host: &mut dyn WallDamageTransactionHost,
 ) -> Option<RuntimeWallCleanupVisit> {
     let target =
         native_runtime_overlay_cell_lookup(grid.width(), grid.height(), resolved_terrain, x, y)?;
+    runtime_wall_cleanup_visit(grid, registry, resolved_terrain, target, host)
+}
+
+fn runtime_wall_cleanup_visit(
+    grid: &mut OverlayGrid,
+    registry: &OverlayTypeRegistry,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    target: NativeRuntimeOverlayCell,
+    host: &mut dyn WallDamageTransactionHost,
+) -> Option<RuntimeWallCleanupVisit> {
     let packed_coord = native_runtime_overlay_target_packed_coord(resolved_terrain, target)?;
-    publish_wall_dirty_step_without_result(&mut host, WallDirtyStep::Tactical, packed_coord);
-    publish_wall_dirty_step_without_result(&mut host, WallDirtyStep::Radar, packed_coord);
+    host.dirty_step(WallDirtyStep::Tactical, packed_coord);
+    host.dirty_step(WallDirtyStep::Radar, packed_coord);
     let was_wall = native_runtime_overlay_target_state(grid, resolved_terrain, target)
         .0
         .and_then(|overlay_id| registry.flags(overlay_id))
         .is_some_and(|flags| flags.wall);
     let recomputed = if was_wall {
-        recompute_wall_connectivity_target(grid, registry, resolved_terrain, target)
+        recompute_wall_connectivity_target(
+            grid,
+            registry,
+            resolved_terrain,
+            target,
+            host.wall_buildings(),
+        )
     } else {
         RecomputeResult::NoChange
     };
-    if recomputed == RecomputeResult::Destroyed
-        && let Some(host) = host
-    {
+    if recomputed == RecomputeResult::Destroyed {
         host.pointer_expired(target.into());
     }
     let real_cell = match target {
@@ -1866,57 +1889,35 @@ pub(crate) fn runtime_wall_cleanup_visit_at(
     })
 }
 
-/// Runtime-hosted `PostDestructionWallCleanup(anchor, 1)` used by one wall
-/// Mark transaction.
-pub(crate) fn refresh_wall_connectivity_after_placement_with_host(
+/// Cell480630 visits the four neighbors and the receiver itself. The wall
+/// Mark and the building placement/removal callers share this transaction.
+pub(crate) fn refresh_wall_connections(
     grid: &mut OverlayGrid,
     registry: &OverlayTypeRegistry,
-    mut resolved_terrain: Option<&mut ResolvedTerrainGrid>,
-    rx: u16,
-    ry: u16,
-    mut host: Option<&mut dyn WallDamageTransactionHost>,
+    terrain: &mut ResolvedTerrainGrid,
+    anchor: WallPointerTarget,
+    host: &mut dyn WallDamageTransactionHost,
 ) {
-    assert!(
-        resolved_terrain.is_some(),
-        "retained wall-neighbor authority requires resolved terrain for placement cleanup"
-    );
     const CLEANUP_CROSS: [(i32, i32); 5] = [(0, -1), (1, 0), (0, 1), (-1, 0), (0, 0)];
     for (dx, dy) in CLEANUP_CROSS {
-        let Some(target) = native_runtime_overlay_cell_lookup(
+        let Some(target) = native_cleanup_visit_target(
             grid.width(),
             grid.height(),
-            resolved_terrain.as_deref(),
-            i32::from(rx) + dx,
-            i32::from(ry) + dy,
+            Some(terrain),
+            anchor.into(),
+            dx,
+            dy,
         ) else {
             continue;
         };
-        if let Some(coord) =
-            native_runtime_overlay_target_packed_coord(resolved_terrain.as_deref(), target)
-        {
-            publish_wall_dirty_step_without_result(&mut host, WallDirtyStep::Tactical, coord);
-            publish_wall_dirty_step_without_result(&mut host, WallDirtyStep::Radar, coord);
-        }
-        let was_wall =
-            native_runtime_overlay_target_state(grid, resolved_terrain.as_deref(), target)
-                .0
-                .and_then(|overlay_id| registry.flags(overlay_id))
-                .is_some_and(|flags| flags.wall);
-        let result =
-            recompute_wall_connectivity_target(grid, registry, resolved_terrain.as_deref(), target);
-        if result == RecomputeResult::Destroyed
-            && let Some(host) = host.as_deref_mut()
-        {
-            host.pointer_expired(target.into());
-        }
-        let NativeRuntimeOverlayCell::Real(nx, ny) = target else {
+        let Some(visit) = runtime_wall_cleanup_visit(grid, registry, Some(terrain), target, host)
+        else {
             continue;
         };
-        if was_wall && let Some(terrain) = resolved_terrain.as_deref_mut() {
+        if let (true, Some((nx, ny))) = (visit.was_wall, visit.real_cell) {
+            let result = visit.recomputed;
             let recalc = grid.recalculate_runtime_cell(terrain, registry, (nx, ny));
-            if recalc.zone_changed
-                && let Some(host) = host.as_deref_mut()
-            {
+            if recalc.zone_changed {
                 host.navigation_step(
                     terrain,
                     grid,
@@ -2027,6 +2028,8 @@ fn cleanup_wall_neighbors_into(
                 registry,
                 resolved_terrain.as_deref(),
                 target,
+                host.as_deref()
+                    .and_then(WallDamageTransactionHost::wall_buildings),
             );
             if recomputed == RecomputeResult::Destroyed
                 && let Some(host) = host.as_deref_mut()

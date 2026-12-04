@@ -152,11 +152,15 @@ const PHOBOS_INPUTS: u32 = 0xC6F9_1C13;
 // Older worlds hold none: no side-indexed gate, the stock wall overlays, the
 // stock Random bound and no Ares SideExt read under NPatch.
 const NPATCH_SIDE_FEATURES: u32 = 0xE1B2_6E8B;
+// The first player-queue writer predates the NPatch side fields. It already
+// stored the commander-order bit alongside the local completion flag.
+const COMMANDER_FACTORY_ORDERS: u32 = 0xCBE3_C4AD;
+const COMMANDER_ORDERS_AND_NPATCH_SIDES: u32 = 0x9528_E5DF;
 // RA2 Mode keeps each BuildingType's base defense values, derived from its
 // weapons after every Rules pass, with the processed type
 // (`ProcessedType::ra2_base_defense`, docs/en/ra2-mode.md). Older worlds hold
 // none: every type converts with zeros, the values those matches read.
-const RA2_BASE_DEFENSE: u32 = 0xCF1C_B380;
+const RA2_BASE_DEFENSE: u32 = 0xB7E1_5F39;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -174,6 +178,8 @@ pub enum MigrationError {
     AlreadyCurrent,
     #[error("unexpected bytes after the saved world")]
     TrailingBytes,
+    #[error("the older factory record contains an invalid completion flag")]
+    InvalidFactoryCompletion,
     #[error("entity {0} has an invalid saved map tunnel or path cursor")]
     InvalidTunnelTransit(u64),
     #[error(transparent)]
@@ -1045,8 +1051,10 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
         ],
-        PHOBOS_INPUTS => &[NPATCH_SIDE_FIELDS, NPATCH_SIDE_EXTENSION_FLAG, RA2_DEFENSE],
-        NPATCH_SIDE_FEATURES => &[RA2_DEFENSE],
+        PHOBOS_INPUTS | COMMANDER_FACTORY_ORDERS => {
+            &[NPATCH_SIDE_FIELDS, NPATCH_SIDE_EXTENSION_FLAG, RA2_DEFENSE]
+        }
+        NPATCH_SIDE_FEATURES | COMMANDER_ORDERS_AND_NPATCH_SIDES => &[RA2_DEFENSE],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -1058,6 +1066,9 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             | VERA_AI_COMMANDER
             | RA2_BUILDING_DROP
             | COMMANDER_AND_BUILDING_DROP
+            | PHOBOS_INPUTS
+            | COMMANDER_FACTORY_ORDERS
+            | COMMANDER_ORDERS_AND_NPATCH_SIDES
             | NPATCH_SIDE_FEATURES => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
@@ -1089,6 +1100,22 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
             save_codec::deserialize_previous(bytes, previous, &mut missing_fields)?;
         if !remainder.is_empty() {
             return Err(MigrationError::TrailingBytes);
+        }
+        if !matches!(
+            preamble.layout,
+            COMMANDER_FACTORY_ORDERS | COMMANDER_ORDERS_AND_NPATCH_SIDES
+        ) && snapshot
+            .sim
+            .production
+            .factories()
+            .holders_insertion_ordered()
+            .any(|(_, factory)| {
+                factory
+                    .object()
+                    .is_some_and(|object| object.commander_order)
+            })
+        {
+            return Err(MigrationError::InvalidFactoryCompletion);
         }
         GameSnapshot::validate_admitted(&mut snapshot)?;
         let resources = snapshot.require_player_resources()?;
@@ -1193,6 +1220,46 @@ mod tests {
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
         assert_eq!(snapshot_layout(), RA2_BASE_DEFENSE);
+    }
+
+    #[test]
+    fn previous_factory_completion_bytes_need_no_rewrite() {
+        crate::test_fixture::on_game_stack(|| {
+            let original = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/current-npatch-side.sav",
+            );
+            let preamble = GameSnapshot::read_preamble(&original).unwrap();
+            assert_eq!(preamble.layout, NPATCH_SIDE_FEATURES);
+            // Only RA2 Mode's base defense values are back-filled; the
+            // factory records keep their saved bytes.
+            let previous = previous_layout(NPATCH_SIDE_FEATURES).unwrap();
+            assert_eq!(
+                previous.absent_fields,
+                &[("ProcessedType", &["ra2_base_defense"][..])]
+            );
+            let mut missing = Vec::new();
+            save_codec::deserialize_previous::<GameSnapshot>(&original, previous, &mut missing)
+                .unwrap();
+            let prefix = save_codec::serialize(&preamble).unwrap().len();
+            let mut updated = original.to_vec();
+            migrate(&mut updated).unwrap();
+            let mut kept = Vec::with_capacity(original.len());
+            let mut cursor = 0;
+            let mut shift = 0;
+            for &(offset, width) in &missing {
+                kept.extend_from_slice(&updated[cursor + shift..offset + shift]);
+                assert!(
+                    updated[offset + shift..offset + shift + width]
+                        .iter()
+                        .all(|&b| b == 0)
+                );
+                cursor = offset;
+                shift += width;
+            }
+            kept.extend_from_slice(&updated[cursor + shift..]);
+            assert_eq!(&kept[prefix..], &original[prefix..]);
+            GameSnapshot::load_with_resources(&updated).unwrap();
+        });
     }
 
     #[test]

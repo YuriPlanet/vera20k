@@ -4,8 +4,9 @@ Computer players in a skirmish or an online match play VERA AI: the original
 game's AI with VERA's own values for some of the rules keys it reads. It sends
 teams out more often, builds more base defenses, repairs sooner and spots
 a firing Mirage Tank more often, and it builds more war factories when it has
-money to spare. It gets no extra money, faster building or free units beyond
-what the original's computer players get.
+money to spare. In new games the Brutal VERA commander plays with the same
+starting cash, ore value, combat multipliers and production limits as a human
+of the same country. Medium, Easy and Original AI use the retail difficulty rules.
 
 VERA AI is a VERA improvement and the default. The original game's AI is one
 switch away.
@@ -71,7 +72,7 @@ first, as the rules' own lists do: Brutal, Medium, Easy.
 | `ThirdBaseDefenseCounts=` | 30,24,6 | 25,22,6 | The same for Yuri. |
 | `RepairDelay=` | .01,.015,.05 | .02,.02,.05 | Minutes a damaged building waits before the house decides on its repair again. Retail has one value in each difficulty section. |
 | `AISuperDefenseProbability=` | 100,80,25 | 90,50,10 | Percent chance to raise a Force Shield when a superweapon is aimed at its base. |
-| `DisabledDisguiseDetectionPercent=` | 40,15,5 | 15,5,2 | Percent chance one of its units sees through a Mirage Tank that has just fired. |
+| `DisabledDisguiseDetectionPercent=` | 40,15,5 | 15,5,2 | Team AI's chance of spotting a Mirage Tank that has just fired. The Brutal commander uses player detection rules. |
 | `AIAutoDeployFrameDelay=` | 5,15,60 | 15,25,100 | Frames its guarding infantry wait before they deploy. |
 
 VERA AI also reads `MinimumAIDefensiveTeams=` and `MaximumAIDefensiveTeams=`
@@ -88,11 +89,11 @@ wraps its phase as it does the original's.
 The original game's AI builds one war factory. A VERA AI computer builds more
 when it has money it cannot spend: while it holds `ExtraFactoryCredits=` and
 every war factory it has planned stands, it plans one more as its next
-building, up to `WarFactoryCounts=` (the first included). Its war factories
-build vehicles side by side, and each past the first makes them all come out
-sooner by the match's `MultipleFactory=` (retail `.8`: with a second one a tank
-takes 80% of the time, with a third 64%), so three can put out up to about 4.7
-times the vehicles of one. The number follows the match: a computer on a rich
+building, up to `WarFactoryCounts=` (the first included). The commander builds
+one vehicle at a time. Additional war factories apply the same `MultipleFactory=`
+bonus a player earns. Under the retail rules, a tank with two war factories
+takes 80% of the time it takes with one, and with three it takes 64%.
+A computer on a rich
 map, or with more starting money, builds more of them, and one short of money
 builds none. A destroyed one is built again, as any planned building is. Only
 Brutal computers build extra war factories; Medium and Easy ones keep the
@@ -105,16 +106,13 @@ original's one.
 
 These two keys are VERA AI's own; the original game's AI reads neither. A
 computer plans no war factory it may not build: none past the build limit the
-game holds it to (`BuildLimit=`, or NPatch's `AIBuildLimit=`) and none without
+game holds a player to (`BuildLimit=`) and none without
 its prerequisites, since a planned building it may not build stops its base.
 One that finds no room waits at the end of its plan, so the rest of its base
-still goes up, and it plans no other while that one waits. In a mod whose
-computers' war factories take turns (Ares's `AllowParallelAIQueues=no`,
-Phobos's `ForbidParallelAIQueues` keys or NPatch's
-`DisableParallelAIQueues=yes`), extra war factories only make vehicles come
-out sooner.
+still goes up, and it plans no other while that one waits.
 
-The values were tuned in headless VERA AI against Original AI matches (below)
+The values were tuned with the earlier team AI, which could build tanks in
+parallel. It played headless matches against Original AI
 at Brutal, both sides on the same country. On nine two-player maps, each played
 from both seats as Soviets, Allies and Yuri, VERA AI won 16 of 54 matches and
 Original AI 8 before it built extra war factories, and 22 to 4 with them. Of
@@ -129,8 +127,15 @@ At Brutal, a VERA AI computer is played by VERA's own commander in place of
 the match's AI teams (`Brain=1,0,0`); Medium and Easy computers keep the
 teams. The commander plays as a player would: it gives its units the orders a
 player gives, its factories build what its player may build, and it sees only
-what its own units see. It uses the usual Brutal economy and production speed. The commander
-adds no bonuses. Every `ThinkFrames=` frames it:
+what its own units see. Its starting balance and ore deposits follow the
+player rules. It can earn an ore bonus by building or capturing a real Ore
+Purifier. Its units use the player's difficulty multipliers, including the
+weapon firing interval. Sales pay the player's refund, and each production
+category can work on one item at a time. If a factory is lost, its order keeps
+its progress while another eligible factory remains. The commander can retry a
+shipyard when a suitable shoreline comes within its construction radius.
+
+The commander reevaluates its next actions every `ThinkFrames=` frames.
 
 - **Reads the match.** It counts its own army and remembers each enemy unit
   and building it has seen, for `MemoryFrames=` after it last saw a unit.
@@ -290,7 +295,8 @@ A replay keeps the player's
 rules, the Original AI box among them, so it plays back the AI it recorded. A
 skirmish or online replay from before VERA AI that has computers in it is
 refused when it starts, since its computers played Original AI. Recordings from the previous VERA AI rebuild their Brutal seats with the
-team controller they used at the time.
+team controller they used at the time. A save or replay from the first
+adaptive commander retains that match's original economy, combat and factory rules.
 
 VERA AI changes no message between game, lobby and relay. Every player in an
 online room runs the same build (a different build is refused when it joins),
@@ -338,7 +344,8 @@ and `Turtle=` in `[VeraAIBrain]` make those two). Some of the matches against
 itself are on maps with bridges and bunkers, to check bridge orders
 and bunker use. A change stays when it does not lose these rounds.
 
-A separate 20-map check played both starting seats. Against Brutal Original AI,
+A 20-map check of the earlier commander used the retail Brutal bonuses and
+parallel factories. It played both starting seats. Against Brutal Original AI,
 each map used three seeds and rotated through the Soviets, Allies and Yuri.
 Against the previous Brutal VERA AI, the commander played both seats on a
 fourth seed with 10% less starting cash and harvester income. Games stopped

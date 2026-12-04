@@ -949,13 +949,14 @@ pub enum TransferResource {
     Map,
     Seed,
     Preview,
+    Rules,
 }
 impl TransferResource {
     pub fn limit(self) -> usize {
-        if self == Self::Preview {
-            512 * 1024
-        } else {
-            MAX_TRANSFER_MAP_BYTES
+        match self {
+            Self::Preview => 512 * 1024,
+            Self::Rules => crate::rules::room_inis::MAX_ROOM_INI_BYTES,
+            Self::Map | Self::Seed => MAX_TRANSFER_MAP_BYTES,
         }
     }
     fn extension(self) -> &'static str {
@@ -963,6 +964,7 @@ impl TransferResource {
             Self::Map => "map",
             Self::Seed => "sed",
             Self::Preview => "pcx",
+            Self::Rules => "vri",
         }
     }
 }
@@ -983,6 +985,10 @@ fn include_expansion_will_run(ini: &IniFile) -> bool {
 }
 
 fn decode_transfer(bytes: &[u8], resource: TransferResource) -> Result<TransferContent> {
+    anyhow::ensure!(
+        resource != TransferResource::Rules,
+        "room rules are installed in memory"
+    );
     if resource == TransferResource::Preview {
         anyhow::ensure!(bytes.len() >= 128, "preview header missing");
         let width = u16::from_le_bytes([bytes[8], bytes[9]])

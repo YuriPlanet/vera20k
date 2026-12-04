@@ -141,11 +141,18 @@ decided instead of letting a master key in their saved INI turn an extension
 on. A saved world keeps the answer those decided (`RuleSet::phobos`), so a game
 resumed under a different `[VERA] Phobos=` keeps playing the one it saved.
 
-The `171074ce0` writer's layout `0xCF1CB380` adds each BuildingType's base
-defense values, which RA2 Mode derives from its weapons after every Rules
-pass (`ProcessedType::ra2_base_defense`, [RA2 Mode](ra2-mode.md)). Every older
+Layout `0xCBE3C4AD` records which controller ordered a factory product. A
+Brutal VERA commander can deliver its own order after a map script takes
+over production. A script can still place its building after it gives
+control back. Layout `0x9528E5DF` also stores the NPatch side rules from
+layout `0xE1B26E8B`. Both earlier layouts can resume their original factory
+orders and progress.
+
+Layout `0xB7E15F39` adds each BuildingType's base defense values, which
+RA2 Mode derives from its weapons after every Rules pass
+(`ProcessedType::ra2_base_defense`, [RA2 Mode](ra2-mode.md)). Every older
 save converts with zeros, the values those games read. A build before this
-writer cannot load its saves.
+layout cannot load its saves.
 
 Run the menu and compatibility tests with this command.
 

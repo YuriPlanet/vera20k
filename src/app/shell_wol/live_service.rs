@@ -532,7 +532,7 @@ struct RoomAgreement {
     accepted_options: Option<Value>,
     /// The latest ordinary host publication. A legacy refusal may only change
     /// the editable room while this exact snapshot is still current.
-    published_options: Option<(u64, Value)>,
+    published_options: Option<RetryingCommand>,
     /// The latest `ready` request and the options revision it answered.
     last_ready_request: Option<(u64, u64)>,
     pending_choices: Option<PendingChoices>,
@@ -1020,6 +1020,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                 &tr("VERA:ChoicesNotAcknowledged"),
             );
         }
+        service.poll_room_options(Instant::now());
         if let Err(error) = poll_start_preparation(state, &mut service) {
             log::warn!("Online start preparation failed: {error:#}");
             service.start_preparation = None;
@@ -1065,7 +1066,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
             &mut state.match_state,
             rules_source,
             &state.shell_rules,
-            &state.process_assets,
+            &mut state.process_assets,
             &state.strings,
             &state.renderer,
             &mut service,
@@ -1176,7 +1177,7 @@ fn poll_maps(
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
+    process_assets: &mut ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
     service: &mut LiveService,

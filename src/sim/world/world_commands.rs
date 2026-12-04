@@ -1473,6 +1473,7 @@ impl Simulation {
                 let sale = begin_wall_sale(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
+                    &self.substrate,
                     &self.interner,
                     &self.session,
                     &mut self.sound_events,

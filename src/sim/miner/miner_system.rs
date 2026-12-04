@@ -2360,7 +2360,8 @@ pub(crate) fn counts_as_purifier(
 ///
 /// Native (`0x0073E3D5..0x0073E408`) reads the refinery owner's raw
 /// `House+0x1EC` human byte. The stock campaign disables the virtual bonus
-/// and skirmish enables it.
+/// and skirmish enables it. A Brutal VERA commander on player rules counts
+/// only the real purifiers its house owns.
 pub(crate) fn effective_purifier_count(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -2374,7 +2375,8 @@ pub(crate) fn effective_purifier_count(
     let Some(house) = houses.get(&refinery_owner) else {
         return real;
     };
-    if house.is_human() || !session.rule_policy().uses_ai_economy() {
+    let policy = session.rule_policy();
+    if house.is_human() || house.commander_uses_player_rules(policy) || !policy.uses_ai_economy() {
         return real;
     }
     let table = rules.general.ai_virtual_purifiers;

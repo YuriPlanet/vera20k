@@ -282,6 +282,7 @@ impl App {
         random: &crate::app::process_random::ProcessRandom,
         mode: crate::app::match_runtime::session::SessionMode,
     ) -> bool {
+        process_assets.clear_room_inis();
         if mode.is_network()
             && let Some(owner) = process_assets.native_rules_mut_with_tile_cache().0
             && let Err(error) = owner.reset_for_network_match()

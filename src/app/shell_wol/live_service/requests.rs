@@ -68,7 +68,7 @@ pub(super) fn request_service(
             // What this game changes from the original game, which a room
             // names when its rules differ from the host's.
             use crate::app::shell_network_setup::agreement;
-            let changes = agreement::changes_header(&agreement::original_game_changes(
+            let changes = agreement::changes_header(&agreement::online_original_game_changes(
                 state.frontend.mods.title(),
                 &state.process_assets,
             ));
@@ -347,9 +347,12 @@ pub(super) fn local_agreement(
     let effective_map_digest = effective_map_digest.unwrap_or_else(|| "0".repeat(64));
     let agreement =
         crate::app::shell_network_setup::agreement::local(game_config, session, process_assets)?;
-    Ok(
-        json!({"revision":revision,"version":agreement.version,"rules_digest":agreement.rules_digest,"map_digest":map_digest,"effective_map_digest":effective_map_digest,"staging_digest":staging_digest}),
-    )
+    let mut report = json!({"revision":revision,"version":agreement.version,"rules_digest":agreement.rules_digest,"map_digest":map_digest,"effective_map_digest":effective_map_digest,"staging_digest":staging_digest});
+    if let (Some(pin), Some(pack)) = (session.official_ruleset(), session.verified_room_inis()) {
+        report["official_rules_version"] = json!(pin.version);
+        report["official_rules_digest"] = json!(pack.manifest.source_sha256);
+    }
+    Ok(report)
 }
 
 pub(super) fn local_map_status(
@@ -358,7 +361,7 @@ pub(super) fn local_map_status(
     service: &LiveService,
 ) -> u8 {
     if let Some(verified) = campaign_room::local_map_verified(session) {
-        return u8::from(verified);
+        return u8::from(verified && service.maps.current_verified(session, wol));
     }
     if !service.maps.current_verified(session, wol) {
         return 0;
@@ -610,6 +613,20 @@ pub(super) fn poll_start_preparation(
     state: &mut AppState,
     service: &mut LiveService,
 ) -> Result<()> {
+    let official_options = match super::quick_match::complete_online_pairing(state) {
+        Ok(options) => options,
+        Err(error) => {
+            super::quick_match::start_aborted(state);
+            return Err(error);
+        }
+    };
+    if let Some(options) = official_options {
+        crate::app::shell_network_setup::service_event(
+            state,
+            crate::app::shell_network_setup::NetworkSetupEvent::HostSetup(options),
+        )?;
+        request_setup(state, service, NetworkSetupRequest::PublishOptions)?;
+    }
     let Some(mut start) = service.start_preparation.take() else {
         return Ok(());
     };

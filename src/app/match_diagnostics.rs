@@ -619,6 +619,7 @@ impl MatchDiagnosticsState {
         source: Option<&crate::map::source::LoadedMapSource>,
         map_hash: Option<u64>,
         options: crate::sim::replay::ReplayStartOptions,
+        session: &crate::app::match_runtime::session::MatchSession,
     ) {
         let Some(log) = self.replay_log.as_mut().filter(|log| {
             log.startup.is_none()
@@ -637,7 +638,11 @@ impl MatchDiagnosticsState {
             map_hash,
             crate::app::types::SIM_TICK_MS,
             options,
-        ) {
+        )
+        .and_then(|mut startup| {
+            startup.room_inis = session.record_room_inis()?;
+            Ok(startup)
+        }) {
             Ok(startup) => {
                 log.header.version = crate::sim::replay::REPLAY_VERSION;
                 log.startup = Some(Box::new(startup));

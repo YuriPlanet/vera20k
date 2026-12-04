@@ -94,6 +94,7 @@ pub(super) fn apply_response(
             sign_in_token,
             lobby_visits,
             campaign_rooms,
+            official_rulesets,
         } if attempt == service.auth_attempt
             && state.frontend.wol.as_ref().is_some_and(|visit| {
                 matches!(
@@ -131,6 +132,7 @@ pub(super) fn apply_response(
                     motd,
                     lobby_visits,
                     campaign_rooms,
+                    official_rulesets,
                 })),
             );
         }
@@ -439,7 +441,7 @@ pub(super) fn apply_response(
             }
         }
         http::Response::CommandCompleted { id, operation } => match operation {
-            "options" if service.is_room_publication(id) => service.room.published_options = None,
+            "options" => service.complete_room_publication(id),
             "finish" => service.finish_completed(id),
             "leave" => service.leave_completed(id),
             "logout" => service.logout_completed(id),
@@ -558,6 +560,7 @@ pub(super) fn apply_response(
                 service.start_preparation = None;
                 fail_start(state, &tr("VERA:SettingsNotPublished"));
             }
+            "options" if service.note_room_options_failure(id, failure, Instant::now()) => {}
             "options"
                 if failure == http::CommandFailure::InvalidOptions
                     && service.is_room_publication(id)

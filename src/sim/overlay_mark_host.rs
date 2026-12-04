@@ -192,6 +192,7 @@ impl<'a> SimulationMarkHost<'a> {
     ) -> Option<R> {
         let playfield_bounds = self.playfield_bounds;
         let mut host = SimulationWallRuntimeHost {
+            buildings: self.substrate.wall_buildings(self.interner, self.rules),
             dirty_cells: &mut *self.dirty_cells,
             zone_grid: &mut self.map.zone_grid,
             path_grid: &mut self.map.path_grid,
@@ -410,16 +411,11 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
     }
 
     fn wall_cleanup(&mut self, anchor: NativeCellIdentity) -> Result<(), RuntimeOverlayError> {
-        let (x, y) = self.coord(anchor);
         let registry = self.registry;
         self.with_wall_host(|grid, terrain, host| {
-            crate::sim::overlay_grid::refresh_wall_connectivity_after_placement_with_host(
-                grid,
-                registry,
-                Some(terrain),
-                x as u16,
-                y as u16,
-                Some(host as &mut dyn crate::sim::overlay_grid::WallDamageTransactionHost),
+            let target = crate::sim::overlay_grid::WallPointerTarget::from_cell(terrain, anchor);
+            crate::sim::overlay_grid::refresh_wall_connections(
+                grid, registry, terrain, target, host,
             );
         });
         Ok(())
