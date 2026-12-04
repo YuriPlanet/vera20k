@@ -441,7 +441,7 @@ pub(super) fn apply_response(
             }
         }
         http::Response::CommandCompleted { id, operation } => match operation {
-            "options" if service.is_room_publication(id) => service.room.published_options = None,
+            "options" => service.complete_room_publication(id),
             "finish" => service.finish_completed(id),
             "leave" => service.leave_completed(id),
             "logout" => service.logout_completed(id),
@@ -560,6 +560,7 @@ pub(super) fn apply_response(
                 service.start_preparation = None;
                 fail_start(state, &tr("VERA:SettingsNotPublished"));
             }
+            "options" if service.note_room_options_failure(id, failure, Instant::now()) => {}
             "options"
                 if failure == http::CommandFailure::InvalidOptions
                     && service.is_room_publication(id)
