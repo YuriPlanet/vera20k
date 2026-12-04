@@ -3437,8 +3437,7 @@ pub(crate) fn build_software_cursor_instances(
         renderer,
         &frontend.screen,
         &match_state.input,
-        id,
-        index,
+        crate::app::input::hardware_cursor::CursorFrame::Battlefield(id, index),
     ) {
         return (Vec::new(), None);
     }
