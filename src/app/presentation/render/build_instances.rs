@@ -1670,9 +1670,6 @@ fn build_placement_preview(
         .selection_overlay
         .as_ref()
         .and_then(|overlay| overlay.placement_shape());
-    // Residual: native6D53CB suppresses auto-fill when the wall is blocked;
-    // the production list still includes those cells. The ordinary2x2 path
-    // has no filler cells and shares one current-cell presentation transport.
     // Phobos `0x47EFAE` selects the grid translucency from the rules global
     // plus the client switch, independently of the per-type preview gate.
     #[cfg(feature = "phobos")]
