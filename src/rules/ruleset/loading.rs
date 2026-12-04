@@ -2362,73 +2362,32 @@ mod tests {
     use super::*;
     use crate::rules::foundation::Foundation;
 
-    /// Original RA2's `rules.ini` has no `Anti*Value=` key: game.exe derives
-    /// each base defense's values from its Primary weapon (`0x0045EAA0`),
-    /// capped at `[AI] MaximumBaseDefenseValue=60`.
-    #[test]
-    fn ra2_derives_retail_base_defense_values_from_their_weapons() {
-        let Some(bytes) = crate::rules::retail_ini_fixture::retail_archive_bytes("rules.ini")
-        else {
-            return;
-        };
-        let ini = IniFile::from_bytes(&bytes).expect("RA2 rules.ini parses");
-        crate::util::ra2_launch::set_override(true);
-        let rules = RuleSet::from_ini(&ini);
-        crate::util::ra2_launch::clear_override();
-        let rules = rules.expect("the rules read");
-        for (id, values) in [
-            ("NAFLAK", [60, 0, 0]),
-            ("NASAM", [54, 0, 0]),
-            ("TESLA", [0, 60, 60]),
-            ("ATESLA", [0, 60, 60]),
-            ("NALASR", [0, 19, 60]),
-            ("GAPILL", [0, 19, 60]),
-            ("NAPOWR", [0, 0, 0]),
-        ] {
-            let ty = rules
-                .object_in_category(ObjectCategory::Building, id)
-                .unwrap_or_else(|| panic!("{id} reads"));
-            assert_eq!(
-                [
-                    ty.anti_air_value,
-                    ty.anti_armor_value,
-                    ty.anti_infantry_value
-                ],
-                values,
-                "{id}"
-            );
-        }
-    }
-
     /// game.exe derives the values after each Rules pass and writes only the
     /// arms it reaches (`0x0045EAA0`): a later layer that turns
     /// `IsBaseDefense=` or `AG=` off keeps the earlier pass's values, and a
-    /// new AA-only Primary rewrites only AntiAir. Native execution on these
-    /// retail weapons over the retail values: NASAM [54,0,0], GAPILL
-    /// [54,19,60], ATESLA [0,60,60].
+    /// new AA-only Primary rewrites only AntiAir
+    /// (`tools/ra2_ai_oracle/base_defense_values.json`, `passes`).
     #[test]
     fn ra2_base_defense_values_keep_what_earlier_passes_wrote() {
         let Some(bytes) = crate::rules::retail_ini_fixture::retail_archive_bytes("rules.ini")
         else {
             return;
         };
+        let oracle = crate::test_fixture::json("tools/ra2_ai_oracle/base_defense_values.json");
         let mut layers =
             RulesLayerStack::new(IniFile::from_bytes(&bytes).expect("RA2 rules.ini parses"));
         layers.push(
             crate::rules::native_processing::RulesLayerKind::Scenario,
-            IniFile::from_str(
-                "[NASAM]\nIsBaseDefense=no\n[GAPILL]\nPrimary=RedEye2\n[InvisibleHigh]\nAG=no\n",
-            ),
+            IniFile::from_str(oracle["layer"].as_str().unwrap()),
         );
         crate::util::ra2_launch::set_override(true);
         let rules = RuleSet::from_rules_layers(&layers);
         crate::util::ra2_launch::clear_override();
         let rules = rules.expect("the rules read");
-        for (id, values) in [
-            ("NASAM", [54, 0, 0]),
-            ("GAPILL", [54, 19, 60]),
-            ("ATESLA", [0, 60, 60]),
-        ] {
+        let passes = oracle["passes"].as_array().unwrap();
+        assert_eq!(passes.len(), 3);
+        for row in passes {
+            let id = row[0].as_str().unwrap();
             let ty = rules
                 .object_in_category(ObjectCategory::Building, id)
                 .unwrap_or_else(|| panic!("{id} reads"));
@@ -2437,97 +2396,74 @@ mod tests {
                     ty.anti_air_value,
                     ty.anti_armor_value,
                     ty.anti_infantry_value
-                ],
-                values,
+                ]
+                .to_vec(),
+                row[1]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|value| value.as_i64().unwrap() as i32)
+                    .collect::<Vec<_>>(),
                 "{id}"
             );
         }
     }
 
     /// game.exe's `0x0045EAA0` executed under its own x87 mode (53-bit chop,
-    /// which `_ftol @ 0x0077F110` leaves set): `ftol(50 / (40 * 0.025))` is
-    /// 49, so 60% gives 29 where nearest rounding gives 30; a negative
-    /// damage stays negative; an `IsBaseDefense=no` type keeps 0 and its
-    /// `AntiAirValue=`, a key game.exe never reads.
+    /// which `_ftol @ 0x0077F110` leaves set;
+    /// `tools/ra2_ai_oracle/base_defense_values.json`, `synthetic`):
+    /// `ftol(50 / (40 * 0.025))` is 49, so 60% gives 29 where nearest
+    /// rounding gives 30; a negative damage stays negative; an
+    /// `IsBaseDefense=no` type keeps 0 and its `AntiAirValue=`, a key
+    /// game.exe never reads.
     #[test]
     fn ra2_base_defense_values_match_native_execution() {
-        let types = [
-            ("ODD", 7, 33, "yes", "yes", "0.35,0.1,0.2,0.33,0.67"),
-            ("FAST", 100, 1, "yes", "yes", "1,1,1,1,1"),
-            ("NOAAAG", 13, 7, "no", "no", "1,1,1,1,1"),
-            ("CHOP", 50, 40, "yes", "no", "60%,60%,60%,60%,60%"),
-            ("NEG", -30, 20, "yes", "yes", "1,1,1,1,1"),
-            ("TINY", 3, 60, "yes", "yes", "0.9,0.9,0.9,0.9,0.9"),
-            ("NOTBD", 50, 26, "no", "yes", "100%,80%,70%,50%,25%"),
-        ];
-        // [cap, then each type's native [air, armor, infantry]].
-        let native: [(i32, [[i32; 3]; 7]); 3] = [
-            (
-                60,
-                [
-                    [2, 5, 2],
-                    [60, 60, 60],
-                    [0, 0, 0],
-                    [29, 0, 0],
-                    [-60, -60, -60],
-                    [1, 1, 1],
-                    [0, 0, 0],
-                ],
-            ),
-            (
-                25,
-                [
-                    [2, 5, 2],
-                    [25, 25, 25],
-                    [0, 0, 0],
-                    [25, 0, 0],
-                    [-60, -60, -60],
-                    [1, 1, 1],
-                    [0, 0, 0],
-                ],
-            ),
-            (
-                1000,
-                [
-                    [2, 5, 2],
-                    [1000, 1000, 1000],
-                    [0, 0, 0],
-                    [29, 0, 0],
-                    [-60, -60, -60],
-                    [1, 1, 1],
-                    [0, 0, 0],
-                ],
-            ),
-        ];
-        for (cap, values) in native {
-            let mut text = format!("[AI]\nMaximumBaseDefenseValue={cap}\n[BuildingTypes]\n");
-            for (index, (id, ..)) in types.iter().enumerate() {
-                text += &format!("{index}={id}\n");
-            }
-            for (id, damage, rof, aa, ag, verses) in types {
-                let base_defense = if id == "NOTBD" { "no" } else { "yes" };
-                text += &format!(
-                    "[{id}]\nIsBaseDefense={base_defense}\nAntiAirValue=40\nPrimary={id}W\n\
-                     [{id}W]\nDamage={damage}\nROF={rof}\nProjectile={id}P\nWarhead={id}H\n\
-                     [{id}P]\nAA={aa}\nAG={ag}\n[{id}H]\nVerses={verses},1,1,1,1,1,1\n"
-                );
-            }
+        let oracle = crate::test_fixture::json("tools/ra2_ai_oracle/base_defense_values.json");
+        let rows = oracle["synthetic"].as_array().unwrap();
+        assert_eq!(rows.len(), 16);
+        for row in rows {
+            let id = row["id"].as_str().unwrap();
+            let yes_no = |key: &str| {
+                if row[key].as_bool().unwrap() {
+                    "yes"
+                } else {
+                    "no"
+                }
+            };
+            let text = format!(
+                "[AI]\nMaximumBaseDefenseValue={cap}\n[BuildingTypes]\n0={id}\n\
+                 [{id}]\nIsBaseDefense={base_defense}\nAntiAirValue=40\nPrimary={id}W\n\
+                 [{id}W]\nDamage={damage}\nROF={rof}\nProjectile={id}P\nWarhead={id}H\n\
+                 [{id}P]\nAA={aa}\nAG={ag}\n[{id}H]\nVerses={verses}\n",
+                cap = row["cap"],
+                base_defense = yes_no("base_defense"),
+                damage = row["damage"],
+                rof = row["rof"],
+                aa = yes_no("aa"),
+                ag = yes_no("ag"),
+                verses = row["verses"].as_str().unwrap(),
+            );
             crate::util::ra2_launch::set_override(true);
             let rules = RuleSet::from_ini(&IniFile::from_str(&text));
             crate::util::ra2_launch::clear_override();
             let rules = rules.expect("the rules read");
-            for ((id, ..), values) in types.iter().zip(values) {
-                let ty = rules.object(id).unwrap_or_else(|| panic!("{id} reads"));
-                assert_eq!(
-                    [
-                        ty.anti_air_value,
-                        ty.anti_armor_value,
-                        ty.anti_infantry_value
-                    ],
-                    values,
-                    "{id} at cap {cap}"
-                );
-            }
+            let ty = rules.object(id).unwrap_or_else(|| panic!("{id} reads"));
+            let native: Vec<i32> = row["values"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|value| value.as_i64().unwrap() as i32)
+                .collect();
+            assert_eq!(
+                vec![
+                    ty.anti_air_value,
+                    ty.anti_armor_value,
+                    ty.anti_infantry_value
+                ],
+                native,
+                "{id} at cap {}",
+                row["cap"]
+            );
         }
     }
 
