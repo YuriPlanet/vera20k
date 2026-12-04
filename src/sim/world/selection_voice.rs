@@ -297,7 +297,9 @@ fn attack_voice_request<'a>(
     if index == -1 {
         return None;
     }
-    let weapon = combat_weapon::get_weapon(entity, object, index, &*entities, rules, interner);
+    let weapon = combat_weapon::get_weapon_against(
+        entity, object, index, &*entities, rules, interner, target,
+    );
     // Ares 3.0 TechnoClass_SelectFiringVoice (1004B1D0, hook 0x7090A8):
     // a repairing weapon takes `VoiceRepair`, else the case-sensitive
     // `FV` VoiceIFVRepair; then the rank's slot override, an elite one

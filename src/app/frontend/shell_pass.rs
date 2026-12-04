@@ -103,7 +103,7 @@ pub(crate) fn top_software_cursor<'a, R>(
     if !platform.owns_pointer() {
         return None;
     }
-    let cursor = match_state.match_presentation.software_cursor.as_ref()?;
+    let cursor = match_state.match_presentation.shell_cursor()?;
     // Shell screens (menu, skirmish setup, score) only ever show the default
     // arrow, which is a single static frame.
     let sequence = cursor.get(crate::app::types::CursorId::Default)?;
@@ -117,8 +117,7 @@ pub(crate) fn top_software_cursor<'a, R>(
         renderer,
         &frontend.screen,
         &match_state.input,
-        crate::app::types::CursorId::Default,
-        0,
+        crate::app::input::hardware_cursor::CursorFrame::Shell,
     ) {
         return None;
     }

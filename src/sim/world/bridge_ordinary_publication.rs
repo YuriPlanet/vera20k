@@ -215,7 +215,7 @@ impl RepairHost for LiveOrdinary<'_, '_> {
             .map(|_| ())
     }
     fn connectivity(&mut self) -> Result<(), String> {
-        self.live.rebuild_bridge_connectivity()
+        self.live.update_bridge_connectivity(true)
     }
     fn rebuild(&mut self, cells: &[CellCoord]) -> Result<(), String> {
         self.live.recalculate_bridge_zones(cells)
@@ -279,7 +279,7 @@ impl OrdinaryBridgeHost for LiveOrdinary<'_, '_> {
         occupants::apply(self.live, cell, mode)
     }
     fn connectivity(&mut self) -> Result<(), String> {
-        self.live.rebuild_bridge_connectivity()
+        self.live.update_bridge_connectivity(true)
     }
     fn rebuild_rectangle(&mut self, rect: Rect) -> Result<(), String> {
         crate::sim::pathfinding::zone_incremental::recalculate_zone_rectangle(self.live, rect)

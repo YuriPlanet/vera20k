@@ -532,7 +532,7 @@ MapBudget=100000  ; 地图模块每帧可用的运算量（默认 100000，最�
 - [Rust SDK 参考](rust-sdk.md)：SDK 的每个函数、事件、动作
 - [客户端模块教程](rust-ui-tutorial.md)：做一个界面按钮（`ui.wasm`）
 - [RFC 0001](../rfcs/0001-wasm-extension-modules.md)：设计说明，[附录](../rfcs/0001-wasm-extension-modules-api.md)：全部接口、事件、动作、属性
-- [开发进度](../../en/wasm-modules/status.md)：当前版本实现了哪些、还缺什么
+- [开发进度](status.md)：当前版本实现了哪些、还缺什么
 - 示例模块（`sdk/examples/`）：
 
   | 示例 | 演示 |

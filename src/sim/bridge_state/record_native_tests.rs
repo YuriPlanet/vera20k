@@ -113,7 +113,7 @@ fn native_bridge_records_match_original_executable() {
             .map(|r| r.endpoint_a)
             .collect();
         for a in tubes {
-            state.invalidate_bridge_zones(&terrain, (a.0 as i16, a.1 as i16));
+            state.invalidate_bridge_zones(&terrain, (a.0 as i16, a.1 as i16), |_| {});
         }
         assert!(
             state

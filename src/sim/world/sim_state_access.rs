@@ -958,6 +958,24 @@ impl Simulation {
     }
 }
 
+impl Simulation {
+    /// Test only: puts sim-bench's `handicap` on `house` for VERA AI's
+    /// head-to-head runs ([`crate::sim::house_state::BenchHandicap`]);
+    /// false when it is unknown.
+    pub fn handicap_house_for_bench(
+        &mut self,
+        house: InternedId,
+        handicap: crate::sim::house_state::BenchHandicap,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
+        let Some(state) = self.houses.get_mut(&house) else {
+            return false;
+        };
+        state.set_bench_handicap(handicap, rules);
+        true
+    }
+}
+
 /// Harness exemption of `house` from the defeat scan
 /// ([`HouseState::make_multiplay_passive`]); false when it is unknown.
 pub fn make_house_multiplay_passive(

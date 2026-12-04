@@ -63,11 +63,12 @@ use crate::util::native_x87::{
 /// The fire state of an occupied building attacker
 /// ([`super::combat_weapon::is_occupied`]), read in Phase 1. Its weapon is
 /// GetWeapon's, read live ([`super::combat_weapon::get_weapon`]).
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct GarrisonSnapshot {
     /// `+0x69C`, the firing occupant's index: the shot's muzzle port.
     pub fire_index: i32,
-    /// The occupant count (`+0x694`), GetROF's divisor.
+    /// GetROF's divisor: all occupants (+0x694), or just the anti-air crew
+    /// for a Battle Bunker's air shot.
     pub occupant_count: i32,
 }
 

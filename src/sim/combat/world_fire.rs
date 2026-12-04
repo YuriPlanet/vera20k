@@ -282,29 +282,28 @@ fn admit_attacker_fire<'r>(
     let firer = world.substrate.entities.get(snap.stable_id)?;
     let is_garrison = snap.garrison.is_some();
     let (mut weapon_index, mut selected) = if let Some(saved_slot) = delayed_building_slot {
-        let index = match saved_slot {
-            WeaponSlot::Primary => 0,
-            WeaponSlot::Secondary => 1,
-        };
-        let selected = combat_weapon::resolve_weapon_index(
+        let index = saved_slot.index();
+        let selected = combat_weapon::resolve_weapon_index_against(
             rules,
             firer,
             obj,
             index,
             &world.substrate.entities,
             &world.interner,
+            Some(snap.target),
         )?;
         (selected.index, Some(selected))
     } else if let Some(weapon) = mission_building_weapon {
         (
             weapon,
-            combat_weapon::resolve_weapon_index(
+            combat_weapon::resolve_weapon_index_against(
                 rules,
                 firer,
                 obj,
                 weapon,
                 &world.substrate.entities,
                 &world.interner,
+                Some(snap.target),
             ),
         )
     } else {
@@ -1914,13 +1913,16 @@ pub(super) fn emit_admitted_fire(
         actor.mission_leaf.set_foot_firing_sequence(0);
     }
     let AdmittedFire {
-        snap,
+        mut snap,
         obj,
         selected,
         target_coords: (target_rx, target_ry, target_sub_x, target_sub_y),
         target_type_ref,
         is_garrison,
     } = shot;
+    if let Some(crew) = selected.air_garrison {
+        snap.garrison = Some(crew);
+    }
     let snap = &snap;
     let weapon = selected.weapon;
     // ObjectCtor5F3B37 sets Abstract flag0x2 (Object, not Foot0x4).
@@ -2638,7 +2640,7 @@ pub(super) fn emit_admitted_fire(
                 shooter: snap.stable_id,
                 target: snap.target,
                 target_cell: (target_rx, target_ry),
-                slot: i64::from(selected.index),
+                slot: selected.module_slot(),
                 weapon,
                 weapon_name: selected.weapon_id,
                 bullet_id,
@@ -2739,7 +2741,7 @@ pub(super) fn emit_admitted_fire(
         building
             .passenger_role_mut()
             .occupants_mut()
-            .advance_fire_index();
+            .advance_fire_index(selected.air_garrison.map(|crew| crew.fire_index));
     }
     // Techno6FF0B7..6FF15B: only a successfully launched shot arms recoil.
     // FireAt6FF0BB dispatches HasTurret; Building4527D0 includes upgrades,
@@ -3311,7 +3313,7 @@ pub(super) fn emit_admitted_fire(
                     // A plan's bullets have their own `AttackedBy`.
                     projectile: if planned.is_some() { 0 } else { bullet_id },
                     cell: Some((target_rx, target_ry)),
-                    value: i64::from(selected.index),
+                    value: selected.module_slot(),
                     id: weapon,
                     weapon,
                     warhead,
@@ -3332,7 +3334,7 @@ pub(super) fn emit_admitted_fire(
                     ModuleEvent {
                         other: snap.stable_id,
                         projectile,
-                        value: i64::from(selected.index),
+                        value: selected.module_slot(),
                         ..ModuleEvent::new(vera20k_wasm_ext::triggers::EVENT_ATTACKED_BY, target)
                     },
                 );

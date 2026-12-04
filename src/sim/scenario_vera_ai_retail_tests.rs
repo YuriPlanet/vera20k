@@ -96,3 +96,29 @@ fn vera_ai_no_keeps_every_computer_on_original_ai() {
         );
     }
 }
+
+#[test]
+fn only_brutal_vera_computer_seats_play_the_commander() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Russians\n[Russians]\nSide=Nod\n",
+    ))
+    .unwrap();
+    let mut medium = seat(&rules, "Medium", false, false);
+    medium.difficulty = HouseDifficulty::Normal;
+    let mut easy = seat(&rules, "Easy", false, false);
+    easy.difficulty = HouseDifficulty::Easy;
+    let sim = launched(
+        &rules,
+        &[
+            seat(&rules, "Human", true, false),
+            seat(&rules, "Brutal", false, false),
+            seat(&rules, "Original", false, true),
+            medium,
+            easy,
+        ],
+    );
+    assert!(house(&sim, "Brutal").plays_commander());
+    for name in ["Human", "Original", "Medium", "Easy"] {
+        assert!(!house(&sim, name).plays_commander(), "{name}");
+    }
+}

@@ -182,7 +182,7 @@ fn record_activation_matches_original_and_keeps_raw_connectivity_rows() {
                 zones.activate_repaired_bridge(&terrain, bridge, bounds)
             })
             .unwrap();
-        zones.retain_repaired_bridge_records(&path, &terrain, owner.endpoint_records());
+        zones.retain_bridge_records(&path, &terrain, owner.endpoint_records());
         assert_eq!(json!(returned), original["returned"], "{}", input["name"]);
         assert_eq!(
             edges(&zones.hierarchy),
