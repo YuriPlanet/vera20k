@@ -1,4 +1,34 @@
-//! Worker counts for CPU-side rasterization.
+//! Worker counts and Horizon background dispatch for CPU-side rasterization.
+
+#[cfg(target_os = "horizon")]
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[cfg(target_os = "horizon")]
+static HORIZON_POOL_READY: AtomicBool = AtomicBool::new(false);
+
+/// Install the pool once, during Switch client startup, before graphics allocates.
+#[cfg(target_os = "horizon")]
+pub fn install_horizon_worker_pool(
+    builder: rayon::ThreadPoolBuilder,
+) -> Result<(), rayon::ThreadPoolBuildError> {
+    builder.build_global()?;
+    HORIZON_POOL_READY.store(true, Ordering::Release);
+    Ok(())
+}
+
+/// Queue work from the render thread only after startup created the workers.
+/// Give the job back on failure so Rayon cannot initialize a pool during play.
+#[cfg(target_os = "horizon")]
+pub fn try_spawn_on_horizon_pool<F>(job: F) -> Result<(), F>
+where
+    F: FnOnce() + Send + 'static,
+{
+    if !HORIZON_POOL_READY.load(Ordering::Acquire) {
+        return Err(job);
+    }
+    rayon::spawn_fifo(job);
+    Ok(())
+}
 
 /// Upper bound for the `sysconf` fallback. Horizon reports the application's
 /// core count; anything larger than this is a host oddity, not a target.
@@ -25,7 +55,7 @@ pub fn worker_count() -> usize {
     1
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_util))]
 mod tests {
     #[test]
     fn worker_count_is_at_least_one_and_bounded() {

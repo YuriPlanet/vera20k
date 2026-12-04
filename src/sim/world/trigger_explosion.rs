@@ -4,7 +4,9 @@
 use super::{FrameEffects, Simulation};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::rules::weapon_type::WeaponType;
 use crate::sim::combat::{CombatLightRequest, RAD_NO_ATTACKER, detonation_anim, world_receiver};
+use crate::sim::intern::InternedId;
 use crate::sim::projectile::ProjectileCoord;
 
 impl Simulation {
@@ -24,26 +26,50 @@ impl Simulation {
         weapon_index: i32,
         waypoint: i32,
         overlays: Option<&OverlayTypeRegistry>,
-        frame_effects: FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> Option<bool> {
+        let cell = self.session.waypoint_cell(waypoint)?;
+        let weapon = rules.weapon_by_array_index(weapon_index)?;
+        self.trigger_explosion_at_cell(
+            rules,
+            weapon,
+            cell,
+            (RAD_NO_ATTACKER, None),
+            overlays,
+            frame_effects,
+        )
+    }
+
+    /// [`Self::trigger_explosion_at_waypoint`] after the waypoint's cell and
+    /// the weapon are resolved. A Wasm module's `DetonateWeapon` passes its
+    /// cell and an optional `source` (object, house) for kill credit, which
+    /// the trigger action never has.
+    pub(crate) fn trigger_explosion_at_cell(
+        &mut self,
+        rules: &RuleSet,
+        weapon: &WeaponType,
+        cell: (i16, i16),
+        source: (u64, Option<InternedId>),
+        overlays: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
     ) -> Option<bool> {
         // 6E23A8..6E2426: signed centre, ground, then separate raw bridge
         // flag queries. Share their existing owner, including Dummy writes.
-        let [x, y, z] = self.trigger_waypoint_coord(waypoint)?;
+        let [x, y, z] = self.trigger_cell_coord(cell)?;
         let coordinate = ProjectileCoord::new(x, y, z);
-        let weapon = rules.weapon_by_array_index(weapon_index)?;
         let damage = weapon.damage;
         // A null Warhead makes SelectAnim (48A4FF), Flash (48A652) and
         // AreaDamage (4892D7) each return early; 6E2513 still succeeds.
-        let Some(warhead) = weapon.warhead.as_deref().and_then(|id| rules.warhead(id)) else {
+        let Some(warhead) = rules.weapon_warhead(weapon) else {
             return Some(false);
         };
 
         // 6E244F..6E24B8: raw cell land feeds SelectAnim48A4F0. Construct
         // immediately (2600h/-15), so Anim.Start precedes the outer damage.
         let land = detonation_anim::land_at(self, coordinate);
-        if let Some(effect) =
-            detonation_anim::effect(self, rules, warhead, damage, land, coordinate, coordinate)
-        {
+        if let Some(effect) = detonation_anim::effect(
+            self, rules, warhead, damage, land, coordinate, coordinate, false,
+        ) {
             super::damage_consequences::admit_explosion_effect(self, rules, effect);
         }
 
@@ -58,15 +84,20 @@ impl Simulation {
             force_create: false,
             flags: 0,
         });
-        Some(world_receiver::apply_area_damage(
-            self,
-            rules,
-            overlays,
-            coordinate,
-            damage,
-            warhead,
-            (RAD_NO_ATTACKER, None, warhead_ref),
-            frame_effects,
-        ))
+        let (attacker, attacker_house) = source;
+        Some(
+            world_receiver::apply_area_damage(
+                self,
+                rules,
+                overlays,
+                coordinate,
+                damage,
+                warhead,
+                true,
+                (attacker, attacker_house, warhead_ref),
+                frame_effects,
+            )
+            .bridge_state_changed,
+        )
     }
 }

@@ -4,9 +4,9 @@
 //! The represented order follows Techno701900 and Object5F5390.
 
 use super::gates::{evaluate_early_gates, evaluate_late_gates};
-use super::kernel::apply_warhead_damage;
+use super::kernel::{DamageWarhead, apply_warhead_damage};
 use super::{DamageGate, DamageOutcome, DefenceDivisors, ImmunityInputs, TargetDamageView};
-use crate::util::native_x87::{MaskedX87Chop53 as X, NativeF64Bits};
+use crate::util::native_x87::MaskedX87Chop53 as X;
 
 /// `TechnoClass::ReceiveDamage @ 0x00701900`'s defence divides for a
 /// defended, non-negative hit (`0x00701939..0x007019E3`), each an x87 divide
@@ -22,7 +22,7 @@ pub(crate) fn defence_divides(damage: i32, divisors: &DefenceDivisors) -> i32 {
 
 /// The same divides without `0x007019D8`'s `< 1 -> 1` floor, which the
 /// Phobos shield hook suppresses for the zero packet it owns.
-fn defence_divides_unfloored(damage: i32, divisors: &DefenceDivisors) -> i32 {
+pub(crate) fn defence_divides_unfloored(damage: i32, divisors: &DefenceDivisors) -> i32 {
     let mut damage = X::ftol_i32_low_masked(X::div(
         X::load_i32(damage),
         X::mul(
@@ -30,6 +30,11 @@ fn defence_divides_unfloored(damage: i32, divisors: &DefenceDivisors) -> i32 {
             X::load_f64(divisors.unit_armor),
         ),
     ));
+    // Phobos 0x00701966 divides the stock result again by the active effects'
+    // armor product, as a C++ double divide and int cast.
+    if divisors.ae_armor != 1.0 {
+        damage = crate::sim::attach_effect::divide_i32(damage, divisors.ae_armor);
+    }
     if let Some(rank_armor) = divisors.rank_armor {
         damage = X::ftol_i32_low_masked(X::div(X::load_i32(damage), X::load_f64(rank_armor)));
     }
@@ -37,14 +42,12 @@ fn defence_divides_unfloored(damage: i32, divisors: &DefenceDivisors) -> i32 {
 }
 
 /// Prepare the receiver packet without committing HP or predicting its result.
-/// `cell_spread`/`percent_at_max`/`armor_multiplier` are the warhead's decoded kernel
-/// inputs (see kernel::apply_warhead_damage). `distance_leptons` is the impact
+/// A missing warhead takes the kernel's null-pointer exit at 4891A3.
+/// `distance_leptons` is the impact
 /// distance in the kernel lepton unit (256 leptons/cell).
 pub(crate) fn receive_damage(
     incoming: i32,
-    cell_spread: f64,
-    percent_at_max: f64,
-    armor_multiplier: NativeF64Bits,
+    warhead: Option<DamageWarhead>,
     target: &TargetDamageView,
     divisors: &DefenceDivisors,
     gates: &ImmunityInputs,
@@ -86,6 +89,19 @@ pub(crate) fn receive_damage(
         readiness_damage,
         ..unaffected
     };
+    let kernel_damage = |damage, distance| {
+        warhead.map_or(0, |warhead| {
+            apply_warhead_damage(
+                damage,
+                warhead.cell_spread,
+                warhead.percent_at_max,
+                warhead.armor_multiplier,
+                distance,
+                scenario_no_damage,
+                max_damage,
+            )
+        })
+    };
     match gate {
         DamageGate::Nullified { clear_damage } => {
             return DamageOutcome {
@@ -106,15 +122,7 @@ pub(crate) fn receive_damage(
             // Accepted Psychedelic is a separate Techno receiver transaction:
             // run the same signed kernel at literal distance zero, store its
             // result in Techno state, and return code 1 before Object HP.
-            let psychedelic_value = apply_warhead_damage(
-                dmg,
-                cell_spread,
-                percent_at_max,
-                armor_multiplier,
-                0,
-                scenario_no_damage,
-                max_damage,
-            );
+            let psychedelic_value = kernel_damage(dmg, 0);
             return DamageOutcome {
                 readiness_damage,
                 apply_object_damage: false,
@@ -152,19 +160,22 @@ pub(crate) fn receive_damage(
         };
     }
 
+    // Ares ObjectClass_ReceiveDamage_Relative (10053A80, hook 0x5F53E5):
+    // after the entry gate and before the Verses kernel, RelativeDamage
+    // replaces the packet and keeps its sign; ignoreDefenses does not skip it.
+    if let Some(relative) = target.relative_damage {
+        dmg = if dmg < 0 {
+            relative.wrapping_neg()
+        } else {
+            relative
+        };
+    }
+
     // Verses kernel (falloff -> Verses -> cap; also re-runs the D1/D2 early-outs).
     let delta = if gates.ignore_defenses {
         dmg
     } else {
-        apply_warhead_damage(
-            dmg,
-            cell_spread,
-            percent_at_max,
-            armor_multiplier,
-            distance_leptons,
-            scenario_no_damage,
-            max_damage,
-        )
+        kernel_damage(dmg, distance_leptons)
     };
 
     // Object HP mutation, Building minimum, packet clamp and return-code
@@ -180,12 +191,51 @@ pub(crate) fn receive_damage(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_combat_d_z))]
 pub(crate) mod tests {
     use super::*;
     use crate::sim::combat::damage::{DefenceDivisors, ImmunityInputs, TargetDamageView};
+    use crate::util::native_x87::NativeF64Bits;
 
     const MAXD: i32 = 10000;
+
+    fn direct_warhead(verses: f64) -> Option<DamageWarhead> {
+        Some(DamageWarhead {
+            cell_spread: 0.0,
+            percent_at_max: 1.0,
+            armor_multiplier: multiplier(verses),
+        })
+    }
+
+    /// Phobos `TechnoClass_ReceiveDamage_ArmorMultiplier` (`0x00701966`)
+    /// divides the stock result by the AttachEffect armor product before the
+    /// STRONGER rank divide, with a C++ double divide and int cast.
+    #[test]
+    fn attach_effect_armor_divides_between_the_stock_and_rank_divides() {
+        let divided = |ae_armor, rank_armor| {
+            super::defence_divides(
+                100,
+                &DefenceDivisors {
+                    ae_armor,
+                    rank_armor,
+                    ..DefenceDivisors::default()
+                },
+            )
+        };
+        assert_eq!(divided(2.0, None), 50);
+        assert_eq!(divided(0.5, None), 200);
+        assert_eq!(
+            divided(2.0, Some(NativeF64Bits::from_bits(1.5_f64.to_bits()))),
+            33,
+            "the rank divide follows the effect divide"
+        );
+        assert_eq!(divided(1.0, None), 100, "identity");
+        assert_eq!(
+            divided(0.0, None),
+            1,
+            "an infinite quotient casts to INT_MIN and floors to 1"
+        );
+    }
 
     /// A TechnoType whose rank lists hold (or lack) `ability`.
     pub(crate) fn object_with_ability(
@@ -333,6 +383,7 @@ pub(crate) mod tests {
             let divisors = DefenceDivisors {
                 house_type_armor: NativeF32Bits::from_bits(row.armor_mult_for_type),
                 unit_armor: NativeF64Bits::from_bits(input.armor_mult.unwrap_or(1.0_f64.to_bits())),
+                ae_armor: 1.0,
                 rank_armor: stronger.then(|| NativeF64Bits::from_bits(veteran_armor.to_bits())),
             };
             assert_eq!(
@@ -347,6 +398,7 @@ pub(crate) mod tests {
         TargetDamageView {
             current_hp: hp,
             object_immune: false,
+            relative_damage: None,
         }
     }
     fn allow() -> ImmunityInputs {
@@ -368,9 +420,7 @@ pub(crate) mod tests {
         let target = tgt(300, 300);
         let unflagged = receive_damage(
             0,
-            0.0,
-            1.0,
-            multiplier(1.0),
+            direct_warhead(1.0),
             &target,
             &DefenceDivisors::default(),
             &allow(),
@@ -381,9 +431,7 @@ pub(crate) mod tests {
         assert_eq!(unflagged.post_object_damage, Some(1));
         let flagged = receive_damage(
             0,
-            0.0,
-            1.0,
-            multiplier(1.0),
+            direct_warhead(1.0),
             &target,
             &DefenceDivisors::default(),
             &ImmunityInputs {
@@ -405,9 +453,7 @@ pub(crate) mod tests {
     fn gsi_08_09_dead_target_skips_the_kernel_and_reports_pre_kernel_damage() {
         let dead = receive_damage(
             400,
-            0.0,
-            1.0,
-            multiplier(0.25),
+            direct_warhead(0.25),
             &tgt(300, 0),
             &DefenceDivisors::default(),
             &allow(),
@@ -435,9 +481,7 @@ pub(crate) mod tests {
         };
         let out = receive_damage(
             400,
-            0.0,
-            1.0,
-            multiplier(1.0),
+            direct_warhead(1.0),
             &tgt(300, 0),
             &DefenceDivisors::default(),
             &ignoring,
@@ -453,9 +497,7 @@ pub(crate) mod tests {
     fn gsi_08_09_hp_one_still_enters_the_kernel() {
         let alive = receive_damage(
             400,
-            0.0,
-            1.0,
-            multiplier(0.25),
+            direct_warhead(0.25),
             &tgt(300, 1),
             &DefenceDivisors::default(),
             &allow(),
@@ -471,9 +513,7 @@ pub(crate) mod tests {
         // Preparation retains500; the Object commit caps its mutable packet to50.
         let o = receive_damage(
             500,
-            0.0,
-            1.0,
-            multiplier(1.0),
+            direct_warhead(1.0),
             &tgt(300, 50),
             &DefenceDivisors::default(),
             &allow(),
@@ -489,9 +529,7 @@ pub(crate) mod tests {
         // A unit whose Verses collapses to 0 is genuinely unaffected (no floor).
         let o = receive_damage(
             10,
-            0.0,
-            1.0,
-            multiplier(0.0001),
+            direct_warhead(0.0001),
             &tgt(1000, 1000),
             &DefenceDivisors::default(),
             &allow(),
@@ -511,9 +549,7 @@ pub(crate) mod tests {
         };
         let o = receive_damage(
             100,
-            0.0,
-            1.0,
-            multiplier(1.0),
+            direct_warhead(1.0),
             &tgt(300, 300),
             &DefenceDivisors::default(),
             &g,
@@ -533,9 +569,7 @@ pub(crate) mod tests {
         };
         let o = receive_damage(
             100,
-            0.0,
-            1.0,
-            multiplier(1.0),
+            direct_warhead(1.0),
             &tgt(300, 300),
             &DefenceDivisors::default(),
             &g,

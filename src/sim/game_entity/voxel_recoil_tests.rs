@@ -137,3 +137,34 @@ fn recoil_original_fireat_gates() {
         }
     }
 }
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn inline_recoil_keeps_the_record_ceiling_and_old_wire_encoding() {
+    assert_eq!(std::mem::size_of::<VoxelRecoil>(), 64);
+    assert_eq!(std::mem::size_of::<Option<VoxelRecoil>>(), 68);
+    assert!(std::mem::size_of::<GameEntity>() <= 1208);
+
+    let native = corpus();
+    let mut entity = GameEntity::test_default(1, "control-3", "French", 10, 10);
+    entity.initialize_voxel_recoil(config(&native, "control-3"));
+    entity.fire_voxel_recoil(true);
+    entity.update_voxel_recoil();
+    let inline = entity.voxel_recoil.clone();
+    let boxed = inline.as_ref().map(|recoil| Box::new(recoil.clone()));
+    assert_eq!(
+        crate::util::save_codec::serialize(&inline).unwrap(),
+        crate::util::save_codec::serialize(&boxed).unwrap()
+    );
+    let bytes = crate::util::save_codec::serialize(&inline).unwrap();
+    let loaded: Option<VoxelRecoil> = crate::util::save_codec::deserialize(&bytes).unwrap();
+    let mut restored = GameEntity::test_default(2, "control-3", "French", 10, 10);
+    restored.voxel_recoil = loaded;
+    assert_eq!(restored.voxel_recoil(), entity.voxel_recoil());
+
+    let disabled = GameEntity::test_default(3, "T", "French", 10, 10);
+    assert_eq!(
+        crate::util::save_codec::serialize(&disabled.voxel_recoil).unwrap(),
+        crate::util::save_codec::serialize(&Option::<Box<VoxelRecoil>>::None).unwrap()
+    );
+}

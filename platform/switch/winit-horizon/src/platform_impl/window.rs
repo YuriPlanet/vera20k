@@ -215,6 +215,23 @@ impl Window {
     /// Two-finger midpoint movement in window pixels since the previous poll.
     /// `active` is true for the whole two-finger gesture, including the frame
     /// that started it, so the app can suppress the synthetic left click.
+    pub(crate) fn update_pad(&self, diagnostic: bool) {
+        let mut pad = self.shared.pad.lock().unwrap();
+        pad.diagnostic = diagnostic;
+        pad.sample = Default::default();
+        pad.pressed = 0;
+        pad.released = 0;
+    }
+
+    pub(crate) fn set_pad_settings(&self, settings: crate::platform::horizon::PadSettings) {
+        self.shared.pad.lock().unwrap().settings = settings;
+    }
+
+    pub(crate) fn take_pad_sample(&self) -> (crate::platform::horizon::PadSample, u64, u64) {
+        let mut pad = self.shared.pad.lock().unwrap();
+        (pad.sample, std::mem::take(&mut pad.pressed), std::mem::take(&mut pad.released))
+    }
+
     pub fn touch_pan(&self) -> TouchPan {
         *self.shared.touch_pan.lock().unwrap()
     }
@@ -236,9 +253,34 @@ impl Window {
 
     pub fn set_ime_cursor_area(&self, _position: Position, _size: Size) {}
 
-    pub fn set_ime_allowed(&self, _allowed: bool) {}
+    /// Text the software keyboard should start from. Not part of the winit
+    /// IME surface, so it is a Horizon-backend extension the app sets when an
+    /// edit takes focus.
+    pub fn set_ime_initial_text(&self, text: &str) {
+        if let Ok(mut slot) = self.shared.ime_initial_text.lock() {
+            slot.clear();
+            slot.push_str(text);
+        }
+    }
 
-    pub fn set_ime_purpose(&self, _purpose: ImePurpose) {}
+    pub fn set_ime_allowed(&self, allowed: bool) {
+        self.shared.ime_allowed.store(allowed, Ordering::Release);
+        if !allowed {
+            self.shared.ime_open_requested.store(false, Ordering::Release);
+        }
+    }
+
+    pub fn request_ime_open(&self) {
+        if self.shared.ime_allowed.load(Ordering::Acquire) {
+            self.shared.ime_open_requested.store(true, Ordering::Release);
+        }
+    }
+
+    pub fn set_ime_purpose(&self, purpose: ImePurpose) {
+        self.shared
+            .ime_password
+            .store(purpose == ImePurpose::Password, Ordering::Release);
+    }
 
     pub fn focus_window(&self) {}
 

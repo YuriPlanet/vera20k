@@ -1,9 +1,8 @@
 //! Runtime-adapter regressions. Native arithmetic vectors live in
 //! render::foot_depth; these tests exercise which live state reaches it.
 
-use super::{
-    depth_cell, shp_z_adjust_in_runtime, unit_bridge_split_in_runtime, unit_z_adjust_in_runtime,
-};
+use super::{DepthWorld, depth_cell};
+use crate::app::presentation::frame::{ObjectRecord, PresentationFrame};
 use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
@@ -11,6 +10,69 @@ use crate::sim::combat::Health;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::runtime::{SimResources, SimRuntime};
 use crate::sim::world::Simulation;
+
+/// `entity` drawn from its record in `runtime`'s world, as the draw reads it.
+fn with_record<R>(
+    runtime: Option<&SimRuntime>,
+    entity: &GameEntity,
+    ask: impl FnOnce(DepthWorld<'_>, &ObjectRecord) -> R,
+) -> R {
+    let runtime = runtime.expect("a runtime");
+    let mut world = SimRuntime {
+        simulation: runtime.simulation.clone(),
+        resources: runtime.resources.clone(),
+    };
+    let store = world.simulation.entities_mut_for_test();
+    store.remove(entity.stable_id());
+    store.insert(entity.clone());
+    let frame = PresentationFrame::capture(&world, &Default::default(), false);
+    let record = frame.object(entity.stable_id()).expect("a record");
+    ask(
+        DepthWorld {
+            runtime: Some(&world),
+            frame: Some(&frame),
+        },
+        record,
+    )
+}
+
+fn unit_z_adjust_in_runtime(
+    runtime: Option<&SimRuntime>,
+    entity: &GameEntity,
+    unloading_body: bool,
+    world_z: Option<i32>,
+) -> i32 {
+    with_record(runtime, entity, |world, record| {
+        super::unit_z_adjust_in(
+            world,
+            record,
+            unloading_body,
+            world_z.map(|z| [record.hud.location.x, record.hud.location.y, z]),
+        )
+    })
+}
+
+fn shp_z_adjust_in_runtime(runtime: Option<&SimRuntime>, entity: &GameEntity) -> f32 {
+    with_record(runtime, entity, |world, record| {
+        super::shp_z_adjust(world, record, None)
+    })
+}
+
+fn unit_bridge_split_in_runtime(
+    runtime: Option<&SimRuntime>,
+    entity: &GameEntity,
+    unloading_body: bool,
+) -> bool {
+    with_record(runtime, entity, |world, record| {
+        super::unit_bridge_condition(world, record, unloading_body, true, None)
+    })
+}
+
+fn shp_unit_bridge_fudge_in_runtime(runtime: Option<&SimRuntime>, entity: &GameEntity) -> bool {
+    with_record(runtime, entity, |world, record| {
+        super::shp_unit_bridge_fudge(world, record, None)
+    })
+}
 
 const RULES: &str = "\
 [VehicleTypes]
@@ -61,7 +123,7 @@ fn runtime() -> SimRuntime {
     simulation.install_resolved_terrain_for_new_map(terrain);
     SimRuntime {
         simulation,
-        resources,
+        resources: resources.into(),
     }
 }
 
@@ -231,6 +293,47 @@ fn composite_split_uses_live_raw_bridge_terms_and_native_on_bridge() {
 }
 
 #[test]
+fn interpolated_voxel_split_waits_for_the_displayed_bridge_cell() {
+    let mut rt = runtime();
+    let mut ship = entity(&mut rt, "TANK", EntityCategory::Unit);
+    let edge = 3 * 256;
+    let y = 2 * 256 + 128;
+    ship.position
+        .put_location(crate::sim::components::DriveCoord {
+            x: edge + 1,
+            y,
+            z: 0,
+        });
+    let id = ship.stable_id();
+    rt.simulation.entities_mut_for_test().insert(ship);
+    rt.simulation
+        .resolved_terrain_mut_for_test()
+        .as_mut()
+        .unwrap()
+        .cell_mut_for_test(4, 2)
+        .unwrap()
+        .bridge_facts
+        .raw_flags = 0x100;
+    let mut host = crate::app::match_runtime::sim_host::SimHost::default();
+    host.install(Some(rt));
+    let record = host.frame().unwrap().object(id).unwrap();
+    // The leading part of this step is adjacent to the bridge. Its trailing
+    // part is one cell farther away and keeps the ordinary blit.
+    assert!(super::unit_bridge_split(
+        &host,
+        record,
+        true,
+        [edge + 1, y, 0]
+    ));
+    assert!(!super::unit_bridge_split(
+        &host,
+        record,
+        true,
+        [edge - 1, y, 0]
+    ));
+}
+
+#[test]
 fn composite_factory_split_requires_navcom_and_slot_zero_weapons_factory() {
     let mut runtime = runtime();
     let mut tank = entity(&mut runtime, "TANK", EntityCategory::Unit);
@@ -239,12 +342,12 @@ fn composite_factory_split_requires_navcom_and_slot_zero_weapons_factory() {
     runtime.simulation.entities_mut_for_test().insert(factory);
     let evaluate =
         |rt: &SimRuntime, e: &GameEntity| unit_bridge_split_in_runtime(Some(rt), e, true);
-    tank.radio_contacts.insert(17);
+    tank.seldom.radio_contacts.insert(17);
     assert!(!evaluate(&runtime, &tank));
     tank.navigation
         .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(3, 3)));
     assert!(
-        !super::shp_unit_bridge_fudge_in_runtime(Some(&runtime), &tank),
+        !shp_unit_bridge_fudge_in_runtime(Some(&runtime), &tank),
         "direct SHP has no weapons-factory alternative"
     );
     assert!(
@@ -258,20 +361,45 @@ fn composite_factory_split_requires_navcom_and_slot_zero_weapons_factory() {
     );
     runtime
         .simulation
-        .entities_mut_for_test()
-        .get_mut(17)
+        .entity_mut_for_test(17)
         .unwrap()
         .set_category_for_test(EntityCategory::Unit);
     assert!(!evaluate(&runtime, &tank));
     runtime
         .simulation
-        .entities_mut_for_test()
-        .get_mut(17)
+        .entity_mut_for_test(17)
         .unwrap()
         .set_category_for_test(EntityCategory::Structure);
-    runtime.resources.rules = RuleSet::from_ini(&IniFile::from_str(
+    runtime.resources_mut().rules = RuleSet::from_ini(&IniFile::from_str(
         &RULES.replace("WeaponsFactory=yes", "WeaponsFactory=no"),
     ))
     .unwrap();
     assert!(!evaluate(&runtime, &tank));
+}
+
+/// A dug-in Tunnel owner adds `Z_Adjust` (`0x00729E50`) to the Foot draw Z:
+/// 45 rows plus how far its Z (-256 here) projects below the level-0 floor.
+#[test]
+fn a_dug_in_tunnel_owner_adds_its_depth_and_floor_rows_to_the_foot_draw() {
+    use crate::rules::locomotor_type::LocomotorKind;
+    use crate::sim::movement::locomotor::LocomotorState;
+    use crate::sim::movement::tunnel_movement::{
+        TUNNEL_DIG_Z_ADJUST_ROWS, TunnelRuntime, TunnelState,
+    };
+    use crate::util::native_x87::adjust_for_z_standard;
+
+    let mut runtime = runtime();
+    let mut unit = entity(&mut runtime, "TANK", EntityCategory::Unit);
+    let mut z_adjust = |state| {
+        let mut locomotor = LocomotorState::for_test_kind(LocomotorKind::Tunnel);
+        locomotor.set_tunnel_runtime_for_test(TunnelRuntime::for_test_dig(state, 0, 10));
+        unit.locomotor = Some(locomotor);
+        unit_z_adjust_in_runtime(Some(&runtime), &unit, true, Some(-256))
+    };
+    let settled = z_adjust(TunnelState::Idle);
+    let dug_in = z_adjust(TunnelState::DugIn);
+    assert_eq!(
+        dug_in - settled,
+        TUNNEL_DIG_Z_ADJUST_ROWS + adjust_for_z_standard(0) - adjust_for_z_standard(-256)
+    );
 }

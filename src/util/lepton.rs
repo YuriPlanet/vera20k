@@ -24,6 +24,14 @@ use crate::util::fixed_math::SimFixed;
 /// derive from this constant instead of re-declaring the literal.
 pub const LEPTONS_PER_CELL_I32: i32 = 256;
 
+/// The double at `0x00B1D008`: model units (voxels) per lepton. Static
+/// initializers `0x00735180`, `0x007351B0` and `0x007351D0` form
+/// `1 / (sqrt(2 * 256^2) / 60)`, a cell's 60-pixel width over its lepton
+/// diagonal, but take the root with the table square root `0x004CAC40`, so the
+/// value is not the exact quotient. Executed in
+/// `tools/voxel_oracle/barrel_pitch.py`.
+pub const MODEL_UNITS_PER_LEPTON_BITS: u64 = 0x3FC5_3694_862E_9021;
+
 /// Lepton offset for the center of a cell (128). Default sub-cell position.
 pub const CELL_CENTER_LEPTON: SimFixed = SimFixed::lit("128");
 
@@ -374,10 +382,30 @@ pub fn lepton_to_screen(rx: u16, ry: u16, sub_x: SimFixed, sub_y: SimFixed, z: u
 // Tests
 // ---------------------------------------------------------------------------
 
-#[cfg(test)]
+#[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
     use crate::util::fixed_math::SIM_ZERO;
+
+    /// The zero-height shortcut lands where the native x87 path does.
+    #[test]
+    fn zero_height_projection_matches_the_native_x87_path() {
+        assert_eq!(crate::util::native_x87::adjust_for_z_standard(0), 0);
+        for (x, y) in [
+            (i32::MIN, -1),
+            (-257, 255),
+            (0, 0),
+            (256, 4097),
+            (i32::MAX, 8_388_607),
+        ] {
+            let (sx, sy) = project_absolute_lepton_xy(x, y);
+            assert_eq!(
+                absolute_leptons_to_screen(x, y, 0),
+                (sx as f32, (sy + WORLD_ROW_BIAS_PX) as f32),
+                "{x},{y}"
+            );
+        }
+    }
 
     #[test]
     fn lepton_to_cell_truncates_toward_zero_and_packs_to_16_bits() {

@@ -42,6 +42,11 @@ static bool observing, external_writer, logged_report;
 static Result start_connector(void);
 static void connector_main(void *unused);
 
+// The frame hand-off thread calls platform_report_present, while the connector
+// thread publishes the block it mapped. Every reader's static state above is
+// guarded here so the two never interleave.
+static Mutex report_lock;
+
 extern void platform_fps_log(const char *message);
 
 static void fps_log(const char *format, ...) {
@@ -194,7 +199,11 @@ static void connector_main(void *unused) {
     for (;;) {
         if (!atomic_load_explicit(&published, memory_order_acquire)) {
             FpsPrefix *candidate = connect_page();
+            // A failed attempt publishes NULL; keep it under the lock so a
+            // present in flight never sees a half-written published block.
+            mutexLock(&report_lock);
             atomic_store_explicit(&published, candidate, memory_order_release);
+            mutexUnlock(&report_lock);
         }
         svcSleepThread(5000000000LL);
     }
@@ -209,11 +218,19 @@ void platform_fps_start(void) {
     start_connector();
 }
 
-// Called on the render thread after each successful wgpu present, including
-// splash/loading frames. Absence of the optional sysmodule never stops startup.
+// Called after each successful wgpu present, including splash/loading frames:
+// the frame hand-off thread owns it, or the window thread when the hand-off
+// thread could not start. Absence of the optional sysmodule never stops startup.
 void platform_report_present(u32 width, u32 height) {
     const u64 now = armGetSystemTick();
     const u64 frequency = armGetSystemTickFreq();
+    // Starting the connector maps a thread stack, which can fail while memory
+    // is tight; keep that out of the report lock's critical section.
+    if (!connector_started && now >= retry_thread_at) {
+        fps_log("starting shared FPS reporter (%ux%u)", width, height);
+        start_connector();
+    }
+    mutexLock(&report_lock);
     if (block && block->magic != FPS_MAGIC) {
         block = NULL;
         observing = external_writer = false;
@@ -222,13 +239,12 @@ void platform_report_present(u32 width, u32 height) {
         window_frames = tick_index = 0;
         atomic_store_explicit(&published, NULL, memory_order_release);
     }
-    if (!connector_started && now >= retry_thread_at) {
-        fps_log("starting shared FPS reporter (%ux%u)", width, height);
-        start_connector();
-    }
     if (!block) {
         block = atomic_load_explicit(&published, memory_order_acquire);
-        if (!block) return;
+        if (!block) {
+            mutexUnlock(&report_lock);
+            return;
+        }
         // A pre-existing block may belong to an injected NX-FPS producer.
         observing = candidate_reused;
         observed_frames = block->frames;
@@ -244,13 +260,18 @@ void platform_report_present(u32 width, u32 height) {
             observing = false;
             fps_log("reusing inactive NX-FPS block");
         } else {
+            mutexUnlock(&report_lock);
             return;
         }
     }
-    if (external_writer) return;
+    if (external_writer) {
+        mutexUnlock(&report_lock);
+        return;
+    }
     if (previous && block->frames != own_frames) {
         external_writer = true;
         fps_log("another producer started; relinquishing shared block");
+        mutexUnlock(&report_lock);
         return;
     }
     if (!previous) {
@@ -283,4 +304,5 @@ void platform_report_present(u32 width, u32 height) {
         window_start = now;
         window_frames = 1;
     }
+    mutexUnlock(&report_lock);
 }

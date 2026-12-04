@@ -19,7 +19,7 @@ impl Simulation {
         target: (i16, i16),
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
         if target == (0, 0) {
             return Ok(());
@@ -39,12 +39,19 @@ impl Simulation {
             let Some(actor) = self.substrate.entities.get(id) else {
                 continue;
             };
+            // 0x50D75D..0x50D78B and 0x50D871..0x50D89D: owner, class, then
+            // a NULL Transporter (+0x11C). Garrison occupants and cargo that
+            // CargoClass::AddPassenger loaded (a building's, a reinforcement's
+            // or a paradrop plane's) are warped in Limbo unless an earlier
+            // transport left it set: neither WarpTo body (0x4DF7F0, 0x522FE0)
+            // tests InLimbo. A soldier an aircraft unloaded keeps it until
+            // that aircraft dies (`PassengerRole::transporter`).
             if actor.owner() != house
-                || actor.passenger_role.inside_transport().is_some()
                 || !matches!(
                     actor.category(),
                     EntityCategory::Unit | EntityCategory::Infantry
                 )
+                || actor.passenger_role().transporter().is_some()
             {
                 continue;
             }
@@ -60,39 +67,13 @@ impl Simulation {
                     InfantryEntryArgs::REPAIR,
                     EntryQueryMode::CheckLocomotor,
                     rules,
-                    registry,
                 )? == 0
                 {
                     break cell;
                 }
                 offset += 1;
             };
-            let terrain = self
-                .resolved_terrain
-                .as_ref()
-                .ok_or("Chronoshift needs map cells")?;
-            let cells = NativeCellQuery::canonical(terrain);
-            let identity = cells.lookup(cell);
-            //Cell vt48 returns its own centre at its ground elevation; the
-            //class ChronoWarpTo adds the structural bridge height later.
-            let [x, y] = crate::sim::cell_kernel::native_cell_own_xy(identity, &cells);
-            let mut coord = DriveCoord { x, y, z: 0 };
-            coord.z = crate::sim::movement::ground_pose::query_ground_height(&cells, coord)?;
-            if infantry {
-                //50D93B passes priority0/false/false to original481180.
-                //Its existing owner pays any sub-cell RNG, even if WarpTo
-                //subsequently refuses. A null result is the zero coordinate.
-                coord = Self::place_infantry_spot_in_cell(
-                    &self.interner,
-                    &mut self.scenario_rng,
-                    &self.substrate,
-                    &self.resolved_terrain,
-                    rules,
-                    identity,
-                    coord,
-                )?
-                .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
-            }
+            let coord = self.chrono_warp_coord(cell, infantry, rules)?;
             if self.foot_chrono_warp_to(id, coord, rules, registry, effects)? {
                 offset += 1;
                 if offset == offsets.len() {
@@ -101,5 +82,42 @@ impl Simulation {
             }
         }
         Ok(())
+    }
+
+    /// The coordinate House50D6D0 hands WarpTo for `cell`; a Wasm module's
+    /// `Teleport` uses it too.
+    pub(crate) fn chrono_warp_coord(
+        &mut self,
+        cell: (i16, i16),
+        infantry: bool,
+        rules: &RuleSet,
+    ) -> Result<DriveCoord, String> {
+        let terrain = self
+            .resolved_terrain
+            .as_ref()
+            .ok_or("Chronoshift needs map cells")?;
+        let cells = NativeCellQuery::canonical(terrain);
+        let identity = cells.lookup(cell);
+        //Cell vt48 returns its own centre at its ground elevation; the
+        //class ChronoWarpTo adds the structural bridge height later.
+        let [x, y] = crate::sim::cell_kernel::native_cell_own_xy(identity, &cells);
+        let mut coord = DriveCoord { x, y, z: 0 };
+        coord.z = crate::sim::movement::ground_pose::query_ground_height(&cells, coord)?;
+        if infantry {
+            //50D93B passes priority0/false/false to original481180.
+            //Its existing owner pays any sub-cell RNG, even if WarpTo
+            //subsequently refuses. A null result is the zero coordinate.
+            coord = Self::place_infantry_spot_in_cell(
+                &self.interner,
+                &mut self.scenario_rng,
+                &self.substrate,
+                &self.resolved_terrain,
+                rules,
+                identity,
+                coord,
+            )?
+            .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
+        }
+        Ok(coord)
     }
 }

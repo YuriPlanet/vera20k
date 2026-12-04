@@ -5,12 +5,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::pal_file::Palette;
 use crate::assets::shp_file::ShpFile;
+use crate::render::atlas_growth;
 use crate::render::batch::{BatchRenderer, BatchTexture};
+use crate::render::cell_window::ArtExtent;
 use crate::render::overlay_atlas::{OverlaySpriteEntry, stored_frame_offset};
 use crate::rules::effect_asset_catalog::load_overlay_shape;
 use crate::rules::overlay_types::{OverlayTypeFlags, OverlayTypeRegistry, is_high_bridge_index};
-
-const SPRITE_PADDING: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BridgeFrameKind {
@@ -28,9 +28,18 @@ pub struct BridgeAtlasKey {
 pub struct BridgeAtlas {
     pub texture: BatchTexture,
     entries: HashMap<String, HashMap<(BridgeFrameKind, u16), OverlaySpriteEntry>>,
+    /// Union of every shadow entry's rectangle, fixed with `entries` at
+    /// construction.
+    shadow_extent: ArtExtent,
 }
 
 impl BridgeAtlas {
+    /// The union of every shadow sprite's rectangle; bounds the cells whose
+    /// shadow can reach a view (`render::cell_window`).
+    pub fn shadow_extent(&self) -> ArtExtent {
+        self.shadow_extent
+    }
+
     pub fn body_entry(&self, name: &str, frame: u16) -> Option<&OverlaySpriteEntry> {
         self.entries.get(name)?.get(&(BridgeFrameKind::Body, frame))
     }
@@ -109,8 +118,11 @@ pub fn build_bridge_atlas(
     theater_ext: &str,
     theater_name: &str,
     overlay_registry: &OverlayTypeRegistry,
+    art: &crate::rules::art_data::ArtRegistry,
     rubble_arts: &[crate::rules::building_rubble::RubbleArt],
 ) -> Option<BridgeAtlas> {
+    let any_picture = art.declares_any_picture();
+    let mut pictures = crate::render::picture_atlas::PictureSources::default();
     let body_names = needed_bridge_body_names(overlay_names);
     // Tactical CellContent6D6D10 at6D70BC..6D719F admits every stored
     // overlay with a nonempty shadow rect, including ordinary rocks. Original
@@ -122,6 +134,27 @@ pub fn build_bridge_atlas(
             .flags_by_name(name)
             .cloned()
             .unwrap_or_default();
+        // VERA-only (docs/picture-model-art.md): a type whose art declares
+        // `Picture=` takes its bridge body and shadow frames from the
+        // picture, by the SHP's frame rules; its SHP is never opened.
+        if let Some((section, decl)) = any_picture
+            .then(|| overlay_registry.declared_picture(name, art))
+            .flatten()
+        {
+            let source = crate::render::picture_atlas::PictureSource {
+                section: section.to_owned(),
+                decl: decl.clone(),
+            };
+            if let Some(frames) = pictures.frames(&source, art, asset_manager, theater_name) {
+                rendered.extend(render_bridge_picture(
+                    frames,
+                    name,
+                    &flags,
+                    body_names.contains(name.as_str()),
+                ));
+            }
+            continue;
+        }
         let Some((_, shp)) = load_overlay_shape(
             asset_manager,
             overlay_registry,
@@ -176,13 +209,37 @@ pub fn build_bridge_atlas(
     // Cell47F64B uses its recorded BuildingType's image, independently of
     // the overlay image whose rectangle admits the outer Tactical sweep.
     let mut loaded_rubble = HashSet::new();
+    // VERA-only (docs/picture-model-art.md): the declared body pictures,
+    // decoded side by side.
+    let mut rubble_pictures =
+        crate::render::picture_atlas::rubble_pictures(rubble_arts, asset_manager).into_iter();
     for art in rubble_arts {
+        let picture = rubble_pictures.next().flatten();
         let key = BridgeAtlasKey {
             name: crate::render::overlay_atlas::rubble_image_name(&art.shp),
             frame: art.shadow_frame,
             kind: BridgeFrameKind::Shadow,
         };
         if !loaded_rubble.insert(key.clone()) {
+            continue;
+        }
+        // VERA-only (docs/picture-model-art.md): a declared body picture's
+        // physical shadow frame (0x0045F1D0's count/2 + 3) is the stencil;
+        // its SHP is never opened.
+        if art.picture.is_some() {
+            rendered.extend(
+                picture
+                    .and_then(|frames| frames.stored_frame(usize::from(art.shadow_frame)))
+                    .map(|frame| RenderedBridge {
+                        key,
+                        rgba: shadow_stencil_to_rgba(&frame.sprite.indices),
+                        source_indices: frame.sprite.indices,
+                        width: frame.sprite.size[0],
+                        height: frame.sprite.size[1],
+                        offset_x: frame.offset[0],
+                        offset_y: frame.offset[1],
+                    }),
+            );
             continue;
         }
         let Some(shp) = asset_manager
@@ -273,6 +330,77 @@ fn render_bridge_sprite(
     })
 }
 
+/// VERA-only (docs/picture-model-art.md): [`render_bridge_sprite`]'s body
+/// and shadow frames of overlay `name` from a declared picture: every frame
+/// as a whole-canvas body for a high bridge, and the shadow stencils of the
+/// raw states, frame `count/2 + state` (crate data 0 only).
+fn render_bridge_picture(
+    frames: &crate::render::picture_atlas::GamePictureFrames,
+    name: &str,
+    flags: &OverlayTypeFlags,
+    body: bool,
+) -> Vec<RenderedBridge> {
+    let count = frames.frame_count().min(256);
+    let [full_w, full_h] = frames.canvas;
+    let mut sprites = Vec::new();
+    if body {
+        for frame in 0..count {
+            let Some(sprite) = frames.sprite(frame, crate::render::picture_atlas::HouseColor::Own)
+            else {
+                continue;
+            };
+            let mut rgba = vec![0u8; (full_w * full_h * 4) as usize];
+            let mut indices = vec![0u8; (full_w * full_h) as usize];
+            let width = sprite.size[0] as usize;
+            for y in 0..sprite.size[1] {
+                let source = (y * sprite.size[0]) as usize;
+                let destination = ((sprite.origin[1] + y) * full_w + sprite.origin[0]) as usize;
+                rgba[destination * 4..(destination + width) * 4]
+                    .copy_from_slice(&sprite.rgba[source * 4..(source + width) * 4]);
+                indices[destination..destination + width]
+                    .copy_from_slice(&sprite.indices[source..source + width]);
+            }
+            sprites.push(RenderedBridge {
+                key: BridgeAtlasKey {
+                    name: name.to_owned(),
+                    frame: frame as u16,
+                    kind: BridgeFrameKind::Body,
+                },
+                rgba,
+                source_indices: indices,
+                width: full_w,
+                height: full_h,
+                offset_x: -((full_w / 2) as f32),
+                offset_y: -((full_h / 2) as f32) + flags.y_draw_offset(),
+            });
+        }
+    }
+    let states = if flags.crate_type {
+        1
+    } else {
+        count - count / 2
+    };
+    for state in 0..states {
+        let Some(frame) = frames.stored_frame(count / 2 + state) else {
+            continue;
+        };
+        sprites.push(RenderedBridge {
+            key: BridgeAtlasKey {
+                name: name.to_owned(),
+                frame: state as u16,
+                kind: BridgeFrameKind::Shadow,
+            },
+            rgba: shadow_stencil_to_rgba(&frame.sprite.indices),
+            source_indices: frame.sprite.indices,
+            width: frame.sprite.size[0],
+            height: frame.sprite.size[1],
+            offset_x: frame.offset[0],
+            offset_y: frame.offset[1] + flags.y_draw_offset(),
+        });
+    }
+    sprites
+}
+
 /// Shared SHP stencil extraction for the Cell shadow sweep. Pixel darkening,
 /// signed depth admission and stores stay in TerrainDrawRenderer.
 fn render_shadow_sprite(
@@ -304,55 +432,21 @@ fn pack_bridge_sprites(
     batch: &BatchRenderer,
     sprites: &[RenderedBridge],
 ) -> BridgeAtlas {
-    let mut indices: Vec<usize> = (0..sprites.len()).collect();
-    indices.sort_by(|&a, &b| sprites[b].height.cmp(&sprites[a].height));
-
-    let total_area: u64 = sprites
-        .iter()
-        .map(|s| {
-            (s.width as u64 + SPRITE_PADDING as u64) * (s.height as u64 + SPRITE_PADDING as u64)
-        })
-        .sum();
-    let estimated_side: u32 = (total_area as f64).sqrt().ceil() as u32;
     let max_texture_dim: u32 = device.limits().max_texture_dimension_2d;
-    let mut atlas_width: u32 = estimated_side.clamp(64, max_texture_dim);
-
-    let placements: Vec<(usize, u32, u32)>;
-    let atlas_height: u32;
-    loop {
-        let mut trial: Vec<(usize, u32, u32)> = Vec::with_capacity(sprites.len());
-        let mut cx: u32 = 0;
-        let mut cy: u32 = 0;
-        let mut shelf_h: u32 = 0;
-        for &idx in &indices {
-            let w: u32 = sprites[idx].width;
-            let h: u32 = sprites[idx].height;
-            if cx + w > atlas_width {
-                cy += shelf_h + SPRITE_PADDING;
-                cx = 0;
-                shelf_h = 0;
-            }
-            trial.push((idx, cx, cy));
-            cx += w + SPRITE_PADDING;
-            shelf_h = shelf_h.max(h);
-        }
-        let trial_height: u32 = trial
-            .iter()
-            .map(|&(idx, _, py)| py + sprites[idx].height)
-            .max()
-            .unwrap_or(1);
-        if trial_height <= max_texture_dim {
-            placements = trial;
-            atlas_height = trial_height;
-            break;
-        }
-        if atlas_width >= max_texture_dim {
-            placements = trial;
-            atlas_height = trial_height.min(max_texture_dim);
-            break;
-        }
-        atlas_width = (atlas_width.saturating_mul(2)).min(max_texture_dim);
-    }
+    let sizes: Vec<[u32; 2]> = sprites
+        .iter()
+        .map(|sprite| [sprite.width, sprite.height])
+        .collect();
+    let plan = atlas_growth::plan_initial_shelves(
+        &sizes,
+        atlas_growth::InitialShelfPolicy {
+            padding: atlas_growth::SPRITE_PADDING,
+            max_dim: max_texture_dim,
+            split_pages: false,
+        },
+    );
+    let atlas_width = plan.width;
+    let atlas_height = plan.single_page_height().min(max_texture_dim);
 
     let mut rgba: Vec<u8> = vec![0u8; (atlas_width * atlas_height * 4) as usize];
     let mut source_indices = vec![0u8; (atlas_width * atlas_height) as usize];
@@ -362,8 +456,9 @@ fn pack_bridge_sprites(
     let aw: f32 = atlas_width as f32;
     let ah: f32 = atlas_height as f32;
 
-    for &(idx, px, py) in &placements {
-        let spr: &RenderedBridge = &sprites[idx];
+    for placed in &plan.placements {
+        let [px, py] = placed.origin;
+        let spr: &RenderedBridge = &sprites[placed.index];
         let w: u32 = spr.width;
         let h: u32 = spr.height;
         for y in 0..h {
@@ -400,10 +495,20 @@ fn pack_bridge_sprites(
         atlas_height,
         Some(&source_indices),
     );
-    BridgeAtlas { texture, entries }
+    let shadow_extent = ArtExtent::of(entries.values().flat_map(|frames| {
+        frames
+            .iter()
+            .filter(|((kind, _), _)| *kind == BridgeFrameKind::Shadow)
+            .map(|(_, entry)| entry)
+    }));
+    BridgeAtlas {
+        texture,
+        entries,
+        shadow_extent,
+    }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_render_a_r))]
 mod tests {
     use std::fmt::Write as _;
 

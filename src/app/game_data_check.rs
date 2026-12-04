@@ -38,7 +38,7 @@ fn inspect(game_dir: &Path) -> InstallReport {
         destination.push(format!("{}: {}", issue.name, issue.detail));
     }
 
-    match CsfFile::load_active(|name| assets.get_ref(name)) {
+    match CsfFile::load_active(assets.ships_ares(), |name| assets.get_ref(name)) {
         Ok((csf, _)) => report.language = Some(csf.language),
         Err(error) => report.required.push(format!("ra2md.csf: {error}")),
     }
@@ -64,9 +64,12 @@ fn inspect(game_dir: &Path) -> InstallReport {
         .optional
         .extend(crate::audio::theme::missing_install_music(&assets));
     // Sound effects are optional at runtime too: the game logs a missing or
-    // malformed index and continues without its sound bank.
+    // malformed index and continues without its sound bank. A package that
+    // ships its sounds as `.opus` overrides instead (docs/opus-audio.md) has
+    // no bank to miss; that is asked only when the bank is absent.
     match assets.load_audio_index() {
         Ok(Some(_)) => {}
+        Ok(None) if sounds_ship_as_opus(&assets) => {}
         Ok(None) => report
             .optional
             .push("audio.idx / audio.bag: sound bank unavailable".into()),
@@ -75,6 +78,16 @@ fn inspect(game_dir: &Path) -> InstallReport {
             .push(format!("audio.idx / audio.bag: {error}")),
     }
     report
+}
+
+/// Whether any `Sounds=` sample of the selected sound INI has a `.opus`
+/// override, as the player loads one (`ClipCache::load_override`).
+fn sounds_ship_as_opus(assets: &AssetManager) -> bool {
+    let definitions = crate::rules::audio_sources::AudioDefinitions::select(assets);
+    definitions
+        .sounds()
+        .sample_names()
+        .any(|name| assets.contains(&crate::assets::opus_file::override_name(name)))
 }
 
 /// Write UTF-8 issue lists and the decimal CSF language ID consumed by Inno
@@ -97,7 +110,7 @@ pub(super) fn check_and_write_report(game_dir: &Path, output_dir: &Path) -> Resu
     Ok(i32::from(!report.required.is_empty()))
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
     use crate::assets::asset_manager::test_support::TestDirectory;
@@ -141,6 +154,30 @@ mod tests {
         );
     }
 
+    /// A miniHD-style install ships `.opus` files for the music and the
+    /// sounds instead of the WAV tracks and audio.idx/audio.bag: neither is
+    /// then reported missing.
+    #[test]
+    fn opus_overrides_count_as_the_music_and_the_sound_bank() {
+        let dir = fixture();
+        let opus = crate::test_fixture::bytes("tests/fixtures/audio/sine440.opus");
+        std::fs::write(
+            dir.path().join("soundmd.ini"),
+            "[SoundList]\n1=Click\n[Click]\nSounds=click\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("click.opus"), opus).unwrap();
+        std::fs::write(dir.path().join("test-song.opus"), opus).unwrap();
+        let report = inspect(dir.path());
+        assert!(
+            !report
+                .optional
+                .iter()
+                .any(|issue| issue.contains("test-song") || issue.contains("audio.idx")),
+            "{report:?}"
+        );
+    }
+
     #[test]
     fn all_required_failures_are_reported_and_retry_replaces_old_results() {
         let dir = fixture();
@@ -168,6 +205,18 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+        let without_media = fixture();
+        for name in ["mapsmd03.mix", "multimd.mix", "movmd03.mix"] {
+            std::fs::remove_file(without_media.path().join(name)).unwrap();
+        }
+        assert_eq!(
+            check_and_write_report(without_media.path(), output.path()).unwrap(),
+            0
+        );
+        let optional = std::fs::read_to_string(output.path().join("optional.txt")).unwrap();
+        for name in ["mapsmd03.mix", "multimd.mix", "movies03.mix"] {
+            assert!(optional.contains(name), "missing {name} in {optional}");
+        }
         let valid = fixture();
         std::fs::write(
             valid.path().join("RA2MD.CSF"),

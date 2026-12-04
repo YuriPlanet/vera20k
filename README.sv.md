@@ -1,86 +1,65 @@
 <img src="docs/images/new-conscirpt-hero-image.png" alt="VERA20K huvudbild" width="100%">
 
 <p align="center" dir="ltr">
-  <strong>Svenska</strong> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
+  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <strong>Svenska</strong> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ja.md" lang="ja">日本語</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
 </p>
 <p align="center" dir="ltr">
-  <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/macos.yml?query=branch%3Amain" title="Senaste körningen av bibliotekstesterna för macOS (startas manuellt)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/macos.yml/badge.svg?branch=main" alt="Bibliotekstester för macOS" height="23" align="middle"></a>
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="Senaste körningen av bibliotekstesterna för Linux (startas manuellt)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="Bibliotekstester för Linux" height="23" align="middle"></a>
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml?query=branch%3Amain" title="Senaste körningen av bibliotekstesterna för Windows (startas manuellt)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml/badge.svg?branch=main" alt="Bibliotekstester för Windows" height="23" align="middle"></a>
-  <a href="https://discord.gg/kmjRUn5m5F"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat&amp;logo=discord&amp;logoColor=white" alt="Gå med i Discord-servern" height="23" align="middle"></a>
-  <img src="https://img.shields.io/badge/QQ_grupp-1097193563-1EBAFC?style=flat&amp;logo=qq&amp;logoColor=white" alt="QQ-grupp" height="23" align="middle">
+  <a href="https://discord.gg/kmjRUn5m5F"><img src="https://raster.shields.io/badge/dynamic/xml.png?url=https://badgen.net/discord/online-members/kmjRUn5m5F&amp;query=substring-after%28/%2A/%40aria-label%2C%20%27%3A%20%27%29&amp;label=VERA20K%20Discord&amp;style=flat&amp;color=5865F2&amp;logo=discord&amp;logoColor=white&amp;cacheSeconds=3600" alt="Gå med i Discord-servern" height="23" align="middle"></a>
+  <img src="https://img.shields.io/badge/VERA20K_QQ-1097193563-1EBAFC?style=flat&amp;logo=qq&amp;logoColor=white" alt="QQ-grupp (VERA20K)" height="23" align="middle">
+  <img src="https://img.shields.io/badge/RA20K.com_QQ-319832195-1EBAFC?style=flat&amp;logo=qq&amp;logoColor=white" alt="QQ-grupp (RA20K.com)" height="23" align="middle">
 </p>
 
 # VERA20K
 
-VERA20K är en communitydriven nyimplementation av originalmotorn, `gamemd.exe`. Den använder
-de ursprungliga spelfilerna, så du behöver en egen kopia av Red Alert 2: Yuri's Revenge.
+VERA20K är en ny motor för Red Alert 2: Yuri's Revenge. Den spelar som originalet, med samma
+enheter, kartor och utseende, och körs på Windows, macOS och Linux. Den är byggd för större
+strider med upp till 20 000 enheter på en karta. Skirmish offline har upp till 120 spelarplatser.
+Matcher över LAN eller internet har upp till 30.
 
 VERA20K görs av spelare, för spelare, och det är spelarna som har sista ordet om vart projektet
 ska gå.
 
 <img src="docs/images/vera20k-screenshots.png" alt="VERA20K: inställningar för skirmish och bild från spelet" width="100%">
 
+## Ladda ner och spela
+
+1. Installera Red Alert 2: Yuri's Revenge från Steam eller EA-appen.
+2. Ladda ner VERA20K för ditt system från [releasesidan](https://github.com/YuriPlanet/vera20k/releases).
+3. Öppna filen du laddade ner. Den hittar ditt spel och installerar VERA20K i en egen mapp.
+
+Fastnat? Läs [hjälpsidan](https://vera20k.org/sv/help).
+
+Spelar du på en Nintendo Switch? Testa den inofficiella [homebrew-porten](https://gitee.com/chumenzuoguai/vera20k-switch/releases) av chumenzuoguai. · [Speldemo på Switch på Bilibili](https://www.bilibili.com/video/BV1NA1RzfEdJ/)
+
 ## Projektets mål
 
 1. Bevara spelmekaniken, utseendet och stämningen i originalversionen av Red Alert 2: Yuri's Revenge.
-2. Stödja större slag: upp till **30 spelare** och **20 000 enheter** på 500×500-kartor.
+2. Stödja större slag på 500×500-kartor med upp till **20 000 enheter**, **120 spelarplatser** i skirmish offline och **30** i matcher över LAN eller internet.
 3. Integrera kända RTS-funktioner och några som aldrig setts förut.
 4. Integrerad flerspelarklient
 
-## Aktuellt läge
+## Bidra
 
-**Under aktiv utveckling.**
+**Uppskattade PR:er** — refaktorering, prestanda, vägval för enheter, UI/UX, slumpkartgenerator.
 
-- **Skirmish:** Går att spela på Windows, Linux och macOS, med kartor från originalspelet
-  och slumpgenererade kartor, basbygge, resursinsamling, strider samt möjlighet att spara och ladda spel.
-- **Kampanjer:** Uppdrag går att starta; stödet är fortfarande ofullständigt.
-- **AI:** Delar av originalets AI sköter basbygge och skriptstyrda anfall.
-- **Pågående arbete:** Spelbeteende, grafik och prestanda.
-- **Flerspelarläge:** LAN- och onlinespel finns i aktuella källkodsbyggen för macOS och Linux.
-- **Skala:** Två onlinematcher i följd klarade funktionsvalideringen med
-  30 oberoende klientprocesser och fler än 20 000 aktiva rörliga enheter per match.
-  Linux-klienterna delade virtuella maskiner; jämn prestanda i realtid är inte fastställd.
+Medverkande kan ta ansvar för delar av motorn, med stor frihet att göra ändringar som driver
+VERA20K framåt.
 
-## Ladda ner och spela
+Underhållarna hjälper till med granskning, integrering och sammanslagning. Du får fullt
+erkännande för ditt bidrag.
 
-Ladda ner installationsprogrammet för Windows, macOS eller Linux från
-[releasesidan](https://github.com/YuriPlanet/vera20k/releases). Det hittar ditt Yuri's Revenge från
-[Steam](https://store.steampowered.com/app/2229850/) eller
-[EA-appen](https://www.ea.com/games/command-and-conquer/command-and-conquer-the-ultimate-collection)
-och installerar VERA20K i en ny mapp. Dit hamnar även moddar och nytt innehåll framöver, så spelets
-egna filer ändras aldrig.
+Administratörer: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
 
-För att starta skirmish-matcher eller kampanjer i YR för en spelare från en CnCNet-klient, se
-[installationen av offlineklienten](integrations/cncnet/README.md).
-
-## Inställningar
-
-Använd **Options** för ljud och kontroller och **Vera Options** för VERA-specifika funktioner.
-Spelarinställningar, kortkommandon och lobbyval sparas i `VERA.INI`:
-
-- **Windows-installationsprogrammet:** bredvid `vera20k.exe`.
-- **macOS:** `~/Library/Application Support/VERA20k/VERA.INI`.
-- **Linux:** `~/.local/share/VERA20k/VERA.INI` eller i din XDG-datamapp.
-
-I `config.toml` anger du spelmappen och kan välja en annan inställningsmapp.
-
-Om `VERA.INI` saknas skapar VERA filen och importerar befintliga inställningar en gång.
-Om det inte finns några gamla inställningar börjar filen tom och VERA använder inbyggda
-standardvärden tills inställningar sparas. Originalfilerna `RA2MD.INI` och `KeyboardMD.ini`
-läses bara vid import och skrivs aldrig över.
-
-`VERARULES.INI` i samma mapp innehåller valfria ändringar av spelreglerna. Filen innehåller från
-början bortkommenterade exempel och låter uppdrags- och kartregler styra. Se
-[personliga regler](docs/personal-rules.md) för hur du redigerar och åsidosätter dem.
+Diskussionen sker på [Discord](https://discord.gg/kmjRUn5m5F) och i QQ-gruppen (1097193563).
 
 ## Arkitektur
 
 Motorn har tre huvuddelar:
 
 - **Simulering:** Ansvarar för speltillstånd och spellogik.
-- **Rendering:** En helt ny GPU-renderingspipeline som använder originalets spelresurser,
-  byggd för att bevara originalets utseende.
+- **Rendering:** Ritar upp terräng, enheter och byggnader med originalspelets grafik på GPU:n.
 - **Applikation:** Hanterar inmatning, menyer, ljud och plattformsintegration och kopplar ihop systemen.
 
 Denna uppdelning stöder deterministiskt spel.
@@ -97,9 +76,7 @@ Du behöver:
   [Git](https://git-scm.com/).
 - **Byggverktyg:** på Windows Visual Studios C++-byggverktyg, som Rusts installationsprogram
   erbjuder sig att installera; på macOS `xcode-select --install`; på Debian och Ubuntu
-  `sudo apt install build-essential libasound2-dev pkg-config`.
-
-VERA20K har spelats på Windows, Linux och macOS.
+  `sudo apt install build-essential libasound2-dev libxkbcommon-x11-0 pkg-config`.
 
 ```sh
 git clone https://github.com/YuriPlanet/vera20k.git
@@ -108,8 +85,6 @@ cp config.toml.example config.toml
 # Redigera config.toml och ange din spelmapp i ra2_dir innan du kör:
 cargo run --release --bin vera20k
 ```
-
-Bygget skriver flera GB till `target/`.
 
 ## Så arbetar vi
 
@@ -120,24 +95,25 @@ portar sedan dess beteende till Rust och kontrollerar det med
 
 ## Anpassning
 
-VERA20K fungerar som standard precis som originalspelet. Varje ny funktion, även tillägg från
-moddar som Ares, måste vara avstängd tills den slås på med något av följande:
+Du kan lägga till egna moddar, kartor, musik och mer. De läggs i VERA20K-mappen: installationsmappen
+på Windows, `~/Library/Application Support/VERA20k` på macOS och `~/.local/share/VERA20k` på Linux.
 
-- **En spelarinställning i VERA**, under **Options → Vera Options**, som sparas i avsnittet `[VERA]` i `VERA.INI`.
-- **Ett byggalternativ**, till exempel `--features ares` för de [Ares-tillägg](docs/ares.md) som stöds.
-- **Ett lobbyalternativ i spelet**, som väljs för varje match.
-- **En INI-nyckel**, som sätts av en mod eller en karta.
+VERA20K använder som standard samma spelregler som Yuri's Revenge. Under **Options** kan du
+ändra inställningarna för ljud, grafik och kontroller eller slå på VERA-funktioner. Spelet
+sparar dina inställningar i `VERA.INI`, med VERA:s egna alternativ i avsnittet `[VERA]`.
 
-Inställningar för ljud, grafik och kontroller sparas i `VERA.INI`. Spelreglerna kommer från
-lobbyinställningar, moddar eller kartor.
+- **Moddar:** under **Options → Mods** installerar **Add Mod** en modd som du har laddat ner, och **New Mod** startar en egen. Varje modd får en egen mapp i `Mods`.
+- **Kartor:** lägg `.map`-, `.mpr`- eller `.yrm`-filer i `Maps` för att spela dem i Skirmish. Kartor som du laddar ner online sparas där också.
+- **Musik:** lägg WAV- eller AUD-filer i `musics` och lägg till en `music.ini` där med `enable=yes` under `[Music]`. Då spelas dina låtar i matcher tillsammans med spelets musik; med `ExclusiveMode=yes` spelas bara dina.
+- **HD-grafik:** ett [HD-grafikpaket](docs/hd-art.md) installeras och väljs som en modd. Slå sedan på **HD art** under **Options**.
+- **Språk:** en fil `vera20k.<language>.ini` lägger till ett språk eller ändrar spelets texter. Se [översättningsguiden](src/i18n/README.md).
 
-## Bidra
+Lobbyinställningar, moddar och kartor kan ändra reglerna för en match. Via sina INI-filer kan
+moddar och kartor aktivera de funktioner i [Ares](docs/ares.md), [Phobos](docs/phobos.md) och [Kratos](docs/kratos.md)
+som VERA20K stöder. En modd kan också aktivera Ares genom att inkludera `ares.mix`. Vissa
+Phobos-funktioner kräver fortfarande en version som byggts med `--features phobos`.
 
-All hjälp är välkommen. Du kan skriva kod, refaktorera motorn, testa spelet, dela idéer eller
-spela det sida vid sida med originalet och berätta vad som känns fel. Öppna en PR så tar vi det
-därifrån.
-
-Diskussionen sker på [Discord](https://discord.gg/kmjRUn5m5F) och i QQ-gruppen (1097193563).
+Vill du skapa en egen modd kan du börja med [moddningsguiden](docs/modding.md).
 
 ## Stöd projektet
 
@@ -150,14 +126,51 @@ Utbetalningar till medverkande:
 
 <p><img src="https://img.shields.io/badge/PayPal-003087?style=flat&amp;logo=paypal&amp;logoColor=white" alt="PayPal" height="23"> <img src="https://img.shields.io/badge/China_UnionPay-E21836?style=flat&amp;logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9Ii02IC02IDI2OCAxNzIiPjxwYXRoIGQ9Ik01MC4wNDE2MzEsMC4wMDA2Njc1NjMzMDUgTDExMy44MjAyMTEsMC4wMDA2Njc1NjMzMDUgQzEyMi43MjMxMjcsMC4wMDA2Njc1NjMzMDUgMTI4LjI2MDQzOCw3LjI1NzMxMzQ1IDEyNi4xODM1NTgsMTYuMTg5NzY1NyBMOTYuNDkwMDcxNSwxNDMuNjc1NDE2IEM5NC4zOTQ1MzY1LDE1Mi41NzY3NzcgODUuNDgwNzM5LDE1OS44Mzk2NDEgNzYuNTcxNjA1LDE1OS44Mzk2NDEgTDEyLjc5OTI0MzMsMTU5LjgzOTY0MSBDMy45MDg3NjQsMTU5LjgzOTY0MSAtMS42NDA5ODQ0NCwxNTIuNTc2Nzc3IDAuNDM1ODk2MjA4LDE0My42NzU0MTYgTDMwLjE0MTgxODYsMTYuMTg5NzY1NyBDMzIuMjE4Njk5Myw3LjI1NzMxMzQ1IDQxLjEyNzgzMzMsMC4wMDA2Njc1NjMzMDUgNTAuMDQxNjMxLDAuMDAwNjY3NTYzMzA1IiBmaWxsPSIjRTIxODM2IiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iOCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjxwYXRoIGQ9Ik0xMDguNTEzMjgzLDAuMDAwNjY3NTYzMzA1IEwxODEuODU3MDE4LDAuMDAwNjY3NTYzMzA1IEMxOTAuNzU4Mzc4LDAuMDAwNjY3NTYzMzA1IDE4Ni43NDQ1MjcsNy4yNTczMTM0NSAxODQuNjUwNTQ2LDE2LjE4OTc2NTcgTDE1NC45NjE3MjQsMTQzLjY3NTQxNiBDMTUyLjg3ODYyNSwxNTIuNTc2Nzc3IDE1My41Mjg0MjcsMTU5LjgzOTY0MSAxNDQuNjA4NDExLDE1OS44Mzk2NDEgTDcxLjI2NDY3NzUsMTU5LjgzOTY0MSBDNjIuMzQ0NjYxNSwxNTkuODM5NjQxIDU2LjgyNDQ0OTUsMTUyLjU3Njc3NyA1OC45MTk5ODUsMTQzLjY3NTQxNiBMODguNjA3MjUyNSwxNi4xODk3NjU3IEM5MC43MTUyMjQsNy4yNTczMTM0NSA5OS42MDU3MDM1LDAuMDAwNjY3NTYzMzA1IDEwOC41MTMyODMsMC4wMDA2Njc1NjMzMDUiIGZpbGw9IiMwMDQ0N0MiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSI4IiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8%2BPHBhdGggZD0iTTE3OC45NDc4MywwLjAwMDY2NzU2MzMwNSBMMjQyLjcyNjQwOSwwLjAwMDY2NzU2MzMwNSBDMjUxLjY0MTc2MiwwLjAwMDY2NzU2MzMwNSAyNTcuMTc5MDc0LDcuMjU3MzEzNDUgMjU1LjA4NTA5MywxNi4xODk3NjU3IEwyMjUuMzk2MjcxLDE0My42NzU0MTYgQzIyMy4zMDA3MzYsMTUyLjU3Njc3NyAyMTQuMzgwNzE5LDE1OS44Mzk2NDEgMjA1LjQ2NjkyMiwxNTkuODM5NjQxIEwxNDEuNzE3ODc5LDE1OS44Mzk2NDEgQzEzMi43OTc4NjMsMTU5LjgzOTY0MSAxMjcuMjY1MjE1LDE1Mi41NzY3NzcgMTI5LjM1NDUzMiwxNDMuNjc1NDE2IEwxNTkuMDQ4MDE3LDE2LjE4OTc2NTcgQzE2MS4xMjQ4OTksNy4yNTczMTM0NSAxNzAuMDI3ODE0LDAuMDAwNjY3NTYzMzA1IDE3OC45NDc4MywwLjAwMDY2NzU2MzMwNSIgZmlsbD0iIzAwN0I4NCIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjgiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48L3N2Zz4%3D" alt="China UnionPay" height="23"> <img src="https://img.shields.io/badge/Alipay-1677FF?style=flat&amp;logo=alipay&amp;logoColor=white" alt="Alipay" height="23"> <img src="https://img.shields.io/badge/Vipps-FF5B24?style=flat&amp;logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjQzLjUgMjEuNSAyNyAyNyI%2BPHBhdGggZD0iTTU3LjMsNDAuNmMzLjcsMCw1LjgtMS44LDcuOC00LjRjMS4xLTEuNCwyLjUtMS43LDMuNS0wLjlzMS4xLDIuMywwLDMuN2MtMi45LDMuOC02LjYsNi4xLTExLjMsNi4xIGMtNS4xLDAtOS42LTIuOC0xMi43LTcuN2MtMC45LTEuMy0wLjctMi43LDAuMy0zLjRzMi41LTAuNCwzLjQsMUM1MC41LDM4LjMsNTMuNSw0MC42LDU3LjMsNDAuNnogTTY0LjIsMjguM2MwLDEuOC0xLjQsMy0zLDMgcy0zLTEuMi0zLTNzMS40LTMsMy0zQzYyLjgsMjUuMyw2NC4yLDI2LjYsNjQuMiwyOC4zeiIgZmlsbD0iI2ZmZiIvPjwvc3ZnPg%3D%3D" alt="Vipps" height="23"> <img src="https://img.shields.io/badge/SEPA-2D4B9A?style=flat&amp;logo=sepa&amp;logoColor=white" alt="SEPA" height="23"> <img src="https://img.shields.io/badge/Bitcoin-F7931A?style=flat&amp;logo=bitcoin&amp;logoColor=white" alt="Bitcoin" height="23"></p>
 
+## Media
+
+<p>
+  <a href="https://www.youtube.com/@cncvietnam-huydeptrai"><img src="docs/images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)"></a>
+  <a href="https://www.youtube.com/@cncvietnam-huydeptrai">Command &amp; Conquer Vietnam</a> visar upp VERA20K.<br>
+  <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">1 mot 29 AI-motståndare på nivån Brutal på Arctic Circle 30</a><br>
+  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br clear="all">
+</p>
+
+<p>
+  <a href="https://www.youtube.com/@haojunyang2337"><img src="docs/images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang"></a>
+  <a href="https://www.youtube.com/@haojunyang2337">HaoJun Yang</a> visar upp VERA20K.<br>
+  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 i VERA20K 0.41</a><br clear="all">
+</p>
+
 ## Tack och juridisk information
 
 Tack till OpenRA, XCC Mixer, ModEnc-wikin, Project Perfect Mod, EA:s GPL-utgåva av källkoden till
 Command & Conquer och Red Alert, World-Altering Editor, Final Alert, YRpp, Ares, Phobos och
 många andra.
 
-Licensierat under [GPLv3](LICENSE-GPL). Det här repot innehåller inga spelfiler. Command &
-Conquer och Red Alert är varumärken som tillhör Electronic Arts Inc., och skärmbilderna visar
-spelgrafik som ägs av Electronic Arts. VERA20K har ingen koppling till och stöds inte av Electronic Arts.
+Copyright © 2026 Halvor Nikolai Rusten och VERA20K:s bidragsgivare.
+Licensierat under [GPLv3](LICENSE-GPL) med [ytterligare villkor](LEGAL.md#additional-terms).
+Du behöver spelfilerna från ditt eget exemplar av
+Red Alert 2: Yuri's Revenge.
+Command & Conquer och Red Alert är varumärken som tillhör Electronic Arts Inc., och skärmbilderna och
+appikonen, Red Alert 2:s röda stjärna, visar spelgrafik som ägs av Electronic Arts. VERA20K har
+ingen koppling till och stöds inte av Electronic Arts.
+
+This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
+
+This product includes software developed by the [Phobos Developers](docs/phobos.md#original-project-and-authors).
+
+**Läs [den juridiska informationen](LEGAL.md) innan du delar, säljer eller forkar VERA20K.**
+
+## Dokumentation
+
+- [WebAssembly-förhandsversion](docs/wasm.md): ett valfritt enspelarbygge som körs i webbläsaren.
+- [Moddningsguide](docs/modding.md): vad moddar kan och inte kan göra och hur VERA20K skiljer sig från originalspelet.
+- [INI-profiler](docs/ini-roots.md): välja regel-, grafik- och AI-filer.
+- [Ares](docs/ares.md), [Phobos](docs/phobos.md) och [NPatch](docs/npatch.md): stöd för tilläggen och deras begränsningar.
+- [Motoröversikt](docs/index.md): kodens upplägg och hur motorns delar hänger ihop.
+- [Utvecklarverktyg](tools/README.md): byggen, tester och granskning av spelresurser.
+- [Karttester](tools/map_observation.md): skriptade scenarier, skärmbilder och observationer av matcher.
+- [Jämförelser med originalet](tools/native_oracle.md): jämföra beteendet med originalspelet.
+- [Arbetsflöde i Ghidra](docs/ghidra-workflow.md): undersöka originalmotorn.
 
 Översättning av [README.md](README.md); håll den uppdaterad i takt med den engelska versionen.

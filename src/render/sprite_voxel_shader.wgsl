@@ -11,7 +11,8 @@
 //
 // Bind groups:
 //   group 0: camera uniform
-//   group 1: atlas (R8Uint)
+//   group 1: atlas (R8Uint), and VERA's HD page beside it (R8Uint, 1x1 when
+//   the page has none)
 //   group 2: palette (Rgba8UnormSrgb) + house_ramp (Rgba8UnormSrgb) + sampler
 //   (sRGB format → sampler returns linear RGB; the tint is applied after
 //   re-encoding to sRGB, the space gamemd's LightConvert scales in)
@@ -25,12 +26,16 @@ struct Camera {
     world_height: f32,
     pad1: f32,
     native_z_origin_y: f32,
-    native_z_pad: f32,
+    native_z_pan: f32,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
 
 @group(1) @binding(0) var atlas: texture_2d<u32>;
+// VERA-only, experimental (docs/zoom-one-pass.md): the page's pictures at
+// twice the resolution (`vxl_raster::VxlHd`, `UnitAtlas::upload`), 0 where a
+// picture has none; a 1x1 placeholder on a page without any.
+@group(1) @binding(1) var atlas_hd: texture_2d<u32>;
 
 @group(2) @binding(0) var palette: texture_2d<f32>;
 @group(2) @binding(1) var house_ramp: texture_2d<f32>;
@@ -41,7 +46,8 @@ struct Instance {
     @location(1) size: vec2f,
     @location(2) uv_origin: vec2f,
     @location(3) uv_size: vec2f,
-    @location(4) depth: f32,
+    // No `depth` (location 4): fs_main writes frag_depth itself, and WebGL2
+    // has room for 15 inputs beside `vertex_index`.
     @location(5) tint: vec3f,
     @location(6) alpha: f32,
     @location(7) remap_row: u32,
@@ -93,12 +99,11 @@ fn vs_main(
     );
 
     let local: vec2f = quad_pos[idx];
-    let is_zoomed: bool = abs(camera.zoom - 1.0) >= 0.001;
-    let pad: f32 = select(0.0, 0.5 / camera.zoom, is_zoomed);
-    let raw_pos: vec2f = (instance.position - vec2f(pad, pad)
-        + local * (instance.size + vec2f(pad * 2.0, pad * 2.0))
-        - camera.camera_pos) * camera.zoom;
-    let pixel_pos: vec2f = select(raw_pos, floor(raw_pos + vec2f(0.5, 0.5)), !is_zoomed);
+    // Snap the corners to whole world pixels, then scale by the zoom: each
+    // world pixel is one zoom-sized block (docs/zoom-one-pass.md), the same
+    // rounding as the other tactical blitters; at zoom 1 the plain rounding.
+    let pixel_pos: vec2f = world_block_corner(instance.position + local * instance.size
+        - camera.camera_pos);
 
     // Convert pixel to clip space (matches batch_shader convention).
     let clip_x: f32 = (pixel_pos.x / camera.screen_size.x) * 2.0 - 1.0;
@@ -133,58 +138,19 @@ fn vs_main(
 
 
 fn native_candidate(in: VertexOutput) -> i32 {
-    let camera_row: i32 = i32(round(camera.camera_pos.y + camera.native_z_origin_y));
-    var rect_top: f32 = in.rect_top_height.x;
-    var height: i32 = max(i32(round(in.rect_top_height.y)), 1);
-    var gradient: u32 = in.z_gradient & 0xFFu;
-    var z_adjust: i32 = i32(round(in.z_adjust));
-    // Unit final composite 0x73B140: full-width upper h-16 then bottom 16,
-    // seeded independently by Standard_SHP_blitter. A shared rectangle across
-    // hull/turret/barrel makes their depth decision identical at every pixel.
-    // Retain full quads/UVs so the split introduces no extra zoom-padding edge.
-    if ((in.z_gradient & 0x400u) != 0u) {
-        rect_top = round(rect_top);
-        if (height > 16) {
-            let boundary: f32 = rect_top + f32(height - 16);
-            if (in.world_pos.y < boundary) {
-                height = height - 16;
-                gradient = 0u;
-                z_adjust = z_adjust - 5;
-            } else {
-                rect_top = boundary;
-                height = 16;
-                gradient = 2u;
-            }
-        }
-        // fx_params.w is this voxel body's tactical clip height in world
-        // pixels, supplied from the actual scissor. Zero retains the whole
-        // viewport for offscreen callers. Do not bake the sidebar/footer size
-        // into this shader or infer it from atlas storage padding.
-        let clip_height: f32 = select(
-            camera.screen_size.y / camera.zoom,
-            in.fx_params.w,
-            in.fx_params.w > 0.0,
-        );
-        let region_top: f32 = rect_top;
-        let region_bottom: f32 = rect_top + f32(height);
-        let bottom: f32 = min(region_bottom, f32(camera_row) + round(clip_height));
-        rect_top = max(rect_top, f32(camera_row));
-        height = i32(bottom - rect_top);
-        // VERA zoom padding belongs to the full quad. Re-testing untouched
-        // natural edges against a smooth interpolant can discard a padded
-        // source row through rounding (observed at 2x). Only actual tactical
-        // clip intersections cut coverage; the existing row clamp owns natural
-        // edges. Native 1x geometry and split/depth selection are unchanged.
-        if (height <= 0
-            || (rect_top > region_top && in.world_pos.y < rect_top)
-            || (bottom < region_bottom && in.world_pos.y >= bottom)) {
-            discard;
-        }
+    // fx_params.w is this voxel body's tactical clip height in world pixels,
+    // supplied from the actual scissor. Zero retains the whole viewport for
+    // offscreen callers. Do not bake the sidebar/footer size into this
+    // shader or infer it from atlas storage padding.
+    let view_top: f32 = camera.camera_pos.y + camera.native_z_origin_y;
+    let candidate: vec2i = unit_composite_candidate(in.rect_top_height, in.world_pos.y,
+        in.z_gradient, in.z_adjust,
+        view_rows(view_top, in.fx_params.w, camera.screen_size.y / camera.zoom),
+        native_z_origin_row(view_top, camera.native_z_pan));
+    if (candidate.y == 0) {
+        discard;
     }
-    let screen_top: i32 = i32(round(rect_top)) - camera_row;
-    let row: i32 = clamp(i32(floor(in.world_pos.y - rect_top)), 0, height - 1);
-    let z: i32 = native_row_z(gradient, screen_top, height, z_adjust, row);
-    return z;
+    return candidate.x;
 }
 
 // PackedSpriteGpu keeps this shared prefix up to apply_fx; source-palette
@@ -192,11 +158,31 @@ fn native_candidate(in: VertexOutput) -> i32 {
 // The global Convert (Init_Game52BFCE; VoxelAnim749E5A) reads UNITSNO
 // directly, including indices16..31. The ordinary and packed blitters share
 // this selection so representation cannot introduce a house substitution.
+// Both tables are Rgba8Unorm: the result is the encoded colour.
 fn voxel_source_rgb(index: u32, remap_row: u32, source_palette: u32) -> vec3f {
     if source_palette == 0u && index >= 16u && index < 32u {
         return textureLoad(house_ramp, vec2i(i32(index - 16u), i32(remap_row)), 0).rgb;
     }
     return textureLoad(palette, vec2i(i32(index), i32(source_palette)), 0).rgb;
+}
+
+// The palette index at `uv`. VERA-only, experimental (docs/zoom-one-pass.md):
+// while the camera zooms in (only the one-pass battlefield draws with a zoom
+// above 1) a page with an HD page reads the HD index there instead, so a
+// model with more voxels than its 1x picture has pixels shows them. The 1x
+// picture keeps the silhouette: a 1x hole stays a hole, and an HD hole shows
+// the 1x index. Palette, house ramp, light and Z are the 1x pixel's. Before
+// `apply_fx`: the packed voxel raster shares this prefix (`terrain_packed_voxel.wgsl`).
+fn voxel_byte_at(uv: vec2f) -> u32 {
+    let atlas_size: vec2f = vec2f(textureDimensions(atlas));
+    let byte = textureLoad(atlas, vec2i(uv * atlas_size), 0).r;
+    let hd_size = textureDimensions(atlas_hd);
+    if byte == 0u || camera.zoom <= 1.0 || hd_size.x <= 1u {
+        return byte;
+    }
+    let hd_coord = vec2i(clamp(uv * vec2f(hd_size), vec2f(0.0), vec2f(hd_size) - 1.0));
+    let hd = textureLoad(atlas_hd, hd_coord, 0).r;
+    return select(byte, hd, hd != 0u);
 }
 
 fn apply_fx(color: vec4f, _flags: u32, params: vec4f) -> vec4f {
@@ -219,7 +205,8 @@ fn apply_fx(color: vec4f, _flags: u32, params: vec4f) -> vec4f {
 // RA2_DEBUG_DEPTH_VIEW (camera.pad1 > 0.5): depth as grey, wrapping every
 // 128 world rows, so depth ordering can be read off a screenshot.
 fn debug_depth_color(depth: f32) -> vec4f {
-    let rows: f32 = world_row_from_native_depth(depth, camera.camera_pos.y + camera.native_z_origin_y);
+    let rows: f32 = world_row_from_native_depth(depth,
+        native_z_origin_row(camera.camera_pos.y + camera.native_z_origin_y, camera.native_z_pan));
     let g: f32 = fract(rows / 128.0);
     return vec4f(g, g, g, 1.0);
 }
@@ -229,6 +216,14 @@ struct FragOutput {
     @builtin(frag_depth) depth: f32,
 };
 
+fn voxel_byte(in: VertexOutput) -> u32 {
+    return voxel_byte_at(in.atlas_uv);
+}
+
+// The Z-read pipeline. A candidate above 65535 never draws and a negative
+// one always does (signed compare; zsprite_shader.wgsl `fs_main`), here
+// tested as 0. merge_passes replays an opaque body that can reach either
+// through the signed manual compare (`voxel_needs_manual_depth`).
 @fragment
 fn fs_main(in: VertexOutput) -> FragOutput {
     // Unit73BEA4..73BF7B intersects the caller clip with the retained +3CA
@@ -238,17 +233,34 @@ fn fs_main(in: VertexOutput) -> FragOutput {
     if ((in.fx_flags & 128u) != 0u && in.world_pos.y >= in.sinking_row) {
         discard;
     }
-    let atlas_size: vec2f = vec2f(textureDimensions(atlas));
-    let atlas_coord: vec2i = vec2i(in.atlas_uv * atlas_size);
-    let byte: u32 = textureLoad(atlas, atlas_coord, 0).r;
-
+    let byte = voxel_byte(in);
     // Color 0 = transparent (matches gamemd visibility-map invariant).
     if (byte == 0u) {
         discard;
     }
+    let z = native_candidate(in);
+    if (z > 65535) {
+        discard;
+    }
+    return voxel_pixel(in, byte, max(z, 0));
+}
 
+// The colour/A-only pipeline (compare Always): no Z decision to make.
+@fragment
+fn fs_unread(in: VertexOutput) -> FragOutput {
+    if ((in.fx_flags & 128u) != 0u && in.world_pos.y >= in.sinking_row) {
+        discard;
+    }
+    let byte = voxel_byte(in);
+    if (byte == 0u) {
+        discard;
+    }
+    return voxel_pixel(in, byte, native_candidate(in));
+}
+
+fn voxel_pixel(in: VertexOutput, byte: u32, z: i32) -> FragOutput {
     var out: FragOutput;
-    out.depth = stored_native_depth(native_candidate(in));
+    out.depth = stored_native_depth(z);
 
     // Ground shadow stencil (FX_SHADOW = 1 << 6): every non-zero atlas byte
     // darkens the destination. The native darken blitter halves the encoded

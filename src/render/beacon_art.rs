@@ -5,9 +5,11 @@
 //! `BeaconClass::Draw 0x00430250` (tactical) and `0x00430650` (radar) blit
 //! them through the owning House's ColorScheme Convert (`ColorScheme+0x30C`,
 //! `0x004302EE`, `0x004306ED`) at brightness 1000 with flags `0x600`:
-//! centred, with no A-buffer and no Z. That Convert's palette is TEMPERAT.PAL
-//! with indices 16..31 replaced by the House's ramp
-//! (`ColorScheme__Constructor 0x0068C710`).
+//! centred, with no A-buffer and no Z. Init_Theater loads the theater's
+//! `UNIT%s.PAL` into `0x00886380` (`0x00534CB2..0x00534CD9`) and rebuilds
+//! every scheme's Convert from it (`0x00534D77` -> `0x0068C860`), so that
+//! Convert's palette is the unit palette with indices 16..31 replaced by the
+//! House's ramp (`ColorScheme__BuildRampPalette 0x0068C3B0`).
 //!
 //! ## Dependency rules
 //! - Part of render/ — the caller supplies the visible records.
@@ -17,7 +19,9 @@ use crate::assets::pal_file::{Color, Palette};
 use crate::assets::shp_file::ShpFile;
 use crate::render::batch::{BatchRenderer, SpriteInstance};
 use crate::render::palette_light::PaletteLight;
+use crate::render::picture_atlas::PictureSprite;
 use crate::render::selection_overlay::CenteredShapeStrip;
+use crate::render::sidebar_chrome::side_mix_file;
 
 /// One beacon a client draws, in the House-major order of the native loops
 /// (`0x00430AC0`, `0x00431700`).
@@ -31,12 +35,25 @@ pub struct BeaconDraw {
 }
 
 pub struct BeaconArt {
-    /// PBEACON.SHP in each row's ColorScheme Convert.
+    /// PBEACON.SHP in each row's ColorScheme Convert, or VERA's picture
+    /// beside it with its mask's house pixels in the row's ramp.
     tactical: Vec<Option<CenteredShapeStrip>>,
     tactical_frames: u32,
     radar: Option<ShpFile>,
     /// Each row's Convert of every RDRBEACN index at brightness 1000.
     radar_colors: Vec<[[u8; 4]; 256]>,
+    /// VERA-only, experimental (`docs/picture-model-art.md`, "Interface
+    /// art"): `rdrbeacn.png` beside RDRBEACN.SHP at game pixels, drawn in
+    /// place of the SHP's pixels; it needs no SHP.
+    radar_picture: Option<RadarPicture>,
+}
+
+/// `rdrbeacn.png` at game pixels: its canvas and each row's frames with the
+/// row's ramp.
+struct RadarPicture {
+    canvas: [u32; 2],
+    frames: u32,
+    rows: Vec<Vec<Option<PictureSprite>>>,
 }
 
 impl BeaconArt {
@@ -44,19 +61,33 @@ impl BeaconArt {
         self.tactical.len()
     }
 
-    /// `ramps` holds each beacon row's House ramp, in House order.
+    /// `unit_palette` is the theater's unit palette; `ramps` holds each
+    /// beacon row's House ramp, in House order; `sizes` the pictures'
+    /// `PictureSize=` (`render::interface_picture`).
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
         assets: &AssetManager,
+        side_index: i32,
+        ares: bool,
+        unit_palette: Option<&Palette>,
         ramps: &[[Color; 16]],
+        sizes: crate::render::interface_picture::PictureSizes<'_>,
     ) -> Self {
-        let shape = |name| ShpFile::from_bytes(assets.get_ref(name)?).ok();
-        let base = assets
-            .get_ref("temperat.pal")
-            .and_then(|bytes| Palette::from_bytes(bytes).ok());
-        let palettes: Vec<Palette> = base
+        let file = |name: &str| side_mix_file(assets, side_index, ares, name);
+        let shape = |name| {
+            use crate::render::shell_ui_style_assets::{decode_ui_shp, ui_art_candidates};
+            if assets.mod_selected() {
+                ui_art_candidates(assets, name)
+                    .find_map(|asset| decode_ui_shp(asset.bytes).ok())
+                    .or_else(|| decode_ui_shp(side_mix_file(assets, side_index, ares, name)?).ok())
+            } else {
+                ShpFile::from_bytes(side_mix_file(assets, side_index, ares, name)?).ok()
+            }
+        };
+        let palettes: Vec<Palette> = unit_palette
             .map(|base| {
                 ramps
                     .iter()
@@ -64,17 +95,32 @@ impl BeaconArt {
                     .collect()
             })
             .unwrap_or_default();
+        // VERA-only, experimental: the pictures beside the shapes, by name
+        // in the same side MIX lookup (`render::interface_picture`).
+        let picture = |name, shp: Option<&ShpFile>| {
+            let shape = shp.map(crate::render::interface_picture::ArtShape::of_shp);
+            crate::render::interface_picture::find(name, shape, sizes, true, file)?.game_frames()
+        };
         let tactical_shape = shape("pbeacon.shp");
+        let tactical_picture = picture("pbeacon.shp", tactical_shape.as_ref());
         let tactical = palettes
             .iter()
-            .map(|palette| {
-                CenteredShapeStrip::from_shp_on_device(
+            .zip(ramps)
+            .map(|(palette, ramp)| match &tactical_picture {
+                Some(frames) => CenteredShapeStrip::from_picture_on_device(
+                    device,
+                    queue,
+                    batch,
+                    frames,
+                    Some(ramp),
+                ),
+                None => CenteredShapeStrip::from_shp_on_device(
                     device,
                     queue,
                     batch,
                     tactical_shape.as_ref()?,
                     palette,
-                )
+                ),
             })
             .collect();
         let convert = PaletteLight::color_scheme([1000; 3], 1000);
@@ -89,11 +135,44 @@ impl BeaconArt {
                 })
             })
             .collect();
+        let radar = shape("rdrbeacn.shp");
+        let radar_picture = picture("rdrbeacn.shp", radar.as_ref()).map(|frames| RadarPicture {
+            canvas: frames.canvas,
+            frames: frames.frame_count() as u32,
+            rows: ramps
+                .iter()
+                .take(palettes.len())
+                .map(|ramp| {
+                    (0..frames.frame_count())
+                        .map(|frame| {
+                            frames.sprite(
+                                frame,
+                                crate::render::picture_atlas::HouseColor::Baked(ramp),
+                            )
+                        })
+                        .collect()
+                })
+                .collect(),
+        });
+        // 0x00430A2D and 0x00430A97 report each missing shape to the debug
+        // log; play goes on without it.
+        if tactical_shape.is_none() && tactical_picture.is_none() {
+            log::warn!("Failed to load BeaconArt");
+        }
+        if radar.is_none() && radar_picture.is_none() {
+            log::warn!("Failed to load RadarBeaconArt");
+        }
+        let tactical_frames = match (&tactical_picture, &tactical_shape) {
+            (Some(frames), _) => frames.frame_count() as u32,
+            (None, Some(shp)) => shp.frames.len() as u32,
+            (None, None) => 0,
+        };
         Self {
             tactical,
-            tactical_frames: tactical_shape.map_or(0, |shp| shp.frames.len() as u32),
-            radar: shape("rdrbeacn.shp"),
+            tactical_frames,
+            radar,
             radar_colors,
+            radar_picture,
         }
     }
 
@@ -125,12 +204,46 @@ impl BeaconArt {
         center: (i32, i32),
         mut put: impl FnMut((i32, i32), [u8; 4]),
     ) {
+        if let Some(picture) = &self.radar_picture {
+            let Some(index) = radar_frame(picture.frames, frame) else {
+                return;
+            };
+            let Some(sprite) = picture
+                .rows
+                .get(house)
+                .and_then(|sprites| sprites.get(index))
+                .and_then(Option::as_ref)
+            else {
+                return;
+            };
+            // The SHP's convert at brightness 1000, on the picture's colours.
+            let convert = PaletteLight::color_scheme([1000; 3], 1000);
+            let origin = (
+                center.0 - (picture.canvas[0] / 2) as i32 + sprite.origin[0] as i32,
+                center.1 - (picture.canvas[1] / 2) as i32 + sprite.origin[1] as i32,
+            );
+            let width = sprite.size[0] as usize;
+            for (offset, &index) in sprite.indices.iter().enumerate() {
+                if index != 0 {
+                    let rgb = &sprite.rgba[offset * 4..offset * 4 + 3];
+                    let word = convert.rgb565([rgb[0], rgb[1], rgb[2]], index, 127);
+                    let [r, g, b] = crate::render::native_surface_format::RGB565.unpack_rgb8(word);
+                    let pixel = (
+                        origin.0 + (offset % width) as i32,
+                        origin.1 + (offset / width) as i32,
+                    );
+                    put(pixel, [r, g, b, 255]);
+                }
+            }
+            return;
+        }
         let (Some(shp), Some(colors)) = (self.radar.as_ref(), self.radar_colors.get(house)) else {
             return;
         };
-        let Some(shape) =
-            radar_frame(shp.frames.len() as u32, frame).and_then(|i| shp.frames.get(i))
-        else {
+        let Some(index) = radar_frame(shp.frames.len() as u32, frame) else {
+            return;
+        };
+        let Some(shape) = shp.frames.get(index) else {
             return;
         };
         let origin = (
@@ -165,7 +278,7 @@ fn radar_frame(frames: u32, counter: u32) -> Option<usize> {
     (frame < frames).then_some(frame as usize)
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
 
@@ -177,5 +290,25 @@ mod tests {
         assert_eq!(radar_frame(5, 24), Some(4));
         assert_eq!(radar_frame(5, 25), None);
         assert_eq!(radar_frame(5, 40), Some(0));
+    }
+
+    /// Retail ships PBEACON.SHP and RDRBEACN.SHP only in sidec01.mix and
+    /// sidec02.mix, the side MIX groups Full_Init mounts before
+    /// Init_BeaconArt.
+    #[test]
+    fn retail_beacon_art_comes_from_each_sides_mix_group() {
+        let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        for side in 0..3 {
+            for name in ["pbeacon.shp", "rdrbeacn.shp"] {
+                let shape = side_mix_file(&assets, side, false, name)
+                    .and_then(|bytes| ShpFile::from_bytes(bytes).ok());
+                assert!(
+                    shape.is_some_and(|shp| !shp.frames.is_empty()),
+                    "side {side} {name}"
+                );
+            }
+        }
     }
 }

@@ -1,6 +1,7 @@
 //! First port milestone: run the production core on Horizon before the desktop UI.
 
 mod input;
+mod gamepad;
 #[cfg(all(any(target_os = "horizon", test), not(feature = "client")))]
 mod match_runtime;
 
@@ -55,11 +56,15 @@ unsafe extern "Rust" fn __getrandom_v03_custom(
     dest: *mut u8,
     len: usize,
 ) -> Result<(), getrandom::Error> {
+    // runtime.c's C getrandom() reads libnx's kernel entropy (randomGet).
+    // csrngGetRandomBytes was used here before, but it needs csrngInitialize()
+    // which this process never calls, so every fill failed and rustls/TLS
+    // aborted with "failed to get random bytes" (VERA20K Online unreachable).
     unsafe extern "C" {
-        fn csrngGetRandomBytes(out: *mut u8, size: usize) -> u32;
+        fn getrandom(buf: *mut u8, len: usize, flags: u32) -> isize;
     }
-    let rc = unsafe { csrngGetRandomBytes(dest, len) };
-    if rc == 0 {
+    let got = unsafe { getrandom(dest, len, 0) };
+    if got == len as isize {
         Ok(())
     } else {
         Err(getrandom::Error::UNEXPECTED)
@@ -69,11 +74,13 @@ unsafe extern "Rust" fn __getrandom_v03_custom(
 // The HTTPS provider uses getrandom 0.2; it needs the same platform entropy.
 #[cfg(target_os = "horizon")]
 fn platform_getrandom_02(dest: &mut [u8]) -> Result<(), getrandom_02::Error> {
+    // ring/rustls consume getrandom 0.2; use the same kernel entropy path as
+    // the 0.3 backend (see __getrandom_v03_custom).
     unsafe extern "C" {
-        fn csrngGetRandomBytes(out: *mut u8, size: usize) -> u32;
+        fn getrandom(buf: *mut u8, len: usize, flags: u32) -> isize;
     }
-    let rc = unsafe { csrngGetRandomBytes(dest.as_mut_ptr(), dest.len()) };
-    if rc == 0 {
+    let got = unsafe { getrandom(dest.as_mut_ptr(), dest.len(), 0) };
+    if got == dest.len() as isize {
         Ok(())
     } else {
         Err(getrandom_02::Error::UNSUPPORTED)
@@ -158,7 +165,7 @@ fn core_probe(directory: &Path) -> Result<Vec<String>, Box<dyn std::error::Error
     results.push(format!("simulation_construct=true state_hash={hash:016x}"));
     let mut runtime = vera20k_core::sim::runtime::SimRuntime {
         simulation,
-        resources: vera20k_core::sim::runtime::SimResources::empty(),
+        resources: vera20k_core::sim::runtime::SimResources::empty().into(),
     };
     for _ in 0..16 {
         runtime
