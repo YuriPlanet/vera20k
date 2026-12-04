@@ -428,7 +428,7 @@ pub(crate) fn should_retaliate(
             return false;
         }
         // 0x007089E8..0x00708A26 admits Guard, Area Guard and Patrol.
-        // Attack-move travels on Move and its scans skip passive houses.
+        // Attack-move travels on Move. Outside campaigns its scans skip passive houses.
         // Let the hit itself identify a neutral attacker during that order.
         if !rules.general.player_return_fire && victim.category() != EntityCategory::Structure {
             use crate::sim::mission::MissionType;

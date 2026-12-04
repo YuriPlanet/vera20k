@@ -54,17 +54,6 @@ fn health(sim: &Simulation, id: u64) -> i32 {
         .map_or(0, |unit| unit.health.current())
 }
 
-fn attack(sim: &mut Simulation, rules: &RuleSet, attacker: u64, victim: u64) {
-    assert!(sim.apply_command(
-        "Neutral",
-        &Command::Attack {
-            attacker_id: attacker,
-            target_id: victim
-        },
-        Some(rules)
-    ));
-}
-
 #[test]
 fn a_neutral_map_guard_draws_return_fire_on_guard_and_attack_move() {
     let Some(battle) = retail_battle_rules() else {
@@ -134,7 +123,20 @@ fn a_neutral_map_guard_draws_return_fire_on_guard_and_attack_move() {
             assert!(sim.apply_command("Americans", &route, Some(rules)));
         }
         let defender_start = health(&sim, defender);
-        attack(&mut sim, rules, guard, defender);
+        let neutral_order = if order == MissionType::Guard {
+            // Guard the post. The Rhino must select the player's tank itself.
+            Command::Guard {
+                entity_id: guard,
+                target: Some(TargetKind::Cell(19, 16)),
+            }
+        } else {
+            // Time the hit to the moving tank before it reaches its destination.
+            Command::Attack {
+                attacker_id: guard,
+                target_id: defender,
+            }
+        };
+        assert!(sim.apply_command("Neutral", &neutral_order, Some(rules)));
         let mut fired_back = false;
         let mut arrived = false;
         for _ in 0..600 {
@@ -226,7 +228,6 @@ fn infantry_returns_fire_on_a_slave_freed_to_neutral() {
         .expect("a Conscript within shovel range");
     let slave_start = health(&sim, slave);
     let defender_start = health(&sim, defender);
-    attack(&mut sim, rules, slave, defender);
     let mut fired_back = false;
     for _ in 0..240 {
         let frame = step(&mut sim, rules);
