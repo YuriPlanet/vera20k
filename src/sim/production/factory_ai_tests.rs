@@ -350,7 +350,11 @@ fn without_the_switch_both_war_factories_clone_the_choice() {
 }
 
 fn brutal_factory_fixture() -> (Fixture, u64, u64) {
-    let types = AI_LIMIT_RULES_TAIL
+    brutal_factory_fixture_with(&[])
+}
+
+fn brutal_factory_fixture_with(overrides: &[(&str, &str)]) -> (Fixture, u64, u64) {
+    let mut types = AI_LIMIT_RULES_TAIL
         .replace("[WEAP]\n", "[WEAP]\nOwner=AIHouse\nTechLevel=1\n")
         .replace("2=WEAP\n", "2=WEAP\n3=REF\n")
         .replace("1=TANK2\n", "1=TANK2\n2=HARV\n")
@@ -358,6 +362,10 @@ fn brutal_factory_fixture() -> (Fixture, u64, u64) {
             "Cost=100\n{TAIL}",
             "Cost=900\nOwner=AIHouse\nTechLevel=1\nBuildLimit=1",
         );
+    for &(section, keys) in overrides {
+        let header = format!("[{section}]\n");
+        types = types.replacen(&header, &format!("{header}{keys}\n"), 1);
+    }
     let mut f = fixture_with(&format!(
         "[General]\nBuildSpeed=1\nMultipleFactory=.8\nHarvesterUnit=HARV\nAISlaveMinerNumber=3,3,3\nAIVirtualPurifiers=4,2,0\nPurifierBonus=.25\n\
          [IQ]\nHarvester=0\n[Countries]\n0=AIHouse\n[AIHouse]\nSide=Nod\n{types}\n\
@@ -579,6 +587,240 @@ fn brutal_vera_finishes_its_partly_paid_tank_at_a_surviving_factory() {
             .in_limbo()
     );
     assert_eq!(f.sim.houses[&f.owner].economy().spent_credits(), 900);
+}
+
+#[test]
+fn losing_a_prerequisite_refunds_only_the_commanders_own_active_order() {
+    for commander_order in [true, false] {
+        let (mut f, first, second) = brutal_factory_fixture_with(&[("TANK", "Prerequisite=PLAIN")]);
+        let lab = f
+            .sim
+            .spawn_object("PLAIN", "AIHouse", 20, 15, 0, &f.rules)
+            .unwrap();
+        let cash = f.sim.houses[&f.owner].economy().available_money();
+        if commander_order {
+            ai_limit_visit(&mut f, first);
+            ai_limit_visit(&mut f, second);
+        } else {
+            super::super::enqueue_by_type(
+                &mut f.sim,
+                &f.rules,
+                f.owner,
+                "TANK",
+                &mut FrameEffects::default(),
+                false,
+            )
+            .unwrap();
+        }
+        let category = ProductionCategory::Vehicle;
+        let holder = FactoryHolder::House(f.owner, category);
+        let order = f
+            .sim
+            .production
+            .factories()
+            .factory(holder)
+            .expect("the lab admits the tank");
+        let product = order.object().unwrap().entity_id.unwrap();
+        for frame in 1..=u32::from(order.step_rate_frames()) * 20 {
+            f.sim
+                .production
+                .edit_factories()
+                .step_all(&mut f.sim.houses, frame);
+        }
+        let paid = cash - f.sim.houses[&f.owner].economy().available_money();
+        assert!((1..900).contains(&paid));
+        assert_eq!(
+            f.rules
+                .object("TANK")
+                .unwrap()
+                .prerequisite
+                .as_slice()
+                .len(),
+            1
+        );
+        f.sim.uninit_with_rules(lab, &f.rules);
+        assert!(!super::super::owns_prerequisites(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.rules,
+            &f.sim.houses[&f.owner],
+            f.rules.object("TANK").unwrap()
+        ));
+        assert!(f.sim.houses[&f.owner].tech_recheck_pending());
+        assert!(
+            f.sim
+                .recheck_house_tech_tree(f.owner, &f.rules, &mut FrameEffects::default())
+                .is_empty()
+        );
+        let remaining = f
+            .sim
+            .production
+            .factories()
+            .view(f.owner, category)
+            .and_then(|f| f.object)
+            .and_then(|o| o.entity_id);
+        if commander_order {
+            assert!(remaining.is_none());
+            assert_eq!(f.sim.houses[&f.owner].economy().available_money(), cash);
+        } else {
+            assert_eq!(remaining, Some(product));
+            assert_eq!(
+                f.sim.houses[&f.owner].economy().available_money(),
+                cash - paid
+            );
+        }
+    }
+}
+
+#[cfg(tests_sim_c_g)]
+#[test]
+fn a_script_veto_advances_the_commander_to_a_permitted_order() {
+    let extra = [
+        ("TANK2", "Owner=AIHouse\nTechLevel=1"),
+        ("PLAIN", "Owner=AIHouse\nTechLevel=1"),
+        ("YARD", "Owner=AIHouse\nTechLevel=1"),
+    ];
+    for denied in ["TANK", "PLAIN"] {
+        let (mut f, first, second) = brutal_factory_fixture_with(&extra);
+        let handle = f.rules.type_handle(denied).unwrap().0;
+        f.sim
+            .install_ext_module(
+                &f.rules,
+                crate::sim::ext_modules::ModuleSource::Map,
+                &crate::sim::ext_modules::veto_queued_type_for_test(handle),
+            )
+            .unwrap();
+        f.sim
+            .run_ext_module_phase(&f.rules, None, &mut FrameEffects::default());
+        let (tank, next) = (
+            f.rules
+                .type_array_index(ObjectCategory::Vehicle, "TANK")
+                .unwrap(),
+            f.rules
+                .type_array_index(ObjectCategory::Vehicle, "TANK2")
+                .unwrap(),
+        );
+        let house = f.sim.houses.get_mut(&f.owner).unwrap();
+        if denied == "TANK" {
+            house.vera_commander_mut().unwrap().plan_mut_for_test().unit = vec![tank, next];
+            for factory in [first, second, first, second] {
+                ai_limit_visit(&mut f, factory);
+            }
+            let order = f
+                .sim
+                .production
+                .factories()
+                .view(f.owner, ProductionCategory::Vehicle)
+                .unwrap()
+                .object
+                .unwrap();
+            assert_eq!(f.sim.interner.resolve(order.type_id), "TANK2");
+        } else {
+            let plain = f.rules.building_type_index("PLAIN").unwrap();
+            let weap = f.rules.building_type_index("WEAP").unwrap();
+            house.base_plan_mut().set_nodes_for_test(
+                [plain, weap]
+                    .into_iter()
+                    .map(|ty| BasePlanNode {
+                        type_or_control: ty,
+                        packed_cell: 0,
+                        filled: false,
+                        retry_count: 0,
+                    })
+                    .collect(),
+            );
+            house.ai_production_mut().set_for_test(0, plain, true);
+            let yard = f.yard;
+            ai_limit_visit(&mut f, yard);
+            let plan = f.sim.houses[&f.owner].base_plan().nodes();
+            assert_eq!(
+                (plan[0].type_or_control, plan[1].type_or_control),
+                (weap, plain)
+            );
+            assert!(
+                f.sim
+                    .production
+                    .factories()
+                    .view(f.owner, ProductionCategory::Building)
+                    .is_none()
+            );
+        }
+    }
+}
+
+#[test]
+fn finished_structures_use_the_stock_or_ares_ready_cameo_power_rule() {
+    for ares in [false, true] {
+        let _read_mode = crate::rules::ares_switch::read_ares_way(ares);
+        let marker = if ares { "ImmuneToAbduction=yes\n" } else { "" };
+        let types = RULES
+            .replace("[YARD]\n", "[YARD]\nOwner=AIHouse\nPower=-10\n")
+            .replace(
+                "[PLAIN]\n",
+                &format!("[PLAIN]\nOwner=AIHouse\nTechLevel=1\n{marker}"),
+            );
+        let mut f = fixture_with(&format!(
+            "[Countries]\n0=AIHouse\n[AIHouse]\nSide=Nod\n{types}"
+        ));
+        assert_eq!(f.rules.ares_form(), ares);
+        f.sim.intern_rule_type_ids(&f.rules);
+        f.sim.resolve_type_handles(&f.rules);
+        let plain = f.rules.building_type_index("PLAIN").unwrap();
+        let house = f.sim.houses.get_mut(&f.owner).unwrap();
+        house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+        house.play_ai_profile(crate::rules::vera_ai::AiProfile::Vera, &f.rules, 0, 0);
+        house.set_base_center((12, 12));
+        house.ai_production_mut().set_for_test(0, plain, true);
+        let yard = f.yard;
+        ai_limit_visit(&mut f, yard);
+        let product = f
+            .sim
+            .production
+            .factories()
+            .view(f.owner, ProductionCategory::Building)
+            .expect("online yard started the building")
+            .object
+            .unwrap()
+            .entity_id
+            .unwrap();
+        f.sim.production.edit_factories().complete_now(
+            &mut f.sim.houses,
+            f.sim.session.binary_frame(),
+            f.owner,
+            super::super::factory::ALL_FACTORY_KINDS,
+        );
+        assert!(
+            f.sim
+                .go_building_offline(yard, &f.rules, &mut FrameEffects::default())
+        );
+        ai_limit_visit(&mut f, yard);
+        assert_eq!(
+            f.sim
+                .substrate
+                .entities
+                .get(product)
+                .unwrap()
+                .lifecycle
+                .in_limbo(),
+            ares
+        );
+        if ares {
+            assert!(
+                f.sim
+                    .go_building_online(yard, &f.rules, &mut FrameEffects::default())
+            );
+            ai_limit_visit(&mut f, yard);
+            assert!(
+                !f.sim
+                    .substrate
+                    .entities
+                    .get(product)
+                    .unwrap()
+                    .lifecycle
+                    .in_limbo()
+            );
+        }
+    }
 }
 
 #[test]

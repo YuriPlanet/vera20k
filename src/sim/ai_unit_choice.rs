@@ -55,7 +55,6 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::trigger_runtime::TriggerRuntime;
-#[cfg(all(test, tests_sim_a_b))]
 use crate::sim::world::Simulation;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::cost_of;
@@ -277,6 +276,7 @@ pub(crate) fn choose(
             rules,
             owner,
             kind,
+            None,
         ),
         None => {
             let candidates = candidates(
@@ -309,6 +309,35 @@ pub(crate) fn choose(
     }
 }
 
+/// After an actual order refusal, try the next payable type in the plan.
+pub(crate) fn advance_refused_choice(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    kind: UnitChoiceKind,
+) {
+    let refused = sim.houses[&owner].ai_unit_choices().get(kind);
+    let next = commander_choice(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.scenario_rng,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        rules,
+        owner,
+        kind,
+        Some(refused),
+    );
+    if let Some(house) = sim.houses.get_mut(&owner) {
+        house.ai_unit_choices_mut().set(kind, next.unwrap_or(-1));
+    }
+}
+
 /// VERA improvement: the first type of VERA AI's commander's plan for
 /// `kind` the house can build and pay for (`sim::vera_commander`); none
 /// leaves the factory waiting. Of the plan's choices about equally good,
@@ -333,6 +362,7 @@ fn commander_choice(
     rules: &RuleSet,
     owner: InternedId,
     kind: UnitChoiceKind,
+    after_refusal: Option<i32>,
 ) -> Option<i32> {
     let plan = houses.get(&owner)?.vera_commander()?.plan();
     let lists: [Option<UnitChoiceKind>; 2] = match kind {
@@ -377,6 +407,23 @@ fn commander_choice(
             ) && cost_of(interner, houses, owner, object, rules) <= money.saturating_sub(reserve)
         })
     };
+    if let Some(refused) = after_refusal {
+        // Cycling through the current plan lets several vetoes make progress.
+        // A later order or a new plan can still choose the refused type.
+        let ranked = lists
+            .into_iter()
+            .flatten()
+            .flat_map(|k| plan.choices(k).iter().copied());
+        let next = ranked
+            .clone()
+            .position(|index| index == refused)
+            .map_or(0, |i| i + 1);
+        return ranked
+            .clone()
+            .skip(next)
+            .chain(ranked.take(next))
+            .find(|&index| index != refused && payable(index));
+    }
     for list_kind in lists.into_iter().flatten() {
         let list = plan.choices(list_kind);
         let (lead, near) = plan.spread(list_kind);

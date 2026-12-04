@@ -103,7 +103,7 @@ pub(crate) use self::can_build::find_factory;
 pub(crate) use self::can_build::object_find_factory;
 pub(crate) use self::can_build::player_factory_for_new_order;
 pub use self::can_build::{AresObjectFactory, ares_object_factory, can_select_factory_primary};
-pub use self::can_build::{CanBuild, primary_factory_category};
+pub use self::can_build::{CanBuild, primary_factory_category, ready_cameo_factory};
 pub(crate) use self::can_build::{RequirementStatus, requirements_met};
 pub(crate) use self::can_build::{buildable_by_player, owns_prerequisites};
 pub(crate) use self::can_build::{initialize_factory_primary, toggle_factory_primary};
@@ -118,7 +118,8 @@ pub(in crate::sim) use self::factory_lifecycle::construct_active_factory_fixture
 pub(in crate::sim) use self::factory_lifecycle::release_delivered_mobile;
 pub(in crate::sim) use self::factory_lifecycle::{
     abandon_house_factories, delete_building_factory, detach_building_production,
-    recalculate_strips, refresh_factory_rates_for_house, step_factories, update_factory_queue,
+    recalculate_strips, recheck_commander_orders, refresh_factory_rates_for_house, step_factories,
+    update_factory_queue,
 };
 pub(in crate::sim) use self::production_queue::exit_produced_object;
 pub(crate) use self::production_tech::factory_category_for_building;

@@ -238,15 +238,21 @@ fn exit_finished_object(
     };
     let is_building = product_type.category == ObjectCategory::Building;
     if let FactoryHolder::House(_, _) = holder {
-        let producer = sim
-            .object_find_factory(rules, product, false, true)
-            .or_else(|| {
-                if product_type.category == ObjectCategory::Aircraft {
-                    sim.object_find_factory(rules, product, true, true)
-                } else {
-                    None
-                }
-            });
+        if sim.houses[&owner].tech_recheck_pending()
+            && !super::production_tech::strip_keeps(sim, rules, owner, product_type)
+        {
+            return;
+        }
+        let producer = if is_building {
+            super::ready_cameo_factory(sim, rules, product).flatten()
+        } else {
+            sim.object_find_factory(rules, product, false, true)
+                .or_else(|| {
+                    (product_type.category == ObjectCategory::Aircraft)
+                        .then(|| sim.object_find_factory(rules, product, true, true))
+                        .flatten()
+                })
+        };
         if producer != Some(building) {
             return;
         }
@@ -446,11 +452,33 @@ fn start_factory(
             clear_rejected_choice(&mut sim.houses, owner, object, rules.npatch());
         } else if producer == Some(building)
             && let Some(selection) = ProductionSelection::for_type(rules, object)
-            && super::enqueue_selected(sim, rules, owner, selection, effects, false).is_ok()
         {
-            sim.production
-                .edit_factories()
-                .mark_commander_order(owner, category);
+            if super::enqueue_selected(sim, rules, owner, selection, effects, false).is_ok() {
+                sim.production
+                    .edit_factories()
+                    .mark_commander_order(owner, category);
+            } else if let Some(kind) =
+                UnitChoiceKind::of(object.category, object.naval, rules.npatch())
+            {
+                crate::sim::ai_unit_choice::advance_refused_choice(sim, rules, owner, kind);
+            } else {
+                let node = ai_base_building::find_node(
+                    &sim.substrate,
+                    &sim.session,
+                    &mut sim.houses,
+                    sim.map.overlay_grid.as_ref(),
+                    rules,
+                    owner,
+                    object.base_plan_type_index,
+                    Some(rules.overlay_registry()),
+                );
+                if let Some(house) = sim.houses.get_mut(&owner) {
+                    house.ai_production_mut().clear_building_choice();
+                    if let Some(index) = node {
+                        house.base_plan_mut().move_to_end(index);
+                    }
+                }
+            }
         }
         return;
     }
