@@ -1768,7 +1768,7 @@ mod tests {
         ))
         .unwrap();
         let mut digests = Vec::new();
-        for (host, personal_price) in [(true, 321), (false, 777)] {
+        for (host, personal_price, personal_countries) in [(true, 321, 13), (false, 777, 15)] {
             let dir = audio_test_install(if host {
                 "official-price-host"
             } else {
@@ -1783,8 +1783,9 @@ mod tests {
                 crate::map::source::test_support::make_new_format_mix_bytes(&retail),
             )
             .unwrap();
-            let personal =
-                format!("[VehicleTypes]\n0=TESTTANK\n[TESTTANK]\nCost={personal_price}\n");
+            let personal = format!(
+                "[General]\nPlayableCountries={personal_countries}\n[VehicleTypes]\n0=TESTTANK\n[TESTTANK]\nCost={personal_price}\n"
+            );
             let path = dir
                 .path()
                 .join(if host { "rulesmd.ini" } else { "my-rules.ini" });
@@ -1793,7 +1794,7 @@ mod tests {
             std::fs::write(dir.path().join("my-ai.ini"), "[AI]\nValue=8\n").unwrap();
             let assets =
                 AssetManager::with_mod(dir.path(), None, MediaArchiveMode::STOCK_DIGITAL).unwrap();
-            let assets = if host {
+            let mut assets = if host {
                 assets
             } else {
                 assets
@@ -1806,9 +1807,13 @@ mod tests {
                     })
                     .unwrap()
             };
-            let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+            let npatch = crate::util::npatch_launch::NpatchSetting::On;
+            assets.set_npatch_setting(npatch);
+            let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false)
+                .with_npatch_setting(npatch);
             process.initialize_sources_if_needed(&assets).unwrap();
             process.return_from_loading(assets);
+            assert_eq!(process.playable_countries(), personal_countries);
             let mut setup: crate::skirmish_launch::SkirmishLaunchSession =
                 serde_json::from_value(launch["launch"].clone()).unwrap();
             setup.mode.override_file = "MPBattleMD.ini".into();
@@ -1856,12 +1861,14 @@ mod tests {
                 rules.cost_of(rules.object("TESTTANK").unwrap(), None)
             };
             assert_eq!(price(&mut process, ""), 900);
+            assert_eq!(process.playable_countries(), 9);
             assert_eq!(price(&mut process, "[TESTTANK]\nCost=650\n"), 650);
             let recorded = session.record_room_inis().unwrap().unwrap();
             let saved = serde_json::to_vec(&recorded).unwrap();
             session.leave_network();
             assert!(process.sync_room_inis(&session).unwrap());
             assert_eq!(price(&mut process, ""), personal_price);
+            assert_eq!(process.playable_countries(), personal_countries);
             assert_eq!(std::fs::read_to_string(&path).unwrap(), personal);
             let reopened: crate::rules::room_inis::RecordedRoomRules =
                 serde_json::from_slice(&saved).unwrap();
@@ -1875,9 +1882,11 @@ mod tests {
                 .unwrap();
             process.return_from_loading(manager);
             assert_eq!(price(&mut process, ""), 900);
+            assert_eq!(process.playable_countries(), 9);
             assert_eq!(price(&mut process, "[TESTTANK]\nCost=650\n"), 650);
             process.clear_room_inis();
             assert_eq!(price(&mut process, ""), personal_price);
+            assert_eq!(process.playable_countries(), personal_countries);
             assert_eq!(std::fs::read_to_string(&path).unwrap(), personal);
             assert_eq!(
                 process.manager().unwrap().ini_roots().rules(),
@@ -1896,7 +1905,12 @@ mod tests {
         let build = |label: &str, value: i32| {
             let installation = audio_test_install(label);
             for (file, contents) in [
-                ("rulesmd.ini", format!("[AudioVisual]\nGravity={value}\n")),
+                (
+                    "rulesmd.ini",
+                    format!(
+                        "[General]\nPlayableCountries={value}\n[AudioVisual]\nGravity={value}\n"
+                    ),
+                ),
                 ("artmd.ini", format!("[UNIT]\nFrames={value}\n")),
                 ("aimd.ini", format!("[AI]\nValue={value}\n")),
                 (
@@ -1916,6 +1930,7 @@ mod tests {
         };
         let (_host_dir, mut host) = build("room-ini-host", 13);
         let (guest_dir, mut guest) = build("room-ini-guest", 27);
+        assert_eq!(guest.playable_countries(), 27);
         let local = guest
             .multiplayer_match_rules_digest("battle.ini", true)
             .unwrap();
@@ -1944,6 +1959,7 @@ mod tests {
         session.accept_room_inis(pack.clone()).unwrap();
         for process in [&mut host, &mut guest] {
             assert!(process.sync_room_inis(&session).unwrap());
+            assert_eq!(process.playable_countries(), 13);
             let assets = process.manager().unwrap();
             let ai =
                 retail_sources::select_ai_ini(assets, retail_sources::AiFile::GameFolder).unwrap();
@@ -1996,6 +2012,7 @@ mod tests {
         assert!(guest.sync_room_inis(&session).unwrap());
         session.leave_network();
         assert!(guest.sync_room_inis(&session).unwrap());
+        assert_eq!(guest.playable_countries(), 27);
         assert_eq!(
             guest
                 .multiplayer_match_rules_digest("battle.ini", true)
