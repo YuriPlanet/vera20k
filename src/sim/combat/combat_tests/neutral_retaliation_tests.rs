@@ -231,10 +231,17 @@ fn infantry_returns_fire_on_a_slave_freed_to_neutral() {
     let mut fired_back = false;
     for _ in 0..240 {
         let frame = step(&mut sim, rules);
-        fired_back |= frame
+        if frame
             .fire_events
             .iter()
-            .any(|shot| shot.attacker_id == defender && shot.target == TargetKind::Entity(slave));
+            .any(|shot| shot.attacker_id == defender && shot.target == TargetKind::Entity(slave))
+        {
+            assert!(
+                health(&sim, defender) < defender_start,
+                "the freed slave must hit before the Conscript fires"
+            );
+            fired_back = true;
+        }
         if fired_back && health(&sim, slave) < slave_start {
             break;
         }
