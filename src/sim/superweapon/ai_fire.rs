@@ -124,13 +124,15 @@ impl AiFireArm {
     /// `ares` is [`RuleSet::ares`]: when Ares plays, UnitDelivery takes the
     /// GroundRallyPoint arm; otherwise it has no arm. game.exe's switch
     /// (`AI_TryFireSW @ 0x004F3910`, RA2 Mode: `ra2`) has only the
-    /// MultiMissile, LightningStorm and two ParaDrop arms.
+    /// MultiMissile, LightningStorm and two ParaDrop arms; VERA's Tiberian
+    /// Sun Ion Cannon, a type neither original has, keeps its arm.
     const fn of(kind: SuperWeaponKind, ares: bool, ra2: bool) -> Self {
         if ra2 {
             return match kind {
                 SuperWeaponKind::MultiMissile => Self::MultiMissile,
                 SuperWeaponKind::LightningStorm => Self::LightningStorm,
                 SuperWeaponKind::ParaDrop | SuperWeaponKind::AmerParaDrop => Self::GroundRallyPoint,
+                SuperWeaponKind::IonCannon => Self::IonCannon,
                 _ => Self::None,
             };
         }

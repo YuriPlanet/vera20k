@@ -895,3 +895,21 @@ fn ra2_try_fire_has_no_arm_past_amer_para_drop() {
     assert!(arms[0] >= kinds.len(), "gamemd takes an arm for each");
     assert_eq!(arms[1], 0);
 }
+
+/// VERA's Tiberian Sun Ion Cannon (`Type=IonCannon`, docs/en/ts-ion-cannon.md)
+/// is a type neither game.exe nor gamemd has: RA2 Mode's computers keep
+/// firing it, as game.exe's switch leaves only the original types out.
+#[test]
+fn ra2_mode_keeps_veras_ion_cannon_arm() {
+    for ra2 in [false, true] {
+        assert_eq!(
+            AiFireArm::of(SuperWeaponKind::IonCannon, false, ra2),
+            AiFireArm::IonCannon,
+            "RA2 Mode {ra2}"
+        );
+    }
+    assert_eq!(
+        AiFireArm::of(SuperWeaponKind::PsychicDominator, false, true),
+        AiFireArm::None
+    );
+}
