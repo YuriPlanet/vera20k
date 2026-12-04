@@ -3010,7 +3010,9 @@ fn advance_one_simulation_frame(
                 Err(error) => {
                     let message = format!("Replay failed: {error:#}");
                     log::error!("{message}");
-                    state.external_launch.replace_failure(message);
+                    if !state.frontend.replay_from_shell {
+                        state.external_launch.replace_failure(message);
+                    }
                     return false;
                 }
             }
