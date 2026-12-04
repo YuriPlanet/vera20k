@@ -57,6 +57,7 @@ released_saves! {
     vera_commander_7c6657113: "vera-commander-7c6657113", 0xCB17_F74B, Skirmish;
     ra2_drop_640d23603: "ra2-drop-640d23603", 0xDD5A_65C7, Skirmish;
     ra2_drop_164fa3ba3: "ra2-drop-164fa3ba3", 0xBB2B_A4EA, Skirmish;
+    main_a37147b3f: "main-a37147b3f", 0xC6F9_1C13, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

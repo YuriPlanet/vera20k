@@ -25,6 +25,15 @@ Ares=yes
 
 ## Ares 设置 <a id="the-ares-setting"></a>
 
+Ares 在原版中没有自己的总开关：挂载 `ares.mix` 就会启用它。VERA 沿用 NPatch 的三层：游戏数据总开关、下方的启动设置，以及自动键检测。
+
+```ini
+[General]
+Ares=yes
+```
+
+`[General] Ares=` 是数据总开关。`yes` 即使没有 Ares 键也按默认值启用 Ares；`no` 即使有键也保持关闭；缺省时由键决定。该键只是普通读取，因此它本身的存在从不会开启 Ares；当它作出决定时，日志会点名它。即使 `Ares=no`，已挂载的 `ares.mix` 仍会启用 Ares：它的 INI 已按 Ares 方式读取。
+
 **选项 → 游戏选项 → Ares**（`VERA.INI` 中的 `[VERA] Ares=`）选择一次启动如何对待 Ares。与 mod 一样，它在启动时读取，并保持到下一次启动：
 
 | 设置 | 作用 |
@@ -37,7 +46,7 @@ Ares=yes
 
 存档不记录 Ares 能力；来自带已退役 `ares` 功能的旧构建的存档无法加载。
 
-Ares 与 `phobos`、`npatch` 构建特性组合，每个已实现的功能在它们编入时都必须保持工作。两个扩展触及同一原生位点的规则和模式见 [NPatch 占位](npatch.md#cross-extension-compatibility)。
+Ares 可与每个构建都包含、并由游戏数据开启的 Phobos 和 NPatch 组合；每个已实现功能在它们存在时都必须继续工作。两个扩展触及同一原生位点的规则和模式见 [NPatch](npatch.md#cross-extension-compatibility)。
 
 普通的选中地图离线加载中，Ares 的国家加载字段从保留的国家标识读取。`File.LoadScreenPAL` 和加载文本颜色在 Full_Init 之前绑定；背景文件名和 `LoadScreenText` 标签在其第二次主国家读取之后、Type 重置之前绑定。加载尝试会保留解析出的调色板直到退出，而不是重新打开稍后的国家调色板。CnCNet 的离线路线通过同一读取器接纳国家，而不重放缓存的 shell 设置，也不消耗 PortPool RNG 抽取。战役、观战者和生成地图的呈现保留现有路径；国家行旗帜和状态使用国家呈现链，此支持不保证整帧一致。
 

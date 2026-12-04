@@ -356,6 +356,12 @@ pub(crate) struct RetailOptionsProfile {
     /// the game's data in charge, including `[General] NPatch=`; an unknown
     /// value reads as Auto.
     npatch: crate::util::npatch_launch::NpatchSetting,
+    /// `[VERA] Phobos=Auto|On|Off`: the Phobos extension setting
+    /// (`util::phobos_launch::PhobosSetting`). Read at start, like the other
+    /// extension settings: a change applies from the next start. Auto keeps
+    /// the game's data in charge, including `[General] Phobos=`; an unknown
+    /// value reads as Auto.
+    phobos: crate::util::phobos_launch::PhobosSetting,
     /// `[VERA] RA2Mode=`: the player's saved edition (docs/en/ra2-mode.md).
     /// On, the game plays original Red Alert 2 from the installation's
     /// non-md files (`util::ra2_launch`). Read at start, like the Ares
@@ -544,6 +550,7 @@ impl Default for RetailOptionsProfile {
             ares: crate::util::ares_launch::AresSetting::Auto,
             kratos: crate::util::kratos_launch::KratosSetting::Auto,
             npatch: crate::util::npatch_launch::NpatchSetting::Auto,
+            phobos: crate::util::phobos_launch::PhobosSetting::Auto,
             color_vision: crate::ui::main_menu_dialogs::options::ColorVisionMode::Off,
             hd_art_on: false,
             chat_translation: Default::default(),
@@ -576,7 +583,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 58],
+    pub(crate) vera: [(&'static str, String); 59],
 }
 
 impl RetailOptionsLoad {
@@ -896,6 +903,10 @@ impl RetailOptionsProfile {
             self.npatch = crate::util::npatch_launch::NpatchSetting::from_ini_text(
                 &vera.read_string("NPatch", self.npatch.ini_value(), 16),
             );
+            // Absent keeps the current value; an unknown one reads as Auto.
+            self.phobos = crate::util::phobos_launch::PhobosSetting::from_ini_text(
+                &vera.read_string("Phobos", self.phobos.ini_value(), 16),
+            );
             // Absent keeps the current value; a value this build does not know
             // reads as Off instead of enabling a filter with no matrix.
             self.color_vision =
@@ -1078,6 +1089,7 @@ impl RetailOptionsProfile {
                 ("Ares", self.ares.ini_value().to_string()),
                 ("Kratos", self.kratos.ini_value().to_string()),
                 ("NPatch", self.npatch.ini_value().to_string()),
+                ("Phobos", self.phobos.ini_value().to_string()),
                 ("HdRadar", format_bool(self.hd_radar).to_string()),
                 (
                     "SmoothSidebar",
@@ -1508,6 +1520,9 @@ impl RetailOptionsProfile {
     pub(crate) fn npatch(&self) -> NpatchSetting {
         self.npatch
     }
+    pub(crate) fn phobos(&self) -> crate::util::phobos_launch::PhobosSetting {
+        self.phobos
+    }
     pub(crate) fn ra2_mode(&self) -> bool {
         self.ra2_mode
     }
@@ -1718,6 +1733,11 @@ impl RetailOptionsProfile {
     /// The Options page's NPatch list, read at the next start.
     pub(crate) fn choose_npatch(&mut self, setting: NpatchSetting) {
         self.npatch = setting;
+    }
+
+    /// The Options page's Phobos list, read at the next start.
+    pub(crate) fn choose_phobos(&mut self, setting: crate::util::phobos_launch::PhobosSetting) {
+        self.phobos = setting;
     }
 
     /// The Options page's Graphics API list, read at the next start.

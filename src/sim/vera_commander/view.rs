@@ -231,6 +231,8 @@ pub(crate) struct View {
     /// Bridge repair huts it has seen whose bridge is broken: what an
     /// engineer's cursor offers to mend.
     pub huts: Vec<(u64, (u16, u16))>,
+    /// Empty civilian buildings the first occupant can claim, nearest the base first.
+    pub neutral_garrisons: Vec<(u64, (u16, u16))>,
 }
 
 impl View {
@@ -273,6 +275,16 @@ impl View {
         let mut enemy_objects = Vec::new();
         let mut tech = Vec::new();
         let mut huts = Vec::new();
+        let mut neutral_garrisons = Vec::new();
+        let civilian_owner = if garrisons {
+            crate::sim::world::civilian_side_house(interner, houses, rules).filter(|id| {
+                houses
+                    .get(id)
+                    .is_some_and(|house| house.multiplay_passive())
+            })
+        } else {
+            None
+        };
         for entity in sim.substrate.entities.values() {
             if !entity.is_alive() || entity.in_limbo() {
                 continue;
@@ -390,6 +402,17 @@ impl View {
                 {
                     huts.push((entity.stable_id(), cell));
                 }
+                if Some(entity.owner()) == civilian_owner
+                    && profile.occupy_fire
+                    && entity.passenger_role().occupants().is_empty()
+                    && interner
+                        .object_type(entity.type_ref(), rules)
+                        .is_some_and(|ty| {
+                            crate::sim::passenger::uses_civilian_garrison_ownership(sim, entity, ty)
+                        })
+                {
+                    neutral_garrisons.push((entity.stable_id(), cell));
+                }
                 if enemies.contains(&entity.owner()) {
                     enemy_objects.push(Seen {
                         id: entity.stable_id(),
@@ -449,6 +472,8 @@ impl View {
                     .map(|object| object.cell)
             })
             .or_else(|| own.first().map(|object| object.cell))?;
+        neutral_garrisons.retain(|&(_, cell)| sight.sees(cell));
+        neutral_garrisons.sort_by_key(|&(id, cell)| (distance_sq(cell, base_center), id));
         let mut starts = starts;
         // The house's own start place first.
         if let Some(index) =
@@ -470,6 +495,7 @@ impl View {
             map_size,
             tech,
             huts,
+            neutral_garrisons,
         })
     }
 

@@ -22,6 +22,23 @@ pub struct GeneralRules {
     /// A plain read, not an `npatch_read`: the key selects the extension, so
     /// its mere presence must not turn it on.
     pub npatch_enabled: Option<bool>,
+    /// VERA's explicit Ares master switch, `[General] Ares=`: `Some(true)`
+    /// plays every Ares path with its default values even when no Ares-only
+    /// key is present; `Some(false)` keeps them off. `None` leaves the
+    /// per-game decision to [`AresInputs`](crate::rules::ares_switch::AresInputs).
+    /// A plain read, not an `ares_read`: the key selects the extension, so its
+    /// mere presence must not turn it on. A mounted `ares.mix` still plays
+    /// Ares: its INIs are already read the Ares way.
+    pub ares_enabled: Option<bool>,
+    /// VERA's explicit Kratos master switch, `[General] Kratos=`; the same
+    /// three answers as [`Self::ares_enabled`], decided by
+    /// [`KratosInputs`](crate::rules::kratos_switch::KratosInputs).
+    pub kratos_enabled: Option<bool>,
+    /// VERA's explicit Phobos master switch, `[General] Phobos=`; the same
+    /// three answers, decided by
+    /// [`PhobosInputs`](crate::rules::phobos_switch::PhobosInputs). The Phobos
+    /// pieces still behind the `phobos` build feature stay unbuilt here.
+    pub phobos_enabled: Option<bool>,
     /// `[General] MaxWaypointPathLength`, Rules+90. Constructor665725
     /// writes15; ReadGeneral671DB2..671DCC passes the prior signed value to
     /// ReadInteger5276D0 and stores it unchanged, without a clamp.
@@ -1887,6 +1904,9 @@ impl Default for GeneralRules {
             );
         Self {
             npatch_enabled: None,
+            ares_enabled: None,
+            kratos_enabled: None,
+            phobos_enabled: None,
             max_waypoint_path_length: 15,
             talk_bubble_time: 300,
             flash_frame_time: 7,
@@ -2602,6 +2622,17 @@ impl GeneralRules {
         let npatch_enabled = ini
             .section("General")
             .and_then(|section| section.read_bool_value("NPatch"));
+        // VERA keys; absent keeps each extension's per-key detection. Plain
+        // reads, so writing one alone never turns its extension on.
+        let ares_enabled = ini
+            .section("General")
+            .and_then(|section| section.read_bool_value("Ares"));
+        let kratos_enabled = ini
+            .section("General")
+            .and_then(|section| section.read_bool_value("Kratos"));
+        let phobos_enabled = ini
+            .section("General")
+            .and_then(|section| section.read_bool_value("Phobos"));
         // AI IQ thresholds live in their own [IQ] read.
         let iq = ini.section_or_empty("IQ");
         // gamemd-derived: `RulesClass__ReadIQ @ 0x00674240` reads signed
@@ -2933,6 +2964,9 @@ impl GeneralRules {
             ai_mass_team_phase,
             vera_ai,
             npatch_enabled,
+            ares_enabled,
+            kratos_enabled,
+            phobos_enabled,
             // ReadGeneral 0x0066EDC5..0x0066EE83 reads these into their
             // fields with the current value as default (%-aware ReadDouble).
             hover_height: general.read_int("HoverHeight", defaults.hover_height),

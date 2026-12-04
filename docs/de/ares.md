@@ -25,6 +25,15 @@ Ein so ausgewähltes Spiel liest seine INIs in Ares-Syntax (`+=`-Schlüssel, `[C
 
 ## Die Ares-Einstellung <a id="the-ares-setting"></a>
 
+Ares hat im Original keinen eigenen Hauptschalter: Das Einbinden von `ares.mix` spielt es. VERA folgt den drei Ebenen von NPatch: dem Datenhauptschalter des Spiels, der Starteinstellung unten und der automatischen Schlüsselerkennung.
+
+```ini
+[General]
+Ares=yes
+```
+
+`[General] Ares=` ist der Datenhauptschalter. `yes` spielt Ares mit seinen Standardwerten, auch wenn kein Ares-Schlüssel vorhanden ist; `no` hält sie ausgeschaltet, auch wenn einer vorhanden ist; fehlt er, entscheiden die Schlüssel. Der Schlüssel wird nur gelesen; sein bloßes Vorhandensein schaltet Ares nie ein, und das Protokoll benennt ihn, wenn er entscheidet. Ein eingebundenes `ares.mix` spielt Ares auch unter `Ares=no`: Seine INIs werden bereits auf Ares-Art gelesen.
+
 **Optionen → Spieloptionen → Ares** (`[VERA] Ares=` in VERA.INI) wählt aus, wie ein Start Ares behandelt. Wie der Mod wird er beim Start gelesen und bleibt bis zum nächsten bestehen:
 
 | Einstellung | Was es tut |
@@ -37,7 +46,7 @@ Mit On wird das Originalspiel im Gegensatz zu gamemd überall dort abgespielt, w
 
 Eine Speicherung zeichnet keine Ares-Fähigkeit auf; ein Speicherstand von einem älteren Build mit der eingestellten `ares`-Funktion wird nicht geladen.
 
-Ares wird mit den Build-Funktionen `phobos` und `npatch` kombiniert, und jede implementierte Funktion muss weiterhin funktionieren, wenn sie kompiliert wird. Die Regel und das Muster für zwei Erweiterungen, die eine native Site berühren, sind in [NPatch placeholder](npatch.md#cross-extension-compatibility).
+Ares lässt sich mit Phobos und NPatch kombinieren, die jeder Build enthält und deren Spieldaten sie einschalten; jede implementierte Funktion muss weiterhin funktionieren, wenn sie vorhanden sind. Die Regel und das Muster für zwei Erweiterungen, die eine native Site berühren, stehen in [NPatch](npatch.md#cross-extension-compatibility).
 
 Beim normalen Offline-Laden ausgewählter Karten werden die Felder zum Laden von Ares-Ländern aus der beibehaltenen Länderidentität gelesen. `File.LoadScreenPAL` und die Ladetextfarbe werden vor Full_Init gebunden; der Hintergrunddateiname und die Labels `LoadScreenText` werden nach dem zweiten primären Länderlesen und vor dem Zurücksetzen des Typs gebunden. Beim Ladeversuch bleibt die aufgelöste Palette erhalten, bis sie gelöscht wird, anstatt eine spätere Länderpalette erneut zu öffnen. Die Offline-Route von CnCNet lässt Länder über denselben Reader zu, ohne zwischengespeicherte Shell-Einstellungen erneut abzuspielen oder eine PortPool-RNG-Zeichnung zu verbrauchen. Kampagne, Beobachter und generierte Kartendarstellung behalten ihre bisherigen Pfade; Länderzeilenflaggen und -status verwenden die Länderpräsentationskette, und diese Unterstützung zertifiziert nicht die Parität über den gesamten Frame.
 

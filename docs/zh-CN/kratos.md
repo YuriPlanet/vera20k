@@ -25,8 +25,16 @@ VERA20K 正在用 Rust 原生移植 [Kratos PP](https://github.com/ChrisLv-CN/Kr
 
 ## Kratos 设置
 
-Kratos PP 没有总开关：装上 `Kratos.dll` 就生效，连它的默认值一起。VERA 没有 DLL，所以在
-选项界面的扩展页提供一个启动级设置：VERA.INI 的 `[VERA] Kratos=Auto|On|Off`。
+Kratos PP 没有总开关：安装 `Kratos.dll` 就会启用它，连默认值一起。VERA 没有 DLL，因此开关沿用 NPatch 的三层：游戏数据总开关 `[General] Kratos=`、下方的启动设置，以及上面的自动键检测。
+
+```ini
+[General]
+Kratos=yes
+```
+
+`[General] Kratos=` 是数据总开关。`yes` 即使没有 Kratos 键也按默认值启用 Kratos；`no` 即使有键也保持关闭；缺省时由键决定。该键只是普通读取，因此它本身的存在从不会开启 Kratos；当它作出决定时，日志会点名它。
+
+选项界面的扩展页提供启动设置：VERA.INI 的 `[VERA] Kratos=Auto|On|Off`。
 
 - **Auto**（默认）：由游戏数据决定（上面的键）。
 - **On**：每局都启用 Kratos，因此只依赖 Kratos 默认值（比如卧倒时 `Z=20`）的模组，不写键也能拿到。
