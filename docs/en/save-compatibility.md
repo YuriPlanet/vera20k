@@ -148,11 +148,11 @@ control back. Layout `0x9528E5DF` also stores the NPatch side rules from
 layout `0xE1B26E8B`. Both earlier layouts can resume their original factory
 orders and progress.
 
-Layout `0xB7E15F39` adds each BuildingType's base defense values, which
-RA2 Mode derives from its weapons after every Rules pass
-(`ProcessedType::ra2_base_defense`, [RA2 Mode](ra2-mode.md)). Every older
+The `7f10b24a6` writer's layout `0xB7E15F39` adds each BuildingType's base
+defense values, which RA2 Mode derives from its weapons after every Rules
+pass (`ProcessedType::ra2_base_defense`, [RA2 Mode](ra2-mode.md)). Every older
 save converts with zeros, the values those games read. A build before this
-layout cannot load its saves.
+writer cannot load its saves.
 
 Run the menu and compatibility tests with this command.
 
