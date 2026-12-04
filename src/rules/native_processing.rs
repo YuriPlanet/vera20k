@@ -18,6 +18,7 @@ use crate::rules::object_type::ObjectCategory;
 #[cfg(test)]
 use crate::rules::projectile_type::ProjectileArtState;
 use crate::rules::ruleset::RuleSet;
+use crate::util::phobos_launch::PhobosSetting;
 #[cfg(test)]
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -307,6 +308,30 @@ pub struct RulesLayerStack {
     phobos_setting: crate::util::phobos_launch::PhobosSetting,
 }
 
+/// Whether the Phobos image swap may act while these Rules layers are read.
+///
+/// `layers` must run from the last layer to the first, since a later
+/// `[General] Phobos=` replaces an earlier one. The launch setting is the
+/// outer answer. Under Auto, an absent master switch leaves the `ArtImageSwap`
+/// key itself to decide; a master switch that says `no` keeps the swap off.
+pub(crate) fn phobos_art_image_swap_from_layers<'a>(
+    setting: PhobosSetting,
+    mut layers: impl Iterator<Item = &'a IniFile>,
+) -> bool {
+    match setting {
+        PhobosSetting::On => true,
+        PhobosSetting::Off => false,
+        PhobosSetting::Auto => {
+            let master = layers.find_map(|layer| {
+                layer
+                    .section("General")
+                    .and_then(|section| section.read_bool_value("Phobos"))
+            });
+            master != Some(false)
+        }
+    }
+}
+
 impl RulesLayerStack {
     pub fn new(rulesmd: IniFile) -> Self {
         Self {
@@ -395,20 +420,10 @@ impl RulesLayerStack {
     /// master switch decides, and an absent one leaves the key itself to turn
     /// Phobos on (the image swap is only read when its own key is on).
     fn phobos_art_image_swap(&self) -> bool {
-        use crate::util::phobos_launch::PhobosSetting;
-        match self.phobos_setting {
-            PhobosSetting::On => true,
-            PhobosSetting::Off => false,
-            PhobosSetting::Auto => {
-                let master = self.layers.iter().rev().find_map(|layer| {
-                    layer
-                        .ini
-                        .section("General")
-                        .and_then(|section| section.read_bool_value("Phobos"))
-                });
-                master != Some(false)
-            }
-        }
+        phobos_art_image_swap_from_layers(
+            self.phobos_setting,
+            self.layers.iter().rev().map(|layer| &layer.ini),
+        )
     }
 
     pub fn push(&mut self, kind: RulesLayerKind, ini: IniFile) {
@@ -926,10 +941,12 @@ pub(crate) fn process_native_campaign_rules_prepass(
     fixed_eva: &EvaRegistry,
     fixed_sounds: &SoundRegistry,
     npatch_fixes: bool,
+    phobos_art_image_swap: bool,
 ) -> Result<NativeTypeConstructionTrace, NativeRulesProcessingFailure> {
     let _ares_way = crate::rules::ares_switch::read_ares_way(registry_state.reads_ares_way);
     let mut processor = RulesPassProcessor::with_registry_state(registry_state);
     processor.npatch_fixes = npatch_fixes;
+    processor.set_phobos_art_image_swap(phobos_art_image_swap);
     if let Some(ini) = scenario_named_ini
         && let Err(error) = processor.apply_pass(ini, fixed_art, fixed_eva, false, fixed_sounds)
     {

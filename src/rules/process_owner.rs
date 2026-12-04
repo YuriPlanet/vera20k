@@ -37,9 +37,9 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{
     NativeRulesRegistryState, NativeTypeConstructionEvent, NativeTypeConstructionTrace,
     ProcessedRulesLayers, RulesLayerKind, RulesLayerStack, RulesProcessContext,
-    process_native_campaign_rules_prepass, process_native_noncampaign_rules_prepass,
-    process_native_rules_cold_start, read_native_multiplayer_country,
-    refresh_native_multiplayer_country_bodies,
+    phobos_art_image_swap_from_layers, process_native_campaign_rules_prepass,
+    process_native_noncampaign_rules_prepass, process_native_rules_cold_start,
+    read_native_multiplayer_country, refresh_native_multiplayer_country_bodies,
 };
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::personal_rules::PersonalRules;
@@ -1338,7 +1338,11 @@ impl NativeRulesProcessOwner {
                 }
                 let npatch_fixes = crate::rules::npatch_switch::NPatchInputs::fixes_from_layers(
                     self.sources.npatch_setting,
-                    campaign_sources,
+                    campaign_sources.iter().copied(),
+                );
+                let phobos_art_image_swap = phobos_art_image_swap_from_layers(
+                    self.sources.phobos_setting,
+                    campaign_sources.iter().rev().copied(),
                 );
                 let trace = match process_native_campaign_rules_prepass(
                     state,
@@ -1347,6 +1351,7 @@ impl NativeRulesProcessOwner {
                     &self.sources.fixed_eva,
                     &self.sources.fixed_sounds,
                     npatch_fixes,
+                    phobos_art_image_swap,
                 ) {
                     Ok(trace) => trace,
                     Err(failure) => {

@@ -796,6 +796,12 @@ impl ProcessAssets {
         if self.startup_kratos {
             bytes.extend_from_slice(b"kratos on\0");
         }
+        if self.startup_phobos {
+            // VERA: the launch's Phobos answer, which the digested sources
+            // leave out; a peer that plays Phobos from the same files must not
+            // agree with one that does not.
+            bytes.extend_from_slice(b"phobos on\0");
+        }
         // VERA: what the NPatch launch setting made the startup rules play,
         // which the digested sources leave out: On adds both, Off disables
         // both, and Auto follows the data. A peer whose same files play the
@@ -1727,6 +1733,32 @@ mod tests {
         )
         .unwrap();
         assert_ne!(digest(false), original, "actual rule changes still differ");
+    }
+
+    #[test]
+    fn the_phobos_launch_setting_changes_the_room_digest() {
+        use crate::assets::asset_manager::test_support::audio_test_install;
+        use crate::util::phobos_launch::PhobosSetting;
+
+        let install = audio_test_install("phobos-rules-agreement");
+        for (name, text) in [
+            ("rulesmd.ini", "[General]\nBuildSpeed=.7\n"),
+            ("artmd.ini", "[UNIT]\nVoxel=yes\n"),
+            ("aimd.ini", "[AI]\nValue=1\n"),
+        ] {
+            std::fs::write(install.path().join(name), text).unwrap();
+        }
+        let digest = |setting| {
+            let mut assets =
+                AssetManager::new(install.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
+            assets.set_phobos_setting(setting);
+            let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false)
+                .with_phobos_setting(setting);
+            process.initialize_sources_if_needed(&assets).unwrap();
+            process.return_from_loading(assets);
+            process.multiplayer_rules_digest("").unwrap()
+        };
+        assert_ne!(digest(PhobosSetting::Auto), digest(PhobosSetting::On));
     }
 
     /// VERA: a theater's tiles decide its cells' land and height, and map
