@@ -3538,6 +3538,13 @@ fn fail_loading_with(
         policy,
     );
     reset_loading_presentation(&mut state.renderer, &mut state.loading);
+    if state.frontend.replay_from_shell {
+        crate::app::App::leave_shell_replay(state);
+        if notify {
+            crate::app::App::replay_error(state, &err);
+        }
+        return;
+    }
     if state.external_launch.is_external() {
         state
             .external_launch

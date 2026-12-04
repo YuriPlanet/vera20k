@@ -73,8 +73,8 @@ fn movie_list_status_key(shell_controller: &DialogController) -> Option<&'static
         .map(|button| button.tooltip_key)
 }
 
-/// Paint dialog `0x129`. Returns `false` when the shell chrome is missing.
-pub(crate) fn render_movie_list<R>(
+/// The movie and replay pickers share a list and a playback button.
+pub(crate) fn render_playback_list<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -96,15 +96,46 @@ pub(crate) fn render_movie_list<R>(
     if !family_art_ready(renderer, shell_art, process_assets, settings) {
         return Ok(false);
     }
-    let layout = crate::app::frontend::shell_layout::movie_list_layout(
-        &renderer.gpu,
-        settings.wide_main_menu(),
-    );
-    let (page, dialog) = (&layout.page, MOVIE_LIST_DIALOG);
+    use crate::app::frontend::shell_layout;
+    use crate::ui::movies_credits_shell::family_list_selected;
+    use crate::ui::replays_shell;
+    let replays = frontend.shell_route == crate::app::shell_route::ShellRoute::Replays;
+    let (spec, layout, kind, nodes) = if replays {
+        (
+            &replays_shell::PAGE,
+            shell_layout::replays_layout(&renderer.gpu, shell_layout.wide()),
+            ShellSlideKind::Replays,
+            replays_shell::nodes as fn() -> _,
+        )
+    } else {
+        (
+            &MOVIE_LIST_PAGE,
+            shell_layout::movie_list_layout(&renderer.gpu, settings.wide_main_menu()),
+            ShellSlideKind::MovieList,
+            movie_list_nodes as fn() -> _,
+        )
+    };
+    let (page, dialog) = (&layout.page, spec.dialog);
+    let enabled = [(
+        replays_shell::WATCH,
+        family_list_selected(dialogs, dialog).is_some(),
+    )];
     let rect_of = |id| layout.rect_of(id);
-    let tree = page_tree(dialogs, dialog, movie_list_nodes, rect_of, &[]);
-    let status = |_: &FrontendState| movie_list_status_key(dialogs).map(str::to_owned);
-    let kind = ShellSlideKind::MovieList;
+    let tree = page_tree(
+        dialogs,
+        dialog,
+        nodes,
+        rect_of,
+        if replays { &enabled } else { &[] },
+    );
+    let status = |_: &FrontendState| {
+        if replays {
+            spec.button(menu_page::hovered_id(dialogs, dialog)?)
+                .map(|button| button.tooltip_key.to_owned())
+        } else {
+            movie_list_status_key(dialogs).map(str::to_owned)
+        }
+    };
     let panel = page_panel_state(
         shell_art,
         frontend,
@@ -118,9 +149,9 @@ pub(crate) fn render_movie_list<R>(
     // (`0x00622C4F`), and nothing repaints them before the dialog is gone:
     // the list box and the prompt stay blank.
     let leaving = panel.leaving;
-    let title = MOVIE_LIST_PAGE.title_key;
+    let title = spec.title_key;
     let mut frame =
-        FamilyFrame::new("Movie List Shell", page, panel, title).on(dialogs, dialog, &tree);
+        FamilyFrame::new("Playback List Shell", page, panel, title).on(dialogs, dialog, &tree);
     frame.backdrop = !page.is_wide();
     frame.wide =
         main_menu::wide_still_draws(renderer, shell_art, frontend, page, WidePage::MovieList);
@@ -130,8 +161,7 @@ pub(crate) fn render_movie_list<R>(
         let controller = &*dialogs;
         let gui = controller.gui();
         let mut bar = None;
-        if let Some(list) = movies.list()
-            && let Some(node) = find_family_list(controller, dialog)
+        if let Some(node) = find_family_list(controller, dialog)
             && let Some(geometry) = gui.list_geometry(node)
         {
             bar = geometry.scrollbar;
@@ -139,12 +169,38 @@ pub(crate) fn render_movie_list<R>(
             let shown = top..top + geometry.visible_rows;
             let rows_of = |id: i32| {
                 (id == FAMILY_LIST_ID).then(|| {
-                    let rows = list.iter().enumerate();
-                    rows.map(|(row, movie)| match shown.contains(&row) {
-                        true => (strings.text(movie.label_key), u32::MAX),
-                        false => (String::new(), u32::MAX),
-                    })
-                    .collect()
+                    if replays {
+                        frontend
+                            .recent_replays
+                            .iter()
+                            .enumerate()
+                            .map(|(row, replay)| {
+                                (
+                                    shown
+                                        .contains(&row)
+                                        .then(|| replay.label(strings))
+                                        .unwrap_or_default(),
+                                    u32::MAX,
+                                )
+                            })
+                            .collect()
+                    } else {
+                        movies
+                            .list()
+                            .into_iter()
+                            .flatten()
+                            .enumerate()
+                            .map(|(row, movie)| {
+                                (
+                                    shown
+                                        .contains(&row)
+                                        .then(|| strings.text(movie.label_key))
+                                        .unwrap_or_default(),
+                                    u32::MAX,
+                                )
+                            })
+                            .collect()
+                    }
                 })
             };
             let style = GuiStyle {
@@ -177,7 +233,9 @@ pub(crate) fn render_movie_list<R>(
         } else {
             frame.list_boxes.push((layout.list, bar));
         }
-        if let Some((gui, root)) = frame.buttons {
+        if let Some((gui, root)) = frame.buttons
+            && (!replays || frontend.recent_replays.is_empty())
+        {
             let prompt = [MOVIE_LIST_PROMPT];
             let style = GuiStyle::default();
             let over = &mut frame.over;

@@ -1325,6 +1325,26 @@ pub(crate) fn return_after_match(state: &mut AppState) {
     }
 }
 
+/// Finish the old network visit before loading an offline replay from its
+/// result page. The lobby still receives the match result and relay departure.
+pub(crate) fn leave_match_for_replay(state: &mut AppState) {
+    if state.match_state.session.network_return_context().is_none() {
+        return;
+    }
+    let dialog = leave_setup(
+        &mut state.shell_art,
+        &mut state.frontend,
+        &state.shell_layout,
+        &state.maps,
+        &mut state.match_state,
+    );
+    if dialog.wol() {
+        crate::app::shell_wol::leave_match_for_replay(state);
+    } else {
+        crate::app::lan_service::close(&state.frontend, &mut state.match_state);
+    }
+}
+
 /// VERA: the room goes on unshown while its player looks round the public
 /// lobby (docs/en/lobby-protocol.md "Visiting the lobby"); [`show_room`] shows
 /// it again and [`abandon_for_wol_runner`] ends it.

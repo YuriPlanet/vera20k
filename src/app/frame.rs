@@ -2063,12 +2063,12 @@ impl App {
                 let (encoder, texture) = (&mut encoder, &output.texture);
                 // The page that painted, or `None` for the error card.
                 let shown = match screen_page {
-                    ScreenPage::MovieList => {
+                    ScreenPage::MovieList | ScreenPage::Replays => {
                         let rules_source = crate::app::shell_rules::RulesSource::of(
                             state.frontend.shell_route,
                             &state.frontend.screen,
                         );
-                        movies_credits_render::render_movie_list(
+                        movies_credits_render::render_playback_list(
                             &mut state.platform,
                             &state.renderer,
                             &mut state.shell_art,
@@ -2087,7 +2087,13 @@ impl App {
                             encoder,
                             texture,
                         )?
-                        .then_some(PresentedShell::MovieList)
+                        .then_some(
+                            if screen_page == ScreenPage::Replays {
+                                PresentedShell::Replays
+                            } else {
+                                PresentedShell::MovieList
+                            },
+                        )
                     }
                     ScreenPage::Mods => {
                         let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -2730,7 +2736,7 @@ impl App {
                         &view,
                         &title,
                         &detail,
-                        crate::app::frontend::status_screen::Buttons::BACK_TO_MENU,
+                        crate::app::frontend::status_screen::Buttons::for_result(&state.frontend),
                     );
                 }
             }
