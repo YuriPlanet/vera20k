@@ -3,9 +3,10 @@
 
 The page keeps a compact metadata index in ``atlas-data.json`` and an embedded
 fallback. A document body is fetched from ``atlas-content/<id>.json`` only when
-it is opened, and the full-text search payload from ``atlas-search.json`` only
-on the first search. Translations live in the same body file as their canonical
-document, so a language switch does not fetch another copy.
+it is opened, with a per-body cache key, and the matching full-text search payload
+(``atlas-search.json`` for English, ``atlas-search.<lang>.json`` otherwise) only
+when that language is searched. Translations live in the same body file as their
+canonical document, so a language switch does not fetch another copy.
 
 Run from the repository root with ``python -m tools.build_docs_atlas``.
 """
@@ -31,6 +32,7 @@ SHELL = Path(__file__).resolve().parent / "docs_atlas_shell.json"
 REVIEW_STATUSES = {"todo", "ok", "issue", "fixed"}
 
 LANGS = ["de", "zh-CN", "ar", "ru", "sv", "th", "tr"]
+SEARCH_LANGS = ["en", *LANGS]
 LANG_LABEL = {
     "en": "English", "de": "Deutsch", "zh-CN": "简体中文", "ar": "العربية",
     "ru": "Русский", "sv": "Svenska", "th": "ไทย", "tr": "Türkçe",
@@ -126,6 +128,14 @@ def file_sha(path: Path) -> str:
     """A text file's hash, with line endings normalized so a CRLF checkout
     does not make an unchanged page look edited."""
     return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def digest_json(value) -> str:
+    """A stable cache key for one JSON payload, independent of build order."""
+    payload = json.dumps(
+        value, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()[:16]
 
 
 def target_of(rel: str):
@@ -581,6 +591,7 @@ def main():
     if CONTENT_DIR.exists():
         shutil.rmtree(CONTENT_DIR)
     CONTENT_DIR.mkdir(parents=True, exist_ok=True)
+    content_hash_by_id = {}
     for d in canonical:
         contents = {}
         for path in (d.get("langs") or {}).values():
@@ -588,9 +599,11 @@ def main():
                 contents[path] = content_by_path[path]
         if not contents:
             continue
-        pack = {"version": BUILD_ID, "id": d["id"], "contents": contents}
+        content_hash = digest_json(contents)
+        pack = {"version": content_hash, "id": d["id"], "contents": contents}
         (CONTENT_DIR / f"{d['id']}.json").write_text(
             json.dumps(pack, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        content_hash_by_id[d["id"]] = content_hash
 
     # A translation without a canonical owner still needs its own body file.
     for d in docs:
@@ -600,16 +613,41 @@ def main():
         if content is None:
             continue
         d["contentId"] = d["id"]
-        pack = {"version": BUILD_ID, "id": d["id"], "contents": {d["path"]: content}}
+        content_hash = digest_json({d["path"]: content})
+        pack = {"version": content_hash, "id": d["id"], "contents": {d["path"]: content}}
         (CONTENT_DIR / f"{d['id']}.json").write_text(
             json.dumps(pack, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        content_hash_by_id[d["id"]] = content_hash
 
-    search_docs = [[d["id"], content_by_path[d["path"]]]
-                   for d in canonical if content_by_path.get(d["path"])]
-    SEARCH.write_text(
-        json.dumps({"version": BUILD_ID, "docs": search_docs},
-                   ensure_ascii=False, separators=(",", ":")),
-        encoding="utf-8")
+    for d in docs:
+        if d.get("contentId") is not None:
+            d["contentHash"] = content_hash_by_id.get(d["contentId"])
+
+    search_by_lang = {}
+    for d in docs:
+        content = content_by_path.get(d["path"])
+        if content is None:
+            continue
+        lang = d.get("defaultLang") or "en"
+        search_by_lang.setdefault(lang, []).append([d["id"], content])
+
+    for old in ROOT.glob("atlas-search.*.json"):
+        old.unlink()
+    search_packs = {}
+    for lang in SEARCH_LANGS:
+        entries = search_by_lang.get(lang)
+        if not entries:
+            continue
+        path = SEARCH if lang == "en" else ROOT / f"atlas-search.{lang}.json"
+        search_hash = digest_json(entries)
+        pack = {"version": search_hash, "lang": lang, "docs": entries}
+        path.write_text(
+            json.dumps(pack, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        search_packs[lang] = {
+            "url": path.name,
+            "hash": search_hash,
+            "count": len(entries),
+        }
 
     for d in docs:
         d.pop("content", None)
@@ -624,6 +662,7 @@ def main():
         "version": BUILD_ID,
         "contentBase": "atlas-content",
         "searchUrl": "atlas-search.json",
+        "searchPacks": search_packs,
         "docs": docs,
         "langMeta": lang_meta,
         "stats": {

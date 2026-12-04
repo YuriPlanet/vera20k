@@ -59,6 +59,7 @@ Thumbs.db
 !/docs/atlas-content/
 !/docs/atlas-content/**
 !/docs/atlas-search.json
+!/docs/atlas-search.*.json
 !/docs/images/
 !/docs/images/**
 
