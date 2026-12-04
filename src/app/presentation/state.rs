@@ -370,6 +370,18 @@ pub(crate) struct MatchPresentationState {
 }
 
 impl MatchPresentationState {
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    pub(crate) fn radar_aperture(
+        &self,
+        frame: crate::ui::sidebar::SidebarFrame,
+    ) -> Option<crate::ui::sidebar::Rect> {
+        let view = self.sidebar_projection.view()?;
+        Some(frame.rect_to_frame(view.layout.minimap_rect(&self.sidebar_layout_spec)))
+    }
+
     pub(crate) fn shell_cursor(&self) -> Option<&crate::app::presentation::render::SoftwareCursor> {
         self.ra2_shell_cursor
             .as_ref()

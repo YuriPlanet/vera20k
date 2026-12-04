@@ -300,7 +300,7 @@ pub trait FrameClient {
 /// nested receiver context, a replay's own network owner) for one call.
 #[derive(Default)]
 pub struct FrameEffects<'a> {
-    pub(crate) hold_for_trigger_movie: bool,
+    hold_for_trigger_movie: bool,
     sound: Option<&'a mut dyn SoundBoundary>,
     tactical_radar: Option<&'a mut dyn TacticalRadarBoundary>,
     outcome_wait: Option<&'a mut dyn OutcomeWaitBoundary>,
@@ -366,6 +366,10 @@ impl<'a> FrameEffects<'a> {
                 .map(|f| f as _),
             client: self.client.as_deref_mut().map(|c| c as _),
         }
+    }
+
+    pub(crate) fn holds_for_trigger_movie(&self) -> bool {
+        self.hold_for_trigger_movie
     }
 
     /// The frame's client can service action 10 and return to the same

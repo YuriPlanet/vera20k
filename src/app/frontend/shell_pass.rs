@@ -112,12 +112,11 @@ pub(crate) fn top_software_cursor<'a, R>(
             .input
             .software_cursor_frame_index(crate::app::types::CursorId::Default, sequence)?,
     )?;
-    if crate::app::input::hardware_cursor::takes_cursor(
+    if crate::app::input::hardware_cursor::takes_shell_cursor(
         platform,
         renderer,
         &frontend.screen,
         &match_state.input,
-        crate::app::input::hardware_cursor::CursorFrame::Shell,
     ) {
         return None;
     }

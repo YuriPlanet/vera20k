@@ -602,8 +602,11 @@ impl App {
                 // A stopped frame has no suspended native frame to finish and
                 // its world must not run again: Stop goes straight to the shell.
                 if !frame_stopped {
-                    main_tick_admitted =
-                        crate::app::match_runtime::sim_tick::resume_after_network_failure(state);
+                    main_tick_admitted = sim_tick::resume_interrupted_frame(
+                        state,
+                        sim_tick::InterruptedFrame::ChecksumModal,
+                    )
+                    .unwrap_or(false);
                     // Main_Tick55DE4F..55DE71 and Main_Game55CFD0 retain their
                     // independent restart/EXIT/outcome priority after the modal.
                     Self::consume_scenario_restart_request(state);
@@ -2000,7 +2003,10 @@ impl App {
                 );
                 if let Some(step) = step {
                     Self::apply_step(state, step);
-                    let _ = sim_tick::resume_trigger_movie_frame(state);
+                    let _ = sim_tick::resume_interrupted_frame(
+                        state,
+                        sim_tick::InterruptedFrame::TriggerMovie,
+                    );
                 }
                 if state.movie_player.is_playing() {
                     crate::app::frontend::movies_credits_render::render_fullscreen_movie(
