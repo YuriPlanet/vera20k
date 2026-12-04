@@ -764,13 +764,17 @@ impl App {
         terrain_draw_renderer.generate_ion_blast_frames(&gpu.device, &gpu.queue);
         terrain_draw_renderer.set_gpu_timer(gpu.timer.clone());
         if gpu.shared_memory_graphics() {
-            let passes = crate::render::terrain_draw::SHARED_MEMORY_PASSES_PER_SUBMISSION;
+            let passes = if cfg!(target_os = "horizon") {
+                crate::render::terrain_draw::HORIZON_PASSES_PER_SUBMISSION
+            } else {
+                crate::render::terrain_draw::SHARED_MEMORY_PASSES_PER_SUBMISSION
+            };
             #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
             let passes = {
                 let passes = if std::path::Path::new("frame-profile-8-passes").is_file() {
-                    passes
+                    crate::render::terrain_draw::SHARED_MEMORY_PASSES_PER_SUBMISSION
                 } else {
-                    16
+                    passes
                 };
                 log::info!(target: "switch::perf", "Frame profile passes_per_submission={passes}");
                 passes

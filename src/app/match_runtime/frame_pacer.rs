@@ -195,6 +195,27 @@ impl MotionInterval {
     pub(crate) fn repeat_fits(self, picture: Duration, work: Duration) -> bool {
         self.duration - self.duration / 16 > picture && work <= picture / 2 && !picture.is_zero()
     }
+
+    /// Horizon runs on a 3-core console with simulation work offloaded to the
+    /// worker thread, so reserving 1/4 of a 60 Hz frame leaves room for smooth
+    /// unit interpolation between 30 Hz ticks even when draw work is ~9–12 ms.
+    #[cfg(any(target_os = "horizon", test))]
+    pub(crate) fn repeat_fits_horizon(self, picture: Duration, work: Duration) -> bool {
+        self.duration - self.duration / 16 > picture
+            && work.saturating_mul(4) <= picture.saturating_mul(3)
+            && !picture.is_zero()
+    }
+
+    pub(crate) fn repeat_fits_for_platform(self, picture: Duration, work: Duration) -> bool {
+        #[cfg(target_os = "horizon")]
+        {
+            self.repeat_fits_horizon(picture, work)
+        }
+        #[cfg(not(target_os = "horizon"))]
+        {
+            self.repeat_fits(picture, work)
+        }
+    }
 }
 
 /// Running counts the performance panel reads once a second: the frames
@@ -1096,7 +1117,8 @@ impl LocalFramePacer {
                 });
                 self.debug_speed == 1
                     && !span.duration.is_zero()
-                    && (continuous || span.repeat_fits(picture_interval, self.draw_work()))
+                    && (continuous
+                        || span.repeat_fits_for_platform(picture_interval, self.draw_work()))
             })
             .map(|span| (native_frame.wrapping_add(1), span));
     }
@@ -1287,6 +1309,8 @@ mod tests {
         pacer.commit_motion_frame(15, 2, None, false, FRAME_BUCKET, start + ms(40), 1_640);
         let loaded = pacer.motion_interval(16).unwrap();
         assert!(!loaded.repeat_fits(FRAME_BUCKET, pacer.draw_work()));
+        assert!(loaded.repeat_fits_horizon(FRAME_BUCKET, pacer.draw_work()));
+        assert!(!loaded.repeat_fits_horizon(FRAME_BUCKET, ms(13)));
         assert_eq!(loaded.fraction(start + ms(48)), 0.5);
         pacer.reset_for_new_world();
         assert!(pacer.motion_interval(16).is_none());

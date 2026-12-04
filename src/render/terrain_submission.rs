@@ -32,6 +32,10 @@ pub(crate) const CLOSED_PASSES_PER_SUBMISSION: usize = 128;
 /// frame of short buffers stays slow, but the game keeps its device and the
 /// log keeps telling why the frame is slow.
 pub(crate) const SHARED_MEMORY_PASSES_PER_SUBMISSION: usize = 8;
+/// Switch Horizon runs Mesa NVK without Windows' two-second TDR timeout, so
+/// batching up to 64 closed passes keeps typical 17–42 pass battle frames in
+/// one submission off-loaded to `frame-handoff` without unbounded queues.
+pub(crate) const HORIZON_PASSES_PER_SUBMISSION: usize = 64;
 
 pub(super) struct PassSubmission {
     device: wgpu::Device,

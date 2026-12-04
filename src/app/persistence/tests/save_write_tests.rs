@@ -264,6 +264,22 @@ fn creation_collision_and_missing_overwrite_leave_previous_save() {
         .write_player_slot(None, Some("ridge"), 42, 7, &replacement)
         .unwrap_err();
     assert_eq!(collision.source.kind(), std::io::ErrorKind::AlreadyExists);
+    let compressible = snapshot(&"repeated ".repeat(64), 9);
+    let compressed_path = repository
+        .write_player_slot(None, Some("ridge"), 43, 8, &compressible)
+        .unwrap();
+    let on_disk = std::fs::read(&compressed_path).unwrap();
+    assert!(on_disk.starts_with(b"V2KC"), "new player slots must use V2KC compression");
+    assert!(on_disk.len() < compressible.len());
+    assert_eq!(repository.read(&compressed_path).unwrap(), compressible);
+    assert_eq!(
+        repository
+            .browser_entries()
+            .into_iter()
+            .filter(|(entry, _)| entry.path == compressed_path)
+            .count(),
+        1
+    );
     let missing = repository.directory().join("removed-row.bin");
     assert!(
         repository

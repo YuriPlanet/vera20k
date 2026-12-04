@@ -261,7 +261,26 @@ impl App {
             &description.display_text(),
             path.as_deref(),
         ) {
-            Ok(_) => {
+            Ok(saved_path) => {
+                let rows = Self::saved_game_browser_rows(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend,
+                    &state.match_state,
+                    &state.persistence,
+                    SavedSeedMode::Save,
+                );
+                let mut browser = Self::open_saved_game_rows(
+                    &state.match_state,
+                    &state.process_assets,
+                    &state.persistence.repository,
+                    SavedSeedMode::Save,
+                    rows,
+                    None,
+                );
+                browser.statics = state.frontend.screen != GameScreen::MainMenu;
+                let _ = browser.select_file(&saved_path, rows);
+                Self::replace_saved_game_browser(state, browser);
                 let body = state
                     .process_assets
                     .csf_label("TXT_GAME_WAS_SAVED", "The game was saved.");

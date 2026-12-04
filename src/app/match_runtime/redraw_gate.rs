@@ -728,7 +728,7 @@ impl RedrawGate {
         }
     }
 
-    fn inside_picture_limit(&self, now: Instant) -> bool {
+    pub(crate) fn inside_picture_limit(&self, now: Instant) -> bool {
         self.last_draw.is_some_and(|last| now < last.picture_due)
     }
 

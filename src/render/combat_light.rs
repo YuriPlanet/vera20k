@@ -58,6 +58,7 @@ struct CompositionTargets {
 pub(crate) struct CombatLightRenderer {
     pipeline: wgpu::RenderPipeline,
     camera_buffer: wgpu::Buffer,
+    uploaded_camera: Option<CameraUniform>,
     camera_bind_group: wgpu::BindGroup,
     mask_bind_group: wgpu::BindGroup,
     mask_texture: wgpu::Texture,
@@ -236,6 +237,7 @@ impl CombatLightRenderer {
         Self {
             pipeline,
             camera_buffer,
+            uploaded_camera: None,
             camera_bind_group,
             mask_bind_group,
             mask_texture,
@@ -340,7 +342,14 @@ impl CombatLightRenderer {
             native_z_origin_y: 0.0,
             native_z_pan: 0.0,
         };
-        queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera));
+        let camera_bytes = bytemuck::bytes_of(&camera);
+        if self
+            .uploaded_camera
+            .is_none_or(|uploaded| bytemuck::bytes_of(&uploaded) != camera_bytes)
+        {
+            queue.write_buffer(&self.camera_buffer, 0, camera_bytes);
+            self.uploaded_camera = Some(camera);
+        }
         self.prepared_indices.clear();
         self.instances.clear();
         self.copy_bounds.clear();

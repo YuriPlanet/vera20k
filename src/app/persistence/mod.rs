@@ -600,13 +600,30 @@ impl SaveRepository {
             Some(name) => format!("save_{name}_tick{tick}_{timestamp}.bin"),
             None => format!("save_tick{tick}_{timestamp}.bin"),
         };
-        self.write_named(&filename, bytes)
+        self.write_named_compressed(&filename, bytes)
     }
 
     pub(crate) fn write_named(
         &self,
         file_name: &str,
         bytes: &[u8],
+    ) -> Result<PathBuf, SaveWriteError> {
+        self.write_named_with(file_name, bytes, false)
+    }
+
+    fn write_named_compressed(
+        &self,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> Result<PathBuf, SaveWriteError> {
+        self.write_named_with(file_name, bytes, true)
+    }
+
+    fn write_named_with(
+        &self,
+        file_name: &str,
+        bytes: &[u8],
+        compress: bool,
     ) -> Result<PathBuf, SaveWriteError> {
         crate::util::file_system::create_dir_all(&self.directory).map_err(|source| {
             SaveWriteError {
@@ -616,6 +633,13 @@ impl SaveRepository {
             }
         })?;
         let path = self.directory.join(file_name);
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        let packed = compress
+            .then(|| container::wrap(bytes))
+            .transpose()
+            .map_err(SaveWriteError::write_file)?;
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        let bytes = packed.as_deref().unwrap_or(bytes);
         crate::util::file_system::write_new(&path, bytes).map_err(SaveWriteError::write_file)?;
         commit_save_storage(&path).map_err(SaveWriteError::write_file)?;
         Ok(path)
@@ -630,7 +654,7 @@ impl SaveRepository {
             self.overwrite_existing(&path, bytes)?;
             Ok(path)
         } else {
-            self.write_named(autosave::FILE_NAME, bytes)
+            self.write_named_compressed(autosave::FILE_NAME, bytes)
         }
     }
 

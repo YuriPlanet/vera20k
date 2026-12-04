@@ -55,6 +55,35 @@ const PHASES: &[&str] = &[
     "present",
 ];
 
+const RENDER_PHASES: &[&str] = &[
+    "snapshot",
+    "terrain",
+    "world",
+    "debug",
+    "shroud",
+    "ui",
+    "sidebar",
+    "upload",
+    "lights",
+    "effects",
+    "other",
+];
+
+#[derive(Clone, Copy)]
+pub(crate) enum RenderSubPhase {
+    Snapshot,
+    Terrain,
+    World,
+    Debug,
+    Shroud,
+    Ui,
+    Sidebar,
+    Upload,
+    Lights,
+    Effects,
+    Other,
+}
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct BattlefieldPresent {
     pub(crate) pointer_only: bool,
@@ -76,6 +105,7 @@ struct Score {
     pointer_cadence: [u64; OVERFLOW_MS + 1],
     cadence: [u64; OVERFLOW_MS + 1],
     phases: [Span; PHASES.len()],
+    render_subphases: [Span; RENDER_PHASES.len()],
 }
 
 impl Score {
@@ -98,6 +128,10 @@ impl Score {
                 count: 0,
                 micros: 0,
             }; PHASES.len()],
+            render_subphases: [Span {
+                count: 0,
+                micros: 0,
+            }; RENDER_PHASES.len()],
         }
     }
 
@@ -209,6 +243,15 @@ pub(crate) fn note(phases: &[(Phase, Duration)]) {
     }
 }
 
+pub(crate) fn note_render(subphases: &[(RenderSubPhase, Duration)]) {
+    let mut score = score();
+    if score.active() {
+        for &(subphase, elapsed) in subphases {
+            score.render_subphases[subphase as usize].note(elapsed);
+        }
+    }
+}
+
 pub(crate) fn present_generation() -> Option<u64> {
     let score = score();
     score.active().then_some(score.generation)
@@ -244,6 +287,7 @@ pub(crate) fn poll() {
         pointer_samples,
         pointer_percentiles,
         phases,
+        render_subphases,
     ) = {
         let mut score = score();
         let Some(started) = score.start else { return };
@@ -267,6 +311,7 @@ pub(crate) fn poll() {
             score.pointer_cadence.iter().sum::<u64>(),
             [50, 95, 99].map(|p| percentile_ms(&score.pointer_cadence, p)),
             score.phases,
+            score.render_subphases,
         )
     };
     let percentile = |p| match p {
@@ -289,6 +334,13 @@ pub(crate) fn poll() {
         .collect::<Vec<_>>()
         .join(" ");
     log::info!(target: "switch::perf", "Match spans run={run} final={final_sample} count/mean_ms {timings}");
+    let render_timings = RENDER_PHASES
+        .iter()
+        .zip(render_subphases)
+        .map(|(name, phase)| format!("{name}={}/{:.3}", phase.count, phase.mean_ms()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    log::info!(target: "switch::perf", "Match render run={run} final={final_sample} count/mean_ms {render_timings}");
 }
 
 #[cfg(test)]

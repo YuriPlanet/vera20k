@@ -37,7 +37,7 @@ pub(crate) use packed::{
     PackedComposite, PackedCompositePiece, PackedSpriteKind, packed_joins_waves,
 };
 use submission::PassSubmission;
-pub(crate) use submission::SHARED_MEMORY_PASSES_PER_SUBMISSION;
+pub(crate) use submission::{HORIZON_PASSES_PER_SUBMISSION, SHARED_MEMORY_PASSES_PER_SUBMISSION};
 pub(crate) use surface_lines::SurfaceLineBatch;
 
 // WebGL2's reduction: high16 bits select the final admitted body; low16 retain

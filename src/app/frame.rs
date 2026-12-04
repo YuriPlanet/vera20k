@@ -1480,17 +1480,31 @@ impl App {
                 .unit_motion
                 .needs_redraw(motion_frame, phase);
         #[cfg(target_os = "horizon")]
+        let repeat_fits = motion_clock.is_some_and(|span| {
+            span.repeat_fits_for_platform(
+                state.platform.redraw_gate.picture_interval(),
+                state.platform.frame_pacer.draw_work(),
+            )
+        });
+        #[cfg(target_os = "horizon")]
+        let motion_redraw = unit_moved && (repeat_fits || phase.unwrap_or(1.) == 1.);
+        #[cfg(target_os = "horizon")]
         let pointer_targets = {
             use crate::app::input::cursor::CursorTargets;
             use crate::app::match_runtime::redraw_gate::PointerScene;
             // Compare the scene first. Pick once only for the frames whose
-            // cached world and camera can already stand.
+            // cached world and camera can already stand. Allow pointer-only
+            // updates when unit interpolation will not redraw this pass anyway.
+            let inside_picture_limit = state
+                .platform
+                .redraw_gate
+                .inside_picture_limit(picture_clock.at);
             let targets = (motion_draw
                 && state
                     .platform
                     .redraw_gate
                     .can_reuse_picture(current_picture)
-                && !unit_moved)
+                && (!motion_redraw || inside_picture_limit))
                 .then(|| CursorTargets::read(&state.platform, &state.frontend, &state.match_state))
                 .filter(|targets| {
                     PointerScene::read(state, targets.hover).is_some_and(|scene| {
@@ -1514,8 +1528,9 @@ impl App {
         let pointer_only = false;
 
         let verdict = (pass == FramePass::Probe && !pointer_only).then(|| {
+            #[cfg(not(target_os = "horizon"))]
             let repeat_fits = motion_clock.is_some_and(|span| {
-                span.repeat_fits(
+                span.repeat_fits_for_platform(
                     state.platform.redraw_gate.picture_interval(),
                     state.platform.frame_pacer.draw_work(),
                 )
@@ -2510,7 +2525,9 @@ impl App {
         if let Some((mut phases, handoff_started)) = measured_phases {
             #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
             if screen_page == ScreenPage::Battlefield {
-                use crate::horizon_match_profile::{Phase, note};
+                use crate::horizon_match_profile::{
+                    Phase, RenderSubPhase, note, note_render,
+                };
                 note(&[
                     (Phase::Objects, phases.objects),
                     (
@@ -2532,6 +2549,19 @@ impl App {
                         state.renderer.terrain_draw_renderer.frame_submit_time(),
                     ),
                     (Phase::HandoffWait, handoff_waited),
+                ]);
+                note_render(&[
+                    (RenderSubPhase::Snapshot, phases.snapshot),
+                    (RenderSubPhase::Terrain, phases.terrain),
+                    (RenderSubPhase::World, phases.world),
+                    (RenderSubPhase::Debug, phases.debug),
+                    (RenderSubPhase::Shroud, phases.shroud),
+                    (RenderSubPhase::Ui, phases.ui),
+                    (RenderSubPhase::Sidebar, phases.sidebar),
+                    (RenderSubPhase::Upload, phases.upload),
+                    (RenderSubPhase::Lights, phases.lights),
+                    (RenderSubPhase::Effects, phases.effects),
+                    (RenderSubPhase::Other, phases.other),
                 ]);
             }
             // What handing frames to the driver cost this thread: every
