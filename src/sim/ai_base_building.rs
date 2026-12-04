@@ -1572,12 +1572,13 @@ pub(crate) fn exit_building(
     // VERA improvement (docs/en/vera-ai.md): where the retail search finds no
     // site, a house VERA AI's commander plays takes an open one
     // ([`open_site`]), so the building it built still goes up.
-    let commander = sim
-        .houses
-        .get(&owner)
-        .is_some_and(|house| house.plays_commander());
-    let site = match (site, commander) {
-        ((0, 0), true) => match open_site(
+    let house = &sim.houses[&owner];
+    let commander = house.plays_commander();
+    let player_rules = house.commander_uses_player_rules(policy);
+    let needs_open_site =
+        site == (0, 0) || player_rules && !sim.player_build_area_admits(rules, owner, ty, site);
+    let site = if commander && needs_open_site {
+        match open_site(
             sim.playfield_bounds(),
             sim.object_placement_scope_depth(),
             &sim.substrate,
@@ -1603,9 +1604,14 @@ pub(crate) fn exit_building(
                 }
                 open
             }
+            None if player_rules => {
+                forget_failed_site(&mut sim.houses, rules, owner, node, site);
+                return BuildingExit::Failed;
+            }
             None => site,
-        },
-        _ => site,
+        }
+    } else {
+        site
     };
     let flush = flush_for_placement(
         sim.playfield_bounds(),

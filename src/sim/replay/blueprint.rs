@@ -280,10 +280,8 @@ impl MatchStartBlueprint {
         let mut launch = MatchLaunchDescriptor::from_resolved(session)
             .map_err(anyhow::Error::msg)
             .context("invalid replay launch")?
+            .with_rule_policy(self.admitted.rule_policy())
             .with_control_grants(self.admitted.control_grants().to_vec());
-        if !self.admitted.has_stock_rule_policy() {
-            launch = launch.with_rule_policy(self.admitted.rule_policy());
-        }
         if facts.quick_coop_starts {
             launch = launch.with_quick_coop_starts();
         }

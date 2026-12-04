@@ -180,6 +180,7 @@ impl Simulation {
             crate::sim::scenario_bootstrap::apply_skirmish_ai_opening_credits(
                 &mut self.houses,
                 input.rules,
+                self.session.rule_policy(),
             );
             #[cfg(any(test, feature = "test-support"))]
             {

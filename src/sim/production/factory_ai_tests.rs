@@ -219,7 +219,10 @@ fn ai_limit_fixture(general: &str, tank_tail: &str) -> (Fixture, u64, u64) {
         "[General]\nPlacementDelay=.05\nAIAlternateProductionCreditCutoff=10\n{general}\n{}",
         AI_LIMIT_RULES_TAIL.replace("{TAIL}", tank_tail)
     );
-    let mut f = fixture_with(&rules);
+    two_war_factories(fixture_with(&rules))
+}
+
+fn two_war_factories(mut f: Fixture) -> (Fixture, u64, u64) {
     let weap_1 = f
         .sim
         .spawn_object("WEAP", "AIHouse", 8, 8, 0, &f.rules)
@@ -344,6 +347,95 @@ fn without_the_switch_both_war_factories_clone_the_choice() {
     );
     ai_limit_visit(&mut f, weap_2);
     assert!(ai_limit_holds(&f, weap_2), "the second factory clones it");
+}
+
+fn brutal_factory_fixture() -> (Fixture, u64, u64) {
+    let types = AI_LIMIT_RULES_TAIL
+        .replace("[WEAP]\n", "[WEAP]\nOwner=AIHouse\nTechLevel=1\n")
+        .replace("{TAIL}", "Owner=AIHouse\nTechLevel=1\nBuildLimit=1");
+    let mut f = fixture_with(&format!(
+        "[Countries]\n0=AIHouse\n[AIHouse]\nSide=Nod\n{types}"
+    ));
+    crate::sim::world::intern_rule_type_ids(&mut f.sim.interner, &f.rules);
+    f.sim.resolve_type_handles(&f.rules);
+    let house = f.sim.houses.get_mut(&f.owner).unwrap();
+    house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+    house.play_ai_profile(crate::rules::vera_ai::AiProfile::Vera, &f.rules, 0, 0);
+    two_war_factories(f)
+}
+
+#[test]
+fn brutal_vera_uses_one_vehicle_queue_at_the_players_price_and_build_rate() {
+    let (mut f, first, second) = brutal_factory_fixture();
+    let player = f.sim.interner.intern("Player");
+    f.sim
+        .houses
+        .register(HouseState::new(player, 0, Some(f.owner), true, 1000, 10));
+    for y in [8, 12] {
+        f.sim
+            .spawn_object("WEAP", "Player", 20, y, 0, &f.rules)
+            .unwrap();
+    }
+    let tank = f.rules.object("TANK").unwrap();
+    assert_ne!(
+        tank.owner_mask(&f.rules) & f.rules.object("WEAP").unwrap().owner_mask(&f.rules),
+        0
+    );
+    assert!(
+        f.sim
+            .find_factory(&f.rules, player, tank, false, true, true)
+            .is_some(),
+        "the player's two completed war factories must be eligible to start the tank"
+    );
+    crate::sim::production::enqueue_by_type(
+        &mut f.sim,
+        &f.rules,
+        player,
+        "TANK",
+        &mut crate::sim::world::FrameEffects::default(),
+        false,
+    )
+    .unwrap();
+    let primary = f
+        .sim
+        .find_factory(
+            &f.rules,
+            f.owner,
+            f.rules.object("TANK").unwrap(),
+            false,
+            true,
+            true,
+        )
+        .unwrap();
+    let other = if primary == first { second } else { first };
+    ai_limit_visit(&mut f, other);
+    ai_limit_visit(&mut f, primary);
+    ai_limit_visit(&mut f, other);
+    assert!(ai_limit_holds(&f, primary));
+    assert!(!ai_limit_holds(&f, other));
+    let factories = f.sim.production.factories();
+    let human = factories
+        .factory(FactoryHolder::House(
+            player,
+            crate::sim::production::ProductionCategory::Vehicle,
+        ))
+        .unwrap();
+    let ai = factories.building_factory(primary).unwrap();
+    assert_eq!(
+        (ai.balance(), ai.step_rate_frames()),
+        (human.balance(), human.step_rate_frames())
+    );
+}
+
+#[test]
+fn brutal_vera_obeys_the_players_build_limit() {
+    let (mut f, first, second) = brutal_factory_fixture();
+    f.sim
+        .spawn_object("TANK", "AIHouse", 20, 10, 0, &f.rules)
+        .unwrap();
+    ai_limit_visit(&mut f, first);
+    ai_limit_visit(&mut f, second);
+    assert!(!ai_limit_holds(&f, first) && !ai_limit_holds(&f, second));
 }
 
 /// The rules of an Ares game (`ImmuneToAbduction=` is an Ares key) with

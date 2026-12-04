@@ -281,7 +281,8 @@ fn abandon_stopped_factory(
 }
 
 /// `0x004502F4..0x004503C5`: with more than 10 credits, a new factory for
-/// the house's choice, started at once.
+/// the house's choice, started at once. Brutal VERA can queue a player's
+/// legal order with any balance and uses the same production charges.
 fn start_factory(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -300,17 +301,23 @@ fn start_factory(
         .is_some_and(|ty| ty.naval);
     // The `0x4502F4` hooks run before the money gate, so a claimed slot
     // survives a start that stops here.
-    if !parallel_start_allowed(
-        &mut sim.houses,
-        rules,
-        building,
-        owner,
-        factory_rtti,
-        factory_naval,
-    ) {
+    let player_rules = sim
+        .houses
+        .get(&owner)
+        .is_some_and(|house| house.commander_uses_player_rules(sim.session.rule_policy()));
+    if !player_rules
+        && !parallel_start_allowed(
+            &mut sim.houses,
+            rules,
+            building,
+            owner,
+            factory_rtti,
+            factory_naval,
+        )
+    {
         return;
     }
-    if crate::sim::credit_income::available_money(&sim.houses, owner) <= 10 {
+    if !player_rules && crate::sim::credit_income::available_money(&sim.houses, owner) <= 10 {
         return;
     }
     let Some(object) = ai_base_building::suggest_new_object(
@@ -322,14 +329,49 @@ fn start_factory(
     ) else {
         return;
     };
-    if npatch_ai_limit_reached(&sim.interner, &sim.houses, rules, owner, object) {
+    let category = production_category_for_object(object);
+    if player_rules {
+        // A player can work on one item in each sidebar category. The live
+        // factory owns the slot until delivery or abandonment, including
+        // while funds are short. Extra factories still help the build rate.
+        if sim
+            .production
+            .factories()
+            .holders_insertion_ordered()
+            .any(|(_, factory)| {
+                factory.owner() == owner
+                    && factory.category() == category
+                    && factory.object().is_some()
+            })
+            || sim.find_factory(rules, owner, object, false, true, true) != Some(building)
+            || super::can_build::can_build(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                rules,
+                owner,
+                object,
+                false,
+                false,
+            ) != super::CanBuild::Yes
+        {
+            return;
+        }
+    } else if npatch_ai_limit_reached(&sim.interner, &sim.houses, rules, owner, object) {
         clear_aibuild_limit_choice(&mut sim.houses, owner, object, rules.npatch());
         return;
     }
     // NPSE 2.0 Factory_AI C2F07C..C2F11F reserves the fetched type's
     // class before naval admission, allocation and construction. The House
     // owner retains failed-start/expired reservations until a native release.
-    if rules.general.disable_parallel_ai_queues
+    if !player_rules
+        && rules.general.disable_parallel_ai_queues
         && !sim.houses.get_mut(&owner).is_some_and(|house| {
             house
                 .ai_production_mut()
@@ -356,7 +398,6 @@ fn start_factory(
         return;
     }
     let type_id = sim.interner.intern(&object.id);
-    let category = production_category_for_object(object);
     let cost = cost_of(&sim.interner, &sim.houses, owner, object, rules);
     // The FactoryClass constructor joins the factory vector
     // (`0x004C9974..0x004C9989`) before StartProduction constructs the object.

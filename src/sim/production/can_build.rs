@@ -178,7 +178,7 @@ pub(crate) fn can_build(
     let Some(house) = houses.get(&owner) else {
         return CanBuild::No;
     };
-    let controlled_by_human = house.is_controlled_by_human(session.rule_policy());
+    let controlled_by_human = house.uses_player_rules(session.rule_policy());
     let ares = rules.ares_form();
     let status = requirements_met(
         entities,
@@ -371,7 +371,7 @@ pub(crate) fn requirements_met(
     let trainer = debug_flags_for(session, debug_tools, houses, owner);
     #[cfg(not(feature = "debug-tools"))]
     let _ = owner;
-    let controlled_by_human = house.is_controlled_by_human(session.rule_policy());
+    let controlled_by_human = house.uses_player_rules(session.rule_policy());
     let override_on_map = obj.prerequisite_override.iter().any(|&entry| {
         if rules.ares_form() {
             // Ares3.0 qualification10021FF0 calls
@@ -784,7 +784,7 @@ fn build_limit(
     let ares = rules.ares_form();
     if ares
         && houses.get(&owner).is_some_and(|house| {
-            !house.is_controlled_by_human(session.rule_policy())
+            !house.uses_player_rules(session.rule_policy())
                 && rules.ares_ai_bypasses_build_limit(house.difficulty().table_index())
         })
     {
