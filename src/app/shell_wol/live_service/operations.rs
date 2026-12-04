@@ -128,6 +128,7 @@ impl LiveService {
             ladder_lookup: None,
             lobby,
             signing_in_remembered: false,
+            signing_in_launcher: false,
             watching: None,
             spawned_watch: None,
         }

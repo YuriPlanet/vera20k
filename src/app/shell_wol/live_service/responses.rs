@@ -140,13 +140,18 @@ pub(super) fn apply_response(
         }
         http::Response::LoginFailed { attempt, code } if attempt == service.auth_attempt => {
             state.frontend.wol_account.password.clear();
+            // No answer to the launcher's sign-in; the form offers it again.
+            let launcher = std::mem::take(&mut service.signing_in_launcher);
+            if launcher {
+                super::launcher_sign_in::signed_out();
+            }
             service_event(state, WolServiceEvent::Login(Err(code)));
             // Code 0 is no answer or an unexpected one: TXT_CANT_CONNECT.
             if code == 0 {
                 super::service::replace_open_box_body(
                     state.frontend.wol.as_mut(),
                     &state.platform.window,
-                    &tr(CANT_CONNECT_TEXT),
+                    &super::launcher_sign_in::note(launcher, &tr(CANT_CONNECT_TEXT)),
                 );
             }
         }
@@ -158,6 +163,12 @@ pub(super) fn apply_response(
             if bad_credential && service.signing_in_remembered {
                 forget_sign_in(settings_dir(state.config.game_config()), service);
             }
+            // The lobby refused the launcher's sign-in: gone for this run.
+            let launcher = std::mem::take(&mut service.signing_in_launcher);
+            if launcher {
+                super::launcher_sign_in::forget();
+            }
+            let message = super::launcher_sign_in::note(launcher, &message);
             state.frontend.wol_account.password.clear();
             service_event(state, WolServiceEvent::Login(Err(0)));
             if !super::service::replace_open_box_body(

@@ -31,11 +31,29 @@ pub(in crate::app::shell_wol) fn remembered_name(
     game_config: Option<&GameConfig>,
 ) -> Option<String> {
     let dir = game_config?.paths.settings_dir();
-    let lobby = match wol?.live_service.as_ref() {
-        Some(service) => service.lobby.clone(),
-        None => configured_lobby()?,
-    };
-    account::load(dir, &lobby).map(|remembered| remembered.name)
+    let lobby = visit_lobby(wol)?;
+    // The launcher's sign-in comes first; it signs in without a password too.
+    super::launcher_sign_in::name(&lobby)
+        .or_else(|| account::load(dir, &lobby).map(|remembered| remembered.name))
+}
+
+/// The lobby this visit signs in to.
+fn visit_lobby(wol: Option<&WolVisit>) -> Option<String> {
+    match wol?.live_service.as_ref() {
+        Some(service) => Some(service.lobby.clone()),
+        None => configured_lobby(),
+    }
+}
+
+/// What the launcher's sign-in offers this online visit
+/// ([`super::launcher_sign_in`]).
+pub(in crate::app::shell_wol) fn launcher_offer(
+    wol: Option<&WolVisit>,
+) -> super::launcher_sign_in::Offer {
+    match visit_lobby(wol) {
+        Some(lobby) => super::launcher_sign_in::offer(&lobby),
+        None => super::launcher_sign_in::Offer::None,
+    }
 }
 
 /// The folder of VERA.INI, which holds `Account.json`.

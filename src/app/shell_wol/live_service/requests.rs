@@ -41,7 +41,15 @@ pub(super) fn request_service(
             ..
         } => {
             service.auth_attempt = service.auth_attempt.wrapping_add(1);
-            let credential = if generated_guest {
+            // The launcher's name with no password signs in with the
+            // launcher's sign-in (super::launcher_sign_in).
+            let launcher = (!generated_guest && password.is_empty())
+                .then(|| super::launcher_sign_in::credential(&service.lobby, &nickname))
+                .flatten();
+            service.signing_in_launcher = launcher.is_some();
+            let credential = if let Some(token) = launcher {
+                Some(http::Credential::Remembered(token))
+            } else if generated_guest {
                 Some(http::Credential::GeneratedGuest)
             } else {
                 sign_in_credential(
@@ -64,7 +72,8 @@ pub(super) fn request_service(
                 );
                 return;
             };
-            service.signing_in_remembered = matches!(credential, http::Credential::Remembered(_));
+            service.signing_in_remembered = !service.signing_in_launcher
+                && matches!(credential, http::Credential::Remembered(_));
             // What this game changes from the original game, which a room
             // names when its rules differ from the host's.
             use crate::app::shell_network_setup::agreement;
@@ -80,6 +89,7 @@ pub(super) fn request_service(
                 .send(http::Request::Account { attempt, request });
         }
         WolServiceRequest::ForgetSignIn => {
+            super::launcher_sign_in::forget();
             forget_sign_in(settings_dir(state.config.game_config()), service)
         }
         WolServiceRequest::ListChannels { kind, .. } => {
@@ -152,6 +162,8 @@ pub(super) fn request_service(
             );
             service.auth_attempt = service.auth_attempt.wrapping_add(1);
             service.begin_logout(Instant::now());
+            // The next visit shows the sign-in form, offering the launcher's name.
+            super::launcher_sign_in::signed_out();
             crate::app::lan_service::close(&state.frontend, &mut state.match_state);
         }
         WolServiceRequest::Chat { line, to } => chat(state, service, line, to, false),

@@ -455,6 +455,9 @@ impl App {
         if crate::util::ra2_launch::enabled() {
             log::info!("RA2 mode for this start");
         }
+        // The launcher's sign-in ticket, if any, is exchanged now in
+        // the background (it lives a minute), for this start's edition.
+        crate::app::shell_wol::start_launcher_sign_in();
         personal_rules.set_terrain_deformation(options_profile.terrain_deformation());
         personal_rules.set_superweapon_limit(i32::from(options_profile.superweapon_limit()));
         personal_rules.set_building_production_queue(options_profile.building_production_queue());

@@ -912,6 +912,41 @@ fn after_server_list(state: &mut AppState) {
         .as_ref()
         .is_some_and(|visit| visit.provider == WolProvider::Online)
     {
+        // The launcher signed the player in. Its name goes straight
+        // to the lobby; a sign-in that did not work says so over the form.
+        match super::live_service::launcher_offer(state.frontend.wol.as_ref()) {
+            super::live_service::LauncherOffer::Auto(name) => {
+                let globals = &mut state.frontend.wol_account;
+                globals.nickname = name;
+                globals.password.clear();
+                globals.remember = false;
+                globals.generated_guest = false;
+                let visit = state.frontend.wol.as_mut().expect("WOL visit");
+                let step = match visit.dialog_server("") {
+                    Some(server) => connect(&mut state.frontend, server, true, 0),
+                    None => WolStep::AutoLoginFailed,
+                };
+                apply(state, step);
+                return;
+            }
+            super::live_service::LauncherOffer::Failed => {
+                apply(
+                    state,
+                    WolStep::Message {
+                        key: "TXT_CANT_CONNECT",
+                        yes_no: false,
+                        then: WolBoxThen::Login,
+                    },
+                );
+                replace_open_box_body(
+                    state.frontend.wol.as_mut(),
+                    &state.platform.window,
+                    &super::live_service::launcher_failed_note(),
+                );
+                return;
+            }
+            super::live_service::LauncherOffer::None => {}
+        }
         super::login::open(
             &mut state.shell_art,
             &mut state.frontend,
