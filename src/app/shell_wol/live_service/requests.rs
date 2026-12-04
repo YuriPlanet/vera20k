@@ -361,7 +361,7 @@ pub(super) fn local_map_status(
     service: &LiveService,
 ) -> u8 {
     if let Some(verified) = campaign_room::local_map_verified(session) {
-        return u8::from(verified);
+        return u8::from(verified && service.maps.current_verified(session, wol));
     }
     if !service.maps.current_verified(session, wol) {
         return 0;

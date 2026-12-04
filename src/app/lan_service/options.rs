@@ -55,7 +55,7 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
     state
         .match_state
         .session
-        .select_room_inis(host_inis.clone())?;
+        .select_lan_inis(host_inis.clone())?;
     if let Some(pack) = pack {
         state.match_state.session.accept_room_inis(pack)?;
     }
@@ -255,12 +255,21 @@ struct HostRoom {
     #[serde(with = "StockRoomSettings")]
     options: SkirmishLaunchOptions,
     mode: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mode_alliances: Option<ModeAlliances>,
     cooperative_difficulty: i32,
     selected_map_file: String,
     map_metadata: NetworkMapMetadata,
     humans: Vec<HumanChoices>,
     /// Every row's AI words, active and inactive ([`NetworkAiOptions`]).
     ai: [NetworkAiOptions; NETWORK_PLAYER_SLOT_COUNT],
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModeAlliances {
+    allies_allowed: bool,
+    must_ally: bool,
 }
 
 // Project the shared stock options schema onto the LAN body. The envelope
@@ -637,7 +646,7 @@ fn receive_host_options(
     state
         .match_state
         .session
-        .select_room_inis(options.host_inis.clone())?;
+        .select_lan_inis(options.host_inis.clone())?;
     match &options.body {
         TaggedOptionsBody::Stock { random_map, .. } => {
             super::maps::received_options(state, scope, random_map.clone())?
@@ -823,6 +832,10 @@ fn projected_room(session: &MatchSession, cooperative_difficulty: i32) -> Result
             .ok_or_else(|| anyhow!("host seed is not initialized"))?,
         options: launch.options.clone(),
         mode: launch.mode.id,
+        mode_alliances: Some(ModeAlliances {
+            allies_allowed: launch.mode.allies_allowed,
+            must_ally: launch.mode.must_ally,
+        }),
         cooperative_difficulty,
         selected_map_file: launch
             .selected_map_file
@@ -879,6 +892,14 @@ fn host_options(
     let mode = crate::skirmish_modes::mode_by_id(modes, room.mode)
         .ok_or_else(|| anyhow!("unknown LAN game mode {}", room.mode))?;
     launch.mode = SkirmishLaunchMode::from_game_mode(mode);
+    if let Some(flags) = &room.mode_alliances {
+        ensure!(
+            flags.allies_allowed || !flags.must_ally,
+            "invalid mode alliance flags"
+        );
+        launch.mode.allies_allowed = flags.allies_allowed;
+        launch.mode.must_ally = flags.must_ally;
+    }
     launch.selected_map_file = Some(room.selected_map_file.clone());
     for choices in &room.humans {
         if let Some(human) = launch
@@ -1199,6 +1220,26 @@ mod tests {
 
     /// The room's options reach a guest whole, VERA's beside gamemd's, with
     /// an AI on any row.
+    #[test]
+    fn published_mode_settings_replace_the_hosts_personal_flags_and_reach_the_lan_guest() {
+        let mut host = fixture(true);
+        let mut guest = fixture(false);
+        let original = host.network_setup().unwrap().mode.clone();
+        let mut published = original.clone();
+        published.allies_allowed = false;
+        published.must_ally = false;
+        published.random_maps_allowed = false;
+        published.map_filter = "official".into();
+        host.apply_published_mode(&published).unwrap();
+        assert_eq!(host.network_setup().unwrap().mode, published);
+        apply(&mut guest, &sent(&host));
+        assert!(!guest.network_setup().unwrap().mode.allies_allowed);
+        let mut older_echo = original;
+        older_echo.id += 1;
+        host.apply_published_mode(&older_echo).unwrap();
+        assert_eq!(host.network_setup().unwrap().mode, published);
+    }
+
     #[test]
     fn host_options_reach_a_guest_whole() {
         let mut host = fixture(true);

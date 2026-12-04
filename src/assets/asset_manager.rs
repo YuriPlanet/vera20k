@@ -728,6 +728,14 @@ impl AssetManager {
     }
 
     pub fn ini_roots(&self) -> &crate::util::ini_roots::IniRoots {
+        self.room_inis
+            .as_ref()
+            .and_then(|room| room.gameplay_roots.as_ref())
+            .unwrap_or(&self.ini_roots)
+    }
+
+    /// The configured installation, including while a network match is using an official release.
+    pub fn installed_ini_roots(&self) -> &crate::util::ini_roots::IniRoots {
         &self.ini_roots
     }
 

@@ -42,21 +42,54 @@ impl ProcessAssets {
             .is_some_and(|active| active.manifest == *manifest && active.mode == mode)
     }
 
+    #[cfg(test)]
     pub(crate) fn install_room_inis(
         &mut self,
         manifest: &RoomIniManifest,
         bytes: &[u8],
         mode: &str,
     ) -> Result<()> {
+        self.install_verified_room_inis(manifest, bytes, mode, false)
+    }
+
+    fn install_verified_room_inis(
+        &mut self,
+        manifest: &RoomIniManifest,
+        bytes: &[u8],
+        mode: &str,
+        official: bool,
+    ) -> Result<()> {
         if self.room_inis_active(manifest, mode) {
             return manifest.verify(bytes);
         }
-        ensure!(self.native_rules.is_some(), "room rules are not loaded");
-        let assets = self
+        let mut assets = self
             .manager
-            .as_mut()
+            .take()
             .ok_or_else(|| anyhow!("room assets are loading"))?;
-        let bound = Arc::new(BoundRoomInis::bind(assets, manifest, bytes, mode)?);
+        let result = BoundRoomInis::bind_for_room(&assets, manifest, bytes, mode, official)
+            .and_then(|bound| self.activate_room_inis(&mut assets, manifest, mode, bound));
+        self.manager = Some(assets);
+        result
+    }
+
+    pub(crate) fn restore_replay_inis(
+        &mut self,
+        assets: &mut crate::assets::asset_manager::AssetManager,
+        recorded: &crate::rules::room_inis::RecordedRoomRules,
+    ) -> Result<()> {
+        let bound = recorded.bind(assets)?;
+        self.activate_room_inis(assets, &recorded.manifest, &recorded.mode, bound)
+    }
+
+    fn activate_room_inis(
+        &mut self,
+        assets: &mut crate::assets::asset_manager::AssetManager,
+        manifest: &RoomIniManifest,
+        mode: &str,
+        bound: BoundRoomInis,
+    ) -> Result<()> {
+        ensure!(self.native_rules.is_some(), "room rules are not loaded");
+        let bound = Arc::new(bound);
         let audio = self
             .audio_catalog
             .as_ref()
@@ -128,7 +161,12 @@ impl ProcessAssets {
             return Ok(false);
         };
         if !self.room_inis_active(manifest, mode) {
-            self.install_room_inis(manifest, &pack.bytes, mode)?;
+            self.install_verified_room_inis(
+                manifest,
+                &pack.bytes,
+                mode,
+                session.official_ruleset().is_some(),
+            )?;
         }
         Ok(true)
     }

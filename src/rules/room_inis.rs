@@ -2,6 +2,8 @@
 //! game. Only the host's resolved INI dependencies travel, and guests expand includes
 //! against those supplied bytes. Retail data is addressed by digest in local archives.
 mod official;
+mod recorded;
+pub use recorded::RecordedRoomRules;
 pub use official::OfficialRuleset;
 use crate::assets::asset_manager::AssetManager;
 use crate::rules::ini_parser::{
@@ -197,7 +199,7 @@ impl Content {
 }
 
 fn names(assets: &AssetManager, mode: &str) -> [String; 5] {
-    let roots = assets.ini_roots();
+    let roots = assets.installed_ini_roots();
     [roots.rules(), roots.art(), roots.ai(), mode, "langrule.ini"].map(|v| v.to_ascii_lowercase())
 }
 
@@ -333,6 +335,7 @@ impl RoomIniPack {
 
 /// Parsed, room-local originals for the same selectors used by the loader and agreement.
 pub struct BoundRoomInis {
+    pub gameplay_roots: Option<crate::util::ini_roots::IniRoots>,
     files: BTreeMap<String, Option<SelectedIni>>,
     pub mod_rules: bool,
     raw: BTreeMap<String, Option<Arc<[u8]>>>,
@@ -363,12 +366,37 @@ impl BoundRoomInis {
         bytes: &[u8],
         mode: &str,
     ) -> Result<Self> {
+        Self::bind_for_room(assets, manifest, bytes, mode, false)
+    }
+
+    pub fn bind_for_room(
+        assets: &AssetManager,
+        manifest: &RoomIniManifest,
+        bytes: &[u8],
+        mode: &str,
+        official: bool,
+    ) -> Result<Self> {
+        let gameplay_roots =
+            official.then(|| assets.installed_ini_roots().with_official_gameplay_files());
+        Self::bind_with_roots(assets, manifest, bytes, mode, gameplay_roots)
+    }
+
+    fn bind_with_roots(
+        assets: &AssetManager,
+        manifest: &RoomIniManifest,
+        bytes: &[u8],
+        mode: &str,
+        gameplay_roots: Option<crate::util::ini_roots::IniRoots>,
+    ) -> Result<Self> {
+        let roots = gameplay_roots
+            .as_ref()
+            .unwrap_or_else(|| assets.installed_ini_roots());
+        let expected = [roots.rules(), roots.art(), roots.ai(), mode, "langrule.ini"]
+            .map(str::to_ascii_lowercase);
         manifest.verify(bytes)?;
         let wire: Sources = serde_json::from_slice(bytes)?;
         ensure!(
-            wire.version == 1
-                && wire.names == names(assets, mode)
-                && wire.includes.len() <= MAX_INCLUDES,
+            wire.version == 1 && wire.names == expected && wire.includes.len() <= MAX_INCLUDES,
             "room rules require different gameplay INI roots"
         );
         let stock = ShippedInis::new(assets);
@@ -467,6 +495,7 @@ impl BoundRoomInis {
             .collect();
         Ok(Self {
             files,
+            gameplay_roots,
             mod_rules: wire.mod_rules,
             raw: raw_sources,
             shared_files,

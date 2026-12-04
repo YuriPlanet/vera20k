@@ -297,6 +297,7 @@ impl<'a> LoadingPhaseProgress<'a> {
 }
 
 pub(crate) struct LoadingRequest {
+    recorded_room_rules: Option<crate::rules::room_inis::RecordedRoomRules>,
     startup: LoadingStartup,
     /// Accepted setup start staging is small, provenance-bearing gameplay
     /// input. It is never reconstructed from the presentation preview.
@@ -354,6 +355,7 @@ impl LoadingRequest {
             skirmish_colors: None,
             the_team_enabled: false,
             supplied_tiberium: Some(startup.tiberium_flags()),
+            recorded_room_rules: startup.room_inis.clone(),
         })
     }
 
@@ -365,6 +367,7 @@ impl LoadingRequest {
             skirmish_colors: None,
             the_team_enabled: false,
             supplied_tiberium: None,
+            recorded_room_rules: None,
         }
     }
 
@@ -380,6 +383,7 @@ impl LoadingRequest {
             skirmish_colors: None,
             the_team_enabled: false,
             supplied_tiberium: None,
+            recorded_room_rules: None,
         }
     }
 
@@ -391,6 +395,7 @@ impl LoadingRequest {
             skirmish_colors: None,
             the_team_enabled: false,
             supplied_tiberium: None,
+            recorded_room_rules: None,
         }
     }
 
@@ -408,6 +413,7 @@ impl LoadingRequest {
             skirmish_colors: None,
             the_team_enabled: false,
             supplied_tiberium: None,
+            recorded_room_rules: None,
         }
     }
 
@@ -422,6 +428,7 @@ impl LoadingRequest {
             skirmish_colors: None,
             the_team_enabled: false,
             supplied_tiberium: None,
+            recorded_room_rules: None,
         }
     }
 
@@ -1423,6 +1430,12 @@ fn play_startup_personal_rules(
 pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     // Retiring the Radar FIFO can record an outgoing scenario service.
     crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
+    if matches!(
+        request.startup(),
+        LoadingStartup::Replay { .. } | LoadingStartup::AuthoredCampaignReplay { .. }
+    ) {
+        state.process_assets.clear_room_inis();
+    }
     state
         .frontend
         .multiplayer_shell_runtime
@@ -2436,6 +2449,22 @@ fn ensure_session_job_asset_manager(
                 .expect("asset setup stores manager"),
         )
         .map_err(anyhow::Error::msg)?;
+    if let LoadingStage::Selected(request) = &mut session.stage
+        && let Some(recorded) = &request.recorded_room_rules
+    {
+        let manager = session
+            .job
+            .asset_manager
+            .as_mut()
+            .expect("loading owns the manager");
+        process_assets.restore_replay_inis(manager, recorded)?;
+        if let LoadingStartup::Replay { launch, .. } = request.startup() {
+            process_assets.use_personal_rules(launch.personal_rules().cloned().unwrap_or_default());
+        } else {
+            process_assets.use_personal_rules(Default::default());
+        }
+        request.recorded_room_rules = None;
+    }
     Ok(())
 }
 

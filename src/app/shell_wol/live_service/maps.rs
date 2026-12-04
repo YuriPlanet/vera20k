@@ -37,6 +37,24 @@ struct Key {
     random: Option<GeneratedMapManifest>,
 }
 impl Key {
+    // Authored campaign maps are checked by the campaign loader. They need only
+    // the official rules transfer, so their map has no transfer length here.
+    fn selection(session: &MatchSession) -> Result<Option<(&str, usize, &str)>> {
+        if let Some(campaign) = session.campaign_room() {
+            let (digest, effective) =
+                crate::app::shell_network_setup::campaign_room::online_agreement(campaign);
+            return Ok(Some((digest, 0, effective)));
+        }
+        let Some(map) = session.network_map_metadata() else {
+            return Ok(None);
+        };
+        Ok(Some((
+            &map.source_sha256,
+            shared_maps::transfer_length(map)?,
+            &map.effective_digest,
+        )))
+    }
+
     fn asset(&self, resource: TransferResource) -> (&str, usize) {
         if resource == TransferResource::Rules {
             let rules = self.rules.as_ref().expect("selected rules manifest");
@@ -238,13 +256,13 @@ impl Transfers {
     }
 
     fn matches_selection(&self, session: &MatchSession, wol: Option<&WolVisit>) -> bool {
-        let Some(metadata) = session.network_map_metadata() else {
+        let Ok(Some((digest, total, effective))) = Key::selection(session) else {
             return false;
         };
         self.key.as_ref().is_some_and(|key| {
-            key.digest == metadata.source_sha256
-                && key.total == usize::try_from(metadata.byte_length).unwrap_or(0)
-                && key.effective_digest == metadata.effective_digest
+            key.digest == digest
+                && key.total == total
+                && key.effective_digest == effective
                 && key.host == (session.host() && self.watching.is_none())
                 && key.rules.as_ref() == session.room_inis()
                 && key.random == self.generated
@@ -379,7 +397,7 @@ impl Transfers {
             self.transfer = None;
             return Ok(());
         }
-        let Some(metadata) = match_state.session.network_map_metadata().cloned() else {
+        let Some((digest, total, effective)) = Key::selection(&match_state.session)? else {
             return Ok(());
         };
         let Some(scope) = self.scope(frontend.wol.as_ref()) else {
@@ -393,9 +411,9 @@ impl Transfers {
             host: match_state.session.host() && self.watching.is_none(),
             rules: match_state.session.room_inis().cloned(),
             room: scope,
-            digest: metadata.source_sha256.clone(),
-            total: shared_maps::transfer_length(&metadata)?,
-            effective_digest: metadata.effective_digest.clone(),
+            digest: digest.to_owned(),
+            total,
+            effective_digest: effective.to_owned(),
             random: self.generated.clone(),
         };
         if self.select_map(
@@ -409,12 +427,22 @@ impl Transfers {
                 &mut frontend.multiplayer_setup,
             );
         }
-        self.recheck_lost_source(&match_state.session, seed);
+        let campaign = match_state.session.campaign_room().is_some();
+        if !campaign {
+            self.recheck_lost_source(&match_state.session, seed);
+        }
         if self.failed || self.complete {
             return Ok(());
         }
         if match_state.session.verified_room_inis().is_some() {
             process_assets.sync_room_inis(&match_state.session)?;
+            if campaign {
+                self.complete = true;
+                self.transfer = None;
+                self.next_resource = None;
+                self.syncing_rules = false;
+                return Ok(());
+            }
             if self.next_resource != Some(TransferResource::Rules)
                 && self
                     .transfer
@@ -452,7 +480,7 @@ impl Transfers {
             set_network_map_progress(
                 &mut frontend.network_setup_protocol,
                 &match_state.session,
-                Some((0, metadata.byte_length.max(0) as u32)),
+                Some((0, total as u32)),
             );
         }
         let Some(transfer) = self.transfer.as_mut() else {
@@ -606,6 +634,32 @@ impl Transfers {
                 Some((0, total as u32)),
             );
             return Ok(());
+        }
+        if resource == TransferResource::Map
+            && key.host
+            && match_state.session.official_ruleset().is_some()
+        {
+            let file = match_state
+                .session
+                .network_setup()
+                .and_then(|setup| setup.selected_map_file.as_deref())
+                .ok_or_else(|| anyhow!("no selected online map"))?;
+            // An included rules/mode INI may have been personal when this map
+            // was first picked. Certify the host's map with the installed release.
+            let verified = crate::app::shell_network_setup::local_map_metadata(
+                config.game_config(),
+                maps.catalog(),
+                process_assets,
+                file,
+            )?;
+            if shared_maps::republish_changed_map(
+                verified,
+                &mut match_state.session,
+                &mut frontend.network_setup_protocol,
+            )? {
+                self.active = false;
+                return Ok(());
+            }
         }
         let game_config = config
             .game_config()
@@ -1546,6 +1600,37 @@ mod tests {
         assert!(transfer.retry_at <= Instant::now() + Duration::from_secs(15));
         assert!(transfer.retry_after_failure(false).is_err());
     }
+    #[test]
+    fn authored_campaign_rules_can_sync_before_the_campaign_map_is_ready() {
+        use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};
+        use crate::sim::campaign_carry_over::StageCarryOver;
+        let fixture = crate::test_fixture::json("tools/map_observation.command-bar.example.json");
+        let launch = serde_json::from_value(fixture["launch"].clone()).unwrap();
+        let mut session = MatchSession::default();
+        session.enter_network(NetworkReturnContext::Wol);
+        session
+            .accept_network_setup(launch, true, None, false)
+            .unwrap();
+        let room = serde_json::from_value(serde_json::json!({"series":"Test","stage":"First","manifest_sha256":"a".repeat(64),
+            "map_sha256":"b".repeat(64),"effective_map_digest":"c".repeat(64),"attempt":1,"player_limit":2,"difficulty":1,
+            "playing_sources":[{"player":"Guest","role":"A"},{"player":"Host","role":"B"}],"carry_over":StageCarryOver::default()})).unwrap();
+        session.accept_campaign_room(Some(room), 2).unwrap();
+        let battle = crate::skirmish_launch::SkirmishLaunchMode::stock(1).unwrap();
+        session.apply_published_mode(&battle).unwrap();
+        let pin: crate::rules::room_inis::OfficialRuleset = serde_json::from_value(
+            crate::test_fixture::json("tests/fixtures/lobby/official_ruleset.json")["pin"].clone(),
+        )
+        .unwrap();
+        session.select_official_ruleset(pin).unwrap();
+        assert!(session.network_map_metadata().is_none());
+        let (source, transferred_map_bytes, effective) = Key::selection(&session).unwrap().unwrap();
+        assert_eq!(
+            (source, transferred_map_bytes, effective),
+            ("b".repeat(64).as_str(), 0, "c".repeat(64).as_str())
+        );
+        assert!(session.verified_room_inis().is_none());
+    }
+
     #[test]
     fn official_inis_use_their_own_digest_and_cancel_stale_chunks_when_the_host_changes() {
         let bytes = vec![3; MAP_CHUNK_BYTES + 2];

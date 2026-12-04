@@ -115,6 +115,12 @@ snapshot. Other included resources must match locally. Required game and mod
 assets still have to be installed. The game restores local INIs when leaving.
 Direct launcher sessions and authored LAN campaigns retain their own selection.
 
+A recording of a room match keeps its verified INI snapshot, compressed, in
+the replay startup. Playback verifies and binds it before loading the map,
+including on an offline installation whose personal files have been restored.
+The recording also retains the official release pin for an online match.
+Recordings made before room INI sharing keep their original startup behavior.
+
 The rules agreement is one digest of the process's rules sources
 (`ProcessAssets::multiplayer_rules_digest`). With **No mod** selected, the
 optional `langrule.ini` is neither loaded nor included in agreement or changed-file

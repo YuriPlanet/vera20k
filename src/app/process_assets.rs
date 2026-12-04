@@ -485,6 +485,12 @@ impl ProcessAssets {
             .is_none_or(crate::util::ini_roots::IniRoots::is_stock)
     }
 
+    pub(crate) fn official_online_ini_roots_are_stock(&self) -> bool {
+        self.selected_ini_roots
+            .as_ref()
+            .is_none_or(|roots| roots.with_official_gameplay_files().is_stock())
+    }
+
     /// Loose files or archives in the game folder that change the rules the
     /// network compares from the retail copies, e.g. `rulesmd.ini` or
     /// `expandmd99.mix`, and with a mod selected a theater's INI or tiles;
@@ -552,12 +558,12 @@ impl ProcessAssets {
         if self
             .selected_ini_roots
             .as_ref()
-            .is_some_and(|roots| roots != assets.ini_roots())
+            .is_some_and(|roots| roots != assets.installed_ini_roots())
         {
             return Err("process INI roots changed after source selection".into());
         }
         self.selected_ini_roots
-            .get_or_insert_with(|| assets.ini_roots().clone());
+            .get_or_insert_with(|| assets.installed_ini_roots().clone());
         if self.campaigns.is_none() {
             self.reload_campaigns(assets);
         }
@@ -1752,6 +1758,7 @@ mod tests {
             session
                 .accept_network_setup(setup, host, None, false)
                 .unwrap();
+            assert!(session.select_lan_inis(Some(official.manifest())).is_err());
             session.select_official_ruleset(official.clone()).unwrap();
             assert!(!process.sync_room_inis(&session).unwrap());
             let local = official
@@ -1867,12 +1874,12 @@ mod tests {
             serde_json::from_value(fixture["launch"].clone()).unwrap();
         launch.mode.override_file = "battle.ini".into();
         let mut session = MatchSession::default();
-        session.enter_network(NetworkReturnContext::Wol);
+        session.enter_network(NetworkReturnContext::LanLobby);
         session
             .accept_network_setup(launch, false, None, false)
             .unwrap();
         session
-            .select_room_inis(Some(pack.manifest.clone()))
+            .select_lan_inis(Some(pack.manifest.clone()))
             .unwrap();
         assert!(!guest.sync_room_inis(&session).unwrap());
         session.accept_room_inis(pack.clone()).unwrap();
@@ -1919,12 +1926,12 @@ mod tests {
         );
         let mut different = pack.manifest.clone();
         different.source_sha256 = "cd".repeat(32);
-        session.select_room_inis(Some(different)).unwrap();
+        session.select_lan_inis(Some(different)).unwrap();
         assert!(session.verified_room_inis().is_none());
         assert!(session.accept_room_inis(pack.clone()).is_err());
         assert!(!guest.sync_room_inis(&session).unwrap());
         session
-            .select_room_inis(Some(pack.manifest.clone()))
+            .select_lan_inis(Some(pack.manifest.clone()))
             .unwrap();
         session.accept_room_inis(pack.clone()).unwrap();
         assert!(guest.sync_room_inis(&session).unwrap());

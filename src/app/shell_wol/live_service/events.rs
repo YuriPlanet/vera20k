@@ -336,7 +336,6 @@ pub(super) fn apply_event(
                 service.room.pending_choices = None;
             }
             service.room.accepted_options = Some(canonical);
-            let authored = p.options.campaign.is_some();
             if changed {
                 service.room.last_ready_request = None;
                 crate::app::shell_network_setup::invalidate_network_agreement(
@@ -346,7 +345,24 @@ pub(super) fn apply_event(
             }
             let generated = p.options.random_map.clone();
             let official = p.official_ruleset;
-            if !state.match_state.session.host() {
+            if state.match_state.session.host() {
+                let authored = state.match_state.session.campaign_room().is_some();
+                if authored != p.options.campaign.is_some()
+                    || (!authored
+                        && state
+                            .match_state
+                            .session
+                            .network_setup()
+                            .is_some_and(|setup| setup.mode.id != p.options.launch.mode.id))
+                {
+                    // A previous mode's acknowledgement arrived while the host is changing modes.
+                    return Ok(());
+                }
+                state
+                    .match_state
+                    .session
+                    .apply_published_mode(&p.options.launch.mode)?;
+            } else {
                 // VERA: Quick Match plays the original game, whatever rules
                 // its host sends.
                 if super::lobby::quick_match_runner(state.frontend.wol.as_ref()) {
@@ -381,45 +397,36 @@ pub(super) fn apply_event(
                 .match_state
                 .session
                 .select_official_ruleset(official)?;
-            if authored {
-                maps::cancel(
+            maps::received_options(
+                &mut state.frontend,
+                &mut state.match_state.session,
+                service,
+                generated,
+            )?;
+            // VERA: a guest checks the map these options name before
+            // reporting on it, or one that has it reports 0 first and the
+            // host's room says it lacks the map. The host's own upload
+            // still waits for the poll, after the lobby's `map_available`.
+            if !state.match_state.session.host() {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                poll_maps(
                     &mut state.frontend,
-                    &state.platform.window,
-                    &state.match_state.session,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
+                    &state.platform,
+                    &state.config,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &mut state.process_assets,
+                    &state.strings,
+                    &state.renderer,
                     service,
                 );
-            } else {
-                maps::received_options(
-                    &mut state.frontend,
-                    &mut state.match_state.session,
-                    service,
-                    generated,
-                )?;
-                // VERA: a guest checks the map these options name before
-                // reporting on it, or one that has it reports 0 first and the
-                // host's room says it lacks the map. The host's own upload
-                // still waits for the poll, after the lobby's `map_available`.
-                if !state.match_state.session.host() {
-                    let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
-                    );
-                    poll_maps(
-                        &mut state.frontend,
-                        &mut state.dialogs,
-                        &state.shell_layout,
-                        &state.maps,
-                        &state.platform,
-                        &state.config,
-                        &mut state.match_state,
-                        rules_source,
-                        &state.shell_rules,
-                        &mut state.process_assets,
-                        &state.strings,
-                        &state.renderer,
-                        service,
-                    );
-                }
             }
             // The owner is ready without a guest Accept button, but still proves its
             // own local map and rules to the same server admission gate.

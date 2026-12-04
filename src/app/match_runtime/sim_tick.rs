@@ -143,6 +143,7 @@ pub(crate) fn prepare_replay_recording(
                     .unwrap_or_default(),
                 campaign_carry_over: match_state.session.network_campaign_carry_over(),
             },
+            &match_state.session,
         );
     }
 }

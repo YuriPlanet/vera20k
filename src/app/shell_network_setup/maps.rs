@@ -433,9 +433,85 @@ fn authored_preview_bounds(
     }))
 }
 
+pub(crate) fn republish_changed_map(
+    verified: NetworkMapMetadata,
+    session: &mut MatchSession,
+    protocol: &mut Option<NetworkSetupProtocol>,
+) -> Result<bool> {
+    let current = session
+        .network_map_metadata()
+        .ok_or_else(|| anyhow!("no current map"))?;
+    if current.effective_digest == verified.effective_digest
+        && current.source_sha256 == verified.source_sha256
+    {
+        return Ok(false);
+    }
+    let protocol = protocol.as_mut().ok_or_else(|| anyhow!("room closed"))?;
+    session.accept_network_map_metadata(verified, None, true)?;
+    protocol
+        .requests
+        .push(super::NetworkSetupRequest::PublishOptions);
+    Ok(true)
+}
+
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
+    #[test]
+    fn host_republishes_an_effective_map_digest_changed_by_the_official_inputs() {
+        use crate::app::match_runtime::session::{
+            MatchSession, NetworkMapMetadata, NetworkReturnContext,
+        };
+        use crate::app::shell_network_setup::{NetworkSetupProtocol, NetworkSetupRequest};
+        use crate::ui::multiplayer_setup::{SetupDialog, SetupFlavor};
+        let fixture = crate::test_fixture::json("tools/map_observation.command-bar.example.json");
+        let launch = serde_json::from_value(fixture["launch"].clone()).unwrap();
+        let mut session = MatchSession::default();
+        session.enter_network(NetworkReturnContext::Wol);
+        session
+            .accept_network_setup(launch, true, None, false)
+            .unwrap();
+        let before = NetworkMapMetadata {
+            display_name: "Map".into(),
+            player_capacity: 8,
+            official: false,
+            byte_length: 9,
+            digest: "map".into(),
+            source_sha256: "a".repeat(64),
+            effective_digest: "b".repeat(64),
+        };
+        session
+            .accept_network_map_metadata(before.clone(), None, true)
+            .unwrap();
+        let mut protocol = Some(NetworkSetupProtocol::new(
+            SetupDialog {
+                host: true,
+                flavor: SetupFlavor::Lan,
+                modern: false,
+            },
+            false,
+        ));
+        protocol.as_mut().unwrap().take_service_requests();
+        assert!(!republish_changed_map(before.clone(), &mut session, &mut protocol).unwrap());
+        let after = NetworkMapMetadata {
+            effective_digest: "c".repeat(64),
+            ..before
+        };
+        assert!(republish_changed_map(after.clone(), &mut session, &mut protocol).unwrap());
+        assert_eq!(
+            session.network_map_metadata().unwrap().effective_digest,
+            after.effective_digest
+        );
+        assert!(matches!(
+            protocol
+                .as_mut()
+                .unwrap()
+                .take_service_requests()
+                .as_slice(),
+            [NetworkSetupRequest::PublishOptions]
+        ));
+    }
+
     #[test]
     fn verified_prefetch_preserves_local_preview() {
         let dialog = crate::ui::multiplayer_setup::SetupDialog {
