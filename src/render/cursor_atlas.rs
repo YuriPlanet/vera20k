@@ -914,14 +914,17 @@ fn load_ra2_shell_art(
 
     // Existing pictures can fit MOUSE.SHA's 517 frames. An RA2 picture can
     // use MOUSE.SHP's 450. Without a SHA, standalone pictures still work.
-    let mut original = Some(ArtShape::of_shp(&shp));
+    let native = ArtShape::of_shp(&shp);
+    let mut original = Some(native);
     if let Some((_, bytes)) = find_picture("mouse.png", |name| assets.get_ref(name))
         && let Ok(header) = PictureHeader::read(bytes)
     {
-        let legacy = load_mouse_sha(assets).as_ref().map(ArtShape::of_shp);
-        if legacy.is_none_or(|shape| shape.frames == header.frames as usize) {
-            original = legacy;
-        }
+        let fits = |shape: ArtShape| shape.fits_picture(header, "mouse", sizes);
+        original = match load_mouse_sha(assets).as_ref().map(ArtShape::of_shp) {
+            Some(legacy) if fits(legacy) => Some(legacy),
+            None if !fits(native) => None,
+            _ => Some(native),
+        };
     }
     mouse_picture(assets, "mouse.shp", original, sizes)
         .or_else(|| mouse_art_with_palette(assets, shp))
@@ -1374,9 +1377,13 @@ mod tests {
         std::fs::remove_file(root.join("mouse.shp")).unwrap();
         assert_eq!(pixel(menu(&manager())), [0, 252, 0, 255]);
 
-        // Without MOUSE.SHA a standalone picture supplies its own canvas.
+        // Without MOUSE.SHA a 2× RA2 picture uses the SHP canvas. A standalone
+        // picture with a different aspect ratio supplies its own canvas.
         std::fs::remove_file(root.join("mouse.sha")).unwrap();
         std::fs::write(root.join("mouse.shp"), sheet(&[1])).unwrap();
+        let png = crate::assets::picture_file::encode_frames(2, 2, &[vec![255; 16]]).unwrap();
+        std::fs::write(root.join("mouse.png"), png).unwrap();
+        assert_eq!(menu(&manager()).canvas(), (1, 1));
         let png = crate::assets::picture_file::encode_frames(3, 2, &[vec![255; 24]]).unwrap();
         std::fs::write(root.join("mouse.png"), png).unwrap();
         assert_eq!(menu(&manager()).canvas(), (3, 2));

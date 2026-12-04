@@ -85,6 +85,12 @@ pub(crate) enum CursorFrame {
     Battlefield(CursorId, usize),
 }
 
+#[derive(Clone, Copy)]
+struct CursorOffer {
+    frame: CursorFrame,
+    on_plane: bool,
+}
+
 /// The owner of what the window system shows at the pointer.
 #[derive(Default)]
 pub(crate) struct HardwareCursor {
@@ -93,7 +99,7 @@ pub(crate) struct HardwareCursor {
     /// The shape this draw offered, until [`show`] takes it. A `Cell`: the
     /// match draw (`ui_overlays::build_software_cursor_instances`) offers it
     /// ([`takes_cursor`]) through `&PlatformState`.
-    offered: Cell<Option<CursorFrame>>,
+    offered: Cell<Option<CursorOffer>>,
     shown: Shown,
     /// Images made so far: one mouse.sha load at one size. A new image of
     /// another load or size drops the rest.
@@ -107,6 +113,27 @@ impl HardwareCursor {
     /// keeps the cursor in the frames it reads back.
     pub(crate) fn set_frames_read_back(&mut self, read_back: bool) {
         self.frames_read_back = read_back;
+        self.offered.set(None);
+    }
+
+    fn offer(&self, frame: CursorFrame, on_plane: bool) -> bool {
+        self.offered.set(Some(CursorOffer { frame, on_plane }));
+        on_plane
+    }
+
+    /// A shell dialog can draw over a match with no battlefield cursor art.
+    /// Its own draw settles the pointer for that frame on either cursor plane.
+    pub(crate) fn wants_system_arrow(
+        &self,
+        owns_pointer: bool,
+        status_screen: bool,
+        fallback: impl FnOnce() -> bool,
+    ) -> bool {
+        let shell = self
+            .offered
+            .get()
+            .is_some_and(|offer| matches!(offer.frame, CursorFrame::Shell));
+        !owns_pointer || status_screen || (!shell && fallback())
     }
 
     /// Whether the window system draws what stands at the pointer, so moving
@@ -117,7 +144,7 @@ impl HardwareCursor {
 }
 
 /// Whether the window system shows the cursor frame this draw offers, so
-/// the draw paints no sprite for it. A true answer is remembered for [`show`].
+/// the draw paints no sprite for it. The offer is kept for [`show`].
 pub(crate) fn takes_cursor(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -137,10 +164,7 @@ pub(crate) fn takes_cursor(
                 zoom_scale(renderer, screen),
             )
         });
-    if takes {
-        cursor.offered.set(Some(frame));
-    }
-    takes
+    cursor.offer(frame, takes)
 }
 
 /// Whether the OS pointer, in window pixels, stands on the game's cursor.
@@ -177,23 +201,25 @@ pub(crate) fn show<R>(
     arrow: bool,
 ) {
     let offered = platform.hardware_cursor.offered.take();
-    let next = match offered.filter(|_| !arrow).and_then(|frame| {
-        prepare_image(
-            platform,
-            renderer,
-            shell_art,
-            frontend,
-            movie_player,
-            movies,
-            shell_layout,
-            match_state,
-            rules,
-            settings,
-            saved_games,
-            run,
-            frame,
-        )
-    }) {
+    let next = match offered
+        .filter(|offer| offer.on_plane && !arrow)
+        .and_then(|offer| {
+            prepare_image(
+                platform,
+                renderer,
+                shell_art,
+                frontend,
+                movie_player,
+                movies,
+                shell_layout,
+                match_state,
+                rules,
+                settings,
+                saved_games,
+                run,
+                offer.frame,
+            )
+        }) {
         Some(shape) => Shown::Game(shape),
         None if arrow => Shown::Arrow,
         None => Shown::Hidden,
@@ -362,6 +388,20 @@ fn apply(platform: &mut PlatformState, next: Shown) {
 mod tests {
     use super::*;
     use crate::ui::main_menu_dialogs::options::{FrameShape, ZoomGeometry};
+
+    #[test]
+    fn shell_draw_supplies_the_cursor_when_a_confined_match_has_no_action_sheet() {
+        let mut cursor = HardwareCursor::default();
+        for on_plane in [true, false] {
+            cursor.offer(CursorFrame::Shell, on_plane);
+            assert!(!cursor.wants_system_arrow(true, false, || true));
+            assert!(cursor.wants_system_arrow(false, false, || false));
+            assert!(cursor.wants_system_arrow(true, true, || false));
+
+            cursor.set_frames_read_back(false);
+            assert!(cursor.wants_system_arrow(true, false, || true));
+        }
+    }
 
     /// A 200% 4:3 frame in a 1600x900 window has side bars. The frame's last
     /// column, which the zoom clamps a pixel short of the pointer, keeps the
