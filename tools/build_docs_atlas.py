@@ -560,6 +560,11 @@ def main():
     total_bytes = sum(d["bytes"] for d in docs)
     canonical = [d for d in docs if d["pillar"] != "i18n"]
     dirs = sorted({str(Path(d["target"]).parent).replace("\\", "/") for d in docs})
+    entry_pages = 1 if (ROOT / "index.md").exists() else 0
+    en_flat = sum(
+        1 for d in canonical
+        if d["path"].startswith("en/") and "/" not in d["path"][3:]
+    )
 
     # The index keeps metadata only. Bodies are split by canonical document and
     # include every language variant, so switching language is a local read.
@@ -628,8 +633,10 @@ def main():
             "bytes": total_bytes,
             "bytesLabel": f"{total_bytes/1048576:.2f} MB",
             "rootFlat": sum(1 for d in docs if "/" not in d["path"]),
+            "enFlat": en_flat,
+            "entryPages": entry_pages,
             "dirCount": len(dirs),
-            "moves": sum(1 for d in docs if d["target"] != d["path"]),
+            "moves": sum(1 for d in canonical if d["target"] != d["path"]),
             "groups": dirs,
         },
         "pillars": PILLARS,

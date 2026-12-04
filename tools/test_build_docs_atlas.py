@@ -25,6 +25,7 @@ class BuildDocsAtlasTest(unittest.TestCase):
                 "# 在 arm64 上构建\n\n用 cargo 构建。\n\n## 构建\n\n运行 cargo。\n",
                 encoding="utf-8",
             )
+            (docs / "index.md").write_text("# Docs\n", encoding="utf-8")
             env = os.environ.copy()
             env["VERA_DOCS_ROOT"] = str(docs)
 
@@ -47,6 +48,8 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertNotIn("langContent", data)
             self.assertEqual(translation["contentId"], canonical["id"])
             self.assertIn("zh-CN/aarch64-linux.md", data["langMeta"])
+            self.assertEqual(data["stats"]["enFlat"], 1)
+            self.assertEqual(data["stats"]["entryPages"], 1)
 
             pack = json.loads(
                 (docs / "atlas-content" / f"{canonical['contentId']}.json").read_text(
@@ -73,6 +76,7 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertIn('id="theme-toggle"', html)
             self.assertIn('html[data-theme="dark"]', html)
             self.assertIn("vera20k.atlas.theme", html)
+            self.assertIn("en/ 平铺", html)
 
 
 if __name__ == "__main__":
