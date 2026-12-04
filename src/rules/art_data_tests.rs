@@ -202,6 +202,118 @@ impl Drop for AnimDimTestRoot {
     }
 }
 
+#[test]
+fn ra2_constructor_binds_comment_only_impact_images_on_start_and_restore() {
+    use crate::rules::{native_processing::RulesLayerStack, ruleset::RuleSet};
+
+    let root = AnimDimTestRoot::new();
+    let mut shp = vec![0; 8 + 3 * 24];
+    shp[..8].copy_from_slice(&[0, 0, 8, 0, 6, 0, 3, 0]);
+    for (index, width) in [2, 5, 5].into_iter().enumerate() {
+        let header = 8 + index * 24;
+        shp[header + 4] = width;
+        shp[header + 6] = 2;
+    }
+    std::fs::write(root.path().join("impact.shp"), shp).unwrap();
+    let frame = |width: u32| ([0, 0, width, 2], 0b11, vec![255; width as usize * 2 * 4]);
+    let picture =
+        crate::assets::picture_file::test_webp([8, 6], &[frame(2), frame(6), frame(4), frame(6)]);
+    std::fs::write(root.path().join("frames.webp"), picture).unwrap();
+    let assets = crate::assets::asset_manager::AssetManager::from_loose_root_for_test(root.path());
+    let art = IniFile::from_str("[IMPACT]\n; no ART keys\n[PICTURE]\nPicture=frames.webp\n");
+    let types = IniFile::from_str("[Animations]\n0=IMPACT\n1=PICTURE\n2=MISSING\n");
+    let names = ["IMPACT".into(), "PICTURE".into(), "MISSING".into()];
+    for ra2 in [false, true] {
+        crate::util::ra2_launch::set_override(ra2);
+        for restored in [false, true] {
+            let mut processed = RulesLayerStack::new(types.clone())
+                .process_with_fixed_art(&art)
+                .unwrap();
+            if restored {
+                processed
+                    .restore_object_image_loads_for_test("TEMPERATE")
+                    .unwrap();
+            }
+            let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+            rules.install_art_data(ArtRegistry::from_ini(&art));
+            assert_eq!(
+                rules.bind_anim_class_assets(&names, &assets, "TEM", "TEMPERATE"),
+                0
+            );
+            for (name, end, middle) in [("IMPACT", 3, 1), ("PICTURE", 4, 1), ("MISSING", 0, 0)] {
+                let config = rules.art().anim_runtime_config(name).unwrap();
+                assert!(!config.art_body_read);
+                assert_eq!(
+                    (
+                        config.end,
+                        config.loop_end,
+                        config.middle_frame.unwrap_or(0)
+                    ),
+                    if ra2 { (end, end, middle) } else { (0, 0, 0) },
+                    "{name} ra2={ra2} restored={restored}"
+                );
+            }
+        }
+    }
+    crate::util::ra2_launch::clear_override();
+}
+
+#[test]
+fn blank_ra2_anim_image_keeps_only_the_constructors_numeric_bounds() {
+    use crate::rules::{native_processing::RulesLayerStack, ruleset::RuleSet};
+    use crate::util::ra2_launch;
+
+    let root = AnimDimTestRoot::new();
+    let mut shp = vec![0; 8 + 6 * 24];
+    shp[..8].copy_from_slice(&[0, 0, 8, 0, 6, 0, 6, 0]);
+    for (index, width) in [2, 4, 7, 5, 6, 3].into_iter().enumerate() {
+        let header = 8 + index * 24;
+        shp[header + 4] = width;
+        shp[header + 6] = 2;
+    }
+    std::fs::write(root.path().join("impact.shp"), shp).unwrap();
+    let assets = crate::assets::asset_manager::AssetManager::from_loose_root_for_test(root.path());
+    let types = IniFile::from_str("[Animations]\n0=IMPACT\n");
+    for (key, value, end, loop_end) in [
+        ("Rate", "1", 6, 6),
+        ("End", "4", 4, 6),
+        ("LoopEnd", "2", 6, 2),
+        ("Shadow", "yes", 3, 3),
+    ] {
+        // The text reader drops an empty RHS. Exercise an actual empty cache
+        // entry, as in the native empty_image_skips_own_flags oracle.
+        let mut section = IniSection::new("IMPACT".into());
+        section.set("Image", "");
+        section.set(key, value);
+        let art = IniFile::from_sections([section]);
+        for (old_writer, restore) in [(false, false), (false, true), (true, true)] {
+            ra2_launch::set_override(!old_writer);
+            let mut processed = RulesLayerStack::new(types.clone())
+                .process_with_fixed_art(&art)
+                .unwrap();
+            ra2_launch::set_override(true);
+            if restore {
+                processed
+                    .restore_object_image_loads_for_test("TEMPERATE")
+                    .unwrap();
+            }
+            let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+            rules.install_art_data(ArtRegistry::from_ini(&art));
+            rules.bind_anim_class_assets(&["IMPACT".into()], &assets, "TEM", "TEMPERATE");
+            let cfg = rules.art().anim_runtime_config("IMPACT").unwrap();
+            assert!(cfg.art_body_read && cfg.image.is_empty());
+            assert_eq!(cfg.raw_shp_frame_count, Some(0));
+            assert_eq!(
+                (cfg.end, cfg.loop_end, cfg.middle_frame),
+                (end, loop_end, Some(2))
+            );
+            let draws = rules.art().anim_image_loads("IMPACT").unwrap();
+            assert!(draws.iter().all(|load| load.image.is_empty()));
+        }
+    }
+    ra2_launch::clear_override();
+}
+
 /// A theater `Tile%02dAnim=` name that no AnimType holds and no ART section
 /// reads is built by `AnimTypeClass::FindOrAllocate` (`0x00546538`) after the
 /// ART read, with the constructor's values: the map loads, and its terrain anim
