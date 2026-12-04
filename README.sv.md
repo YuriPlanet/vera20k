@@ -186,6 +186,7 @@ This product includes software developed by the [Phobos Developers](docs/en/phob
 
 ## Dokumentation
 
+- [Dokumentationsatlas](https://yuriplanet.github.io/vera20k/docs-atlas.html): bläddra bland all dokumentation efter ämne, språk och granskningsstatus.
 - [WebAssembly-förhandsversion](docs/en/wasm.md): ett valfritt enspelarbygge som körs i webbläsaren.
 - [Moddningsguide](docs/en/modding.md): vad moddar kan och inte kan göra och hur VERA20K skiljer sig från originalspelet.
 - [INI-profiler](docs/en/ini-roots.md): välja regel-, grafik- och AI-filer.

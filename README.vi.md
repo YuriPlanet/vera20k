@@ -187,6 +187,7 @@ This product includes software developed by the [Phobos Developers](docs/en/phob
 
 ## Tài liệu
 
+- [Bản đồ tài liệu](https://yuriplanet.github.io/vera20k/docs-atlas.html): duyệt toàn bộ tài liệu theo chủ đề, ngôn ngữ và trạng thái đánh giá.
 - [Bản xem trước WebAssembly](docs/en/wasm.md): bản build một người chơi tùy chọn, chạy trong trình duyệt.
 - [Hướng dẫn modding](docs/en/modding.md): mod làm được và không làm được gì, và VERA20K khác trò chơi gốc ra sao.
 - [Hồ sơ INI](docs/en/ini-roots.md): chọn các tệp rules, art và AI.

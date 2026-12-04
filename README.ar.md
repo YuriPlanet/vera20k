@@ -184,6 +184,7 @@ This product includes software developed by the [Phobos Developers](docs/en/phob
 
 ## التوثيق
 
+- [أطلس التوثيق](https://yuriplanet.github.io/vera20k/docs-atlas.html): تصفح جميع الوثائق حسب الموضوع واللغة وحالة المراجعة.
 - [معاينة WebAssembly](docs/en/wasm.md): بنية اختيارية للعب الفردي تعمل في المتصفح.
 - [دليل التعديلات](docs/en/modding.md): ما تستطيع التعديلات فعله وما لا تستطيعه، وكيف يختلف VERA20K عن اللعبة الأصلية.
 - [ملفات تعريف INI](docs/en/ini-roots.md): اختيار ملفات القواعد والرسوم والذكاء الاصطناعي.

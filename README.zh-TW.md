@@ -179,6 +179,7 @@ This product includes software developed by the [Phobos Developers](docs/en/phob
 
 ## 文件
 
+- [文件地形圖](https://yuriplanet.github.io/vera20k/docs-atlas.html)：依主題、語言和審查狀態瀏覽全部文件。
 - [WebAssembly 預覽版](docs/wasm.zh-CN.md)：在瀏覽器中執行的可選單人版本。
 - [模組製作指南](docs/en/modding.md)：模組能做什麼、不能做什麼，以及 VERA20K 與原版遊戲的區別。
 - [INI 配置方案](docs/en/ini-roots.md)：選擇規則、美術和 AI 檔案。
