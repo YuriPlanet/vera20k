@@ -410,7 +410,9 @@ fn ares_iron_curtain_action_matches_ai_mode_and_group() {
 /// `tools/ra2_ai_oracle/super_action.json`, game.exe's action 55
 /// (`0x006BE010`) run natively: a charged Super fires whatever the power
 /// (`0x006BE0E6..0x006BE0EB`), one nearly charged by its type's
-/// `RechargeTime=` waits. The replay's house has no power. Fire_SW's first
+/// `RechargeTime=` waits. Native execution read no house field but the
+/// Supers vector (`house_reads`: +0x1A0, +0x1AC), so the replay's house runs
+/// with no power and must give the same answers. Fire_SW's first
 /// argument is the `Type=` (1), which names the Super at that index: a
 /// MultiMissile no house holds stands before the row's Super.
 #[test]
@@ -420,6 +422,12 @@ fn ra2_iron_curtain_action_matches_native() {
     ))
     .unwrap();
     for mut row in oracle.as_array().unwrap().clone() {
+        assert_eq!(
+            row["house_reads"],
+            serde_json::json!([0x1A0, 0x1AC]),
+            "{}",
+            row["name"]
+        );
         row["members"] = serde_json::json!([
             { "rating": 0, "live": true, "joined": true, "aircraft": false }
         ]);

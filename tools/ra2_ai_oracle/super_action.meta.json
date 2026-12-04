@@ -9,7 +9,7 @@
   "scope": "RA2 game.exe team script action 55 (Iron Curtain the team) 0x006BE010: one live joined Unit member and one Super with the row's Type=, RechargeTime=, charge state and timer",
   "assumptions": [
     "the house's Supers vector (+0x1A0, count +0x1AC) holds the row's one Super; Frame (0x00A40D2C) is the row's frame",
-    "the action reads no power: no row sets any"
+    "the house is a zeroed 0x6000-byte block, a whole HouseClass; house_reads records each offset the action reads from it"
   ],
   "substitutions": [
     "HouseClass::Fire_SW 0x004E68D0 records its arguments and returns 1",
@@ -19,5 +19,5 @@
     "TeamClass script action 55": "0x006BE010"
   },
   "replay_command": "python -m tools.ra2_ai_oracle.super_action",
-  "payload_sha256": "84306f2090e85e202e9ee60132659ed257ad0f6f50a67e9c516d47fe883f3e7b"
+  "payload_sha256": "c69218101c350064543ed3981c2194e16d0cbfe3f01b9f8d19695148c2fa15bd"
 }

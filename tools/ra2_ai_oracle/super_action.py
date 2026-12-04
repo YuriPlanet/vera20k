@@ -9,12 +9,15 @@ One live joined Unit member, the team's centre object at cell centre
 (Super+0x57), granted (+0x55), charge timer start (+0x2C) and duration
 (+0x34), with AIMinorSuperReadyPercent= (Rules+0xB80) as the row's float
 bits and Frame (0x00A40D2C) the row's. Recorded: each Fire_SW call
-(first argument, cell) and whether the step completed (team+0x80). The
-house's power is never read: no row sets any.
+(first argument, cell), whether the step completed (team+0x80) and every
+house offset the action reads (house_reads) over a whole HouseClass-sized
+block: only its Supers vector, so no power field is ever asked.
 """
 from __future__ import annotations
 
 import struct
+
+from unicorn import UC_HOOK_MEM_READ
 
 from tools.native_oracle import provenance
 from tools.ra2_ai_oracle.emu import RULES_PTR, Emu, finish
@@ -23,6 +26,7 @@ ACTION, FIRE_SW, FRAME = 0x006BE010, 0x004E68D0, 0x00A40D2C
 PERCENT = struct.unpack('<I', struct.pack('<f', 0.7))[0]
 CENTRE = [30 * 256 + 128, 40 * 256 + 128, 0]
 F = 10000
+HOUSE_SIZE = 0x6000
 
 
 def case(name, recharge, kind=1, charged=False, granted=True, start=-1, left=0, percent=PERCENT):
@@ -62,7 +66,14 @@ def run(row):
     e.w8(super_weapon + 0x55, int(sw['granted']))
     e.w32(super_weapon + 0x2C, sw['start'])
     e.w32(super_weapon + 0x34, sw['left'])
-    house, supers = e.alloc(0x600), e.alloc(16)
+    # A whole HouseClass, so any house field the action reads lands inside.
+    house, supers = e.alloc(HOUSE_SIZE), e.alloc(16)
+    house_reads = set()
+
+    def read(uc, access, address, size, value, data):
+        if house <= address < house + HOUSE_SIZE:
+            house_reads.add(address - house)
+    e.uc.hook_add(UC_HOOK_MEM_READ, read)
     e.w32(supers, super_weapon)
     e.w32(house + 0x1A0, supers)
     e.w32(house + 0x1AC, 1)
@@ -99,7 +110,8 @@ def run(row):
         e.ret(1, 2)
     e.hooks[FIRE_SW] = fire
     e.call(ACTION, ecx=team, args=(0, 0), context={'case': row['name']})
-    return dict(row, fired=fired, complete=bool(e.r8(team + 0x80)))
+    return dict(row, fired=fired, complete=bool(e.r8(team + 0x80)),
+                house_reads=sorted(house_reads))
 
 
 def generate():
@@ -112,7 +124,8 @@ if __name__ == '__main__':
               'Unit member and one Super with the row\'s Type=, RechargeTime=, charge state and timer',
         assumptions=['the house\'s Supers vector (+0x1A0, count +0x1AC) holds the row\'s one Super; '
                      'Frame (0x00A40D2C) is the row\'s frame',
-                     'the action reads no power: no row sets any'],
+                     'the house is a zeroed 0x6000-byte block, a whole HouseClass; house_reads '
+                     'records each offset the action reads from it'],
         substitutions=['HouseClass::Fire_SW 0x004E68D0 records its arguments and returns 1',
                        'the member\'s Type (vt+0x80), What_Am_I (vt+0x2C, Unit) and the centre\'s '
                        'coordinate (vt+0x48) answer fixed values'],
