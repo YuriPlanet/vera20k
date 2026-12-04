@@ -871,15 +871,15 @@ pub(crate) fn shp_colour_word(
         // Phobos `BuildingClass_Draw_TintColor` (`0x0043D386`) ORs the strike
         // owner type's `TintColorAirstrike`, Phobos's own conversion of its
         // resolved `LaserTargetColor`.
-        #[cfg(feature = "phobos")]
-        let word = rules
-            .color_add
-            .phobos_word(entity.place.airstrike_laser_target_color);
-        #[cfg(not(feature = "phobos"))]
-        let word = rules
-            .color_add
-            .rgb565_word(rules.general.laser_target_color);
-        word
+        if rules.phobos() {
+            rules
+                .color_add
+                .phobos_word(entity.place.airstrike_laser_target_color)
+        } else {
+            rules
+                .color_add
+                .rgb565_word(rules.general.laser_target_color)
+        }
     } else {
         0
     };

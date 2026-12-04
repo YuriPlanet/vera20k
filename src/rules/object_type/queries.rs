@@ -837,13 +837,11 @@ impl ObjectType {
     }
 
     /// Phobos `TechnoTypeExt::LaserTargetColor`, unset when the key is absent.
-    #[cfg(feature = "phobos")]
     pub(crate) const fn laser_target_color(&self) -> Option<i32> {
         self.laser_target_color
     }
 
     /// Phobos `TechnoTypeExt::AirstrikeLineColor`, unset when the key is absent.
-    #[cfg(feature = "phobos")]
     pub(crate) const fn airstrike_line_color(&self) -> Option<[u8; 3]> {
         self.airstrike_line_color
     }

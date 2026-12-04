@@ -14,7 +14,10 @@
 //! regroup switches (`[General] AIFireSale`, `AIFireSaleDelay`, `AIAllToHunt`,
 //! `GatherWhenMCVDeploy`), the AI's spare power (`[AI] EnablePowerSurplus`,
 //! `PowerSurplus.ScaleToDrainAmount`), the target zone scan (a TechnoType's
-//! `TargetZoneScanType`) and the image swap (`[General] ArtImageSwap`).
+//! `TargetZoneScanType`), the image swap (`[General] ArtImageSwap`) and the
+//! airstrike flare colours (`[AudioVisual] AirstrikeLineColor`,
+//! `AirstrikeLineZAdjust`, and a TechnoType's `LaserTargetColor` and
+//! `AirstrikeLineColor`).
 //! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
 //! Retail data holds none of these keys, so a retail game plays as gamemd.
 //!

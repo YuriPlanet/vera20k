@@ -9,6 +9,7 @@ use crate::rules::ini_parser::IniSection;
 use crate::rules::ini_parser::ini_value::TechnoTypeCategory;
 use crate::rules::jumpjet_params::JumpjetParams;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
+use crate::rules::phobos_switch::phobos_read;
 use crate::rules::terrain_rules::LandType;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF64Bits;
@@ -325,10 +326,12 @@ impl ObjectType {
             } else {
                 None
             },
-            #[cfg(feature = "phobos")]
-            laser_target_color: section.read_phobos_nullable_int("LaserTargetColor", None),
-            #[cfg(feature = "phobos")]
-            airstrike_line_color: section.read_phobos_nullable_color("AirstrikeLineColor", None),
+            laser_target_color: phobos_read(|| {
+                section.read_phobos_nullable_int("LaserTargetColor", None)
+            }),
+            airstrike_line_color: phobos_read(|| {
+                section.read_phobos_nullable_color("AirstrikeLineColor", None)
+            }),
             voxel_shadow_index: 0,
             pitch_speed: section.read_double_bits(
                 "PitchSpeed",
