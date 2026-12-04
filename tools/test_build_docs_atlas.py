@@ -95,6 +95,9 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertIn('html[data-theme="dark"]', html)
             self.assertIn("vera20k.atlas.theme", html)
             self.assertIn("en/ 平铺", html)
+            self.assertIn('id="search-lang"', html)
+            for lang in langs:
+                self.assertIn(f'value="{lang}"', html)
 
 
 if __name__ == "__main__":
