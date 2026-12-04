@@ -98,6 +98,11 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertIn('id="search-lang"', html)
             for lang in langs:
                 self.assertIn(f'value="{lang}"', html)
+            self.assertIn('id="atlas-tip"', html)
+            self.assertIn("function showAtlasTip", html)
+            self.assertIn('data-tip="${MONO(label)}"', html)
+            self.assertIn(".d-outline button{flex:0 0 auto", html)
+            self.assertIn(".d-outline{padding:10px 30px;max-height:74px;flex-wrap:wrap", html)
 
 
 if __name__ == "__main__":
