@@ -427,16 +427,20 @@ pub(crate) fn should_retaliate(
         {
             return false;
         }
-        // `0x007089E8..0x00708A26`: unless `PlayerReturnFire=`, a human's
-        // non-building object retaliates only on Guard, Area Guard or Patrol.
-        const GUARD: i32 = 5;
-        const AREA_GUARD: i32 = 0x0B;
-        const PATROL: i32 = 0x19;
-        if !rules.general.player_return_fire
-            && victim.category() != EntityCategory::Structure
-            && !matches!(victim.mission.current().raw(), GUARD | AREA_GUARD | PATROL)
-        {
-            return false;
+        // 0x007089E8..0x00708A26 admits Guard, Area Guard and Patrol.
+        // Attack-move travels on Move and its scans skip passive houses.
+        // Let the hit itself identify a neutral attacker during that order.
+        if !rules.general.player_return_fire && victim.category() != EntityCategory::Structure {
+            use crate::sim::mission::MissionType;
+            match victim.mission.current().known() {
+                Some(MissionType::Guard | MissionType::AreaGuard | MissionType::Patrol) => {}
+                Some(MissionType::Move)
+                    if victim.seldom.mega_mission.is_attack_move()
+                        && houses
+                            .get(&source.owner())
+                            .is_some_and(|h| h.multiplay_passive()) => {}
+                _ => return false,
+            }
         }
     }
     // `0x00708A2C..0x00708A54`: a member of a `Suicide=` team.
