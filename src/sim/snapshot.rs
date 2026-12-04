@@ -571,6 +571,14 @@ pub enum SnapshotRestoreError {
         owner: crate::sim::intern::InternedId,
         reason: &'static str,
     },
+    #[error(
+        "house {owner} saved Side index {side} is outside the loaded rules' {side_count} allocated Sides"
+    )]
+    InvalidHouseSide {
+        owner: crate::sim::intern::InternedId,
+        side: i32,
+        side_count: usize,
+    },
     #[error("{registry} contains reserved object id 0")]
     ReservedObjectId { registry: &'static str },
     #[error(
@@ -997,6 +1005,7 @@ impl GameSnapshot {
             &simulation.unit_deliveries,
             rules.ares(),
         )?;
+        simulation.validate_side_registry_for_load(rules)?;
         simulation.restore_after_snapshot_load()?;
         crate::sim::production::validate_restored_factory_state(
             &simulation.substrate.entities,

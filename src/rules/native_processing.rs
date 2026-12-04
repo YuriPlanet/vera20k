@@ -426,6 +426,18 @@ impl RulesLayerStack {
         )
     }
 
+    /// Whether NPatch's extra-Side layer is active. Shared SideExt fields are
+    /// then read from the same Ares per-Side sections even when Ares is off;
+    /// NPatch's own keys only supply the gates, wall overlays and Country
+    /// bound Ares does not have.
+    fn npatch_side_extensions(&self) -> bool {
+        use crate::rules::npatch_side_features::NpatchSideFeatures;
+        NpatchSideFeatures::applies(
+            self.npatch_setting,
+            self.layers.iter().map(|layer| &layer.ini),
+        )
+    }
+
     pub fn push(&mut self, kind: RulesLayerKind, ini: IniFile) {
         self.layers.push(RulesLayer { kind, ini });
     }
@@ -617,6 +629,7 @@ impl RulesLayerStack {
         let mut processor = RulesPassProcessor::with_registry_state(registry_state);
         processor.set_phobos_art_image_swap(self.phobos_art_image_swap());
         processor.npatch_fixes = self.npatch_fixes();
+        processor.npatch_side_extensions = self.npatch_side_extensions();
         processor.image_theater = theater;
         let mut after_map_result = None;
         for (index, (kind, ini)) in self.iter_passes().enumerate() {
