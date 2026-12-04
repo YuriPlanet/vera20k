@@ -336,15 +336,48 @@ pub(crate) fn render_keyboard_shell(
     let (mut texts, popup_texts) = (paint.texts, paint.popup_texts);
     #[cfg(target_os = "horizon")]
     if !sliding {
-        use crate::render::shell_text::{TextRect, draw_in_rect_scaled};
-        use crate::ui::shell::geom::ShellAlign;
         let rect = crate::app::input::controller::keyboard_link(layout);
-        super::chrome::push_solid_rect(&mut controls, atlas, rect, [0.085, 0.14, 0.17], 0.45);
-        texts.push(draw_in_rect_scaled(
-            bit_font, &crate::i18n::tr("VERA:Controller"), TextRect::of(rect), [0.93, 0.96, 0.96],
-            ShellAlign::H_CENTER | ShellAlign::V_CENTER | ShellAlign::SINGLE_LINE,
-            [0.0; 2], 0.2, layout.scale.factor(),
-        ));
+        let label = crate::i18n::tr("VERA:Controller");
+        if let Some(side) = side {
+            super::gui_paint::push_side_button(
+                &mut art,
+                &mut texts,
+                bit_font,
+                side,
+                rect,
+                Some(&label),
+                crate::ui::shell::pause_menu::PauseMenuButtonState {
+                    pressed: false,
+                    highlighted: false,
+                    enabled: true,
+                },
+                layout.scale.factor(),
+            );
+        } else {
+            super::chrome::push_right_panel_button_shp(
+                &mut controls,
+                atlas,
+                rect,
+                vera20k_gui::shell::button::ButtonVisual {
+                    pressed: false,
+                    highlighted: false,
+                },
+                false,
+                SHELL_CONTROL_DEPTH,
+            );
+            let at = super::gui_paint::button_text_rect(rect, false);
+            texts.push(crate::render::shell_text::draw_in_rect_scaled(
+                bit_font,
+                &label,
+                crate::render::shell_text::TextRect::of(at),
+                super::SHELL_LABEL_TEXT_RGB,
+                crate::ui::shell::geom::ShellAlign::H_CENTER
+                    | crate::ui::shell::geom::ShellAlign::V_CENTER,
+                [0.0; 2],
+                super::SHELL_CONTROL_TEXT_DEPTH,
+                layout.scale.factor(),
+            ));
+        }
     }
     // The status line is a family static like the heading: it scales with the
     // page, as on every other family page.

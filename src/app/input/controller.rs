@@ -124,7 +124,7 @@ fn contains(rect: RectPx, x: i32, y: i32) -> bool {
 
 pub(crate) fn keyboard_link(layout: KeyboardLayout) -> RectPx {
     let back = layout.back;
-    RectPx::new(back.x, back.y - back.h - 4, back.w, back.h)
+    RectPx::new(back.x, back.y - back.h, back.w, back.h)
 }
 
 #[derive(Clone, Copy)]
