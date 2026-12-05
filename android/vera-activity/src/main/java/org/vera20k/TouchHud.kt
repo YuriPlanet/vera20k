@@ -30,6 +30,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -70,6 +71,9 @@ internal class TouchHud(
         textSize = 11f * resources.displayMetrics.scaledDensity
     }
     private var appliedPalette = hudPalette
+    private var hudLang = ""
+    private var hudContext: Context = context
+    private val labeledButtons = mutableListOf<Pair<TextView, Int>>()
     private var lastDrawerWire = ""
     private var lastDockWire = ""
     private var lastSafeWire = ""
@@ -272,6 +276,11 @@ internal class TouchHud(
 
     override fun onConfigurationChanged(newConfig: Configuration?) {
         super.onConfigurationChanged(newConfig)
+        if (hudLang.isNotEmpty()) {
+            hudContext = localizedContext(hudLang)
+        }
+        titlePaint.textSize = 13f * resources.displayMetrics.scaledDensity
+        detailPaint.textSize = 11f * resources.displayMetrics.scaledDensity
         layoutTabs()
         drawerRequiredWidth = 0
         cancelDockDrag()
@@ -507,6 +516,7 @@ internal class TouchHud(
     }
 
     private fun render() {
+        applyLanguage(state.optString("lang"))
         applyPalette(state.optString("side", "allied"))
         val visible = foreground && playing && !state.optBoolean("menu")
         show(visible)
@@ -518,7 +528,7 @@ internal class TouchHud(
         val power = state.optJSONObject("power")
         stats.text = if (power == null) money(state.optInt("credits")) else {
             money(state.optInt("credits")) + "\n" +
-                context.getString(R.string.hud_power_values, power.optInt("out"), power.optInt("drain"))
+                hudContext.getString(R.string.hud_power_values, power.optInt("out"), power.optInt("drain"))
         }
         stats.setTextColor(if (power?.optBoolean("low") == true) WarningColor else TextColor)
         val replay = state.optBoolean("replay")
@@ -629,6 +639,40 @@ internal class TouchHud(
         }
     }
 
+    private fun localizedContext(tag: String): Context {
+        val locale = Locale.forLanguageTag(tag)
+        val config = Configuration(resources.configuration).apply {
+            setLocale(locale)
+            setLayoutDirection(locale)
+        }
+        return context.createConfigurationContext(config)
+    }
+
+    /**
+     * Follow the engine's selected language (which can differ from the Android
+     * system locale and change inside the in-game pause menu) for every static
+     * button, formatted row string, RTL layout direction, and drawer width.
+     */
+    private fun applyLanguage(tag: String) {
+        if (tag.isEmpty() || tag == hudLang) return
+        hudLang = tag
+        hudContext = localizedContext(tag)
+        val locale = Locale.forLanguageTag(tag)
+        layoutDirection = if (TextUtils.getLayoutDirectionFromLocale(locale) == LAYOUT_DIRECTION_RTL) {
+            LAYOUT_DIRECTION_RTL
+        } else {
+            LAYOUT_DIRECTION_LTR
+        }
+        for ((button, label) in labeledButtons) {
+            button.text = hudContext.getString(label)
+        }
+        camera.updateLabels(hudContext)
+        drawerRequiredWidth = 0
+        layoutTabs()
+        tabs.requestLayout()
+        requestLayout()
+    }
+
     private fun applyPalette(side: String) {
         val next = HudPalette.forSide(side)
         if (next == appliedPalette && next == hudPalette) return
@@ -668,7 +712,7 @@ internal class TouchHud(
             Panel.Teams -> teamRows()
             Panel.Units -> unitRows()
             Panel.Powers -> powerRows()
-        }.ifEmpty { listOf(Row("empty", context.getString(R.string.hud_empty), enabled = false)) }
+        }.ifEmpty { listOf(Row("empty", hudContext.getString(R.string.hud_empty), enabled = false)) }
         val keys = data.map { it.key }
         if (panel != renderedPanel || activeTab != renderedTab || keys != panelKeys) {
             list.removeAllViews()
@@ -736,8 +780,8 @@ internal class TouchHud(
             val hold = item.optBoolean("hold")
             val ready = item.optBoolean("ready")
             val status = when {
-                ready -> context.getString(R.string.hud_ready)
-                hold -> context.getString(R.string.hud_held)
+                ready -> hudContext.getString(R.string.hud_ready)
+                hold -> hudContext.getString(R.string.hud_held)
                 else -> money(item.optInt("cost"))
             }
             Row(id, item.optString("name", id), status + if (count > 0) "  ×$count" else "",
@@ -751,10 +795,10 @@ internal class TouchHud(
         fun order(id: String, label: Int, lockable: Boolean = false): Row {
             val lock = state.optString("orderLock") == id
             val active = state.optBoolean(id)
-            return Row(id, context.getString(label),
+            return Row(id, hudContext.getString(label),
                 when {
-                    lock -> context.getString(R.string.hud_locked)
-                    active -> context.getString(R.string.hud_armed)
+                    lock -> hudContext.getString(R.string.hud_locked)
+                    active -> hudContext.getString(R.string.hud_armed)
                     else -> ""
                 },
                 tap = { command("order", "order" to id) },
@@ -763,13 +807,13 @@ internal class TouchHud(
         val building = state.optJSONObject("building")
         val actions = if (building != null) {
             val options = mutableListOf(
-                Row("repairBuilding", context.getString(R.string.hud_repair_selected),
+                Row("repairBuilding", hudContext.getString(R.string.hud_repair_selected),
                     tap = { command("building", "action" to "repair") }),
-                Row("sellBuilding", context.getString(R.string.hud_sell_selected),
+                Row("sellBuilding", hudContext.getString(R.string.hud_sell_selected),
                     tap = { command("building", "action" to "sell") }),
             )
             if (building.optBoolean("factory")) options.add(
-                Row("primary", context.getString(R.string.hud_primary),
+                Row("primary", hudContext.getString(R.string.hud_primary),
                     tap = { command("building", "action" to "primary") }),
             )
             options
@@ -780,21 +824,21 @@ internal class TouchHud(
             order("stop", R.string.hud_stop), order("guard", R.string.hud_guard),
             order("deploy", R.string.hud_deploy), order("scatter", R.string.hud_scatter),
             order("follow", R.string.hud_follow), order("formation", R.string.hud_formation),
-            Row("repair", context.getString(R.string.hud_repair), mode("repair"), tap = { command("repair") }),
-            Row("sell", context.getString(R.string.hud_sell), mode("sell"), tap = { command("sell") }),
+            Row("repair", hudContext.getString(R.string.hud_repair), mode("repair"), tap = { command("repair") }),
+            Row("sell", hudContext.getString(R.string.hud_sell), mode("sell"), tap = { command("sell") }),
         ) + actions
     }
 
     private fun teamRows(): List<Row> = (1..5).map { team ->
         val size = state.optJSONArray("groups")?.optInt(team - 1) ?: 0
-        Row("team$team", context.getString(R.string.hud_team_number, team),
-            context.getString(R.string.hud_team_size, size),
+        Row("team$team", hudContext.getString(R.string.hud_team_number, team),
+            hudContext.getString(R.string.hud_team_size, size),
             tap = { command("group", "n" to team) },
             hold = { command("group", "n" to team, "assign" to true) })
     }
 
     private fun unitRows(): List<Row> {
-        fun combat(key: String, label: Int) = Row(key, context.getString(label), tap = {
+        fun combat(key: String, label: Int) = Row(key, hudContext.getString(label), tap = {
             if (key == "all") command("combat") else command("combat", "kind" to key)
         })
         val selected = state.optJSONArray("selection").objects().map { selected ->
@@ -802,14 +846,14 @@ internal class TouchHud(
             val count = selected.optInt("count")
             val hp = (selected.optDouble("hp", 0.0) * 100).roundToInt()
             Row("selected:$id", selected.optString("name", id),
-                context.getString(R.string.hud_selection_status, count, hp),
+                hudContext.getString(R.string.hud_selection_status, count, hp),
                 tap = { command("selectType", "id" to id) },
                 hold = { command("selectAllType", "id" to id) })
         }
         return selected + listOf(
             combat("all", R.string.hud_combatants), combat("infantry", R.string.hud_infantry),
             combat("vehicle", R.string.hud_vehicles), combat("aircraft", R.string.hud_aircraft),
-            Row("deselect", context.getString(R.string.hud_deselect), tap = { command("deselect") }),
+            Row("deselect", hudContext.getString(R.string.hud_deselect), tap = { command("deselect") }),
         )
     }
 
@@ -823,7 +867,7 @@ internal class TouchHud(
             ready -> R.string.hud_ready
             else -> R.string.hud_charging
         }
-        Row(section, power.optString("name", section), context.getString(status),
+        Row(section, power.optString("name", section), hudContext.getString(status),
             picture = section, enabled = online && ready, progress = progress(power),
             tap = { command("super", "section" to section) })
     }
@@ -833,7 +877,7 @@ internal class TouchHud(
         if (objectInfo == null) return
         val name = objectInfo.optString("name", objectInfo.optString("type"))
         val cost = if (objectInfo.isNull("cost")) "" else " · " + money(objectInfo.optInt("cost"))
-        infoName.text = name + "\n" + context.getString(
+        infoName.text = name + "\n" + hudContext.getString(
             R.string.hud_health_values, objectInfo.optInt("hp"), objectInfo.optInt("max"),
         ) + cost
         val mine = objectInfo.optBoolean("mine")
@@ -880,9 +924,12 @@ internal class TouchHud(
             setSingleLine(true)
             imeOptions = EditorInfo.IME_ACTION_SEND
         }
-        val dialog = AlertDialog.Builder(context).setTitle(R.string.hud_chat).setView(input)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.hud_send) { _, _ -> sendChat(input) }.create()
+        val dialog = AlertDialog.Builder(context)
+            .setTitle(hudContext.getString(R.string.hud_chat))
+            .setView(input)
+            .setNegativeButton(hudContext.getString(android.R.string.cancel), null)
+            .setPositiveButton(hudContext.getString(R.string.hud_send)) { _, _ -> sendChat(input) }
+            .create()
         input.setOnEditorActionListener { _, id, _ ->
             if (id != EditorInfo.IME_ACTION_SEND) false else {
                 sendChat(input)
@@ -922,8 +969,8 @@ internal class TouchHud(
         render()
     }
 
-    private fun money(amount: Int) = context.getString(R.string.hud_money, amount)
-    private fun mode(key: String) = if (state.optBoolean(key)) context.getString(R.string.hud_armed) else ""
+    private fun money(amount: Int) = hudContext.getString(R.string.hud_money, amount)
+    private fun mode(key: String) = if (state.optBoolean(key)) hudContext.getString(R.string.hud_armed) else ""
     private fun progress(item: JSONObject) = (100 * item.optDouble("progress", 0.0)).coerceIn(0.0, 100.0).roundToInt()
 
     private fun row() = LinearLayout(context).apply {
@@ -944,7 +991,8 @@ internal class TouchHud(
     }
 
     private fun button(label: Int, action: () -> Unit) = text().apply {
-        setText(label)
+        text = hudContext.getString(label)
+        labeledButtons += this to label
         gravity = Gravity.CENTER
         minWidth = dp(44)
         maxLines = 1

@@ -268,7 +268,17 @@ pub(crate) fn render_launcher_options<R>(
     let (title, status_label) = if sliding {
         (None, None)
     } else {
-        let title = frontend.shell_page_title.paint(now);
+        let title_text = frontend
+            .options_dialog
+            .as_ref()
+            .expect("launcher active")
+            .shell_title_text()
+            .to_owned();
+        let title = crate::app::frontend::menu_page_render::paint_shell_page_title(
+            &mut frontend.shell_page_title,
+            &title_text,
+            now,
+        );
         let status_text = frontend
             .options_dialog
             .as_ref()
