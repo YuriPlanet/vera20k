@@ -283,9 +283,6 @@ impl HotkeyCommand {
             Self::PlanningMode => modifier_bits(modifiers) != 0,
             // VERA: Shift with the held key makes the drag a block.
             Self::FormationLine => modifier_bits(modifiers) & !SHIFT_BIT == 0,
-            // VERA six tabs: Shift+R cycles the unit tabs backwards; Ctrl or
-            // Alt with it is another key.
-            Self::UnitTab => modifier_bits(modifiers) & !SHIFT_BIT == 0,
             _ => modifier_bits(modifiers) == 0,
         }
     }
@@ -568,6 +565,14 @@ impl HotkeyBindings {
             .copied()
         {
             return HotkeyResolution::Command(command);
+        }
+        // VERA six tabs: Shift with UnitTab's key, when Shift+key is bound to
+        // nothing, steps the unit tabs backwards (dispatch drops it without
+        // the six tabs).
+        if modifier_bits(modifiers) == SHIFT_BIT
+            && self.by_key.get(&virtual_key) == Some(&HotkeyCommand::UnitTab)
+        {
+            return HotkeyResolution::Command(HotkeyCommand::UnitTab);
         }
         // ProcessCommand55E079 opens Options only after both binding lookups
         // fail, including when A3 reload533D20 has removed the startup binding.
@@ -1123,6 +1128,26 @@ mod tests {
 
     fn character(value: &str) -> Key {
         Key::Character(value.into())
+    }
+
+    /// Shift with UnitTab's key steps the six tabs backwards only while
+    /// Shift+key is free: a player's own Shift+R keeps its command.
+    #[test]
+    fn shift_with_the_unit_tab_key_yields_to_its_own_binding() {
+        let (r, shift) = (character("r"), ModifiersState::SHIFT);
+        let mut bindings = HotkeyBindings::default();
+        bindings.assign(HotkeyCommand::UnitTab, 0x52).unwrap();
+        assert_eq!(
+            bindings.resolve_event(&r, KeyLocation::Standard, shift),
+            HotkeyResolution::Command(HotkeyCommand::UnitTab)
+        );
+        bindings
+            .assign(HotkeyCommand::StopObject, 0x52 | SHIFT_BIT)
+            .unwrap();
+        assert_eq!(
+            bindings.resolve_event(&r, KeyLocation::Standard, shift),
+            HotkeyResolution::Command(HotkeyCommand::StopObject)
+        );
     }
 
     /// Ares' CommandClassCallback_Register (hook `0x533058`) registers

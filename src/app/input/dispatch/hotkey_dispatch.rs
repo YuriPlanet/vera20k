@@ -753,21 +753,24 @@ fn dispatch_retail_hotkey(
         // With the experimental six tabs R cycles Vehicles, Aircraft and
         // Naval, Shift+R backwards; with four it is the unit tab.
         HotkeyCommand::UnitTab => {
-            let index =
-                unit_tab_cycle_index(match_state, settings, is_shift_held(&match_state.input));
-            select_sidebar_tab_command(
-                platform,
-                renderer,
-                diag,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
-                strings,
-                &mut sounds,
-                settings,
-                index,
-            )
+            let back = is_shift_held(&match_state.input);
+            // Stock has no Shift+R: only the six tabs step backwards.
+            if !back || settings.effective_six_tabs() {
+                let index = unit_tab_cycle_index(match_state, settings, back);
+                select_sidebar_tab_command(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    match_state,
+                    rules_source,
+                    shell_rules,
+                    strings,
+                    &mut sounds,
+                    settings,
+                    index,
+                )
+            }
         }
         // The experimental six tabs' Aircraft and Naval tabs: VERA commands
         // without a default key.
