@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Original leaves: 004950C0/00495250/00494F20 and warp 004953F0/00495590/00495730.
 // Goldens: tools/procedural_drawing_oracle/translucent_blitter_a.json.
 struct Params {

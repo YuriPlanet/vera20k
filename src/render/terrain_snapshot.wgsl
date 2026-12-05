@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Read the current attachments while neither is attached for writing.
 // The color binding is explicitly non-sRGB: these are encoded display bytes.
 @group(0) @binding(0) var scene: texture_2d<f32>;

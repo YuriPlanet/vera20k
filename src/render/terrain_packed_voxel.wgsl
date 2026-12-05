@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Unit 0073B140 resolves the entire indexed cache once, after layer composition.
 // Translucent tinted slots forward to plain copies; keep the colour-word OR
 // with the ordinary resolver, as BlitPolicy::ors_colour_word requires (reading).
