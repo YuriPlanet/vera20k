@@ -192,6 +192,7 @@ pub(crate) fn empty_table(
         wgpu::TextureFormat::R32Float | wgpu::TextureFormat::R32Uint
     ));
     device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some(label),
         size: wgpu::Extent3d {
             width: TABLE_WIDTH,

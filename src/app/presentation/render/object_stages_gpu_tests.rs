@@ -135,7 +135,7 @@ fn animated_base_replays_in_fixed_passes_with_strict_order_pixels() {
             0,
             wgpu::LoadOp::Clear(wgpu::Color::WHITE),
         );
-        gpu.queue.submit([encoder.finish()]);
+        let _ = gpu.queue.submit([encoder.finish()]);
         terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
         let (_, _, gpu_ms) = timer.measure(&gpu, |encoder| {
             draw_native_object_pass(
@@ -285,7 +285,7 @@ fn overlapping_bodies_and_shadows_share_passes_with_strict_order_pixels() {
             40000,
             wgpu::LoadOp::Clear(wgpu::Color::WHITE),
         );
-        gpu.queue.submit([encoder.finish()]);
+        let _ = gpu.queue.submit([encoder.finish()]);
         terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         draw_native_object_pass(
@@ -476,7 +476,7 @@ fn effects_between_sprites_replay_in_fixed_passes_with_strict_order_pixels() {
                 a: 1.0,
             }),
         );
-        gpu.queue.submit([encoder.finish()]);
+        let _ = gpu.queue.submit([encoder.finish()]);
         terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         draw_native_object_pass(

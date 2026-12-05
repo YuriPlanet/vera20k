@@ -785,6 +785,7 @@ mod tests {
         );
         let target = |format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
             gpu.device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: None,
                 size: extent(frame_size),
                 mip_level_count: 1,
@@ -1458,6 +1459,7 @@ mod tests {
         let target_size = (400u32, 300u32);
         let make_target = |format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
             gpu.device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: None,
                 size: extent(target_size),
                 mip_level_count: 1,

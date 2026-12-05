@@ -794,7 +794,7 @@ impl VxlPoseFrameCache {
     ) {
         let mut encoder = device.create_command_encoder(&Default::default());
         self.encode(device, queue, batch, &mut encoder);
-        queue.submit([encoder.finish()]);
+        let _ = queue.submit([encoder.finish()]);
     }
 
     /// The pixels `entry` names on its page.
@@ -879,6 +879,7 @@ fn write_hd(
     let view = hd_texture.get_or_insert_with(|| {
         device
             .create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("HD art unit pose page"),
                 size: wgpu::Extent3d {
                     width: PAGE_SIZE * 2,
