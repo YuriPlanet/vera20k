@@ -299,6 +299,10 @@ pub(crate) struct MatchInputState {
     /// sticky gesture lives here, beside the other pointer bytes, so the match
     /// teardown ladder resets it with them.
     pub(crate) touch_mapper: crate::app::input::touch::TouchMouseMapper,
+    /// Android: the original sidebar's touch controls, their fingers and
+    /// the buttons they drew (`input::touch_sidebar`).
+    #[cfg(target_os = "android")]
+    pub(crate) touch_sidebar: crate::app::input::touch_sidebar::TouchSidebar,
     /// The browser touch HUD's force-fire button: the next order is given as
     /// with Ctrl held (`dispatch::is_ctrl_held`). Never set elsewhere.
     pub(crate) touch_force_fire: bool,
@@ -693,6 +697,8 @@ impl MatchInputState {
             cursor_feedback_seen: Default::default(),
             minimap_press_button: None,
             touch_mapper: crate::app::input::touch::TouchMouseMapper::new(),
+            #[cfg(target_os = "android")]
+            touch_sidebar: Default::default(),
             touch_force_fire: false,
             cursor_from_touch: false,
             selection_state: crate::sim::selection::SelectionState::new(),
@@ -980,6 +986,11 @@ impl MatchInputState {
         self.ferry = Default::default();
         self.guard_zone = Default::default();
         self.build_repeat = Default::default();
+        // Its menu and fingers belong to the outgoing sidebar.
+        #[cfg(target_os = "android")]
+        {
+            self.touch_sidebar = Default::default();
+        }
         self.skirmish_spawn = None;
         // The double-click chain belongs to the outgoing tactical view.
         self.last_selection_click = None;
