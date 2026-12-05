@@ -40,6 +40,7 @@ use transports::{air_drops, ferry};
 mod strikes;
 use strikes::{hold_drones, hunt_with_drones, lead_navy, strike_air};
 mod bridges;
+pub(crate) mod expand;
 pub(crate) use bridges::{blew, hut_given_up};
 #[cfg(all(test, tests_sim_t_z))]
 use bridges::{HUT_SHUN_FRAMES, HUT_STALL_FRAMES, follow_hut_trips};
@@ -100,6 +101,8 @@ const CAPTURE: u8 = 4;
 const ENTER: u8 = 5;
 const DEPLOY: u8 = 6;
 const FIRE_CELL: u8 = 7;
+const DEPLOY_MCV: u8 = 8;
+const UNDEPLOY_BUILDING: u8 = 9;
 
 /// A leg of a transport's trip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -667,6 +670,51 @@ impl Orders {
             },
         );
         self.push(vec![Command::ToggleInfantryDeploy { entity_id: unit.id }]);
+    }
+
+    /// MCV `unit` deploys into a Construction Yard (throttled per cell so an
+    /// active deploy animation is not spammed every think).
+    pub(crate) fn deploy_mcv(&mut self, state: &mut ArmyState, unit: &Own) {
+        let key = cell_key(unit.cell);
+        if state.orders.get(&unit.id).is_some_and(|last| {
+            last.kind == DEPLOY_MCV
+                && last.target == key
+                && self.frame.saturating_sub(last.frame) < 90
+        }) {
+            return;
+        }
+        state.orders.insert(
+            unit.id,
+            LastOrder {
+                kind: DEPLOY_MCV,
+                target: key,
+                frame: self.frame,
+            },
+        );
+        self.push(vec![Command::DeployMcv { entity_id: unit.id }]);
+    }
+
+    /// Construction Yard `building` packs up into an MCV (throttled per
+    /// building so an active pack-up animation is not re-issued every think).
+    pub(crate) fn undeploy_building(&mut self, state: &mut ArmyState, building: &Own) {
+        if state.orders.get(&building.id).is_some_and(|last| {
+            last.kind == UNDEPLOY_BUILDING
+                && last.target == building.id
+                && self.frame.saturating_sub(last.frame) < 90
+        }) {
+            return;
+        }
+        state.orders.insert(
+            building.id,
+            LastOrder {
+                kind: UNDEPLOY_BUILDING,
+                target: building.id,
+                frame: self.frame,
+            },
+        );
+        self.push(vec![Command::UndeployBuilding {
+            entity_id: building.id,
+        }]);
     }
 
     pub(crate) fn capture(&mut self, state: &mut ArmyState, unit: &Own, target: u64) {
@@ -2407,6 +2455,23 @@ pub(crate) fn think(
             log,
         );
     }
+
+    // MCV deployment, coastal Naval Yard relocation, and remote ore expansion.
+    expand::manage_mcv(
+        sim,
+        view,
+        memory,
+        profiles,
+        rules,
+        tuning,
+        dangers,
+        state,
+        orders,
+        enemy_home,
+        raided,
+        alarms.is_empty(),
+        log,
+    );
 
     // The land army.
     let main_walkers: Vec<&Own> = main

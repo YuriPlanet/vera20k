@@ -1664,3 +1664,503 @@ fn smart_macro_scales_yuri_slave_miners_without_double_queuing_smin() {
         "SmartMacro=yes avoids double-queuing YAREFN while War Factory is already building SMIN"
     );
 }
+
+#[test]
+fn expand_bases_coastal_mcv_relocation_and_naval_reopen() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
+    use crate::sim::command::Command;
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::naval_base_placement::find_naval_base_placement;
+    use crate::sim::world::FrameEffects;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[General]\nShipyard=NAYARD\nBaseUnit=SMCV\nAINavalYardAdjacency=12\n\
+         [AI]\nBuildConst=NACNST\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [Water]\nFloat=100%\n\
+         [BuildingTypes]\n0=NACNST\n1=NAYARD\n2=NAREFN\n3=NAWEAP\n\
+         [VehicleTypes]\n0=SMCV\n\
+         [NACNST]\nStrength=1000\nCost=2500\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nUndeploysInto=SMCV\nTechLevel=1\n\
+         [NAYARD]\nStrength=1500\nCost=1000\nOwner=Americans,Russians\nPrerequisite=NACNST\nNaval=yes\nWaterBound=yes\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
+         [NAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\n\
+         [NAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
+         [SMCV]\nStrength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\nDeploysInto=NACNST\nTechLevel=1\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 1, 64);
+    flood(
+        &mut sim,
+        &rules,
+        64,
+        (0..64).flat_map(|y| (44..64).map(move |x| (x, y))),
+    );
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.set_base_center_for_test(Some((10, 20)));
+        house.ai_production_mut().forbid_naval();
+    }
+    let inland_yard = sim
+        .spawn_object("NACNST", "Russians", 10, 20, 0, &rules)
+        .unwrap();
+    assert_eq!(sim.houses[&owner].build_const_order(), &[inland_yard]);
+    assert!(
+        !army::expand::yard_can_build_naval(&sim, &rules, owner),
+        "inland Construction Yard is too far from water to build a Naval Yard"
+    );
+
+    // An MCV inland on a water map drives toward the coast instead of deploying inland.
+    let mcv_far = sim
+        .spawn_object("SMCV", "Russians", 24, 20, 0, &rules)
+        .unwrap();
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let tuning = BrainTuning {
+        expand_bases: true,
+        ..BrainTuning::default()
+    };
+    let mut state = CommanderState::default();
+    state.army.land_reach = Some(false);
+    let groups = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    let moved_east = groups.iter().flatten().any(|env| {
+        matches!(
+            env.payload,
+            Command::Move {
+                entity_id,
+                target_rx,
+                ..
+            } if entity_id == mcv_far && target_rx > 24
+        )
+    });
+    assert!(
+        moved_east,
+        "inland MCV should drive east toward the shoreline: {:?}",
+        groups
+    );
+
+    // Once near the coast, the MCV deploys into a coastal Construction Yard.
+    let mcv_coast = sim
+        .spawn_object("SMCV", "Russians", 38, 20, 0, &rules)
+        .unwrap();
+    let mut coast_state = CommanderState::default();
+    coast_state.army.land_reach = Some(false);
+    let coast_groups = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut coast_state,
+        Dice::new(1),
+        true,
+    );
+    let deployed = coast_groups.iter().flatten().any(|env| {
+        matches!(
+            env.payload,
+            Command::DeployMcv { entity_id } if entity_id == mcv_coast
+        )
+    });
+    assert!(
+        deployed,
+        "coastal MCV within Naval Yard range should deploy: {:?}",
+        coast_groups
+    );
+
+    // After a coastal yard stands, find_naval_base_placement succeeds and
+    // run_vera_commanders re-enables naval production.
+    let _coastal_yard = sim
+        .spawn_object("NACNST", "Russians", 38, 30, 0, &rules)
+        .unwrap();
+    let site = find_naval_base_placement(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &rules,
+        owner,
+    );
+    assert!(
+        site.is_some_and(|(x, _)| x >= 44),
+        "coastal yard should unlock a water Naval Yard site: {:?}",
+        site
+    );
+    assert!(!sim.houses[&owner].ai_production().naval_allowed());
+    let mut effects = FrameEffects::default();
+    sim.run_vera_commanders(&rules, &mut effects);
+    assert!(
+        sim.houses[&owner].ai_production().naval_allowed(),
+        "run_vera_commanders should lift forbid_naval once a coastal yard can place a Naval Yard"
+    );
+
+    // Original AI ignores the second yard and preserves native first-yard-only placement.
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .play_ai_profile(AiProfile::Original, &rules, 0, 0);
+    let orig_site = find_naval_base_placement(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &rules,
+        owner,
+    );
+    assert_eq!(
+        orig_site, None,
+        "Original AI must keep native first-yard-only naval placement"
+    );
+}
+
+#[test]
+fn expand_bases_packs_up_single_inland_conyard_unless_raided_or_disabled() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
+    use crate::sim::command::Command;
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[General]\nShipyard=NAYARD\nBaseUnit=SMCV\nAINavalYardAdjacency=10\n\
+         [AI]\nBuildConst=NACNST\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [Water]\nFloat=100%\n\
+         [BuildingTypes]\n0=NACNST\n1=NAYARD\n2=NAREFN\n3=NAWEAP\n\
+         [VehicleTypes]\n0=SMCV\n1=HARV\n2=HTNK\n\
+         [Warheads]\n0=AP\n\
+         [NACNST]\nStrength=1000\nCost=2500\nSight=8\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nUndeploysInto=SMCV\nTechLevel=1\n\
+         [NAYARD]\nStrength=1500\nCost=1000\nOwner=Americans,Russians\nPrerequisite=NACNST\nNaval=yes\nWaterBound=yes\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
+         [NAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\n\
+         [NAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
+         [SMCV]\nStrength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\nDeploysInto=NACNST\nTechLevel=1\n\
+         [HARV]\nStrength=1000\nCost=1400\nSpeed=4\nHarvester=yes\nOwner=Americans,Russians\nTechLevel=1\n\
+         [HTNK]\nStrength=400\nCost=900\nSpeed=6\nSight=6\nOwner=Americans,Russians\nPrimary=Cannon\nTechLevel=1\n\
+         [Cannon]\nDamage=90\nROF=60\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 2, 64);
+    flood(
+        &mut sim,
+        &rules,
+        64,
+        (0..64).flat_map(|y| (40..64).map(move |x| (x, y))),
+    );
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.set_base_center_for_test(Some((18, 20)));
+        house.economy_mut().add_credits(500);
+    }
+    let yard = sim
+        .spawn_object("NACNST", "Russians", 18, 20, 0, &rules)
+        .unwrap();
+    sim.spawn_object("NAREFN", "Russians", 14, 24, 0, &rules)
+        .unwrap();
+    sim.spawn_object("NAWEAP", "Russians", 22, 24, 0, &rules)
+        .unwrap();
+    sim.spawn_object("HARV", "Russians", 14, 28, 0, &rules)
+        .unwrap();
+
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let enabled = BrainTuning {
+        expand_bases: true,
+        ..BrainTuning::default()
+    };
+    let mut state = CommanderState::default();
+    state.army.land_reach = Some(false);
+    let groups = think(
+        &sim,
+        &rules,
+        &profiles,
+        &enabled,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    let undeployed = groups.iter().flatten().any(|env| {
+        matches!(
+            env.payload,
+            Command::UndeployBuilding { entity_id } if entity_id == yard
+        )
+    });
+    assert!(
+        undeployed,
+        "established inland base with idle building queue should pack up ConYard to reach water: {:?}",
+        groups
+    );
+
+    // With ExpandBases=no, it never packs up the ConYard.
+    let disabled = BrainTuning {
+        expand_bases: false,
+        ..BrainTuning::default()
+    };
+    let mut off_state = CommanderState::default();
+    off_state.army.land_reach = Some(false);
+    let off_groups = think(
+        &sim,
+        &rules,
+        &profiles,
+        &disabled,
+        owner,
+        &mut off_state,
+        Dice::new(1),
+        true,
+    );
+    assert!(
+        !off_groups
+            .iter()
+            .flatten()
+            .any(|env| matches!(env.payload, Command::UndeployBuilding { .. })),
+        "ExpandBases=no must not pack up ConYard"
+    );
+
+    // When an enemy raids the base, ConYard stays deployed.
+    sim.spawn_object("HTNK", "Americans", 20, 22, 0, &rules)
+        .unwrap();
+    let mut raid_state = CommanderState::default();
+    raid_state.army.land_reach = Some(false);
+    let raid_groups = think(
+        &sim,
+        &rules,
+        &profiles,
+        &enabled,
+        owner,
+        &mut raid_state,
+        Dice::new(1),
+        true,
+    );
+    assert!(
+        !raid_groups
+            .iter()
+            .flatten()
+            .any(|env| matches!(env.payload, Command::UndeployBuilding { .. })),
+        "ConYard must not pack up while the base is under attack"
+    );
+}
+
+#[test]
+fn expand_bases_requests_ore_mcv_and_places_refinery_at_rich_yard() {
+    use crate::rules::terrain_rules::LandType;
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::ai_base_site::{SiteKey, find_base_building_site};
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[General]\nBaseUnit=SMCV\n\
+         [AI]\nBuildConst=NACNST\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\nAIBaseSpacing=1\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=NACNST\n1=NAREFN\n2=NAWEAP\n\
+         [VehicleTypes]\n0=SMCV\n1=HTNK\n\
+         [Warheads]\n0=AP\n\
+         [NACNST]\nStrength=1000\nCost=2500\nSight=8\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\n\
+         [NAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\n\
+         [NAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
+         [SMCV]\nStrength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\nDeploysInto=NACNST\nTechLevel=1\n\
+         [HTNK]\nStrength=400\nCost=900\nSpeed=6\nSight=6\nOwner=Americans,Russians\nPrimary=Cannon\nTechLevel=1\n\
+         [Cannon]\nDamage=90\nROF=60\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 3, 64);
+    let mut terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
+    // Remote rich ore field around (48, 32): 8x8 = 64 ore cells; zero ore near home (10, 32).
+    for y in 28..36 {
+        for x in 44..52 {
+            let cell = terrain.cell_mut_for_test(x, y).unwrap();
+            cell.land_type = LandType::Tiberium.as_index();
+            cell.base_land_type = LandType::Tiberium.as_index();
+        }
+    }
+    sim.install_resolved_terrain_for_new_map(terrain);
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    sim.session.set_binary_frame_for_test(16_000);
+
+    let owner = sim.interner.get("Russians").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.set_base_center_for_test(Some((10, 32)));
+        house.anchor_base_plan((10, 32));
+        house.economy_mut().add_credits(4_500);
+    }
+    sim.spawn_object("NACNST", "Russians", 10, 32, 0, &rules)
+        .unwrap();
+    sim.spawn_object("NAWEAP", "Russians", 14, 32, 0, &rules)
+        .unwrap();
+    for i in 0..10u16 {
+        sim.spawn_object("HTNK", "Russians", 8 + i, 26, 0, &rules)
+            .unwrap();
+    }
+
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false).unwrap();
+    let mut army_state = army::ArmyState::default();
+    army_state.ore.push((48, 32));
+    let memory = view::Memory::default();
+    assert!(
+        army::expand::wants_expansion_mcv(
+            &sim,
+            &view,
+            &memory,
+            &rules,
+            &army_state,
+            true,
+            0,
+            1,
+            1,
+            false,
+            false,
+            4_500,
+            9_000,
+        ),
+        "rich remote ore field with low home ore and healthy army/credits should request an expansion MCV"
+    );
+
+    // Once the 2nd Construction Yard stands beside the remote ore field, a new
+    // Refinery site is placed near the ore-rich expansion yard, not the depleted main base.
+    sim.spawn_object("NACNST", "Russians", 40, 32, 0, &rules)
+        .unwrap();
+    let refn_ty = rules.object("NAREFN").unwrap();
+    let vera_site = find_base_building_site(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.base_reservations,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &rules,
+        owner,
+        refn_ty,
+        SiteKey::Ordinary,
+    );
+    assert_ne!(vera_site, (0, 0), "VERA commander should find a Refinery site");
+    let dist_to_expansion = (i32::from(vera_site.0) - 40).abs() + (i32::from(vera_site.1) - 32).abs();
+    let dist_to_home = (i32::from(vera_site.0) - 10).abs() + (i32::from(vera_site.1) - 32).abs();
+    assert!(
+        dist_to_expansion < dist_to_home,
+        "Refinery should place near the ore-rich expansion yard (40,32), got {:?}",
+        vera_site
+    );
+
+    // Original AI keeps placing Refineries around the original base center.
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .play_ai_profile(AiProfile::Original, &rules, 0, 0);
+    let orig_site = find_base_building_site(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.base_reservations,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &rules,
+        owner,
+        refn_ty,
+        SiteKey::Ordinary,
+    );
+    assert_ne!(orig_site, (0, 0));
+    let orig_dist_home = (i32::from(orig_site.0) - 10).abs() + (i32::from(orig_site.1) - 32).abs();
+    let orig_dist_exp = (i32::from(orig_site.0) - 40).abs() + (i32::from(orig_site.1) - 32).abs();
+    assert!(
+        orig_dist_home < orig_dist_exp,
+        "Original AI must keep placing Refineries around the main base center, got {:?}",
+        orig_site
+    );
+}
+
+#[test]
+fn commander_expands_bases_is_gated_by_profile_and_ini() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules_on = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules_on, 4);
+    let owner = sim.interner.get("Russians").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules_on, 0, 0);
+    }
+    assert!(sim.houses[&owner].commander_expands_bases(&rules_on));
+
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .play_ai_profile(AiProfile::Original, &rules_on, 0, 0);
+    assert!(
+        !sim.houses[&owner].commander_expands_bases(&rules_on),
+        "Original AI must never enable commander_expands_bases"
+    );
+}

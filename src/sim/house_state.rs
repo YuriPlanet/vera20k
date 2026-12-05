@@ -1680,6 +1680,17 @@ impl HouseState {
                 .is_some_and(|tuning| tuning.smart_macro)
     }
 
+    /// Whether VERA AI's commander expands with MCVs, relocates MCVs to reach
+    /// water for a Naval Yard, and selects among all live Construction Yards
+    /// when placing Naval Yards and expansion Refineries.
+    pub(crate) fn commander_expands_bases(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        self.plays_commander()
+            && self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.expand_bases)
+    }
+
     /// VERA improvement: whether VERA AI's commander plays this house
     /// (`Brain=` at its difficulty, docs/en/vera-ai.md): it chooses what the
     /// house's factories build and leads its army, and the house draws none

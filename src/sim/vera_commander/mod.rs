@@ -150,14 +150,30 @@ impl Simulation {
         let mut profiles = model::Profiles::new(&self.interner, rules);
         let mut spawned = false;
         for (owner, forces, production) in due {
+            let (tuning, reopen_naval) = {
+                let Some(house) = self.houses.get(&owner) else {
+                    continue;
+                };
+                let tuning = house
+                    .ai_rules(rules)
+                    .vera_brain_tuning()
+                    .cloned()
+                    .unwrap_or_default();
+                let reopen_naval = production
+                    && tuning.expand_bases
+                    && !house.ai_production().naval_allowed()
+                    && army::expand::yard_can_build_naval(self, rules, owner);
+                (tuning, reopen_naval)
+            };
+            if reopen_naval {
+                if let Some(house) = self.houses.get_mut(&owner) {
+                    house.ai_production_mut().allow_naval();
+                }
+                self.forgive_failed_sites(rules, owner);
+            }
             let Some(house) = self.houses.get_mut(&owner) else {
                 continue;
             };
-            let tuning = house
-                .ai_rules(rules)
-                .vera_brain_tuning()
-                .cloned()
-                .unwrap_or_default();
             profiles.focus_fire = tuning.focus_fire;
             let Some(saved) = house.vera_commander_mut() else {
                 continue;
@@ -462,10 +478,12 @@ fn think(
     let is_type = |type_id, test: fn(&crate::rules::object_type::ObjectType) -> bool| {
         sim.interner.object_type(type_id, rules).is_some_and(test)
     };
-    let has_yard = view
+    let yard_count = view
         .own
         .iter()
-        .any(|object| object.kind.building() && is_type(object.type_id, |ty| ty.construction_yard));
+        .filter(|object| object.kind.building() && is_type(object.type_id, |ty| ty.construction_yard))
+        .count();
+    let has_yard = yard_count > 0;
     let has_mcv = view
         .own
         .iter()
@@ -489,6 +507,34 @@ fn think(
                 })
         })
         .count() as u32;
+    let slave_miner_economy = tuning.smart_macro
+        && wanted_from(sim, rules, &view, &rules.build_refinery_types)
+            .and_then(|idx| rules.building_type_at(idx))
+            .is_some_and(|ty| ty.undeploys_into.is_some());
+    let money = crate::sim::credit_income::available_money(&sim.houses, owner);
+    let harvesters = view
+        .own
+        .iter()
+        .filter(|object| object.kind == model::Kind::Harvester)
+        .count() as u32;
+    let own_army_value = production::own_force(&view, profiles).value;
+    let wants_mcv = (!has_yard && !has_mcv)
+        || (tuning.expand_bases
+            && army::expand::wants_expansion_mcv(
+                sim,
+                &view,
+                &state.memory,
+                rules,
+                &state.army,
+                land_reach,
+                factories.naval_yards,
+                factories.war_factories,
+                yard_count,
+                has_mcv,
+                slave_miner_economy,
+                money,
+                own_army_value,
+            ));
     let situation = production::Situation {
         enemy: planned.whole,
         enemy_units: planned.units,
@@ -513,7 +559,7 @@ fn think(
         }
         .max(0),
         ferry_full: ferry && waiting > capacity.max(12) * 2,
-        wants_mcv: !has_yard && !has_mcv,
+        wants_mcv,
         gunner_seats,
         rider_seats,
         repair_engineer,
@@ -524,21 +570,15 @@ fn think(
     // More refineries as the match goes on, what an island base needs, and
     // a radar, battle lab and economy multipliers once the base has its
     // first refineries and war factory (`RadarFrames=`, `LabFrames=`).
-    let slave_miner_economy = tuning.smart_macro
-        && wanted_from(sim, rules, &view, &rules.build_refinery_types)
-            .and_then(|idx| rules.building_type_at(idx))
-            .is_some_and(|ty| ty.undeploys_into.is_some());
-    let money = crate::sim::credit_income::available_money(&sim.houses, owner);
-    let harvesters = view
-        .own
-        .iter()
-        .filter(|object| object.kind == model::Kind::Harvester)
-        .count() as u32;
-    let own_army_value = production::own_force(&view, profiles).value;
+    let max_refineries = if tuning.expand_bases && !slave_miner_economy && yard_count >= 2 {
+        REFINERIES_MOST + 1
+    } else {
+        REFINERIES_MOST
+    };
     let refinery_target = if slave_miner_economy {
         (REFINERIES_FIRST + frame / 5000).min(5)
     } else {
-        (REFINERIES_FIRST + frame / REFINERY_FRAMES).min(REFINERIES_MOST)
+        (REFINERIES_FIRST + frame / REFINERY_FRAMES).min(max_refineries)
     };
     let mobile_refinery_in_production = slave_miner_economy
         && sim

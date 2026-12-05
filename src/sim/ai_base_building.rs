@@ -319,6 +319,10 @@ impl HouseAiProduction {
         self.naval_allowed = false;
     }
 
+    pub(crate) fn allow_naval(&mut self) {
+        self.naval_allowed = true;
+    }
+
     /// `AI_Manage_Build_Queue`'s mode: 2 for a harvester (`0x004FE109`), 1
     /// for a building (`0x004FE3AB`).
     pub(crate) fn set_mode(&mut self, mode: i32) {

@@ -239,6 +239,10 @@ pub struct BrainTuning {
     /// land-map ship waste, captures tech in parallel, and bounds the unseen
     /// enemy army estimate.
     pub smart_macro: bool,
+    /// Relocates or builds an MCV to reach water for a Naval Yard on inland
+    /// island starts, expands with a second MCV to rich remote ore fields, and
+    /// places new Refineries and Naval Yards at the best Construction Yard.
+    pub expand_bases: bool,
     /// For test opponents: the unit types (names) it builds, where a
     /// factory can build one of them; else what the fight model picks.
     /// Empty: no such limit.
@@ -308,6 +312,7 @@ impl Default for BrainTuning {
             commander_control: true,
             group_forces: true,
             smart_macro: true,
+            expand_bases: true,
             favor_units: Vec::new(),
             turtle: false,
         }
@@ -379,6 +384,7 @@ impl BrainTuning {
             commander_control: section.read_bool("CommanderControl", default.commander_control),
             group_forces: section.read_bool("GroupForces", default.group_forces),
             smart_macro: section.read_bool("SmartMacro", default.smart_macro),
+            expand_bases: section.read_bool("ExpandBases", default.expand_bases),
             favor_units: section
                 .read_list("FavorUnits", 512)
                 .map(|names| {
