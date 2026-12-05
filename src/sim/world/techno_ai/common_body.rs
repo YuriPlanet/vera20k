@@ -993,6 +993,7 @@ pub(super) fn techno_common_steps(
     illegal_target_drop_step(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.bombs,
         &mut sim.substrate.call_follow_ups,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -1172,6 +1173,7 @@ fn charge_turret_step(
 pub(super) fn illegal_target_drop_step(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -1233,6 +1235,7 @@ pub(super) fn illegal_target_drop_step(
     let code = target_scan::fire_error_at(
         occupancy,
         entities,
+        bombs,
         voxel_anims,
         interner,
         terrain_objects,
@@ -1402,6 +1405,7 @@ pub(super) fn target_reach_step(
     if target_scan::can_fire_at(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
         &sim.terrain_objects,
@@ -1599,7 +1603,7 @@ fn update_attached_managers<'sim>(
     ctx: &mut ObjectAiCtx<'_>,
     outcome: &mut ObjectAiOutcome,
 ) -> Option<&'sim GameEntity> {
-    if crate::sim::bomb::bomb_fuse_expired(&sim.substrate.entities, &sim.session, id) {
+    if crate::sim::bomb::bomb_fuse_expired(&sim.substrate.entities, &sim.bombs, &sim.session, id) {
         sim.bomb_detonate(id, rules, ctx.overlay_registry, &mut ctx.effects);
     }
     if let Err(error) = sim.slave_manager_ai(id, rules, ctx.overlay_registry, &mut ctx.effects) {
@@ -1662,7 +1666,7 @@ pub(super) fn techno_after_acquisition(
         return false;
     };
     if !quiet {
-        if entity.bomb().is_some()
+        if sim.bombs.has_bomb(id)
             || entity.slave_manager().is_some()
             || entity.capture_manager().is_some()
         {

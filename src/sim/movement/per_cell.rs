@@ -682,6 +682,7 @@ impl Simulation {
         if let (Some(cell), Some(registry)) = (entry_cell, registry) {
             unit_per_cell_overlay_crush(
                 self.playfield_bounds(),
+                &self.substrate.occupancy,
                 &mut self.substrate.entities,
                 &self.interner,
                 &self.session,
@@ -882,6 +883,7 @@ fn ares_crush_damage(
 /// Controls: unit_per_cell_overlay.json and anytown_damage/fence_driveover.json.
 fn unit_per_cell_overlay_crush(
     playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -903,7 +905,6 @@ fn unit_per_cell_overlay_crush(
     registry: &OverlayTypeRegistry,
     effects: &mut FrameEffects<'_>,
 ) {
-    use crate::map::cell_index::NativeCellIdentity;
     use crate::rules::locomotor_type::MovementZone;
     use crate::sim::overlay_grid::WallPointerTarget;
 
@@ -929,13 +930,7 @@ fn unit_per_cell_overlay_crush(
     if !(flags.crushable || (flags.wall && object.movement_zone == MovementZone::CrusherAll)) {
         return;
     }
-    let target = match cell {
-        NativeCellIdentity::Real(index) => {
-            let c = &terrain.cells()[index];
-            WallPointerTarget::Real(c.rx, c.ry)
-        }
-        NativeCellIdentity::Dummy => WallPointerTarget::SharedDummy,
-    };
+    let target = WallPointerTarget::from_cell(terrain, cell);
     if let Some(sound) = flags.crush_sound.as_ref() {
         sounds.emit(crate::sim::world::SimSoundEvent::wall_crushed(
             rules.sound_name(sound),
@@ -963,6 +958,12 @@ fn unit_per_cell_overlay_crush(
     }
     apply_wall_damage(
         playfield_bounds,
+        crate::sim::cell_kernel::WallBuildings {
+            occupancy,
+            entities,
+            interner,
+            rules,
+        },
         &mut *rng,
         &mut *zone_grid_slot,
         &mut *path_grid_slot,
@@ -1336,6 +1337,7 @@ fn unit_factory_post(
         binary_frame,
         owner,
         id,
+        rules.ra2(),
     ) else {
         if let Some(unit) = entities.get_mut(id) {
             unit.set_archive_target(None);

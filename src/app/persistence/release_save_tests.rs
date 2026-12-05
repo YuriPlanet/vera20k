@@ -58,6 +58,14 @@ released_saves! {
     ra2_drop_640d23603: "ra2-drop-640d23603", 0xDD5A_65C7, Skirmish;
     ra2_drop_164fa3ba3: "ra2-drop-164fa3ba3", 0xBB2B_A4EA, Skirmish;
     main_a37147b3f: "main-a37147b3f", 0xC6F9_1C13, Skirmish;
+    current_npatch_side: "current-npatch-side", 0xE1B2_6E8B, Skirmish;
+    brutal_queues_e54fc3786: "brutal-queues-e54fc3786", 0xCBE3_C4AD, Skirmish;
+    brutal_queues_a4464d4c8: "brutal-queues-a4464d4c8", 0x9528_E5DF, Skirmish;
+    ra2_ai_7f10b24a6: "ra2-ai-7f10b24a6", 0xB7E1_5F39, Skirmish;
+    derelicts_d544daedb: "derelicts-d544daedb", 0xDF56_0DF7, Skirmish;
+    main_manager_stores: "main-manager-stores", 0xA98C_3390, Skirmish;
+    derelict_manager_stores: "derelict-manager-stores", 0xE4D8_B70C, Skirmish;
+    ra2_ai_4a3b3ab31: "ra2-ai-4a3b3ab31", 0xAF52_7369, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
@@ -336,6 +344,27 @@ fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
         assert_eq!(sim.session().game_mode(), mode, "{release}");
         let player = sim.session().current_house().expect("fixture has a player");
         assert_eq!(sim.interner().resolve(player), "Americans", "{release}");
+        if release.starts_with("brutal-queues-") {
+            use crate::sim::production::{PRODUCTION_STEPS, ProductionCategory};
+
+            let owner = sim.interner().get("AIHouse").unwrap();
+            let factory = sim
+                .production()
+                .factories()
+                .view(owner, ProductionCategory::Vehicle)
+                .unwrap();
+            let product = factory.object.unwrap();
+            assert_eq!(sim.interner().resolve(product.type_id), "APC");
+            assert!(
+                sim.entities()
+                    .get(product.entity_id.unwrap())
+                    .unwrap()
+                    .lifecycle
+                    .in_limbo()
+            );
+            assert!((1..PRODUCTION_STEPS).contains(&factory.progress));
+            assert!((1..900).contains(&sim.houses()[&owner].economy().spent_credits()));
+        }
         if release == "main-a17a144ca" {
             let (tank_id, tank) = sim
                 .entities()
@@ -574,19 +603,36 @@ pub(super) fn resume_player_file(
                 | 0xAFC7_F643
                 | 0x82C3_2EA4
                 | 0xF612_7DC1
+                | 0xE033_4F41
         ) {
             // Both newly saved flags default to false in historical worlds,
             // as the ice timer, cracks, sinking flag, pending dent, limpets and
             // debris sounds read as none.
             // Every original body byte survives in order, including any
             // animation-listener flag already present in the eb05f451e layout.
+            // The manager-store writer drops the six entity caches and appends
+            // its table block; those bytes are peeled off before the body
+            // comparison so every other historical byte is still audited.
             let original_body =
                 &original[crate::util::save_codec::serialize(&header).unwrap().len()..];
             let converted_body =
                 &converted[crate::util::save_codec::serialize(&converted_header)
                     .unwrap()
                     .len()..];
-            let mut source = original_body.iter().copied().peekable();
+            let store_block = GameSnapshot::manager_store_block_len(&converted).unwrap();
+            let converted_body = &converted_body[..converted_body.len() - store_block];
+            let removed =
+                GameSnapshot::removed_manager_cache_spans(&original, header.layout).unwrap();
+            let header_len = original.len() - original_body.len();
+            let mut surviving = Vec::with_capacity(original_body.len());
+            let mut cursor = 0;
+            for (start, width) in removed {
+                let start = start - header_len;
+                surviving.extend_from_slice(&original_body[cursor..start]);
+                cursor = start + width;
+            }
+            surviving.extend_from_slice(&original_body[cursor..]);
+            let mut source = surviving.iter().copied().peekable();
             for byte in converted_body {
                 if source.next_if_eq(byte).is_none() {
                     assert_eq!(*byte, 0, "conversion changed the historical world");

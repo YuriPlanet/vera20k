@@ -780,12 +780,10 @@ pub struct ObjectType {
     /// `[ColorAdd]` index whose word tints a building this type's airstrike
     /// targets. Unset takes `[AudioVisual] LaserTargetColor`
     /// (`Simulation::airstrike_laser_target_color`).
-    #[cfg(feature = "phobos")]
     pub(crate) laser_target_color: Option<i32>,
     /// Phobos `TechnoTypeExt::AirstrikeLineColor` (`Nullable<ColorStruct>`):
     /// the RGB this type's airstrike beam and target dot use. Unset takes
     /// `[AudioVisual] AirstrikeLineColor` (`Simulation::airstrike_line_color`).
-    #[cfg(feature = "phobos")]
     pub(crate) airstrike_line_color: Option<[u8; 3]>,
     /// TechnoType+7FC, read from the current Image section of fixed ARTMD.
     /// The ordered processor owns its retained default (constructor0).

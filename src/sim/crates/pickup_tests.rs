@@ -1176,7 +1176,7 @@ fn random_unit_crate_with_only_forbidden_mcvs_returns_without_rng() {
 
 /// The guard must not reject an MCV that the existing human/Bases rule admits.
 #[test]
-fn random_unit_crate_still_allows_a_human_mcv_with_bases() {
+fn random_unit_crate_allows_the_same_mcv_for_humans_and_brutal_vera() {
     let (mut sim, _, _, owner, _) = arena();
     let rules = RuleSet::from_ini(&IniFile::from_str(
         "[General]\nBaseUnit=AMCV\n[VehicleTypes]\n0=AMCV\n\
@@ -1184,23 +1184,27 @@ fn random_unit_crate_still_allows_a_human_mcv_with_bases() {
     ))
     .unwrap();
     sim.session.game_options_mut_for_test().bases = true;
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .set_is_human_for_test(true);
-    assert_eq!(
-        effects::choose_unit_crate_type(
-            &sim.interner,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &sim.houses,
-            &rules,
-            owner,
-            false
-        )
-        .map(|object| object.id.as_str()),
-        Some("AMCV")
-    );
+    for human in [true, false] {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_is_human_for_test(human);
+        if !human {
+            house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+            house.play_ai_profile(crate::rules::vera_ai::AiProfile::Vera, &rules, 0, 0);
+        }
+        assert_eq!(
+            effects::choose_unit_crate_type(
+                &sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.houses,
+                &rules,
+                owner,
+                false
+            )
+            .map(|object| object.id.as_str()),
+            Some("AMCV")
+        );
+    }
 }
 
 /// A rejected MCV draw must still be spent when another type is eligible.

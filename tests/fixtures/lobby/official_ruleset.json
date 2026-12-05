@@ -1,0 +1,31 @@
+{
+  "pin": {
+    "version": "test-yr-1",
+    "source_sha256": "1368a80f1dba0d796124edfca9e3c9d302af1a01b6dac9db87f38ec26dd60326",
+    "byte_length": 339,
+    "files": [
+      {
+        "name": "rulesmd.ini",
+        "source_sha256": "ca2dae0cabb004b02de15f10dbcfeea2908f531a5655239c148076070da9f751",
+        "byte_length": 46
+      },
+      {
+        "name": "artmd.ini",
+        "source_sha256": "4076d10ec9a25e683ee9ef5f818d45ae704a2608994c8837e9d9aa79da524843",
+        "byte_length": 21
+      },
+      {
+        "name": "aimd.ini",
+        "source_sha256": "6033beeef819f281e9e66ed2a02bd60b41d2d28d13c3e5b3e5db8135a2a05639",
+        "byte_length": 13
+      },
+      {
+        "name": "mpbattlemd.ini",
+        "source_sha256": "7a757ac6a070b278ca256e28e05f2988d22a0327116cbe64d3d29a731c126102",
+        "byte_length": 30
+      },
+      null
+    ]
+  },
+  "pack": "{\"version\":1,\"names\":[\"rulesmd.ini\",\"artmd.ini\",\"aimd.ini\",\"mpbattlemd.ini\",\"langrule.ini\"],\"roots\":[{\"file\":\"W1ZlaGljbGVUeXBlc10KMD1URVNUVEFOSwpbVEVTVFRBTktdCkNvc3Q9OTAwCg==\"},{\"file\":\"W1RFU1RUQU5LXQpWb3hlbD15ZXMK\"},{\"file\":\"W0FJXQpWYWx1ZT0xCg==\"},{\"file\":\"W0dlbmVyYWxdCk1heGltdW1DaGVlclJhdGU9MTIK\"},null],\"includes\":{},\"mod_rules\":false}"
+}

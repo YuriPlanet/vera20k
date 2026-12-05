@@ -1046,8 +1046,9 @@ pub struct ScenarioSession {
     harvester_immune: bool,
     /// Scenario+11E0: a computer slot has a team. Cleared at `0x00683A3A`;
     /// `Create_Houses` sets it for a computer slot whose team (`+0x60`) is
-    /// not -1 (`0x006881F5..0x00688209`). Computer_Paranoid is its only
-    /// reader (`0x0050166D`).
+    /// not -1 (`0x006881F5..0x00688209`). Computer_Paranoid reads it
+    /// (`0x0050166D`), and VERA's RA2 Mode enemy search, which then passes
+    /// the computer's allies (`house_strategy::pick_enemy`).
     computer_slot_has_team: bool,
     /// `[0xB779C4]`: OnGameStart's copy of the WOL channel's tournament
     /// value `+0x14`, or 2 in a clan room (`0x007A7D0E..0x007A7D49`). Its
@@ -1153,6 +1154,9 @@ pub(crate) struct LocalViewIdentity {
     /// while its world keeps the House it last followed. Local identity, like
     /// the current House, outside the shared hash.
     pub(crate) observer_sidebar: bool,
+    /// Full-map presentation of a replay opened by the game shell.
+    #[serde(skip)]
+    replay_observer: bool,
 }
 
 impl ScenarioSession {
@@ -1608,10 +1612,12 @@ impl ScenarioSession {
     }
 
     pub(crate) fn has_stock_rule_policy(&self) -> bool {
+        // Both generations of the Brutal commander can play a stock session.
         self.rule_policy
             == self
                 .game_mode
                 .stock_rule_policy(self.multiplayer_mode_class)
+                .with_vera_commander_player_rules(self.rule_policy.vera_commander_player_rules())
     }
 
     pub fn install_network_timing(&mut self, max_ahead_frames: i32) {
@@ -1861,6 +1867,19 @@ impl ScenarioSession {
         self.view.observer_sidebar = shown;
     }
 
+    /// Whether the app is showing this replay through its observer view.
+    pub fn replay_observer(&self) -> bool {
+        self.view.replay_observer
+    }
+
+    pub(crate) fn enter_replay_observer_view(&mut self) {
+        self.view.replay_observer = true;
+    }
+
+    pub(crate) fn leave_replay_observer_view(&mut self) {
+        self.view.replay_observer = false;
+    }
+
     /// Retire the existing admitted timing row at a shared EXIT/REMOVEPLAYER
     /// tail. Local transport loss alone must not change shared timing state.
     pub(crate) fn retire_network_command_source(&mut self, house: i8) {
@@ -1941,7 +1960,12 @@ impl ScenarioSession {
             let use_stock = self.has_stock_rule_policy();
             self.multiplayer_mode_class = Some(class);
             if use_stock {
-                self.rule_policy = self.game_mode.stock_rule_policy(Some(class));
+                self.rule_policy = self
+                    .game_mode
+                    .stock_rule_policy(Some(class))
+                    .with_vera_commander_player_rules(
+                        self.rule_policy.vera_commander_player_rules(),
+                    );
             }
         }
         self.observers = observers;

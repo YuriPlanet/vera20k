@@ -30,8 +30,7 @@ pub struct IniSourceIdentity {
     pub(crate) source_sha256: String,
 }
 
-#[derive(Debug)]
-#[cfg_attr(any(test, feature = "test-support"), derive(Clone))]
+#[derive(Debug, Clone)]
 pub struct SelectedIni {
     pub ini: IniFile,
     /// Root bytes parsed before optional Ares include expansion. LANGRULE's
@@ -62,6 +61,11 @@ pub(crate) fn select_game_ini(
     name: &str,
     ships_ares: bool,
 ) -> Result<SelectedIni, String> {
+    if let Some(selected) = assets.room_inis.as_ref().and_then(|room| room.get(name)) {
+        return selected
+            .clone()
+            .ok_or_else(|| format!("room INI {name} is absent"));
+    }
     let _ares_way = crate::rules::ares_switch::read_ares_way(ships_ares);
     if expands_directives(ships_ares) {
         select_ini_with_options(assets, name, DirectiveOptions::production())
@@ -71,7 +75,7 @@ pub(crate) fn select_game_ini(
 }
 
 /// Whether a game that ships `ares.mix` or not expands its INIs' directives.
-fn expands_directives(ships_ares: bool) -> bool {
+pub(crate) fn expands_directives(ships_ares: bool) -> bool {
     ships_ares || crate::rules::PHOBOS_ENABLED
 }
 
@@ -203,6 +207,13 @@ pub fn select_mode_ini(
     if name.is_empty() {
         return Ok(Some(IniFile::empty()));
     }
+    if let Some(selected) = assets.room_inis.as_ref().and_then(|room| room.get(name)) {
+        return Ok(Some(
+            selected
+                .as_ref()
+                .map_or_else(IniFile::empty, |ini| ini.ini.clone()),
+        ));
+    }
     if assets.resolve_ref(name).is_none() {
         log::warn!("Selected mode INI {name} is missing; processing an empty layer");
         return Ok(Some(IniFile::empty()));
@@ -261,7 +272,7 @@ impl RetailRulesSources {
         // VERA's Original mode deliberately omits the optional LANGRULE pass
         // of Load_Game_Rules (0x0052CD70) and Reset (0x00668B05). A selected
         // mod keeps it, including its native Digest validation and layering.
-        let langrule = if assets.mod_selected() {
+        let langrule = if assets.mod_selected() || assets.room_inis.is_some() {
             select_optional_ini(assets, "langrule.ini", ships_ares)
         } else {
             OptionalIniSelection::Absent
@@ -283,7 +294,10 @@ impl RetailRulesSources {
             kratos_setting: assets.kratos_setting(),
             npatch_setting: assets.npatch_setting(),
             phobos_setting: assets.phobos_setting(),
-            mod_rules: assets.mod_supplies(assets.ini_roots().rules()),
+            mod_rules: assets.room_inis.as_ref().map_or_else(
+                || assets.mod_supplies(assets.ini_roots().rules()),
+                |room| room.mod_rules,
+            ),
         })
     }
 
@@ -372,6 +386,11 @@ fn select_optional_ini(
     name: &str,
     ships_ares: bool,
 ) -> OptionalIniSelection {
+    if let Some(selected) = assets.room_inis.as_ref().and_then(|room| room.get(name)) {
+        return selected
+            .clone()
+            .map_or(OptionalIniSelection::Absent, OptionalIniSelection::Selected);
+    }
     if assets.resolve_ref(name).is_none() {
         return OptionalIniSelection::Absent;
     }
@@ -708,7 +727,7 @@ impl<'a> ShippedInis<'a> {
     /// The copy of `name` a retail install ships, with the shipped archive
     /// that holds it by outermost name: a shipped archive's own entry, else
     /// the one in `ra2md.mix`'s own `localmd.mix`.
-    fn shipped(&self, name: &str) -> Option<(&'static str, &[u8])> {
+    pub(crate) fn shipped(&self, name: &str) -> Option<(&'static str, &[u8])> {
         SHIPPED_ARCHIVES
             .iter()
             .find_map(|&archive| {
@@ -830,6 +849,12 @@ pub fn match_ai_file(assets: &AssetManager, network: bool, computers: bool) -> A
 /// folder's too where a retail install ships no AI INI.
 pub fn select_ai_ini(assets: &AssetManager, file: AiFile) -> Result<IniFile, String> {
     let name = assets.ini_roots().ai();
+    if let Some(selected) = assets.room_inis.as_ref().and_then(|room| room.get(name)) {
+        return selected
+            .as_ref()
+            .map(|ini| ini.ini.clone())
+            .ok_or_else(|| "room AI INI is absent".into());
+    }
     let shipped = ShippedInis::new(assets);
     let from_folder = assets
         .resolve_ref(name)

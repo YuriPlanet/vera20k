@@ -219,6 +219,7 @@ impl CombatStrike<'_, '_, '_> {
         Some(ask(&fire_error_world::FireSubject {
             occupancy: &world.substrate.occupancy,
             entities: &world.substrate.entities,
+            bombs: &world.bombs,
             voxel_anims: &world.substrate.voxel_anims,
             interner: &world.interner,
             terrain_objects: &world.terrain_objects,

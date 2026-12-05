@@ -1591,7 +1591,9 @@ pub fn first_super_type_with_action<'a>(rules: &'a RuleSet, action: &str) -> Opt
 /// `0x0041F180`) and the wait test of team script actions 55 and 57
 /// (`0x006EFDC9..0x006EFE4F`, `0x006F032B..0x006F039C`). A Super the house
 /// was never granted is not. The recharge time is
-/// [`SuperWeaponInstance::recharge_time`].
+/// [`SuperWeaponInstance::recharge_time`]; game.exe's conditions
+/// (`0x0041D330`, `0x0041D3E0`) and script actions read the type's
+/// `RechargeTime=` itself (no `GetRechargeTime`).
 pub(crate) fn super_nearly_ready(
     interner: &StringInterner,
     super_weapons: &crate::sim::superweapon::SuperWeapons,
@@ -1611,9 +1613,13 @@ pub(crate) fn super_nearly_ready(
         return false;
     }
     let remaining = instance.charge_remaining(binary_frame as i32);
-    let recharge = rules
-        .super_weapon(type_name)
-        .map_or(0, |sw| instance.recharge_time(sw));
+    let recharge = rules.super_weapon(type_name).map_or(0, |sw| {
+        if rules.ra2() {
+            sw.recharge_time_frames
+        } else {
+            instance.recharge_time(sw)
+        }
+    });
     charge_nearly_full(
         remaining,
         recharge,

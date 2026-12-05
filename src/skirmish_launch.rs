@@ -232,6 +232,22 @@ impl TryFrom<SkirmishLaunchModeInput> for SkirmishLaunchMode {
 }
 
 impl SkirmishLaunchMode {
+    /// The lobby selects a rules package by mode number, class and override INI.
+    pub fn same_rules_entry(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.class == other.class
+            && self
+                .override_file
+                .eq_ignore_ascii_case(&other.override_file)
+    }
+
+    pub fn apply_official_settings(&mut self, published: &Self) {
+        self.allies_allowed = published.allies_allowed;
+        self.must_ally = published.must_ally;
+        self.map_filter.clone_from(&published.map_filter);
+        self.random_maps_allowed = published.random_maps_allowed;
+    }
+
     pub fn from_game_mode(mode: &SkirmishGameMode) -> Self {
         Self {
             class: mode.class,

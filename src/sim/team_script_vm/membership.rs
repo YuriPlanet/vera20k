@@ -267,7 +267,9 @@ pub(crate) fn team_type_can_recruit(
 /// (`+0x1CC`) or in a tank bunker (`+0x2E4`); a member of a team whose
 /// TeamType's `Priority=` is not lower (signed); an armed aircraft out
 /// of ammo (`+0x2FC`); one whose entry is full (signed); and one a
-/// Magnetron holds (`+0x2B0`, `0x006EA841`).
+/// Magnetron holds (`+0x2B0`, `0x006EA841`). Original RA2's (game.exe
+/// `0x006B8DC0`) refuses neither a seeker of a building's entry, nor one
+/// draining, in a tank bunker or held by a Magnetron.
 pub(crate) fn team_can_add(
     object_placement_scope_depth: u32,
     entities: &EntityStore,
@@ -323,11 +325,12 @@ pub(crate) fn team_can_add(
     {
         return None;
     }
+    let ra2 = rules.ra2();
     // `0x006EA79B..0x006EA7A4`: one seeking a building's entry.
-    if entity.seldom.building_entry.seeking() {
+    if !ra2 && entity.seldom.building_entry.seeking() {
         return None;
     }
-    if entity.drain.target().is_some() || entity.bunker.link().installed_in().is_some() {
+    if !ra2 && (entity.drain.target().is_some() || entity.bunker.link().installed_in().is_some()) {
         return None;
     }
     if let Some(current) = current_team.and_then(|id| vm.teams.get(&id))
@@ -346,7 +349,7 @@ pub(crate) fn team_can_add(
     if !constrained && team.slot_counts[slot] >= entries[slot].count {
         return None;
     }
-    if entity.lift.source().is_some() {
+    if !ra2 && entity.lift.source().is_some() {
         return None;
     }
     Some(slot)

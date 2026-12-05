@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-04",
+  "generated": "2026-12-05",
   "schema": 1,
   "translations": {
     "ar/aarch64-linux.md": {
@@ -447,10 +447,40 @@
       "sourceHash": "a8b6e67a13159b8f9244a9570e77cb68611bed79950f4db52822cfdf3ce207db",
       "translationHash": "b58da810228934d84bfb5b28600c22aada9c7dbe6e8eb922d98e12d812d697d4"
     },
+    "de/npatch-features.md": {
+      "source": "en/npatch-features.md",
+      "sourceHash": "489d8645a4bd71241bee19135e10d6dd3462e3c5fc5f8d2f3b25b13863e1cd86",
+      "translationHash": "2db678b97dde81cf0d963fa4f15d6b70029ee6971bf7052cb1366d43d748c001"
+    },
+    "de/npatch-fixes-buildings.md": {
+      "source": "en/npatch-fixes-buildings.md",
+      "sourceHash": "595bd2f96d7b7b7d839cef743b5d833b634c7580c86faa7ed6ec6f29650347e6",
+      "translationHash": "8bac126172033907f825a29c5d8e1715dfcf2dd31d25c790151fe99fdbcdad1d"
+    },
+    "de/npatch-fixes-combat.md": {
+      "source": "en/npatch-fixes-combat.md",
+      "sourceHash": "ed53e1b856e9da0f251fbef98dc49827c9b8a77c4291ebe211e27ce5a9017480",
+      "translationHash": "446f4cd5202b81678549a41e34678c5a1fe58d58b3e20d66b53eda99424647d0"
+    },
+    "de/npatch-fixes-movement-control.md": {
+      "source": "en/npatch-fixes-movement-control.md",
+      "sourceHash": "65ce19acae2b2d44a3fbd99e834edede072bb0f86ca47fabd3900e972c5d393c",
+      "translationHash": "554997001d774441a923aedbae58c7a3e48aa42ea8f03d16fb9257b495568465"
+    },
+    "de/npatch-fixes-rules-ai.md": {
+      "source": "en/npatch-fixes-rules-ai.md",
+      "sourceHash": "7b55d2a7b8fe1bb94d9fe965927bfce802a43df4d3fb3f72874f48d40a9ebf02",
+      "translationHash": "1e7f736c83f3f0a5baf4878ac71e494ca312dadea24a5bed19d6555b384c7b38"
+    },
+    "de/npatch-fixes-ui.md": {
+      "source": "en/npatch-fixes-ui.md",
+      "sourceHash": "d6db9988831a316ed8df2e30b5aa31d27a4a676f8973b6311ed5ddcdc61fb7c6",
+      "translationHash": "103f6aea9f5e422664159a0ab0ec911f8a2cf9a878a47a1a39b052482e04c423"
+    },
     "de/npatch.md": {
       "source": "en/npatch.md",
-      "sourceHash": "5f82d6d2a03743325c9b649111bba8825235991a885024508294df582fa724cf",
-      "translationHash": "22891a2fe7d9a0b29e7d58ef0fdac343861dedf31e7684aa7e469c479b904489"
+      "sourceHash": "be1e2e84c13db3a00eafca44d45fa46f1099a125d7ba77089ba2b4763e045786",
+      "translationHash": "23ea2b6b53f77455b8b686e5db20075bad8ff3753eb0b324132b9dc9bcb736df"
     },
     "de/personal-rules.md": {
       "source": "en/personal-rules.md",
@@ -1282,10 +1312,40 @@
       "sourceHash": "a8b6e67a13159b8f9244a9570e77cb68611bed79950f4db52822cfdf3ce207db",
       "translationHash": "53efd090117efbc35a07b97bf13f63e19d6c905ccfb2ff1cdca42cd91938eb8d"
     },
+    "zh-CN/npatch-features.md": {
+      "source": "en/npatch-features.md",
+      "sourceHash": "489d8645a4bd71241bee19135e10d6dd3462e3c5fc5f8d2f3b25b13863e1cd86",
+      "translationHash": "e77a495433f82fc337227df242487a5a014add08269d2a096b1f08c5b0555673"
+    },
+    "zh-CN/npatch-fixes-buildings.md": {
+      "source": "en/npatch-fixes-buildings.md",
+      "sourceHash": "595bd2f96d7b7b7d839cef743b5d833b634c7580c86faa7ed6ec6f29650347e6",
+      "translationHash": "1a7578d99c1e142dc45b20a4627e6857bd6a5e0a7e3e68087b688b3b4c393f48"
+    },
+    "zh-CN/npatch-fixes-combat.md": {
+      "source": "en/npatch-fixes-combat.md",
+      "sourceHash": "ed53e1b856e9da0f251fbef98dc49827c9b8a77c4291ebe211e27ce5a9017480",
+      "translationHash": "3451a200c2eccfbd6c2307f070bb0f992d28f52427a467f5b31725d4e42b6bad"
+    },
+    "zh-CN/npatch-fixes-movement-control.md": {
+      "source": "en/npatch-fixes-movement-control.md",
+      "sourceHash": "65ce19acae2b2d44a3fbd99e834edede072bb0f86ca47fabd3900e972c5d393c",
+      "translationHash": "c22a6df759dcda0d91c683b847adf6f64e6ec44b812f8927665ab64ee1841ff6"
+    },
+    "zh-CN/npatch-fixes-rules-ai.md": {
+      "source": "en/npatch-fixes-rules-ai.md",
+      "sourceHash": "7b55d2a7b8fe1bb94d9fe965927bfce802a43df4d3fb3f72874f48d40a9ebf02",
+      "translationHash": "dc00ead460c9a67d126ad5f24b9203cb455020b2058b2ef7edbbf20ea117a917"
+    },
+    "zh-CN/npatch-fixes-ui.md": {
+      "source": "en/npatch-fixes-ui.md",
+      "sourceHash": "d6db9988831a316ed8df2e30b5aa31d27a4a676f8973b6311ed5ddcdc61fb7c6",
+      "translationHash": "408a6ab71d59af7a5f6c26080f38fd67534f19d589e9bde07f7caf56b1b024cf"
+    },
     "zh-CN/npatch.md": {
       "source": "en/npatch.md",
-      "sourceHash": "5f82d6d2a03743325c9b649111bba8825235991a885024508294df582fa724cf",
-      "translationHash": "bd4260ee193cd406815f26579104348a4b82a42e4d746b0f60f26621f48443ca"
+      "sourceHash": "be1e2e84c13db3a00eafca44d45fa46f1099a125d7ba77089ba2b4763e045786",
+      "translationHash": "f07dfa9ae94f4d4954da389594cbeaecabd4cdb856b718548f8d0ab9f0d9cf8b"
     },
     "zh-CN/personal-rules.md": {
       "source": "en/personal-rules.md",

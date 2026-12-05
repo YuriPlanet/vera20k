@@ -1,8 +1,16 @@
 # Optional Phobos airstrike flare
 
-This Phobos feature is not ported yet, so no build has it. Once ported, it will
-colour an airstrike's target line, its dot and the target's tint per TechnoType.
-The line also gets Phobos's depth fix.
+This Phobos feature is in every build, the release build too, and plays in a
+game whose rules, mode or map hold one of its keys. It colours an airstrike's
+target line, its dot and the target's tint per TechnoType. The line also gets
+Phobos's depth fix.
+
+Phobos plays when `[General] Phobos=yes`, the Options-screen setting is On, or
+one of these keys is present and neither answer turns it off; `[General]
+Phobos=no` or Options Off keeps it off. The log names the deciding input, as for
+the other Phobos pieces ([Phobos](phobos.md), [Networking](Networking.md)).
+`[AudioVisual] LaserTargetColor` is the original's key and does not turn Phobos
+on by itself.
 
 ```ini
 [AudioVisual]                 ; rulesmd.ini
@@ -17,6 +25,19 @@ AirstrikeLineColor=           ; R,G,B, defaults to [AudioVisual]
 A colour needs three comma-separated channels from 0 to 255; any other text
 leaves the previous value. The TechnoType keys are Phobos `Nullable`s: an
 empty, `<default>` or `none` value leaves them to `[AudioVisual]`.
+
+## Test map
+
+`tests/maps/airstrike.map` is the committed regression fixture; its layout,
+failure history and launch command are in `tests/maps/airstrike.md`. Run it:
+
+```powershell
+python -m tools.run_test_map airstrike --interactive
+```
+
+`python -m tools.run_test_map list` shows it beside the other test maps. The
+map keeps the short scenario name `airstrike`; this page's `phobos-airstrike-flare`
+name is its documentation URL, not a test map handle.
 
 ## Native sites
 

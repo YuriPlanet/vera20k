@@ -105,6 +105,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
                 &self.substrate.entities,
+                &self.bombs,
                 &self.substrate.voxel_anims,
                 &self.interner,
                 &self.type_tech_levels,
@@ -169,6 +170,7 @@ fn steady_visit_acts(
     playfield_bounds: Option<PlayfieldBounds>,
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
@@ -203,6 +205,7 @@ fn steady_visit_acts(
             && super::techno_ai::passive_block_acts(
                 occupancy,
                 entities,
+                bombs,
                 voxel_anims,
                 interner,
                 terrain_objects,
@@ -272,6 +275,7 @@ fn steady_check(
 pub(super) fn steady_candidate(
     hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -299,7 +303,13 @@ pub(super) fn steady_candidate(
         interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
-                ai_rests(entity, object, frame, rules)
+                ai_rests(
+                    entity,
+                    object,
+                    frame,
+                    rules,
+                    bombs.has_bomb(entity.stable_id()),
+                )
                     // The healer drops (`0x006FA9D8`): only a healer's
                     // target goes.
                     && (entity.attack_target.target().is_none()
@@ -321,6 +331,7 @@ fn resting_candidate_at(
     logic: &LogicVector,
     hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -334,6 +345,7 @@ fn resting_candidate_at(
     let id = *logic.as_slice().get(index)?;
     let quiet = quiet_candidate(
         entities,
+        bombs,
         interner,
         idle_sleep,
         session.binary_frame(),
@@ -344,6 +356,7 @@ fn resting_candidate_at(
     let steady = steady_candidate(
         hidden_occupation,
         entities,
+        bombs,
         interner,
         terrain_objects,
         session,
@@ -377,6 +390,7 @@ pub(super) fn mark_resting_after_pass(
     logic: &LogicVector,
     hidden_occupation: &HiddenOccupationGrid,
     entities: &mut EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -396,6 +410,7 @@ pub(super) fn mark_resting_after_pass(
                 logic,
                 hidden_occupation,
                 &*entities,
+                bombs,
                 interner,
                 terrain_objects,
                 session,
@@ -429,7 +444,13 @@ pub(super) fn mark_resting_after_pass(
 ///
 /// What a busy object fails comes first, so most answer after a few reads
 /// (every term only reads, so the order changes no answer).
-fn ai_rests(entity: &GameEntity, object: &ObjectType, frame: u32, rules: &RuleSet) -> bool {
+fn ai_rests(
+    entity: &GameEntity,
+    object: &ObjectType,
+    frame: u32,
+    rules: &RuleSet,
+    bombed: bool,
+) -> bool {
     let health = entity.health.current();
     // InfantryClass::AI's Health reset (`0x0051BC57`) at Health 0, and a
     // hurt self-healer's pulse (`0x006FA743`); the house heal arms
@@ -480,7 +501,7 @@ fn ai_rests(entity: &GameEntity, object: &ObjectType, frame: u32, rules: &RuleSe
         // ObjectClass::AI's fall block.
         && !entity.is_falling_down()
         // The bomb, the managers and the cloak steps.
-        && entity.bomb().is_none()
+        && !bombed
         && entity.slave_manager().is_none()
         && entity.capture_manager().is_none()
         && entity.spawn_manager().is_none()

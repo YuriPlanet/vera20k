@@ -227,6 +227,7 @@ const CHECKPOINT_SKIRMISH_0X6B_EJECT_BOX: &str = "skirmish-0x6b-eject-box";
 const CHECKPOINT_SKIRMISH_AFTER_QUIT: &str = "skirmish-after-quit";
 const CHECKPOINT_SKIRMISH_DEFEAT_SCORE: &str = "skirmish-defeat-score";
 const CHECKPOINT_SKIRMISH_DEFEAT_CONTINUE: &str = "skirmish-defeat-continue";
+const CHECKPOINT_SKIRMISH_DEFEAT_REPLAY: &str = "skirmish-defeat-replay";
 const CHECKPOINT_SKIRMISH_DIPLOMACY: &str = "skirmish-diplomacy";
 /// A skirmish's in-game menu dialogs, each opened through the ordinary key
 /// and pointer path from the offline menu B5 and captured settled with the
@@ -452,6 +453,7 @@ pub enum ShellCaptureCheckpoint {
     SkirmishDefeatScore,
     /// The same, then Continue: the new `0x102`, settled.
     SkirmishDefeatContinue,
+    SkirmishDefeatReplay,
     SkirmishDiplomacy,
     /// An in-game menu dialog over a running skirmish
     /// ([`SKIRMISH_IN_GAME_MENU_CHECKPOINTS`]).
@@ -720,6 +722,7 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_SKIRMISH_AFTER_QUIT => Ok(Self::SkirmishAfterQuit),
             CHECKPOINT_SKIRMISH_DEFEAT_SCORE => Ok(Self::SkirmishDefeatScore),
             CHECKPOINT_SKIRMISH_DEFEAT_CONTINUE => Ok(Self::SkirmishDefeatContinue),
+            CHECKPOINT_SKIRMISH_DEFEAT_REPLAY => Ok(Self::SkirmishDefeatReplay),
             CHECKPOINT_SKIRMISH_DIPLOMACY => Ok(Self::SkirmishDiplomacy),
             CHECKPOINT_SCORE_0X108_STEADY => Ok(Self::Score0x108Steady),
             CHECKPOINT_CAMPAIGN_SCORE_0X103_STEADY => Ok(Self::CampaignScore0x103Steady),
@@ -1162,6 +1165,7 @@ impl ShellCaptureCheckpoint {
             Self::SkirmishAfterQuit => CHECKPOINT_SKIRMISH_AFTER_QUIT,
             Self::SkirmishDefeatScore => CHECKPOINT_SKIRMISH_DEFEAT_SCORE,
             Self::SkirmishDefeatContinue => CHECKPOINT_SKIRMISH_DEFEAT_CONTINUE,
+            Self::SkirmishDefeatReplay => CHECKPOINT_SKIRMISH_DEFEAT_REPLAY,
             Self::SkirmishDiplomacy => CHECKPOINT_SKIRMISH_DIPLOMACY,
             Self::SkirmishInGameMenu(target) => SKIRMISH_IN_GAME_MENU_CHECKPOINTS
                 .into_iter()
@@ -1410,6 +1414,8 @@ pub(crate) struct LiveOnlineConfig {
     /// the match up and the configured host must be its host.
     pub quick_match: bool,
     pub profile_check: bool,
+    /// One controlled opponent for the results and replay history check.
+    pub replay_opponent: Option<String>,
     /// Nonsecret real-command/checksum prefix, written before the peer is killed.
     pub failure_prefix_output: Option<PathBuf>,
 }
@@ -1575,6 +1581,7 @@ where
     let mut online_mode_id = None;
     let mut online_start = None;
     let mut online_frames = None;
+    let mut online_replay_opponent = None;
     let mut online_simple = false;
     let mut online_quick_match = false;
     let mut online_latency = false;
@@ -1735,6 +1742,11 @@ where
                     "--online-frames",
                 )?,
                 "--online-frames",
+            )?,
+            "--online-replay-check" => set_once(
+                &mut online_replay_opponent,
+                next_utf8(&mut args, "opponent after --online-replay-check")?,
+                "--online-replay-check",
             )?,
             "--online-mass-input" => {
                 ensure!(!online_mass, "duplicate --online-mass-input");
@@ -2088,6 +2100,33 @@ where
                 || players <= 8,
             "random maps support two to eight players"
         );
+        if let Some(opponent) = &online_replay_opponent {
+            let host_capture = matches!(
+                checkpoint,
+                ShellCaptureCheckpoint::Lan(movies::LanTarget::OnlineHost)
+            );
+            let guest_capture = matches!(
+                checkpoint,
+                ShellCaptureCheckpoint::Lan(movies::LanTarget::OnlineGuest)
+            );
+            ensure!(
+                players == 2
+                    && !online_quick_match
+                    && !online_latency
+                    && !profile_check
+                    && ((host_capture
+                        && online_map
+                            .as_deref()
+                            .is_some_and(|map| { !crate::map::rmg::is_seed_selection(map) }))
+                        || (guest_capture && opponent.eq_ignore_ascii_case(&host))),
+                "--online-replay-check requires a normal two-player host with an authored --online-map, or a guest with the configured host as opponent"
+            );
+            ensure!(
+                crate::ui::wol_account::valid_name(opponent)
+                    && !opponent.eq_ignore_ascii_case(&account),
+                "--online-replay-check requires a distinct valid guest name"
+            );
+        }
         Some(LiveOnlineConfig {
             account,
             host,
@@ -2115,6 +2154,7 @@ where
             },
             profile_check,
             quick_match: online_quick_match,
+            replay_opponent: online_replay_opponent,
         })
     } else {
         ensure!(
@@ -2126,6 +2166,7 @@ where
                 && online_mode_id.is_none()
                 && online_start.is_none()
                 && online_frames.is_none()
+                && online_replay_opponent.is_none()
                 && !online_simple
                 && !online_latency
                 && !online_mass
@@ -2595,6 +2636,9 @@ impl ShellCaptureSession {
             ),
             ShellCaptureCheckpoint::SkirmishDefeatContinue => Some(
                 skirmish::SkirmishCapture::loading(skirmish::LoadingTarget::DefeatContinue),
+            ),
+            ShellCaptureCheckpoint::SkirmishDefeatReplay => Some(
+                skirmish::SkirmishCapture::loading(skirmish::LoadingTarget::DefeatReplay),
             ),
             ShellCaptureCheckpoint::SkirmishDiplomacy => Some(skirmish::SkirmishCapture::loading(
                 skirmish::LoadingTarget::Diplomacy,

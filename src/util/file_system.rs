@@ -281,7 +281,7 @@ pub(crate) mod memory {
     }
 
     /// The host tests' stand-in for the page's reader: files held here, by id.
-    #[cfg(test)]
+    #[cfg(all(test, any(tests_util, tests_assets)))]
     pub(crate) mod fake {
         use super::{ExternalFile, io, set_external_reader};
         use std::sync::{Mutex, PoisonError};

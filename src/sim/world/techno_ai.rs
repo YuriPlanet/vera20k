@@ -138,6 +138,7 @@ impl Simulation {
 pub(crate) fn wave_update_context(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -250,6 +251,7 @@ pub(crate) fn wave_update_context(
                     target_scan::can_fire_at(
                         occupancy,
                         entities,
+                        bombs,
                         voxel_anims,
                         interner,
                         terrain_objects,
@@ -818,6 +820,7 @@ impl Simulation {
         let context = wave_update_context(
             &self.substrate.occupancy,
             &self.substrate.entities,
+            &self.bombs,
             &self.substrate.voxel_anims,
             &self.interner,
             &self.terrain_objects,
@@ -1948,6 +1951,7 @@ fn techno_ai_shell(
             building_missions::range_drop(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
+                &sim.bombs,
                 &mut sim.substrate.call_follow_ups,
                 &sim.substrate.voxel_anims,
                 &sim.interner,

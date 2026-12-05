@@ -20,14 +20,12 @@ pub(crate) fn active(match_state: &crate::app::match_runtime::state::MatchState)
     match_state.session.local_connection_watches() && match_state.live_network.is_some()
 }
 
-/// Whether this game watches and sees the whole map: on the observer's
-/// sidebar. On a player's view it sees what that player sees.
-pub(crate) fn whole_map(match_state: &crate::app::match_runtime::state::MatchState) -> bool {
-    active(match_state)
-        && match_state
-            .sim_runtime
-            .runtime()
-            .is_some_and(|runtime| runtime.simulation.session().watcher_observes())
+/// Whether the viewer sees the whole map in the observer's view.
+pub(crate) fn whole_map(match_state: &MatchState) -> bool {
+    match_state.sim_runtime.runtime().is_some_and(|runtime| {
+        let session = runtime.simulation.session();
+        session.replay_observer() || (active(match_state) && session.watcher_observes())
+    })
 }
 
 /// A watcher still catching up to the match plays minutes of it at speed:
@@ -103,11 +101,8 @@ pub(crate) fn mouse(
     pressed: bool,
 ) {
     let tactical = &mut match_state.input.tactical_mouse;
-    tactical.record_physical_button(button, pressed);
+    tactical.record_viewer_button(button, pressed);
     if !pressed {
-        if button == MouseButton::Right {
-            let _ = tactical.end_right_press();
-        }
         return;
     }
     if crate::app::presentation::sidebar_render::is_cursor_over_minimap(
@@ -157,7 +152,7 @@ pub(crate) fn mouse(
     }
 }
 
-/// One of the views Tab moves through.
+/// A player's view or the observer view of a live match or replay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum View {
     /// A player's sidebar and sounds (`Simulation::follow_house`).
@@ -165,6 +160,7 @@ enum View {
     /// The observer's sidebar, with the last player's sounds
     /// (`Simulation::observe`).
     Observer,
+    ReplayObserver,
 }
 
 /// Tab: show the next view, its sidebar from scratch and its sight
@@ -214,6 +210,23 @@ pub(crate) fn begin_on_observers_view(
     log::info!(
         "Watching from the observer's view: whole map {}",
         whole_map(match_state)
+    );
+}
+
+pub(crate) fn begin_replay_observer_view(
+    platform: &PlatformState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    sfx_player: &mut Option<SfxPlayer>,
+) {
+    switch_view(
+        platform,
+        match_state,
+        rules_source,
+        shell_rules,
+        sfx_player,
+        View::ReplayObserver,
     );
 }
 
@@ -304,6 +317,10 @@ fn show(sim: &mut Simulation, view: View) -> bool {
     match view {
         View::Player(owner) => sim.follow_house(owner),
         View::Observer => sim.observe(),
+        View::ReplayObserver => {
+            sim.set_replay_observer(true);
+            true
+        }
     }
 }
 

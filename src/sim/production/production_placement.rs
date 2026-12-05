@@ -144,23 +144,16 @@ pub fn placement_preview_for_owner_with_overlays(
             } else if is_upgrade {
                 // Cell47EE61 tests the upgrade host and bypasses proximity.
                 owner_id.is_some_and(|owner| {
-                    building_upgrade_host_at(
+                    accepts_upgrade_at(
                         &sim.substrate.occupancy,
                         &sim.substrate.entities,
+                        &sim.interner,
                         &sim.terrain_objects,
+                        rules,
+                        owner,
+                        obj,
                         (cx, cy),
-                        true,
                     )
-                    .is_some_and(|host| {
-                        can_install_building_upgrade(
-                            &sim.substrate.entities,
-                            &sim.interner,
-                            host,
-                            obj,
-                            owner,
-                            rules,
-                        )
-                    })
                 })
             } else {
                 in_build_area
@@ -1027,11 +1020,16 @@ fn evaluate_resolved_building_placement(
     // ordinary foundation query. Actual upgrade Unlimbo also returns before
     // Techno/Object clear-to-build, through the same installation predicate.
     let upgrade_host = obj.zip(interner.get(owner)).is_some_and(|(obj, owner)| {
-        obj.building_upgrade().host().is_some()
-            && building_upgrade_host_at(occupancy, entities, terrain_objects, (rx, ry), true)
-                .is_some_and(|host| {
-                    can_install_building_upgrade(entities, interner, host, obj, owner, rules)
-                })
+        accepts_upgrade_at(
+            occupancy,
+            entities,
+            interner,
+            terrain_objects,
+            rules,
+            owner,
+            obj,
+            (rx, ry),
+        )
     });
     let in_build_area = upgrade_host
         || obj.is_some_and(|obj| {
@@ -1141,6 +1139,28 @@ fn evaluate_resolved_building_placement(
 }
 
 impl Simulation {
+    pub(crate) fn player_build_area_admits(
+        &self,
+        rules: &RuleSet,
+        owner: InternedId,
+        obj: &ObjectType,
+        cell: (i16, i16),
+    ) -> bool {
+        player_build_area_admits(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.debug_tools,
+            &self.house_alliances,
+            &self.houses,
+            &self.terrain_objects,
+            rules,
+            owner,
+            obj,
+            cell,
+        )
+    }
     /// [`is_within_build_area`] for the client, which holds the world.
     pub fn is_within_build_area(
         &self,
@@ -1165,6 +1185,66 @@ impl Simulation {
             ry,
         )
     }
+}
+
+/// Player placement accepts a compatible upgrade host or a nearby base.
+pub(crate) fn player_build_area_admits(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain_objects: &TerrainObjectStore,
+
+    rules: &RuleSet,
+    owner: InternedId,
+    obj: &ObjectType,
+    cell: (i16, i16),
+) -> bool {
+    let (Ok(x), Ok(y)) = (u16::try_from(cell.0), u16::try_from(cell.1)) else {
+        return false;
+    };
+    accepts_upgrade_at(
+        occupancy,
+        entities,
+        interner,
+        terrain_objects,
+        rules,
+        owner,
+        obj,
+        (x, y),
+    ) || is_within_build_area(
+        occupancy,
+        entities,
+        interner,
+        session,
+        debug_tools,
+        alliances,
+        houses,
+        rules,
+        interner.resolve(owner),
+        obj,
+        x,
+        y,
+    )
+}
+
+fn accepts_upgrade_at(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    rules: &RuleSet,
+    owner: InternedId,
+    obj: &ObjectType,
+    cell: (u16, u16),
+) -> bool {
+    obj.building_upgrade().host().is_some()
+        && building_upgrade_host_at(occupancy, entities, terrain_objects, cell, true).is_some_and(
+            |host| can_install_building_upgrade(entities, interner, host, obj, owner, rules),
+        )
 }
 
 /// Read-only Display4A8EB0 proximity query, shared by preview and the fresh

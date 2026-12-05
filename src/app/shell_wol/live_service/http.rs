@@ -22,10 +22,22 @@ use serde_json::Value;
 use serde_json::json;
 
 pub(super) enum MapIo {
+    OfficialRulesPack {
+        pin: Box<crate::rules::room_inis::OfficialRuleset>,
+        mode: String,
+        directory: Option<PathBuf>,
+        /// None looks up the cache. Some verifies a completed Cloudflare download.
+        downloaded: Option<Vec<u8>>,
+    },
     ReadMapUpload {
         source: crate::map::source::TransferMapSource,
         digest: String,
         total: usize,
+    },
+    OfficialRulesChunk {
+        version: String,
+        digest: String,
+        offset: usize,
     },
     MapChunk {
         resource: crate::map::source::TransferResource,
@@ -301,6 +313,12 @@ fn queue_arrivals(
 }
 
 pub(super) enum Response {
+    OfficialRulesPack {
+        transfer: u64,
+        pin: Box<crate::rules::room_inis::OfficialRuleset>,
+        mode: String,
+        pack: anyhow::Result<Option<crate::rules::room_inis::RoomIniPack>>,
+    },
     MapUploadPrepared {
         transfer: u64,
         bytes: Vec<u8>,
@@ -345,6 +363,7 @@ pub(super) enum Response {
         lobby_visits: bool,
         /// The lobby offers `campaign_rooms`.
         campaign_rooms: bool,
+        official_rulesets: bool,
     },
     LoginFailed {
         attempt: u64,
@@ -1351,6 +1370,7 @@ macro_rules! serial_driver {
                                 nickname: session.nickname,
                                 motd: session.motd,
                                 lobby_visits: session.features.iter().any(|feature| feature == "visit_lobby"),
+                                official_rulesets: session.features.iter().any(|feature| feature == "official_rulesets"),
                                 campaign_rooms: session.features.iter().any(|feature| feature == "campaign_rooms"),
                                 sign_in_token: session
                                     .sign_in_token

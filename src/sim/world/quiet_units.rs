@@ -54,6 +54,7 @@ impl Simulation {
 /// every object side by side before it publishes the marks.
 pub(super) fn quiet_candidate(
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     idle_sleep: &IdleSleep,
     binary_frame: u32,
@@ -72,7 +73,16 @@ pub(super) fn quiet_candidate(
     let entity = entities.get(id)?;
     interner
         .object_type(entity.type_ref(), rules)
-        .is_some_and(|object| rests(entity, object, speed, frame, rules.ares()))
+        .is_some_and(|object| {
+            rests(
+                entity,
+                object,
+                speed,
+                frame,
+                rules.ares(),
+                bombs.has_bomb(id),
+            )
+        })
         .then(|| crate::sim::movement::motion_query::ground_process_rests(entity, frame))
 }
 
@@ -80,6 +90,7 @@ pub(super) fn quiet_candidate(
 #[cfg(debug_assertions)]
 pub(super) fn check_quiet(
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     houses: &Houses,
     binary_frame: u32,
@@ -96,7 +107,14 @@ pub(super) fn check_quiet(
         .expect("a quiet unit has its type");
     let speed = SpeedRules::new(rules, interner, houses);
     assert!(
-        rests(entity, object, speed, frame, rules.ares()),
+        rests(
+            entity,
+            object,
+            speed,
+            frame,
+            rules.ares(),
+            bombs.has_bomb(id)
+        ),
         "quiet unit {id} ({}) no longer rests on frame {frame}",
         interner.resolve(entity.type_ref())
     );
@@ -115,6 +133,7 @@ pub(crate) fn rests(
     speed: SpeedRules<'_>,
     frame: u32,
     ares: bool,
+    bombed: bool,
 ) -> bool {
     entity.category() == EntityCategory::Unit
         // The fire visit (`UnitClass::AI @ 0x007365E1`, `0x007365E8`): no
@@ -164,7 +183,7 @@ pub(crate) fn rests(
         // The locomotor's owed destination setter and the NavCom stop.
         && !entity.navigation.destination_setter_owed()
         // The bomb, the managers and the cloak steps.
-        && entity.bomb().is_none()
+        && !bombed
         && entity.slave_manager().is_none()
         && entity.capture_manager().is_none()
         && entity.spawn_manager().is_none()

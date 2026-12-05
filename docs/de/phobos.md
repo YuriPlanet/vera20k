@@ -13,13 +13,14 @@ VERA20K kann teilweise Rust-native Unterstützung für einige Phobos-Erweiterung
 <a id="the-phobos-switch"></a>
 ## Der Phobos-Schalter
 
-Fünf dieser Erweiterungen sind in jedem Build enthalten, auch im Release-Build, und spielen in einem Spiel, dessen Regeln, Modus oder Karte einen ihrer Schlüssel enthalten. Ein solcher Schlüssel schaltet Phobos für dieses Spiel ein, wie das Laden von Phobos.dll es täte, und das Protokoll des Spiels benennt ihn, z. B. `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`. `AllowParallelAIQueues`, das auch Ares liest, schaltet keine der beiden Erweiterungen ein. Retail-Daten enthalten keinen solchen Schlüssel, daher spielt ein Retail-Spiel wie das Original. Ein Speicherstand, eine Wiedergabe und jeder Spieler in einem Online-Spiel erreichen dieselbe Antwort aus denselben Regeln, demselben Modus und derselben Karte ([Networking](Networking.md)). Die fünf sind:
+Sechs dieser Erweiterungen sind in jedem Build enthalten, auch im Release-Build, und spielen in einem Spiel, dessen Regeln, Modus oder Karte einen ihrer Schlüssel enthalten. Ein solcher Schlüssel schaltet Phobos für dieses Spiel ein, wie das Laden von Phobos.dll es täte, und das Protokoll des Spiels benennt ihn, z. B. `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`. `AllowParallelAIQueues`, das auch Ares liest, schaltet keine der beiden Erweiterungen ein. Retail-Daten enthalten keinen solchen Schlüssel, daher spielt ein Retail-Spiel wie das Original. Ein Speicherstand, eine Wiedergabe und jeder Spieler in einem Online-Spiel erreichen dieselbe Antwort aus denselben Regeln, demselben Modus und derselben Karte ([Networking](Networking.md)). Die sechs sind:
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
 - [AI spare power](phobos-power-surplus.md)
 - [Target zone scan](phobos-target-zone.md)
 - Der Bildtausch (`[General] ArtImageSwap`)
+- [Airstrike flare](phobos-airstrike-flare.md)
 
 Der Rest ist noch nicht portiert, daher hat ihn kein Build. Sein Code liegt weiterhin hinter `cfg(feature = "phobos")`, was keine Cargo-Funktion mehr ist; jedes Stück wandert beim Portieren in jeden Build hinter den Phobos-Schalter. Dieser Schalter hat die drei Ebenen von NPatch: die Schlüssel oben, den Datenhauptschalter des Spiels und die Starteinstellung.
 

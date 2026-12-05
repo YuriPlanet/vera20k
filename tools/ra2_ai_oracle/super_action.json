@@ -1,0 +1,112 @@
+[
+ {
+  "centre": [7808,10368,0],
+  "complete": true,
+  "fired": [[1,[30,40]]],
+  "frame": 10000,
+  "house_reads": [416,428],
+  "name": "charged_fires_no_power_check",
+  "percent": 1060320051,
+  "supers": [{"charged":true,"granted":true,"kind":1,"left":0,"recharge":4500,"start":-1}]
+ },
+ {
+  "centre": [7808,10368,0],
+  "complete": false,
+  "fired": [],
+  "frame": 10000,
+  "house_reads": [416,428],
+  "name": "ratio_below_threshold_waits",
+  "percent": 1060320051,
+  "supers": [{"charged":false,"granted":true,"kind":1,"left":4500,"recharge":4500,"start":6500}]
+ },
+ {
+  "centre": [7808,10368,0],
+  "complete": true,
+  "fired": [],
+  "frame": 10000,
+  "house_reads": [416,428],
+  "name": "ratio_above_threshold_finishes",
+  "percent": 1060320051,
+  "supers": [{"charged":false,"granted":true,"kind":1,"left":4500,"recharge":4500,"start":7500}]
+ },
+ {
+  "centre": [7808,10368,0],
+  "complete": true,
+  "fired": [],
+  "frame": 10000,
+  "house_reads": [416,428],
+  "name": "not_present_finishes",
+  "percent": 1060320051,
+  "supers": [{"charged":false,"granted":false,"kind":1,"left":4500,"recharge":4500,"start":6500}]
+ },
+ {
+  "centre": [7808,10368,0],
+  "complete": false,
+  "fired": [],
+  "frame": 10000,
+  "house_reads": [416,428],
+  "name": "timer_unstarted_full_duration",
+  "percent": 1060320051,
+  "supers": [{"charged":false,"granted":true,"kind":1,"left":1000,"recharge":4500,"start":-1}]
+ },
+ {
+  "centre": [7808,10368,0],
+  "complete": false,
+  "fired": [],
+  "frame": 10000,
+  "house_reads": [416,428],
+  "name": "expired_timer_zero_remaining_waits",
+  "percent": 1060320051,
+  "supers": [{"charged":false,"granted":true,"kind":1,"left":4500,"recharge":4500,"start":1000}]
+ },
+ {
+  "centre": [7808,10368,0],
+  "complete": true,
+  "fired": [],
+  "frame": 10000,
+  "house_reads": [416,428],
+  "name": "recharge0_remaining0_nan_finishes",
+  "percent": 1060320051,
+  "supers": [{"charged":false,"granted":true,"kind":1,"left":0,"recharge":0,"start":10000}]
+ },
+ {
+  "centre": [7808,10368,0],
+  "complete": true,
+  "fired": [],
+  "frame": 10000,
+  "house_reads": [416,428],
+  "name": "recharge0_remaining5_inf_finishes",
+  "percent": 1060320051,
+  "supers": [{"charged":false,"granted":true,"kind":1,"left":5,"recharge":0,"start":10000}]
+ },
+ {
+  "centre": [7808,10368,0],
+  "complete": false,
+  "fired": [],
+  "frame": 10000,
+  "house_reads": [416,428],
+  "name": "negative_recharge_waits",
+  "percent": 1060320051,
+  "supers": [{"charged":false,"granted":true,"kind":1,"left":5,"recharge":-100,"start":10000}]
+ },
+ {
+  "centre": [7808,10368,0],
+  "complete": false,
+  "fired": [],
+  "frame": 10000,
+  "house_reads": [416,428],
+  "name": "exact_threshold_3_of_10",
+  "percent": 1060320051,
+  "supers": [{"charged":false,"granted":true,"kind":1,"left":3,"recharge":10,"start":10000}]
+ },
+ {
+  "centre": [7808,10368,0],
+  "complete": true,
+  "fired": [],
+  "frame": 10000,
+  "house_reads": [416,428],
+  "name": "no_iron_curtain_type_finishes",
+  "percent": 1060320051,
+  "supers": [{"charged":true,"granted":true,"kind":0,"left":0,"recharge":4500,"start":-1}]
+ }
+]

@@ -286,7 +286,7 @@ impl RuleSet {
     /// (`HouseTypeClass+0xBC`): Allied for side 0, Soviet for 1, Third for any
     /// other (`0x00507BCA..0x00507BFA`).
     pub(crate) fn base_defense_types(&self, side_index: i32) -> &[String] {
-        if self.ares
+        if (self.ares || side_index >= 3)
             && let Some(types) = self.side_base_defenses(side_index)
         {
             return types;
@@ -942,6 +942,28 @@ impl RuleSet {
     #[inline]
     pub fn ra2(&self) -> bool {
         self.ra2
+    }
+
+    /// The harvester's short ore-scan ring in leptons: `[General]
+    /// TiberiumShortScan=`, or in RA2 Mode `[AI] TiberiumNearScan=`, which
+    /// game.exe's Mission_Harvest reads in its place (`0x00702988..`).
+    pub fn tiberium_short_scan(&self) -> i32 {
+        if self.ra2 {
+            self.tiberium_near_scan
+        } else {
+            self.general.tiberium_short_scan
+        }
+    }
+
+    /// The harvester's long ore-scan ring in leptons: `[General]
+    /// TiberiumLongScan=`, or in RA2 Mode `[AI] TiberiumFarScan=`
+    /// (`0x0070270C`, `0x007027E9`).
+    pub fn tiberium_long_scan(&self) -> i32 {
+        if self.ra2 {
+            self.tiberium_far_scan
+        } else {
+            self.general.tiberium_long_scan
+        }
     }
 
     /// Whether this game's Rules were read the Ares way

@@ -365,3 +365,107 @@ fn a_deployed_gi_answers_nomove_beyond_his_deployed_range() {
     let cell = ctrl(TargetKind::Cell(28, 17));
     assert!(cell.consumed && cell.commands.is_empty());
 }
+
+/// Include a diagonal crossing where the GI turns toward the tank. The Rhino
+/// reaches the GI's predicted cell while the GI is still one cell away.
+#[test]
+fn retail_alt_click_rhino_crushes_a_moving_enemy_gi() {
+    for (start, goal) in [
+        ((10, 10), (27, 27)),
+        ((9, 16), (27, 16)),
+        ((13, 16), (27, 16)),
+        ((16, 9), (16, 28)),
+        ((11, 16), (16, 28)),
+        ((17, 16), (5, 16)),
+    ] {
+        for computer in [true, false] {
+            for head_start in [0, 20] {
+                rhino_chase(start, goal, head_start, computer);
+            }
+        }
+    }
+}
+
+fn rhino_chase(start: (u16, u16), goal: (u16, u16), head_start: u32, computer: bool) {
+    use super::retail_entry_tests::{arena, retail};
+    use crate::app::input::commands::encode_ordinary_local_command;
+    use crate::sim::world::SimSoundEvent;
+
+    let Some((retail, registry)) = retail() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut sim = arena(rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(owner));
+    if computer {
+        let enemy = sim.interner().get("Americans").unwrap();
+        let house = sim.houses_mut_for_test().get_mut(&enemy).unwrap();
+        house.set_is_human_for_test(false);
+        house.set_current_iq_for_test(rules.general.max_iq_levels);
+    }
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
+    sim.fog_mut_for_test().reveal_all_for_owner(owner);
+    // Keep both skirmish houses in play throughout the pursuit.
+    sim.spawn_object("NAPOWR", "Russians", 5, 6, 0, rules)
+        .unwrap();
+    sim.spawn_object("GAPOWR", "Americans", 24, 23, 0, rules)
+        .unwrap();
+    let rhino = sim
+        .spawn_object("HTNK", "Russians", start.0, start.1, 0, rules)
+        .unwrap();
+    let gi = sim
+        .spawn_object("E1", "Americans", 16, 16, 0, rules)
+        .unwrap();
+    let path = sim.path_grid_snapshot().unwrap();
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Move {
+            entity_id: gi,
+            target_rx: goal.0,
+            target_ry: goal.1,
+        },
+        Some(rules)
+    ));
+    for _ in 0..head_start {
+        sim.advance_tick(&[], Some(rules), Some(&path), Some(&registry), 67);
+    }
+    let order = object_attack_click_command(
+        &sim,
+        rules,
+        &registry,
+        owner,
+        OrderMode::Move,
+        OrderModifier::ForceMove,
+        true,
+        rhino,
+        gi,
+    )
+    .unwrap();
+    assert_eq!(
+        order,
+        Command::MoveToObject {
+            entity_id: rhino,
+            target_id: gi
+        }
+    );
+    let encoded = encode_ordinary_local_command(
+        &sim,
+        CommandEnvelope::new(owner, sim.session().tick(), order),
+    )
+    .unwrap();
+    assert!(sim.issue_local_commands([encoded]));
+    for _ in 0..300 {
+        let due = sim.take_due_commands();
+        sim.advance_tick(&due, Some(rules), Some(&path), Some(&registry), 67);
+        if sim.sound_events().iter().any(|e| {
+            matches!(e, SimSoundEvent::EntityCrushed {crush_sound_id,..}
+            if sim.interner().resolve(*crush_sound_id).eq_ignore_ascii_case("InfantrySquish"))
+        }) {
+            assert!(sim.entities().get(gi).is_none_or(|e| !e.is_active()));
+            return;
+        }
+    }
+    panic!("No crush from {start:?} toward {goal:?}, head start {head_start}, computer {computer}");
+}

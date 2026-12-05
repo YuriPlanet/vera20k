@@ -22,6 +22,8 @@ A new profile starts in Yuri's Revenge.
   Each edition remembers its own unlocked movies. The loading screens, the
   menus' message boxes and the palettes are Red Alert 2's, and the YR Original
   Style box has no effect.
+- **War factories.** A Kirov or Nighthawk leaves a war factory for the cell
+  past its right side, as in Red Alert 2.
 - **Play.** Where Red Alert 2 plays differently from Yuri's Revenge, the game
   follows Red Alert 2: garrisoned buildings fire their own weapon, with the
   weapon's own flash and a rate of fire that grows with the occupants; mind
@@ -29,6 +31,21 @@ A new profile starts in Yuri's Revenge.
   heals without limit; the Cloning Vats recycle infantry, as a Grinder does;
   computer players get the difficulty values Red Alert 2 has built in; and the
   health bars, rank and ammo pips use Red Alert 2's frames.
+- **Computer players.** They choose and count base defenses from their
+  weapons and cost, and plan their bases, as Red Alert 2's AI does. By default
+  they play [VERA AI](vera-ai.md#in-ra2-mode) on top of it. Set `[General] VeraAI=no`
+  in the match rules, or select Original AI for an offline match, to use Red
+  Alert 2's original AI.
+
+## Computers against the humans
+
+Each time a computer deploys its MCV into a Construction Yard, whatever
+`[AI] Paranoid=` says, the computers ally with one another and turn on every
+human player, where the mode allows alliances (`AlliesAllowed=`, or
+Cooperative), no computer is on a team, and `AINearestEnemy=` is off. Red
+Alert 2's lobbies have no teams: in RA2 Mode they are a VERA extension, and
+computers start on none in every lobby. A remembered skirmish setup may put a
+computer back on a team, and then the teams hold.
 
 ## Online
 

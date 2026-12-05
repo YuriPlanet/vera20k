@@ -597,6 +597,41 @@ impl ObjectSubstrate {
 }
 
 impl ObjectSubstrate {
+    /// Install the authoritative tables into every entity's read cache.
+    /// A load calls this once after the tables are in place; runtime writers
+    /// keep the two in step themselves.
+    pub(crate) fn mirror_manager_caches(&mut self) {
+        for id in self.entities.keys_sorted() {
+            let capture_manager = self.capture_managers.records().get(&id).cloned();
+            let spawn_manager = self.spawn_managers.records().get(&id).cloned();
+            let slave_manager = self.slave_managers.records().get(&id).cloned();
+            let cloak = self.cloaks.records().get(&id).copied();
+            let miner = self.miners.records().get(&id).cloned();
+            let Some(entity) = self.entities.get_mut(id) else {
+                continue;
+            };
+            match capture_manager {
+                Some(record) => entity.install_capture_manager(Box::new(record)),
+                None => entity.clear_capture_manager(),
+            }
+            match spawn_manager {
+                Some(record) => entity.install_spawn_manager(Box::new(record)),
+                None => entity.clear_spawn_manager(),
+            }
+            match slave_manager {
+                Some(record) => entity.install_slave_manager(Box::new(record)),
+                None => entity.clear_slave_manager(),
+            }
+            entity.install_cloak(cloak.map(Box::new));
+            match miner {
+                Some(record) => entity.install_miner(Box::new(record)),
+                None => entity.clear_miner(),
+            }
+        }
+    }
+}
+
+impl ObjectSubstrate {
     /// Shared identity source for every modeled runtime `AbstractClass` analogue.
     ///
     /// `AbstractClass::Create_ID @ 0x00410230` delegates to

@@ -598,6 +598,7 @@ fn an_enslaved_unit_refuses_its_own_orders_and_bunker_ejection() {
         sim.playfield_size_height(),
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.bombs,
         &sim.interner,
         &sim.session,
         &sim.houses,

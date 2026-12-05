@@ -264,7 +264,7 @@ fn small_timer_lists_keep_native_rows_and_no_control() {
         seconds: 20,
     });
     let mut dock = TimerDock::default();
-    let rows = dock.rows(&lines, Some(house(0)), [800, 600], 12, true);
+    let rows = dock.rows(&lines, Some(house(0)), [800, 600], 0, 12, true);
     assert_eq!(rows, (0..8).map(DockRow::Line).collect::<Vec<_>>());
     assert!(dock.toggle_rect().is_none());
     assert!(!dock.wheel(790, 590, -1.0));
@@ -276,7 +276,7 @@ fn small_timer_lists_keep_native_rows_and_no_control() {
 fn sixty_supers_with_the_option_off_stack_every_line() {
     let lines = dock_lines(60);
     let mut dock = TimerDock::default();
-    let rows = dock.rows(&lines, Some(house(29)), [800, 600], 12, false);
+    let rows = dock.rows(&lines, Some(house(29)), [800, 600], 0, 12, false);
     assert_eq!(rows, (0..60).map(DockRow::Line).collect::<Vec<_>>());
     assert!(dock.toggle_rect().is_none());
 }
@@ -292,7 +292,7 @@ fn sixty_supers_fold_page_and_shrink_without_losing_local_or_mission_rows() {
         },
     );
     let mut dock = TimerDock::default();
-    let rows = dock.rows(&lines, Some(house(29)), [800, 600], 12, true);
+    let rows = dock.rows(&lines, Some(house(29)), [800, 600], 0, 12, true);
     assert_eq!(
         rows,
         vec![
@@ -309,20 +309,78 @@ fn sixty_supers_fold_page_and_shrink_without_losing_local_or_mission_rows() {
     let rect = dock.toggle_rect().unwrap();
     assert!(rect.y >= 0 && rect.y + rect.h <= 600);
     dock.toggle();
-    let expanded = dock.rows(&lines, Some(house(29)), [800, 600], 12, true);
+    let expanded = dock.rows(&lines, Some(house(29)), [800, 600], 0, 12, true);
     assert_eq!(expanded.len(), 12); // mission + arrow + two local + eight others
     assert_eq!(expanded[1], DockRow::Toggle);
     dock.scroll_rows
         .push(crate::ui::shell::geom::RectPx::new(700, 500, 97, 14));
     assert!(!dock.wheel(699, 505, -1.0));
     assert!(dock.wheel(750, 505, -1.0));
-    let scrolled = dock.rows(&lines, Some(house(29)), [800, 600], 12, true);
+    let scrolled = dock.rows(&lines, Some(house(29)), [800, 600], 0, 12, true);
     assert!(!scrolled.contains(&DockRow::Line(1)));
     assert!(scrolled.contains(&DockRow::Line(9)));
     assert!(scrolled.contains(&DockRow::Line(59)) && scrolled.contains(&DockRow::Line(60)));
     dock.offset = usize::MAX;
-    let end = dock.rows(&lines, Some(house(29)), [800, 600], 12, true);
+    let end = dock.rows(&lines, Some(house(29)), [800, 600], 0, 12, true);
     assert!(end.contains(&DockRow::Line(58)));
-    dock.rows(&lines[..7], Some(house(0)), [800, 600], 12, true);
+    dock.rows(&lines[..7], Some(house(0)), [800, 600], 0, 12, true);
     assert!(!dock.expanded && dock.offset == 0 && dock.toggle_rect().is_none());
+}
+
+#[test]
+fn compact_timers_stop_below_top_inset() {
+    let lines = dock_lines(12);
+    let mut dock = TimerDock::default();
+    dock.toggle();
+    // 600 px tall with a 502 px top inset leaves 98 px = 7 rows (14 px each),
+    // minus 1 row for the toggle -> at most 6 timer rows + 1 toggle = 7 rows
+    // instead of the usual 10 expanded rows.
+    let rows = dock.rows(&lines, Some(house(0)), [800, 600], 502, 12, true);
+    assert_eq!(rows.len(), 7);
+    assert!(rows.contains(&DockRow::Toggle));
+}
+
+#[test]
+fn touch_hud_rects_ignore_malformed_inputs_and_guide_timer_box() {
+    use crate::app::presentation::state::TouchHudRects;
+
+    let mut rects = TouchHudRects::default();
+    // Missing/zero/non-finite external JSON values must not collapse the timer box.
+    rects.set_safe(0.0, 0.0, 0.0, 0.0);
+    rects.set_safe(f32::INFINITY, 0.0, 0.5, 0.5);
+    rects.set_dock(true, -5.0, 0.0, 0.2, 0.1);
+    rects.set_drawer(true, 0.5, 0.2, f32::NAN, 0.5);
+    assert!(rects.is_empty());
+
+    // Fallback bottom inset applies when no touch HUD rects are reported.
+    assert_eq!(
+        timer_view_box([0, 0, 1000, 600], [1000.0, 600.0], Some(rects), 52),
+        ([1000, 548], 0)
+    );
+
+    // Safe area + bottom dock: align right edge to dock + RIGHT_MARGIN, bottom above dock.
+    rects.set_safe(0.02, 0.03, 0.96, 0.94);
+    rects.set_dock(true, 0.5, 0.9, 0.45, 0.07);
+    assert_eq!(
+        timer_view_box([0, 0, 1000, 600], [1000.0, 600.0], Some(rects), 0),
+        ([950 + RIGHT_MARGIN, 534], 18)
+    );
+
+    // Top-docked row: timers sit in safe area's bottom right and stop below dock's bottom.
+    rects.set_dock(true, 0.5, 0.1, 0.45, 0.07);
+    assert_eq!(
+        timer_view_box([0, 0, 1000, 600], [1000.0, 600.0], Some(rects), 0),
+        ([980, 582], 108)
+    );
+
+    // Open drawer overrides dock/safe right and bottom, and drops top_inset.
+    rects.set_drawer(true, 0.65, 0.2, 0.33, 0.7);
+    assert_eq!(
+        timer_view_box([0, 0, 1000, 600], [1000.0, 600.0], Some(rects), 0),
+        ([644, 540], 0)
+    );
+    rects.set_drawer(false, 0.0, 0.0, 0.0, 0.0);
+    assert!(rects.drawer().is_none());
+    rects.clear();
+    assert!(rects.is_empty());
 }

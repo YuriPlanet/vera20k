@@ -21,7 +21,7 @@ use crate::util::sha256::sha256_hex;
 const MAP_EXTENSIONS: [&str; 5] = ["mmx", "yro", "map", "mpr", "yrm"];
 pub(super) const CUSTOM_MAP_EXTENSIONS: &[&str] = &["map", "yrm", "mpr"];
 pub const MAX_TRANSFER_MAP_BYTES: usize = 8 * 1024 * 1024;
-mod cache;
+pub(crate) mod cache;
 mod saved_path;
 pub use cache::CacheLease;
 
@@ -180,14 +180,7 @@ impl LoadedMapSource {
     }
 }
 
-/// VERA transfer identity is the exact consumed file, not the native [Digest]
-/// text (which can be absent or shared by different files).
-pub fn valid_source_sha256(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
+pub use crate::util::transfer_digest::valid_source_sha256;
 
 /// The scenario's name for a map a launch resolved to a rooted path beside its
 /// launch file (`-SPAWN`). That path names a temporary directory, and the name
@@ -949,13 +942,14 @@ pub enum TransferResource {
     Map,
     Seed,
     Preview,
+    Rules,
 }
 impl TransferResource {
     pub fn limit(self) -> usize {
-        if self == Self::Preview {
-            512 * 1024
-        } else {
-            MAX_TRANSFER_MAP_BYTES
+        match self {
+            Self::Preview => 512 * 1024,
+            Self::Rules => crate::rules::room_inis::MAX_ROOM_INI_BYTES,
+            Self::Map | Self::Seed => MAX_TRANSFER_MAP_BYTES,
         }
     }
     fn extension(self) -> &'static str {
@@ -963,6 +957,7 @@ impl TransferResource {
             Self::Map => "map",
             Self::Seed => "sed",
             Self::Preview => "pcx",
+            Self::Rules => "vri",
         }
     }
 }
@@ -983,6 +978,10 @@ fn include_expansion_will_run(ini: &IniFile) -> bool {
 }
 
 fn decode_transfer(bytes: &[u8], resource: TransferResource) -> Result<TransferContent> {
+    anyhow::ensure!(
+        resource != TransferResource::Rules,
+        "room rules are installed in memory"
+    );
     if resource == TransferResource::Preview {
         anyhow::ensure!(bytes.len() >= 128, "preview header missing");
         let width = u16::from_le_bytes([bytes[8], bytes[9]])
@@ -1072,19 +1071,10 @@ fn install_received_asset_with_limits(
     let path = cache.path(digest, resource)?;
     let already_cached = read_loose_map_input_bounded(&path, Some(resource.limit()))
         .is_ok_and(|previous| previous.bytes.as_ref() == bytes.as_slice());
-    cache.make_room(&path, if already_cached { 0 } else { length })?;
-    #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
-    if !already_cached {
-        // Validation and cache reservation have completed. The browser VFS
-        // publishes the complete byte buffer in one synchronous replacement,
-        // then schedules the existing /saves persistence callback.
-        crate::util::file_system::write(&path, &bytes)?;
-    }
-    #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
-    if !already_cached {
-        crate::util::file_system::write_staged(cache.directory(), &bytes, |stage| {
-            std::fs::rename(stage, &path)
-        })?;
+    if already_cached {
+        cache.make_room(&path, 0)?;
+    } else {
+        cache.publish(&path, &bytes)?;
     }
     let source = LoadedMapSource::Loose {
         cache_lease: cache.pin(&path)?,

@@ -779,6 +779,37 @@ another version when both name what they compare and it differs: they could neve
 a match together, so neither sees the other's game room or match to watch. Quick Match
 pairs only games whose compared values are equal, where two that name nothing are equal.
 
+## Official online rulesets
+
+The lobby advertises `official_rulesets` at sign-in. VERA20k maintainers publish
+a versioned set of gameplay INIs through Cloudflare. The lobby selects the
+release and the approved INIs for the room's game mode. It sends
+`official_ruleset` alongside the host's options, on every published revision.
+The pin contains the release version, package SHA-256, byte length and individual
+file identities. The match retains that pin at Start, including for its watchers.
+
+Each client, including the host, builds the pinned package from matching local
+retail or loose files when possible. It can also reuse a verified download
+from the profile's `OfficialRules/<sha256>.vri` cache across rooms and restarts.
+A missing or damaged copy is fetched from
+`GET /v1/rulesets/<version>/<sha256>?offset=<offset>` in 32 KiB chunks.
+The game verifies the package and the individual gameplay files and loads
+them in memory. Players keep their personal files. The host can select such
+room settings as starting credits, game speed and the map. Only a maintainer
+release can change the online INI package.
+
+After loading, each player reports `official_rules_version` and
+`official_rules_digest` alongside its independently calculated effective rules
+and map digests. Start requires the current pin and matching effective inputs
+from every participant. A client without support for this protocol cannot
+start a new online match on this lobby.
+
+The pin guarantees the starting Rules, Art, AI and selected mode INIs. The
+engine then applies the selected map's rules sections. For example, a map
+can set a tank's price to 650 even if the official INI sets it to 900. All
+players verify that map's effective digest. A claim of unchanged official
+balance therefore requires a map whose overrides have also been reviewed.
+
 ## Room list summaries
 
 The public game-room list (`kind=41`) and each listed watchable match can
@@ -945,10 +976,12 @@ guest sees it listed or may join it (anyone else `room_full`), until the guest h
 From there the v4 room flow runs. When the guest joins, the host's game publishes options
 built from `quick_match`: host row 0, guest row 1, automatic starts, the first mode (Battle),
 `seed`, and the official two-player map of index `seed % count` among those of its catalog
-the mode admits. A guest colour the host holds becomes Random; each Random is then drawn from
-`seed`, a country from the game's list and a colour the other player does not hold. The host
-ignores the guest's `choices`; the guest's game accepts the options by itself, and the
-host's starts once it has.
+the mode admits. This first revision leaves both seats' countries and colours on Random.
+Once the host has loaded the pinned gameplay INIs, it resolves the matchbot's original
+requests from `seed`, host first. Random countries come from the official playable list.
+A guest colour the host holds becomes Random and draws from the remaining colours.
+The host publishes the resolved seats. The guest accepts that revision once its own
+rules and map are ready, and the host can then start the match.
 
 ## Accounts
 

@@ -697,6 +697,9 @@ fn factory_restore_rejects_inconsistent_roots() {
             }
             _ => unreachable!(),
         }
+        // The fixture writes the slave cache directly; adopt it into the
+        // world-owned table so the save carries the inconsistency under test.
+        crate::sim::snapshot::adopt_manager_caches_for_test(&mut saved);
         match prepare_saved(&saved, rules, label) {
             Err(PreparedLoadError::FactoryState(_)) => {}
             Err(PreparedLoadError::Restore(SnapshotRestoreError::UnresolvedObjectReference {

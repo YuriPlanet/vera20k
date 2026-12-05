@@ -18,12 +18,13 @@ Android 的 Activity、Java/Kotlin 桥接层与原生库位于 `android/` 下：
 |---|---|
 | `android/lib_main/` | `vera20k-android` cdylib（`libvera20k_android.so`）：`android_main`、工作目录修正，以及交给 `vera20k::entry::run_with_loop` 的交接。它安装引擎通过静态量访问的钩子——文本输入桥（`util::android_ime`）、显示内边距、启动器图标、设备标识、Wi-Fi 绑定与地图图片启动——函数体是 `#![cfg(target_os = "android")]`，桌面构建编译为空。`build.rs` 链接 `-Wl,--wrap=pthread_create`，把游戏线程的栈抬到 8 MiB。 |
 | `android/lib_mappic/` | `vera20k-mappic` cdylib（`libvera20k_mappic.so`）：`MapPictureService.nativeRun`，调用 `app::run_map_picture_helper` 绘制菜单写下的请求。它链接客户端时关掉 `ui-fonts`，因此不内嵌后备字体，并声明客户端 Android 胶水仍引用的 `android_main`/`__wrap_pthread_create` 符号。 |
-| `android/app/` | 唯一的 Gradle 模块：`VeraActivity`，`hasCode="true"`。 |
-| `android/app/src/main/java/org/vera20k/VeraActivity.kt` | 启动系统文件夹选择器，或针对 ZIP 的文件选择器，并通过 Android 的 `ContentResolver` 读取所选内容（[导入游戏文件](#importing-the-game-files)）；同时提供硬件指针、触控笔、Credential Manager 与虚拟 Autofill 的 JNI 方法。它还负责 BACK：预测式返回手势用 `OnBackPressedCallback`，`KEYCODE_BACK` 键用 `dispatchKeyEvent`——关闭侧滑跟手动画（预测式返回）的设备发的是后者。 |
+| `android/vera-activity/` | 库模块（`com.android.library`，命名空间 `org.vera20k`）：包含 `VeraActivity`、触摸 HUD、辅助组件、资源与内置地图、带 `android:process="${veraGameProcess}"` 的活动清单项，以及 Rust 库落地的 `jniLibs/`。JVM 测试位于其 `src/test`。 |
+| `android/app/` | 独立引擎 APK：位于 `:vera-activity` 之上的薄应用模块（`applicationId` 为 `org.vera20k`），负责启动器图标别名、版本号、签名与 ABI 列表，并将 `veraGameProcess` 设为自身进程以保持单进程运行。 |
+| `android/vera-activity/src/main/java/org/vera20k/VeraActivity.kt` | 启动系统文件夹选择器，或针对 ZIP 的文件选择器，并通过 Android 的 `ContentResolver` 读取所选内容（[导入游戏文件](#importing-the-game-files)）；同时提供硬件指针、触控笔、Credential Manager 与虚拟 Autofill 的 JNI 方法。它还负责 BACK：预测式返回手势用 `OnBackPressedCallback`，`KEYCODE_BACK` 键用 `dispatchKeyEvent`——关闭侧滑跟手动画（预测式返回）的设备发的是后者。 |
 | `android/vera-activity/src/main/java/org/vera20k/WolCredentials.kt` | WOL 登录使用的系统 Credential Manager 客户端：已存密码选择与创建密码保存。 |
 | `android/vera-activity/src/main/java/org/vera20k/AutofillOverlayView.kt` | 覆盖在 GameActivity 表面上的透明 `View`，将 WOL 账号表单字段作为带屏幕矩形、提示类型与焦点的虚拟 `ViewStructure` 节点暴露给 Google 密码管理器。 |
-| `android/app/src/main/java/org/vera20k/AssetImportJob.kt` | 负责导入准入、取消、安全目标路径、解包 ZIP、完成副本的原子发布，以及清理被杀死的导入留下的残留。其文件系统测试跑在 JVM 上。 |
-| `android/app/src/main/jniLibs/` | `cargo ndk -o` 写出两个库的位置：`libvera20k_android.so` 与 `libvera20k_mappic.so`。生成物，已被 git 忽略。 |
+| `android/vera-activity/src/main/java/org/vera20k/AssetImportJob.kt` | 负责导入准入、取消、安全目标路径、解包 ZIP、完成副本的原子发布，以及清理被杀死的导入留下的残留。其文件系统测试跑在 JVM 上。 |
+| `android/vera-activity/src/main/jniLibs/` | `cargo ndk -o` 写出两个库的位置：`libvera20k_android.so` 与 `libvera20k_mappic.so`。生成物，已被 git 忽略。 |
 | `src/app/input/android_back.rs` | BACK 的按键队列与对局内标志。按键会被存下、绝不丢弃，并通过其代理唤醒事件循环，空闲的外壳页也会在下一帧应答；该标志只决定活动是否让系统边缘手势通过。 |
 | `src/app/handler.rs`（BACK 路由） | `App::android_back`：先弹框（VERA 对话框、网络房间的游戏选项、开始游戏的校验），再是外壳自己的消息框、对局内的 Escape 边缘，最后是当前页面的返回（`App::android_back_page`）。每个映射都走与屏幕上控件相同的所有者，BACK 与按钮因此不会走偏。 |
 | `src/entry.rs` | 与桌面二进制共用的启动逻辑：日志、panic 钩子、横幅、事件循环、退出状态。`main.rs` 现在只剩 CLI 开关加一次调用。 |
@@ -60,12 +61,12 @@ rustup target add aarch64-linux-android
 #    cargo-ndk otherwise links at its default level (21) and fails with
 #    "ld.lld: error: unable to find library -laaudio".
 $env:CARGO_PROFILE_SHIPPING_STRIP = "symbols"
-cargo ndk -t arm64-v8a --platform 26 -o android\app\src\main\jniLibs build `
+cargo ndk -t arm64-v8a --platform 26 -o android\vera-activity\src\main\jniLibs build `
   --profile shipping -p vera20k-android --no-default-features
 
 # 1b. The map-picture helper library, in a Cargo run of its own: in one with
 #     the game's library it would get that library's 27 MB of fallback fonts.
-cargo ndk -t arm64-v8a --platform 26 -o android\app\src\main\jniLibs build `
+cargo ndk -t arm64-v8a --platform 26 -o android\vera-activity\src\main\jniLibs build `
   --profile shipping -p vera20k-mappic
 
 # 2. Package. Point android\local.properties at the SDK first:
@@ -296,6 +297,8 @@ Android 上战场填满窗口，因此屏幕的挖孔与圆角弧覆盖游戏绘
 单指在战场上拖动框选，双击自己的某个单位选中同类型的可见单位，按住单位查看。双指拖动移图，捏合缩放；无论鼠标滚轮缩放是否开启，捏合都缩放。左下的摇杆也能移动镜头且不改变选择。打开 **Teams**：按住队伍编号分配当前选择，再点按召回。
 
 **Orders** 提供攻击移动、强制攻击与其他键盘命令；按住攻击移动或强制攻击可让其保持待发。点 **Base** 或 **Alert** 居中地图。触摸控制在游戏内菜单前让位，鼠标与触控笔仍保留各自的战场输入。
+
+在宽屏设备上（`smallestScreenWidthDp >= 600`，折叠屏展开合盖与分屏缩放时动态重算），底部分类栏左侧会显示拖动手柄（`⋮⋮`，`DockLayout.kt`）：长按 250 ms 即可以手柄中心为锚点拖动分类栏，松手在上半屏或下半屏时分别吸附到顶部信息栏下方或右下角默认位置（偏好保存在 `SharedPreferences`），分类栏贴靠顶部时生产抽屉同步下移至其下方。手机端保持底部固定并隐藏手柄；观战与回放模式同样隐藏手柄，瞄准、菜单或手势取消会中止拖动。在 API 31+ 上，`TouchHud.kt` 会同时查询 `displayCutout` 与 `WindowInsets.getRoundedCorner`：宽屏避开四角圆角，手机端仅在左右避开圆角而垂直方向保持原挖孔内边距，避免圆角挤压抽屉行数。布局完成后，覆盖层以窗口比例上报打开的 `drawer`、`dock` 与完整 `safe` 安全区（`{"c":"drawer"}`、`{"c":"dock"}`、`{"c":"safe"}`，在菜单与回放期间照常放行、关闭触摸控制时清零），供 `app::presentation::super_timers` 将超武计时条保持在打开抽屉的左侧、底部分类栏的上方，或贴顶分类栏下方的安全区右下角；未上报矩形的覆盖层（如浏览器触摸 HUD）回退到 52 dp 底部抬升，紧凑计时条的折叠行数上限与各平台保持一致。
 
 残留：
 
