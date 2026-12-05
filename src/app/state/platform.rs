@@ -343,7 +343,7 @@ impl PlatformState {
     }
 }
 
-#[cfg(all(test, tests_app_input_d_z))]
+#[cfg(all(test, tests_app))]
 mod modifier_event_tests {
     use super::KeyboardModifiers;
     use winit::event::ElementState;
