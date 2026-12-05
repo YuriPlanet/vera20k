@@ -557,7 +557,7 @@ pub(super) fn accepted_choices_match(accepted: &Value, human: &Value) -> bool {
 }
 
 pub(super) fn restore_accepted_options(state: &mut AppState, service: &LiveService) {
-    let Some(accepted) = service.room.accepted_options.clone() else {
+    let Some(accepted) = service.room.accepted_options().cloned() else {
         return;
     };
     let result = decode::<wire::Options>(accepted)
@@ -592,19 +592,18 @@ pub(super) fn restore_accepted_options(state: &mut AppState, service: &LiveServi
     }
 }
 
-/// Optimistic country/color controls cannot accept until the host's complete
-/// server options echo the same local row. Controlled/native providers keep
-/// their existing admission behavior.
-pub(crate) fn local_choices_agreed(wol: Option<&WolVisit>, session: &MatchSession) -> bool {
+/// The live guest can accept once the room inputs are verified and the host's
+/// published options echo its local choices.
+pub(crate) fn local_options_ready(wol: Option<&WolVisit>, session: &MatchSession) -> bool {
     let Some(visit) = wol.filter(|visit| visit.provider == WolProvider::Online) else {
         return true;
     };
     visit.live_service.as_ref().is_some_and(|service| {
-        service.room.pending_choices.is_none()
+        local_map_status(session, wol, service) == 1
+            && service.room.pending_choices.is_none()
             && service
                 .room
-                .accepted_options
-                .as_ref()
+                .accepted_options()
                 .is_some_and(|accepted| local_choices_match(session, accepted))
     })
 }
@@ -725,8 +724,7 @@ pub(super) fn request_setup(
                 && !switch
                 && !service
                     .room
-                    .accepted_options
-                    .as_ref()
+                    .accepted_options()
                     .is_some_and(|accepted| accepted_choices_match(accepted, &expected_human)))
             .then_some(PendingChoices {
                 request_id,
@@ -807,7 +805,7 @@ pub(super) fn request_setup(
                     &state.process_assets,
                     &state.random,
                 )?)?;
-                let revision = (service.room.accepted_options.as_ref() == Some(&snapshot))
+                let revision = (service.room.accepted_options() == Some(&snapshot))
                     .then_some(service.revision);
                 let publication_request = if revision.is_none() {
                     Some(service.command_with_id("options", json!({"options":snapshot})))

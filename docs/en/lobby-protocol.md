@@ -789,9 +789,11 @@ The pin contains the release version, package SHA-256, byte length and individua
 file identities. The match retains that pin at Start, including for its watchers.
 
 Each client, including the host, builds the pinned package from matching local
-retail or loose files when possible. Otherwise it downloads the immutable
-package from `GET /v1/rulesets/<version>/<sha256>?offset=<offset>` in 32 KiB
-chunks. It verifies the package and the individual gameplay files and loads
+retail or loose files when possible. It can also reuse a verified download
+from the profile's `OfficialRules/<sha256>.vri` cache across rooms and restarts.
+A missing or damaged copy is fetched from
+`GET /v1/rulesets/<version>/<sha256>?offset=<offset>` in 32 KiB chunks.
+The game verifies the package and the individual gameplay files and loads
 them in memory. Players keep their personal files. The host can select such
 room settings as starting credits, game speed and the map. Only a maintainer
 release can change the online INI package.
