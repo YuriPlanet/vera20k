@@ -48,7 +48,7 @@ RUST_PREFIXES = (
     'services/',
     'android/lib_main/',
     'android/lib_mappic/',
-    'Terrain/',
+    'data/Terrain/',
     'tests/',
     SAVE_FIXTURES_PREFIX,
 )

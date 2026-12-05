@@ -52,8 +52,8 @@ IceBreakingWeight=4.0
 
 在 World-Altering Editor 中使用尤里的复仇配置档：
 
-1. 用一个能访问你 YR 文件的独立编辑器数据目录。把 [vera_ice.mix](../../Terrain/vera_ice.mix) 复制到配置档 `FileManagerConfig.ini` 所列的某个搜索目录里，在 `[MIXFiles]` 下加一行 `N=vera_ice.mix`，把 `N` 换成下一个未使用的编号。
-2. 从原版 `SNOWMD.INI` 的编辑器专用副本开始。把它现有 `[General]` 节里的四个 ice 条目替换为 [vera_ice_tiles.ini](../../Terrain/vera_ice_tiles.ini) 中的值，再把同一文件里的 `[TileSet0083]` 到 `[TileSet0087]` 五个节追加进去。原版雪地使用图块 0–963，新增的第一个节负责占到 4096 的这段空隙。
+1. 用一个能访问你 YR 文件的独立编辑器数据目录。把 [vera_ice.mix](../../data/Terrain/vera_ice.mix) 复制到配置档 `FileManagerConfig.ini` 所列的某个搜索目录里，在 `[MIXFiles]` 下加一行 `N=vera_ice.mix`，把 `N` 换成下一个未使用的编号。
+2. 从原版 `SNOWMD.INI` 的编辑器专用副本开始。把它现有 `[General]` 节里的四个 ice 条目替换为 [vera_ice_tiles.ini](../../data/Terrain/vera_ice_tiles.ini) 中的值，再把同一文件里的 `[TileSet0083]` 到 `[TileSet0087]` 五个节追加进去。原版雪地使用图块 0–963，新增的第一个节负责占到 4096 的这段空隙。
 3. 重开编辑器并加载一张雪地地图。在图块浏览器里选 **VERA Ice 1**、**VERA Ice 2**、**VERA Ice 3** 或 **VERA Ice Shore**，用上面的键保存地图。想检查配置是否正确，可以打开冰湖样例：它中央的过口应当在两岸都显示冰，而远离中间的池面应当是开阔水面。
 4. 把完成的地图放进 VERA 的 `Maps` 文件夹，只把地图文件分享给其他玩家——加载地图时由 VERA 提供图块美术。[游戏文件声明](../../LEGAL.md#game-files)涵盖这些自带图块美术。
 
