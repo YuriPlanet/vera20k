@@ -1649,3 +1649,46 @@ fn page_digests_are_xxh32() {
     let long = b"Nobody inspects the spammish repetition";
     assert_eq!(page_digest(long), 0xE229_3B2F);
 }
+
+/// A module that traps in `vera_init` when it is installed (a TypeScript
+/// module without `on_rules` runs its top-level code there) stops the load
+/// with the last line it logged in that call, past the log lines kept
+/// before it.
+#[test]
+fn an_install_stop_quotes_the_last_line_vera_init_logged() {
+    const ABORT: &str = "abort: Index out of range at assembly/index.ts:42:7";
+    let module = |init: &str| {
+        wat::parse_str(format!(
+            r#"(module
+  (import "vera:sim@1.0" "log" (func $log (param i32 i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 0) "{ABORT}")
+  (func (export "vera_init") {init}))"#
+        ))
+        .expect("test module parses")
+    };
+    let log_abort = format!("(call $log (i32.const 0) (i32.const {}))", ABORT.len());
+    let empty = crate::rules::ini_parser::IniFile::empty();
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&empty).expect("empty rules read");
+    let mut sim = crate::sim::world::Simulation::new();
+    for _ in 0..super::LOG_KEPT {
+        sim.ext_modules.keep_log("earlier".to_owned());
+    }
+    let trap = "vera_init trapped: wasm `unreachable` instruction executed";
+    let stop = sim
+        .install_ext_module(
+            &rules,
+            ModuleSource::Mod,
+            &module(&format!("{log_abort} unreachable")),
+        )
+        .expect_err("vera_init traps");
+    assert_eq!(stop, format!("{trap}; its last log line: {ABORT:?}"));
+    // The next module's stop does not borrow that line.
+    let stop = sim
+        .install_ext_module(&rules, ModuleSource::Mod, &module("unreachable"))
+        .expect_err("vera_init traps");
+    assert_eq!(stop, trap);
+    // A module that logs and runs to the end installs.
+    sim.install_ext_module(&rules, ModuleSource::Mod, &module(&log_abort))
+        .expect("vera_init returns");
+}
