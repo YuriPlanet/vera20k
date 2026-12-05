@@ -104,7 +104,7 @@ fn assert_flh(sim: &Simulation, rules: &RuleSet, row: &Value) {
         &fire_coord::FireSource::from(&snapshot),
         rules.object("TEST").unwrap(),
         0,
-        entity.seldom.weapon_burst.index() as u8,
+        entity.seldom.weapon_burst.index(),
         Default::default(),
     )
     .coord;

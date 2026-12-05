@@ -276,6 +276,30 @@ fn npatch_superweapon_action_names_follow_the_switch() {
     );
 }
 
+/// Saving and restoring processed rules with an NPatch superweapon `Action=`
+/// preserves the recorded key and keeps NPatch enabled.
+#[test]
+fn saved_npatch_superweapon_action_restores_the_switch() {
+    use crate::util::save_codec;
+
+    let processed = RulesLayerStack::new(IniFile::from_str(NPATCH_ACTION_INI))
+        .with_npatch_setting(NpatchSetting::Auto)
+        .process()
+        .unwrap();
+    let bytes = save_codec::serialize(&processed).unwrap();
+    let restored =
+        RuleSet::from_processed_rules(&save_codec::deserialize(&bytes).unwrap()).unwrap();
+    assert!(restored.npatch());
+    assert_eq!(
+        restored
+            .super_weapon("IronCurtainSpecial")
+            .unwrap()
+            .action
+            .as_deref(),
+        Some("NewIronCurtain")
+    );
+}
+
 /// A retail skirmish map holds no key that only an NPatch reader reads, so the
 /// switch stays off where Ares stays off.
 #[test]

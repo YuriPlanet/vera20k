@@ -5,14 +5,14 @@ Phobos DLL and is not general mod support.
 
 ## The Phobos switch
 
-Seven of these extensions are in every build, the release build too, and play in a game whose rules,
+Eight of these extensions are in every build, the release build too, and play in a game whose rules,
 mode or map hold one of their keys. Such a key turns Phobos on for that game, as loading Phobos.dll
 would, and the game's log names it, e.g.
 `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`.
 `AllowParallelAIQueues`, which Ares reads too, turns neither extension on. Retail data holds no
 such key, so a retail game plays as the original. A save, a replay and every player in an online
 match reach the same answer from the same rules, mode and map
-([Networking](Networking.md)). The seven are:
+([Networking](Networking.md)). The eight are:
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
@@ -21,6 +21,7 @@ match reach the same answer from the same rules, mode and map
 - The image swap (`[General] ArtImageSwap`)
 - [Airstrike flare](phobos-airstrike-flare.md)
 - [Airstrike target eligibility](phobos-airstrike-targets.md)
+- [Alternate fire FLH](phobos-alternate-flh.md)
 
 The rest is not ported yet, so no build has it. Its code is still behind
 `cfg(feature = "phobos")`, which is no Cargo feature any more; each piece moves into every build
@@ -101,6 +102,7 @@ Supported extensions:
 - [Selection flash](phobos-selection-flash.md) (`[AudioVisual] SelectionFlashDuration` behind `[Phobos] ShowFlashOnSelecting`)
 - [Semantic locomotor aliases](phobos-locomotor-aliases.md) (`Locomotor=Drive` and friends beside the braced CLSIDs)
 - [Airstrike target eligibility](phobos-airstrike-targets.md) (`AllowAirstrike` per TechnoType, `AirstrikeTargets` per warhead, and object targets for non-buildings)
+- [Alternate fire FLH](phobos-alternate-flh.md) (six ports including `AlternateFLH5`, `AlternateFLH.OnTurret`/`ApplyVehicle`, Unit `ExtraTurretCount`/`ExtraTurretOffsetN`/`BurstPerTurret`, and nested open-topped passengers)
 
 ## Original project and authors
 
@@ -169,6 +171,8 @@ The features ported here originate with:
   attach-event 606 **FS-21**.
 - Critical hits - **Starkku** (logic), **AutoGavy** (warhead crit), and
   **Trsdy** (shield `ImmuneToCrit`).
+- Alternate FLH gating (`AlternateFLH.OnTurret`) - **Starkku**;
+  `AlternateFLH.ApplyVehicle` - **Trsdy**, **NetsuNegi**.
 
 ## VERA20K porting credits
 

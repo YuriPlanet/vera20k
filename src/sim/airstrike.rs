@@ -847,7 +847,7 @@ pub fn airstrike_designation_coordinates(
             &FireSource::of_entity(source),
             obj,
             0,
-            source.seldom.weapon_burst.index() as u8,
+            source.seldom.weapon_burst.index(),
             crate::rules::flh::Flh::default(),
         )
         .coord;

@@ -13,7 +13,7 @@
 
 # VERA20K
 
-VERA20K 是一个由社区主导、对原版引擎 `gamemd.exe` 进行重写的项目。无论是开发还是游玩，都请自行准备一份《红色警戒2：尤里的复仇》。
+VERA20K 是一个由社区主导、使用 Rust 重新实现的《红色警戒2：尤里的复仇》开源引擎。无论是开发还是游玩，都请自行准备一份该游戏。
 
 VERA20K 由玩家打造、为玩家而做，项目的方向由玩家说了算。
 
@@ -85,8 +85,7 @@ cargo run --release --bin vera20k
 
 ## 我们如何开发
 
-大部分代码由 AI 编程助手编写。它们用 Ghidra 研究原版引擎，再将其行为移植到 Rust，
-通过[对比工具](tools/native_oracle.md)和实际游玩进行检查。AI 助手遵循 [AGENTS.md](AGENTS.md)。
+贡献者在人工指导和审查下，借助 AI 编程助手构建和维护 VERA20K。我们研究原版游戏的行为，在 Rust 中重新实现兼容的游戏机制和文件格式，并通过[对比工具](tools/native_oracle.md)和实际游玩验证兼容性。AI 助手遵循 [AGENTS.md](AGENTS.md)。
 
 <!-- Chinese-only section: intentionally absent from README.md and the other translations. -->
 ## 致中国玩家和开发者
@@ -166,10 +165,10 @@ VERA20K 默认使用《尤里的复仇》原版规则。你可以在 **Options**
 《命令与征服》和《红色警戒》源码、World-Altering Editor、Final Alert、YRpp、Ares、Phobos，
 以及其他为此做出贡献的项目和社区。
 
-版权所有 © 2026 Halvor Nikolai Rusten 及 VERA20K 贡献者。本项目采用 [GPLv3](LICENSE-GPL) 许可证，并附有[附加条款](LEGAL.md#additional-terms)。
-玩家需自行提供《红色警戒2：尤里的复仇》的游戏文件。
-Command & Conquer 和 Red Alert 是 Electronic Arts Inc. 的商标，截图和应用图标（《红色警戒2》的红星）中的游戏美术资源归 Electronic Arts 所有。
-VERA20K 与 Electronic Arts 无隶属关系，也未获其认可。
+版权所有 © 2026 Halvor Nikolai Rusten 及 VERA20K 贡献者。
+VERA20K 是一个使用 Rust 编写的独立重新实现，旨在兼容零售版《红色警戒2：尤里的复仇》的游戏文件。本项目不分发 `gamemd.exe` 或其他零售版《尤里的复仇》文件。VERA20K 的源代码采用 [GPLv3](LICENSE-GPL) 许可证，并在适用范围内附带[附加条款](LEGAL.md#additional-terms)（参见 [LEGAL.md](LEGAL.md)）。本项目还包含各自遵循其对应许可证的第三方开源组件，包括下方署名的项目。
+
+玩家需自行提供《红色警戒2：尤里的复仇》的游戏文件。Command & Conquer 和 Red Alert 是 Electronic Arts Inc. 的商标。零售版游戏文件仍归 Electronic Arts 所有，截图和应用图标（《红色警戒2》的红星）中展示了 Electronic Arts 所有的游戏美术资源。VERA20K 与 Electronic Arts 无隶属关系，也未获其认可。
 
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 

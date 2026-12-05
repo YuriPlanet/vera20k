@@ -67,6 +67,7 @@ released_saves! {
     derelict_manager_stores: "derelict-manager-stores", 0xE4D8_B70C, Skirmish;
     ra2_ai_4a3b3ab31: "ra2-ai-4a3b3ab31", 0xAF52_7369, Skirmish;
     main_4ffbf189b5: "main-4ffbf189b5", 0xFA6F_5E61, Skirmish;
+    main_a91ae1cbb3: "main-a91ae1cbb3", 0x9F61_3D16, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

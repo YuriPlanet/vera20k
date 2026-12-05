@@ -142,7 +142,7 @@ pub(crate) fn create(
         &super::fire_coord::FireSource::of_entity(source),
         object,
         flh_index,
-        (source.seldom.weapon_burst.index() & 1) as u8,
+        source.seldom.weapon_burst.index(),
         Default::default(),
     )
     .coord;
