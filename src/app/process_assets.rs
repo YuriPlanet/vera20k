@@ -1742,6 +1742,9 @@ mod tests {
 
     #[test]
     fn official_online_tank_price_overrides_both_personal_copies_but_maps_can_change_it() {
+        use crate::app::frontend::skirmish_session::{
+            MultiplayerShellRuntime, skirmish_global_defaults,
+        };
         use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};
         use crate::assets::asset_manager::test_support::audio_test_install;
         use crate::rules::{
@@ -1754,9 +1757,14 @@ mod tests {
         .unwrap();
         let official: OfficialRuleset = serde_json::from_value(fixture["pin"].clone()).unwrap();
         let downloaded = fixture["pack"].as_str().unwrap().as_bytes();
-        let original = b"[VehicleTypes]\n0=TESTTANK\n[TESTTANK]\nCost=900\n";
+        let original = concat!(
+            "[VehicleTypes]\n0=TESTTANK\n[TESTTANK]\nCost=900\n",
+            "[Countries]\n0=Americans\n1=French\n",
+            "[Americans]\nName=First official\n[French]\nName=Second official\n",
+        )
+        .as_bytes();
         let inputs = [
-            ("rulesmd.ini", &original[..]),
+            ("rulesmd.ini", original),
             ("artmd.ini", &b"[TESTTANK]\nVoxel=yes\n"[..]),
             ("aimd.ini", &b"[AI]\nValue=1\n"[..]),
             ("mpbattlemd.ini", &b"[General]\nMaximumCheerRate=12\n"[..]),
@@ -1782,7 +1790,7 @@ mod tests {
             )
             .unwrap();
             let personal = format!(
-                "[General]\nPlayableCountries={personal_countries}\n[VehicleTypes]\n0=TESTTANK\n[TESTTANK]\nCost={personal_price}\n"
+                "[General]\nPlayableCountries={personal_countries}\n[Countries]\n0=PersonalOnly\n[VehicleTypes]\n0=TESTTANK\n[TESTTANK]\nCost={personal_price}\n"
             );
             let path = dir
                 .path()
@@ -1809,11 +1817,28 @@ mod tests {
             assets.set_npatch_setting(npatch);
             let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false)
                 .with_npatch_setting(npatch);
-            process.initialize_sources_if_needed(&assets).unwrap();
+            let (startup_rules, _) = process.initialize_sources_if_needed(&assets).unwrap();
+            let mut shell = crate::app::shell_rules::ShellRules::new(startup_rules);
+            let mut skirmish = crate::ui::skirmish_shell::SkirmishShellState::default();
+            std::fs::write(
+                dir.path().join("VERA.INI"),
+                "[MultiPlayer]\nSide=PersonalOnly\n",
+            )
+            .unwrap();
+            let mut multiplayer = MultiplayerShellRuntime::initialize(
+                7,
+                &mut process,
+                Some(dir.path()),
+                None,
+                shell.rules(),
+                skirmish_global_defaults(&skirmish),
+            );
             process.return_from_loading(assets);
             assert_eq!(process.playable_countries(), personal_countries);
             let mut setup: crate::skirmish_launch::SkirmishLaunchSession =
                 serde_json::from_value(launch["launch"].clone()).unwrap();
+            setup.humans[0].slot.country =
+                crate::skirmish_launch::LaunchCountry::from_country_index(1);
             setup.mode.override_file = "MPBattleMD.ini".into();
             let mut session = MatchSession::default();
             session.enter_network(NetworkReturnContext::Wol);
@@ -1845,6 +1870,24 @@ mod tests {
             assert!(!process.official_start_inputs_active(session.room_ini_inputs()));
             assert!(process.sync_room_inis(session.room_ini_inputs()).unwrap());
             assert!(process.official_start_inputs_active(session.room_ini_inputs()));
+            // Start resolves against the allocated HouseTypes before scenario loading.
+            process.refresh_room_countries(true, &mut shell, &mut skirmish, &mut multiplayer);
+            let mut resolved = multiplayer
+                .resolve_network_assignments(session.network_setup().unwrap(), &[])
+                .unwrap();
+            resolved.humans[0].slot.country =
+                crate::skirmish_launch::LaunchCountry::from_country_index(2);
+            assert!(matches!(
+                multiplayer.validate_network_countries(&resolved),
+                Err(crate::app::frontend::skirmish_session::cooperative::CooperativeError::InvalidCountryIndex { index: 2, count: 2 })
+            ));
+            assert_eq!(
+                process.multiplayer_countries().collect::<Vec<_>>(),
+                [
+                    ("Americans", Some("First official")),
+                    ("French", Some("Second official"))
+                ]
+            );
             digests.push(
                 process
                     .multiplayer_match_rules_digest("MPBattleMD.ini", true)
@@ -1869,6 +1912,14 @@ mod tests {
             let saved = serde_json::to_vec(&recorded).unwrap();
             session.leave_network();
             assert!(process.sync_room_inis(session.room_ini_inputs()).unwrap());
+            process.refresh_room_countries(false, &mut shell, &mut skirmish, &mut multiplayer);
+            assert_eq!(
+                process
+                    .multiplayer_countries()
+                    .map(|(id, _)| id)
+                    .collect::<Vec<_>>(),
+                ["PersonalOnly"]
+            );
             assert_eq!(price(&mut process, ""), personal_price);
             assert_eq!(process.playable_countries(), personal_countries);
             assert_eq!(std::fs::read_to_string(&path).unwrap(), personal);
