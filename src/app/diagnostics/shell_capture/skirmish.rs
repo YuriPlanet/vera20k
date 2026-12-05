@@ -2355,6 +2355,18 @@ impl SkirmishCapture {
             (Phase::WatchingReplay | Phase::WatchingHistoryReplay, _)
                 if state.frontend.screen == GameScreen::InGame =>
             {
+                if let Some(view) = state
+                    .match_state
+                    .match_presentation
+                    .sidebar_projection
+                    .view()
+                    && view.observer.is_some()
+                {
+                    ensure!(
+                        view.items.is_empty() && view.added_grids.is_empty(),
+                        "production icons share the replay observer sidebar"
+                    );
+                }
                 let diagnostics = &state.match_state.match_diagnostics;
                 if let Some(error) = diagnostics.playback_failure() {
                     bail!("score replay playback failed: {error}");
