@@ -1,0 +1,131 @@
+name: Fast PR gate
+
+# Lightweight Linux PR check (~3-5 min warm) that catches cross-cutting breaks
+# before merge instead of waiting for the nightly Release build:
+# - `plan` inspects the PR diff (`tools/pr_fast_plan.py`) so docs-only PRs skip
+#   Rust builds and focused PRs test only their changed test groups (<= 2 per
+#   crate).
+# - `quick-checks` verifies skill mirrors, test-group tags, and (when `tools/`
+#   or `.agents/skills/` change) the Python tool test suite.
+# - `test` (Rust gate) runs in parallel with `quick-checks` whenever Rust,
+#   Cargo, or frozen save fixtures change: workspace clippy (libs and bins,
+#   enforcing denied safety lints), architecture guards, frozen player save
+#   checks, and diff-scoped test groups.
+#
+# Full cross-platform library tests remain in the manual platform workflows and
+# the nightly Release workflow.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-fast-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Plan checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run_rust: ${{ steps.plan.outputs.run_rust }}
+      run_python_tools: ${{ steps.plan.outputs.run_python_tools }}
+      core_test_features: ${{ steps.plan.outputs.core_test_features }}
+      core_diff_filters: ${{ steps.plan.outputs.core_diff_filters }}
+      client_guard_features: ${{ steps.plan.outputs.client_guard_features }}
+      client_diff_filters: ${{ steps.plan.outputs.client_diff_filters }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - name: Plan fast PR checks
+        id: plan
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            python -m tools.pr_fast_plan --pr-merge-head --github-output "$GITHUB_OUTPUT"
+          else
+            python -m tools.pr_fast_plan --all --github-output "$GITHUB_OUTPUT"
+          fi
+
+  quick-checks:
+    name: Quick checks
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - name: Check skill mirrors
+        run: python tools/skill_sync.py --check
+      - name: Check test-group tags
+        run: python -m tools.group_tests check
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        if: needs.plan.outputs.run_python_tools == 'true'
+        with:
+          toolchain: stable
+      - name: Python tool tests
+        if: needs.plan.outputs.run_python_tools == 'true'
+        run: |
+          python -m pip install -r tools/requirements-test.txt
+          # test_cargo_run resolves the locked dependency graph offline from Cargo's cache.
+          cargo fetch --locked
+          python -m tools.run_tests
+
+  # Job id `test` on `ubuntu-latest` matches `test.yml` (run nightly on `main`
+  # by `release.yml`), so pull requests reuse main's warm Swatinem/rust-cache
+  # third-party dependency builds without extra push runs on `main`.
+  test:
+    name: Rust gate
+    needs: plan
+    if: needs.plan.outputs.run_rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+      - name: Clippy (libraries and binaries)
+        # Enforces `[workspace.lints]` denied checks without failing on warnings.
+        run: cargo clippy --locked --workspace --lib --bins
+      - name: Architecture guards and frozen player save check
+        env:
+          CLIENT_GUARD_FEATURES: ${{ needs.plan.outputs.client_guard_features }}
+        run: |
+          cargo test --locked -p vera20k --lib --features "$CLIENT_GUARD_FEATURES" --no-fail-fast -- \
+            architecture_guards:: \
+            app::persistence::release_save_tests::every_frozen_save_has_a_load_case \
+            app::persistence::release_save_tests::current_writer_has_a_frozen_player_save
+      - name: Changed client test groups
+        if: needs.plan.outputs.client_diff_filters != ''
+        env:
+          CLIENT_GUARD_FEATURES: ${{ needs.plan.outputs.client_guard_features }}
+          CLIENT_DIFF_FILTERS: ${{ needs.plan.outputs.client_diff_filters }}
+        run: |
+          read -r -a filters <<< "$CLIENT_DIFF_FILTERS"
+          cargo test --locked -p vera20k --lib --features "$CLIENT_GUARD_FEATURES" --no-fail-fast -- "${filters[@]}"
+      - name: Changed core test groups
+        if: needs.plan.outputs.core_test_features != '' && needs.plan.outputs.core_diff_filters != ''
+        env:
+          CORE_TEST_FEATURES: ${{ needs.plan.outputs.core_test_features }}
+          CORE_DIFF_FILTERS: ${{ needs.plan.outputs.core_diff_filters }}
+        run: |
+          read -r -a filters <<< "$CORE_DIFF_FILTERS"
+          cargo test --locked -p vera20k-core --lib --features "$CORE_TEST_FEATURES" --no-fail-fast -- "${filters[@]}"
