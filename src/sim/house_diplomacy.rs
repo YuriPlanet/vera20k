@@ -755,7 +755,7 @@ pub(crate) fn apply_squad_alliances(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) {
-    if !session.is_wol_game_mode() {
+    if session.game_mode() != crate::sim::scenario_session::ScenarioGameMode::Wol {
         return;
     }
     session.set_fixed_alliance(false);
