@@ -13,9 +13,8 @@
 
 # VERA20K
 
-VERA20K — новая реализация оригинального движка `gamemd.exe`, которую развивает сообщество.
-Чтобы разрабатывать или играть, понадобится собственная копия
-Red Alert 2: Yuri's Revenge.
+VERA20K — открытая реализация движка Red Alert 2: Yuri's Revenge на Rust, которую развивает
+сообщество. Чтобы разрабатывать или играть, понадобится собственная копия игры.
 
 VERA20K делают игроки для игроков, и последнее слово в том, куда движется проект, остаётся за
 игроками.
@@ -91,8 +90,9 @@ cargo run --release --bin vera20k
 
 ## Как мы работаем
 
-Большую часть кода пишут ИИ-агенты для программирования. Они изучают оригинальный движок в
-Ghidra, затем переносят его поведение на Rust и проверяют его
+Участники разрабатывают и поддерживают VERA20K с помощью ИИ-агентов для программирования под
+руководством и контролем людей. Мы изучаем, как ведёт себя оригинальная игра, заново реализуем
+совместимые механики и форматы файлов на Rust и проверяем совместимость
 [инструментами сравнения](tools/native_oracle.md) и игровыми тестами. Агенты следуют
 [AGENTS.md](AGENTS.md).
 
@@ -173,16 +173,24 @@ Command & Conquer и Red Alert под GPL, World-Altering Editor, Final Alert, Y
 Phobos и многим другим.
 
 © 2026 Halvor Nikolai Rusten и участники проекта VERA20K.
-Проект распространяется под лицензией [GPLv3](LICENSE-GPL) с [дополнительными условиями](LEGAL.md#additional-terms).
-Для игры нужны файлы из собственной копии
-Red Alert 2: Yuri's Revenge.
-Command & Conquer и Red Alert — товарные знаки Electronic Arts Inc., а на скриншотах и значке
-приложения (красной звезде из Red Alert 2) показана игровая графика, принадлежащая Electronic Arts.
-VERA20K не связан с Electronic Arts и не одобрен компанией.
+VERA20K — независимая реализация на Rust, созданная для совместимости с файлами оригинальной
+Red Alert 2: Yuri's Revenge. Проект не распространяет `gamemd.exe` или другие файлы оригинальной
+Yuri's Revenge. Исходный код VERA20K распространяется под лицензией [GPLv3](LICENSE-GPL) с
+[дополнительными условиями](LEGAL.md#additional-terms), где они применимы (см. [LEGAL.md](LEGAL.md)).
+Проект также включает сторонние компоненты с открытым исходным кодом под их собственными
+лицензиями, включая указанные ниже.
+
+Для игры нужны файлы из собственной копии Red Alert 2: Yuri's Revenge. Command & Conquer и
+Red Alert — товарные знаки Electronic Arts Inc. Файлы оригинальной игры остаются собственностью
+Electronic Arts, а на скриншотах и значке приложения (красной звезде из Red Alert 2) показана
+игровая графика, принадлежащая Electronic Arts. VERA20K не связан с Electronic Arts и не одобрен
+компанией.
 
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
 This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
+
+This product includes software developed by the [Kratos Authors](docs/en/kratos.md#original-project-and-authors).
 
 **Прочитай [юридическое уведомление](LEGAL.md), прежде чем распространять, продавать или форкать VERA20K.**
 
