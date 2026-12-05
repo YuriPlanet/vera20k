@@ -1562,6 +1562,10 @@ const MAX_PASS_OWNERS: usize = 24;
 /// afterwards), callback given its owners or pin narrowed takes functions off
 /// this count, which only falls.
 const KNOT_COUNT: usize = 483;
+/// Cold, low-frequency exclusive `&mut Simulation` world orchestrator functions
+/// reached in the object-pass knot under `COLD_WORLD_ORCHESTRATORS`. Ratcheted
+/// alongside [`KNOT_COUNT`] so neither hot nor cold knots can grow silently.
+const COLD_KNOT_COUNT: usize = 150;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a
@@ -2592,6 +2596,7 @@ fn object_pass_functions_take_the_owners_they_use() {
     knot.sort();
     knot.dedup();
     let mut cold_used = BTreeSet::new();
+    let mut cold_count = 0usize;
     let hot_knot: Vec<String> = knot
         .into_iter()
         .filter(|key| {
@@ -2601,6 +2606,7 @@ fn object_pass_functions_take_the_owners_they_use() {
                 .find(|&&(prefix, _)| file.starts_with(prefix))
             {
                 cold_used.insert(prefix);
+                cold_count += 1;
                 false
             } else {
                 true
@@ -2615,8 +2621,18 @@ fn object_pass_functions_take_the_owners_they_use() {
     assert!(
         stale_cold.is_empty(),
         "stale COLD_WORLD_ORCHESTRATORS prefix(es) not reached in the object-pass knot: \
-         {stale_cold:?} (hot knot count = {})",
+         {stale_cold:?} (hot knot count = {}, cold knot count = {cold_count})",
         hot_knot.len()
+    );
+    assert!(
+        cold_count <= COLD_KNOT_COUNT,
+        "{cold_count} cold orchestrator function(s) reached in the object-pass knot, more than \
+         COLD_KNOT_COUNT ({COLD_KNOT_COUNT}): avoid growing `&mut Simulation` orchestrator \
+         surface without tightening or justifying the ceiling"
+    );
+    assert_eq!(
+        cold_count, COLD_KNOT_COUNT,
+        "the cold orchestrator knot shrank: lower COLD_KNOT_COUNT to {cold_count}"
     );
     assert!(
         hot_knot.len() <= KNOT_COUNT,

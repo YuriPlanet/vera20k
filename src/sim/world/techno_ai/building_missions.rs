@@ -1992,10 +1992,14 @@ pub(super) fn gattling_idle(
     };
     let now = session.binary_frame() as i32;
     let refills = !obj.hospital && !obj.armory();
-    let last_fire_frame = substrate
-        .entities
-        .last_fire_frame(id)
-        .map_or(-1, |frame| frame.frame());
+    let last_fire_frame = if obj.is_gattling {
+        substrate
+            .entities
+            .last_fire_frame(id)
+            .map_or(-1, |frame| frame.frame())
+    } else {
+        -1
+    };
     let mut advance_anim_steps = 0u8;
     // Only a Gattling type, or an empty count it refills, changes anything.
     // Ares reloads by its own clock, so there every refilling type is taken.

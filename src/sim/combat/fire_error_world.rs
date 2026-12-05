@@ -307,9 +307,9 @@ impl<'a> FireSubject<'a> {
             .radio_contacts
             .slot(0)
             .and_then(|id| self.entities.get(id));
-        let firer_hot = self
+        let (firer_slot, _) = self
             .entities
-            .hot_of(firer.stable_id())
+            .get_in_hot_slot(firer.stable_id())
             .expect("firer is stored");
         let firer_facts = FirerFacts {
             enslaved: firer.seldom.slave.owner().is_some(),
@@ -327,7 +327,7 @@ impl<'a> FireSubject<'a> {
                     > 0,
             module_weapons_disabled: firer.module_weapons_disabled(),
             emp_remaining: firer.emp_remaining(),
-            death_frame_counter: firer_hot.unit_death_counter().get(),
+            death_frame_counter: self.entities.unit_death_counter_at(firer_slot).get(),
             webbed: firer.is_webbed(frame as i32),
             on_bridge: firer.on_bridge(),
             z: self.terrain().map_or(0, |terrain| {
@@ -371,7 +371,7 @@ impl<'a> FireSubject<'a> {
                 .remaining(self.session.binary_frame() as i32)
                 != 0,
             ammo: firer.ammo().map_or(-1, |ammo| ammo.current()),
-            firing_frame: firer_hot.unit_firing_counter().get(),
+            firing_frame: self.entities.unit_firing_counter_at(firer_slot).get(),
             cloak_state: firer.cloak().map_or(0, |cloak| cloak.state()),
             current_weapon: combat_weapon::attacker_facts(firer, obj).current_weapon_number,
             draining_me: firer.drain.draining_me().is_some(),
@@ -436,7 +436,7 @@ impl<'a> FireSubject<'a> {
             // `+0x6AF` as it stood before this frame's `Facing_Update`: Unit AI
             // runs `Fire_At_Target @ 0x007365E1` first, and VERA commits the
             // new latch in `apply_unit_facing` after the fire phase.
-            turret_rotation_latch: firer_hot.turret_rotation_latch().is_set(),
+            turret_rotation_latch: self.entities.turret_rotation_latch_at(firer_slot).is_set(),
             sequence: firer
                 .mission_leaf
                 .as_infantry()

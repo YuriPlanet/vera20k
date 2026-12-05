@@ -53,6 +53,7 @@ use std::sync::Arc;
 mod components;
 
 pub(crate) use components::EntitySlot;
+use components::HotComponents;
 pub use components::HotRow;
 
 use crate::map::entities::EntityCategory;
@@ -1263,132 +1264,130 @@ impl EntityStore {
         }
     }
 
+    /// Read one hot SoA column at `slot` without touching the other columns,
+    /// even through a shared/forked [`View`].
+    #[inline]
+    fn read_col_at<T>(
+        &self,
+        slot: EntitySlot,
+        from_row: impl FnOnce(HotRow) -> T,
+        from_cols: impl FnOnce(&HotComponents, usize) -> T,
+    ) -> T {
+        let idx = slot.index();
+        match self.view.as_deref() {
+            Some(view) => {
+                let id = view.base.ids[idx];
+                match view.hot_written(id, id == self.focus.0) {
+                    Some(row) => from_row(row),
+                    None => from_cols(&view.base.hot, idx),
+                }
+            }
+            None => from_cols(&self.cols.hot, idx),
+        }
+    }
+
+    /// Read one hot SoA column for `stable_id` without touching the other
+    /// columns, even through a shared/forked [`View`].
+    #[inline]
+    fn read_col_of<T>(
+        &self,
+        stable_id: u64,
+        from_row: impl FnOnce(HotRow) -> T,
+        from_cols: impl FnOnce(&HotComponents, usize) -> T,
+    ) -> Option<T> {
+        let slot = self.slot(stable_id)? as usize;
+        Some(match self.view.as_deref() {
+            Some(view) => match view.hot_written(stable_id, stable_id == self.focus.0) {
+                Some(row) => from_row(row),
+                None => from_cols(&view.base.hot, slot),
+            },
+            None => from_cols(&self.cols.hot, slot),
+        })
+    }
+
     /// Single-column `BodyFrameCounter` read at `slot` without loading the
     /// other hot SoA columns.
     #[inline]
     pub(crate) fn body_frame_counter_at(&self, slot: EntitySlot) -> BodyFrameCounter {
-        match self.view.as_deref() {
-            Some(view) => {
-                let id = view.base.ids[slot.index()];
-                view.hot(id, id == self.focus.0, slot.raw())
-                    .body_frame_counter()
-            }
-            None => self.cols.hot.body_frame_counter(slot.index()),
-        }
+        self.read_col_at(
+            slot,
+            HotRow::body_frame_counter,
+            HotComponents::body_frame_counter,
+        )
     }
 
     /// Single-column `UnitFiringCounter` read at `slot`.
     #[inline]
     pub(crate) fn unit_firing_counter_at(&self, slot: EntitySlot) -> UnitFiringCounter {
-        match self.view.as_deref() {
-            Some(view) => {
-                let id = view.base.ids[slot.index()];
-                view.hot(id, id == self.focus.0, slot.raw())
-                    .unit_firing_counter()
-            }
-            None => self.cols.hot.unit_firing_counter(slot.index()),
-        }
+        self.read_col_at(
+            slot,
+            HotRow::unit_firing_counter,
+            HotComponents::unit_firing_counter,
+        )
     }
 
     /// Single-column `UnitDeathCounter` read at `slot`.
     #[inline]
     pub(crate) fn unit_death_counter_at(&self, slot: EntitySlot) -> UnitDeathCounter {
-        match self.view.as_deref() {
-            Some(view) => {
-                let id = view.base.ids[slot.index()];
-                view.hot(id, id == self.focus.0, slot.raw())
-                    .unit_death_counter()
-            }
-            None => self.cols.hot.unit_death_counter(slot.index()),
-        }
+        self.read_col_at(
+            slot,
+            HotRow::unit_death_counter,
+            HotComponents::unit_death_counter,
+        )
     }
 
     /// Single-column `EstimatedHealth` read at `slot`.
     #[inline]
     pub(crate) fn estimated_health_at(&self, slot: EntitySlot) -> EstimatedHealth {
-        match self.view.as_deref() {
-            Some(view) => {
-                let id = view.base.ids[slot.index()];
-                view.hot(id, id == self.focus.0, slot.raw())
-                    .estimated_health()
-            }
-            None => self.cols.hot.estimated_health(slot.index()),
-        }
+        self.read_col_at(
+            slot,
+            HotRow::estimated_health,
+            HotComponents::estimated_health,
+        )
     }
 
     /// Single-column `TurretRotationLatch` read at `slot`.
     #[inline]
     pub(crate) fn turret_rotation_latch_at(&self, slot: EntitySlot) -> TurretRotationLatch {
-        match self.view.as_deref() {
-            Some(view) => {
-                let id = view.base.ids[slot.index()];
-                view.hot(id, id == self.focus.0, slot.raw())
-                    .turret_rotation_latch()
-            }
-            None => self.cols.hot.turret_rotation_latch(slot.index()),
-        }
+        self.read_col_at(
+            slot,
+            HotRow::turret_rotation_latch,
+            HotComponents::turret_rotation_latch,
+        )
     }
 
     /// Single-column `TurretRotateLatch` read at `slot`.
     #[inline]
     pub(crate) fn turret_rotate_latch_at(&self, slot: EntitySlot) -> TurretRotateLatch {
-        match self.view.as_deref() {
-            Some(view) => {
-                let id = view.base.ids[slot.index()];
-                view.hot(id, id == self.focus.0, slot.raw())
-                    .turret_rotate_latch()
-            }
-            None => self.cols.hot.turret_rotate_latch(slot.index()),
-        }
+        self.read_col_at(
+            slot,
+            HotRow::turret_rotate_latch,
+            HotComponents::turret_rotate_latch,
+        )
     }
 
     /// Single-column `AirstrikeTintState` read at `slot`.
     #[inline]
     pub(crate) fn airstrike_tint_at(&self, slot: EntitySlot) -> AirstrikeTintState {
-        match self.view.as_deref() {
-            Some(view) => {
-                let id = view.base.ids[slot.index()];
-                view.hot(id, id == self.focus.0, slot.raw())
-                    .airstrike_tint()
-            }
-            None => self.cols.hot.airstrike_tint(slot.index()),
-        }
+        self.read_col_at(slot, HotRow::airstrike_tint, HotComponents::airstrike_tint)
     }
 
     /// Single-column `MoverFacts` read at `slot`.
     #[inline]
     pub(crate) fn mover_facts_at(&self, slot: EntitySlot) -> MoverFacts {
-        match self.view.as_deref() {
-            Some(view) => {
-                let id = view.base.ids[slot.index()];
-                view.hot(id, id == self.focus.0, slot.raw()).mover_facts()
-            }
-            None => self.cols.hot.mover_facts(slot.index()),
-        }
+        self.read_col_at(slot, HotRow::mover_facts, HotComponents::mover_facts)
     }
 
     /// Single-column `MoveSoundState` read at `slot`.
     #[inline]
     pub(crate) fn move_sound_at(&self, slot: EntitySlot) -> MoveSoundState {
-        match self.view.as_deref() {
-            Some(view) => {
-                let id = view.base.ids[slot.index()];
-                view.hot(id, id == self.focus.0, slot.raw()).move_sound()
-            }
-            None => self.cols.hot.move_sound(slot.index()),
-        }
+        self.read_col_at(slot, HotRow::move_sound, HotComponents::move_sound)
     }
 
     /// Single-column `PassiveScan` read at `slot`.
     #[inline]
     pub(crate) fn passive_scan_at(&self, slot: EntitySlot) -> PassiveScan {
-        match self.view.as_deref() {
-            Some(view) => {
-                let id = view.base.ids[slot.index()];
-                view.hot(id, id == self.focus.0, slot.raw()).passive_scan()
-            }
-            None => self.cols.hot.passive_scan(slot.index()),
-        }
+        self.read_col_at(slot, HotRow::passive_scan, HotComponents::passive_scan)
     }
 
     /// Snapshot of `stable_id`'s hot per-frame SoA components.
@@ -1404,170 +1403,126 @@ impl EntityStore {
     /// `stable_id`'s `BodyFrameCounter` (`FootClass+0x538`).
     #[inline]
     pub fn body_frame_counter(&self, stable_id: u64) -> Option<BodyFrameCounter> {
-        let slot = self.slot(stable_id)?;
-        Some(match self.view.as_deref() {
-            Some(view) => view
-                .hot(stable_id, stable_id == self.focus.0, slot)
-                .body_frame_counter(),
-            None => self.cols.hot.body_frame_counter(slot as usize),
-        })
+        self.read_col_of(
+            stable_id,
+            HotRow::body_frame_counter,
+            HotComponents::body_frame_counter,
+        )
     }
 
     /// `stable_id`'s `UnitFiringCounter` (`UnitClass+0x6C0`).
     #[inline]
     pub fn unit_firing_counter(&self, stable_id: u64) -> Option<UnitFiringCounter> {
-        let slot = self.slot(stable_id)?;
-        Some(match self.view.as_deref() {
-            Some(view) => view
-                .hot(stable_id, stable_id == self.focus.0, slot)
-                .unit_firing_counter(),
-            None => self.cols.hot.unit_firing_counter(slot as usize),
-        })
+        self.read_col_of(
+            stable_id,
+            HotRow::unit_firing_counter,
+            HotComponents::unit_firing_counter,
+        )
     }
 
     /// `stable_id`'s `UnitDeathCounter` (`UnitClass+0x6D8`).
     #[inline]
     pub fn unit_death_counter(&self, stable_id: u64) -> Option<UnitDeathCounter> {
-        let slot = self.slot(stable_id)?;
-        Some(match self.view.as_deref() {
-            Some(view) => view
-                .hot(stable_id, stable_id == self.focus.0, slot)
-                .unit_death_counter(),
-            None => self.cols.hot.unit_death_counter(slot as usize),
-        })
+        self.read_col_of(
+            stable_id,
+            HotRow::unit_death_counter,
+            HotComponents::unit_death_counter,
+        )
     }
 
     /// `stable_id`'s `EstimatedHealth` (`Object+0x70`).
     #[inline]
     pub fn estimated_health(&self, stable_id: u64) -> Option<EstimatedHealth> {
-        let slot = self.slot(stable_id)?;
-        Some(match self.view.as_deref() {
-            Some(view) => view
-                .hot(stable_id, stable_id == self.focus.0, slot)
-                .estimated_health(),
-            None => self.cols.hot.estimated_health(slot as usize),
-        })
+        self.read_col_of(
+            stable_id,
+            HotRow::estimated_health,
+            HotComponents::estimated_health,
+        )
     }
 
     /// `stable_id`'s `TurretRotationLatch` (`UnitClass+0x6AF`).
     #[inline]
     pub(crate) fn turret_rotation_latch(&self, stable_id: u64) -> Option<TurretRotationLatch> {
-        let slot = self.slot(stable_id)?;
-        Some(match self.view.as_deref() {
-            Some(view) => view
-                .hot(stable_id, stable_id == self.focus.0, slot)
-                .turret_rotation_latch(),
-            None => self.cols.hot.turret_rotation_latch(slot as usize),
-        })
+        self.read_col_of(
+            stable_id,
+            HotRow::turret_rotation_latch,
+            HotComponents::turret_rotation_latch,
+        )
     }
 
     /// `stable_id`'s `LastFireFrame` (`TechnoClass+0x120`).
     #[inline]
     pub fn last_fire_frame(&self, stable_id: u64) -> Option<LastFireFrame> {
-        let slot = self.slot(stable_id)?;
-        Some(match self.view.as_deref() {
-            Some(view) => view
-                .hot(stable_id, stable_id == self.focus.0, slot)
-                .last_fire_frame(),
-            None => self.cols.hot.last_fire_frame(slot as usize),
-        })
+        self.read_col_of(
+            stable_id,
+            HotRow::last_fire_frame,
+            HotComponents::last_fire_frame,
+        )
     }
 
     /// `stable_id`'s `TurretRotateLatch` (`TechnoClass+0x49C`).
     #[inline]
     pub(crate) fn turret_rotate_latch(&self, stable_id: u64) -> Option<TurretRotateLatch> {
-        let slot = self.slot(stable_id)?;
-        Some(match self.view.as_deref() {
-            Some(view) => view
-                .hot(stable_id, stable_id == self.focus.0, slot)
-                .turret_rotate_latch(),
-            None => self.cols.hot.turret_rotate_latch(slot as usize),
-        })
+        self.read_col_of(
+            stable_id,
+            HotRow::turret_rotate_latch,
+            HotComponents::turret_rotate_latch,
+        )
     }
 
     /// `stable_id`'s `AirstrikeTintState` (`Techno+0x1A8/+0x1B4/+0x1C0`).
     #[inline]
     pub fn airstrike_tint(&self, stable_id: u64) -> Option<AirstrikeTintState> {
-        let slot = self.slot(stable_id)?;
-        Some(match self.view.as_deref() {
-            Some(view) => view
-                .hot(stable_id, stable_id == self.focus.0, slot)
-                .airstrike_tint(),
-            None => self.cols.hot.airstrike_tint(slot as usize),
-        })
+        self.read_col_of(
+            stable_id,
+            HotRow::airstrike_tint,
+            HotComponents::airstrike_tint,
+        )
     }
 
     /// `stable_id`'s `MoverFacts`.
     #[inline]
     pub(crate) fn mover_facts(&self, stable_id: u64) -> Option<MoverFacts> {
-        let slot = self.slot(stable_id)?;
-        Some(match self.view.as_deref() {
-            Some(view) => view
-                .hot(stable_id, stable_id == self.focus.0, slot)
-                .mover_facts(),
-            None => self.cols.hot.mover_facts(slot as usize),
-        })
+        self.read_col_of(stable_id, HotRow::mover_facts, HotComponents::mover_facts)
     }
 
     /// `stable_id`'s `MoveSoundState` (`Foot+0x53C/+0x540`).
     #[inline]
     pub fn move_sound(&self, stable_id: u64) -> Option<MoveSoundState> {
-        let slot = self.slot(stable_id)?;
-        Some(match self.view.as_deref() {
-            Some(view) => view
-                .hot(stable_id, stable_id == self.focus.0, slot)
-                .move_sound(),
-            None => self.cols.hot.move_sound(slot as usize),
-        })
+        self.read_col_of(stable_id, HotRow::move_sound, HotComponents::move_sound)
     }
 
     /// `stable_id`'s `PassiveScan` (`Techno+0x180/+0x188/+0x4FC/+0x50C`).
     #[inline]
     pub fn passive_scan(&self, stable_id: u64) -> Option<PassiveScan> {
-        let slot = self.slot(stable_id)?;
-        Some(match self.view.as_deref() {
-            Some(view) => view
-                .hot(stable_id, stable_id == self.focus.0, slot)
-                .passive_scan(),
-            None => self.cols.hot.passive_scan(slot as usize),
-        })
+        self.read_col_of(stable_id, HotRow::passive_scan, HotComponents::passive_scan)
     }
 
     /// `stable_id`'s `ProduceCash` timer (`BuildingClass+0x6D0/+0x6D8`).
     #[inline]
     pub(crate) fn produce_cash(&self, stable_id: u64) -> Option<ProduceCash> {
-        let slot = self.slot(stable_id)?;
-        Some(match self.view.as_deref() {
-            Some(view) => view
-                .hot(stable_id, stable_id == self.focus.0, slot)
-                .produce_cash(),
-            None => self.cols.hot.produce_cash(slot as usize),
-        })
+        self.read_col_of(stable_id, HotRow::produce_cash, HotComponents::produce_cash)
     }
 
     /// `stable_id`'s `TurretAnimCounter` (`TechnoClass+0x148`).
     #[inline]
     pub fn turret_anim_frame(&self, stable_id: u64) -> Option<TurretAnimCounter> {
-        let slot = self.slot(stable_id)?;
-        Some(match self.view.as_deref() {
-            Some(view) => view
-                .hot(stable_id, stable_id == self.focus.0, slot)
-                .turret_anim_frame(),
-            None => self.cols.hot.turret_anim_frame(slot as usize),
-        })
+        self.read_col_of(
+            stable_id,
+            HotRow::turret_anim_frame,
+            HotComponents::turret_anim_frame,
+        )
     }
 
     /// `stable_id`'s `SpatialThreat` (`Techno+0x508`).
     #[inline]
     pub(crate) fn cached_spatial_threat(&self, stable_id: u64) -> Option<i32> {
-        let slot = self.slot(stable_id)?;
-        let threat = match self.view.as_deref() {
-            Some(view) => view
-                .hot(stable_id, stable_id == self.focus.0, slot)
-                .cached_spatial_threat(),
-            None => self.cols.hot.cached_spatial_threat(slot as usize),
-        };
-        threat.get()
+        self.read_col_of(
+            stable_id,
+            HotRow::cached_spatial_threat,
+            HotComponents::cached_spatial_threat,
+        )?
+        .get()
     }
 
     /// `vt+0x37C IsUnderEMP` for `stable_id`, reading `emp` from `GameEntity`
@@ -2040,18 +1995,19 @@ impl EntityStore {
     ) {
         // Read first: a building whose sample already says what the draw
         // would read is not handed out.
-        let Some(airstrike_tint) = self.airstrike_tint(stable_id) else {
+        let Some((slot, entity)) = self.get_in_hot_slot(stable_id) else {
             return;
         };
-        if self.get(stable_id).is_none_or(|entity| {
-            entity.category() != EntityCategory::Structure
-                || entity.building_art.tint_sample_is_current(
-                    entity.flashing.flashed(),
-                    entity.invulnerability.as_ref(),
-                    &airstrike_tint,
-                    airstrike_active,
-                )
-        }) {
+        if entity.category() != EntityCategory::Structure {
+            return;
+        }
+        let airstrike_tint = self.airstrike_tint_at(slot);
+        if entity.building_art.tint_sample_is_current(
+            entity.flashing.flashed(),
+            entity.invulnerability.as_ref(),
+            &airstrike_tint,
+            airstrike_active,
+        ) {
             return;
         }
         if let Some(entity) = self.unlogged_mut(stable_id) {
@@ -2867,12 +2823,19 @@ impl View {
         }
     }
 
-    /// `id`'s hot SoA row as the view reads it.
+    /// `id`'s fork-written hot SoA row if modified in this overlay, else `None`
+    /// so single-column readers can fall back to just that one base column.
     #[inline]
-    fn hot(&self, id: u64, focused: bool, slot: u32) -> HotRow {
+    fn hot_written(&self, id: u64, focused: bool) -> Option<HotRow> {
         self.overlay
             .written(id, focused)
             .and_then(|written| written.hot)
+    }
+
+    /// `id`'s hot SoA row as the view reads it.
+    #[inline]
+    fn hot(&self, id: u64, focused: bool, slot: u32) -> HotRow {
+        self.hot_written(id, focused)
             .unwrap_or_else(|| self.base.hot.row(slot as usize))
     }
 
@@ -3555,13 +3518,14 @@ mod tests {
         store
     }
 
-    /// What `store` reads by id for each of `ids`: the entity's slot and
-    /// saved form, and its sleep cell's marks.
-    fn reads(store: &EntityStore, ids: &[u64]) -> Vec<Option<(usize, String, [u32; 5])>> {
+    /// What `store` reads by id for each of `ids`: the entity's slot,
+    /// saved cold record, hot SoA row, and sleep cell's marks.
+    fn reads(store: &EntityStore, ids: &[u64]) -> Vec<Option<(usize, String, HotRow, [u32; 5])>> {
         ids.iter()
             .map(|&id| {
                 let (slot, entity) = store.get_in_slot(id)?;
                 assert!(std::ptr::eq(store.get(id)?, entity));
+                let hot = store.hot_of(id)?;
                 let cell = store.cell(id)?;
                 let marks = [
                     cell.wake_at,
@@ -3570,7 +3534,7 @@ mod tests {
                     cell.fit_until,
                     cell.marks.into(),
                 ];
-                Some((slot, serde_json::to_string(entity).unwrap(), marks))
+                Some((slot, serde_json::to_string(entity).unwrap(), hot, marks))
             })
             .collect()
     }
@@ -3675,7 +3639,7 @@ mod tests {
         };
         for step in 0..400_u32 {
             let id = ids[next(ids.len())];
-            let op = next(11);
+            let op = next(13);
             let x = step as u16;
             for store in [&mut fork, &mut copy] {
                 match op {
@@ -3713,6 +3677,16 @@ mod tests {
                     }
                     8 => store.set_quiet(id),
                     9 => store.wake(id),
+                    10 => {
+                        if let Some(counter) = store.body_frame_counter_mut(id) {
+                            counter.set_for_test(step);
+                        }
+                    }
+                    11 => {
+                        if let Some((_, scan)) = store.get_mut_with_passive_scan(id) {
+                            scan.arm_timer(step, 10);
+                        }
+                    }
                     _ => store.note_look(id),
                 }
             }
@@ -3875,19 +3849,61 @@ mod tests {
         assert!(store.written_this_pass(2));
         assert!(store.sleeps_until(2).is_none());
 
-        // Fork writes isolate hot columns until commit_writes merges them back.
+        // Fork writes isolate hot columns across focus switches, sleeping
+        // slots with owed visits, and dual entity+hot mutators until
+        // commit_writes merges them back.
+        store.sleep_until(3, 80, 1);
+        store.owe_visit(3);
+        store.owe_visit(3);
+        let visits_before = store.get(3).unwrap().mission.ai_counter();
         store.share();
         let mut fork = store.fork();
+        fork.focus(3);
         fork.body_frame_counter_mut(3).unwrap().set_for_test(33);
         fork.last_fire_frame_mut(3).unwrap().set_for_test(333);
-        assert_eq!(store.body_frame_counter(3).unwrap().get(), 0);
+        assert!(fork.sleeps_until(3).is_none());
+        assert_eq!(fork.owed_visits(3), 0);
+        assert_eq!(fork.get(3).unwrap().mission.ai_counter(), visits_before + 2);
+        fork.focus(1);
         assert_eq!(fork.body_frame_counter(3).unwrap().get(), 33);
+        assert_eq!(store.body_frame_counter(3).unwrap().get(), 0);
+        assert_eq!(store.owed_visits(3), 2);
+        {
+            let (entity, cash) = fork.get_mut_with_produce_cash(1).unwrap();
+            entity.position.set_rx_for_test(19);
+            cash.arm_for_test(25, 45);
+        }
+        {
+            let (_, scan) = fork.get_mut_with_passive_scan(3).unwrap();
+            scan.arm_timer(30, 15);
+        }
+        // A sibling fork that performs a hot write then a structural write
+        // (`materialise`) preserves the hot write locally without leaking it.
+        let mut structural_fork = store.fork();
+        structural_fork
+            .body_frame_counter_mut(3)
+            .unwrap()
+            .set_for_test(77);
+        structural_fork.insert(make_entity(99));
+        assert_eq!(structural_fork.body_frame_counter(3).unwrap().get(), 77);
+        assert_eq!(store.body_frame_counter(3).unwrap().get(), 0);
+        drop(structural_fork);
+
         let writes = fork.take_fork_writes();
         drop(fork);
         store.unshare();
         store.commit_writes(writes);
         assert_eq!(store.body_frame_counter(3).unwrap().get(), 33);
         assert_eq!(store.last_fire_frame(3).unwrap().frame(), 333);
+        assert!(store.sleeps_until(3).is_none());
+        assert_eq!(store.owed_visits(3), 0);
+        assert_eq!(
+            store.get(3).unwrap().mission.ai_counter(),
+            visits_before + 2
+        );
+        assert_eq!(store.get(1).unwrap().position.rx(), 19);
+        assert_eq!(store.produce_cash(1).unwrap().timer().start_frame(), 25);
+        assert_eq!(store.passive_scan(3).unwrap().timer().start_frame(), 30);
 
         // Removing an entity and compacting preserves surviving hot rows.
         let expected_1 = store.hot_of(1).unwrap();

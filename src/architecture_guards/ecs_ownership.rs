@@ -103,19 +103,22 @@ fn ecs_hot_component_columns_have_closed_ownership() {
         .iter()
         .find(|file| file.rel == "sim/game_entity.rs")
         .expect("sim/game_entity.rs exists");
-    let (_, game_entity_fields) = struct_definitions(&game_entity_file.blanked)
-        .into_iter()
-        .find(|(name, _)| name == "GameEntity")
-        .expect("struct GameEntity in sim/game_entity.rs");
-    let mirrors: Vec<&str> = game_entity_fields
-        .iter()
-        .map(|field| field.name.as_str())
-        .filter(|name| EXTRACTED_HOT_COLUMNS.contains(name))
-        .collect();
-    assert!(
-        mirrors.is_empty(),
-        "extracted hot SoA column(s) still appear as mirror field(s) on GameEntity: {mirrors:?}"
-    );
+    let defs = struct_definitions(&game_entity_file.blanked);
+    for struct_name in ["GameEntity", "Seldom"] {
+        let (_, fields) = defs
+            .iter()
+            .find(|(name, _)| name == struct_name)
+            .unwrap_or_else(|| panic!("struct {struct_name} in sim/game_entity.rs"));
+        let mirrors: Vec<&str> = fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .filter(|name| EXTRACTED_HOT_COLUMNS.contains(name))
+            .collect();
+        assert!(
+            mirrors.is_empty(),
+            "extracted hot SoA column(s) still appear as mirror field(s) on {struct_name}: {mirrors:?}"
+        );
+    }
 }
 
 #[test]

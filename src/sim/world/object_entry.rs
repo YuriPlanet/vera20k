@@ -159,13 +159,12 @@ impl<'a> EntryReadContext<'a> {
     /// ([`Blocker`]), with its entity for the rare reads they leave out.
     fn blocker(&self, id: u64) -> Option<(Blocker<'a>, &'a GameEntity)> {
         let (slot, entity) = self.entities.get_in_hot_slot(id)?;
-        let mover_facts = self.entities.mover_facts_at(slot);
         let frame = self.session.binary_frame();
         let blocker = match self.facts {
             Some(facts) => Blocker::Kept(facts.blocker(slot.index(), || {
-                BlockerFacts::of(entity, mover_facts, frame)
+                BlockerFacts::of(entity, self.entities.mover_facts_at(slot), frame)
             })),
-            None => Blocker::Live(entity, mover_facts, frame),
+            None => Blocker::Live(entity, self.entities.mover_facts_at(slot), frame),
         };
         Some((blocker, entity))
     }

@@ -2728,12 +2728,14 @@ fn evaluate_candidate(
     }
 
     // G3 sits between the fire-error probe and the verses gate.
-    let candidate_estimated_health = ctx
-        .entities
-        .estimated_health(candidate.stable_id())
-        .map_or(candidate.health.current(), |est| est.get());
-    if rejects_vhp_candidate(ctx.attacker_obj.vhp_scan, candidate_estimated_health) {
-        return None;
+    if ctx.attacker_obj.vhp_scan == VhpScan::Strong {
+        let candidate_estimated_health = ctx
+            .entities
+            .estimated_health(candidate.stable_id())
+            .map_or(candidate.health.current(), |est| est.get());
+        if rejects_vhp_candidate(ctx.attacker_obj.vhp_scan, candidate_estimated_health) {
+            return None;
+        }
     }
     // G4 `0x006F7D19..0x006F7D4F`: a scanner with no weapon in the selected
     // slot skips the floor test (`test ebp,ebp ; je 0x6f7d55 @ 0x006F7D1B`).
@@ -3324,16 +3326,20 @@ fn evaluate_candidate(
     );
     let score = score?;
     let score = truncate_score(score);
-    let candidate_estimated_health = ctx
-        .entities
-        .estimated_health(candidate.stable_id())
-        .map_or(candidate.health.current(), |est| est.get());
-    let score = adjust_vhp_score(
-        ctx.attacker_obj.vhp_scan,
-        candidate_estimated_health,
-        candidate_obj.strength,
-        score,
-    );
+    let score = if ctx.attacker_obj.vhp_scan == VhpScan::Normal {
+        let candidate_estimated_health = ctx
+            .entities
+            .estimated_health(candidate.stable_id())
+            .map_or(candidate.health.current(), |est| est.get());
+        adjust_vhp_score(
+            ctx.attacker_obj.vhp_scan,
+            candidate_estimated_health,
+            candidate_obj.strength,
+            score,
+        )
+    } else {
+        score
+    };
     let all_to_hunt = ctx.standing.house.is_some_and(|house| {
         crate::sim::house_strategy::all_to_hunt_score_override(house, candidate.owner()).is_some()
     });
