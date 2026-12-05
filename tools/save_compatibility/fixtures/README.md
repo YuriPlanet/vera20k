@@ -56,6 +56,7 @@ and executes the saved command before it accepts the fixture.
 | `derelict-manager-stores.sav` | `f62cad1ae` (derelict power and manager stores) | `skirmish` |
 | `ra2-ai-4a3b3ab31.sav` | `4a3b3ab31` (RA2 Mode base defense values, derelict power and manager stores) | `skirmish` |
 | `main-4ffbf189b5.sav` | `4ffbf189b5` (Phobos airstrike marker owner, PR #5688) | `skirmish` |
+| `main-a91ae1cbb3.sav` | `a91ae1cbb3` (Phobos AlternateFLH weapon offsets, PR #5731) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -118,7 +119,9 @@ envelope manager stores, layout `0xAF527369`. Both are in PR #5673: fetch
 `pull/5673/head` before checking either out. The airstrike marker-owner writer
 `4ffbf189b5` adds the marker owner to the saved airstrike state, layout
 `0xFA6F5E61`; it is the first writer after `4a3b3ab31` that changes the current
-snapshot layout.
+snapshot layout. The Phobos AlternateFLH writer `a91ae1cbb3` adds the sixth
+`AlternateFLH5` port, UnitType extra-turret fields and `AlternateFLH` ART gates
+to `WeaponOffsets` (PR #5731), layout `0x9F613D16`.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
