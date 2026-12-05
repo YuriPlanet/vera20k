@@ -1172,6 +1172,191 @@ mod tests {
         // Own building stays visible even with all cells stamped.
         assert!(visible(&own_record, &fog, true));
     }
+
+    /// Rules-backed `3x3Refinery` omits `(2, 1)` from its occupy list: stamping
+    /// the 8 occupied cells hides it under translucent fog even when `(2, 1)`
+    /// stays unfogged. A sensor reveals both unseen mobiles and all-fogged
+    /// buildings with `out_code == 0`, allied objects stay visible, and
+    /// `radar_object_update_is_dummy_free` drops back to serial when a raw
+    /// footprint cell falls off the allocated terrain grid.
+    #[test]
+    fn translucent_fog_radar_handles_refinery_sensor_allies_and_dummy_guard() {
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &crate::rules::ini_parser::IniFile::from_str(
+                "[BuildingTypes]\n0=NAREFN\n[NAREFN]\nStrength=1000\n",
+            ),
+            &crate::rules::ini_parser::IniFile::from_str(
+                "[NAREFN]\nFoundation=3x3Refinery\n",
+            ),
+        )
+        .expect("refinery rules");
+        let mut interner = crate::sim::intern::StringInterner::new();
+        let local = interner.intern("Local");
+        let ally = interner.intern("Ally");
+        let enemy = interner.intern("Enemy");
+        let narefn_type = interner.intern("NAREFN");
+        let dot_type = interner.intern("DOT");
+        let terrain = flat_terrain(32);
+        let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(&terrain);
+        let alliances = super::super::helpers::test_alliances(
+            crate::map::houses::HouseAllianceMap::from([(
+                "LOCAL".to_string(),
+                std::collections::BTreeSet::from(["ALLY".to_string()]),
+            )]),
+        );
+
+        let make_building = |id, owner, rx, ry| {
+            let mut b = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+                id,
+                rx,
+                ry,
+                0,
+                0,
+                owner,
+                crate::sim::combat::Health::new(1000),
+                narefn_type,
+                EntityCategory::Structure,
+                0,
+                0,
+                false,
+            );
+            b.seldom
+                .type_facts
+                .set_foundation_for_test("3x3Refinery".to_string().into());
+            b.lifecycle.set_in_limbo_for_test(false);
+            crate::app::presentation::frame::ObjectRecord::of_test_in(&b, Some(&terrain), &rules)
+        };
+        let make_unit = |id, owner, rx, ry| {
+            let mut u = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+                id,
+                rx,
+                ry,
+                0,
+                0,
+                owner,
+                crate::sim::combat::Health::new(100),
+                dot_type,
+                EntityCategory::Unit,
+                0,
+                0,
+                false,
+            );
+            u.lifecycle.set_in_limbo_for_test(false);
+            crate::app::presentation::frame::ObjectRecord::of_test_in(&u, Some(&terrain), &rules)
+        };
+
+        let enemy_refinery = make_building(1, enemy, 10, 10);
+        let ally_refinery = make_building(2, ally, 10, 10);
+        let enemy_unit = make_unit(3, enemy, 10, 10);
+        let ally_unit = make_unit(4, ally, 10, 10);
+
+        let eval = |record: &crate::app::presentation::frame::ObjectRecord, fog: &FogState| {
+            build_radar_object_update(
+                record,
+                Some(local),
+                fog,
+                &alliances,
+                false,
+                &ControlProjection::for_native_view(
+                    &test_radar_session(ScenarioGameMode::Skirmish),
+                    &crate::sim::houses::Houses::default(),
+                ),
+                Some(&rules),
+                Some(&interner),
+                visibility_projection(),
+                None,
+                Some(&cells),
+                true,
+            )
+            .visibility
+            .evaluate(true)
+        };
+
+        let mut fog = FogState::new(32, 32);
+        for dy in 0..3 {
+            for dx in 0..3 {
+                fog.set_ground_bits_for_test(local, 10 + dx, 10 + dy, 0x08);
+                if (dx, dy) != (2, 1) {
+                    fog.set_cell_object_fogged_for_test(local, (10 + dx, 10 + dy), true);
+                }
+            }
+        }
+        // `(12, 11)` (offset `(2, 1)`) is NOT in `3x3Refinery`'s occupy list,
+        // so all 8 occupied cells being stamped conceals the enemy refinery.
+        assert!(!eval(&enemy_refinery, &fog).visible);
+        assert!(!eval(&enemy_unit, &fog).visible);
+        // Allied refinery and allied unit stay visible on radar.
+        assert!(eval(&ally_refinery, &fog).visible);
+        assert!(eval(&ally_unit, &fog).visible);
+
+        // A Sensor Array covering the centre reveals both with out_code == 0.
+        fog.increment_sensor_at(local, 10, 10);
+        fog.increment_sensor_at(local, 11, 11);
+        assert_eq!(eval(&enemy_unit, &fog), RadarVisibilityResult::VISIBLE);
+        assert_eq!(eval(&enemy_refinery, &fog), RadarVisibilityResult::VISIBLE);
+
+        // On elevated terrain (level 4, shift 2), a 3x3 building at (30, 30)
+        // has both raised corners inside the 32x32 grid ((28, 28) and (30, 30)),
+        // while its raw footprint cell (32, 30) falls off the grid: retail stays
+        // dummy-free, while `conceal_unseen` must fall back to the serial query.
+        let raised = crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(
+            32,
+            32,
+            (0..32)
+                .flat_map(|y| {
+                    (0..32).map(move |x| {
+                        let mut cell =
+                            crate::map::resolved_terrain::ResolvedTerrainCell::clear_for_test(x, y);
+                        cell.level = 4;
+                        cell
+                    })
+                })
+                .collect(),
+        );
+        let mut edge_bldg = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+            5,
+            30,
+            30,
+            4,
+            0,
+            enemy,
+            crate::sim::combat::Health::new(1000),
+            narefn_type,
+            EntityCategory::Structure,
+            0,
+            0,
+            false,
+        );
+        edge_bldg
+            .seldom
+            .type_facts
+            .set_foundation_for_test("3x3Refinery".to_string().into());
+        edge_bldg.lifecycle.set_in_limbo_for_test(false);
+        let edge_refinery =
+            crate::app::presentation::frame::ObjectRecord::of_test_in(&edge_bldg, Some(&raised), &rules);
+        assert!(radar_object_update_is_dummy_free(
+            &edge_refinery,
+            Some(local),
+            false,
+            Some(&rules),
+            Some(&interner),
+            visibility_projection(),
+            None,
+            Some(&raised),
+            false,
+        ));
+        assert!(!radar_object_update_is_dummy_free(
+            &edge_refinery,
+            Some(local),
+            false,
+            Some(&rules),
+            Some(&interner),
+            visibility_projection(),
+            None,
+            Some(&raised),
+            true,
+        ));
+    }
 }
 
 /// What the radar reads of one object that its record does not carry,

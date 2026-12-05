@@ -700,34 +700,49 @@ pub(crate) fn translucent_fog_conceals(
     owner: InternedId,
 ) -> bool {
     let interner = sim.interner();
-    let viewer_name = interner.resolve(viewer);
-    let owner_name = interner.resolve(owner);
-    if crate::map::houses::is_allied_with(
-        sim.house_alliances().as_map(),
-        viewer_name,
-        owner_name,
-    ) {
+    if owner == viewer || sim.house_alliances().is_allied(interner, viewer, owner) {
         return false;
     }
-    let fog_of_war = sim.session().game_options().fog_of_war;
-    let building = sim
-        .entities()
-        .get(id)
-        .filter(|entity| fog_of_war && entity.category() == EntityCategory::Structure);
-    let shown = sim.fog().shows_objects_to(
+    // `gamemd 0x00480249..0x00480290`: a defeated local house (or seated
+    // lobby observer) drops FogOfWar blending and keeps only ground shroud.
+    let fog_of_war = sim.session().game_options().fog_of_war
+        && !sim
+            .houses()
+            .get(&viewer)
+            .is_some_and(|house| house.is_defeated());
+    let building = fog_of_war
+        .then(|| sim.entities().get(id))
+        .flatten()
+        .filter(|entity| entity.category() == EntityCategory::Structure);
+    if let Some(building) = building {
+        let terrain = sim.resolved_terrain();
+        let mut cells = building
+            .seldom
+            .type_facts
+            .foundation()
+            .cell_offsets()
+            .filter_map(|(dx, dy)| {
+                Some((
+                    building.position.rx().checked_add_signed(dx)?,
+                    building.position.ry().checked_add_signed(dy)?,
+                ))
+            })
+            .peekable();
+        let shown = if cells.peek().is_some() {
+            cells.any(|(x, y)| sim.fog().shows_objects_to(viewer, x, y, false, terrain))
+        } else {
+            sim.fog()
+                .shows_objects_to(viewer, position.rx(), position.ry(), false, terrain)
+        };
+        return !shown || sim.fog().building_all_fogged(viewer, building, terrain);
+    }
+    !sim.fog().shows_objects_to(
         viewer,
         position.rx(),
         position.ry(),
-        fog_of_war && building.is_none(),
+        fog_of_war,
         sim.resolved_terrain(),
-    );
-    let fogged_over = || {
-        building.is_some_and(|building| {
-            sim.fog()
-                .building_all_fogged(viewer, building, sim.resolved_terrain())
-        })
-    };
-    !shown || fogged_over()
+    )
 }
 
 /// Enemy weapon projectiles and their trails are hidden under the same rule.
@@ -1507,6 +1522,49 @@ mod tests {
             &position,
             ally,
         ));
+
+        // A multi-cell enemy building scouted from the south-east (anchor still
+        // shrouded) stays visible while any footprint cell is explored and
+        // unfogged, then hides once FogCell stamps every occupied cell.
+        let mut big = GameEntity::new_at_frame_zero_for_test(
+            5,
+            6,
+            6,
+            0,
+            0,
+            enemy,
+            Health::new(100),
+            crate::sim::intern::test_intern("NACNST"),
+            EntityCategory::Structure,
+            0,
+            0,
+            false,
+        );
+        big.seldom
+            .type_facts
+            .set_foundation_for_test("2x2".to_string().into());
+        let big_id = sim.entities_mut_for_test().insert(big);
+        let big_pos = Position::new(6, 6, 0, None, Default::default(), Default::default());
+        for &(x, y) in &[(6, 6), (7, 6), (6, 7), (7, 7)] {
+            sim.fog_mut_for_test()
+                .set_cell_object_fogged_for_test(viewer, (x, y), true);
+        }
+        // Only the far SE corner is explored and unfogged; anchor (6, 6) stays shrouded.
+        sim.fog_mut_for_test().set_ground_bits_for_test(viewer, 7, 7, 0x08);
+        sim.fog_mut_for_test()
+            .set_cell_object_fogged_for_test(viewer, (7, 7), false);
+        assert!(!translucent_fog_conceals(&sim, viewer, big_id, &big_pos, enemy));
+        sim.fog_mut_for_test()
+            .set_cell_object_fogged_for_test(viewer, (7, 7), true);
+        assert!(translucent_fog_conceals(&sim, viewer, big_id, &big_pos, enemy));
+
+        // A defeated local house (or seated lobby observer) drops FogOfWar
+        // concealment while keeping ground shroud, matching shroud_buffer.
+        let mut defeated = crate::sim::house_state::HouseState::new(viewer, 0, None, true, 0, 0);
+        defeated.set_is_defeated_for_test(true);
+        sim.houses_mut_for_test().register(defeated);
+        assert!(!hidden(&sim, unit));
+        assert!(!hidden(&sim, building));
     }
 
     #[test]
