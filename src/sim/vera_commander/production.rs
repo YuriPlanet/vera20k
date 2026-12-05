@@ -651,8 +651,8 @@ pub(crate) fn plan(
         if !has_factory {
             continue;
         }
-        // Infantry waits for money while vehicles can be built, but for the
-        // seats free in the army's carriers.
+        // Infantry waits for money while vehicles can be built, but for
+        // engineers and the seats free in the army's carriers.
         let infantry_waits = kind == UnitChoiceKind::Infantry
             && factories.war_factories > 0
             && money < tuning.infantry_credits
@@ -915,9 +915,13 @@ pub(crate) fn plan(
             }
         }
         let share = if situation.land_reach { 30 } else { 50 };
-        plan.naval_first = situation.transports_wanted > 0
-            || plan.unit.is_empty()
-            || naval_value * 100 < (naval_value + land_value).max(1) * share;
+        plan.naval_first = if tuning.smart_macro && situation.land_reach {
+            situation.transports_wanted > 0 || plan.unit.is_empty()
+        } else {
+            situation.transports_wanted > 0
+                || plan.unit.is_empty()
+                || naval_value * 100 < (naval_value + land_value).max(1) * share
+        };
     }
     (plan, notes)
 }

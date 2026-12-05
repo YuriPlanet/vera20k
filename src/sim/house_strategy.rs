@@ -182,6 +182,13 @@ fn building_strategy(
             &sim.houses,
             rules,
             owner,
+        )
+        && !commander_has_live_mcv(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            rules,
+            owner,
         );
     let build_need = policy.runs_ai_strategy()
         && crate::sim::ai_build_need::check_build_need(
@@ -502,6 +509,45 @@ fn has_live_factory(
                         .is_some_and(|ty| ty.has_factory())
             })
         })
+    })
+}
+
+/// For VERA commander houses (`ExpandBases=yes`), a live MCV driving to deploy
+/// a Construction Yard (such as a frame-0 coastal start or a relocated yard)
+/// should not trigger last-legs `All_To_Hunt` / `Fire_Sale`.
+fn commander_has_live_mcv(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> bool {
+    let Some(house) = houses.get(&owner) else {
+        return false;
+    };
+    if !house.commander_expands_bases(rules) {
+        return false;
+    }
+    (0..entities.techno_registry_len()).any(|index| {
+        entities
+            .techno_registry_at(index)
+            .and_then(|id| entities.get(id))
+            .is_some_and(|entity| {
+                entity.owner() == owner
+                    && entity.category() == EntityCategory::Unit
+                    && entity.is_ai_alive()
+                    && !entity.lifecycle.in_limbo()
+                    && interner
+                        .object_type(entity.type_ref(), rules)
+                        .and_then(|ty| ty.deploys_into.as_deref())
+                        .and_then(|name| {
+                            rules.object_in_category(
+                                crate::rules::object_type::ObjectCategory::Building,
+                                name,
+                            )
+                        })
+                        .is_some_and(|yard| yard.build_const_eligible())
+            })
     })
 }
 

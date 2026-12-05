@@ -2661,6 +2661,7 @@ fn area_guard_post_off_building(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     ext_modules: &ExtModules,
+    rules: &RuleSet,
     id: u64,
 ) {
     use crate::rules::locomotor_type::{MovementZone, SpeedType};
@@ -2692,6 +2693,9 @@ fn area_guard_post_off_building(
     ) || owner_is_human(session, houses, owner)
         // A house whose `Forces` a Wasm module claims (RFC 0001 6i).
         || module_claims(houses, ext_modules, owner, vera20k_wasm_ext::DOMAIN_FORCES)
+        || houses
+            .get(&owner)
+            .is_some_and(|house| house.commander_controls_units(rules))
         || (entity.category() == EntityCategory::Unit && entity.is_harvester())
     {
         return;
@@ -2928,6 +2932,7 @@ pub(super) fn evaluate_foot_area_guard(
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         &sim.ext_modules,
+        rules,
         id,
     );
     if sim

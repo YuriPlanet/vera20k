@@ -319,6 +319,10 @@ impl HouseAiProduction {
         self.naval_allowed = false;
     }
 
+    pub(crate) fn allow_naval(&mut self) {
+        self.naval_allowed = true;
+    }
+
     /// `AI_Manage_Build_Queue`'s mode: 2 for a harvester (`0x004FE109`), 1
     /// for a building (`0x004FE3AB`).
     pub(crate) fn set_mode(&mut self, mode: i32) {
@@ -876,7 +880,11 @@ pub(crate) fn choose_building(
         // go in, the node (found again by value) goes.
         let draw = rng.next_range_i32_inclusive(0, 99);
         let percent = houses.get(&owner).map_or(0, |house| {
-            house.difficulty_value(&rules.general.ai_pick_wall_defense_percent)
+            if house.commander_skips_walls(rules) {
+                0
+            } else {
+                house.difficulty_value(&rules.general.ai_pick_wall_defense_percent)
+            }
         });
         if draw < percent && build_walls(interner, substrate, &mut *houses, rules, owner, index) {
             if let Some(house) = houses.get_mut(&owner) {

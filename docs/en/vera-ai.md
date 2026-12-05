@@ -147,11 +147,14 @@ The commander reevaluates its next actions every `ThinkFrames=` frames.
   Once it has found the enemy, a cheap, fast unit keeps scouting all match:
   the ways into its base, the way to the enemy, the ore fields, the start
   places and the ground around the enemy base, whichever it has seen least
-  lately, by a way it lives through. A scout that dies is replaced
-  (`KeepScouting=`). It reckons each enemy has spent
-  `EnemySpendPercent=` of what it spent itself, and counts half of what it
-  has not seen of that as more of the army it last saw, so an enemy it has
-  lost sight of is not taken for an empty one. `HiddenArmy=` counts units
+  lately, by a way it lives through. A scout that dies is replaced after a
+  cooldown (`KeepScouting=`, `CheapScout=`: watch scouts stay cheap, early
+  opening searches prefer cheap fast units without sending main battle tanks
+  one by one, and scouts hold at rally if every known route is lethal). It
+  reckons each enemy has spent `EnemySpendPercent=` of what it spent itself,
+  and counts half of what it has not seen of that as more of the army it last
+  saw (bounded once the enemy base is scouted under `SmartMacro=`), so an
+  enemy it has lost sight of is not taken for an empty one. `HiddenArmy=` counts units
   alone instead: each enemy started with the army it started with itself
   and spent that share of what it spent less what its standing buildings
   cost, less the enemy units it knows of and destroyed. That comes closer
@@ -185,10 +188,21 @@ The commander reevaluates its next actions every `ThinkFrames=` frames.
   an island it builds land units only while its transports have room for
   them, and units that swim or hover over the water at any time. It builds
   more refineries as the match goes on and, once it has its first
-  refineries, a war factory and money to spare, a radar and a battle lab
-  (`RadarFrames=`, `LabFrames=`); where no land path leads to the enemy, a
-  naval yard, then a radar and a battle lab without waiting for money to
-  spare. Where the original AI's search
+  refineries, a war factory and money to spare (or active economy and army
+  under `SmartMacro=`), a radar, a battle lab and economy multipliers such as
+  an Ore Purifier or Industrial Plant (`RadarFrames=`, `LabFrames=`,
+  `SmartMacro=`: prioritizes the first war factory before the second refinery,
+  stages the second refinery as soon as the war factory begins building, scales
+  Yuri Slave Miners without double-queuing, skips wall spam, and sends up to
+  two engineers in parallel for nearby tech buildings); where no land path leads
+  to the enemy, a naval yard, then a radar and a battle lab without waiting for
+  money to spare. With `ExpandBases=yes`, it expands and relocates with MCVs:
+  on water/island starts where no standing Construction Yard can reach water
+  for a Naval Yard, it steers an MCV (or packs up a safely established single
+  Construction Yard) to the nearest deployable shoreline and re-opens naval
+  production; on land maps when home ore runs low and its army and credits are
+  healthy, it builds a second MCV, deploys beside a safe remote ore field, and
+  places subsequent Refineries near the ore-rich yard. Where the original AI's search
   finds no place for a building it has built, it puts the building where its
   player could by hand, nearest its base's middle, with room round it for
   units to pass, so a cramped or hilly base still gets its war factory and
@@ -207,7 +221,15 @@ The commander reevaluates its next actions every `ThinkFrames=` frames.
 - **Leads its army.** The army gathers between its base and the enemy and
   sets out when it outweighs the target and what defends it by
   `AttackPercent=` (`FullAttackPercent=` once it is worth
-  `FullAttackValue=`). It picks the target worth most for the fight it
+  `FullAttackValue=`, default `24000`). With `CommanderControl=yes`, the
+  commander owns its forces without native `RespondToBaseAttack` hijacks or
+  building-step `AreaGuard` redirections and treats `MissionType::Rescue` as
+  idle so units stay on commander orders, and with `GroupForces=yes` it keeps units cohesive:
+  it batches airfield strikes (`>= 2/3` ready), avoids 1-unit defense/intercept
+  peels and solo drone trickles, checks real turret weapon ranges, credits
+  standing base defenses when sizing the home guard, retreats spent waves
+  cleanly, and breaks late-game siege stalls once a `FullAttackValue=` army
+  outweighs the enemy's mobile army 2:1. It picks the target worth most for the fight it
   takes, may come in from a flank where the defenses there are no stronger,
   and moves in steps so it stays together. It falls back when the enemy
   around it is stronger by `RetreatPercent=`, and an attack that lost more
@@ -375,8 +397,9 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   composed into the scenario's rules root.
 - `src/sim/vera_commander/`: Brutal VERA AI's commander. `view.rs` gathers what
   the house sees, `model.rs` weighs forces (`Profile`, `Force`, `ratio`),
-  `production.rs` chooses what to build, `army.rs` leads the army, fliers,
-  ships and engineers, `groups.rs` follows the enemy groups it sees and
-  leads its hunts, and `mod.rs` runs each think and keeps its
-  `CommanderState` in the house, so a save keeps it. `BrainTuning` in
-  `vera_ai.rs` reads `[VeraAIBrain]`.
+  `production.rs` chooses what to build, `army.rs` (with `army/strikes.rs`,
+  `army/bridges.rs`, `army/transports.rs`, and `army/expand.rs`) leads the
+  army, fliers, ships, engineers and MCV expansion/coastal relocation,
+  `groups.rs` follows the enemy groups it sees and leads its hunts, and
+  `mod.rs` runs each think and keeps its `CommanderState` in the house, so a
+  save keeps it. `BrainTuning` in `vera_ai.rs` reads `[VeraAIBrain]`.

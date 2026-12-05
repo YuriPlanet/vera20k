@@ -224,6 +224,25 @@ pub struct BrainTuning {
     /// Its fast vehicles hunt enemy miners, refineries and small groups
     /// caught far from the enemy army and the defenses it knows.
     pub hunt_exposed: bool,
+    /// Scouts only come from free units, wait out their cooldown after death
+    /// even when the army is small, respect lethal routes while finding the
+    /// enemy, and watch the map only with cheap units.
+    pub cheap_scout: bool,
+    /// Suppresses native computer auto-hijacks (`RespondToBaseAttack` and
+    /// building-step `area_guard_post_off_building`) for commander-led houses.
+    pub commander_control: bool,
+    /// Keeps air strikes, base defense, pickets, drone hunts and spent
+    /// attacks cohesive instead of trickling units 1 by 1.
+    pub group_forces: bool,
+    /// Techs into Radar, Battle Lab and economy multipliers (Ore Purifier /
+    /// Industrial Plant), scales Yuri Slave Miners, skips wall spam, avoids
+    /// land-map ship waste, captures tech in parallel, and bounds the unseen
+    /// enemy army estimate.
+    pub smart_macro: bool,
+    /// Relocates or builds an MCV to reach water for a Naval Yard on inland
+    /// island starts, expands with a second MCV to rich remote ore fields, and
+    /// places new Refineries and Naval Yards at the best Construction Yard.
+    pub expand_bases: bool,
     /// For test opponents: the unit types (names) it builds, where a
     /// factory can build one of them; else what the fight model picks.
     /// Empty: no such limit.
@@ -242,7 +261,7 @@ impl Default for BrainTuning {
             base_radius: 13,
             attack_percent: 140,
             min_attack_value: 6000,
-            full_attack_value: 45000,
+            full_attack_value: 24000,
             full_attack_percent: 85,
             retreat_percent: 170,
             defend_percent: 150,
@@ -289,6 +308,11 @@ impl Default for BrainTuning {
             read_groups: true,
             strike_away: true,
             hunt_exposed: true,
+            cheap_scout: true,
+            commander_control: true,
+            group_forces: true,
+            smart_macro: true,
+            expand_bases: true,
             favor_units: Vec::new(),
             turtle: false,
         }
@@ -356,6 +380,11 @@ impl BrainTuning {
             read_groups: section.read_bool("ReadGroups", default.read_groups),
             strike_away: section.read_bool("StrikeAway", default.strike_away),
             hunt_exposed: section.read_bool("HuntExposed", default.hunt_exposed),
+            cheap_scout: section.read_bool("CheapScout", default.cheap_scout),
+            commander_control: section.read_bool("CommanderControl", default.commander_control),
+            group_forces: section.read_bool("GroupForces", default.group_forces),
+            smart_macro: section.read_bool("SmartMacro", default.smart_macro),
+            expand_bases: section.read_bool("ExpandBases", default.expand_bases),
             favor_units: section
                 .read_list("FavorUnits", 512)
                 .map(|names| {
