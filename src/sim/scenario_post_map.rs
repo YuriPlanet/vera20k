@@ -1290,8 +1290,15 @@ mod tests {
         assert_eq!((economy.credits(), economy.score()), (5000, 0));
     }
 
-    #[test]
-    fn load_time_initial_sight_does_not_fire_a_discovered_tag() {
+    struct TaggedStartingView {
+        sim: Simulation,
+        rules: RuleSet,
+        overlays: OverlayTypeRegistry,
+        enemy: u64,
+        player: crate::sim::intern::InternedId,
+    }
+
+    fn tagged_starting_view(campaign_startup: bool) -> TaggedStartingView {
         let (mut sim, rules, overlays) = crate::sim::world::entry_test_fixture::fixture_with_rules(
             "[Countries]\n\
              0=Americans\n\
@@ -1327,16 +1334,18 @@ mod tests {
         );
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
         sim.session.set_game_mode(ScenarioGameMode::Campaign);
-        sim.session
-            .initialize_campaign_startup(
-                0,
-                1,
-                None,
-                0,
-                crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
-                None,
-            )
-            .expect("campaign startup");
+        if campaign_startup {
+            sim.session
+                .initialize_campaign_startup(
+                    0,
+                    1,
+                    None,
+                    0,
+                    crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
+                    None,
+                )
+                .expect("campaign startup");
+        }
         for (index, name, human) in [(0, "Americans", true), (1, "French", false)] {
             let owner = sim.interner.intern(name);
             sim.houses.register(HouseState::new(
@@ -1424,21 +1433,41 @@ mod tests {
             Some("TAG"),
         );
 
-        let crates = |sim: &Simulation| {
-            let grid = sim.map.overlay_grid.as_ref().unwrap();
-            (0..32u16)
-                .flat_map(|y| (0..32u16).map(move |x| (x, y)))
-                .filter(|&(x, y)| {
-                    grid.cell(x, y).overlay_id.is_some_and(|id| {
-                        rules
-                            .overlay_registry()
-                            .flags(id)
-                            .is_some_and(|flags| flags.crate_type)
-                    })
+        TaggedStartingView {
+            sim,
+            rules,
+            overlays,
+            enemy,
+            player,
+        }
+    }
+
+    fn crate_count(sim: &Simulation, rules: &RuleSet) -> usize {
+        let grid = sim.map.overlay_grid.as_ref().unwrap();
+        (0..32u16)
+            .flat_map(|y| (0..32u16).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                grid.cell(x, y).overlay_id.is_some_and(|id| {
+                    rules
+                        .overlay_registry()
+                        .flags(id)
+                        .is_some_and(|flags| flags.crate_type)
                 })
-                .count()
-        };
-        assert_eq!(crates(&sim), 0, "no crate before the load");
+            })
+            .count()
+    }
+
+    #[test]
+    fn load_time_initial_sight_does_not_fire_a_discovered_tag() {
+        let TaggedStartingView {
+            mut sim,
+            rules,
+            overlays,
+            enemy,
+            player,
+        } = tagged_starting_view(true);
+
+        assert_eq!(crate_count(&sim, &rules), 0, "no crate before the load");
         assert!(
             !crate::sim::world::lifecycle::techno_discovered_by_viewer(
                 &sim.substrate.entities,
@@ -1459,7 +1488,7 @@ mod tests {
         sim.apply_world_follow_ups(&rules, &mut FrameEffects::default());
 
         assert_eq!(
-            crates(&sim),
+            crate_count(&sim, &rules),
             0,
             "ScenarioInit's first sight walk must not raise the Discovered Tag"
         );
@@ -1472,6 +1501,116 @@ mod tests {
                 player
             ),
             "the starting view must have discovered the enemy"
+        );
+    }
+
+    #[test]
+    fn map_house_alliances_see_scenario_init_in_production_finalize() {
+        let TaggedStartingView {
+            mut sim,
+            rules,
+            overlays,
+            enemy,
+            player,
+        } = tagged_starting_view(false);
+        let roster = crate::map::houses::parse_house_roster(
+            &IniFile::from_str(
+                "[Houses]\n\
+                 0=Americans\n\
+                 1=French\n\
+                 [Americans]\n\
+                 Country=Americans\n\
+                 Allies=French\n\
+                 [French]\n\
+                 Country=French\n",
+            ),
+            &rules.color_schemes,
+            Some(&rules),
+        );
+        assert_eq!(roster.houses.len(), 2);
+        assert!(
+            !crate::sim::world::lifecycle::techno_discovered_by_viewer(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                enemy,
+                player
+            ),
+            "the enemy is not discovered before the map House pass"
+        );
+
+        let mut input = generic_post_map_input(&rules, &overlays, &roster);
+        input.map_width = 32;
+        input.map_height = 32;
+        sim.finalize_scenario_post_map(input)
+            .expect("post-map initialization");
+        sim.apply_world_follow_ups(&rules, &mut FrameEffects::default());
+
+        assert_eq!(
+            crate_count(&sim, &rules),
+            0,
+            "the map House alliance walk must run under ScenarioInit"
+        );
+        assert!(
+            crate::sim::world::lifecycle::techno_discovered_by_viewer(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                enemy,
+                player
+            ),
+            "the map House walk must still record the discovery"
+        );
+    }
+
+    #[test]
+    fn launch_house_alliances_see_scenario_init_in_production_finalize() {
+        let TaggedStartingView {
+            mut sim,
+            rules,
+            overlays,
+            player,
+            ..
+        } = tagged_starting_view(false);
+        sim.session.set_game_mode(ScenarioGameMode::Wol);
+        assert_eq!(
+            crate_count(&sim, &rules),
+            0,
+            "no crate before the launch pass"
+        );
+
+        // Both launch seats share Team 0, so the launch alliance map turns
+        // the tagged French enemy into an ally while its sight walk runs.
+        let mut session = crate::headless_scenario::battle_session("launch-tag.map", &[]);
+        session.humans[0].name = "Americans".to_string();
+        session.humans[0].slot.team = crate::skirmish_launch::LaunchTeam::Team(0);
+        let mut french = session.humans[0].clone();
+        french.name = "French".to_string();
+        french.raw_slot_index = Some(1);
+        french.slot.color_index = 1;
+        session.humans.push(french);
+        let launch = crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(session)
+            .expect("launch fixture is fully resolved");
+
+        let roster = HouseRoster::default();
+        let mut input = generic_post_map_input(&rules, &overlays, &roster);
+        input.map_width = 32;
+        input.map_height = 32;
+        input.skirmish_session = Some(&launch);
+        sim.finalize_scenario_post_map(input)
+            .expect("post-map initialization");
+        sim.apply_world_follow_ups(&rules, &mut FrameEffects::default());
+
+        assert_eq!(
+            crate_count(&sim, &rules),
+            0,
+            "the launch alliance walk must run under ScenarioInit"
+        );
+        let french_owner = sim.interner.get("French").expect("French launch house");
+        assert!(
+            sim.house_alliances
+                .is_allied(&sim.interner, player, french_owner),
+            "the launch alliance graph must be installed"
         );
     }
 }

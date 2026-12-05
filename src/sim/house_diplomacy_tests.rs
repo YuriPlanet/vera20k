@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use crate::map::houses::HouseAllianceMap;
+use crate::map::houses::HouseRoster;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
@@ -827,4 +828,53 @@ fn wol_squad_alliances_run_make_ally_live_tail_inside_scenario_init() {
     // pair direction runs it once.
     assert_eq!(sim.houses[&ids[2]].grudge_scores().get(&ids[0]), Some(&2));
     assert_eq!(sim.houses[&ids[2]].grudge_scores().get(&ids[1]), Some(&2));
+}
+
+/// The production post-map call must hold ScenarioInit around the WOL squad
+/// pass. A defeated second squad member is refused by Can_Ally's live
+/// remaining-enemy gate, but admitted by its ScenarioInit arm.
+#[test]
+fn wol_squad_alliances_in_production_finalize_see_scenario_init() {
+    let rules = rules();
+    let (mut sim, ids) = sim_with(
+        &rules,
+        &[
+            ("A", "Americans", true),
+            ("B", "Americans", true),
+            ("C", "Neutral", false),
+        ],
+    );
+    for (id, name) in ids.iter().zip(["Ann", "Bob", "Cid"]) {
+        sim.houses
+            .get_mut(id)
+            .unwrap()
+            .initialize_scenario_name(name);
+    }
+    sim.houses
+        .get_mut(&ids[1])
+        .unwrap()
+        .set_is_defeated_for_test(true);
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
+    sim.session
+        .install_wol_start(2, [vec!["Ann".into(), "Bob".into()], vec!["Cid".into()]]);
+
+    let roster = HouseRoster::default();
+    let input = crate::sim::scenario_post_map::ScenarioPostMapInput {
+        map_width: 0,
+        map_height: 0,
+        fill_silos: false,
+        rules: &rules,
+        overlay_registry: rules.overlay_registry(),
+        house_roster: &roster,
+        construction_rules: sim.session.rule_policy(),
+        skirmish_session: None,
+        campaign_map: None,
+        stage_home_global: None,
+    };
+    sim.finalize_scenario_post_map(input)
+        .expect("post-map initialization");
+
+    assert_eq!(allies(&sim, "A"), set(&["B"]));
+    assert_eq!(allies(&sim, "B"), set(&["A"]));
 }
