@@ -3965,6 +3965,7 @@ fn force_fire_with_mouse(state: &mut AppState, gi: u64, target: u64) -> Result<(
         state.platform.modifiers.record_key(
             &mut state.match_state.input.hotkey_modifiers,
             KeyCode::ControlLeft,
+            None,
             pressed,
             false,
         );
