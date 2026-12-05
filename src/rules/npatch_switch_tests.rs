@@ -394,10 +394,18 @@ fn default_polish_switches_preserve_default_config_hash_and_differ_when_off() {
         let explicit_yes =
             RuleSet::from_ini(&IniFile::from_str(&format!("[General]\n{key}=yes\n"))).unwrap();
         assert!(get(&explicit_yes.general), "{key}=yes must parse as true");
+        assert!(
+            !explicit_yes.npatch() && !explicit_yes.ares(),
+            "{key}=yes must not activate NPatch or Ares"
+        );
 
         let explicit_no =
             RuleSet::from_ini(&IniFile::from_str(&format!("[General]\n{key}=no\n"))).unwrap();
         assert!(!get(&explicit_no.general), "{key}=no must parse as false");
+        assert!(
+            !explicit_no.npatch() && !explicit_no.ares(),
+            "{key}=no must not activate NPatch or Ares"
+        );
 
         // Compare on a clone of `base` (identical `source_ini_hash`) so we
         // verify the switch's own hash domain directly.

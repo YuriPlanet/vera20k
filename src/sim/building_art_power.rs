@@ -370,14 +370,17 @@ impl Simulation {
     /// unengineered `NeedsEngineer=` building (`+0x6CC` clear) pauses its
     /// powered active anims (e.g. `CAOILD`'s pump) at opening and on damage
     /// replacement until captured, without skipping anim allocation or shifting
-    /// entity IDs. Setting `PauseUncapturedTechAnims=no` runs gamemd's path
-    /// unchanged (unless Ares is on).
+    /// entity IDs. Yields to `NPatch=yes` (where `#2971` keeps passive tech
+    /// buildings idle while letting real-house openings run unpaused); setting
+    /// `PauseUncapturedTechAnims=no` runs gamemd's path unchanged (unless Ares
+    /// is on).
     pub(crate) fn anim_power_policy(
         object: &crate::rules::object_type::ObjectType,
         entity: &crate::sim::game_entity::GameEntity,
         rules: &RuleSet,
     ) -> bool {
-        if (rules.ares_form() || rules.general.pause_uncaptured_tech_anims)
+        if (rules.ares_form()
+            || (rules.general.pause_uncaptured_tech_anims && !rules.npatch_fixes()))
             && object.needs_engineer
             && !entity.building.building_has_engineer.is_set()
         {
