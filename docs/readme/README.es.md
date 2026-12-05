@@ -1,7 +1,7 @@
-<img src="docs/images/new-conscirpt-hero-image.png" alt="Imagen principal de VERA20K" width="100%">
+<img src="../images/new-conscirpt-hero-image.png" alt="Imagen principal de VERA20K" width="100%">
 
 <p align="center" dir="ltr">
-  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl"><img src="docs/images/readme-arabic.svg" height="24" align="top" alt="العربية"></a> · <strong>Español</strong> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
+  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl"><img src="../images/readme-arabic.svg" height="24" align="top" alt="العربية"></a> · <strong>Español</strong> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="../../README.md" lang="en">English</a>
 </p>
 <p align="center" dir="ltr">
   <a href="https://discord.gg/kmjRUn5m5F"><img src="https://img.shields.io/badge/dynamic/xml?url=https://badgen.net/discord/online-members/kmjRUn5m5F&amp;query=substring-after%28/%2A/%40aria-label%2C%20%27%3A%20%27%29&amp;label=VERA20K%20Discord&amp;style=flat&amp;color=5865F2&amp;logo=discord&amp;logoColor=white&amp;cacheSeconds=3600" alt="Únete a Discord" height="23" align="middle"></a>
@@ -19,7 +19,7 @@ Red Alert 2: Yuri's Revenge para empezar a desarrollar o a jugar.
 VERA20K está hecho por jugadores y para jugadores, y son los jugadores quienes tienen la última
 palabra sobre su rumbo.
 
-<img src="docs/images/vera20k-screenshots.png" alt="VERA20K: pantalla de configuración de escaramuza y vista de una partida" width="100%">
+<img src="../images/vera20k-screenshots.png" alt="VERA20K: pantalla de configuración de escaramuza y vista de una partida" width="100%">
 
 ## Descargar y jugar
 
@@ -33,7 +33,7 @@ palabra sobre su rumbo.
 
 ## Estado
 
-Las escaramuzas y las partidas en red local y por internet funcionan, y VERA20K ya tiene funciones que el original nunca tuvo, como órdenes de formación, deformación del terreno y un modo RA2. Los mods y los mapas también pueden añadir su propio código con [módulos Wasm](docs/en/wasm-modules/guide.md). Las campañas aún no están terminadas. Ahora queremos terminarlas, hacer que las batallas grandes vayan bien en PC antiguos y añadir nuevos modos de juego y funciones. También queremos corregir errores, mejorar el generador de mapas aleatorios y renovar la interfaz, sobre todo para el multijugador.
+Las escaramuzas y las partidas en red local y por internet funcionan, y VERA20K ya tiene funciones que el original nunca tuvo, como órdenes de formación, deformación del terreno y un modo RA2. Los mods y los mapas también pueden añadir su propio código con [módulos Wasm](../en/wasm-modules/guide.md). Las campañas aún no están terminadas. Ahora queremos terminarlas, hacer que las batallas grandes vayan bien en PC antiguos y añadir nuevos modos de juego y funciones. También queremos corregir errores, mejorar el generador de mapas aleatorios y renovar la interfaz, sobre todo para el multijugador.
 
 ## Contribuir
 
@@ -63,7 +63,7 @@ Esta separación favorece una jugabilidad determinista.
 
 Las flechas muestran el flujo de datos:
 
-![La aplicación envía comandos a la simulación, que devuelve el estado del mundo; la aplicación envía datos de dibujado al renderizado.](docs/images/architecture.es.png)
+![La aplicación envía comandos a la simulación, que devuelve el estado del mundo; la aplicación envía datos de dibujado al renderizado.](../images/architecture.es.png)
 
 ## Compilar y ejecutar
 
@@ -94,8 +94,8 @@ El juego ya debería iniciarse. ¡Diviértete desarrollándolo y probándolo!
 
 La mayor parte del código la escriben agentes de programación con IA. Usan Ghidra para estudiar el
 motor original, después portan su comportamiento a Rust y lo comprueban con
-[herramientas de comparación](tools/native_oracle.md) y partidas de prueba. Los agentes siguen
-[AGENTS.md](AGENTS.md).
+[herramientas de comparación](../../tools/native_oracle.md) y partidas de prueba. Los agentes siguen
+[AGENTS.md](../../AGENTS.md).
 
 ## Personalización
 
@@ -110,15 +110,15 @@ en `VERA.INI`, con las opciones propias de VERA en la sección `[VERA]`.
 - **Mods:** en **Options → Mods**, **Add Mod** instala un mod que hayas descargado y **New Mod** empieza uno propio. Cada mod tiene su propia carpeta en `Mods`.
 - **Mapas:** pon archivos `.map`, `.mpr` o `.yrm` en `Maps` para jugarlos en escaramuza. Los mapas que descargues en línea también se guardan allí.
 - **Música:** pon archivos WAV o AUD en `musics` y añade allí un `music.ini` con `enable=yes` en `[Music]`. Tus canciones sonarán en las partidas junto a la música del juego; con `ExclusiveMode=yes` solo suenan las tuyas.
-- **Gráficos HD:** un [paquete de gráficos HD](docs/en/hd-art.md) se instala y se elige como un mod. Después activa **HD art** en **Options**.
-- **Idiomas:** un archivo `vera20k.<language>.ini` añade un idioma o cambia los textos del juego. Consulta [cómo traducir](src/i18n/README.md).
+- **Gráficos HD:** un [paquete de gráficos HD](../en/hd-art.md) se instala y se elige como un mod. Después activa **HD art** en **Options**.
+- **Idiomas:** un archivo `vera20k.<language>.ini` añade un idioma o cambia los textos del juego. Consulta [cómo traducir](../../src/i18n/README.md).
 
 Los ajustes de la sala, los mods y los mapas pueden cambiar las reglas de una partida. Los mods y
-los mapas pueden activar las funciones compatibles de [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) y [Kratos](docs/en/kratos.md)
+los mapas pueden activar las funciones compatibles de [Ares](../en/ares.md), [Phobos](../en/phobos.md) y [Kratos](../en/kratos.md)
 mediante sus archivos INI. Un mod también puede activar Ares si incluye `ares.mix`. Algunas funciones
 de Phobos aún no están en el juego porque todavía no se han portado.
 
-Para crear tu propio mod, empieza por la [guía de modding](docs/en/modding.md).
+Para crear tu propio mod, empieza por la [guía de modding](../en/modding.md).
 
 ## Apoya el proyecto
 
@@ -134,7 +134,7 @@ Pagos a los colaboradores:
 ## Medios
 
 <p>
-  <img src="docs/images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
+  <img src="../images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
   VERA20K aparece en Command &amp; Conquer Vietnam.<br>
   <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">1 contra 29 IA en dificultad brutal en Arctic Circle 30</a><br>
   <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br>
@@ -142,7 +142,7 @@ Pagos a los colaboradores:
 </p>
 
 <p>
-  <img src="docs/images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
+  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
   VERA20K aparece en HaoJun Yang.<br>
   <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 en VERA20K 0.41</a><br clear="all">
 </p>
@@ -174,30 +174,30 @@ código fuente de Command & Conquer y Red Alert bajo la GPL, World-Altering Edit
 Ares, Phobos y muchos otros.
 
 Copyright © 2026 Halvor Nikolai Rusten y los colaboradores de VERA20K.
-Distribuido bajo la licencia [GPLv3](LICENSE-GPL) con [términos adicionales](LEGAL.md#additional-terms).
+Distribuido bajo la licencia [GPLv3](../../LICENSE-GPL) con [términos adicionales](../../LEGAL.md#additional-terms).
 Cada jugador debe aportar los archivos
 de su propia copia de Red Alert 2: Yuri's Revenge.
 Command & Conquer y Red Alert son marcas comerciales de Electronic Arts Inc., y las capturas de
 pantalla y el icono de la aplicación, la estrella roja de Red Alert 2, muestran arte del juego
 propiedad de Electronic Arts. VERA20K no está afiliado a Electronic Arts ni cuenta con su respaldo.
 
-This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
+This product includes software developed by the [Ares Contributors](../../LICENSES/Ares.txt).
 
-This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
+This product includes software developed by the [Phobos Developers](../en/phobos.md#original-project-and-authors).
 
-**Lee el [aviso legal](LEGAL.md) antes de compartir, vender o hacer un fork de VERA20K.**
+**Lee el [aviso legal](../../LEGAL.md) antes de compartir, vender o hacer un fork de VERA20K.**
 
 ## Documentación
 
 - [Atlas de documentación](https://yuriplanet.github.io/vera20k/docs-atlas.html): explora toda la documentación en el navegador por tema: jugabilidad, extensiones, compilación, reglas, interfaz y multijugador.
-- [Vista previa en WebAssembly](docs/en/wasm.md): una compilación opcional para un jugador que se ejecuta en el navegador.
-- [Guía de modding](docs/en/modding.md): qué pueden hacer los mods y qué no, y en qué se diferencia VERA20K del juego original.
-- [Perfiles INI](docs/en/ini-roots.md): elegir los archivos de reglas, arte e IA.
-- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) y [NPatch](docs/en/npatch.md): compatibilidad con las extensiones y sus limitaciones.
-- [Visión general del motor](docs/en/index.md): organización del código y cómo encajan las piezas del motor.
-- [Herramientas para desarrolladores](tools/README.md): compilaciones, pruebas e inspección de recursos.
-- [Pruebas de mapas](tools/map_observation.md): escenarios con scripts, capturas de pantalla y observación de partidas.
-- [Comparaciones con el original](tools/native_oracle.md): comparar el comportamiento con el juego original.
-- [Flujo de trabajo con Ghidra](docs/en/ghidra-workflow.md): inspeccionar el motor original.
+- [Vista previa en WebAssembly](../en/wasm.md): una compilación opcional para un jugador que se ejecuta en el navegador.
+- [Guía de modding](../en/modding.md): qué pueden hacer los mods y qué no, y en qué se diferencia VERA20K del juego original.
+- [Perfiles INI](../en/ini-roots.md): elegir los archivos de reglas, arte e IA.
+- [Ares](../en/ares.md), [Phobos](../en/phobos.md) y [NPatch](../en/npatch.md): compatibilidad con las extensiones y sus limitaciones.
+- [Visión general del motor](../en/index.md): organización del código y cómo encajan las piezas del motor.
+- [Herramientas para desarrolladores](../../tools/README.md): compilaciones, pruebas e inspección de recursos.
+- [Pruebas de mapas](../../tools/map_observation.md): escenarios con scripts, capturas de pantalla y observación de partidas.
+- [Comparaciones con el original](../../tools/native_oracle.md): comparar el comportamiento con el juego original.
+- [Flujo de trabajo con Ghidra](../en/ghidra-workflow.md): inspeccionar el motor original.
 
-Traducción de [README.md](README.md); mantenla al día con la versión en inglés.
+Traducción de [README.md](../../README.md); mantenla al día con la versión en inglés.

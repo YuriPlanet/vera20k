@@ -1,7 +1,7 @@
-<img src="docs/images/new-conscirpt-hero-image.png" alt="Заглавное изображение VERA20K" width="100%">
+<img src="../images/new-conscirpt-hero-image.png" alt="Заглавное изображение VERA20K" width="100%">
 
 <p align="center" dir="ltr">
-  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl"><img src="docs/images/readme-arabic.svg" height="24" align="top" alt="العربية"></a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ko.md" lang="ko">한국어</a> · <strong>Русский</strong> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
+  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl"><img src="../images/readme-arabic.svg" height="24" align="top" alt="العربية"></a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ko.md" lang="ko">한국어</a> · <strong>Русский</strong> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="../../README.md" lang="en">English</a>
 </p>
 <p align="center" dir="ltr">
   <a href="https://discord.gg/kmjRUn5m5F"><img src="https://img.shields.io/badge/dynamic/xml?url=https://badgen.net/discord/online-members/kmjRUn5m5F&amp;query=substring-after%28/%2A/%40aria-label%2C%20%27%3A%20%27%29&amp;label=VERA20K%20Discord&amp;style=flat&amp;color=5865F2&amp;logo=discord&amp;logoColor=white&amp;cacheSeconds=3600" alt="Присоединиться к Discord" height="23" align="middle"></a>
@@ -20,7 +20,7 @@ Red Alert 2: Yuri's Revenge.
 VERA20K делают игроки для игроков, и последнее слово в том, куда движется проект, остаётся за
 игроками.
 
-<img src="docs/images/vera20k-screenshots.png" alt="VERA20K: настройки схватки и кадр из игры" width="100%">
+<img src="../images/vera20k-screenshots.png" alt="VERA20K: настройки схватки и кадр из игры" width="100%">
 
 ## Скачать и играть
 
@@ -34,7 +34,7 @@ VERA20K делают игроки для игроков, и последнее �
 
 ## Состояние
 
-Схватки и матчи по локальной сети и через интернет работают, а у VERA20K уже есть возможности, которых не было в оригинале, например приказы построения, деформация местности и режим RA2. Моды и карты также могут добавлять собственный код через [модули Wasm](docs/en/wasm-modules/guide.md). Кампании пока не готовы. Дальше мы хотим их доделать, добиться, чтобы большие сражения хорошо шли на старых ПК, и добавить новые режимы игры и возможности. Также мы хотим исправить ошибки, улучшить генератор случайных карт и сделать интерфейс удобнее, прежде всего для сетевой игры.
+Схватки и матчи по локальной сети и через интернет работают, а у VERA20K уже есть возможности, которых не было в оригинале, например приказы построения, деформация местности и режим RA2. Моды и карты также могут добавлять собственный код через [модули Wasm](../en/wasm-modules/guide.md). Кампании пока не готовы. Дальше мы хотим их доделать, добиться, чтобы большие сражения хорошо шли на старых ПК, и добавить новые режимы игры и возможности. Также мы хотим исправить ошибки, улучшить генератор случайных карт и сделать интерфейс удобнее, прежде всего для сетевой игры.
 
 ## Как помочь
 
@@ -62,7 +62,7 @@ VERA20K делают игроки для игроков, и последнее �
 
 Стрелки показывают поток данных:
 
-![Приложение передаёт команды симуляции и получает состояние мира; данные отрисовки передаются рендерингу.](docs/images/architecture.ru.png)
+![Приложение передаёт команды симуляции и получает состояние мира; данные отрисовки передаются рендерингу.](../images/architecture.ru.png)
 
 ## Сборка и запуск
 
@@ -93,8 +93,8 @@ cargo run --release --bin vera20k
 
 Большую часть кода пишут ИИ-агенты для программирования. Они изучают оригинальный движок в
 Ghidra, затем переносят его поведение на Rust и проверяют его
-[инструментами сравнения](tools/native_oracle.md) и игровыми тестами. Агенты следуют
-[AGENTS.md](AGENTS.md).
+[инструментами сравнения](../../tools/native_oracle.md) и игровыми тестами. Агенты следуют
+[AGENTS.md](../../AGENTS.md).
 
 ## Настройка
 
@@ -108,15 +108,15 @@ Ghidra, затем переносят его поведение на Rust и п�
 - **Моды:** в **Options → Mods** кнопка **Add Mod** устанавливает скачанный мод, а **New Mod** создаёт новый. У каждого мода своя папка в `Mods`.
 - **Карты:** положи файлы `.map`, `.mpr` или `.yrm` в `Maps`, чтобы играть на них в схватке. Карты, скачанные онлайн, тоже сохраняются туда.
 - **Музыка:** положи файлы WAV или AUD в `musics` и добавь туда `music.ini` с `enable=yes` в разделе `[Music]`. Тогда твои треки будут звучать в матчах вместе с музыкой игры, а с `ExclusiveMode=yes` — только они.
-- **HD-графика:** [пакет HD-графики](docs/en/hd-art.md) устанавливается и выбирается как мод. Затем включи **HD art** в **Options**.
-- **Языки:** файл `vera20k.<language>.ini` добавляет язык или меняет тексты игры. Подробнее — в [руководстве по переводу](src/i18n/README.md).
+- **HD-графика:** [пакет HD-графики](../en/hd-art.md) устанавливается и выбирается как мод. Затем включи **HD art** в **Options**.
+- **Языки:** файл `vera20k.<language>.ini` добавляет язык или меняет тексты игры. Подробнее — в [руководстве по переводу](../../src/i18n/README.md).
 
 Настройки лобби, моды и карты могут менять правила матча. Через свои INI-файлы моды и карты
-могут включать поддерживаемые функции [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) и [Kratos](docs/en/kratos.md).
+могут включать поддерживаемые функции [Ares](../en/ares.md), [Phobos](../en/phobos.md) и [Kratos](../en/kratos.md).
 Мод также может включить Ares, если в его состав входит `ares.mix`. Некоторые функции
 Phobos пока недоступны в игре: их ещё предстоит перенести.
 
-Если хочешь сделать свой мод, начни с [руководства по созданию модов](docs/en/modding.md).
+Если хочешь сделать свой мод, начни с [руководства по созданию модов](../en/modding.md).
 
 ## Поддержка проекта
 
@@ -133,7 +133,7 @@ Phobos пока недоступны в игре: их ещё предстоит
 ## Медиа
 
 <p>
-  <img src="docs/images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
+  <img src="../images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
   Канал Command &amp; Conquer Vietnam показал VERA20K.<br>
   <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">1 против 29 ИИ уровня Brutal на Arctic Circle 30</a><br>
   <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br>
@@ -141,7 +141,7 @@ Phobos пока недоступны в игре: их ещё предстоит
 </p>
 
 <p>
-  <img src="docs/images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
+  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
   Канал HaoJun Yang показал VERA20K.<br>
   <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 в VERA20K 0.41</a><br clear="all">
 </p>
@@ -173,30 +173,30 @@ Command & Conquer и Red Alert под GPL, World-Altering Editor, Final Alert, Y
 Phobos и многим другим.
 
 © 2026 Halvor Nikolai Rusten и участники проекта VERA20K.
-Проект распространяется под лицензией [GPLv3](LICENSE-GPL) с [дополнительными условиями](LEGAL.md#additional-terms).
+Проект распространяется под лицензией [GPLv3](../../LICENSE-GPL) с [дополнительными условиями](../../LEGAL.md#additional-terms).
 Для игры нужны файлы из собственной копии
 Red Alert 2: Yuri's Revenge.
 Command & Conquer и Red Alert — товарные знаки Electronic Arts Inc., а на скриншотах и значке
 приложения (красной звезде из Red Alert 2) показана игровая графика, принадлежащая Electronic Arts.
 VERA20K не связан с Electronic Arts и не одобрен компанией.
 
-This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
+This product includes software developed by the [Ares Contributors](../../LICENSES/Ares.txt).
 
-This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
+This product includes software developed by the [Phobos Developers](../en/phobos.md#original-project-and-authors).
 
-**Прочитай [юридическое уведомление](LEGAL.md), прежде чем распространять, продавать или форкать VERA20K.**
+**Прочитай [юридическое уведомление](../../LEGAL.md), прежде чем распространять, продавать или форкать VERA20K.**
 
 ## Документация
 
 - [Атлас документации](https://yuriplanet.github.io/vera20k/docs-atlas.html): просматривайте всю документацию в браузере по темам: геймплей, расширения, сборка, правила, интерфейс и сетевая игра.
-- [Предварительная версия на WebAssembly](docs/en/wasm.md): необязательная однопользовательская сборка, которая работает в браузере.
-- [Руководство по созданию модов](docs/en/modding.md): что моды могут и чего не могут и чем VERA20K отличается от оригинальной игры.
-- [Профили INI](docs/en/ini-roots.md): выбор файлов правил, графики и ИИ.
-- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) и [NPatch](docs/en/npatch.md): поддержка расширений и её ограничения.
-- [Обзор движка](docs/en/index.md): структура кода и то, как части движка работают вместе.
-- [Инструменты разработчика](tools/README.md): сборки, тесты и изучение игровых ресурсов.
-- [Тестирование карт](tools/map_observation.md): сценарии на скриптах, скриншоты и наблюдения за матчами.
-- [Сравнение с оригиналом](tools/native_oracle.md): сравнение поведения с оригинальной игрой.
-- [Работа с Ghidra](docs/en/ghidra-workflow.md): исследование оригинального движка.
+- [Предварительная версия на WebAssembly](../en/wasm.md): необязательная однопользовательская сборка, которая работает в браузере.
+- [Руководство по созданию модов](../en/modding.md): что моды могут и чего не могут и чем VERA20K отличается от оригинальной игры.
+- [Профили INI](../en/ini-roots.md): выбор файлов правил, графики и ИИ.
+- [Ares](../en/ares.md), [Phobos](../en/phobos.md) и [NPatch](../en/npatch.md): поддержка расширений и её ограничения.
+- [Обзор движка](../en/index.md): структура кода и то, как части движка работают вместе.
+- [Инструменты разработчика](../../tools/README.md): сборки, тесты и изучение игровых ресурсов.
+- [Тестирование карт](../../tools/map_observation.md): сценарии на скриптах, скриншоты и наблюдения за матчами.
+- [Сравнение с оригиналом](../../tools/native_oracle.md): сравнение поведения с оригинальной игрой.
+- [Работа с Ghidra](../en/ghidra-workflow.md): исследование оригинального движка.
 
-Перевод [README.md](README.md); поддерживайте его в соответствии с английской версией.
+Перевод [README.md](../../README.md); поддерживайте его в соответствии с английской версией.

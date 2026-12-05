@@ -1,7 +1,7 @@
-<img src="docs/images/new-conscirpt-hero-image.png" alt="VERA20K kapak görseli" width="100%">
+<img src="../images/new-conscirpt-hero-image.png" alt="VERA20K kapak görseli" width="100%">
 
 <p align="center" dir="ltr">
-  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl"><img src="docs/images/readme-arabic.svg" height="24" align="top" alt="العربية"></a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <strong>Türkçe</strong> · <a href="README.md" lang="en">English</a>
+  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl"><img src="../images/readme-arabic.svg" height="24" align="top" alt="العربية"></a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <strong>Türkçe</strong> · <a href="../../README.md" lang="en">English</a>
 </p>
 <p align="center" dir="ltr">
   <a href="https://discord.gg/kmjRUn5m5F"><img src="https://img.shields.io/badge/dynamic/xml?url=https://badgen.net/discord/online-members/kmjRUn5m5F&amp;query=substring-after%28/%2A/%40aria-label%2C%20%27%3A%20%27%29&amp;label=VERA20K%20Discord&amp;style=flat&amp;color=5865F2&amp;logo=discord&amp;logoColor=white&amp;cacheSeconds=3600" alt="Discord'a katılın" height="23" align="middle"></a>
@@ -20,7 +20,7 @@ Red Alert 2: Yuri's Revenge kopyanızı getirin.
 VERA20K oyuncular tarafından, oyuncular için yapılıyor ve projenin nereye gideceğine son sözü
 oyuncular söylüyor.
 
-<img src="docs/images/vera20k-screenshots.png" alt="VERA20K çatışma ayarları ekranı ve oyun içi görünüm" width="100%">
+<img src="../images/vera20k-screenshots.png" alt="VERA20K çatışma ayarları ekranı ve oyun içi görünüm" width="100%">
 
 ## İndir ve oyna
 
@@ -34,7 +34,7 @@ Nintendo Switch kullanıyorsanız chumenzuoguai'nin resmî olmayan [homebrew sü
 
 ## Durum
 
-Çatışma modu ile yerel ağ ve internet maçları çalışıyor. VERA20K'de diziliş emirleri, arazi deformasyonu ve RA2 modu gibi orijinal oyunda hiç olmayan özellikler de var. Modlar ve haritalar [Wasm modülleriyle](docs/en/wasm-modules/guide.md) kendi kodlarını da ekleyebilir. Kampanyalar henüz bitmedi. Sırada onları bitirmek, büyük savaşları eski bilgisayarlarda da akıcı hale getirmek ve yeni oyun modları ve özellikler eklemek var. Ayrıca hataları düzeltmek, rastgele harita oluşturucuyu geliştirmek ve özellikle çok oyunculu oyun için arayüzü iyileştirmek istiyoruz.
+Çatışma modu ile yerel ağ ve internet maçları çalışıyor. VERA20K'de diziliş emirleri, arazi deformasyonu ve RA2 modu gibi orijinal oyunda hiç olmayan özellikler de var. Modlar ve haritalar [Wasm modülleriyle](../en/wasm-modules/guide.md) kendi kodlarını da ekleyebilir. Kampanyalar henüz bitmedi. Sırada onları bitirmek, büyük savaşları eski bilgisayarlarda da akıcı hale getirmek ve yeni oyun modları ve özellikler eklemek var. Ayrıca hataları düzeltmek, rastgele harita oluşturucuyu geliştirmek ve özellikle çok oyunculu oyun için arayüzü iyileştirmek istiyoruz.
 
 ## Katkıda bulunma
 
@@ -62,7 +62,7 @@ Bu ayrım deterministik oynanışı destekler.
 
 Oklar veri akışını gösterir:
 
-![Uygulama simülasyona komut gönderir ve dünya durumunu alır; görüntülemeye çizim verilerini gönderir.](docs/images/architecture.tr.png)
+![Uygulama simülasyona komut gönderir ve dünya durumunu alır; görüntülemeye çizim verilerini gönderir.](../images/architecture.tr.png)
 
 ## Derleme ve çalıştırma
 
@@ -92,8 +92,8 @@ Oyun artık açılmalı. Geliştirirken ve test ederken iyi eğlenceler!
 ## Nasıl çalışıyoruz
 
 Kodun büyük bölümünü yapay zekâ kodlama ajanları yazıyor. Ajanlar özgün motoru Ghidra ile
-inceliyor, ardından davranışını Rust'a aktarıyor ve [karşılaştırma araçları](tools/native_oracle.md)
-ile oyun testleri kullanarak kontrol ediyor. Ajanlar [AGENTS.md](AGENTS.md) dosyasını izler.
+inceliyor, ardından davranışını Rust'a aktarıyor ve [karşılaştırma araçları](../../tools/native_oracle.md)
+ile oyun testleri kullanarak kontrol ediyor. Ajanlar [AGENTS.md](../../AGENTS.md) dosyasını izler.
 
 ## Özelleştirme
 
@@ -108,15 +108,15 @@ tercihlerinizi `VERA.INI` dosyasına kaydeder. VERA'ya özgü ayarlar `[VERA]` b
 - **Modlar:** **Options → Mods** içinde **Add Mod** indirdiğiniz bir modu kurar, **New Mod** ise kendi modunuzu başlatır. Her mod `Mods` içinde kendi klasörünü alır.
 - **Haritalar:** `.map`, `.mpr` veya `.yrm` dosyalarını `Maps` klasörüne koyarak çatışma modunda oynayabilirsiniz. Çevrim içi indirdiğiniz haritalar da oraya kaydedilir.
 - **Müzik:** WAV veya AUD dosyalarını `musics` klasörüne koyun ve oraya `[Music]` altında `enable=yes` yazan bir `music.ini` ekleyin. Şarkılarınız maçlarda oyunun müziğiyle birlikte çalar; `ExclusiveMode=yes` ile yalnızca sizinkiler çalar.
-- **HD grafik:** bir [HD grafik paketi](docs/en/hd-art.md) mod gibi kurulur ve seçilir. Ardından **Options** içinde **HD art** seçeneğini açın.
-- **Diller:** bir `vera20k.<language>.ini` dosyası yeni bir dil ekler veya oyunun metinlerini değiştirir. [Çeviri kılavuzuna](src/i18n/README.md) bakın.
+- **HD grafik:** bir [HD grafik paketi](../en/hd-art.md) mod gibi kurulur ve seçilir. Ardından **Options** içinde **HD art** seçeneğini açın.
+- **Diller:** bir `vera20k.<language>.ini` dosyası yeni bir dil ekler veya oyunun metinlerini değiştirir. [Çeviri kılavuzuna](../../src/i18n/README.md) bakın.
 
 Lobi ayarları, modlar ve haritalar maç kurallarını değiştirebilir. Modlar ve haritalar, INI
-dosyaları aracılığıyla VERA20K'nin desteklediği [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) ve [Kratos](docs/en/kratos.md)
+dosyaları aracılığıyla VERA20K'nin desteklediği [Ares](../en/ares.md), [Phobos](../en/phobos.md) ve [Kratos](../en/kratos.md)
 özelliklerini etkinleştirebilir. Bir mod, `ares.mix` dosyasını içeriyorsa Ares'i de etkinleştirir.
 Bazı Phobos özellikleri henüz taşınmadığı için oyunda yok.
 
-Kendi modunuzu yapmak için [mod yapım kılavuzuyla](docs/en/modding.md) başlayabilirsiniz.
+Kendi modunuzu yapmak için [mod yapım kılavuzuyla](../en/modding.md) başlayabilirsiniz.
 
 ## Destek
 
@@ -133,7 +133,7 @@ Katkıda bulunanlara ödeme yöntemleri:
 ## Medya
 
 <p>
-  <img src="docs/images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
+  <img src="../images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
   Command &amp; Conquer Vietnam kanalında VERA20K tanıtılıyor.<br>
   <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">Arctic Circle 30 haritasında 1 oyuncuya karşı 29 Brutal yapay zekâ</a><br>
   <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br>
@@ -141,7 +141,7 @@ Katkıda bulunanlara ödeme yöntemleri:
 </p>
 
 <p>
-  <img src="docs/images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
+  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
   HaoJun Yang kanalında VERA20K tanıtılıyor.<br>
   <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">VERA20K 0.41’de Red Alert 2</a><br clear="all">
 </p>
@@ -173,7 +173,7 @@ kaynak kodlarını GPL lisansıyla yayımlayan EA, World-Altering Editor, Final 
 Ares, Phobos ve daha nicelerine teşekkürler.
 
 Telif hakkı © 2026 Halvor Nikolai Rusten ve VERA20K'ya katkıda bulunanlar.
-[Ek koşullarla](LEGAL.md#additional-terms) birlikte [GPLv3](LICENSE-GPL) ile lisanslanmıştır.
+[Ek koşullarla](../../LEGAL.md#additional-terms) birlikte [GPLv3](../../LICENSE-GPL) ile lisanslanmıştır.
 Oyuncular Red Alert 2: Yuri's Revenge
 dosyalarını kendi oyun kopyalarından sağlar.
 Command & Conquer ve Red Alert, Electronic Arts Inc. şirketinin ticari markalarıdır.
@@ -181,23 +181,23 @@ Ekran görüntülerindeki ve uygulama simgesindeki (Red Alert 2'nin kırmızı y
 Electronic Arts'a aittir. VERA20K, Electronic Arts ile bağlantılı değildir ve Electronic Arts
 tarafından desteklenmemektedir.
 
-This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
+This product includes software developed by the [Ares Contributors](../../LICENSES/Ares.txt).
 
-This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
+This product includes software developed by the [Phobos Developers](../en/phobos.md#original-project-and-authors).
 
-**VERA20K'yı paylaşmadan, satmadan veya fork'lamadan önce [yasal bildirimi](LEGAL.md) okuyun.**
+**VERA20K'yı paylaşmadan, satmadan veya fork'lamadan önce [yasal bildirimi](../../LEGAL.md) okuyun.**
 
 ## Belgeler
 
 - [Belge Atlası](https://yuriplanet.github.io/vera20k/docs-atlas.html): tüm belgelere tarayıcıda oynanış, eklentiler, derleme, kurallar, arayüz ve çok oyunculu oyun gibi konulara göre göz atın.
-- [WebAssembly önizlemesi](docs/en/wasm.md): tarayıcıda çalışan, isteğe bağlı tek oyunculu bir derleme.
-- [Mod yapım kılavuzu](docs/en/modding.md): modların neleri yapıp neleri yapamayacağı ve VERA20K ile orijinal oyun arasındaki farklar.
-- [INI profilleri](docs/en/ini-roots.md): kural, grafik ve yapay zekâ dosyalarını seçme.
-- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) ve [NPatch](docs/en/npatch.md): eklenti desteği ve sınırlamaları.
-- [Motora genel bakış](docs/en/index.md): kodun düzeni ve motorun parçalarının nasıl bir araya geldiği.
-- [Geliştirici araçları](tools/README.md): derlemeler, testler ve oyun kaynaklarının incelenmesi.
-- [Harita testleri](tools/map_observation.md): betikli test senaryoları, ekran görüntüleri ve maç gözlemleri.
-- [Orijinalle karşılaştırmalar](tools/native_oracle.md): davranışı orijinal oyunla karşılaştırma.
-- [Ghidra iş akışı](docs/en/ghidra-workflow.md): orijinal motoru inceleme.
+- [WebAssembly önizlemesi](../en/wasm.md): tarayıcıda çalışan, isteğe bağlı tek oyunculu bir derleme.
+- [Mod yapım kılavuzu](../en/modding.md): modların neleri yapıp neleri yapamayacağı ve VERA20K ile orijinal oyun arasındaki farklar.
+- [INI profilleri](../en/ini-roots.md): kural, grafik ve yapay zekâ dosyalarını seçme.
+- [Ares](../en/ares.md), [Phobos](../en/phobos.md) ve [NPatch](../en/npatch.md): eklenti desteği ve sınırlamaları.
+- [Motora genel bakış](../en/index.md): kodun düzeni ve motorun parçalarının nasıl bir araya geldiği.
+- [Geliştirici araçları](../../tools/README.md): derlemeler, testler ve oyun kaynaklarının incelenmesi.
+- [Harita testleri](../../tools/map_observation.md): betikli test senaryoları, ekran görüntüleri ve maç gözlemleri.
+- [Orijinalle karşılaştırmalar](../../tools/native_oracle.md): davranışı orijinal oyunla karşılaştırma.
+- [Ghidra iş akışı](../en/ghidra-workflow.md): orijinal motoru inceleme.
 
-[README.md](README.md) dosyasının çevirisidir; lütfen İngilizce sürümle güncel tutun.
+[README.md](../../README.md) dosyasının çevirisidir; lütfen İngilizce sürümle güncel tutun.

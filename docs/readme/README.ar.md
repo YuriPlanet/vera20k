@@ -1,7 +1,7 @@
-<img src="docs/images/new-conscirpt-hero-image.png" alt="الصورة الرئيسية لمشروع VERA20K" width="100%">
+<img src="../images/new-conscirpt-hero-image.png" alt="الصورة الرئيسية لمشروع VERA20K" width="100%">
 
 <p align="center" dir="ltr">
-  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <strong lang="ar" dir="rtl"><picture><img src="docs/images/readme-arabic.svg#current" height="24" align="top" alt="العربية"></picture></strong> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
+  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <strong lang="ar" dir="rtl"><picture><img src="../images/readme-arabic.svg#current" height="24" align="top" alt="العربية"></picture></strong> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="../../README.md" lang="en">English</a>
 </p>
 <p align="center" dir="ltr">
   <a href="https://discord.gg/kmjRUn5m5F"><img src="https://img.shields.io/badge/dynamic/xml?url=https://badgen.net/discord/online-members/kmjRUn5m5F&amp;query=substring-after%28/%2A/%40aria-label%2C%20%27%3A%20%27%29&amp;label=VERA20K%20Discord&amp;style=flat&amp;color=5865F2&amp;logo=discord&amp;logoColor=white&amp;cacheSeconds=3600" alt="انضم إلى Discord" height="23" align="middle"></a>
@@ -19,7 +19,7 @@
 
 مشروع VERA20K من صنع اللاعبين ومن أجلهم، وللاعبين الكلمة الأخيرة في تحديد مساره.
 
-<img src="docs/images/vera20k-screenshots.png" alt="شاشة إعداد المناوشات ومشهد من اللعب في VERA20K" width="100%">
+<img src="../images/vera20k-screenshots.png" alt="شاشة إعداد المناوشات ومشهد من اللعب في VERA20K" width="100%">
 
 ## التنزيل واللعب
 
@@ -33,7 +33,7 @@
 
 ## الحالة
 
-يعمل طور المناوشات ومباريات الشبكة المحلية والإنترنت، وفي VERA20K بالفعل ميزات لم تكن في اللعبة الأصلية، مثل أوامر التشكيل وتشوّه التضاريس ووضع RA2. ويمكن للتعديلات والخرائط أيضًا إضافة شيفرتها الخاصة عبر [وحدات Wasm](docs/en/wasm-modules/guide.md). أما الحملات فلم تكتمل بعد. نريد بعد ذلك إكمالها، وجعل المعارك الكبيرة تعمل جيدًا على الأجهزة الأقدم، وإضافة أطوار لعب وميزات جديدة. ونريد أيضًا إصلاح الأخطاء، وتحسين مولّد الخرائط العشوائية، وتطوير الواجهة، خاصةً للعب الجماعي.
+يعمل طور المناوشات ومباريات الشبكة المحلية والإنترنت، وفي VERA20K بالفعل ميزات لم تكن في اللعبة الأصلية، مثل أوامر التشكيل وتشوّه التضاريس ووضع RA2. ويمكن للتعديلات والخرائط أيضًا إضافة شيفرتها الخاصة عبر [وحدات Wasm](../en/wasm-modules/guide.md). أما الحملات فلم تكتمل بعد. نريد بعد ذلك إكمالها، وجعل المعارك الكبيرة تعمل جيدًا على الأجهزة الأقدم، وإضافة أطوار لعب وميزات جديدة. ونريد أيضًا إصلاح الأخطاء، وتحسين مولّد الخرائط العشوائية، وتطوير الواجهة، خاصةً للعب الجماعي.
 
 ## المساهمة
 
@@ -59,7 +59,7 @@
 
 توضح الأسهم تدفق البيانات:
 
-![يرسل التطبيق الأوامر إلى المحاكاة التي تعيد حالة العالم، ويرسل بيانات الرسم إلى التصيير.](docs/images/architecture.ar.png)
+![يرسل التطبيق الأوامر إلى المحاكاة التي تعيد حالة العالم، ويرسل بيانات الرسم إلى التصيير.](../images/architecture.ar.png)
 
 ## البناء والتشغيل
 
@@ -91,8 +91,8 @@ cargo run --release --bin vera20k
 ## كيف نعمل
 
 يكتب معظم الكود وكلاء برمجة بالذكاء الاصطناعي، يستخدمون Ghidra لدراسة المحرك الأصلي،
-ثم ينقلون سلوكه إلى Rust ويتحققون منه باستخدام [أدوات المقارنة](tools/native_oracle.md) واختبارات اللعب.
-يتبع الوكلاء [AGENTS.md](AGENTS.md).
+ثم ينقلون سلوكه إلى Rust ويتحققون منه باستخدام [أدوات المقارنة](../../tools/native_oracle.md) واختبارات اللعب.
+يتبع الوكلاء [AGENTS.md](../../AGENTS.md).
 
 ## التخصيص
 
@@ -106,15 +106,15 @@ cargo run --release --bin vera20k
 - **التعديلات:** من **Options → Mods** يثبّت **Add Mod** تعديلًا نزّلته، ويبدأ **New Mod** تعديلًا خاصًا بك. لكل تعديل مجلده الخاص داخل `Mods`.
 - **الخرائط:** ضع ملفات `.map` أو `.mpr` أو `.yrm` في `Maps` لتلعبها في المناوشات. وتُحفظ هناك أيضًا الخرائط التي تنزّلها عبر الإنترنت.
 - **الموسيقى:** ضع ملفات WAV أو AUD في `musics`، وأضف هناك ملف `music.ini` فيه `enable=yes` تحت `[Music]`. ستُعزف أغانيك في المباريات إلى جانب موسيقى اللعبة، ومع `ExclusiveMode=yes` تُعزف أغانيك وحدها.
-- **الرسوم عالية الدقة:** تُثبَّت [حزمة الرسوم عالية الدقة](docs/en/hd-art.md) وتُختار مثل أي تعديل. ثم فعّل **HD art** من **Options**.
-- **اللغات:** يضيف ملف `vera20k.<language>.ini` لغة جديدة أو يغيّر نصوص اللعبة. راجع [دليل الترجمة](src/i18n/README.md).
+- **الرسوم عالية الدقة:** تُثبَّت [حزمة الرسوم عالية الدقة](../en/hd-art.md) وتُختار مثل أي تعديل. ثم فعّل **HD art** من **Options**.
+- **اللغات:** يضيف ملف `vera20k.<language>.ini` لغة جديدة أو يغيّر نصوص اللعبة. راجع [دليل الترجمة](../../src/i18n/README.md).
 
 يمكن لإعدادات الردهة والتعديلات والخرائط تغيير قواعد المباراة. ويمكن للتعديلات والخرائط استخدام
-ملفات INI لتفعيل ميزات [Ares](docs/en/ares.md) و[Phobos](docs/en/phobos.md) و[Kratos](docs/en/kratos.md) التي يدعمها VERA20K.
+ملفات INI لتفعيل ميزات [Ares](../en/ares.md) و[Phobos](../en/phobos.md) و[Kratos](../en/kratos.md) التي يدعمها VERA20K.
 كما يمكن للتعديل تفعيل Ares بتضمين ملف `ares.mix`. ولا تزال بعض ميزات Phobos غير متوفرة
 في اللعبة لأنها لم تُنقل بعد.
 
-لإنشاء تعديل خاص بك، ابدأ بقراءة [دليل التعديلات](docs/en/modding.md).
+لإنشاء تعديل خاص بك، ابدأ بقراءة [دليل التعديلات](../en/modding.md).
 
 ## الدعم
 
@@ -130,7 +130,7 @@ cargo run --release --bin vera20k
 ## إعلام
 
 <p>
-  <img src="docs/images/cnc-vietnam.webp" width="64" height="64" align="right" alt="Command &amp; Conquer Vietnam (YouTube)">
+  <img src="../images/cnc-vietnam.webp" width="64" height="64" align="right" alt="Command &amp; Conquer Vietnam (YouTube)">
   تسلّط قناة Command &amp; Conquer Vietnam الضوء على VERA20K.<br>
   <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">1 ضد 29 خصمًا من مستوى Brutal على خريطة Arctic Circle 30</a><br>
   <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br>
@@ -138,7 +138,7 @@ cargo run --release --bin vera20k
 </p>
 
 <p>
-  <img src="docs/images/haojun0823.webp" width="64" height="64" align="right" alt="HaoJun Yang">
+  <img src="../images/haojun0823.webp" width="64" height="64" align="right" alt="HaoJun Yang">
   تسلّط قناة HaoJun Yang الضوء على VERA20K.<br>
   <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 في VERA20K 0.41</a><br clear="all">
 </p>
@@ -170,31 +170,31 @@ cargo run --release --bin vera20k
 وYRpp وAres وPhobos وكثيرين غيرهم.
 
 حقوق النشر © 2026 Halvor Nikolai Rusten والمساهمون في VERA20K.
-المشروع مرخّص بموجب [GPLv3](LICENSE-GPL) مع [شروط إضافية](LEGAL.md#additional-terms).
+المشروع مرخّص بموجب [GPLv3](../../LICENSE-GPL) مع [شروط إضافية](../../LEGAL.md#additional-terms).
 على اللاعبين توفير ملفات اللعبة من نسختهم الخاصة من Red Alert 2: Yuri's Revenge. تُعد
 Command & Conquer وRed Alert علامتين تجاريتين لشركة Electronic Arts Inc.، وتعرض لقطات الشاشة
 وأيقونة التطبيق، أي النجمة الحمراء من Red Alert 2، رسومات من اللعبة تملكها Electronic Arts.
 لا يتبع VERA20K شركة Electronic Arts ولا يحظى بتأييدها.
 
-This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
+This product includes software developed by the [Ares Contributors](../../LICENSES/Ares.txt).
 
-This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
+This product includes software developed by the [Phobos Developers](../en/phobos.md#original-project-and-authors).
 
-**اقرأ [الإشعار القانوني](LEGAL.md) قبل أن تشارك VERA20K أو تبيعه أو تنشئ نسخة متفرعة منه.**
+**اقرأ [الإشعار القانوني](../../LEGAL.md) قبل أن تشارك VERA20K أو تبيعه أو تنشئ نسخة متفرعة منه.**
 
 ## التوثيق
 
 - [أطلس التوثيق](https://yuriplanet.github.io/vera20k/docs-atlas.html): تصفح جميع الوثائق في المتصفح حسب الموضوع: طريقة اللعب، الإضافات، البناء، القواعد، الواجهة واللعب الجماعي.
-- [معاينة WebAssembly](docs/en/wasm.md): بنية اختيارية للعب الفردي تعمل في المتصفح.
-- [دليل التعديلات](docs/en/modding.md): ما تستطيع التعديلات فعله وما لا تستطيعه، وكيف يختلف VERA20K عن اللعبة الأصلية.
-- [ملفات تعريف INI](docs/en/ini-roots.md): اختيار ملفات القواعد والرسوم والذكاء الاصطناعي.
-- [Ares](docs/en/ares.md) و[Phobos](docs/en/phobos.md) و[NPatch](docs/en/npatch.md): دعم الإضافات وحدوده.
-- [نظرة عامة على المحرك](docs/en/index.md): تنظيم الشيفرة وكيف تترابط أجزاء المحرك.
-- [أدوات المطورين](tools/README.md): البناء والاختبارات وفحص موارد اللعبة.
-- [اختبار الخرائط](tools/map_observation.md): سيناريوهات مبرمجة ولقطات شاشة وملاحظات عن المباريات.
-- [المقارنة مع الأصل](tools/native_oracle.md): مقارنة السلوك مع اللعبة الأصلية.
-- [سير العمل في Ghidra](docs/en/ghidra-workflow.md): فحص المحرك الأصلي.
+- [معاينة WebAssembly](../en/wasm.md): بنية اختيارية للعب الفردي تعمل في المتصفح.
+- [دليل التعديلات](../en/modding.md): ما تستطيع التعديلات فعله وما لا تستطيعه، وكيف يختلف VERA20K عن اللعبة الأصلية.
+- [ملفات تعريف INI](../en/ini-roots.md): اختيار ملفات القواعد والرسوم والذكاء الاصطناعي.
+- [Ares](../en/ares.md) و[Phobos](../en/phobos.md) و[NPatch](../en/npatch.md): دعم الإضافات وحدوده.
+- [نظرة عامة على المحرك](../en/index.md): تنظيم الشيفرة وكيف تترابط أجزاء المحرك.
+- [أدوات المطورين](../../tools/README.md): البناء والاختبارات وفحص موارد اللعبة.
+- [اختبار الخرائط](../../tools/map_observation.md): سيناريوهات مبرمجة ولقطات شاشة وملاحظات عن المباريات.
+- [المقارنة مع الأصل](../../tools/native_oracle.md): مقارنة السلوك مع اللعبة الأصلية.
+- [سير العمل في Ghidra](../en/ghidra-workflow.md): فحص المحرك الأصلي.
 
-ترجمة لـ [README.md](README.md)؛ يُرجى تحديثها مع النسخة الإنجليزية.
+ترجمة لـ [README.md](../../README.md)؛ يُرجى تحديثها مع النسخة الإنجليزية.
 
 </div>

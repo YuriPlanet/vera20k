@@ -1,7 +1,7 @@
-<img src="docs/images/new-conscirpt-hero-image.png" alt="ภาพหน้าปก VERA20K" width="100%">
+<img src="../images/new-conscirpt-hero-image.png" alt="ภาพหน้าปก VERA20K" width="100%">
 
 <p align="center" dir="ltr">
-  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl"><img src="docs/images/readme-arabic.svg" height="24" align="top" alt="العربية"></a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <strong>ไทย</strong> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
+  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl"><img src="../images/readme-arabic.svg" height="24" align="top" alt="العربية"></a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <strong>ไทย</strong> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="../../README.md" lang="en">English</a>
 </p>
 <p align="center" dir="ltr">
   <a href="https://discord.gg/kmjRUn5m5F"><img src="https://img.shields.io/badge/dynamic/xml?url=https://badgen.net/discord/online-members/kmjRUn5m5F&amp;query=substring-after%28/%2A/%40aria-label%2C%20%27%3A%20%27%29&amp;label=VERA20K%20Discord&amp;style=flat&amp;color=5865F2&amp;logo=discord&amp;logoColor=white&amp;cacheSeconds=3600" alt="เข้าร่วม Discord" height="23" align="middle"></a>
@@ -18,7 +18,7 @@ VERA20K คือโครงการที่ขับเคลื่อนโ
 
 VERA20K สร้างโดยเกมเมอร์ เพื่อเกมเมอร์ และเกมเมอร์คือผู้ตัดสินใจขั้นสุดท้ายว่าโครงการจะไปในทิศทางใด
 
-<img src="docs/images/vera20k-screenshots.png" alt="หน้าตั้งค่าการต่อสู้และภาพขณะเล่น VERA20K" width="100%">
+<img src="../images/vera20k-screenshots.png" alt="หน้าตั้งค่าการต่อสู้และภาพขณะเล่น VERA20K" width="100%">
 
 ## ดาวน์โหลดและเล่น
 
@@ -32,7 +32,7 @@ VERA20K สร้างโดยเกมเมอร์ เพื่อเก�
 
 ## สถานะ
 
-โหมด Skirmish และการเล่นผ่าน LAN หรือออนไลน์เล่นได้แล้ว และตอนนี้ VERA20K มีฟีเจอร์ที่เกมต้นฉบับไม่เคยมี เช่น คำสั่งจัดแถว การเปลี่ยนรูปภูมิประเทศ และโหมด RA2 ม็อดและแผนที่ยังใช้ [โมดูล Wasm](docs/en/wasm-modules/guide.md) เพิ่มโค้ดของตัวเองได้ด้วย แคมเปญยังไม่เสร็จ ต่อไปเราอยากทำแคมเปญให้เสร็จ ทำให้การรบขนาดใหญ่ลื่นไหลบนพีซีรุ่นเก่า และเพิ่มโหมดเกมและฟีเจอร์ใหม่ ๆ นอกจากนี้เรายังอยากแก้บั๊ก ปรับปรุงตัวสร้างแผนที่สุ่ม และทำ UI ให้ดีขึ้น โดยเฉพาะสำหรับการเล่นหลายคน
+โหมด Skirmish และการเล่นผ่าน LAN หรือออนไลน์เล่นได้แล้ว และตอนนี้ VERA20K มีฟีเจอร์ที่เกมต้นฉบับไม่เคยมี เช่น คำสั่งจัดแถว การเปลี่ยนรูปภูมิประเทศ และโหมด RA2 ม็อดและแผนที่ยังใช้ [โมดูล Wasm](../en/wasm-modules/guide.md) เพิ่มโค้ดของตัวเองได้ด้วย แคมเปญยังไม่เสร็จ ต่อไปเราอยากทำแคมเปญให้เสร็จ ทำให้การรบขนาดใหญ่ลื่นไหลบนพีซีรุ่นเก่า และเพิ่มโหมดเกมและฟีเจอร์ใหม่ ๆ นอกจากนี้เรายังอยากแก้บั๊ก ปรับปรุงตัวสร้างแผนที่สุ่ม และทำ UI ให้ดีขึ้น โดยเฉพาะสำหรับการเล่นหลายคน
 
 ## ร่วมพัฒนา
 
@@ -58,7 +58,7 @@ VERA20K สร้างโดยเกมเมอร์ เพื่อเก�
 
 ลูกศรแสดงการไหลของข้อมูล:
 
-![แอปพลิเคชันส่งคำสั่งไปยังการจำลองและรับสถานะของโลกกลับมา แล้วส่งข้อมูลการวาดไปยังการเรนเดอร์](docs/images/architecture.th.png)
+![แอปพลิเคชันส่งคำสั่งไปยังการจำลองและรับสถานะของโลกกลับมา แล้วส่งข้อมูลการวาดไปยังการเรนเดอร์](../images/architecture.th.png)
 
 ## บิลด์และรัน
 
@@ -86,8 +86,8 @@ cargo run --release --bin vera20k
 ## วิธีทำงานของเรา
 
 โค้ดส่วนใหญ่เขียนโดยเอเจนต์ AI ซึ่งใช้ Ghidra ศึกษาเอนจินต้นฉบับ
-แล้วนำพฤติกรรมของมันมาเขียนใน Rust และตรวจสอบด้วย[เครื่องมือเปรียบเทียบ](tools/native_oracle.md)
-และการทดลองเล่น เอเจนต์ทำตาม [AGENTS.md](AGENTS.md)
+แล้วนำพฤติกรรมของมันมาเขียนใน Rust และตรวจสอบด้วย[เครื่องมือเปรียบเทียบ](../../tools/native_oracle.md)
+และการทดลองเล่น เอเจนต์ทำตาม [AGENTS.md](../../AGENTS.md)
 
 ## การปรับแต่ง
 
@@ -98,12 +98,12 @@ VERA20K ใช้กติกาของ Yuri's Revenge ภาคต้นฉ�
 - **ม็อด:** ใน **Options → Mods** ปุ่ม **Add Mod** จะติดตั้งม็อดที่คุณดาวน์โหลดมา และ **New Mod** จะเริ่มม็อดของคุณเอง ม็อดแต่ละตัวมีโฟลเดอร์ของตัวเองใน `Mods`
 - **แผนที่:** วางไฟล์ `.map` `.mpr` หรือ `.yrm` ไว้ใน `Maps` เพื่อเล่นในโหมด Skirmish แผนที่ที่ดาวน์โหลดจากออนไลน์ก็จะถูกบันทึกไว้ที่นั่นด้วย
 - **เพลง:** วางไฟล์ WAV หรือ AUD ไว้ใน `musics` แล้วเพิ่มไฟล์ `music.ini` ไว้ในโฟลเดอร์นั้น โดยใส่ `enable=yes` ใต้ `[Music]` เพลงของคุณจะเล่นในแมตช์ร่วมกับเพลงของเกม ถ้าตั้ง `ExclusiveMode=yes` จะเล่นเฉพาะเพลงของคุณ
-- **ภาพ HD:** [แพ็กภาพ HD](docs/en/hd-art.md) ติดตั้งและเลือกใช้แบบเดียวกับม็อด จากนั้นเปิด **HD art** ใน **Options**
-- **ภาษา:** ไฟล์ `vera20k.<language>.ini` ใช้เพิ่มภาษาหรือเปลี่ยนข้อความในเกม ดู[คู่มือการแปล](src/i18n/README.md)
+- **ภาพ HD:** [แพ็กภาพ HD](../en/hd-art.md) ติดตั้งและเลือกใช้แบบเดียวกับม็อด จากนั้นเปิด **HD art** ใน **Options**
+- **ภาษา:** ไฟล์ `vera20k.<language>.ini` ใช้เพิ่มภาษาหรือเปลี่ยนข้อความในเกม ดู[คู่มือการแปล](../../src/i18n/README.md)
 
-การตั้งค่าล็อบบี้ ม็อด และแผนที่สามารถเปลี่ยนกติกาของแต่ละแมตช์ได้ ม็อดและแผนที่เปิดใช้ฟีเจอร์ของ [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) และ [Kratos](docs/en/kratos.md) ที่ VERA20K รองรับได้ผ่านไฟล์ INI ม็อดยังเปิดใช้ Ares ได้โดยใส่ไฟล์ `ares.mix` มาด้วย ฟีเจอร์บางอย่างของ Phobos ยังไม่มีในเกม เพราะยังไม่ได้พอร์ต
+การตั้งค่าล็อบบี้ ม็อด และแผนที่สามารถเปลี่ยนกติกาของแต่ละแมตช์ได้ ม็อดและแผนที่เปิดใช้ฟีเจอร์ของ [Ares](../en/ares.md), [Phobos](../en/phobos.md) และ [Kratos](../en/kratos.md) ที่ VERA20K รองรับได้ผ่านไฟล์ INI ม็อดยังเปิดใช้ Ares ได้โดยใส่ไฟล์ `ares.mix` มาด้วย ฟีเจอร์บางอย่างของ Phobos ยังไม่มีในเกม เพราะยังไม่ได้พอร์ต
 
-ถ้าอยากสร้างม็อดเอง เริ่มได้จาก[คู่มือการทำม็อด](docs/en/modding.md)
+ถ้าอยากสร้างม็อดเอง เริ่มได้จาก[คู่มือการทำม็อด](../en/modding.md)
 
 ## สนับสนุนโครงการ
 
@@ -119,7 +119,7 @@ VERA20K ใช้กติกาของ Yuri's Revenge ภาคต้นฉ�
 ## สื่อ
 
 <p>
-  <img src="docs/images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
+  <img src="../images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
   ช่อง Command &amp; Conquer Vietnam นำเสนอ VERA20K<br>
   <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">1 ปะทะ AI ระดับ Brutal 29 ฝ่ายบน Arctic Circle 30</a><br>
   <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br>
@@ -127,7 +127,7 @@ VERA20K ใช้กติกาของ Yuri's Revenge ภาคต้นฉ�
 </p>
 
 <p>
-  <img src="docs/images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
+  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
   ช่อง HaoJun Yang นำเสนอ VERA20K<br>
   <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 ใน VERA20K 0.41</a><br clear="all">
 </p>
@@ -159,29 +159,29 @@ Command & Conquer และ Red Alert ภายใต้ GPL, World-Altering Edi
 และอีกหลายโครงการ
 
 ลิขสิทธิ์ © 2026 Halvor Nikolai Rusten และผู้ร่วมพัฒนา VERA20K
-เผยแพร่ภายใต้สัญญาอนุญาต [GPLv3](LICENSE-GPL) พร้อม[ข้อกำหนดเพิ่มเติม](LEGAL.md#additional-terms)
+เผยแพร่ภายใต้สัญญาอนุญาต [GPLv3](../../LICENSE-GPL) พร้อม[ข้อกำหนดเพิ่มเติม](../../LEGAL.md#additional-terms)
 ผู้เล่นต้องใช้ไฟล์เกมจาก Red Alert 2: Yuri's Revenge ฉบับที่ตนเป็นเจ้าของ
 Command & Conquer และ Red Alert เป็นเครื่องหมายการค้าของ Electronic Arts Inc.
 ภาพหน้าจอและไอคอนแอป (ดาวแดงของ Red Alert 2) แสดงงานภาพจากเกมที่เป็นของ Electronic Arts
 VERA20K ไม่มีความเกี่ยวข้องกับ Electronic Arts และไม่ได้รับการรับรองจาก Electronic Arts
 
-This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
+This product includes software developed by the [Ares Contributors](../../LICENSES/Ares.txt).
 
-This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
+This product includes software developed by the [Phobos Developers](../en/phobos.md#original-project-and-authors).
 
-**โปรดอ่าน[ประกาศทางกฎหมาย](LEGAL.md)ก่อนแชร์ ขาย หรือ fork VERA20K**
+**โปรดอ่าน[ประกาศทางกฎหมาย](../../LEGAL.md)ก่อนแชร์ ขาย หรือ fork VERA20K**
 
 ## เอกสาร
 
 - [แผนที่เอกสาร](https://yuriplanet.github.io/vera20k/docs-atlas.html): เรียกดูเอกสารทั้งหมดในเบราว์เซอร์ตามหัวข้อ: การเล่นเกม ส่วนขยาย การบิลด์ กฎ อินเทอร์เฟซ และการเล่นหลายผู้เล่น
-- [รุ่นทดลอง WebAssembly](docs/en/wasm.md): บิลด์สำหรับผู้เล่นคนเดียวแบบเลือกใช้ได้ ซึ่งทำงานในเบราว์เซอร์
-- [คู่มือการทำม็อด](docs/en/modding.md): สิ่งที่ม็อดทำได้และทำไม่ได้ และ VERA20K แตกต่างจากเกมต้นฉบับอย่างไร
-- [โปรไฟล์ INI](docs/en/ini-roots.md): การเลือกไฟล์กฎ ไฟล์ art และไฟล์ AI
-- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) และ [NPatch](docs/en/npatch.md): การรองรับส่วนขยายและข้อจำกัด
-- [ภาพรวมของเอนจิน](docs/en/index.md): โครงสร้างโค้ดและการทำงานร่วมกันของส่วนต่าง ๆ ในเอนจิน
-- [เครื่องมือสำหรับนักพัฒนา](tools/README.md): การบิลด์ การทดสอบ และการตรวจสอบทรัพยากรเกม
-- [การทดสอบแผนที่](tools/map_observation.md): ฉากทดสอบที่ใช้สคริปต์ ภาพหน้าจอ และการสังเกตการณ์แมตช์
-- [การเปรียบเทียบกับต้นฉบับ](tools/native_oracle.md): การเปรียบเทียบพฤติกรรมกับเกมต้นฉบับ
-- [ขั้นตอนการทำงานกับ Ghidra](docs/en/ghidra-workflow.md): การศึกษาเอนจินต้นฉบับ
+- [รุ่นทดลอง WebAssembly](../en/wasm.md): บิลด์สำหรับผู้เล่นคนเดียวแบบเลือกใช้ได้ ซึ่งทำงานในเบราว์เซอร์
+- [คู่มือการทำม็อด](../en/modding.md): สิ่งที่ม็อดทำได้และทำไม่ได้ และ VERA20K แตกต่างจากเกมต้นฉบับอย่างไร
+- [โปรไฟล์ INI](../en/ini-roots.md): การเลือกไฟล์กฎ ไฟล์ art และไฟล์ AI
+- [Ares](../en/ares.md), [Phobos](../en/phobos.md) และ [NPatch](../en/npatch.md): การรองรับส่วนขยายและข้อจำกัด
+- [ภาพรวมของเอนจิน](../en/index.md): โครงสร้างโค้ดและการทำงานร่วมกันของส่วนต่าง ๆ ในเอนจิน
+- [เครื่องมือสำหรับนักพัฒนา](../../tools/README.md): การบิลด์ การทดสอบ และการตรวจสอบทรัพยากรเกม
+- [การทดสอบแผนที่](../../tools/map_observation.md): ฉากทดสอบที่ใช้สคริปต์ ภาพหน้าจอ และการสังเกตการณ์แมตช์
+- [การเปรียบเทียบกับต้นฉบับ](../../tools/native_oracle.md): การเปรียบเทียบพฤติกรรมกับเกมต้นฉบับ
+- [ขั้นตอนการทำงานกับ Ghidra](../en/ghidra-workflow.md): การศึกษาเอนจินต้นฉบับ
 
-แปลจาก [README.md](README.md) โปรดปรับปรุงให้ตรงกับฉบับภาษาอังกฤษเสมอ
+แปลจาก [README.md](../../README.md) โปรดปรับปรุงให้ตรงกับฉบับภาษาอังกฤษเสมอ

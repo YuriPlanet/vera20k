@@ -1,7 +1,7 @@
-<img src="docs/images/new-conscirpt-hero-image.png" alt="VERA20K 横幅" width="100%">
+<img src="../images/new-conscirpt-hero-image.png" alt="VERA20K 横幅" width="100%">
 
 <p align="center" dir="ltr">
-  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <strong>简体中文</strong> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl"><img src="docs/images/readme-arabic.svg" height="24" align="top" alt="العربية"></a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
+  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <strong>简体中文</strong> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl"><img src="../images/readme-arabic.svg" height="24" align="top" alt="العربية"></a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="../../README.md" lang="en">English</a>
 </p>
 <p align="center" dir="ltr">
   <a href="https://discord.gg/kmjRUn5m5F"><img src="https://img.shields.io/badge/dynamic/xml?url=https://badgen.net/discord/online-members/kmjRUn5m5F&amp;query=substring-after%28/%2A/%40aria-label%2C%20%27%3A%20%27%29&amp;label=VERA20K%20Discord&amp;style=flat&amp;color=5865F2&amp;logo=discord&amp;logoColor=white&amp;cacheSeconds=3600" alt="加入 Discord" height="23" align="middle"></a>
@@ -17,7 +17,7 @@ VERA20K 是一个由社区主导、对原版引擎 `gamemd.exe` 进行重写的�
 
 VERA20K 由玩家打造、为玩家而做，项目的方向由玩家说了算。
 
-<img src="docs/images/vera20k-screenshots.png" alt="VERA20K 遭遇战设置界面和游戏画面" width="100%">
+<img src="../images/vera20k-screenshots.png" alt="VERA20K 遭遇战设置界面和游戏画面" width="100%">
 
 ## 下载与游玩
 
@@ -31,7 +31,7 @@ VERA20K 由玩家打造、为玩家而做，项目的方向由玩家说了算。
 
 ## 现状
 
-遭遇战、局域网和在线对战都已经能玩，VERA20K 还有不少原版没有的功能，比如阵型指令、地形变形和 RA2 模式。模组和地图还可以用 [Wasm 模块](docs/en/wasm-modules/guide.zh-CN.md)加入自己的代码。战役还没做完。接下来我们想把战役做完，让大规模战斗在旧电脑上也能流畅运行，再加入新的游戏模式和功能。我们还想修复 bug，改进随机地图生成器，并把界面做得更好，尤其是多人游戏的界面。
+遭遇战、局域网和在线对战都已经能玩，VERA20K 还有不少原版没有的功能，比如阵型指令、地形变形和 RA2 模式。模组和地图还可以用 [Wasm 模块](../zh-CN/wasm-modules/guide.md)加入自己的代码。战役还没做完。接下来我们想把战役做完，让大规模战斗在旧电脑上也能流畅运行，再加入新的游戏模式和功能。我们还想修复 bug，改进随机地图生成器，并把界面做得更好，尤其是多人游戏的界面。
 
 ## 参与贡献
 
@@ -57,7 +57,7 @@ VERA20K 由玩家打造、为玩家而做，项目的方向由玩家说了算。
 
 箭头表示数据流向：
 
-![应用层向模拟层发送指令并接收世界状态，再向渲染层发送绘制数据。](docs/images/architecture.zh-CN.png)
+![应用层向模拟层发送指令并接收世界状态，再向渲染层发送绘制数据。](../images/architecture.zh-CN.png)
 
 ## 编译与运行
 
@@ -86,7 +86,7 @@ cargo run --release --bin vera20k
 ## 我们如何开发
 
 大部分代码由 AI 编程助手编写。它们用 Ghidra 研究原版引擎，再将其行为移植到 Rust，
-通过[对比工具](tools/native_oracle.md)和实际游玩进行检查。AI 助手遵循 [AGENTS.md](AGENTS.md)。
+通过[对比工具](../../tools/native_oracle.md)和实际游玩进行检查。AI 助手遵循 [AGENTS.md](../../AGENTS.md)。
 
 <!-- Chinese-only section: intentionally absent from README.md and the other translations. -->
 ## 致中国玩家和开发者
@@ -106,12 +106,12 @@ VERA20K 默认使用《尤里的复仇》原版规则。你可以在 **Options**
 - **模组：** 在 **Options → Mods** 中，**Add Mod** 可以安装你下载的模组，**New Mod** 可以开始制作你自己的模组。每个模组在 `Mods` 中都有自己的文件夹。
 - **地图：** 把 `.map`、`.mpr` 或 `.yrm` 文件放进 `Maps`，即可在遭遇战中游玩。在线下载的地图也会保存在这里。
 - **音乐：** 把 WAV 或 AUD 文件放进 `musics`，并在其中添加 `music.ini`，在 `[Music]` 下写入 `enable=yes`。你的音乐会在对局中与游戏音乐一起播放；设置 `ExclusiveMode=yes` 则只播放你的音乐。
-- **高清美术：** [高清美术包](docs/en/hd-art.md)的安装和选择方式与模组相同。之后在 **Options** 中开启 **HD art**。
-- **语言：** `vera20k.<language>.ini` 文件可以添加语言或修改游戏文本。参见[翻译指南](src/i18n/README.md)。
+- **高清美术：** [高清美术包](../en/hd-art.md)的安装和选择方式与模组相同。之后在 **Options** 中开启 **HD art**。
+- **语言：** `vera20k.<language>.ini` 文件可以添加语言或修改游戏文本。参见[翻译指南](../../src/i18n/README.md)。
 
-大厅设置、模组和地图都能改变对局规则。模组和地图可以通过 INI 文件启用 VERA20K 支持的 [Ares](docs/en/ares.md)、[Phobos](docs/en/phobos.md) 和 [Kratos](docs/zh-CN/kratos.md) 功能。模组也可以通过附带 `ares.mix` 来启用 Ares。部分 Phobos 功能尚未移植，游戏中暂时没有。
+大厅设置、模组和地图都能改变对局规则。模组和地图可以通过 INI 文件启用 VERA20K 支持的 [Ares](../en/ares.md)、[Phobos](../en/phobos.md) 和 [Kratos](../zh-CN/kratos.md) 功能。模组也可以通过附带 `ares.mix` 来启用 Ares。部分 Phobos 功能尚未移植，游戏中暂时没有。
 
-想制作自己的模组，可以从[模组制作指南](docs/en/modding.md)开始。
+想制作自己的模组，可以从[模组制作指南](../en/modding.md)开始。
 
 ## 支持项目
 
@@ -127,7 +127,7 @@ VERA20K 默认使用《尤里的复仇》原版规则。你可以在 **Options**
 ## 媒体
 
 <p>
-  <img src="docs/images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
+  <img src="../images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
   Command &amp; Conquer Vietnam 频道介绍了 VERA20K。<br>
   <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">Arctic Circle 30：1 对 29 个冷酷 AI</a><br>
   <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br>
@@ -135,7 +135,7 @@ VERA20K 默认使用《尤里的复仇》原版规则。你可以在 **Options**
 </p>
 
 <p>
-  <img src="docs/images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
+  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
   HaoJun Yang 频道介绍了 VERA20K。<br>
   <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">在 VERA20K 0.41 中玩《红色警戒 2》</a><br clear="all">
 </p>
@@ -166,30 +166,30 @@ VERA20K 默认使用《尤里的复仇》原版规则。你可以在 **Options**
 《命令与征服》和《红色警戒》源码、World-Altering Editor、Final Alert、YRpp、Ares、Phobos，
 以及其他为此做出贡献的项目和社区。
 
-版权所有 © 2026 Halvor Nikolai Rusten 及 VERA20K 贡献者。本项目采用 [GPLv3](LICENSE-GPL) 许可证，并附有[附加条款](LEGAL.md#additional-terms)。
+版权所有 © 2026 Halvor Nikolai Rusten 及 VERA20K 贡献者。本项目采用 [GPLv3](../../LICENSE-GPL) 许可证，并附有[附加条款](../../LEGAL.md#additional-terms)。
 玩家需自行提供《红色警戒2：尤里的复仇》的游戏文件。
 Command & Conquer 和 Red Alert 是 Electronic Arts Inc. 的商标，截图和应用图标（《红色警戒2》的红星）中的游戏美术资源归 Electronic Arts 所有。
 VERA20K 与 Electronic Arts 无隶属关系，也未获其认可。
 
-This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
+This product includes software developed by the [Ares Contributors](../../LICENSES/Ares.txt).
 
-This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
+This product includes software developed by the [Phobos Developers](../en/phobos.md#original-project-and-authors).
 
-This product includes software developed by the [Kratos Authors](docs/zh-CN/kratos.md).
+This product includes software developed by the [Kratos Authors](../zh-CN/kratos.md).
 
-**在分享、出售或复刻（fork）VERA20K 之前，请先阅读[法律声明](LEGAL.md)。**
+**在分享、出售或复刻（fork）VERA20K 之前，请先阅读[法律声明](../../LEGAL.md)。**
 
 ## 文档
 
 - [文档地形图](https://yuriplanet.github.io/vera20k/docs-atlas.html)：按玩法、扩展、构建、规则、界面与联机等主题，在线浏览全部文档。
-- [WebAssembly 预览版](docs/wasm.zh-CN.md)：在浏览器中运行的可选单人版本。
-- [模组制作指南](docs/en/modding.md)：模组能做什么、不能做什么，以及 VERA20K 与原版游戏的区别。
-- [INI 配置方案](docs/en/ini-roots.md)：选择规则、美术和 AI 文件。
-- [Ares](docs/en/ares.md)、[Phobos](docs/en/phobos.md)、[Kratos](docs/zh-CN/kratos.md) 和 [NPatch](docs/en/npatch.md)：扩展的支持情况与限制。
-- [引擎概览](docs/en/index.md)：代码结构以及引擎各部分如何协同工作。
-- [开发者工具](tools/README.md)：构建、测试和资源检查。
-- [地图测试](tools/map_observation.md)：脚本化场景、截图和对局观察。
-- [原版对比](tools/native_oracle.md)：将行为与原版游戏进行对比。
-- [Ghidra 工作流程](docs/en/ghidra-workflow.md)：分析原版引擎。
+- [WebAssembly 预览版](../zh-CN/wasm.md)：在浏览器中运行的可选单人版本。
+- [模组制作指南](../en/modding.md)：模组能做什么、不能做什么，以及 VERA20K 与原版游戏的区别。
+- [INI 配置方案](../en/ini-roots.md)：选择规则、美术和 AI 文件。
+- [Ares](../en/ares.md)、[Phobos](../en/phobos.md)、[Kratos](../zh-CN/kratos.md) 和 [NPatch](../en/npatch.md)：扩展的支持情况与限制。
+- [引擎概览](../en/index.md)：代码结构以及引擎各部分如何协同工作。
+- [开发者工具](../../tools/README.md)：构建、测试和资源检查。
+- [地图测试](../../tools/map_observation.md)：脚本化场景、截图和对局观察。
+- [原版对比](../../tools/native_oracle.md)：将行为与原版游戏进行对比。
+- [Ghidra 工作流程](../en/ghidra-workflow.md)：分析原版引擎。
 
-本文件译自 [README.md](README.md)，请与英文版保持同步。
+本文件译自 [README.md](../../README.md)，请与英文版保持同步。

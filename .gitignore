@@ -58,6 +58,7 @@ Thumbs.db
 !/docs/atlas-data.json
 !/docs/docs-atlas.html
 !/docs/examples/
+!/docs/readme/
 !/docs/ar/
 !/docs/de/
 !/docs/ru/
@@ -92,17 +93,6 @@ tools/vendor-eval/
 
 /*.md
 !/README.md
-!/README.sv.md
-!/README.de.md
-!/README.zh-CN.md
-!/README.zh-TW.md
-!/README.ar.md
-!/README.es.md
-!/README.ko.md
-!/README.ru.md
-!/README.th.md
-!/README.tr.md
-!/README.vi.md
 !/LEGAL.md
 # Kept visible: a root CLAUDE.md would stop Claude Code reading AGENTS.md.
 !/CLAUDE.md

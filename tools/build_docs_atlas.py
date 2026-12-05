@@ -328,7 +328,7 @@ def check_links(path: Path, text: str, base: Path):
 def main():
     global BUILD_ID
     files = sorted(p for p in ROOT.rglob("*.md")
-                   if not ({"images", "examples"} & set(p.parts))
+                   if not ({"images", "examples", "readme"} & set(p.parts))
                    and p.relative_to(ROOT).as_posix() != "index.md")
 
     # A content digest keeps unchanged rebuilds byte-identical, while a docs or

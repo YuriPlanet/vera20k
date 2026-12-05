@@ -1,7 +1,7 @@
-<img src="docs/images/new-conscirpt-hero-image.png" alt="Ảnh bìa VERA20K" width="100%">
+<img src="../images/new-conscirpt-hero-image.png" alt="Ảnh bìa VERA20K" width="100%">
 
 <p align="center" dir="ltr">
-  <strong>Tiếng Việt</strong> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl"><img src="docs/images/readme-arabic.svg" height="24" align="top" alt="العربية"></a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
+  <strong>Tiếng Việt</strong> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl"><img src="../images/readme-arabic.svg" height="24" align="top" alt="العربية"></a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="../../README.md" lang="en">English</a>
 </p>
 <p align="center" dir="ltr">
   <a href="https://discord.gg/kmjRUn5m5F"><img src="https://img.shields.io/badge/dynamic/xml?url=https://badgen.net/discord/online-members/kmjRUn5m5F&amp;query=substring-after%28/%2A/%40aria-label%2C%20%27%3A%20%27%29&amp;label=VERA20K%20Discord&amp;style=flat&amp;color=5865F2&amp;logo=discord&amp;logoColor=white&amp;cacheSeconds=3600" alt="Tham gia Discord" height="23" align="middle"></a>
@@ -19,7 +19,7 @@ Red Alert 2: Yuri's Revenge của riêng bạn để bắt đầu phát triển 
 VERA20K do game thủ làm ra, dành cho game thủ, và game thủ có tiếng nói cuối cùng về hướng đi của
 dự án.
 
-<img src="docs/images/vera20k-screenshots.png" alt="VERA20K: màn hình thiết lập skirmish và cảnh trong trận" width="100%">
+<img src="../images/vera20k-screenshots.png" alt="VERA20K: màn hình thiết lập skirmish và cảnh trong trận" width="100%">
 
 ## Tải về và chơi
 
@@ -33,7 +33,7 @@ Chơi trên Nintendo Switch? Hãy thử [bản homebrew không chính thức](ht
 
 ## Tình trạng
 
-Chế độ Skirmish và các trận qua LAN hoặc Internet đã chơi được. VERA20K còn có những tính năng mà bản gốc chưa từng có, như lệnh đội hình, biến dạng địa hình và chế độ RA2. Mod và bản đồ cũng có thể thêm mã riêng bằng [mô-đun Wasm](docs/en/wasm-modules/guide.md). Các chiến dịch vẫn chưa xong. Tiếp theo, chúng tôi muốn làm xong chúng, giúp các trận lớn chạy tốt trên máy tính cũ và thêm chế độ chơi và tính năng mới. Chúng tôi cũng muốn sửa lỗi, cải thiện trình tạo bản đồ ngẫu nhiên và làm giao diện tốt hơn, nhất là cho phần chơi nhiều người.
+Chế độ Skirmish và các trận qua LAN hoặc Internet đã chơi được. VERA20K còn có những tính năng mà bản gốc chưa từng có, như lệnh đội hình, biến dạng địa hình và chế độ RA2. Mod và bản đồ cũng có thể thêm mã riêng bằng [mô-đun Wasm](../en/wasm-modules/guide.md). Các chiến dịch vẫn chưa xong. Tiếp theo, chúng tôi muốn làm xong chúng, giúp các trận lớn chạy tốt trên máy tính cũ và thêm chế độ chơi và tính năng mới. Chúng tôi cũng muốn sửa lỗi, cải thiện trình tạo bản đồ ngẫu nhiên và làm giao diện tốt hơn, nhất là cho phần chơi nhiều người.
 
 ## Đóng góp
 
@@ -62,7 +62,7 @@ Sự tách biệt này giúp lối chơi mang tính tất định (deterministic
 
 Mũi tên thể hiện luồng dữ liệu:
 
-![Ứng dụng gửi lệnh đến phần mô phỏng, phần mô phỏng trả về trạng thái thế giới; ứng dụng gửi dữ liệu vẽ đến phần kết xuất.](docs/images/architecture.png)
+![Ứng dụng gửi lệnh đến phần mô phỏng, phần mô phỏng trả về trạng thái thế giới; ứng dụng gửi dữ liệu vẽ đến phần kết xuất.](../images/architecture.png)
 
 ## Build và chạy
 
@@ -92,8 +92,8 @@ Giờ thì trò chơi sẽ khởi động. Chúc bạn phát triển và thử n
 ## Cách chúng tôi làm việc
 
 Phần lớn mã được viết bởi các AI coding agent. Chúng dùng Ghidra để nghiên cứu engine gốc, sau đó
-port hành vi của nó sang Rust và kiểm tra bằng [công cụ so sánh](tools/native_oracle.md) và chơi
-thử. Các agent tuân theo [AGENTS.md](AGENTS.md).
+port hành vi của nó sang Rust và kiểm tra bằng [công cụ so sánh](../../tools/native_oracle.md) và chơi
+thử. Các agent tuân theo [AGENTS.md](../../AGENTS.md).
 
 ## Tùy biến
 
@@ -108,15 +108,15 @@ trong `VERA.INI`. Các tùy chọn riêng của VERA nằm trong mục `[VERA]`.
 - **Mod:** trong **Options → Mods**, **Add Mod** cài một mod bạn đã tải về, còn **New Mod** bắt đầu một mod của riêng bạn. Mỗi mod có thư mục riêng trong `Mods`.
 - **Bản đồ:** đặt tệp `.map`, `.mpr` hoặc `.yrm` vào `Maps` để chơi trong Skirmish. Bản đồ bạn tải về khi chơi trực tuyến cũng được lưu ở đó.
 - **Nhạc:** đặt tệp WAV hoặc AUD vào `musics` và thêm tệp `music.ini` vào đó với `enable=yes` trong mục `[Music]`. Nhạc của bạn sẽ phát trong trận cùng với nhạc của trò chơi; với `ExclusiveMode=yes`, chỉ nhạc của bạn được phát.
-- **Đồ họa HD:** [gói đồ họa HD](docs/en/hd-art.md) được cài và chọn giống như một mod. Sau đó bật **HD art** trong **Options**.
-- **Ngôn ngữ:** tệp `vera20k.<language>.ini` thêm một ngôn ngữ hoặc thay đổi chữ trong trò chơi. Xem [hướng dẫn dịch](src/i18n/README.md).
+- **Đồ họa HD:** [gói đồ họa HD](../en/hd-art.md) được cài và chọn giống như một mod. Sau đó bật **HD art** trong **Options**.
+- **Ngôn ngữ:** tệp `vera20k.<language>.ini` thêm một ngôn ngữ hoặc thay đổi chữ trong trò chơi. Xem [hướng dẫn dịch](../../src/i18n/README.md).
 
 Thiết lập phòng chờ, mod và bản đồ có thể thay đổi luật chơi của từng trận. Mod và bản đồ có thể
-dùng tệp INI để bật các tính năng của [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) và [Kratos](docs/en/kratos.md) mà VERA20K
+dùng tệp INI để bật các tính năng của [Ares](../en/ares.md), [Phobos](../en/phobos.md) và [Kratos](../en/kratos.md) mà VERA20K
 hỗ trợ. Mod cũng có thể bật Ares bằng cách kèm theo tệp `ares.mix`. Một số tính năng của Phobos
 chưa có trong trò chơi vì vẫn chưa được chuyển sang.
 
-Để tự làm mod, hãy bắt đầu với [hướng dẫn làm mod](docs/en/modding.md).
+Để tự làm mod, hãy bắt đầu với [hướng dẫn làm mod](../en/modding.md).
 
 ## Ủng hộ
 
@@ -132,7 +132,7 @@ Các hình thức chi trả cho người đóng góp:
 ## Truyền thông
 
 <p>
-  <img src="docs/images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
+  <img src="../images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
   VERA20K được giới thiệu trên kênh Command &amp; Conquer Vietnam.<br>
   <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">1 đấu 29 AI độ khó Brutal trên Arctic Circle 30</a><br>
   <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br>
@@ -140,7 +140,7 @@ Các hình thức chi trả cho người đóng góp:
 </p>
 
 <p>
-  <img src="docs/images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
+  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
   VERA20K được giới thiệu trên kênh HaoJun Yang.<br>
   <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 trên VERA20K 0.41</a><br clear="all">
 </p>
@@ -172,28 +172,28 @@ Command & Conquer và Red Alert từ EA, World-Altering Editor, Final Alert, YRp
 nhiều dự án khác.
 
 Copyright © 2026 Halvor Nikolai Rusten và những người đóng góp cho VERA20K.
-Được cấp phép theo [GPLv3](LICENSE-GPL) kèm [các điều khoản bổ sung](LEGAL.md#additional-terms).
+Được cấp phép theo [GPLv3](../../LICENSE-GPL) kèm [các điều khoản bổ sung](../../LEGAL.md#additional-terms).
 Người chơi phải dùng tệp trò chơi từ bản
 Red Alert 2: Yuri's Revenge của mình. Command & Conquer và Red Alert là thương hiệu của
 Electronic Arts Inc., còn ảnh chụp màn hình và biểu tượng ứng dụng, ngôi sao đỏ của Red Alert 2,
 thể hiện hình ảnh trò chơi thuộc sở hữu của Electronic Arts. VERA20K không liên kết với Electronic
 Arts và không được Electronic Arts chứng thực.
 
-This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
+This product includes software developed by the [Ares Contributors](../../LICENSES/Ares.txt).
 
-This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
+This product includes software developed by the [Phobos Developers](../en/phobos.md#original-project-and-authors).
 
-**Hãy đọc [thông báo pháp lý](LEGAL.md) trước khi chia sẻ, bán hoặc fork VERA20K.**
+**Hãy đọc [thông báo pháp lý](../../LEGAL.md) trước khi chia sẻ, bán hoặc fork VERA20K.**
 
 ## Tài liệu
 
 - [Bản đồ tài liệu](https://yuriplanet.github.io/vera20k/docs-atlas.html): duyệt toàn bộ tài liệu trong trình duyệt theo chủ đề: lối chơi, phần mở rộng, xây dựng, quy tắc, giao diện và nhiều người chơi.
-- [Bản xem trước WebAssembly](docs/en/wasm.md): bản build một người chơi tùy chọn, chạy trong trình duyệt.
-- [Hướng dẫn modding](docs/en/modding.md): mod làm được và không làm được gì, và VERA20K khác trò chơi gốc ra sao.
-- [Hồ sơ INI](docs/en/ini-roots.md): chọn các tệp rules, art và AI.
-- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [NPatch](docs/en/npatch.md) và [VeraX](docs/en/verax.md): hỗ trợ phần mở rộng và các giới hạn.
-- [Tổng quan engine](docs/en/index.md): bố cục mã và cách các phần của engine kết hợp với nhau.
-- [Công cụ cho nhà phát triển](tools/README.md): build, kiểm thử và xem tài nguyên.
-- [Kiểm thử bản đồ](tools/map_observation.md): kịch bản dựng sẵn, ảnh chụp màn hình và quan sát trận đấu.
-- [So sánh với bản gốc](tools/native_oracle.md): so sánh hành vi với trò chơi gốc.
-- [Quy trình Ghidra](docs/en/ghidra-workflow.md): xem xét engine gốc.
+- [Bản xem trước WebAssembly](../en/wasm.md): bản build một người chơi tùy chọn, chạy trong trình duyệt.
+- [Hướng dẫn modding](../en/modding.md): mod làm được và không làm được gì, và VERA20K khác trò chơi gốc ra sao.
+- [Hồ sơ INI](../en/ini-roots.md): chọn các tệp rules, art và AI.
+- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [NPatch](../en/npatch.md) và [VeraX](../en/verax.md): hỗ trợ phần mở rộng và các giới hạn.
+- [Tổng quan engine](../en/index.md): bố cục mã và cách các phần của engine kết hợp với nhau.
+- [Công cụ cho nhà phát triển](../../tools/README.md): build, kiểm thử và xem tài nguyên.
+- [Kiểm thử bản đồ](../../tools/map_observation.md): kịch bản dựng sẵn, ảnh chụp màn hình và quan sát trận đấu.
+- [So sánh với bản gốc](../../tools/native_oracle.md): so sánh hành vi với trò chơi gốc.
+- [Quy trình Ghidra](../en/ghidra-workflow.md): xem xét engine gốc.
