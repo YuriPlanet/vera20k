@@ -298,6 +298,8 @@ pub(crate) fn tick(state: &mut AppState) {
         && state.match_state.sim_runtime.runtime().is_some();
     #[cfg(target_os = "android")]
     let replay = state.match_state.match_diagnostics.is_replay_playback();
+    #[cfg(target_os = "android")]
+    let watching = !replay && crate::app::match_runtime::watching::active(&state.match_state);
     while let Some(line) = crate::touch_hud::take_command() {
         if !in_game {
             continue;
@@ -314,7 +316,7 @@ pub(crate) fn tick(state: &mut AppState) {
             Ok(_) if !gestures(state) => {}
             #[cfg(target_os = "android")]
             Ok(command)
-                if replay
+                if (replay || watching)
                     && !matches!(
                         &command,
                         Command::Menu | Command::Pan { .. } | Command::Base | Command::Event
@@ -530,7 +532,19 @@ fn apply(state: &mut AppState, command: Command) {
         }
         Command::Base => dispatch_hud_hotkey(state, HotkeyCommand::CenterBase),
         Command::Event => dispatch_hud_hotkey(state, HotkeyCommand::CenterOnRadarEvent),
-        Command::Menu => dispatch_hud_hotkey(state, HotkeyCommand::Options),
+        Command::Menu => {
+            if state.match_state.match_diagnostics.is_replay_playback() {
+                if state.frontend.replay_from_shell {
+                    crate::app::App::leave_shell_replay(state);
+                }
+            } else if crate::app::match_runtime::watching::active(&state.match_state) {
+                if let Some(live) = state.match_state.live_network.as_mut() {
+                    live.keep_running_for_exit();
+                }
+            } else {
+                dispatch_hud_hotkey(state, HotkeyCommand::Options);
+            }
+        }
         Command::Chat { text } => crate::app::input::chat::send_line(state, &text),
         Command::Repair => sidebar(state, SidebarAction::ToggleRepairMode),
         Command::Sell => sidebar(state, SidebarAction::ToggleSellMode),
@@ -1290,6 +1304,7 @@ fn snapshot(state: &mut AppState) -> Value {
             out["aimAt"] = aim_at;
         }
         out["replay"] = json!(match_state.match_diagnostics.is_replay_playback());
+        out["watching"] = json!(crate::app::match_runtime::watching::active(match_state));
     }
 
     if let Some(view) = presentation.sidebar_projection.view() {
