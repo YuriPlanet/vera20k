@@ -643,6 +643,29 @@ fn simulation_config_hash_covers_phobos_alternate_flh_gates() {
 }
 
 #[test]
+fn simulation_config_hash_covers_phobos_sixth_port_and_multi_turret() {
+    let make = |art: &str| {
+        let ini = IniFile::from_str(
+            "[General]\nPhobos=yes\n[VehicleTypes]\n0=UNIT\n[UNIT]\nTurret=yes\n",
+        );
+        let art = IniFile::from_str(&format!("[UNIT]\n{art}\n"));
+        RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap()
+    };
+    let base = make("");
+    let mut sixth = make("AlternateFLH5=100,20,30\n");
+    let mut extra = make("ExtraTurretCount=2\nExtraTurretOffset0=0,40,0\n");
+    let mut burst = make("ExtraTurretCount=2\nExtraTurretOffset0=0,40,0\nBurstPerTurret=2\n");
+    for changed in [&mut sixth, &mut extra, &mut burst] {
+        changed.source_ini_hash = base.source_ini_hash;
+        assert_ne!(
+            base.simulation_config_hash(),
+            changed.simulation_config_hash(),
+            "the sixth port and per-turret burst are part of the Phobos identity"
+        );
+    }
+}
+
+#[test]
 fn simulation_config_hash_covers_canonical_smudge_anim_dimensions() {
     let ini = IniFile::from_str("[InfantryTypes]\n[VehicleTypes]\n");
     let mut first = RuleSet::from_ini(&ini).expect("first rules");

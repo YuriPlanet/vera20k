@@ -187,8 +187,9 @@ pub(crate) fn wave_update_context(
     let owner_fire_coordinate = owner.and_then(|entity| {
         let object = interner.object_type(entity.type_ref(), rules)?;
         // GetFLH(0, null) still mirrors by the owner's current burst
-        // parity (+0x3B8, `0x006F3C82`), as FireAt's own call does.
-        let burst_index = (entity.seldom.weapon_burst.index() & 1) as u8;
+        // parity (+0x3B8, `0x006F3C82`), as FireAt's own call does; the full
+        // burst index also selects a Phobos extra turret.
+        let burst_index = entity.seldom.weapon_burst.index();
         Some(
             crate::sim::combat::fire_coord::fire_coordinate(
                 entities,

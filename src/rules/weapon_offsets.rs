@@ -27,6 +27,19 @@ pub(crate) struct WeaponOffsets {
     base: [WeaponSlotGeometry; WEAPON_SLOT_COUNT],
     elite: [WeaponSlotGeometry; WEAPON_SLOT_COUNT],
     alternate: [[i32; 3]; 5],
+    /// Phobos ART `AlternateFLH5=`; the sixth port is read only by the
+    /// extension, so its absence stays distinct from a zero coordinate.
+    #[serde(default)]
+    alternate5: Option<[i32; 3]>,
+    /// Phobos UnitType ART `ExtraTurretCount=`; extra turrets past the first.
+    #[serde(default)]
+    extra_turret_count: i32,
+    /// Phobos UnitType ART `ExtraTurretOffset0..N-1=`; the extra pivots.
+    #[serde(default)]
+    extra_turret_offsets: Vec<[i32; 3]>,
+    /// Phobos UnitType ART `BurstPerTurret=`; zero leaves the first turret.
+    #[serde(default)]
+    burst_per_turret: i32,
     /// Phobos ART `AlternateFLH.OnTurret=`; `None` asks the `[General]`
     /// fallback. Retained across ART passes like the other nullable keys.
     #[serde(default)]
@@ -119,6 +132,12 @@ impl WeaponOffsets {
             *offset = art.read_coord3(&format!("AlternateFLH{port}"), self.base[0].flh);
         }
         // Phobos `TechnoTypeExt::LoadFromINIFile`, `Ext/TechnoType/Body.cpp:
+        // 1345-1366`: the loop reads a sixth `AlternateFLH5` only when the key
+        // is present; an absent key leaves the vector at the stock five ports.
+        self.alternate5 = crate::rules::phobos_switch::phobos_read(|| {
+            art.read_phobos_nullable_coord3("AlternateFLH5", self.alternate5)
+        });
+        // Phobos `TechnoTypeExt::LoadFromINIFile`, `Ext/TechnoType/Body.cpp:
         // 1365-1366`: two ART `Nullable<bool>` reads. `phobos_read` records a
         // present key as the extension's, so the key alone turns Phobos on.
         self.alternate_flh_on_turret = crate::rules::phobos_switch::phobos_read(|| {
@@ -131,6 +150,35 @@ impl WeaponOffsets {
             )
         });
     }
+
+    /// Phobos `UnitTypeExt::LoadFromINIFile`, `Ext/UnitType/Body.cpp`:
+    /// `ExtraTurretCount=` gates the numbered `ExtraTurretOffsetN=` reads and
+    /// `BurstPerTurret=`. This is UnitType ART, so the pass calls it only for
+    /// the Vehicle family; the keys stay off other families as in Phobos.
+    pub(crate) fn read_unit_multi_turret(&mut self, art: &IniSection) {
+        self.extra_turret_count = crate::rules::phobos_switch::phobos_read(|| {
+            art.read_phobos_int("ExtraTurretCount", self.extra_turret_count)
+        });
+        let count = usize::try_from(self.extra_turret_count)
+            .unwrap_or(0)
+            .min(Self::MAX_EXTRA_TURRETS);
+        self.extra_turret_count = count as i32;
+        if count == 0 {
+            self.extra_turret_offsets.clear();
+            return;
+        }
+        self.extra_turret_offsets.resize(count, [0; 3]);
+        for (index, offset) in self.extra_turret_offsets.iter_mut().enumerate() {
+            let key = format!("ExtraTurretOffset{index}");
+            *offset =
+                crate::rules::phobos_switch::phobos_read(|| art.read_phobos_coord3(&key, *offset));
+        }
+        self.burst_per_turret = crate::rules::phobos_switch::phobos_read(|| {
+            art.read_phobos_int("BurstPerTurret", self.burst_per_turret)
+        });
+    }
+
+    const MAX_EXTRA_TURRETS: usize = 32;
 
     fn read_numbered(
         art: &IniSection,
@@ -234,9 +282,36 @@ impl WeaponOffsets {
         }
     }
 
-    /// GetFLH6F3AF5..6F3B21: ports beyond the five stored coordinates are zero.
+    /// GetFLH6F3AF5..6F3B21: ports beyond the five stored coordinates are
+    /// zero, unless Phobos supplied the sixth `AlternateFLH5` port.
     pub(crate) fn alternate(&self, port: usize) -> Flh {
-        self.alternate.get(port).copied().unwrap_or_default().into()
+        if port < self.alternate.len() {
+            self.alternate[port].into()
+        } else if port == 5 {
+            self.alternate5.unwrap_or_default().into()
+        } else {
+            Flh::default()
+        }
+    }
+
+    /// The Phobos sixth port, when ART supplied it.
+    pub(crate) fn alternate5(&self) -> Option<Flh> {
+        self.alternate5.map(Flh::from)
+    }
+
+    /// Phobos UnitType `ExtraTurretCount=`.
+    pub(crate) fn extra_turret_count(&self) -> i32 {
+        self.extra_turret_count
+    }
+
+    /// Phobos UnitType `ExtraTurretOffsetN=`.
+    pub(crate) fn extra_turret_offset(&self, index: usize) -> Option<Flh> {
+        self.extra_turret_offsets.get(index).copied().map(Flh::from)
+    }
+
+    /// Phobos UnitType `BurstPerTurret=`.
+    pub(crate) fn burst_per_turret(&self) -> i32 {
+        self.burst_per_turret
     }
 
     /// ART `AlternateFLH.OnTurret=`; `None` asks the `[General]` fallback.

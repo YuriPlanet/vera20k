@@ -1,14 +1,14 @@
 ---
 layout: default
-title: "Optionale Phobos AlternateFLH-Raumwahl"
+title: "Phobos AlternateFLH-Feuerursprünge"
 lang: de
 ---
 
-# Optionale Phobos AlternateFLH-Raumwahl
+# Phobos AlternateFLH-Feuerursprünge
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Dieses Merkmal ist in jedem Build enthalten. Ein Spiel verwendet es, wenn seine Regeln oder Art-Einträge `AlternateFLH.OnTurret=` oder `AlternateFLH.ApplyVehicle=` enthalten oder `[General] Phobos=yes` Phobos einschaltet; mit ausgeschaltetem Phobos bleibt der ursprüngliche Feuerursprung erhalten. Die beiden Schlüssel wählen, ob ein alternativer Feueroffset dem Turm oder dem Rumpf folgt und ob ein Unit-Passagier aus den Ports seines oben offenen Transporters feuern darf.
+Dieses Merkmal ist in jedem Build enthalten. Ein Spiel verwendet es, wenn seine Regeln oder Art-Einträge einen Phobos-AlternateFLH-Schlüssel enthalten oder `[General] Phobos=yes` Phobos einschaltet; mit ausgeschaltetem Phobos bleibt der ursprüngliche Feuerursprung erhalten. Die Schlüssel wählen, ob ein alternativer Feueroffset dem Turm oder dem Rumpf folgt, ob ein Unit-Passagier aus den Ports seines oben offenen Transporters feuern darf, einen optionalen sechsten Port und einen Extraturm-Offset pro Burst für Unit-Typen.
 
 ```ini
 [General]                         ; rulesmd.ini
@@ -18,9 +18,16 @@ AlternateFLH.ApplyVehicle=no      ; Boolean, Standard no
 [SOMETECHNO]                      ; ein TechnoType, Art-Abschnitt
 AlternateFLH.OnTurret=            ; nullable Boolean, unset nutzt [General]
 AlternateFLH.ApplyVehicle=        ; nullable Boolean, unset nutzt [General]
+AlternateFLH5=100,20,0            ; optionaler sechster Port
+
+[UNIT]                            ; ein VehicleType, Art-Abschnitt
+ExtraTurretCount=2                ; Integer, Standard 0
+ExtraTurretOffset0=0,40,0         ; CoordStruct, Standard 0,0,0
+ExtraTurretOffset1=0,80,0
+BurstPerTurret=2                  ; Integer, Standard 0
 ```
 
-Beide Art-Schlüssel sind nullable. Ein ungesetzter oder leerer Wert übernimmt den `[General]`-Standard; `yes` und `no` setzen ihn für diesen Typ. Das Lesen eines der beiden Schlüssel in einer der beiden Ebenen ist eine Phobos-Eingabe und schaltet Phobos für dieses Spiel ein. `[General] Phobos=no` hält dieses Merkmal aus, und die Starteinstellung ist die äußere Antwort. Ein Speicherstand, eine Wiedergabe und jeder Spieler in einem Online-Spiel tragen dieselben gelesenen Werte mit den Regeln.
+Beide Art-Schlüssel sind nullable. Ein ungesetzter oder leerer Wert übernimmt den `[General]`-Standard; `yes` und `no` setzen ihn für diesen Typ. Das Lesen irgendeines Schlüssels oben in einer der beiden Ebenen ist eine Phobos-Eingabe und schaltet Phobos für dieses Spiel ein. `[General] Phobos=no` hält dieses Merkmal aus, und die Starteinstellung ist die äußere Antwort. Ein Speicherstand, eine Wiedergabe und jeder Spieler in einem Online-Spiel tragen dieselben gelesenen Werte mit den Regeln.
 
 ## `AlternateFLH.OnTurret`
 
@@ -28,7 +35,27 @@ Der Schlüssel gilt für den alternativen Waffenzweig, den ein negativer Feuerin
 
 Der Typ besteht den Turmraum-Test, wenn er ein Gebäude ist oder `Turret=yes` hat. Ein Gebäude bleibt daher beim Standard `yes` im Turmraum und wechselt bei `no` in den Rumpfraum. Ein Gebäude hat keinen Locomotor; sein Rumpfraum-Punkt ist deshalb der rohe FLH auf Welt-X und keine zusätzliche Drehung nach der im Art angegebenen Körperausrichtung.
 
-Mit eingeschaltetem Phobos verwendet auch eine reguläre Waffe (nicht negativer Index) den Rumpfraum, wenn ihr Typ weder ein Gebäude noch `Turret=yes` ist. Das folgt aus Phobos' `TechnoClass_GetFLH`-Hook, der im regulären Zweig immer `allowOnTurret=true` übergibt, während `GetFLHAbsoluteCoords` weiterhin `Turret || !isFoot` prüft; kein dritter Schlüssel steuert dies. Mit ausgeschaltetem Phobos behält VERA die ursprüngliche Transformation.
+Mit eingeschaltetem Phobos verwendet auch eine reguläre Waffe (nicht negativer Index) den Rumpfraum, wenn ihr Typ weder ein Gebäude noch `Turret=yes` ist. Das folgt aus Phobos' `TechnoClass_GetFLH`-Hook, der `allowOnTurret=true` übergibt, während `GetFLHAbsoluteCoords` weiterhin `Turret || !isFoot` prüft; kein dritter Schlüssel steuert dies. Mit ausgeschaltetem Phobos behält VERA die ursprüngliche Transformation.
+
+## `AlternateFLH5`, der sechste Port
+
+Der ursprüngliche Leser füllt `AlternateFLH0` bis `AlternateFLH4` für jeden Typ; jeder fehlende Eintrag verwendet die FLH der ersten Waffe, nicht null. `AlternateFLH5=` ist ein separater optionaler Eintrag: fehlt er, gibt es keinen sechsten Port; ein vorhandenes `0,0,0` ist ein echter sechster Port im Ursprung. Das Lesen des Schlüssels allein schaltet Phobos ein.
+
+Ein oben offener Träger ordnet der Frachtposition `k` (einsbasiert vom Kopf aus) den Port `k-1` zu. Ein sechster Passagier fragt daher `AlternateFLH5`; eine Position nach dem sechsten hat keinen Phobos-Eintrag und bleibt bei der ursprünglichen Null-FLH. Der Port folgt derselben Turm-/Rumpf-Prüfung wie die Ports null bis vier.
+
+## `ExtraTurretCount`, `ExtraTurretOffsetN` und `BurstPerTurret`
+
+Dies sind Art-Schlüssel eines `UnitType`, nicht eines Gebäudes oder einer Infanterie. `ExtraTurretCount` ist standardmäßig null; nur wenn er größer als null ist, liest Phobos die nummerierten `ExtraTurretOffset0..N-1` und `BurstPerTurret`. Jeder Offset ist ein vollständiges dreiachsiges `CoordStruct` und standardmäßig `0,0,0`.
+
+Für eine Einheit mit `ExtraTurretCount > 0` und `BurstPerTurret > 0` wählt ein Schuss mit Burst-Index `b`:
+
+```text
+turIdx = (b / BurstPerTurret) % (ExtraTurretCount + 1) - 1
+```
+
+`turIdx < 0` ist der ursprüngliche Turm und verwendet `TurretOffset=`; `turIdx >= 0` verwendet stattdessen `ExtraTurretOffset[turIdx]`. Der Zyklus besucht daher den ursprünglichen Turm und jeden Extraturm je einmal, bevor er sich wiederholt. Der vollständige Burst-Index erreicht diese Berechnung; ein Aufrufer darf ihn nicht auf Gerade/Ungerade reduzieren, obwohl die ursprüngliche laterale Spiegelung weiterhin nur die Parität nutzt.
+
+VERA20K begrenzt `ExtraTurretCount` auf 32, damit externe Daten keine unbegrenzte Offset-Tabelle verlangen können. Das ist eine VERA-Sicherheitsgrenze, kein von Phobos vorgegebenes Limit; die ausgewählten Offsets und `BurstPerTurret` folgen innerhalb dieser Tabelle weiter der Formel.
 
 ## `AlternateFLH.ApplyVehicle`
 
@@ -36,28 +63,27 @@ Der Schlüssel wird ausschließlich aus dem Art-Abschnitt des **Transporters** g
 
 Ein Infantry-Passagier behält den Trägerport unabhängig von `AlternateFLH.ApplyVehicle`; das `AlternateFLH.OnTurret` des Trägers entscheidet weiterhin, ob dieser Port im Turm- oder Rumpfraum transformiert wird. Ein Aircraft-Passagier behält seine eigene FLH, weil Phobos diese Überschreibung nur auf `UnitClass` installiert. Das eigene `AlternateFLH.ApplyVehicle` eines Passagiers wird ignoriert.
 
-Das `AlternateFLH.OnTurret` des Trägers entscheidet außerdem, ob sein Port im Turmraum oder im Rumpfraum transformiert wird. Für einen oben offenen Port muss der Trägertyp ein Gebäude sein oder `Turret=yes` haben, damit Turmraum verwendet wird.
+Ein Unit-Träger kann selbst Passagier eines oben offenen Transporters sein. Phobos ruft `pTransporter->GetFLH(-idx, ...)` auf, sodass die Suche über die eigene `UnitClass`-Überschreibung dieses Trägers weiterläuft. VERA folgt derselben Kette: zuerst der direkte Träger; wenn dieser ein Unit in einem anderen oben offenen Transporter ist und der äußere Träger `AlternateFLH.ApplyVehicle=yes` hat, geht sie zum äußeren Träger. Port, Position, Transformation und Ausrichtung stammen vom äußersten erlaubten Träger; die Zielausrichtung des Passagiers bleibt die des Passagiers. Ein äußeres `no` stoppt beim innersten Träger, der den Port erlaubt. Ein Infantry-Passagier rekursiert genauso, weil seine ursprüngliche GetFLH ebenfalls den Transporter fragt.
 
 ## Burst-Parität
 
-Mit eingeschaltetem Phobos überspringen der alternative Zweig und ein oben offener Trägerport die ursprüngliche laterale Burst-Paritäts-Spiegelung; ihr lateraler Offset wechselt bei alternierenden Schüssen nicht das Vorzeichen. Reguläre Waffen behalten die ursprüngliche Spiegelung.
+Mit eingeschaltetem Phobos überspringen der alternative Zweig und ein oben offener Trägerport die ursprüngliche laterale Burst-Paritäts-Spiegelung; ihr lateraler Offset wechselt bei alternierenden Schüssen nicht das Vorzeichen. Reguläre Waffen behalten die ursprüngliche Spiegelung. Der vollständige Burst-Index bleibt für `BurstPerTurret` erhalten; nur die Spiegelung reduziert ihn auf die Parität.
 
-## Umfang
+## Native/Phobos-Stellen
 
-Diese Kette liest die fünf ursprünglichen alternativen Ports `AlternateFLH0` bis `AlternateFLH4`. Phobos' optionaler sechster Eintrag `AlternateFLH5` ist eine separate Lesung und nicht Teil dieser Kette. Eine Frachtposition jenseits der fünften verwendet eine Null-FLH.
-
-## Native Websites
-
-- `Ext/Techno/Hooks.Firing.cpp:1004-1028` installiert die `UnitClass`-GetFLH-Überschreibung (Vtable `0x7F5D20`). Zeile 1012 liest `AlternateFLH.ApplyVehicle` des Trägers; die Erweiterung des Passagiers wird nicht befragt.
-- `Ext/Techno/Hooks.Firing.cpp:1062-1071` liest den negativ indizierten `AlternateFLHs`-Eintrag, wendet `AlternateFLH.OnTurret` an und überspringt die Burst-Parität. `TechnoClass_GetFLH` ist bei `0x6F3AEB` gehakt.
-- `Ext/Techno/Body.Internal.cpp:48-66` ist `GetFLHAbsoluteCoords`: Die Turmmatrix wird nur bei `allowOnTurret && (pType->Turret || !isFoot)` angewendet.
-- `Ext/TechnoType/Body.cpp:1365-1366` liest die beiden Art-Schlüssel als `Nullable<bool>`.
+- `Ext/Techno/Hooks.Firing.cpp` installiert die `UnitClass`-GetFLH-Überschreibung (vtable `0x7F5D20`) und liest `AlternateFLH.ApplyVehicle` des Trägers; die Erweiterung des Passagiers wird nicht befragt.
+- Derselbe Hook liest den negativ indizierten `AlternateFLHs`-Eintrag, wendet `AlternateFLH.OnTurret` an, wählt `ExtraTurretOffsetN` über `turIdx` und überspringt die Burst-Parität. `TechnoClass_GetFLH` ist bei `0x6F3AEB` gehakt.
+- `Ext/UnitType/Body.cpp` liest die nummerierten Offsets und `BurstPerTurret` nur bei `ExtraTurretCount > 0`; `ApplyTurretOffsetUnit` wählt zwischen `TurretOffset` und `ExtraTurretOffsets[turIdx]`.
+- `Ext/TechnoType/Body.cpp` liest `AlternateFLH0` bis `AlternateFLH5`; die ersten fünf verwenden standardmäßig die FLH der ersten Waffe, der sechste wird nur bei vorhandenem Schlüssel angehängt.
+- `Ext/Techno/Body.Internal.cpp` ist `GetFLHAbsoluteCoords`: Die Turmmatrix wird nur bei `allowOnTurret && (pType->Turret || !isFoot)` angewendet, und der gewählte Multiturm-Offset wird vor dieser Transformation angewendet.
 - `InfantryClass::GetFLH @ 0x00523250` und `CargoClass::IndexOf @ 0x00473500` liefern den ursprünglichen oben offenen Port und die Frachtposition.
 
-## Wo VERA20K es besitzt
+## Zuständigkeit in VERA20K
 
-- `rules/weapon_offsets.rs` — die gespeicherten nullable Art-Felder, ihr `phobos_read`-Durchlauf und ihre Getter.
-- `rules/object_type/queries.rs` — die beiden TechnoType-Abfragen.
-- `rules/ruleset/general.rs` — die `[General]`-Standards und -Lesungen.
-- `rules/ruleset/config_hash.rs` — die globalen und typbezogenen Werte im Phobos-Regelwerk-Digest.
-- `sim/combat/fire_coord.rs` — die Wahl des alternativen Zweigs, die Rumpfraum-Ausrichtungen, der oben offene Trägerport, das Überspringen der Burst-Parität und die drei Regressionstests.
+- `rules/weapon_offsets.rs` — die erhaltenen nullable Art-Felder, der optionale sechste Port, die begrenzte Extraturm-Tabelle und ihre Getter.
+- `rules/object_type/queries.rs` — die TechnoType-Abfragen, einschließlich `alternate_fire_flh_five()`, `extra_turret_count()`, `extra_turret_offset()` und `burst_per_turret()`.
+- `rules/native_processing/pass_techno.rs` — liest die Multiturm-Schlüssel nur für die Vehicle-Familie.
+- `rules/ruleset/general.rs` — die `[General]`-Standards und das Lesen.
+- `rules/ruleset/config_hash.rs` — die globalen und typspezifischen Werte im Phobos-Regeldigest.
+- `util/flh_transform.rs` — die dreiachsige Turmoffset-Transformation, gemeinsam für ursprüngliche X-Offsets und Phobos-`CoordStruct`-Offsets.
+- `sim/combat/fire_coord.rs` — Auswahl des alternativen Zweigs, Rumpfraum-Ausrichtung, sechster Port, Burst-/Turmauswahl, rekursiver oben offener Trägerport und die fokussierten Regressionstests.

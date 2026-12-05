@@ -1504,6 +1504,27 @@ impl RuleSet {
                 )
             }))
             .hash(&mut hasher);
+            let alternate5 = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                object
+                    .alternate_fire_flh_five()
+                    .map(|port| (&object.id, port))
+            }));
+            if !alternate5.is_empty() {
+                b"phobos-alternate-flh5-v1".hash(&mut hasher);
+                alternate5.hash(&mut hasher);
+            }
+            let multi_turret = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                (object.extra_turret_count() > 0).then(|| {
+                    let offsets = (0..object.extra_turret_count() as usize)
+                        .map(|index| object.extra_turret_offset(index))
+                        .collect::<Vec<_>>();
+                    (&object.id, (object.burst_per_turret(), offsets))
+                })
+            }));
+            if !multi_turret.is_empty() {
+                b"phobos-unit-multi-turret-v1".hash(&mut hasher);
+                multi_turret.hash(&mut hasher);
+            }
             b"phobos-power-surplus-v1".hash(&mut hasher);
             self.general.enable_power_surplus.hash(&mut hasher);
             self.general.power_surplus.hash(&mut hasher);

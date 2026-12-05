@@ -74,6 +74,26 @@ impl ObjectType {
         self.weapon_offsets.alternate(port)
     }
 
+    /// Phobos `AlternateFLH5=`, the sixth port; `None` keeps the stock five.
+    pub(crate) fn alternate_fire_flh_five(&self) -> Option<crate::rules::flh::Flh> {
+        self.weapon_offsets.alternate5()
+    }
+
+    /// Phobos UnitType `ExtraTurretCount=`.
+    pub(crate) fn extra_turret_count(&self) -> i32 {
+        self.weapon_offsets.extra_turret_count()
+    }
+
+    /// Phobos UnitType `ExtraTurretOffsetN=`.
+    pub(crate) fn extra_turret_offset(&self, index: usize) -> Option<crate::rules::flh::Flh> {
+        self.weapon_offsets.extra_turret_offset(index)
+    }
+
+    /// Phobos UnitType `BurstPerTurret=`.
+    pub(crate) fn burst_per_turret(&self) -> i32 {
+        self.weapon_offsets.burst_per_turret()
+    }
+
     /// Phobos ART `AlternateFLH.OnTurret=` (`Ext/TechnoType/Body.cpp:1365`);
     /// `None` asks the `[General]` fallback.
     pub(crate) fn alternate_flh_on_turret(&self) -> Option<bool> {
