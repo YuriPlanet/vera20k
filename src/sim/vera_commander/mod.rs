@@ -328,7 +328,14 @@ fn think(
     mut dice: Dice,
     controls_forces: bool,
 ) -> Vec<Vec<CommandEnvelope>> {
-    let Some(view) = view::View::read(sim, rules, profiles, owner, tuning.rate_garrisons) else {
+    let Some(view) = view::View::read(
+        sim,
+        rules,
+        profiles,
+        owner,
+        tuning.rate_garrisons,
+        tuning.multi_tactics,
+    ) else {
         return Vec::new();
     };
     let unexplored_before = view
@@ -581,11 +588,46 @@ fn think(
                 .get(object.type_id)
                 .is_some_and(|profile| profile.spyable)
     });
-    let wants_spy = tuning.multi_tactics
+    let can_build_spy = tuning.multi_tactics
         && !tuning.turtle
         && factories.barracks > 0
+        && rules
+            .type_array_ids(crate::rules::object_type::ObjectCategory::Infantry)
+            .iter()
+            .any(|id| {
+                let Some(object) = rules.object_in_category(
+                    crate::rules::object_type::ObjectCategory::Infantry,
+                    id,
+                ) else {
+                    return false;
+                };
+                sim.interner
+                    .get(&object.id)
+                    .and_then(|type_id| profiles.get(type_id))
+                    .is_some_and(|profile| profile.spy)
+                    && production::buildable(sim, rules, owner, object)
+            });
+    let spy_in_production = tuning.multi_tactics
+        && sim
+            .production
+            .factories()
+            .iter_insertion_ordered()
+            .into_iter()
+            .filter(|factory| {
+                factory.owner() == owner
+                    && factory.category() == crate::sim::production::ProductionCategory::Infantry
+            })
+            .any(|factory| {
+                factory
+                    .object()
+                    .and_then(|object| profiles.get(object.type_id))
+                    .is_some_and(|profile| profile.spy)
+            });
+    let wants_spy = can_build_spy
         && land_reach
-        && frame >= state.army.spy_cooldown_until
+        && frame >= 3600
+        && (frame % 4500) < 900
+        && !spy_in_production
         && own_army_value >= 5000
         && money >= 1500
         && !has_live_spy
@@ -745,7 +787,7 @@ fn think(
         && factories.war_factories > 0
         && econ_ready
         && own_army_value >= 8000
-        && (money >= 2500 || frame >= 15000);
+        && (money >= 2500 || (frame >= 15000 && money >= 1500));
     let tech = || {
         if wants_radar {
             wanted_building(

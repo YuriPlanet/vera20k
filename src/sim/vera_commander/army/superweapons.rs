@@ -11,6 +11,7 @@
 
 use super::tactics::friendly_infantry_in_3x3;
 use super::*;
+use crate::map::entities::EntityCategory;
 use crate::rules::superweapon_type::SuperWeaponKind;
 
 /// Minimum vehicle cluster worth before launching Iron Curtain or Chronosphere.
@@ -19,14 +20,12 @@ const MIN_CLUSTER_VALUE: i64 = 2400;
 const MIN_CHRONO_DROP_UNITS: usize = 3;
 /// Minimum friendly vehicles in an Iron Curtain armored push.
 const MIN_IC_PUSH_UNITS: usize = 2;
-/// How long a Chrono-dropped strike squad keeps its dedicated backdoor target.
-const CHRONO_SQUAD_FRAMES: u32 = 1200;
 
-/// Runs Iron Curtain and Chronosphere tactics and leads any active Chrono-dropped
-/// backdoor strike squad.
+/// Runs Iron Curtain and Chronosphere tactics.
 ///
-/// Returns unit IDs currently assigned to `state.chrono_squad` (excluded from
-/// rally recall while active).
+/// Returns unit IDs newly warped into `state.raiders` on this think (excluded
+/// from `main` immediately; `transports::air_drops` leads `state.raiders` on
+/// subsequent thinks).
 #[allow(
     clippy::too_many_arguments,
     reason = "commander superweapon pass inputs, kept explicit"
@@ -44,16 +43,9 @@ pub(super) fn manage_superweapons(
     enemy_buildings: &[(u64, (u16, u16), InternedId)],
     log: &mut Vec<String>,
 ) -> Vec<u64> {
-    if !tuning.multi_tactics || tuning.turtle {
-        state.chrono_squad.clear();
-        state.chrono_target = None;
-        return Vec::new();
-    }
-
-    // Lead any active Chrono-dropped backdoor strike squad.
-    let active_chrono = lead_chrono_squad(sim, rules, view, memory, state, orders, main, enemy_buildings);
-
-    if !sim.session.game_options().super_weapons
+    if !tuning.multi_tactics
+        || tuning.turtle
+        || !sim.session.game_options().super_weapons
         || module_claims(
             &sim.houses,
             &sim.ext_modules,
@@ -61,11 +53,11 @@ pub(super) fn manage_superweapons(
             vera20k_wasm_ext::DOMAIN_SUPER_WEAPONS,
         )
     {
-        return active_chrono;
+        return Vec::new();
     }
 
     try_iron_curtain(sim, rules, view, profiles, state, orders, main, log);
-    let newly_warped = try_chronosphere(
+    try_chronosphere(
         sim,
         rules,
         view,
@@ -77,72 +69,7 @@ pub(super) fn manage_superweapons(
         main,
         enemy_buildings,
         log,
-    );
-    if !newly_warped.is_empty() {
-        newly_warped
-    } else {
-        active_chrono
-    }
-}
-
-fn lead_chrono_squad(
-    sim: &Simulation,
-    rules: &RuleSet,
-    view: &View,
-    memory: &Memory,
-    state: &mut ArmyState,
-    orders: &mut Orders,
-    main: &[&Own],
-    enemy_buildings: &[(u64, (u16, u16), InternedId)],
-) -> Vec<u64> {
-    let Some((mut target_id, mut target_cell, started)) = state.chrono_target else {
-        state.chrono_squad.clear();
-        return Vec::new();
-    };
-    if view.frame.saturating_sub(started) > CHRONO_SQUAD_FRAMES {
-        state.chrono_squad.clear();
-        state.chrono_target = None;
-        return Vec::new();
-    }
-    let members: Vec<&Own> = main
-        .iter()
-        .copied()
-        .filter(|u| state.chrono_squad.contains(&u.id))
-        .collect();
-    if members.is_empty() {
-        state.chrono_squad.clear();
-        state.chrono_target = None;
-        return Vec::new();
-    }
-    if !memory.objects.contains_key(&target_id) {
-        let center = centroid(&members).unwrap_or(target_cell);
-        let next = enemy_buildings
-            .iter()
-            .filter(|&&(_, cell, type_id)| {
-                distance_sq(cell, target_cell) <= 16 * 16 && building_worth(sim, rules, type_id) > 0
-            })
-            .min_by_key(|&&(id, cell, _)| (distance_sq(cell, center), id))
-            .map(|&(id, cell, _)| (id, cell));
-        match next {
-            Some((id, cell)) => {
-                target_id = id;
-                target_cell = cell;
-                state.chrono_target = Some((target_id, target_cell, started));
-            }
-            None => {
-                state.chrono_squad.clear();
-                state.chrono_target = None;
-                return Vec::new();
-            }
-        }
-    }
-    if let Some(contact) = view.contact(target_id) {
-        orders.attack(state, &members, contact);
-    } else {
-        orders.attack_move(state, &members, target_cell);
-    }
-    state.chrono_squad = members.iter().map(|u| u.id).collect();
-    state.chrono_squad.clone()
+    )
 }
 
 /// Finds a ready, launchable superweapon of `kind` owned by `view.owner`.
@@ -243,7 +170,7 @@ fn try_iron_curtain(
         let mut best: Option<(i64, usize, (u16, u16))> = None;
         for &anchor in &candidates {
             let center = anchor.cell;
-            if friendly_infantry_in_3x3(view, center) {
+            if friendly_infantry_in_3x3(view, profiles, center) {
                 continue;
             }
             let (cx, cy) = (i32::from(center.0), i32::from(center.1));
@@ -282,7 +209,7 @@ fn try_iron_curtain(
         .own
         .iter()
         .filter(|b| b.kind.building() && !b.invulnerable)
-        .filter(|b| !friendly_infantry_in_3x3(view, b.cell))
+        .filter(|b| !friendly_infantry_in_3x3(view, profiles, b.cell))
         .filter_map(|b| {
             let profile = profiles.get(b.type_id)?;
             if b.hp * 100 >= profile.hp.max(1) * 55 {
@@ -378,8 +305,9 @@ fn try_chronosphere(
     orders.launch_super_weapon(sphere_id, src);
     orders.launch_super_weapon(warp_id, landing);
     state.wave.retain(|id| !squad_ids.contains(id));
-    state.chrono_squad = squad_ids.clone();
-    state.chrono_target = Some((target_id, target_cell, view.frame));
+    for &id in &squad_ids {
+        state.raiders.insert(id, target_id);
+    }
     log.push(format!(
         "superweapon: Chronosphere drops {} vehicles worth {} from {:?} to {:?} onto {} at {:?}",
         squad_ids.len(),
@@ -413,16 +341,20 @@ fn find_enemy_armor_cluster(view: &View, profiles: &Profiles) -> Option<((u16, u
     let targets: Vec<&Seen> = view
         .seen
         .iter()
-        .filter(|e| profiles.get(e.type_id).is_some_and(is_sinkable_enemy_vehicle))
+        .filter(|e| !e.invulnerable && profiles.get(e.type_id).is_some_and(is_sinkable_enemy_vehicle))
         .collect();
     let mut best: Option<(i64, usize, (u16, u16))> = None;
     for &anchor in &targets {
         let (cx, cy) = (i32::from(anchor.cell.0), i32::from(anchor.cell.1));
-        // Never warp our own units into water.
+        // Never warp our own or allied units into water.
         let friendly_inside = view.own.iter().any(|u| {
             !u.kind.building()
                 && (i32::from(u.cell.0) - cx).abs() <= 1
                 && (i32::from(u.cell.1) - cy).abs() <= 1
+        }) || view.allies.iter().any(|a| {
+            a.category != EntityCategory::Structure
+                && (i32::from(a.cell.0) - cx).abs() <= 1
+                && (i32::from(a.cell.1) - cy).abs() <= 1
         });
         if friendly_inside {
             continue;
@@ -446,7 +378,7 @@ fn find_enemy_armor_cluster(view: &View, profiles: &Profiles) -> Option<((u16, u
     best.map(|(v, c, cell)| (cell, v, c))
 }
 
-fn is_pure_water_3x3(sim: &Simulation, center: (u16, u16)) -> bool {
+fn is_pure_water_3x3(sim: &Simulation, memory: &Memory, center: (u16, u16)) -> bool {
     let Some(grid) = sim.map.zone_grid.as_ref() else {
         return false;
     };
@@ -456,6 +388,7 @@ fn is_pure_water_3x3(sim: &Simulation, center: (u16, u16)) -> bool {
     ) else {
         return false;
     };
+    let terrain = sim.map.resolved_terrain.as_ref();
     let (cx, cy) = (i32::from(center.0), i32::from(center.1));
     for dy in -1..=1 {
         for dx in -1..=1 {
@@ -464,8 +397,17 @@ fn is_pure_water_3x3(sim: &Simulation, center: (u16, u16)) -> bool {
                 return false;
             }
             let (ux, uy) = (x as u16, y as u16);
+            if !memory.is_explored((ux, uy)) {
+                return false;
+            }
             if water_map.zone_at(ux, uy, MovementLayer::Ground) == ZONE_INVALID
                 || land_map.zone_at(ux, uy, MovementLayer::Ground) != ZONE_INVALID
+            {
+                return false;
+            }
+            if terrain
+                .and_then(|t| t.cell(ux, uy))
+                .is_some_and(|c| c.bridge_facts.has_structural_bridge())
             {
                 return false;
             }
@@ -481,16 +423,22 @@ fn find_explored_water_3x3(sim: &Simulation, view: &View, memory: &Memory) -> Op
     }
     // Coarse deterministic lattice scan (step 4 cells) keeps cost negligible.
     let mut y = 2u16;
-    while y + 2 < h {
+    while y.saturating_add(2) < h {
         let mut x = 2u16;
-        while x + 2 < w {
+        while x.saturating_add(2) < w {
             let cell = (x, y);
-            if memory.is_explored(cell) && is_pure_water_3x3(sim, cell) {
+            if is_pure_water_3x3(sim, memory, cell) {
                 return Some(cell);
             }
-            x = x.saturating_add(4);
+            let Some(next_x) = x.checked_add(4) else {
+                break;
+            };
+            x = next_x;
         }
-        y = y.saturating_add(4);
+        let Some(next_y) = y.checked_add(4) else {
+            break;
+        };
+        y = next_y;
     }
     None
 }
@@ -503,13 +451,19 @@ fn find_friendly_chrono_cluster(
     let vehicles: Vec<&Own> = main
         .iter()
         .copied()
-        .filter(|u| u.kind == Kind::Vehicle && !u.docked && !u.deployed)
+        .filter(|u| {
+            u.kind == Kind::Vehicle
+                && !u.docked
+                && !u.deployed
+                && !u.deploy_transitioning
+                && !u.invulnerable
+        })
         .collect();
     let mut best: Option<(i64, usize, (u16, u16), Vec<u64>)> = None;
     for &anchor in &vehicles {
         let center = anchor.cell;
-        // CRITICAL: Chronosphere kills infantry in the 3x3 box!
-        if friendly_infantry_in_3x3(view, center) {
+        // CRITICAL: Chronosphere kills infantry and organic units in the 3x3 box!
+        if friendly_infantry_in_3x3(view, profiles, center) {
             continue;
         }
         let (cx, cy) = (i32::from(center.0), i32::from(center.1));
@@ -534,15 +488,32 @@ fn find_friendly_chrono_cluster(
     best.map(|(v, _, cell, ids)| (cell, ids, v))
 }
 
+fn building_overlaps_3x3(
+    sim: &Simulation,
+    rules: &RuleSet,
+    origin: (u16, u16),
+    type_id: InternedId,
+    center: (u16, u16),
+) -> bool {
+    let (fw, fh) = sim
+        .interner
+        .object_type(type_id, rules)
+        .map_or((3i32, 3i32), |ty| {
+            let (w, h) = ty.foundation.dimensions();
+            (i32::from(w.max(1)), i32::from(h.max(1)))
+        });
+    let (bx, by) = (i32::from(origin.0), i32::from(origin.1));
+    let (cx, cy) = (i32::from(center.0), i32::from(center.1));
+    bx <= cx + 1 && bx + fw - 1 >= cx - 1 && by <= cy + 1 && by + fh - 1 >= cy - 1
+}
+
 fn is_clear_land_3x3(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     memory: &Memory,
     center: (u16, u16),
 ) -> bool {
-    if !memory.is_explored(center) {
-        return false;
-    }
     let Some(land_map) = sim
         .map
         .zone_grid
@@ -551,6 +522,7 @@ fn is_clear_land_3x3(
     else {
         return false;
     };
+    let (w, h) = view.map_size;
     let (cx, cy) = (i32::from(center.0), i32::from(center.1));
     for dy in -1..=1 {
         for dx in -1..=1 {
@@ -558,22 +530,51 @@ fn is_clear_land_3x3(
             if x < 1 || y < 1 || x > i32::from(u16::MAX) || y > i32::from(u16::MAX) {
                 return false;
             }
-            if land_map.zone_at(x as u16, y as u16, MovementLayer::Ground) == ZONE_INVALID {
+            let (ux, uy) = (x as u16, y as u16);
+            if (w > 0 && ux >= w) || (h > 0 && uy >= h) {
+                return false;
+            }
+            if !memory.is_explored((ux, uy)) {
+                return false;
+            }
+            if land_map.zone_at(ux, uy, MovementLayer::Ground) == ZONE_INVALID {
                 return false;
             }
         }
     }
-    // Avoid dropping onto any known building or friendly unit.
-    let blocked_by_building = memory.objects.values().any(|o| {
-        o.building && (i32::from(o.cell.0) - cx).abs() <= 2 && (i32::from(o.cell.1) - cy).abs() <= 2
-    });
-    if blocked_by_building {
+    // Avoid dropping onto any known building footprint or occupied unit cell.
+    if memory
+        .objects
+        .values()
+        .any(|o| o.building && building_overlaps_3x3(sim, rules, o.cell, o.type_id, center))
+    {
         return false;
     }
-    let blocked_by_own = view.own.iter().any(|u| {
-        (i32::from(u.cell.0) - cx).abs() <= 2 && (i32::from(u.cell.1) - cy).abs() <= 2
-    });
-    !blocked_by_own
+    if view.own.iter().any(|u| {
+        if u.kind.building() {
+            building_overlaps_3x3(sim, rules, u.cell, u.type_id, center)
+        } else {
+            (i32::from(u.cell.0) - cx).abs() <= 1 && (i32::from(u.cell.1) - cy).abs() <= 1
+        }
+    }) {
+        return false;
+    }
+    if view.allies.iter().any(|a| {
+        if a.category == EntityCategory::Structure {
+            building_overlaps_3x3(sim, rules, a.cell, a.type_id, center)
+        } else {
+            (i32::from(a.cell.0) - cx).abs() <= 1 && (i32::from(a.cell.1) - cy).abs() <= 1
+        }
+    }) {
+        return false;
+    }
+    !view.seen.iter().any(|e| {
+        if e.kind.building() {
+            building_overlaps_3x3(sim, rules, e.cell, e.type_id, center)
+        } else {
+            (i32::from(e.cell.0) - cx).abs() <= 1 && (i32::from(e.cell.1) - cy).abs() <= 1
+        }
+    })
 }
 
 #[allow(
@@ -633,7 +634,7 @@ fn find_chrono_landing(
                         continue;
                     }
                     let cand = (x as u16, y as u16);
-                    if is_clear_land_3x3(sim, view, memory, cand) {
+                    if is_clear_land_3x3(sim, rules, view, memory, cand) {
                         landing = Some(cand);
                         break 'ring;
                     }
@@ -649,4 +650,41 @@ fn find_chrono_landing(
         }
     }
     best.map(|(_, id, cell, landing)| (id, cell, landing))
+}
+
+#[cfg(all(test, tests_sim_t_z))]
+pub(super) fn find_enemy_armor_cluster_for_test(
+    view: &View,
+    profiles: &Profiles,
+) -> Option<((u16, u16), i64, usize)> {
+    find_enemy_armor_cluster(view, profiles)
+}
+
+#[cfg(all(test, tests_sim_t_z))]
+pub(super) fn find_friendly_chrono_cluster_for_test(
+    view: &View,
+    profiles: &Profiles,
+    main: &[&Own],
+) -> Option<((u16, u16), Vec<u64>, i64)> {
+    find_friendly_chrono_cluster(view, profiles, main)
+}
+
+#[cfg(all(test, tests_sim_t_z))]
+pub(super) fn is_clear_land_3x3_for_test(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    memory: &Memory,
+    center: (u16, u16),
+) -> bool {
+    is_clear_land_3x3(sim, rules, view, memory, center)
+}
+
+#[cfg(all(test, tests_sim_t_z))]
+pub(super) fn is_pure_water_3x3_for_test(
+    sim: &Simulation,
+    memory: &Memory,
+    center: (u16, u16),
+) -> bool {
+    is_pure_water_3x3(sim, memory, center)
 }

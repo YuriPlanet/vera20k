@@ -108,6 +108,7 @@ const FIRE_CELL: u8 = 7;
 const DEPLOY_MCV: u8 = 8;
 const UNDEPLOY_BUILDING: u8 = 9;
 const PLANT_C4: u8 = 10;
+pub(super) const SIEGE_IDLE: u8 = 11;
 
 /// A leg of a transport's trip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -329,24 +330,6 @@ pub(crate) struct ArmyState {
     /// hunters met the enemy, and their prey's.
     #[serde(default)]
     pub hunt_fails: Vec<((u16, u16), u32)>,
-    /// Active secondary flanking wing synchronized with a large advance (`MultiTactics=`).
-    #[serde(default)]
-    pub flank_wing: Option<tactics::FlankWing>,
-    #[serde(default)]
-    pub flank_cooldown_until: u32,
-    /// Friendly vehicles warped behind enemy lines by Chronosphere (`MultiTactics=`).
-    #[serde(default)]
-    pub chrono_squad: Vec<u64>,
-    #[serde(default)]
-    pub chrono_target: Option<(u64, (u16, u16), u32)>,
-    /// Cooldown until the commander may build another Spy (`MultiTactics=`).
-    #[serde(default)]
-    pub spy_cooldown_until: u32,
-    #[serde(default)]
-    pub had_spy: bool,
-    /// Frame when a deployed Siege Chopper last had no target in artillery range.
-    #[serde(default)]
-    pub siege_idle_since: BTreeMap<u64, u32>,
 }
 
 /// An attack as it set out.
@@ -2359,8 +2342,13 @@ pub(crate) fn think(
         .filter(|unit| Some(unit.id) != state.scout)
         .collect();
     // Its fast vehicles hunt the enemy caught far from its army and
-    // defenses (`HuntExposed=`); they leave the army meanwhile.
-    let hunting = if tuning.hunt_exposed && !tuning.turtle {
+    // defenses (`HuntExposed=`); they leave the army meanwhile. Under
+    // `MultiTactics=yes`, `manage_flank_wing` owns `state.hunt` during
+    // `Mode::Advance` and `Mode::Retreat`.
+    let hunting = if tuning.hunt_exposed
+        && !tuning.turtle
+        && !(tuning.multi_tactics && state.mode != Mode::Gather)
+    {
         groups::hunt(
             sim,
             view,
@@ -2375,8 +2363,10 @@ pub(crate) fn think(
             alarms.is_empty(),
             log,
         )
-    } else {
+    } else if !tuning.multi_tactics || tuning.turtle {
         state.hunt = None;
+        Vec::new()
+    } else {
         Vec::new()
     };
     let free: Vec<&Own> = free
@@ -2550,7 +2540,7 @@ pub(crate) fn think(
     );
 
     // Multi-tactic coordination: superweapons (Iron Curtain / Chronosphere),
-    // two-prong flank wings, Floating Disc power drains, Spies, and C4 ops.
+    // Floating Disc power drains, two-prong flank wings, Spies, and C4 ops.
     let chrono_taken = superweapons::manage_superweapons(
         sim,
         rules,
@@ -2568,6 +2558,25 @@ pub(crate) fn think(
         main.retain(|unit| !chrono_taken.contains(&unit.id));
         state.wave.retain(|id| !chrono_taken.contains(id));
         state.relief.retain(|id| !chrono_taken.contains(id));
+    }
+    let drain_taken = tactics::manage_drain_fliers(
+        sim,
+        view,
+        memory,
+        profiles,
+        tuning,
+        dangers,
+        state,
+        orders,
+        &main,
+        &enemy_buildings,
+        raided,
+        log,
+    );
+    if !drain_taken.is_empty() {
+        main.retain(|unit| !drain_taken.contains(&unit.id));
+        state.wave.retain(|id| !drain_taken.contains(id));
+        state.relief.retain(|id| !drain_taken.contains(id));
     }
     let flank_taken = tactics::manage_flank_wing(
         sim,
@@ -2587,24 +2596,6 @@ pub(crate) fn think(
         main.retain(|unit| !flank_taken.contains(&unit.id));
         state.wave.retain(|id| !flank_taken.contains(id));
         state.relief.retain(|id| !flank_taken.contains(id));
-    }
-    let drain_taken = tactics::manage_drain_fliers(
-        sim,
-        view,
-        memory,
-        profiles,
-        tuning,
-        dangers,
-        state,
-        orders,
-        &main,
-        &enemy_buildings,
-        log,
-    );
-    if !drain_taken.is_empty() {
-        main.retain(|unit| !drain_taken.contains(&unit.id));
-        state.wave.retain(|id| !drain_taken.contains(id));
-        state.relief.retain(|id| !drain_taken.contains(id));
     }
     tactics::manage_spies(
         sim,

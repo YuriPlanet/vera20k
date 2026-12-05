@@ -146,13 +146,24 @@ pub(crate) struct Own {
     /// a dock. An order would pull it off the factory's exit track and leave
     /// it stuck inside, so it gets none until it is free.
     pub docked: bool,
-    /// Infantry or simple deployer deployed to fire its deployed weapon, or
-    /// deploying or undeploying.
+    /// Infantry or simple deployer deployed to fire its deployed weapon.
     pub deployed: bool,
+    /// Simple deployer (`IsSimpleDeployer=`, e.g. Siege Chopper) currently
+    /// descending to land or playing its deploy/undeploy animation.
+    pub deploy_transitioning: bool,
     /// Disguised as another house (e.g. an Allied Spy wearing an enemy uniform).
     pub disguised_as_enemy: bool,
     /// Currently invulnerable (Iron Curtain or Force Shield).
     pub invulnerable: bool,
+}
+
+/// One allied (non-owned) object on the map, used to keep friendly
+/// superweapons from killing allied infantry or warping allied armor.
+#[derive(Clone, Debug)]
+pub(crate) struct AlliedObject {
+    pub cell: (u16, u16),
+    pub category: EntityCategory,
+    pub type_id: InternedId,
 }
 
 /// One enemy object the commander sees now.
@@ -168,6 +179,8 @@ pub(crate) struct Seen {
     pub on_bridge: bool,
     /// Who fires out of it, by type: a building occupied (`RateGarrisons=`).
     pub cargo: Vec<InternedId>,
+    /// Currently invulnerable (Iron Curtain or Force Shield).
+    pub invulnerable: bool,
 }
 
 /// Current sight for a computer house, which has no client shroud plane.
@@ -224,6 +237,7 @@ pub(crate) struct View {
     pub owner: InternedId,
     pub enemies: Vec<InternedId>,
     pub own: Vec<Own>,
+    pub allies: Vec<AlliedObject>,
     pub seen: Vec<Seen>,
     pub base_center: (u16, u16),
     /// The map's start places, the house's own first.
@@ -246,12 +260,15 @@ impl View {
 
     /// With `garrisons` (`RateGarrisons=`) it reads who occupies the
     /// buildings infantry fires out of, its own and the enemy's.
+    /// With `multi_tactics` (`MultiTactics=`) it classifies own spies as
+    /// non-combatants (`Kind::Other`) and tracks simple-deployer state.
     pub(crate) fn read(
         sim: &Simulation,
         rules: &crate::rules::ruleset::RuleSet,
         profiles: &Profiles,
         owner: InternedId,
         garrisons: bool,
+        multi_tactics: bool,
     ) -> Option<Self> {
         let interner = &*sim.interner;
         let houses = &*sim.houses;
@@ -276,6 +293,7 @@ impl View {
         let satellite = house.spy_sat_active() && !sim.session.game_options().fog_of_war;
         let mut hostile_gaps = Vec::new();
         let mut own = Vec::new();
+        let mut allies = Vec::new();
         let mut enemy_objects = Vec::new();
         let mut tech = Vec::new();
         let mut huts = Vec::new();
@@ -313,11 +331,15 @@ impl View {
                     .collect()
             };
             if entity.owner() == owner {
+                let simple_deployer = multi_tactics
+                    && crate::sim::unit_simple_deploy::is_simple_deployer(interner, entity, rules);
                 own.push(Own {
                     id: entity.stable_id(),
                     type_id: entity.type_ref(),
                     kind: if entity.is_harvester() {
                         Kind::Harvester
+                    } else if multi_tactics && profile.spy {
+                        Kind::Other
                     } else {
                         profile.kind
                     },
@@ -370,11 +392,9 @@ impl View {
                             .mission_leaf
                             .as_infantry()
                             .is_some_and(|leaf| leaf.doing() == UNDEPLOY_DOING)
-                        || (crate::sim::unit_simple_deploy::is_simple_deployer(
-                            interner, entity, rules,
-                        ) && (entity.is_fully_deployed()
-                            || entity.unit_deploying()
-                            || entity.landing_for_deploy())),
+                        || (simple_deployer && entity.is_fully_deployed()),
+                    deploy_transitioning: simple_deployer
+                        && (entity.unit_deploying() || entity.landing_for_deploy()),
                     disguised_as_enemy: entity.seldom.disguise.as_ref().is_some_and(|d| {
                         d.is_disguised() && d.house().is_some_and(|house| house != owner)
                     }),
@@ -384,6 +404,16 @@ impl View {
                     ),
                 });
             } else {
+                if sim
+                    .house_alliances
+                    .is_allied(interner, owner, entity.owner())
+                {
+                    allies.push(AlliedObject {
+                        cell,
+                        category: entity.category(),
+                        type_id: entity.type_ref(),
+                    });
+                }
                 if satellite
                     && entity.category() == EntityCategory::Structure
                     && let Some(gap) = sim.hostile_gap_for_viewer(entity, owner, rules)
@@ -462,6 +492,10 @@ impl View {
                         } else {
                             Vec::new()
                         },
+                        invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
+                            entity.invulnerability.as_ref(),
+                            sim.session.binary_frame(),
+                        ),
                     });
                 }
             }
@@ -513,6 +547,7 @@ impl View {
             owner,
             enemies,
             own,
+            allies,
             seen,
             base_center,
             starts,

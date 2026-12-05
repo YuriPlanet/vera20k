@@ -12,8 +12,6 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
-
 use super::*;
 use crate::map::entities::EntityCategory;
 
@@ -29,24 +27,57 @@ const FLANK_MIN_SEPARATION: i32 = 18;
 const FLANK_MAX_FRAMES: u32 = 2400;
 /// Cooldown after a flank wing finishes before splitting another.
 const FLANK_COOLDOWN_FRAMES: u32 = 1800;
+/// Maximum retained fail/cooldown entries in `ArmyState::hunt_fails`.
+const HUNT_FAILS_MOST: usize = 8;
 /// Frames a deployed Siege Chopper waits without a ground target before packing up.
 const SIEGE_IDLE_UNDEPLOY_FRAMES: u32 = 90;
-/// Cooldown after a Spy is expended/lost before building another.
-pub(crate) const SPY_COOLDOWN_FRAMES: u32 = 4500;
 /// Radius around a Spy/target checked for enemy disguise detectors (dogs/sensors).
 const DETECTOR_AVOID_CELLS: i32 = 9;
 const DETECTOR_TARGET_CELLS: i32 = 6;
 /// Radius checked for anti-air cover around a Floating Disc drain target.
 const DRAIN_COVER_RADIUS: u16 = 10;
 
-/// An active secondary flanking wing synchronized with a main advance.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct FlankWing {
-    pub units: Vec<u64>,
-    pub target: u64,
-    pub target_cell: (u16, u16),
-    pub via: Option<(u16, u16)>,
-    pub frame: u32,
+/// Picks a wide lateral bend waypoint swinging away from the main front when
+/// the flank wing is still far from its secondary target.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "stateless lateral bend inputs, kept explicit"
+)]
+fn flank_lateral_via(
+    sim: &Simulation,
+    memory: &Memory,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    members: &[&Own],
+    from: (u16, u16),
+    target_cell: (u16, u16),
+    main_target: (u16, u16),
+) -> Option<(u16, u16)> {
+    let len = isqrt(distance_sq(from, target_cell));
+    if len < 18 {
+        return None;
+    }
+    let mid = toward(from, target_cell, len / 2);
+    let bend = (len / 3).clamp(10, 28);
+    let reach = members
+        .iter()
+        .find(|u| u.kind == Kind::Vehicle)
+        .and_then(|u| reach_of(sim, profiles, u));
+    [-1i32, 1i32]
+        .into_iter()
+        .filter_map(|side| {
+            let raw = sideways(mid, from, target_cell, side * bend);
+            let wp = match reach {
+                Some(r) => reach_cell(sim, r, raw, 5)?,
+                None => raw,
+            };
+            let def = defenses_on_way(memory, profiles, from, wp, tuning.guard_radius).value
+                + defenses_on_way(memory, profiles, wp, target_cell, tuning.guard_radius).value;
+            let away_from_main = isqrt(distance_sq(wp, main_target));
+            Some((def, std::cmp::Reverse(away_from_main), wp))
+        })
+        .min_by_key(|&(def, rev_away, wp)| (def, rev_away, wp))
+        .map(|(_, _, wp)| wp)
 }
 
 /// Manages an active two-prong flanking wing, or splits one from `main` when a
@@ -72,49 +103,53 @@ pub(super) fn manage_flank_wing(
     log: &mut Vec<String>,
 ) -> Vec<u64> {
     let frame = view.frame;
-    if !tuning.multi_tactics || tuning.turtle {
-        state.flank_wing = None;
+    if !tuning.multi_tactics || tuning.turtle || state.mode == Mode::Gather {
         return Vec::new();
     }
 
-    if let Some(mut wing) = state.flank_wing.take() {
+    if let Some(mut wing) = state.hunt.take() {
         let members: Vec<&Own> = main
             .iter()
             .copied()
             .filter(|unit| wing.units.contains(&unit.id))
             .collect();
+        let release_to_rally =
+            |state: &mut ArmyState, orders: &mut Orders, members: &[&Own], cell: (u16, u16)| -> Vec<u64> {
+                if !members.is_empty() {
+                    orders.move_to(state, members, state.rally);
+                    for &u in members {
+                        orders.hold(u.id);
+                    }
+                }
+                state.hunt_fails.push((cell, frame));
+                let over = state.hunt_fails.len().saturating_sub(HUNT_FAILS_MOST);
+                state.hunt_fails.drain(..over);
+                members.iter().map(|u| u.id).collect()
+            };
         if members.len() < 2 {
-            if !members.is_empty() {
-                orders.move_to(state, &members, state.rally);
-            }
-            state.flank_cooldown_until = frame.saturating_add(FLANK_COOLDOWN_FRAMES);
             log.push("flank wing ended: too few units left, survivors regroup".to_owned());
-            return Vec::new();
+            return release_to_rally(state, orders, &members, wing.cell);
         }
         let Some(center) = centroid(&members) else {
-            state.flank_cooldown_until = frame.saturating_add(FLANK_COOLDOWN_FRAMES);
+            state.hunt_fails.push((wing.cell, frame));
+            let over = state.hunt_fails.len().saturating_sub(HUNT_FAILS_MOST);
+            state.hunt_fails.drain(..over);
             return Vec::new();
         };
         if frame.saturating_sub(wing.frame) > FLANK_MAX_FRAMES {
-            orders.move_to(state, &members, state.rally);
-            state.flank_cooldown_until = frame.saturating_add(FLANK_COOLDOWN_FRAMES);
             log.push(format!(
                 "flank wing ended after {} frames: {} units return",
                 FLANK_MAX_FRAMES,
                 members.len()
             ));
-            return Vec::new();
+            return release_to_rally(state, orders, &members, wing.cell);
         }
-        if state.mode == Mode::Retreat
-            && distance_sq(center, wing.target_cell) > 14 * 14
-        {
-            orders.move_to(state, &members, state.rally);
-            state.flank_cooldown_until = frame.saturating_add(FLANK_COOLDOWN_FRAMES / 2);
+        if state.mode == Mode::Retreat && distance_sq(center, wing.cell) > 14 * 14 {
             log.push(format!(
                 "flank wing recalled with retreating main army ({} units)",
                 members.len()
             ));
-            return Vec::new();
+            return release_to_rally(state, orders, &members, wing.cell);
         }
 
         // Check local enemy combat threat; pull back cleanly if outnumbered.
@@ -130,8 +165,6 @@ pub(super) fn manage_flank_wing(
         }
         let odds = ratio(&force, &local, profiles);
         if !local.is_empty() && odds * i64::from(tuning.retreat_percent) < 10_000 {
-            orders.move_to(state, &members, state.rally);
-            state.flank_cooldown_until = frame.saturating_add(FLANK_COOLDOWN_FRAMES);
             log.push(format!(
                 "flank wing retreats: {} units worth {} vs local {} at {:?} (odds {}%)",
                 members.len(),
@@ -140,7 +173,7 @@ pub(super) fn manage_flank_wing(
                 center,
                 odds
             ));
-            return Vec::new();
+            return release_to_rally(state, orders, &members, center);
         }
 
         // Update target if destroyed: roll onto a nearby enemy building or harvester, else return.
@@ -150,54 +183,55 @@ pub(super) fn manage_flank_wing(
                 .filter(|&&(id, cell, type_id)| {
                     !state.avoid.iter().any(|(a, _)| *a == id)
                         && !state.unreachable.contains(&id)
-                        && distance_sq(cell, wing.target_cell) <= 14 * 14
+                        && distance_sq(cell, wing.cell) <= 14 * 14
                         && building_worth(sim, rules, type_id) > 0
                 })
                 .min_by_key(|&&(id, cell, _)| (distance_sq(cell, center), id))
                 .map(|&(id, cell, _)| (id, cell));
             if let Some((next_id, next_cell)) = next_building {
                 wing.target = next_id;
-                wing.target_cell = next_cell;
+                wing.cell = next_cell;
             } else if let Some(harv) = view
                 .seen
                 .iter()
                 .filter(|e| {
-                    e.kind == Kind::Harvester && distance_sq(e.cell, wing.target_cell) <= 14 * 14
+                    e.kind == Kind::Harvester && distance_sq(e.cell, wing.cell) <= 14 * 14
                 })
                 .min_by_key(|e| (distance_sq(e.cell, center), e.id))
             {
                 orders.attack(state, &members, harv);
                 wing.units = members.iter().map(|u| u.id).collect();
                 let ids = wing.units.clone();
-                state.flank_wing = Some(wing);
+                state.hunt = Some(wing);
                 return ids;
             } else {
-                orders.move_to(state, &members, state.rally);
-                state.flank_cooldown_until = frame.saturating_add(FLANK_COOLDOWN_FRAMES / 2);
                 log.push(format!(
                     "flank wing cleared sector {:?}: {} units rejoin",
-                    wing.target_cell,
+                    wing.cell,
                     members.len()
                 ));
-                return Vec::new();
+                return release_to_rally(state, orders, &members, wing.cell);
             }
         }
 
-        // Clear the flanking waypoint once reached.
-        if wing
-            .via
-            .is_some_and(|via| distance_sq(center, via) <= 10 * 10)
-        {
-            wing.via = None;
-        }
-        let goal = wing.via.unwrap_or(wing.target_cell);
-        if wing.via.is_none() && distance_sq(center, wing.target_cell) <= 12 * 12 {
+        if distance_sq(center, wing.cell) <= 12 * 12 {
             if let Some(contact) = view.contact(wing.target) {
                 orders.attack(state, &members, contact);
             } else {
-                orders.attack_move(state, &members, wing.target_cell);
+                orders.attack_move(state, &members, wing.cell);
             }
         } else {
+            let via = flank_lateral_via(
+                sim,
+                memory,
+                profiles,
+                tuning,
+                &members,
+                center,
+                wing.cell,
+                state.target_cell,
+            );
+            let goal = via.unwrap_or(wing.cell);
             let step = dangers
                 .and_then(|grid| army_way(sim, profiles, grid, &members, center, goal))
                 .and_then(|way| way.next_from(center, tuning.leash))
@@ -206,13 +240,19 @@ pub(super) fn manage_flank_wing(
         }
         wing.units = members.iter().map(|u| u.id).collect();
         let ids = wing.units.clone();
-        state.flank_wing = Some(wing);
+        state.hunt = Some(wing);
         return ids;
     }
 
     // Try launching a new synchronized flank wing during a large main advance.
+    state
+        .hunt_fails
+        .retain(|&(_, at)| frame.saturating_sub(at) <= 3000);
     if state.mode != Mode::Advance
-        || frame < state.flank_cooldown_until
+        || state
+            .hunt_fails
+            .iter()
+            .any(|&(_, at)| frame.saturating_sub(at) < FLANK_COOLDOWN_FRAMES)
         || enemy_buildings.len() < 2
     {
         return Vec::new();
@@ -229,19 +269,37 @@ pub(super) fn manage_flank_wing(
     if wave_value < FLANK_MAIN_MIN_VALUE {
         return Vec::new();
     }
+    let wave_center = centroid(&wave_units).unwrap_or(state.rally);
+    let mut front_enemy = enemy_near(memory, profiles, state.target_cell, tuning.guard_radius, false);
+    for enemy in &view.seen {
+        if !enemy.kind.building()
+            && enemy.kind.fights()
+            && distance_sq(enemy.cell, wave_center) <= 16 * 16
+            && distance_sq(enemy.cell, state.target_cell)
+                > tuning.guard_radius * tuning.guard_radius
+            && !profiles.get(enemy.type_id).is_some_and(|p| p.airport_bound)
+        {
+            front_enemy.add_loaded(profiles, enemy.type_id, enemy.hp, &enemy.cargo);
+        }
+    }
 
-    // Fast vehicles (speed >= 6) or mobile non-airport fliers not already
-    // committed at the primary front, excluding slow siege artillery.
+    // Fast undeployed vehicles or mobile non-airport fliers (speed >= 6) not
+    // already committed at the primary front, excluding slow siege artillery.
     let mut fast: Vec<&Own> = wave_units
         .iter()
         .copied()
-        .filter(|unit| distance_sq(unit.cell, state.target_cell) > 14 * 14)
+        .filter(|unit| {
+            !unit.deployed
+                && !unit.deploy_transitioning
+                && distance_sq(unit.cell, state.target_cell) > 14 * 14
+        })
         .filter(|unit| {
             profiles.get(unit.type_id).is_some_and(|p| {
                 !p.airport_bound
                     && !p.parasite
                     && !(p.siege_range >= 8 && p.speed < 6)
-                    && ((unit.kind == Kind::Vehicle && p.speed >= 6) || unit.kind == Kind::Air)
+                    && matches!(unit.kind, Kind::Vehicle | Kind::Air)
+                    && p.speed >= 6
             })
         })
         .collect();
@@ -255,7 +313,7 @@ pub(super) fn manage_flank_wing(
         )
     });
 
-    let max_budget = (wave_value * 35 / 100)
+    let max_budget = (wave_value * 28 / 100)
         .min(wave_value - i64::from(tuning.min_attack_value))
         .max(0);
     let min_budget = wave_value * 20 / 100;
@@ -269,6 +327,10 @@ pub(super) fn manage_flank_wing(
         if Some(id) == state.target
             || state.avoid.iter().any(|(a, _)| *a == id)
             || state.unreachable.contains(&id)
+            || state
+                .hunt_fails
+                .iter()
+                .any(|&(place, _)| distance_sq(place, cell) <= 20 * 20)
         {
             continue;
         }
@@ -321,9 +383,20 @@ pub(super) fn manage_flank_wing(
                 }
             }
         }
-        if chosen.len() < FLANK_WING_MIN_UNITS
-            || chosen_value < 1500
-            || wave_value - chosen_value < i64::from(tuning.min_attack_value)
+        if chosen.len() < FLANK_WING_MIN_UNITS || chosen_value < 1500 {
+            continue;
+        }
+        let remaining: Vec<&Own> = wave_units
+            .iter()
+            .copied()
+            .filter(|u| !chosen.iter().any(|c| c.id == u.id))
+            .collect();
+        let rem_force = force_of(&remaining, profiles);
+        if remaining.len() < 5
+            || rem_force.value < i64::from(tuning.min_attack_value)
+            || (!front_enemy.is_empty()
+                && ratio(&rem_force, &front_enemy, profiles) * i64::from(tuning.retreat_percent)
+                    < 12_000)
         {
             continue;
         }
@@ -347,32 +420,16 @@ pub(super) fn manage_flank_wing(
         return Vec::new();
     };
     // Pick a wide lateral waypoint swinging away from the main front.
-    let len = isqrt(distance_sq(from, target_cell));
-    let via = if len >= 18 {
-        let mid = toward(from, target_cell, len / 2);
-        let bend = (len / 3).clamp(10, 28);
-        let reach = chosen
-            .iter()
-            .find(|u| u.kind == Kind::Vehicle)
-            .and_then(|u| reach_of(sim, profiles, u));
-        [-1i32, 1i32]
-            .into_iter()
-            .filter_map(|side| {
-                let raw = sideways(mid, from, target_cell, side * bend);
-                let wp = match reach {
-                    Some(r) => reach_cell(sim, r, raw, 5)?,
-                    None => raw,
-                };
-                let def = defenses_on_way(memory, profiles, from, wp, tuning.guard_radius).value
-                    + defenses_on_way(memory, profiles, wp, target_cell, tuning.guard_radius).value;
-                let away_from_main = isqrt(distance_sq(wp, state.target_cell));
-                Some((def, std::cmp::Reverse(away_from_main), wp))
-            })
-            .min_by_key(|&(def, rev_away, wp)| (def, rev_away, wp))
-            .map(|(_, _, wp)| wp)
-    } else {
-        None
-    };
+    let via = flank_lateral_via(
+        sim,
+        memory,
+        profiles,
+        tuning,
+        &chosen,
+        from,
+        target_cell,
+        state.target_cell,
+    );
 
     let goal = via.unwrap_or(target_cell);
     let step = dangers
@@ -394,11 +451,10 @@ pub(super) fn manage_flank_wing(
         via,
         state.target_cell
     ));
-    state.flank_wing = Some(FlankWing {
+    state.hunt = Some(Hunt {
         units: ids.clone(),
         target: target_id,
-        target_cell,
-        via,
+        cell: target_cell,
         frame,
     });
     ids
@@ -482,14 +538,17 @@ pub(super) fn manage_siege_choppers(
     orders: &mut Orders,
     log: &mut Vec<String>,
 ) {
-    if !tuning.multi_tactics {
-        state.siege_idle_since.clear();
+    if !tuning.multi_tactics
+        || module_claims(
+            &sim.houses,
+            &sim.ext_modules,
+            view.owner,
+            vera20k_wasm_ext::DOMAIN_ABILITIES,
+        )
+    {
         return;
     }
     let frame = view.frame;
-    state
-        .siege_idle_since
-        .retain(|id, _| view.own.iter().any(|u| u.id == *id));
 
     for unit in view.army() {
         if unit.docked {
@@ -499,6 +558,12 @@ pub(super) fn manage_siege_choppers(
             continue;
         };
         if !profile.simple_deployer || profile.deployed_range <= 0 {
+            continue;
+        }
+        if unit.deploy_transitioning {
+            // Wait for landing/deploy or undeploy animation to finish; issuing
+            // Attack or Move lifts the jumpjet and aborts the transition.
+            orders.hold(unit.id);
             continue;
         }
         let range = profile.deployed_range;
@@ -522,12 +587,17 @@ pub(super) fn manage_siege_choppers(
 
         if unit.deployed {
             if state.mode == Mode::Retreat {
-                state.siege_idle_since.remove(&unit.id);
                 orders.toggle_simple_deploy(state, unit);
                 continue;
             }
             if has_target_nearby {
-                state.siege_idle_since.remove(&unit.id);
+                if state
+                    .orders
+                    .get(&unit.id)
+                    .is_some_and(|last| last.kind == SIEGE_IDLE)
+                {
+                    state.orders.remove(&unit.id);
+                }
                 // Focus nearest defense or building in artillery range before
                 // holding the chopper so advance() does not move it away.
                 if let Some(target) = view
@@ -543,9 +613,21 @@ pub(super) fn manage_siege_choppers(
                 }
                 orders.hold(unit.id);
             } else {
-                let since = *state.siege_idle_since.entry(unit.id).or_insert(frame);
+                let since = match state.orders.get(&unit.id) {
+                    Some(last) if last.kind == SIEGE_IDLE => last.frame,
+                    _ => {
+                        state.orders.insert(
+                            unit.id,
+                            LastOrder {
+                                kind: SIEGE_IDLE,
+                                target: unit.id,
+                                frame,
+                            },
+                        );
+                        frame
+                    }
+                };
                 if frame.saturating_sub(since) >= SIEGE_IDLE_UNDEPLOY_FRAMES {
-                    state.siege_idle_since.remove(&unit.id);
                     orders.toggle_simple_deploy(state, unit);
                 } else {
                     orders.hold(unit.id);
@@ -555,8 +637,15 @@ pub(super) fn manage_siege_choppers(
             && has_target_in_range
             && !enemy_underneath
             && reach_at(sim, MovementZone::Normal, unit.cell).is_some()
+            && sim
+                .substrate
+                .occupancy
+                .get(unit.cell.0, unit.cell.1)
+                .is_none_or(|occ| {
+                    occ.iter_layer(MovementLayer::Ground)
+                        .all(|o| o.entity_id == unit.id)
+                })
         {
-            state.siege_idle_since.remove(&unit.id);
             if orders.toggle_simple_deploy(state, unit) {
                 log.push(format!(
                     "siege deploy: {} {} sets up artillery at {:?}",
@@ -590,7 +679,8 @@ pub(super) fn focus_siege_standoff(
         let Some(profile) = profiles.get(unit.type_id) else {
             continue;
         };
-        if profile.siege_range < 8 || (profile.flies && !unit.deployed) {
+        if profile.siege_range < 8 || unit.deploy_transitioning || (profile.flies && !unit.deployed)
+        {
             continue;
         }
         let reach = profile.siege_range + 2;
@@ -634,9 +724,10 @@ pub(super) fn manage_drain_fliers(
     orders: &mut Orders,
     fliers: &[&Own],
     enemy_buildings: &[(u64, (u16, u16), InternedId)],
+    raided: bool,
     log: &mut Vec<String>,
 ) -> Vec<u64> {
-    if !tuning.multi_tactics || tuning.turtle {
+    if !tuning.multi_tactics || tuning.turtle || state.mode == Mode::Retreat || raided {
         return Vec::new();
     }
     let drainers: Vec<&Own> = fliers
@@ -679,6 +770,9 @@ pub(super) fn manage_drain_fliers(
         let Some(profile) = profiles.get(type_id) else {
             continue;
         };
+        if !profile.drainable {
+            continue;
+        }
         let base_score = if profile.power > 0 {
             if state.mode == Mode::Advance || enemy_has_powered_defenses {
                 400
@@ -720,20 +814,23 @@ pub(super) fn manage_drain_fliers(
     let Some((_, target_id, target_cell, target_type)) = best else {
         return Vec::new();
     };
-    let from = centroid(&squad).unwrap_or(view.base_center);
-    if let Some(contact) = view.contact(target_id)
-        && distance_sq(from, target_cell) <= 18 * 18
-    {
-        orders.attack(state, &squad, contact);
-    } else {
-        let step = dangers
-            .and_then(|grid| {
-                let fire = grid.defense_fire_at(profiles, &squad_force);
-                route::find(sim, grid, &fire, squad_force.hp, None, from, target_cell, &[])
-            })
-            .and_then(|way| way.next_from(from, tuning.leash))
-            .unwrap_or(target_cell);
-        orders.move_to(state, &squad, step);
+    let contact = view.contact(target_id);
+    for &disc in &squad {
+        if let Some(contact) = contact
+            && distance_sq(disc.cell, target_cell) <= 18 * 18
+        {
+            orders.attack(state, &[disc], contact);
+        } else {
+            let disc_force = force_of(&[disc], profiles);
+            let step = dangers
+                .and_then(|grid| {
+                    let fire = grid.defense_fire_at(profiles, &disc_force);
+                    route::find(sim, grid, &fire, disc_force.hp, None, disc.cell, target_cell, &[])
+                })
+                .and_then(|way| way.next_from(disc.cell, tuning.leash))
+                .unwrap_or(target_cell);
+            orders.move_to(state, &[disc], step);
+        }
     }
     if view.frame % 600 < tuning.think_frames.max(1) as u32 {
         log.push(format!(
@@ -789,15 +886,8 @@ pub(super) fn manage_spies(
         .collect();
     let frame = view.frame;
     if spies.is_empty() {
-        if state.had_spy {
-            state.had_spy = false;
-            state.spy_cooldown_until = state
-                .spy_cooldown_until
-                .max(frame.saturating_add(SPY_COOLDOWN_FRAMES));
-        }
         return;
     }
-    state.had_spy = true;
     let detectors: Vec<(u16, u16)> = view
         .seen
         .iter()
@@ -824,7 +914,7 @@ pub(super) fn manage_spies(
                     enemy.kind == Kind::Infantry
                         && !profiles
                             .get(enemy.type_id)
-                            .is_some_and(|p| p.detect_disguise)
+                            .is_some_and(|p| p.detect_disguise || p.spy)
                 })
                 .min_by_key(|enemy| (distance_sq(enemy.cell, spy.cell), enemy.id))
             {
@@ -841,13 +931,19 @@ pub(super) fn manage_spies(
             continue;
         }
 
-        // Step 2: Pick best reachable spyable enemy building.
+        // Step 2: Pick best reachable, unguarded spyable enemy building.
         let mut best: Option<(i64, u64, (u16, u16), InternedId)> = None;
         for &(id, cell, type_id) in enemy_buildings {
             let Some(profile) = profiles.get(type_id) else {
                 continue;
             };
             if !profile.spyable || !unit_reaches(sim, profiles, spy, cell, 4) {
+                continue;
+            }
+            if detectors
+                .iter()
+                .any(|&dog| distance_sq(dog, cell) <= DETECTOR_TARGET_CELLS * DETECTOR_TARGET_CELLS)
+            {
                 continue;
             }
             let Some(ty) = sim.interner.object_type(type_id, rules) else {
@@ -885,19 +981,13 @@ pub(super) fn manage_spies(
             }
         }
         let Some((_, target_id, target_cell, target_type)) = best else {
-            continue;
-        };
-
-        // Step 3: Avoid visible detectors (dogs / psychic sensors).
-        if detectors
-            .iter()
-            .any(|&dog| distance_sq(dog, target_cell) <= DETECTOR_TARGET_CELLS * DETECTOR_TARGET_CELLS)
-        {
             if distance_sq(spy.cell, state.rally) > 6 * 6 {
                 orders.move_to(state, &[spy], state.rally);
             }
             continue;
-        }
+        };
+
+        // Step 3: Route around visible detectors (dogs / psychic sensors) en route.
         if let Some(&dog) = detectors.iter().find(|&&dog| {
             distance_sq(dog, spy.cell) <= DETECTOR_AVOID_CELLS * DETECTOR_AVOID_CELLS
                 || distance_to_way_sq(dog, spy.cell, target_cell)
@@ -911,12 +1001,6 @@ pub(super) fn manage_spies(
             continue;
         }
 
-        // Commit spy infiltration and arm cooldown once closing on the target.
-        if distance_sq(spy.cell, target_cell) <= 8 * 8
-            && frame.saturating_add(SPY_COOLDOWN_FRAMES) > state.spy_cooldown_until
-        {
-            state.spy_cooldown_until = frame.saturating_add(SPY_COOLDOWN_FRAMES);
-        }
         orders.capture(state, spy, target_id);
         if frame % 600 < tuning.think_frames.max(1) as u32 {
             let _ = memory;
@@ -982,6 +1066,7 @@ pub(super) fn manage_c4(
                 enemy.kind.building()
                     && distance_sq(enemy.cell, unit.cell) <= 9 * 9
                     && profiles.get(enemy.type_id).is_some_and(|p| p.can_c4)
+                    && unit_reaches(sim, profiles, unit, enemy.cell, 4)
             })
             .max_by_key(|enemy| {
                 (
@@ -1005,14 +1090,31 @@ pub(super) fn manage_c4(
     }
 }
 
-/// Checks whether a candidate 3x3 cell box contains any friendly infantry.
-pub(super) fn friendly_infantry_in_3x3(view: &View, center: (u16, u16)) -> bool {
+/// Checks whether a candidate 3x3 cell box contains any own or allied infantry
+/// or organic non-building unit that Iron Curtain or Chronosphere would kill.
+pub(super) fn friendly_infantry_in_3x3(
+    view: &View,
+    profiles: &Profiles,
+    center: (u16, u16),
+) -> bool {
     let cx = i32::from(center.0);
     let cy = i32::from(center.1);
-    view.own.iter().any(|unit| {
+    let own_hit = view.own.iter().any(|unit| {
         (unit.category == EntityCategory::Infantry
-            || matches!(unit.kind, Kind::Infantry | Kind::Engineer))
+            || matches!(unit.kind, Kind::Infantry | Kind::Engineer)
+            || (!unit.kind.building()
+                && profiles.get(unit.type_id).is_some_and(|p| p.organic)))
             && (i32::from(unit.cell.0) - cx).abs() <= 1
             && (i32::from(unit.cell.1) - cy).abs() <= 1
+    });
+    if own_hit {
+        return true;
+    }
+    view.allies.iter().any(|ally| {
+        (ally.category == EntityCategory::Infantry
+            || (ally.category != EntityCategory::Structure
+                && profiles.get(ally.type_id).is_some_and(|p| p.organic)))
+            && (i32::from(ally.cell.0) - cx).abs() <= 1
+            && (i32::from(ally.cell.1) - cy).abs() <= 1
     })
 }

@@ -41,7 +41,7 @@ fn a_commander_only_recognizes_detected_enemies_in_sight() {
         .acquire(0, Some(infantry), Some(owner));
     let profiles = model::Profiles::new(&sim.interner, &rules);
     let seen = |sim: &Simulation| {
-        let view = view::View::read(sim, &rules, &profiles, owner, true).unwrap();
+        let view = view::View::read(sim, &rules, &profiles, owner, true, false).unwrap();
         view.seen
             .into_iter()
             .map(|object| object.id)
@@ -79,7 +79,7 @@ fn a_spy_satellite_cannot_expose_an_enemy_inside_a_gap() {
         .spawn_object("E1", "Americans", 29, 16, 0, &rules)
         .unwrap();
     let profiles = model::Profiles::new(&sim.interner, &rules);
-    let view = view::View::read(&sim, &rules, &profiles, owner, false).unwrap();
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
     assert!(view.seen.iter().any(|object| object.id == exposed));
     assert!(view.seen.iter().all(|object| object.id != covered));
 }
@@ -1460,7 +1460,7 @@ fn smart_macro_wants_ore_purifier_without_starving_opening_infantry() {
         sim.spawn_object("E1", "Russians", 6 + i, 12, 0, &rules).unwrap();
     }
     let profiles = model::Profiles::new(&sim.interner, &rules);
-    let view = view::View::read(&sim, &rules, &profiles, owner, false).unwrap();
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
 
     // After Radar + Battle Lab stand, SmartMacro wants GAOREP (OrePurifier).
     let gaorep_idx = rules.object("GAOREP").unwrap().base_plan_type_index;
@@ -2066,7 +2066,7 @@ fn expand_bases_requests_ore_mcv_and_places_refinery_at_rich_yard() {
     }
 
     let profiles = model::Profiles::new(&sim.interner, &rules);
-    let view = view::View::read(&sim, &rules, &profiles, owner, false).unwrap();
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
     let mut army_state = army::ArmyState::default();
     army_state.ore.push((48, 32));
     let memory = view::Memory::default();
@@ -2329,7 +2329,7 @@ fn expand_bases_waterless_map_bails_and_strategy_spares_live_mcv() {
 
     // All-land map with no water zone: coastal_mcv_site returns None immediately.
     let profiles = model::Profiles::new(&sim.interner, &rules);
-    let view = view::View::read(&sim, &rules, &profiles, owner, false).unwrap();
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
     let yard_ty = rules.object("NACNST").unwrap();
     assert_eq!(
         army::expand::coastal_mcv_site(
@@ -2398,21 +2398,19 @@ fn multi_tactics_is_gated_by_profile_and_ini_and_roundtrips_state() {
     let roundtrip: CommanderState = serde_json::from_str(&json).unwrap();
     assert_eq!(default_state, roundtrip);
 
-    // Populated MultiTactics fields roundtrip and produce deterministic hashes.
+    // Populated MultiTactics state (using existing hunt + raiders fields, zero
+    // ArmyState wire-layout change) roundtrips and produces deterministic hashes.
     let mut populated = CommanderState::default();
-    populated.army.flank_wing = Some(army::tactics::FlankWing {
+    populated.army.hunt = Some(groups::Hunt {
         units: vec![1, 2, 3],
         target: 99,
-        target_cell: (40, 20),
-        via: Some((25, 35)),
+        cell: (40, 20),
         frame: 500,
     });
-    populated.army.flank_cooldown_until = 2300;
-    populated.army.chrono_squad = vec![7, 8, 9];
-    populated.army.chrono_target = Some((88, (30, 30), 600));
-    populated.army.spy_cooldown_until = 5100;
-    populated.army.had_spy = true;
-    populated.army.siege_idle_since.insert(12, 420);
+    populated.army.hunt_fails.push(((40, 20), 2300));
+    populated.army.raiders.insert(7, 88);
+    populated.army.raiders.insert(8, 88);
+    populated.army.raiders.insert(9, 88);
     let json2 = serde_json::to_string(&populated).unwrap();
     let back: CommanderState = serde_json::from_str(&json2).unwrap();
     assert_eq!(populated, back);
@@ -2711,11 +2709,10 @@ fn multi_tactics_chronosphere_drops_friendly_armor_and_sinks_enemy_tanks() {
     assert_eq!(sw_launches[0].0, sphere_id);
     assert_eq!(sw_launches[1].0, warp_id);
     assert_eq!(
-        state.army.chrono_squad.len(),
+        state.army.raiders.len(),
         3,
-        "Chrono-dropped tanks must be tracked in chrono_squad"
+        "Chrono-dropped tanks must be tracked in state.army.raiders"
     );
-    assert!(state.army.chrono_target.is_some());
 
     // Prove live same-frame two-step execution through apply_house_order_groups!
     let mut effects = FrameEffects::default();
@@ -2828,7 +2825,7 @@ fn multi_tactics_production_boosts_siege_under_pressure_and_queues_spy() {
     }
 
     let profiles = model::Profiles::new(&sim.interner, &rules);
-    let view = view::View::read(&sim, &rules, &profiles, owner, false).unwrap();
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
     let factories = production::Factories::of(&view, &profiles, &rules, &sim);
     let tesla = sim.interner.get("ATESLA").unwrap();
     let tesla_p = profiles.get(tesla).unwrap();
@@ -2866,5 +2863,111 @@ fn multi_tactics_production_boosts_siege_under_pressure_and_queues_spy() {
         plan.unit.first().copied(),
         Some(1),
         "siege_pressure must prioritize long-range Prism Tank against heavy base defenses"
+    );
+}
+
+#[test]
+fn multi_tactics_disabled_preserves_spy_classification_and_skips_unbuildable_spy() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+
+    // Retail MakeupKit has Damage=1 and Verses=100%, so without MultiTactics=yes
+    // SPY stays Kind::Infantry; with MultiTactics=yes View::read maps it to Kind::Other.
+    // Russians cannot build Owner=Americans SPY, so wants_spy must not bypass InfantryCredits.
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [MakeupKit]\nDamage=1\nROF=100\nRange=-2\nWarhead=AP\nProjectile=SHELL\n\
+         [Gun]\nDamage=50\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [InfantryTypes]\n0=E1\n1=SPY\n\
+         [E1]\nStrength=100\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAPILE\nPrimary=Gun\n\
+         [SPY]\nStrength=100\nCost=1000\nSpeed=4\nTechLevel=1\nOwner=Americans\nPrerequisite=GAPILE\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\nPrimary=MakeupKit\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [MTNK]\nStrength=400\nCost=900\nSpeed=7\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAWEAP\nPrimary=Gun\n\
+         [BuildingTypes]\n0=GAPILE\n1=GAWEAP\n2=GAPOWR\n\
+         [GAPILE]\nStrength=600\nCost=500\nFactory=InfantryType\nTechLevel=1\nOwner=Americans,Russians\n\
+         [GAWEAP]\nStrength=1000\nCost=2000\nFactory=UnitType\nTechLevel=1\nOwner=Americans,Russians\n\
+         [GAPOWR]\nStrength=600\nCost=800\nPower=200\nSpyable=yes\nTechLevel=1\nOwner=Americans,Russians\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 8, 36);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let allies = sim.interner.get("Americans").unwrap();
+    let russians = sim.interner.get("Russians").unwrap();
+    for h in [allies, russians] {
+        if let Some(house) = sim.houses.get_mut(&h) {
+            house.set_difficulty_for_test(HouseDifficulty::Hard);
+            house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+            house.economy_mut().add_credits(1600);
+        }
+    }
+    let spy_id = sim.spawn_object("SPY", "Americans", 8, 8, 0, &rules).unwrap();
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+
+    let view_off = view::View::read(&sim, &rules, &profiles, allies, false, false).unwrap();
+    assert_eq!(
+        view_off.own.iter().find(|u| u.id == spy_id).unwrap().kind,
+        model::Kind::Infantry,
+        "MultiTactics=no must keep SPY as Kind::Infantry"
+    );
+    let view_on = view::View::read(&sim, &rules, &profiles, allies, false, true).unwrap();
+    assert_eq!(
+        view_on.own.iter().find(|u| u.id == spy_id).unwrap().kind,
+        model::Kind::Other,
+        "MultiTactics=yes must classify own SPY as Kind::Other"
+    );
+
+    // MultiTactics=no think must leave hunt and raiders untouched.
+    let mut state_off = CommanderState::default();
+    let tuning_off = BrainTuning::default();
+    assert!(!tuning_off.multi_tactics);
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning_off,
+        allies,
+        &mut state_off,
+        Dice::new(1),
+        true,
+    );
+    assert!(
+        state_off.army.hunt.is_none() && state_off.army.raiders.is_empty(),
+        "MultiTactics=no must leave hunt and raiders empty"
+    );
+
+    // Russians cannot build Owner=Americans SPY: even with MultiTactics=yes,
+    // inside the periodic Spy window (frame 4500), known spyable enemy GAPOWR,
+    // army >= 5000, and money=1600 (< InfantryCredits=2000), wants_spy must be
+    // false so infantry queue waits for InfantryCredits.
+    sim.session.set_binary_frame_for_test(4500);
+    sim.spawn_object("GAPILE", "Russians", 20, 20, 0, &rules).unwrap();
+    sim.spawn_object("GAWEAP", "Russians", 24, 20, 0, &rules).unwrap();
+    for i in 0..7u16 {
+        sim.spawn_object("MTNK", "Russians", 20 + i, 24, 0, &rules).unwrap();
+    }
+    sim.spawn_object("GAPOWR", "Americans", 12, 12, 0, &rules).unwrap();
+    let mut state_ru = CommanderState::default();
+    let tuning_on = BrainTuning {
+        multi_tactics: true,
+        infantry_credits: 2000,
+        ..BrainTuning::default()
+    };
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning_on,
+        russians,
+        &mut state_ru,
+        Dice::new(1),
+        true,
+    );
+    assert!(
+        state_ru.plan.infantry.is_empty(),
+        "non-Allied house unable to build SPY must not bypass InfantryCredits via wants_spy"
     );
 }

@@ -715,7 +715,7 @@ pub(crate) fn plan(
                 }
                 continue;
             }
-            if profile.spy {
+            if tuning.multi_tactics && profile.spy {
                 if situation.wants_spy && spy.is_none() && buildable(sim, rules, owner, object) {
                     spy = Some(index as i32);
                 }

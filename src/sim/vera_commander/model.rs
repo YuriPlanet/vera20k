@@ -174,6 +174,10 @@ pub(crate) struct Profile {
     pub spyable: bool,
     /// Spots disguised spies (`DetectDisguise=`: Attack Dog, Psychic Sensor).
     pub detect_disguise: bool,
+    /// Building that a `DrainWeapon=yes` unit (Floating Disc) can drain (`Drainable=`).
+    pub drainable: bool,
+    /// Organic unit (`Organic=yes`), killed by Iron Curtain / Chronosphere.
+    pub organic: bool,
     /// Longest standoff range against ground/building targets (including
     /// deployed artillery range).
     pub siege_range: i32,
@@ -510,6 +514,8 @@ impl Profile {
             can_c4: object.category == ObjectCategory::Building && object.can_c4,
             spyable: object.category == ObjectCategory::Building && object.spyable,
             detect_disguise: object.detect_disguise,
+            drainable: object.category == ObjectCategory::Building && object.drainable,
+            organic: object.organic,
             siege_range: 0,
         };
         // The weapon slot a deployed unit fires (`DeployFireWeapon=`).
@@ -720,7 +726,6 @@ impl Profile {
                 Kind::Mcv
             }
             _ if object.engineer => Kind::Engineer,
-            _ if profile.spy => Kind::Other,
             _ if object.spawned || object.missile_spawn => Kind::Other,
             _ if !armed && object.passengers > 0 => Kind::Transport,
             // A carrier that fires only where it is told to, neither on its
