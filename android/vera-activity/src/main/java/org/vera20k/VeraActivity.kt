@@ -527,6 +527,8 @@ class VeraActivity : GameActivity() {
         val dir = if (explicit) RunDir.validate(raw, filesDir) else null
         if (dir == null) {
             android.util.Log.w("Vera20k", "refused the SPAWN launch: explicit=$explicit dir=$raw")
+            // A stale task (its match is over) restarted by the system: drop it instead of leaving a blank screen.
+            runOnUiThread { finishAndRemoveTask() }
             return RunDir.REJECTED
         }
         return "dir:${dir.path}"
@@ -543,7 +545,9 @@ class VeraActivity : GameActivity() {
         runOnUiThread {
             try {
                 setResult(RESULT_OK, Intent().putExtra(RunDir.EXTRA_EXIT_CODE, code))
-                finish()
+                // The task goes with the match: a plain finish() leaves its card in the recents, and tapping it
+                // makes Android start the engine again from the old SPAWN intent, whose run folder is gone.
+                finishAndRemoveTask()
             } finally {
                 posted.countDown()
             }
