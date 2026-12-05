@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-04",
+  "generated": "2026-12-05",
   "schema": 1,
   "translations": {
     "ar/aarch64-linux.md": {
@@ -447,10 +447,15 @@
       "sourceHash": "a8b6e67a13159b8f9244a9570e77cb68611bed79950f4db52822cfdf3ce207db",
       "translationHash": "b58da810228934d84bfb5b28600c22aada9c7dbe6e8eb922d98e12d812d697d4"
     },
+    "de/npatch-features.md": {
+      "source": "en/npatch-features.md",
+      "sourceHash": "fa784b31d42d6c5b7de60aca79ebea3de855a2a5651a12ad33647f3fa93dedfb",
+      "translationHash": "13636d787ba161b8700ad15d731d9470fe2cb83bdfcf93fdde4c27cf7254473f"
+    },
     "de/npatch.md": {
       "source": "en/npatch.md",
-      "sourceHash": "5f82d6d2a03743325c9b649111bba8825235991a885024508294df582fa724cf",
-      "translationHash": "22891a2fe7d9a0b29e7d58ef0fdac343861dedf31e7684aa7e469c479b904489"
+      "sourceHash": "bc2cb361f9cd36698f79613916b0ae877d3ce721e1ab4ee1a1557bb80b28f9a3",
+      "translationHash": "ca254b510d0cface063e21c32f450eb8e1b4e7e62c40b2fabe0d2d2d3b3d0b10"
     },
     "de/personal-rules.md": {
       "source": "en/personal-rules.md",
@@ -1282,10 +1287,15 @@
       "sourceHash": "a8b6e67a13159b8f9244a9570e77cb68611bed79950f4db52822cfdf3ce207db",
       "translationHash": "53efd090117efbc35a07b97bf13f63e19d6c905ccfb2ff1cdca42cd91938eb8d"
     },
+    "zh-CN/npatch-features.md": {
+      "source": "en/npatch-features.md",
+      "sourceHash": "fa784b31d42d6c5b7de60aca79ebea3de855a2a5651a12ad33647f3fa93dedfb",
+      "translationHash": "e38e0a83bcf43f63f972c0d0a2340819167e69c67057b4308fdfcc075f1d412a"
+    },
     "zh-CN/npatch.md": {
       "source": "en/npatch.md",
-      "sourceHash": "5f82d6d2a03743325c9b649111bba8825235991a885024508294df582fa724cf",
-      "translationHash": "bd4260ee193cd406815f26579104348a4b82a42e4d746b0f60f26621f48443ca"
+      "sourceHash": "bc2cb361f9cd36698f79613916b0ae877d3ce721e1ab4ee1a1557bb80b28f9a3",
+      "translationHash": "3c7e62efe20607e42ab4dd5066658f0f4995c7b97488f329214164810bb7006b"
     },
     "zh-CN/personal-rules.md": {
       "source": "en/personal-rules.md",
