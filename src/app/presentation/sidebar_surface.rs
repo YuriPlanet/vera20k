@@ -520,11 +520,12 @@ impl SidebarSurface {
         scale: f32,
         target: (u32, u32),
         area: crate::ui::sidebar::Rect,
+        side: &str,
     ) {
         let rect = area_to_target_rect(scale, target, area);
         self.column
             .surface
-            .draw_framed(queue, pass, rect, TOUCH_HUD_RADAR_FRAME);
+            .draw_framed(queue, pass, rect, touch_hud_frame(side));
     }
 
     /// The frame the surfaces are laid out for.
@@ -534,6 +535,25 @@ impl SidebarSurface {
     ))]
     pub(crate) fn frame(&self) -> SidebarFrame {
         self.frame
+    }
+}
+
+/// The radar frame in the local side's touch-HUD border colour. The allied
+/// frame is the original cold steel; custom/unknown sides use it too.
+#[cfg(any(
+    test,
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) fn touch_hud_frame(side: &str) -> crate::render::scaled_copy::RoundedFrame {
+    let border_rgba = match side {
+        "soviet" => [198, 124, 118, 150],
+        "yuri" => [174, 134, 198, 150],
+        _ => TOUCH_HUD_RADAR_FRAME.border_rgba,
+    };
+    crate::render::scaled_copy::RoundedFrame {
+        border_rgba,
+        ..TOUCH_HUD_RADAR_FRAME
     }
 }
 
@@ -1403,6 +1423,20 @@ mod tests {
         assert_eq!(phone_frame.draw_scale(), 3.0);
     }
 
+    #[test]
+    fn touch_hud_frame_border_follows_the_side() {
+        assert_eq!(
+            touch_hud_frame("allied").border_rgba,
+            TOUCH_HUD_RADAR_FRAME.border_rgba
+        );
+        assert_eq!(touch_hud_frame("soviet").border_rgba, [198, 124, 118, 150]);
+        assert_eq!(touch_hud_frame("yuri").border_rgba, [174, 134, 198, 150]);
+        assert_eq!(
+            touch_hud_frame("custom").border_rgba,
+            TOUCH_HUD_RADAR_FRAME.border_rgba
+        );
+    }
+
     /// Touch HUD `composite_area` clips square corners so the battlefield shows
     /// through, and draws the 1 px TouchHud-coloured rounded border inside.
     #[test]
@@ -1486,7 +1520,7 @@ mod tests {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            surface.composite_area(&gpu.queue, &mut pass, 1.0, target_size, area);
+            surface.composite_area(&gpu.queue, &mut pass, 1.0, target_size, area, "allied");
         }
         let readback = crate::render::frame_readback::PendingTextureReadback::encode(
             &gpu.device,

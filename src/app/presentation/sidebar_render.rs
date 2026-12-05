@@ -294,6 +294,19 @@ pub(crate) fn local_side_name<'a>(
     rules.side_name(crate::rules::ruleset::SideIdx(side))
 }
 
+/// The touch HUD's palette name for the local player's side. Custom or
+/// unknown sides fall back to the allied palette, like the HUD itself.
+pub(crate) fn touch_hud_side(
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> &'static str {
+    match current_sidebar_side(match_state, rules) {
+        1 => "soviet",
+        2 => "yuri",
+        _ => "allied",
+    }
+}
+
 /// Whether the local side uses the allied position table: Phobos'
 /// `Sidebar.GDIPositions=`, else whether its pictures are the Allies'.
 fn gdi_positions(match_state: &MatchState, rules: Option<&crate::rules::ruleset::RuleSet>) -> bool {
@@ -1019,9 +1032,7 @@ fn shows_alt_cameo(
             && match obj.category {
                 ObjectCategory::Infantry => house.veteran_infantry(),
                 ObjectCategory::Vehicle => house.veteran_units(),
-                ObjectCategory::Building => {
-                    house.veteran_units() && obj.undeploys_into.is_some()
-                }
+                ObjectCategory::Building => house.veteran_units() && obj.undeploys_into.is_some(),
                 ObjectCategory::Aircraft => false,
             };
     }

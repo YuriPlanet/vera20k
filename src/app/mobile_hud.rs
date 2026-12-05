@@ -1161,6 +1161,14 @@ fn snapshot(state: &mut AppState) -> Value {
     let input = &match_state.input;
     let presentation = &match_state.match_presentation;
     let csf = state.strings.table();
+    let side = crate::app::presentation::sidebar_render::touch_hud_side(
+        match_state,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
+            &state.shell_rules,
+            &match_state.sim_runtime,
+        ),
+    );
 
     let aim = input.targeting_mode.as_ref().map(|mode| match mode {
         crate::app::types::TargetingMode::BuildingPlacement(_) => "building",
@@ -1172,6 +1180,7 @@ fn snapshot(state: &mut AppState) -> Value {
     });
     let mut out = json!({
         "v": crate::touch_hud::PROTOCOL,
+        "side": side,
         "inGame": true,
         "menu": presentation.in_game_menu.is_open(),
         "aim": aim,
