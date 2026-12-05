@@ -20,6 +20,10 @@
 //!    all distances are zero and the first house in HouseClass::Array that is
 //!    not the house, not passive and not defeated takes one anger point,
 //!    ally or not. The anger rescan ([`update_anger_nodes`]) picks the enemy.
+//!    Original RA2 (game.exe `0x004E8990`) reads each candidate's own centre
+//!    coordinate, so the strictly nearest one takes the point
+//!    ([`ra2_nearest_peer`]); a house without a centre has none (no
+//!    alternate centre there).
 //!    Its own per-house timer (`+0x5640`/`+0x5648`) starts from
 //!    `AIHateDelays[difficulty]` during non-campaign Post_Map_Init
 //!    (`0x00686A12..0x00686A2B`); Strategy never restarts it.
@@ -58,6 +62,7 @@
 use crate::sim::world::FrameEffects;
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -126,7 +131,8 @@ fn building_strategy(
         &mut sim.houses,
         owner,
         rules.ares_form(),
-        rules.general.ai_nearest_enemy,
+        NearestEnemy::of(rules, sim.map.resolved_terrain.as_ref()),
+        rules.ra2(),
     );
     forget_defeated_enemy(
         &sim.interner,
@@ -135,7 +141,7 @@ fn building_strategy(
         owner,
         policy,
         rules.ares_form(),
-        rules.general.ai_nearest_enemy,
+        NearestEnemy::of(rules, sim.map.resolved_terrain.as_ref()),
     );
     // `0x004FD77C..0x004FD79B`: a signed IQ (`+0x24C`) compare.
     if policy.runs_ai_strategy()
@@ -322,7 +328,8 @@ fn pick_enemy(
     houses: &mut Houses,
     owner: InternedId,
     ares: bool,
-    nearest_enemy: bool,
+    nearest_enemy: Option<NearestEnemy<'_>>,
+    ra2: bool,
 ) {
     let policy = session.rule_policy();
     if !policy.runs_ai_strategy() {
@@ -331,42 +338,62 @@ fn pick_enemy(
     let Some(house) = houses.get(&owner) else {
         return;
     };
+    // RA2 tests its own centre coordinate against the empty one
+    // (`0x004E89F1..0x004E8A25`); it has no alternate centre.
+    let no_center = if ra2 {
+        house.base_center().is_none()
+    } else {
+        house.base_origin() == (0, 0)
+    };
     if !house
         .enemy_search_timer()
         .expired(session.binary_frame() as i32)
         || house.enemy_house().is_some()
         || house.multiplay_passive()
-        || house.base_origin() == (0, 0)
+        || no_center
     {
         return;
     }
-    let first = houses.order().iter().copied().find(|&peer| {
-        peer != owner
-            && houses
-                .get(&peer)
-                .is_some_and(|peer| !peer.multiplay_passive() && !peer.is_defeated())
-    });
     // VERA `[General] AINearestEnemy=` (off by default; the original's
     // distances are all zero, see the module doc): the candidate that is no
-    // ally and whose base centre is nearest, the earlier house on a tie.
-    let nearest = nearest_enemy
-        .then(|| {
-            let origin = house.base_origin();
-            houses
-                .order()
-                .iter()
-                .copied()
-                .filter(|&peer| {
-                    peer != owner
-                        && houses
-                            .get(&peer)
-                            .is_some_and(|peer| !peer.multiplay_passive() && !peer.is_defeated())
-                        && !house_alliances.is_allied(interner, owner, peer)
-                })
-                .min_by_key(|peer| base_distance_squared(origin, houses[peer].base_origin()))
-        })
-        .flatten();
-    if let Some(peer) = nearest.or(first) {
+    // ally and whose base centre is nearest ([`NearestEnemy::distance`]),
+    // the earlier house on a tie.
+    let nearest = nearest_enemy.and_then(|nearest| {
+        let origin = nearest.centre(house);
+        houses
+            .order()
+            .iter()
+            .copied()
+            .filter(|&peer| {
+                peer != owner
+                    && houses
+                        .get(&peer)
+                        .is_some_and(|peer| !peer.multiplay_passive() && !peer.is_defeated())
+                    && !house_alliances.is_allied(interner, owner, peer)
+            })
+            .min_by_key(|peer| nearest.distance(origin, &houses[peer]))
+    });
+    // If the option found no opponent, use this mode's normal search.
+    let pick = nearest.or_else(|| {
+        if ra2 {
+            // VERA's RA2 Mode lobby teams (game.exe's lobby has none): any
+            // computer slot on a team keeps Computer_Paranoid off, and the
+            // search passes the computer's allies, which would take the anger
+            // and leave it no enemy.
+            let teams = session.computer_slot_has_team();
+            ra2_nearest_peer(houses, owner, |peer| {
+                teams && house_alliances.is_allied(interner, owner, peer)
+            })
+        } else {
+            houses.order().iter().copied().find(|&peer| {
+                peer != owner
+                    && houses
+                        .get(&peer)
+                        .is_some_and(|peer| !peer.multiplay_passive() && !peer.is_defeated())
+            })
+        }
+    });
+    if let Some(peer) = pick {
         update_anger_nodes(
             houses,
             house_alliances,
@@ -381,6 +408,42 @@ fn pick_enemy(
     }
 }
 
+/// game.exe's enemy search (`0x004E8A2B..0x004E8AF7`): of the houses in
+/// HouseClass::Array order that are not `owner`, not passive and not
+/// defeated (allies included), the first whose centre lies strictly nearest
+/// `owner`'s ([`ra2_center_distance`]); none past `i32::MAX`. A house
+/// `passed` answers true for is no candidate.
+fn ra2_nearest_peer(
+    houses: &Houses,
+    owner: InternedId,
+    passed: impl Fn(InternedId) -> bool,
+) -> Option<InternedId> {
+    let origin = houses.get(&owner)?.ra2_center_coord();
+    let mut nearest = None;
+    let mut least = i32::MAX;
+    for &peer in houses.order() {
+        let Some(house) = houses.get(&peer) else {
+            continue;
+        };
+        if peer == owner || house.multiplay_passive() || house.is_defeated() || passed(peer) {
+            continue;
+        }
+        let distance = ra2_center_distance(origin, house.ra2_center_coord());
+        if distance < least {
+            least = distance;
+            nearest = Some(peer);
+        }
+    }
+    nearest
+}
+
+/// `0x004E8A6E..0x004E8ACA`: the three deltas squared and summed on the
+/// x87 stack, through `Sqrt_Approx` (`0x004BA410`) and `ftol`
+/// (`0x0077F110`).
+fn ra2_center_distance(origin: [i32; 3], peer: [i32; 3]) -> i32 {
+    crate::util::native_x87::distance_3d_leptons(peer, origin)
+}
+
 /// `0x004FD723..0x004FD772`: a defeated enemy's anger node is cancelled
 /// (the anger rescan runs) and the enemy forgotten.
 fn forget_defeated_enemy(
@@ -390,7 +453,7 @@ fn forget_defeated_enemy(
     owner: InternedId,
     policy: RulePolicy,
     ares: bool,
-    nearest_enemy: bool,
+    nearest_enemy: Option<NearestEnemy<'_>>,
 ) {
     let Some(enemy) = houses.get(&owner).and_then(|house| house.enemy_house()) else {
         return;
@@ -592,8 +655,9 @@ pub(crate) fn all_to_hunt(
 /// still runs. `ares` is the caller's `rules.ares_form()`.
 ///
 /// VERA `[General] AINearestEnemy=` (`nearest_enemy`, off by default): among
-/// peers of equal anger the one whose base centre is nearer wins, instead of
-/// the earlier house.
+/// peers of equal anger the one whose base centre is strictly nearer
+/// ([`NearestEnemy::distance`]) wins, instead of the earlier house; a house
+/// without a centre of its own finds every peer equally far.
 pub(crate) fn update_anger_nodes(
     houses: &mut crate::sim::houses::Houses,
     alliances: &HouseAlliances,
@@ -603,7 +667,7 @@ pub(crate) fn update_anger_nodes(
     delta: i32,
     policy: RulePolicy,
     ares: bool,
-    nearest_enemy: bool,
+    nearest_enemy: Option<NearestEnemy<'_>>,
 ) {
     let passive_peer = ares
         && policy.runs_ai_strategy()
@@ -619,9 +683,11 @@ pub(crate) fn update_anger_nodes(
     let Some(house) = houses.get(&owner) else {
         return;
     };
-    let origin = house.base_origin();
+    let origin = nearest_enemy
+        .filter(|nearest| nearest.has_centre(house))
+        .map(|nearest| (nearest, nearest.centre(house)));
     let mut best_score = 0;
-    let mut best_distance = u64::MAX;
+    let mut best_distance = i32::MAX;
     let mut best_house = None;
     for &candidate_id in houses.order() {
         if candidate_id == owner {
@@ -635,12 +701,8 @@ pub(crate) fn update_anger_nodes(
             .get(&candidate_id)
             .copied()
             .unwrap_or(0);
-        let distance = if nearest_enemy {
-            base_distance_squared(origin, candidate.base_origin())
-        } else {
-            0
-        };
-        let nearer_tie = nearest_enemy
+        let distance = origin.map_or(0, |(nearest, origin)| nearest.distance(origin, candidate));
+        let nearer_tie = nearest_enemy.is_some()
             && best_house.is_some()
             && score == best_score
             && distance < best_distance;
@@ -658,19 +720,64 @@ pub(crate) fn update_anger_nodes(
     }
 }
 
-/// VERA `AINearestEnemy=`: the squared cell distance between two base
-/// centres. A house without one (`(0, 0)`) is the farthest; with no centre
-/// of its own every peer is equally far and house order decides.
-fn base_distance_squared(origin: (u16, u16), peer: (u16, u16)) -> u64 {
-    if origin == (0, 0) {
-        return 0;
+/// VERA `[General] AINearestEnemy=`, when set: the distances its search
+/// and its equal-anger rule compare, what gamemd's search
+/// (`0x004FD538..0x004FD71E`) means to measure. In RA2 mode they are
+/// game.exe's own ([`HouseState::ra2_center_coord`], [`ra2_center_distance`]).
+#[derive(Clone, Copy)]
+pub(crate) struct NearestEnemy<'t> {
+    /// The map's cells, for their ground height; a map-less fixture reads
+    /// each centre at height 0.
+    terrain: Option<&'t ResolvedTerrainGrid>,
+    /// RA2 mode: game.exe's centre coordinates.
+    ra2: bool,
+}
+
+impl<'t> NearestEnemy<'t> {
+    /// The option as `rules` sets it, on the map of `terrain`.
+    pub(crate) fn of(rules: &RuleSet, terrain: Option<&'t ResolvedTerrainGrid>) -> Option<Self> {
+        rules.general.ai_nearest_enemy.then_some(Self {
+            terrain,
+            ra2: rules.ra2(),
+        })
     }
-    if peer == (0, 0) {
-        return u64::MAX;
+
+    /// Whether `house` has a centre to measure from: in RA2 mode its base
+    /// centre (`0x004E89F1..0x004E8A25`), else its base cell
+    /// ([`HouseState::base_origin`]).
+    fn has_centre(self, house: &HouseState) -> bool {
+        if self.ra2 {
+            house.base_center().is_some()
+        } else {
+            house.base_origin() != (0, 0)
+        }
     }
-    let dx = u64::from(origin.0.abs_diff(peer.0));
-    let dy = u64::from(origin.1.abs_diff(peer.1));
-    dx * dx + dy * dy
+
+    /// A house's centre: its base cell ([`HouseState::base_origin`], the
+    /// alternate unless empty, `0x0050E470`) through CellClass `vt+0x48`,
+    /// ground height included (`0x004FD680..0x004FD6A2`); the empty
+    /// coordinate (`0x00A8EFF8`, zero) without one (`0x004FD66D`). In RA2
+    /// mode, game.exe's centre coordinate ([`HouseState::ra2_center_coord`]).
+    fn centre(self, house: &HouseState) -> [i32; 3] {
+        if self.ra2 {
+            return house.ra2_center_coord();
+        }
+        let (x, y) = house.base_origin();
+        if (x, y) == (0, 0) {
+            return [0; 3];
+        }
+        let cells = self
+            .terrain
+            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let coord = crate::sim::movement::target_cell_coord(x, y, cells.as_ref());
+        [coord.x, coord.y, coord.z]
+    }
+
+    /// `ftol(Sqrt_Approx(dx² + dy² + dz²))` from `origin` to `peer`'s centre
+    /// (`0x004FD6A5..0x004FD6F1`: `0x004CAC40`, `0x007C5F00`).
+    fn distance(self, origin: [i32; 3], peer: &HouseState) -> i32 {
+        crate::util::native_x87::distance_3d_leptons(self.centre(peer), origin)
+    }
 }
 
 /// Exact `House+0x249` decision consumed by native

@@ -3253,10 +3253,12 @@ impl Simulation {
                 .as_ref()
                 .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             // 6EFAAE/6EFAF7: preserve the shared Map/Dummy query order.
-            let [own_x, own_y, _] = house_base_coordinate(&self.houses, owner, cells.as_ref());
+            let [own_x, own_y, _] =
+                house_base_coordinate(&self.houses, owner, cells.as_ref(), rules.ra2());
             let own = [own_x, own_y];
             let enemy = enemy.map(|enemy| {
-                let [x, y, _] = house_base_coordinate(&self.houses, enemy, cells.as_ref());
+                let [x, y, _] =
+                    house_base_coordinate(&self.houses, enemy, cells.as_ref(), rules.ra2());
                 [x, y]
             });
             let distance = if rules.ares_form() {
@@ -3338,11 +3340,11 @@ impl Simulation {
                 .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             // 6EF7C0 precedes 6EF812; an empty enemy base returns before
             // querying the own base, including its Map/Dummy side effects.
-            let enemy = house_base_coordinate(&self.houses, enemy, cells.as_ref());
+            let enemy = house_base_coordinate(&self.houses, enemy, cells.as_ref(), rules.ra2());
             if enemy == [0, 0, 0] {
                 return None;
             }
-            let own = house_base_coordinate(&self.houses, owner, cells.as_ref());
+            let own = house_base_coordinate(&self.houses, owner, cells.as_ref(), rules.ra2());
             let distance = if rules.ares_form() {
                 argument.wrapping_add(rules.general.ai_safe_distance)
             } else {

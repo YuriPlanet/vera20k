@@ -42,7 +42,9 @@
 //! base coordinate instead (`0x00506329..0x0050640D`, [`SiteKey::InnerBase`]).
 //! Under Ares, `[BuildingType] AIInnerBase=` decides that in place of
 //! `CloakGenerator=` (HouseClass_FindPlaceToBuild_Evaluate, Ares.dll
-//! 10023860, hook 0x506306). RESIDUAL (a game read the stock way): the
+//! 10023860, hook 0x506306). Original RA2 takes it for a `CloakGenerator=`
+//! type from its own centre coordinate (`0x004F05F7..0x004F069F`).
+//! RESIDUAL (a game read the stock way): the
 //! inner-base key is not taken, so a `CloakGenerator=` type takes the
 //! ordinary key. No retail BuildingType sets the key
 //! (`ai_base_building_tests.rs` checks the retail rules).
@@ -236,21 +238,7 @@ pub(crate) fn find_base_building_site(
         .map(|&packed| unpack_base_plan_cell(packed))
         .collect();
     let (width, height) = foundation_size(ty);
-    // Ares 3.0 10023860 (hook 0x506306): `AIInnerBase.Get(CloakGenerator)`
-    // replaces the `CloakGenerator=` test.
-    let key = if rules.ares_form() && ty.building_type_ext().ai_inner_base(ty.cloak_generator) {
-        let origin = house.base_origin();
-        let base = if origin == (0, 0) {
-            [0, 0, 0]
-        } else {
-            let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-            let coord = crate::sim::movement::target_cell_coord(origin.0, origin.1, cells.as_ref());
-            [coord.x, coord.y, coord.z]
-        };
-        SiteKey::InnerBase { base }
-    } else {
-        key
-    };
+    let key = inner_base(rules, ty, house, terrain).map_or(key, |base| SiteKey::InnerBase { base });
     ordinary_site(
         &mut world,
         &SiteSearch {
@@ -265,6 +253,37 @@ pub(crate) fn find_base_building_site(
             key,
         },
     )
+}
+
+/// The base an inner-base type keys its sites by ([`SiteKey::InnerBase`]),
+/// or `None` for the caller's key. Original RA2 takes the inner-base key for
+/// a `CloakGenerator=` type (`+0x1361`, game.exe `0x004F05F7..0x004F069F`)
+/// from its own centre coordinate ([`HouseState::ra2_center_coord`]: the
+/// centre's own height, 0). gamemd takes it only under Ares, where
+/// `AIInnerBase.Get(CloakGenerator)` replaces the `CloakGenerator=` test
+/// (Ares 3.0 10023860, hook 0x506306), from its base cell's GetCoords.
+///
+/// [`HouseState::ra2_center_coord`]: crate::sim::house_state::HouseState::ra2_center_coord
+fn inner_base(
+    rules: &RuleSet,
+    ty: &ObjectType,
+    house: &crate::sim::house_state::HouseState,
+    terrain: Option<&ResolvedTerrainGrid>,
+) -> Option<[i32; 3]> {
+    if rules.ra2() {
+        return ty.cloak_generator.then(|| house.ra2_center_coord());
+    }
+    if !(rules.ares_form() && ty.building_type_ext().ai_inner_base(ty.cloak_generator)) {
+        return None;
+    }
+    let origin = house.base_origin();
+    Some(if origin == (0, 0) {
+        [0, 0, 0]
+    } else {
+        let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let coord = crate::sim::movement::target_cell_coord(origin.0, origin.1, cells.as_ref());
+        [coord.x, coord.y, coord.z]
+    })
 }
 
 /// `HouseClass @ 0x0050B760`: when the admitted rules require it, check for an

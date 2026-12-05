@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "unicorn_binding": "2.1.4",
+  "unicorn_core": [
+    2,
+    1,
+    33621247
+  ],
+  "scope": "RA2 game.exe FindBaseBuildingSite 0x004F03C0 for a CloakGenerator= type: the key of each perimeter cell of row 18 for a house centre at cell (20, 20) and at cell (5, 20)",
+  "assumptions": [
+    "x87 control word 0x0E7F; the adjacent-cell table 0x00851A70 from its initializer 0x00491620; game mode 1; [General] spacing 1",
+    "plan centre (20, 20) at House+0x5640; reserved 3x3 square at Cell+0xDC; perimeter ring at House+0x5614/+0x5620; house centre at House+0x53BC"
+  ],
+  "substitutions": [
+    "MapClass::operator[] 0x00548070 answers synthetic 64x64 cells",
+    "CellRect::CheckOccupancy 0x005686B0 answers clear inside the map",
+    "BuildingType CanPlaceAt (vt+0xA8) answers placeable one cell inside the edges",
+    "atexit 0x0078298A returns"
+  ],
+  "entry_points": {
+    "FindBaseBuildingSite": "0x004F03C0"
+  },
+  "replay_command": "python -m tools.ra2_ai_oracle.cloak_site_key",
+  "payload_sha256": "8977c3d45c5fff4111f48a65010c80d0cd4f13c5a9de41ab5bf5114e874c70d8"
+}

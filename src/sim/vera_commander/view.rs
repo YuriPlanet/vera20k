@@ -468,8 +468,12 @@ impl View {
         tech.retain(|&(_, cell)| sight.sees(cell));
         huts.retain(|&(_, cell)| sight.sees(cell));
         let starts = start_places(sim);
+        // RA2 Mode keeps cell (0,0) as a house's centre when no passable
+        // cell lies near its buildings, as game.exe does; the commander
+        // reads that as no centre, as Yuri's Revenge's projection gives.
         let base_center = house
             .base_center()
+            .filter(|&cell| !rules.ra2() || cell != (0, 0))
             .or_else(|| {
                 own.iter()
                     .find(|object| object.category == EntityCategory::Structure)
