@@ -16,6 +16,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawPlanes;
 use crate::sim::overlay_grid::OverlayCell;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -121,6 +122,74 @@ pub(crate) fn cell_overlay(
 }
 
 impl Simulation {
+    /// Occupants a raw plane can claim: vehicles and buildings.
+    ///
+    /// Infantry sub-cells are left out of the general mask because
+    /// `AnimClass`'s MakeInfantry reservation writes them too
+    /// (`anim_class::spawn`), and an anim is no cell-list member. They are
+    /// cleared only when the plane records the Infantry that wrote them
+    /// (`RawPlanes`' owner), which an anim leaves `None`.
+    const STRUCTURAL_OCCUPATION_BITS: u8 = 0xA0;
+    /// The four infantry sub-cells (`0x01 .. 0x10`).
+    const INFANTRY_OCCUPATION_BITS: u8 = 0x1F;
+
+    /// VERA: a raw occupation byte is a derived fact, so a plane may never claim
+    /// an occupant the cell's content list does not hold. Native keeps the two
+    /// as independent writes and several paths leave them apart for good - the
+    /// invisible "air wall" that refuses vehicles and building placement while
+    /// nothing stands there. Clearing orphans once per frame, after every
+    /// object turn, keeps the invariant without each path remembering it.
+    /// VERA-only by design: the wall is a defect, not behaviour.
+    ///
+    /// Deliberately conservative, because the byte and the lists do not agree
+    /// on which plane they mean (`raw_occupation_plane` picks by Z,
+    /// `cell_list_layer_for_entity` by `on_bridge`):
+    ///
+    /// * A member on **either** layer keeps the whole cell: a plane mismatch
+    ///   must never read as an orphan.
+    /// * `0x40`, a landed aircraft's ObjectClass mark, is never touched: an
+    ///   airborne object is no cell-list member either.
+    pub(crate) fn reconcile_cell_occupation(&mut self) {
+        use MovementLayer as Layer;
+        let planes: Vec<((u16, u16), RawPlanes)> =
+            self.substrate.raw_cell_occupation.planes().collect();
+        let mut orphans: Vec<((u16, u16), Layer, u8)> = Vec::new();
+        for (cell, raw) in planes {
+            let occupied = self.cell_objects(cell, Layer::Ground).next().is_some()
+                || self.cell_objects(cell, Layer::Bridge).next().is_some();
+            if occupied {
+                continue;
+            }
+            for (bits, owner, layer) in [
+                (raw.ground, raw.ground_infantry_owner, Layer::Ground),
+                (raw.deck, raw.deck_infantry_owner, Layer::Bridge),
+            ] {
+                let structural = bits & Self::STRUCTURAL_OCCUPATION_BITS;
+                let infantry = if owner.is_some() {
+                    bits & Self::INFANTRY_OCCUPATION_BITS
+                } else {
+                    0
+                };
+                if structural | infantry != 0 {
+                    orphans.push((cell, layer, structural | infantry));
+                }
+            }
+        }
+        for &((x, y), layer, bits) in &orphans {
+            match layer {
+                Layer::Ground => self.substrate.raw_cell_occupation.clear_ground(x, y, bits),
+                Layer::Bridge => self.substrate.raw_cell_occupation.clear_deck(x, y, bits),
+                Layer::Air | Layer::Underground => {}
+            }
+        }
+        if let Some(&(cell, layer, bits)) = orphans.first() {
+            log::warn!(
+                "occupation: cleared {count} orphan plane(s) this frame, e.g. {cell:?} {layer:?} bit=0x{bits:02X}",
+                count = orphans.len()
+            );
+        }
+    }
+
     pub fn cell_objects(
         &self,
         cell: (u16, u16),
