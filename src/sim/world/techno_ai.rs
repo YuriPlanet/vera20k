@@ -138,6 +138,7 @@ impl Simulation {
 pub(crate) fn wave_update_context(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -161,8 +162,14 @@ pub(crate) fn wave_update_context(
         None
     };
     // Ares WaveClass_Update_Beam (Ares.dll 10057290) asks GetFLH for the
-    // owner's wave slot (TechnoExt+8), not index 0.
+    // owner's wave slot (TechnoExt+8), not index 0. NPatch item 14 (#2944)
+    // asks for the emitting FireAt slot instead.
     let flh_index = |entity: &crate::sim::game_entity::GameEntity| {
+        if rules.npatch_fixes()
+            && let Some(index) = wave.emitting_weapon_index()
+        {
+            return index;
+        }
         ares_weapon.map_or(0, |_| i32::from(entity.ares_wave_weapon_slot()))
     };
 
@@ -244,6 +251,7 @@ pub(crate) fn wave_update_context(
                     target_scan::can_fire_at(
                         occupancy,
                         entities,
+                        bombs,
                         voxel_anims,
                         interner,
                         terrain_objects,
@@ -601,7 +609,24 @@ impl Simulation {
                     })
             };
             if reaches {
-                self.module_projectile_motion(rules, id)
+                let now = self.session.binary_frame();
+                let decided = crate::sim::ext_modules::projectiles::projectile_frame_ask(
+                    &self.trigger_runtime,
+                    &mut self.ext_modules,
+                    &self.projectiles,
+                    &self.interner,
+                    now,
+                    rules,
+                    id,
+                )
+                .map(|ask| self.decide(rules, ask));
+                crate::sim::ext_modules::projectiles::projectile_motion(
+                    &mut self.ext_modules,
+                    &self.projectiles,
+                    now,
+                    id,
+                    decided,
+                )
             } else {
                 None
             }
@@ -795,6 +820,7 @@ impl Simulation {
         let context = wave_update_context(
             &self.substrate.occupancy,
             &self.substrate.entities,
+            &self.bombs,
             &self.substrate.voxel_anims,
             &self.interner,
             &self.terrain_objects,
@@ -1045,7 +1071,31 @@ impl Simulation {
 
         // Building43FB20 samples its operational edge before delayed Health0
         // cleanup. A live dying-animation diversion must not skip that edge.
-        self.visit_building_operational(id, rules, ctx.overlay_registry, &mut ctx.effects);
+        // An edge runs the4549B0 dispatcher, then43FBEF stores the sample;
+        // `Simulation::visit_building_operational_for_test` repeats this order
+        // for the tests that visit one building.
+        if let Some(operational) = visit_building_operational(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.sound_events,
+            &self.houses,
+            &self.map,
+            &self.power_states,
+            &self.super_weapons,
+            id,
+            rules,
+            &mut ctx.effects,
+        ) {
+            self.dispatch_building_operational(id, rules, ctx.overlay_registry, &mut ctx.effects);
+            super::gap_generator::store_last_operational(
+                &mut self.substrate.entities,
+                id,
+                operational,
+            );
+        }
         // `BuildingClass_AI_Radiation @ 0x43FB23` follows that edge sample and
         // runs for every live building each frame. Phobos owns the branch;
         // retail leaves buildings untouched by radiation.
@@ -1839,12 +1889,33 @@ fn techno_ai_shell(
                     );
             }
             crate::sim::production::update_repair_and_power(
-                sim,
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.houses,
+                &mut sim.expiry_listeners,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                &sim.trigger_runtime,
                 rules,
                 id,
                 ctx.overlay_registry,
-                &mut ctx.effects,
             );
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
             // A `Factory=` type's own production (`0x004401BB..0x004401CD`).
             let has_factory = sim
                 .substrate
@@ -1864,12 +1935,7 @@ fn techno_ai_shell(
             // BuildingClass::Update consumes the shared C4/PostMortem latch at
             // its late tail. Keep the forced receiver inline in this object's
             // LogicVector visit so nested death effects precede the next slot.
-            outcome.bridge_state_changed |= sim.tick_pending_building_detonation(
-                id,
-                rules,
-                ctx.overlay_registry,
-                &mut ctx.effects,
-            );
+            sim.tick_pending_building_detonation(id, rules, ctx.overlay_registry, &mut ctx.effects);
             // Ares BuildingClass_Update_FirestormWall (10014B40, hook
             // 0x440378) ahead of the range drop: a `Firestorm.Wall` section's
             // flicker and victims (`UpdateFirewall(false)`).
@@ -1885,6 +1951,7 @@ fn techno_ai_shell(
             building_missions::range_drop(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
+                &sim.bombs,
                 &mut sim.substrate.call_follow_ups,
                 &sim.substrate.voxel_anims,
                 &sim.interner,
@@ -2054,19 +2121,21 @@ use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::alpha_shape::update_alpha_shape;
+use crate::sim::world::gap_generator::visit_building_operational;
 use crate::sim::world::lifecycle::classify_object;
 use crate::sim::world::object_sound::object_ai_sounds;
 use crate::sim::world::sim_combat_commit::wave_cell_target_position;
 use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 use crate::sim::world::turret_rotate_sound::sample_building_turret_rotation;
+pub(crate) use building_missile::emp_cannon_detonate_self;
 pub(crate) use building_missions::ares_prism_breaks_support;
 pub(crate) use building_missions::ares_prism_change_owner;
 pub(crate) use building_missions::ares_prism_shot_damage_add;
 pub(crate) use building_missions::building_admits_target;
 pub(crate) use building_retaliation::building_c4_alarm;
 pub(crate) use building_retaliation::building_hit_retaliation;
-pub(crate) use common_body::object_seen_by;
+pub(crate) use common_body::{object_seen_by, object_visible_on_known_cell};
 #[cfg(test)]
 pub(crate) use mission_handlers::infantry_idle_guard_pick_for_test;
 pub(crate) use scan_batch::answer_batched_direct_scans;

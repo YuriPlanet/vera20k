@@ -1,4 +1,4 @@
-//! A tick that borrows no app state (docs/sim-thread.md, phase 1).
+//! A tick that borrows no app state (docs/en/sim-thread.md, phase 1).
 //!
 //! [`super::frame_effects::FrameClientBoundary`] lends the tick the app's
 //! sound, radar, planning, sidebar and outcome owners, so the tick must run

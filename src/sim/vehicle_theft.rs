@@ -6,6 +6,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::{ares_driver::OperatorRequirement, ruleset::RuleSet};
 use crate::sim::capture_manager::clear_permanent_control_and_ring;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -17,7 +18,9 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::entity_object_type;
 use crate::sim::{mission::MissionType, world::Simulation};
+pub(crate) use driver_kill::AftermathTail;
 pub(crate) use driver_kill::ares_can_kill_driver;
+pub(crate) use driver_kill::ares_driver_kill_aftermath;
 pub(crate) use driver_kill::update_ares_driver_killed_mission;
 
 mod driver_kill;
@@ -211,7 +214,7 @@ pub(crate) fn ares_enter_nearest_vehicle(
             continue;
         };
         // VERA: No Harvester Auto-Attack keeps this automatic search off
-        // its harvesters (`docs/no-harvester-auto-attack.md`); a player's
+        // its harvesters (`docs/en/no-harvester-auto-attack.md`); a player's
         // own capture order still takes one.
         if entity_object_type(interner, candidate, rules)
             .is_some_and(|ty| session.no_harvester_auto_attack_spares(candidate.category(), ty))
@@ -560,8 +563,9 @@ impl Simulation {
             .entities
             .get(target_id)
             .is_some_and(|target| target.lifecycle.object_alive())
+            && let Some(event) = ModuleEvent::infiltration(3, target_id, actor_id)
         {
-            self.raise_module_infiltration_event(rules, context.effects(), 3, target_id, actor_id);
+            self.raise_module_event(rules, context.effects(), event);
         }
         Ok(VehicleCaptureOutcome {
             consumed: !board_driver,

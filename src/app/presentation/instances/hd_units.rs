@@ -1,4 +1,4 @@
-//! HD art's pictures of voxel units (`render::hd_voxel`, docs/hd-art.md
+//! HD art's pictures of voxel units (`render::hd_voxel`, docs/en/hd-art.md
 //! "Voxel pictures"): what a level voxel unit draws in place of its voxel
 //! images while the camera zooms in with HD art on, a picture of its body
 //! and, on one with a turret, a picture of the turret and barrel.
@@ -30,14 +30,21 @@ pub(crate) fn load_hd_voxels(state: &mut AppState, camera_zoom: f32, hd_art_on: 
         return;
     };
     let gpu = &state.renderer.gpu;
-    let rules = crate::app::state::active_rules(&state.frontend, &state.match_state);
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let assets = state.process_assets.manager();
     atlas.bind_hd_voxels(
-        &gpu.device,
-        &gpu.queue,
+        gpu.device(),
+        gpu.queue(),
         &state.renderer.batch_renderer,
         camera_zoom,
-        crate::render::hd_art::twins_on(&gpu.device, camera_zoom, hd_art_on),
+        crate::render::hd_art::twins_on(gpu.device(), camera_zoom, hd_art_on),
         |image| assets?.get_shared(&crate::rules::art_data::voxel_asset_names(image).0),
         || rules.map(|rules| crate::render::picture_atlas::ramp_strip(&rules.house_color_ramps)),
     );

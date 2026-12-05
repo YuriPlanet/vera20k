@@ -65,7 +65,7 @@ pub(crate) struct AresGlobalControls {
 /// RulesExt keys of LoadBeforeTypeData (1002AB60) and LoadAfterTypeData
 /// (1002A800) whose consumers read them here; defaults are the constructor
 /// 1002A360's. The ones marked residual have no consumer in VERA
-/// (docs/ares-techno-hooks.md).
+/// (docs/en/ares-techno-hooks.md).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) struct AresGeneralRules {
     /// +0x8 `[AudioVisual] InfantryElectrocuted` (Valueable<AnimTypeClass*>,

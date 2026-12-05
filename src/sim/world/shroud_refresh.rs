@@ -31,6 +31,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::LifecycleOutput;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
+use crate::sim::world::WorldMap;
 use crate::sim::world::display_layers::DisplayLayers;
 use crate::sim::world::fog_objects::clean_fog;
 use crate::sim::world::fog_objects::fog_cell;
@@ -45,6 +46,7 @@ use crate::sim::world::world_commands::object_deselect;
 use crate::sim::world::world_hash::shared_cell_dummy_retained;
 use crate::sim::world::world_orders::house_is_human_player;
 use crate::sim::{pathfinding::PathGrid, vision};
+use std::ops::ControlFlow;
 
 /// The clients on which `HouseClass::IsHumanPlayer @ 0x0050B6F0` passes for
 /// a house ([`Simulation::human_player_client_set`]), read as a slice.
@@ -394,76 +396,115 @@ pub(crate) fn deselect_over_player_shroud(
     }
 }
 
-impl Simulation {
-    /// Original Execute1016DE8B7 ->6E1A70 ->567F70 ->578100. Action+90
-    /// names the waypoint; current Player+240 gates both local conceal and
-    /// the immediate whole-map update independently of the Trigger House.
-    /// The signed half-level and bridge100/400 receiver match Action17,
-    /// while conceal geometry and the complete two-pass sweep stay shared
-    /// with their own owners. Steam gamemd, executed13 empty-resident
-    /// controls in tools/spatial_oracle/trigger_conceal_area.json. No own
-    /// RNG draw, timer or detach; resident callbacks use5865F0's owner.
-    pub(crate) fn trigger_conceal_at_waypoint(
-        &mut self,
-        index: i32,
-        mut context: UninitContext<'_>,
-    ) -> bool {
-        let viewers = represented_player_maps(&self.session, &self.houses);
-        if viewers.is_empty() {
-            return false;
-        }
-        if viewers
-            .iter()
-            .all(|&viewer| self.fog.whole_map_revealed_for_owner(viewer))
-        {
-            return true;
-        }
-        let rules = context.rules();
-        let cell = self.session.waypoint_cell(index).unwrap_or((0, 0));
-        let coord = {
-            let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref()) else {
-                return false;
-            };
-            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-            let bridge = cells.flags(cells.lookup(cell)) & 0x100 != 0
-                || cells.flags(cells.lookup(cell)) & 0x400 != 0;
-            let level = i32::from(cells.ground_fields(cells.lookup(cell)).0 as i8)
-                + if bridge { 4 } else { 0 };
-            let half = (level / 2) as i16;
-            [
-                i32::from(cell.0.wrapping_sub(half))
-                    .wrapping_shl(8)
-                    .wrapping_add(128),
-                i32::from(cell.1.wrapping_sub(half))
-                    .wrapping_shl(8)
-                    .wrapping_add(128),
-                level * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS,
-            ]
-        };
-        let cells = vision::conceal_area_cells(coord, rules.reveal_trigger_radius());
-        #[cfg(any(test, feature = "test-support"))]
-        REVEAL_CALLS.with_borrow_mut(|trace| {
-            if let Some(trace) = trace {
-                trace.walks.push(cells.clone());
-            }
-        });
-        for viewer in viewers {
-            if self.fog.whole_map_revealed_for_owner(viewer) {
-                continue;
-            }
-            for &cell in &cells {
-                let native_cells = context
-                    .terrain()
-                    .or(self.map.resolved_terrain.as_ref())
-                    .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-                self.fog
-                    .conceal_map_cell(viewer, cell, native_cells.as_ref());
-            }
-            self.update_shroud_edges(viewer, context.reborrow());
-        }
-        true
-    }
+/// Map567F70's circle around Action101's waypoint and the represented maps
+/// it conceals ([`trigger_conceal_area`]). Action101's world caller
+/// (`execute_live_trigger_action`) walks the maps in order:
+/// [`Self::conceal_next_map`] conceals one, then the caller runs its
+/// Map578100 update ([`Simulation::update_shroud_edges`]) before the next.
+pub(crate) struct ConcealArea {
+    /// The represented maps not walked yet, in [`represented_player_maps`]
+    /// order.
+    viewers: std::vec::IntoIter<InternedId>,
+    /// The circle's cells ([`vision::conceal_area_cells`]).
+    cells: Vec<(u16, u16)>,
+}
 
+impl ConcealArea {
+    /// The next represented map whose House+240 is still clear, read after
+    /// the previous map's Map578100 update, with Map567F70's cell receiver
+    /// run on each cell of the circle; a map revealed whole is skipped.
+    /// `None` once every map is walked.
+    #[must_use = "run the map's Map578100 update (Simulation::update_shroud_edges)"]
+    pub(crate) fn conceal_next_map(
+        &mut self,
+        fog: &mut FogState,
+        resolved_terrain: Option<&ResolvedTerrainGrid>,
+        context: &UninitContext<'_>,
+    ) -> Option<InternedId> {
+        let viewer = self
+            .viewers
+            .find(|&viewer| !fog.whole_map_revealed_for_owner(viewer))?;
+        for &cell in &self.cells {
+            let native_cells = context
+                .terrain()
+                .or(resolved_terrain)
+                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            fog.conceal_map_cell(viewer, cell, native_cells.as_ref());
+        }
+        Some(viewer)
+    }
+}
+
+/// Original Execute1016DE8B7 ->6E1A70 ->567F70 ->578100. Action+90
+/// names the waypoint; current Player+240 gates both local conceal and
+/// the immediate whole-map update independently of the Trigger House.
+/// The signed half-level and bridge100/400 receiver match Action17,
+/// while conceal geometry and the complete two-pass sweep stay shared
+/// with their own owners. Steam gamemd, executed13 empty-resident
+/// controls in tools/spatial_oracle/trigger_conceal_area.json. No own
+/// RNG draw, timer or detach; resident callbacks use5865F0's owner.
+///
+/// This answers 6E1A70's admission and Map567F70's circle: `Break` with
+/// Action101's answer when nothing is concealed (false without a
+/// represented map or a terrain, true when every map is revealed whole),
+/// otherwise the [`ConcealArea`]. Action101's world caller
+/// (`execute_live_trigger_action`) conceals it map by map and runs each
+/// map's Map578100 update ([`Simulation::update_shroud_edges`]) before
+/// the next, then answers true.
+pub(crate) fn trigger_conceal_area(
+    session: &ScenarioSession,
+    fog: &FogState,
+    houses: &Houses,
+    map: &WorldMap,
+    index: i32,
+    context: &UninitContext<'_>,
+) -> ControlFlow<bool, ConcealArea> {
+    let viewers = represented_player_maps(session, houses);
+    if viewers.is_empty() {
+        return ControlFlow::Break(false);
+    }
+    if viewers
+        .iter()
+        .all(|&viewer| fog.whole_map_revealed_for_owner(viewer))
+    {
+        return ControlFlow::Break(true);
+    }
+    let rules = context.rules();
+    let cell = session.waypoint_cell(index).unwrap_or((0, 0));
+    let coord = {
+        let Some(terrain) = context.terrain().or(map.resolved_terrain.as_ref()) else {
+            return ControlFlow::Break(false);
+        };
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        let bridge = cells.flags(cells.lookup(cell)) & 0x100 != 0
+            || cells.flags(cells.lookup(cell)) & 0x400 != 0;
+        let level =
+            i32::from(cells.ground_fields(cells.lookup(cell)).0 as i8) + if bridge { 4 } else { 0 };
+        let half = (level / 2) as i16;
+        [
+            i32::from(cell.0.wrapping_sub(half))
+                .wrapping_shl(8)
+                .wrapping_add(128),
+            i32::from(cell.1.wrapping_sub(half))
+                .wrapping_shl(8)
+                .wrapping_add(128),
+            level * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS,
+        ]
+    };
+    let cells = vision::conceal_area_cells(coord, rules.reveal_trigger_radius());
+    #[cfg(any(test, feature = "test-support"))]
+    REVEAL_CALLS.with_borrow_mut(|trace| {
+        if let Some(trace) = trace {
+            trace.walks.push(cells.clone());
+        }
+    });
+    ControlFlow::Continue(ConcealArea {
+        viewers: viewers.into_iter(),
+        cells,
+    })
+}
+
+impl Simulation {
     /// Logic55B29A/55B2AD's admission is outside the578100 owner: Action101
     /// invokes that same complete update immediately, at any frame. Each
     /// represented viewer has its own native map plane and notification
@@ -506,7 +547,12 @@ impl Simulation {
     /// leaves the shared cursor and the canonical Dummy as the complete walk
     /// does, and falls back to that walk when a callback moves the cursor.
     /// Tests visiting every cell take the complete walk.
-    fn update_shroud_edges(
+    ///
+    /// Action101's world caller (`execute_live_trigger_action`) runs it for
+    /// each map [`ConcealArea::conceal_next_map`] conceals, and
+    /// [`Self::tick_pending_shroud_conceal`] for every map on each 120th
+    /// frame.
+    pub(crate) fn update_shroud_edges(
         &mut self,
         viewer: crate::sim::intern::InternedId,
         context: UninitContext<'_>,
@@ -1489,7 +1535,7 @@ pub(crate) fn apply_reveal_map_cell(
 /// Original CellChangeNotify5865F0..5866BA: seven height-admitted
 /// diagonal cells, one nearest ground Techno per cell in native linked
 /// order, then its virtual+198. It does not scan every resident.
-/// Fresh knowledge additionally marks radar terrain dirty (6565A0);
+/// Fresh knowledge marks radar pixels for repaint (6565A0);
 /// rendering owns the pixel/surface clipping. No RNG, timer or detach.
 pub(crate) fn notify_cell_change(
     object_placement_scope_depth: u32,
@@ -1543,7 +1589,7 @@ pub(crate) fn notify_cell_change(
             (coord.0 as u16, coord.1 as u16)
         };
         if fresh {
-            dirty_cells.mark_radar([candidate]);
+            dirty_cells.mark_radar_visibility(viewer, candidate);
         }
         #[cfg(any(test, feature = "test-support"))]
         REVEAL_CALLS.with_borrow_mut(|trace| {
@@ -1593,7 +1639,7 @@ impl Simulation {
     ///   session object answers false; VERA has no session object (as in
     ///   [`vision::collect_reveal_cells`]).
     /// - The full radar refresh (`0x00657CE0`) and the redraw request
-    ///   (`0x004F42F0`) are presentation; the app re-reads the fog each frame.
+    ///   (`0x004F42F0`) reach the client through the radar visibility marks.
     ///
     /// Unlike [`Self::reveal_map_for_owner`] it writes no shroud counter and
     /// releases no sight or gap. No RNG draw, timer write or detach.
@@ -1640,7 +1686,7 @@ impl Simulation {
 ///   session object answers false; VERA has no session object (as in
 ///   [`vision::collect_reveal_cells`]).
 /// - The full radar refresh (`0x00657CE0`) and the redraw request
-///   (`0x004F42F0`) are presentation; the app re-reads the fog each frame.
+///   (`0x004F42F0`) reach the client through the radar visibility marks.
 ///
 /// Unlike [`Self::reveal_map_for_owner`] it writes no shroud counter and
 /// releases no sight or gap. No RNG draw, timer write or detach.
@@ -1704,6 +1750,7 @@ pub fn reveal_entire_map(
                     Some(viewer),
                     context.reborrow(),
                 );
+                fog.refresh_radar(viewer);
             }
         }
     } else {
@@ -1733,6 +1780,7 @@ pub fn reveal_entire_map(
             None,
             context,
         );
+        fog.refresh_radar(player);
     }
 }
 
@@ -2571,6 +2619,7 @@ pub(crate) fn reset_shroud_keeping_counters(
     }
     for viewer in viewers {
         fog.invalidate_whole_map_reveal_for_owner(viewer);
+        fog.refresh_radar(viewer);
     }
 }
 
@@ -3480,6 +3529,8 @@ fn transition_house_map(
         //577B8B/577D72 clear240 AFTER post-admission and nested Tags.
         fog.invalidate_whole_map_reveal_for_owner(owner);
     }
+    // Map577AB0, 577C90 and 577D90 all finish a completed walk with RefreshRadar.
+    fog.refresh_radar(owner);
 }
 
 impl Simulation {

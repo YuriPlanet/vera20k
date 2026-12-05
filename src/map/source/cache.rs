@@ -1,4 +1,4 @@
-//! Filesystem quota and active-file protection for the shared network-map cache.
+//! Filesystem quota and active-file protection for the multiplayer asset caches.
 //!
 //! The directory lock serializes cooperating processes. A returned cache file
 //! stays pinned while a source or pending upload retains its shared sidecar lock;
@@ -55,7 +55,7 @@ impl Default for Limits {
 pub(super) struct Cache {
     directory: PathBuf,
     #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
-    _lock: File,
+    lock: File,
     limits: Limits,
 }
 
@@ -140,42 +140,51 @@ fn entry_name(name: &str) -> Option<(&str, TransferResource)> {
         "map" => TransferResource::Map,
         "sed" => TransferResource::Seed,
         "pcx" => TransferResource::Preview,
+        "vri" => TransferResource::Rules,
         _ => return None,
     };
     Some((digest, resource))
 }
 
+fn entry_path(directory: &Path, digest: &str, resource: TransferResource) -> Result<PathBuf> {
+    ensure!(valid_source_sha256(digest), "invalid cache object digest");
+    let path = directory.join(format!("{digest}.{}", resource.extension()));
+    match entry_metadata(&path) {
+        Ok(metadata) => ensure!(
+            is_regular(&metadata),
+            "network cache destination is not a regular file"
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    Ok(path)
+}
+
 impl Cache {
     pub fn open(directory: &Path, create: bool, limits: Limits) -> Result<Self> {
+        let cache = Self::prepare(directory, create, limits)?;
+        #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
+        cache.lock.lock().context("lock network map cache")?;
+        Ok(cache)
+    }
+
+    fn prepare(directory: &Path, create: bool, limits: Limits) -> Result<Self> {
         if create {
             fs::create_dir_all(directory)?;
         }
         let directory = fs::canonicalize(directory)?;
         #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
         let lock = open_regular(&directory.join(".vera20k-cache.lock"), true, true)?;
-        #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
-        lock.lock().context("lock network map cache")?;
         Ok(Self {
             directory,
             #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
-            _lock: lock,
+            lock,
             limits,
         })
     }
 
     pub fn path(&self, digest: &str, resource: TransferResource) -> Result<PathBuf> {
-        let path = self
-            .directory
-            .join(format!("{digest}.{}", resource.extension()));
-        match entry_metadata(&path) {
-            Ok(metadata) => ensure!(
-                is_regular(&metadata),
-                "network cache destination is not a regular file"
-            ),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-        Ok(path)
+        entry_path(&self.directory, digest, resource)
     }
 
     pub fn pin(&self, path: &Path) -> Result<CacheLease> {
@@ -193,8 +202,17 @@ impl Cache {
         }
     }
 
-    pub fn directory(&self) -> &Path {
-        &self.directory
+    pub fn publish(&self, path: &Path, bytes: &[u8]) -> Result<()> {
+        self.make_room(path, bytes.len())?;
+        // The browser VFS replaces the complete buffer and schedules its
+        // /saves persistence callback. Native readers see an atomic rename.
+        #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
+        fs::write(path, bytes)?;
+        #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
+        crate::util::file_system::write_staged(&self.directory, bytes, |stage| {
+            std::fs::rename(stage, path)
+        })?;
+        Ok(())
     }
 
     /// Reserve committed files plus the temporary incoming bytes before writing.
@@ -265,7 +283,7 @@ impl Cache {
             if entry.path == destination || entry.length > entry.resource.limit() as u64 {
                 continue;
             }
-            let contents = read_eviction_candidate(&entry.path, entry.resource.limit())?;
+            let contents = read_bounded_entry(&entry.path, entry.resource.limit())?;
             let Some(contents) = contents else {
                 continue;
             };
@@ -322,7 +340,7 @@ fn is_regular(metadata: &fs::Metadata) -> bool {
     metadata.is_file()
 }
 #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
-fn read_eviction_candidate(path: &Path, limit: usize) -> Result<Option<Vec<u8>>> {
+fn read_bounded_entry(path: &Path, limit: usize) -> Result<Option<Vec<u8>>> {
     let Ok(file) = open_regular(path, false, false) else {
         return Ok(None);
     };
@@ -331,9 +349,47 @@ fn read_eviction_candidate(path: &Path, limit: usize) -> Result<Option<Vec<u8>>>
     Ok(Some(contents))
 }
 #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
-fn read_eviction_candidate(path: &Path, limit: usize) -> Result<Option<Arc<[u8]>>> {
+fn read_bounded_entry(path: &Path, limit: usize) -> Result<Option<Arc<[u8]>>> {
     // Retain shared imported bytes without another whole-map allocation.
-    Ok(fs::read_shared(path)
-        .ok()
-        .filter(|bytes| bytes.len() <= limit))
+    Ok(fs::read_shared_admitted(path, |length| -> Result<()> {
+        ensure!(
+            length <= limit as u64,
+            "cache object exceeds its size limit"
+        );
+        Ok(())
+    })
+    .ok())
+}
+
+/// Read a bounded buffer for a consumer that verifies and keeps its own copy.
+pub(crate) fn read_bytes(
+    directory: &Path,
+    digest: &str,
+    length: usize,
+    resource: TransferResource,
+) -> Option<Arc<[u8]>> {
+    if !(1..=resource.limit()).contains(&length) {
+        return None;
+    }
+    // Atomic publication and verification allow reads while another game holds the write lock.
+    let path = entry_path(directory, digest, resource).ok()?;
+    let bytes = read_bounded_entry(&path, length).ok()??;
+    (bytes.len() == length).then(|| bytes.into())
+}
+
+pub(crate) fn store_verified_bytes(
+    directory: &Path,
+    digest: &str,
+    bytes: &[u8],
+    resource: TransferResource,
+) -> Result<()> {
+    ensure!(
+        (1..=resource.limit()).contains(&bytes.len()),
+        "invalid cache object size"
+    );
+    let cache = Cache::prepare(directory, true, Limits::default())?;
+    // This write is optional. A busy cache must not hold up admission to the room.
+    #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
+    cache.lock.try_lock()?;
+    cache.publish(&cache.path(digest, resource)?, bytes)
 }

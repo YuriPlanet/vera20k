@@ -4,7 +4,7 @@
 //!
 //! VERA-only presentation extension, part of HD art (`[VERA] HdArt=`,
 //! `render::hd_switch`, off by default), experimental
-//! (`docs/zoom-one-pass.md`, phase 2). The tile atlas and the overlay atlas
+//! (`docs/en/zoom-one-pass.md`, phase 2). The tile atlas and the overlay atlas
 //! each keep an [`RgbaTwin`]: a copy of their page at twice the resolution in
 //! the same layout, each picture the pack's where it has one and the 1x one
 //! doubled where not, with the 1x picture's coverage. While the camera zooms
@@ -105,7 +105,7 @@ pub(crate) fn dump_rgba<'a>(
     );
 }
 
-/// VERA-only, experimental (`docs/zoom-one-pass.md`): an RGBA atlas page's
+/// VERA-only, experimental (`docs/en/zoom-one-pass.md`): an RGBA atlas page's
 /// HD twin, the tile atlas's or the overlay atlas's. Made the first frame it
 /// is asked for, from the 1x page (each picture doubled, nearest); then the
 /// pack readers (`render::hd_loader`, at most [`MAX_IN_FLIGHT`] at a time)

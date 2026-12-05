@@ -43,6 +43,17 @@ impl ProcessedRulesLayers {
         &self.npatch_inputs
     }
 
+    pub(crate) fn phobos_inputs(&self) -> &crate::rules::phobos_switch::PhobosInputs {
+        &self.phobos_inputs
+    }
+
+    #[cfg(test)]
+    pub(crate) fn phobos_inputs_mut_for_test(
+        &mut self,
+    ) -> &mut crate::rules::phobos_switch::PhobosInputs {
+        &mut self.phobos_inputs
+    }
+
     pub(crate) fn ares_global_controls(&self) -> &AresGlobalControls {
         &self
             .native_type_construction_trace
@@ -256,6 +267,12 @@ impl ProcessedRulesLayers {
                         );
                     }
                     image.init_anim_theater(&member.native_stored_id, theater);
+                    // Saves from before the RA2 constructor fix have already
+                    // passed the rules hash check with their original requests.
+                    // Restore the missing bounds while retaining the drawing image.
+                    if image.anim_bounds_loads().is_none() && crate::util::ra2_launch::enabled() {
+                        image.load_ra2_anim_constructor(&member.native_stored_id);
+                    }
                 }
                 if family == RulesTypeFamily::Overlay {
                     image.append_saved_overlay_shp();
@@ -531,8 +548,18 @@ impl ProcessedRulesLayers {
                         "explicit factory extension belongs to the wrong type family",
                     ));
                 }
+                let side_extension_reader =
+                    registry.reads_ares_way || registry.npatch_side_extensions;
                 if member.ares_side.is_some()
-                    != (registry.reads_ares_way && family == RulesTypeFamily::Side)
+                    && (family != RulesTypeFamily::Side || !side_extension_reader)
+                {
+                    return Err(RulesError::InvalidSavedState(
+                        "retained Side sidebar extension belongs to the wrong family",
+                    ));
+                }
+                if registry.reads_ares_way
+                    && family == RulesTypeFamily::Side
+                    && member.ares_side.is_none()
                 {
                     return Err(RulesError::InvalidSavedState(
                         "retained Side sidebar extension belongs to the wrong family",

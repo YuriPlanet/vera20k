@@ -1,4 +1,4 @@
-//! Launch compatibility probe for external launchers (docs/spawn.md, "Probe").
+//! Launch compatibility probe for external launchers (docs/en/spawn.md, "Probe").
 //!
 //! `vera20k --probe` (desktop) and the browser's `probe()` report what a
 //! spawn.ini launch on this installation will be checked against: the build
@@ -29,7 +29,7 @@ use crate::assets::csf_file::CsfFile;
 pub(crate) struct ProbeGameMode {
     pub id: i32,
     pub rules_digest: String,
-    /// `rules_digest` in parts (docs/spawn.md, "Rules parts").
+    /// `rules_digest` in parts (docs/en/spawn.md, "Rules parts").
     pub rules_parts: RulesParts,
 }
 
@@ -44,7 +44,7 @@ pub(crate) struct ProbeReport {
     /// folder reports the base rules with no mode override. `ExpectedRulesDigest`.
     pub rules_digest: String,
     /// `rules_digest` in parts, which say what differs when two games'
-    /// digests do (docs/spawn.md, "Rules parts"). An older build's report
+    /// digests do (docs/en/spawn.md, "Rules parts"). An older build's report
     /// lacks the field.
     pub rules_parts: RulesParts,
     /// `GameMode=` values and each one's agreement: the digest covers the mode's
@@ -63,7 +63,7 @@ pub(crate) struct ProbeReport {
     /// name), in list order.
     pub campaigns: Vec<ProbeCampaign>,
     /// This build makes random-map files: `--generate-map` on the desktop,
-    /// `generate_map()` in the browser (docs/spawn.md, "Random maps"). An
+    /// `generate_map()` in the browser (docs/en/spawn.md, "Random maps"). An
     /// older build's report lacks the field, and that build would start the
     /// game for `--generate-map` instead.
     pub generate_map: bool,
@@ -72,7 +72,7 @@ pub(crate) struct ProbeReport {
     /// An older build's report lacks the field, and that build seats thirty.
     pub max_offline_houses: u8,
     /// This build reads players who share an explicit `[SpawnLocations]`
-    /// start as one House (docs/spawn.md, "Shared starts"). An older build's
+    /// start as one House (docs/en/spawn.md, "Shared starts"). An older build's
     /// report lacks the field, and that build refuses a shared start.
     pub shared_starts: bool,
 }
@@ -103,6 +103,10 @@ pub(crate) struct ProbeMission {
     pub scenario: String,
     /// As [`ProbeCampaign::name`].
     pub name: String,
+    /// The text the in-game briefing shows: the mission's `Briefing` in the
+    /// same MISSIONMD file, through the string table; empty when the mission
+    /// has no `Briefing` or its label names no string.
+    pub briefing: String,
 }
 
 /// More than any campaign chain; bounds a malformed MAPSELMD loop.
@@ -127,7 +131,7 @@ pub(crate) struct BuildIdentity {
     pub commit: Option<String>,
 }
 
-/// `vera20k --version` and the browser's `version()` (docs/spawn.md,
+/// `vera20k --version` and the browser's `version()` (docs/en/spawn.md,
 /// "Version"): the probe's `version` and `build_identity`, which need no game
 /// folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -263,7 +267,8 @@ pub(crate) fn load_process_sources(
     .map_err(anyhow::Error::msg)?;
     // The probe loads what the same start would: VERA.INI's NPatch setting
     // decides the features and fixes in the sources it reports.
-    let npatch_setting = existing_profile(config.paths.settings_dir()).npatch;
+    let npatch_setting = existing_profile(config.paths.settings_dir()).npatch();
+    let phobos_setting = existing_profile(config.paths.settings_dir()).phobos();
     let mut assets = AssetManager::with_mod_and_ares(
         &config.paths.ra2_dir,
         resources.mod_folder.as_deref(),
@@ -275,13 +280,15 @@ pub(crate) fn load_process_sources(
     .context("could not load the game archives")?;
     assets.set_kratos_setting(kratos_setting);
     assets.set_npatch_setting(npatch_setting);
+    assets.set_phobos_setting(phobos_setting);
     let mut process = ProcessAssets::new(media_archive_mode, load_audio_index)
         .with_resources(resources)
         .with_mod_name(active_mod.map(|active| active.folder))
         .with_personal_rules(personal_rules)
         .with_ares_setting(ares_setting)
         .with_kratos_setting(kratos_setting)
-        .with_npatch_setting(npatch_setting);
+        .with_npatch_setting(npatch_setting)
+        .with_phobos_setting(phobos_setting);
     // Startup reads this game's INIs as its launch does
     // (`rules::ares_switch::ares_way`); a caller that plays the game says so
     // after (`AssetManager::open_for_play`).
@@ -472,6 +479,23 @@ fn campaign_catalog(
     sides: &[String],
     csf: &CsfFile,
 ) -> Result<Vec<ProbeCampaign>> {
+    let select = |name| {
+        let assets = process.manager()?;
+        crate::rules::retail_sources::select_ini(assets, name).ok()
+    };
+    let missions = process
+        .manager()
+        .and_then(|assets| select(assets.ini_roots().mission()));
+    // The restate's own lookup; the probe leaves out its error text.
+    let briefing = |scenario: &str| {
+        missions
+            .as_ref()
+            .and_then(|missions| {
+                crate::rules::campaign_loading::briefing_key(&missions.ini, scenario)
+            })
+            .and_then(|key| csf.get(&key).map(str::to_owned))
+            .unwrap_or_default()
+    };
     // These are individual launcher choices; following an unrelated retail
     // MAPSEL chain would advertise missions the author did not list here.
     if let Some(rows) = process.client_campaigns() {
@@ -492,6 +516,7 @@ fn campaign_catalog(
                     missions: vec![ProbeMission {
                         scenario: row.scenario.clone(),
                         name: title,
+                        briefing: briefing(&row.scenario),
                     }],
                 }
             })
@@ -501,10 +526,8 @@ fn campaign_catalog(
         return Ok(Vec::new());
     };
     let assets = process.manager().context("retail sources missing")?;
-    let select = |name| crate::rules::retail_sources::select_ini(assets, name).ok();
     let roots = assets.ini_roots();
     let battles = select(roots.battle());
-    let missions = select(roots.mission());
     let mapsel = select(roots.mapsel());
     Ok(registry
         .iter()
@@ -531,6 +554,7 @@ fn campaign_catalog(
             .into_iter()
             .map(|scenario| ProbeMission {
                 name: mission_name(&scenario),
+                briefing: briefing(&scenario),
                 scenario,
             })
             .collect();
@@ -669,9 +693,9 @@ pub(crate) fn run_desktop(
     };
     // RA2 mode as startup takes it: `-ra2` or VERA.INI's choice.
     let profile = existing_profile(config.paths.settings_dir());
-    config.use_ra2_mode(profile.ra2_mode);
+    config.use_ra2_mode(profile.ra2_mode());
     let personal_rules = existing_personal_rules(&profile);
-    let ares = ares.unwrap_or(profile.ares);
+    let ares = ares.unwrap_or(profile.ares());
     let map = map
         .map(|path| {
             ensure_file(path)?;
@@ -688,7 +712,7 @@ pub(crate) fn run_desktop(
         map.as_deref(),
         crate::app::mods::launch_mod(&config.paths, mod_switch).map_err(anyhow::Error::msg)?,
         ares,
-        profile.kratos,
+        profile.kratos(),
     )
 }
 
@@ -718,14 +742,14 @@ pub(crate) fn existing_personal_rules(
     profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> crate::rules::personal_rules::PersonalRules {
     let mut rules = crate::rules::personal_rules::PersonalRules::default();
-    rules.set_terrain_deformation(profile.terrain_deformation);
-    rules.set_superweapon_limit(i32::from(profile.superweapon_limit));
+    rules.set_terrain_deformation(profile.terrain_deformation());
+    rules.set_superweapon_limit(i32::from(profile.superweapon_limit()));
     // That match plays the player's own Wasm budget too (`cncnet`, which
     // shares the player's own rules), so its digest counts it.
-    rules.set_wasm_budget(profile.wasm_budget);
-    // Building Production Queue stays off: the probe reports the digest a
-    // launcher's network match agrees on, which plays without it
-    // (`App::start_spawn_session`).
+    rules.set_wasm_budget(profile.wasm_budget());
+    // Building Production Queue and Original AI stay off: the probe reports
+    // the digest a launcher's network match agrees on, which plays without
+    // them (`App::start_spawn_session`).
     rules
 }
 
@@ -747,10 +771,11 @@ mod tests {
     fn agreed_ini_of(directory: &Path) -> crate::app::rules_parts::AgreedIni {
         let profile = existing_profile(directory);
         crate::app::rules_parts::agreed_ini(
-            profile.ares,
-            profile.kratos,
-            profile.npatch,
-            profile.ra2_mode,
+            profile.ares(),
+            profile.kratos(),
+            profile.npatch(),
+            profile.phobos(),
+            profile.ra2_mode(),
             &existing_personal_rules(&profile),
         )
     }
@@ -771,7 +796,7 @@ mod tests {
         let ini = agreed_ini_of(host.path());
         assert_eq!(
             serde_json::to_string(&ini).unwrap(),
-            r#"{"VERA":{"Ares":"On","Kratos":"On","NPatch":"On","RA2Mode":"no","SuperweaponLimit":"7","TerrainDeformation":"yes","WasmBudget":"5000"}}"#
+            r#"{"VERA":{"Ares":"On","Kratos":"On","NPatch":"On","Phobos":"Auto","RA2Mode":"no","SuperweaponLimit":"7","TerrainDeformation":"yes","WasmBudget":"5000"}}"#
         );
         let written: String = ini["VERA"]
             .iter()
@@ -868,6 +893,7 @@ mod tests {
                 missions: vec![ProbeMission {
                     scenario: "ALL01UMD.MAP".into(),
                     name: "Allied 01".into(),
+                    briefing: "Commander, ...".into(),
                 }],
             }],
             generate_map: true,
@@ -895,7 +921,7 @@ mod tests {
                 "version"
             ]
         );
-        assert_eq!(value["rules_parts"]["v"], 1);
+        assert_eq!(value["rules_parts"]["v"], 2);
         assert_eq!(value["game_modes"][0]["rules_parts"], value["rules_parts"]);
         let map: Vec<_> = value["map"].as_object().unwrap().keys().cloned().collect();
         assert_eq!(
@@ -911,7 +937,8 @@ mod tests {
             value["campaigns"][0],
             serde_json::json!({"id":"ALL1","scenario":"ALL01UMD.MAP","name":"Allied 01",
                 "description":"Allied campaign","debug_only":false,
-                "missions":[{"scenario":"ALL01UMD.MAP","name":"Allied 01"}]})
+                "missions":[{"scenario":"ALL01UMD.MAP","name":"Allied 01",
+                    "briefing":"Commander, ..."}]})
         );
         assert_eq!(
             value["build_identity"]["package_version"],

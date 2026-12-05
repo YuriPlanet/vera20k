@@ -1,7 +1,7 @@
 //! HD pictures of voxel units: one picture for each of the 32 headings.
 //!
 //! VERA-only presentation extension, part of HD art (`render::hd_switch`,
-//! docs/hd-art.md "Voxel pictures"). While the camera zooms in with HD art
+//! docs/en/hd-art.md "Voxel pictures"). While the camera zooms in with HD art
 //! on, a level voxel body is drawn from the pack's `voxels/<hash>.png` in
 //! place of its voxel raster, and the turret and barrel on it from one
 //! picture of both (`app::presentation::instances::hd_units`). The

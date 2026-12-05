@@ -37,7 +37,30 @@ fn native_automatic_guard_admission_stop_order_and_signed_caller_returns() {
                 .known()
                 .unwrap();
             assert_eq!(
-                infantry_automatic_guard_delay(&mut sim, id, &rules, mission),
+                infantry_automatic_guard_delay(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.object_placement_scope,
+                    &mut sim.scenario_rng,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    &sim.map,
+                    &sim.ares_firestorm,
+                    &sim.trigger_runtime,
+                    &sim.ext_modules,
+                    id,
+                    &rules,
+                    mission
+                ),
                 expected
             );
         } else {

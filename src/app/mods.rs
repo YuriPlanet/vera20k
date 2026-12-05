@@ -1,7 +1,7 @@
 //! Mods: a folder of a player's own files, read on top of the game folder.
 //!
 //! VERA-only. gamemd has one folder, and a mod is copied into it. Here each
-//! mod is a subfolder of `Mods` in the settings folder (docs/modding.md), and
+//! mod is a subfolder of `Mods` in the settings folder (docs/en/modding.md), and
 //! the one in use reads as if its files had been copied on top of the game
 //! folder ([`AssetManager::with_mod`], `map::source::set_mod_dir`). With no
 //! mod in use the asset manager skips an installed `ares.mix`, so the
@@ -32,12 +32,18 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 
 use crate::app::PlatformState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
+use crate::app::strings::Strings;
 use crate::assets::asset_manager::MediaArchiveMode;
+use crate::ui::shell::controller::DialogController;
 use crate::util::ares_launch::AresSetting;
 use crate::util::config::PathsConfig;
 use crate::util::file_system;
@@ -119,7 +125,7 @@ pub(crate) fn ensure_mod_id(dir: &Path) -> Option<String> {
 
 /// The entry a platform's launcher handed over: `mod:<folder>` picks that
 /// folder for this launch, anything else (including an empty string) picks
-/// nothing. Android shortcuts pass it as an intent extra (`docs/android.md`).
+/// nothing. Android shortcuts pass it as an intent extra (`docs/en/android.md`).
 pub fn launch_entry_switch(entry: &str) -> Option<ModSwitch> {
     let folder = entry.strip_prefix("mod:")?.trim();
     (!folder.is_empty()).then(|| ModSwitch::Use(folder.to_owned()))
@@ -828,20 +834,41 @@ pub(crate) fn start_failed_text(title: &str) -> String {
 /// mod has passed, and a mod that is not in use, or a VERARULES.INI that is
 /// no longer read, is explained. Returns when to
 /// look again while that is still to come.
-pub(crate) fn poll(
+pub(crate) fn poll<R>(
     platform: &PlatformState,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    dialogs: &mut DialogController,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
+    startup: &crate::app::startup::Startup,
+    exit: &crate::app::process_exit::ProcessExit,
 ) -> Option<Instant> {
     let mods = &frontend.mods;
     if mods.record.is_none() && mods.notice.is_none() && mods.rules_file_notice.is_none() {
         return None;
     }
-    if !crate::app::state::main_menu_at_rest(platform, renderer, frontend, match_state, persistence)
-    {
+    if !crate::app::state::main_menu_at_rest(
+        platform,
+        renderer,
+        shell_art,
+        frontend,
+        movie_player,
+        movies,
+        match_state,
+        rules,
+        settings,
+        saved_games,
+        startup,
+        exit,
+    ) {
         frontend.mods.menu_rest_since = None;
         return None;
     }
@@ -860,9 +887,12 @@ pub(crate) fn poll(
         crate::app::App::open_shell_notice(
             &platform.window,
             renderer,
+            shell_art,
             frontend,
+            dialogs,
             process_assets,
-            &persistence.options_profile,
+            strings,
+            settings,
             text,
         );
     }

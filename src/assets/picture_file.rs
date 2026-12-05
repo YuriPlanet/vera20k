@@ -1,5 +1,5 @@
 //! VERA-only, experimental picture art (`Picture=`,
-//! `docs/picture-model-art.md`): the header facts of a PNG, APNG or WebP
+//! `docs/en/picture-model-art.md`): the header facts of a PNG, APNG or WebP
 //! (still or animated) that the simulation takes where it takes an SHP
 //! header's, read without decoding a pixel, its frames composited one at a
 //! time ([`FrameStream`]) or all together ([`PictureFrames`]), and the one
@@ -635,7 +635,7 @@ pub fn mean_color(rgba: &[u8]) -> Option<[u8; 3]> {
     (count > 0).then(|| sum.map(|total| ((total + count / 2) / count) as u8))
 }
 
-/// VERA-only, experimental (docs/picture-model-art.md): the size, in game
+/// VERA-only, experimental (docs/en/picture-model-art.md): the size, in game
 /// pixels, of the rectangle frame `frame` of the picture `bytes` draws on its
 /// `canvas` (game pixels; the picture is a whole multiple of it), by
 /// [`shrunk_region`]'s coverage rule: what an SHP frame header stores as its
@@ -646,17 +646,46 @@ pub fn mean_color(rgba: &[u8]) -> Option<[u8; 3]> {
 /// ([`FrameStream`]).
 pub fn drawn_size(bytes: &[u8], frame: usize, canvas: [i32; 2]) -> Option<[i32; 2]> {
     let mut stream = FrameStream::new(bytes).ok()?;
-    let [width, height] = stream.size();
-    let [canvas_width, canvas_height] = canvas.map(|side| u32::try_from(side).unwrap_or(0));
-    let scale = width.checked_div(canvas_width)?;
-    if scale == 0 || canvas_width * scale != width || canvas_height * scale != height {
-        return None;
-    }
+    let size = stream.size();
+    let (canvas, scale) = drawn_canvas(size, canvas)?;
     for _ in 0..frame {
         stream.next_frame()?.ok()?;
     }
-    let rgba = stream.next_frame()?.ok()?;
-    let shrunk = shrunk_region(rgba, [width, height], scale, [canvas_width, canvas_height])?;
+    frame_drawn_size(stream.next_frame()?.ok()?, size, canvas, scale)
+}
+
+/// The picture equivalent of the RA2 constructor's largest SHP frame.
+/// Stream the composited frames once. The first equal-area frame wins.
+pub(crate) fn largest_drawn_frame(bytes: &[u8], canvas: [i32; 2]) -> Option<i32> {
+    let mut stream = FrameStream::new(bytes).ok()?;
+    let size = stream.size();
+    let (canvas, scale) = drawn_canvas(size, canvas)?;
+    let mut largest = 0;
+    let mut max_area = 0;
+    for index in 0..stream.frame_count().min(i16::MAX as usize) {
+        let [w, h] = frame_drawn_size(stream.next_frame()?.ok()?, size, canvas, scale)?;
+        let area = w * h;
+        if area > max_area {
+            largest = index as i32;
+            max_area = area;
+            if [w as u32, h as u32] == canvas {
+                break;
+            }
+        }
+    }
+    Some(largest)
+}
+
+fn drawn_canvas([width, height]: [u32; 2], canvas: [i32; 2]) -> Option<([u32; 2], u32)> {
+    let canvas = canvas.map(|side| u32::try_from(side).unwrap_or(0));
+    let scale = width.checked_div(canvas[0])?;
+    (scale > 0 && canvas[0] * scale == width && canvas[1].checked_mul(scale)? == height)
+        .then_some((canvas, scale))
+}
+
+fn frame_drawn_size(rgba: &[u8], size: [u32; 2], canvas: [u32; 2], scale: u32) -> Option<[i32; 2]> {
+    let canvas_width = canvas[0];
+    let shrunk = shrunk_region(rgba, size, scale, canvas)?;
     let mut drawn = shrunk
         .chunks_exact(4)
         .enumerate()

@@ -530,13 +530,19 @@ fn initialize_house_base_from_build_const(
         let Some(country) = house.country().map(|id| interner.resolve(id).to_owned()) else {
             return false;
         };
-        let (side, difficulty, tech_level) =
-            (house.side_index(), house.difficulty(), house.tech_level());
+        let (side, difficulty, profile, commander, tech_level) = (
+            house.side_index(),
+            house.difficulty(),
+            house.ai_profile(),
+            house.plays_commander(),
+            house.tech_level(),
+        );
         if crate::sim::base_plan_generation::preflight_recalc(
             rules,
             &country,
             side,
             difficulty,
+            profile,
             session.game_options().super_weapons,
         )
         .is_err()
@@ -553,6 +559,8 @@ fn initialize_house_base_from_build_const(
                 &country,
                 side,
                 difficulty,
+                profile,
+                commander,
                 tech_level,
                 session.game_options().super_weapons,
                 &mut *rng,
@@ -745,7 +753,7 @@ pub(crate) fn house_outside_zones(
 /// `HouseClass::PickRandomCellInZone @ 0x00501AC0` for `owner`: a random
 /// cell around the house's base, its radius (`+0x5498`) clamped into
 /// 0x300..0x800 leptons and its base the base cell's GetCoords
-/// ([`Self::house_base_coordinate`]; an empty base is the empty
+/// ([`house_base_coordinate`]; an empty base is the empty
 /// coordinate).
 /// - Zone 0 (`0x00501B2B..0x00501BB9`): `RandomRanged(0, radius)`, then
 ///   the base moved that far in a random direction snapped to a cell
@@ -1221,7 +1229,7 @@ pub fn theoretical_power_for_owner(
 /// (`0x00448790..0x004487E0`) and appends it to the new one
 /// (`0x00448E6E..0x00448EC5`) under the same gate, ahead of the same
 /// lists; pointer expiry stable-removes it (`0x004FBA59..0x004FBA99`). As
-/// with [`Self::house_absorbers`], it is House+68 filtered by the gate,
+/// with [`house_absorbers`], it is House+68 filtered by the gate,
 /// in order.
 pub(crate) fn house_unit_repair_stations(
     entities: &EntityStore,
@@ -1262,7 +1270,7 @@ pub(crate) fn house_absorbers(
 /// appends; ChangeOwner moves it under the same gate between those two
 /// lists' moves (`0x0044888A..0x004488DA` from the old House,
 /// `0x00448F7D..0x00448FD4` into the new); pointer expiry stable-removes
-/// it (`0x004FBB00..0x004FBB27`). As with [`Self::house_absorbers`], it
+/// it (`0x004FBB00..0x004FBB27`). As with [`house_absorbers`], it
 /// is House+68 filtered by the gate, in order.
 pub(crate) fn house_bunkers(
     entities: &EntityStore,
@@ -1283,7 +1291,7 @@ pub(crate) fn house_bunkers(
 /// appends; ChangeOwner moves it under the same gate between those two
 /// lists' moves (`0x004488E0..0x00448933`, `0x00448FDA..0x00449030`);
 /// pointer expiry stable-removes it (`0x004FBB27..0x004FBB67`). As with
-/// [`Self::house_absorbers`], it is House+68 filtered by the gate, in
+/// [`house_absorbers`], it is House+68 filtered by the gate, in
 /// order. On retail rules only the Battle Bunker (`NABNKR`) passes.
 pub(crate) fn house_occupiables(
     entities: &EntityStore,
@@ -1384,7 +1392,7 @@ impl Simulation {
 }
 
 /// For a fixture that stores a building directly: the House+68 append its
-/// Unlimbo would make ([`Self::append_house_base_building`]).
+/// Unlimbo would make ([`Simulation::append_house_base_building`]).
 #[cfg(any(test, feature = "test-support"))]
 pub fn append_house_base_building_for_test(
     substrate: &crate::sim::world::ObjectSubstrate,
@@ -2241,9 +2249,24 @@ mod tests {
         .enumerate()
         {
             let cell = (5 + index as u16, 5);
-            let id = sim
-                .spawn_object_limbo_at_height("FIRST", "Americans", cell.0, cell.1, 0, 0, &rules)
-                .unwrap();
+            let id = crate::sim::world::world_spawn::spawn_object_limbo_at_height(
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.session,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.houses,
+                &mut sim.planning,
+                "FIRST",
+                "Americans",
+                cell.0,
+                cell.1,
+                0,
+                0,
+                &rules,
+            )
+            .unwrap();
             let entity = sim.substrate.entities.get_mut(id).unwrap();
             if index == 1 {
                 entity.lifecycle.set_object_alive_for_test(false);

@@ -104,7 +104,7 @@ impl EditRecord {
 /// whole pixels at zoom 1 with one texel per pixel: there every pixel centre
 /// lies half a texel and half a row inside the interpolated value, and the
 /// recomputed pixel equals the one `earlier`'s own fragment draws. A zoomed
-/// world camera (`docs/zoom-one-pass.md`) never replays: an overlapping edit
+/// world camera (`docs/en/zoom-one-pass.md`) never replays: an overlapping edit
 /// then draws in a wave of its own, each fragment reading and writing only its
 /// own target pixel's snapshot word and Z, which is correct at any zoom (only
 /// more passes). Both share
@@ -1895,7 +1895,7 @@ fn piece_scissor(
     tactical: [u32; 4],
 ) -> Option<[u32; 4]> {
     // Include the same half-screen-pixel zoom padding as the SHP vertex path.
-    // Zoomed in (`docs/zoom-one-pass.md`), the blitters snap each vertex to a
+    // Zoomed in (`docs/en/zoom-one-pass.md`), the blitters snap each vertex to a
     // world pixel, `floor(pos - camera_pos + 0.5) * zoom`, up to half a world
     // pixel (`zoom / 2` target pixels) outside the unsnapped edge.
     let pad = if (camera.zoom - 1.0).abs() >= 0.001 {

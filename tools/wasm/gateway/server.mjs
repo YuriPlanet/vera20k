@@ -179,7 +179,7 @@ export function createGateway({
         if (req.headers[name]) headers[name] = req.headers[name];
       }
       // The lobby keys its limits on this player's address
-      // (docs/lobby-protocol.md, Vera-Client-Address).
+      // (docs/en/lobby-protocol.md, Vera-Client-Address).
       const address = lobbyKey && clientAddress(req, clientIpHeader);
       if (address) {
         headers['vera-gateway-key'] = lobbyKey;

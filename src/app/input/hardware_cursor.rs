@@ -25,11 +25,16 @@ use std::collections::HashMap;
 use winit::event_loop::ActiveEventLoop;
 
 use crate::app::PlatformState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::types::CursorId;
 use crate::render::cursor_atlas::OsCursorImage;
 use crate::ui::game_screen::GameScreen;
@@ -72,6 +77,20 @@ enum Shown {
     Game(Shape),
 }
 
+/// The draw supplies the source of the frame. Both a shell and the battlefield
+/// can show the default arrow during a match.
+#[derive(Clone, Copy)]
+pub(crate) enum CursorFrame {
+    Shell,
+    Battlefield(CursorId, usize),
+}
+
+#[derive(Clone, Copy)]
+struct CursorOffer {
+    frame: CursorFrame,
+    on_plane: bool,
+}
+
 /// The owner of what the window system shows at the pointer.
 #[derive(Default)]
 pub(crate) struct HardwareCursor {
@@ -80,7 +99,7 @@ pub(crate) struct HardwareCursor {
     /// The shape this draw offered, until [`show`] takes it. A `Cell`: the
     /// match draw (`ui_overlays::build_software_cursor_instances`) offers it
     /// ([`takes_cursor`]) through `&PlatformState`.
-    offered: Cell<Option<(CursorId, usize)>>,
+    offered: Cell<Option<CursorOffer>>,
     shown: Shown,
     /// Images made so far: one mouse.sha load at one size. A new image of
     /// another load or size drops the rest.
@@ -94,6 +113,27 @@ impl HardwareCursor {
     /// keeps the cursor in the frames it reads back.
     pub(crate) fn set_frames_read_back(&mut self, read_back: bool) {
         self.frames_read_back = read_back;
+        self.offered.set(None);
+    }
+
+    fn offer(&self, frame: CursorFrame, on_plane: bool) -> bool {
+        self.offered.set(Some(CursorOffer { frame, on_plane }));
+        on_plane
+    }
+
+    /// A shell dialog can draw over a match with no battlefield cursor art.
+    /// Its own draw settles the pointer for that frame on either cursor plane.
+    pub(crate) fn wants_system_arrow(
+        &self,
+        owns_pointer: bool,
+        status_screen: bool,
+        fallback: impl FnOnce() -> bool,
+    ) -> bool {
+        let shell = self
+            .offered
+            .get()
+            .is_some_and(|offer| matches!(offer.frame, CursorFrame::Shell));
+        !owns_pointer || status_screen || (!shell && fallback())
     }
 
     /// Whether the window system draws what stands at the pointer, so moving
@@ -103,15 +143,23 @@ impl HardwareCursor {
     }
 }
 
-/// Whether the window system shows this draw's cursor, `frame` of `id`, so
-/// the draw paints no sprite for it. A true answer is remembered for [`show`].
+pub(crate) fn takes_shell_cursor(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    input: &MatchInputState,
+) -> bool {
+    takes_cursor(platform, renderer, screen, input, CursorFrame::Shell)
+}
+
+/// Whether the window system shows the cursor frame this draw offers, so
+/// the draw paints no sprite for it. The offer is kept for [`show`].
 pub(crate) fn takes_cursor(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
     input: &MatchInputState,
-    id: CursorId,
-    frame: usize,
+    frame: CursorFrame,
 ) -> bool {
     let cursor = &platform.hardware_cursor;
     let takes = WINDOW_SYSTEM_DRAWS_CURSORS
@@ -125,10 +173,7 @@ pub(crate) fn takes_cursor(
                 zoom_scale(renderer, screen),
             )
         });
-    if takes {
-        cursor.offered.set(Some((id, frame)));
-    }
-    takes
+    cursor.offer(frame, takes)
 }
 
 /// Whether the OS pointer, in window pixels, stands on the game's cursor.
@@ -149,28 +194,41 @@ fn zoom_scale(renderer: &RendererState, screen: &GameScreen) -> f32 {
 
 /// After a draw, put what it settled on at the pointer: the shape it offered,
 /// else the `arrow`, else nothing.
-pub(crate) fn show(
+pub(crate) fn show<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     run: &dyn crate::app::RunHost,
     arrow: bool,
 ) {
     let offered = platform.hardware_cursor.offered.take();
-    let next = match offered.filter(|_| !arrow).and_then(|(id, frame)| {
-        prepare_image(
-            platform,
-            renderer,
-            frontend,
-            match_state,
-            persistence,
-            run,
-            id,
-            frame,
-        )
-    }) {
+    let next = match offered
+        .filter(|offer| offer.on_plane && !arrow)
+        .and_then(|offer| {
+            prepare_image(
+                platform,
+                renderer,
+                shell_art,
+                frontend,
+                movie_player,
+                movies,
+                shell_layout,
+                match_state,
+                rules,
+                settings,
+                saved_games,
+                run,
+                offer.frame,
+            )
+        }) {
         Some(shape) => Shown::Game(shape),
         None if arrow => Shown::Arrow,
         None => Shown::Hidden,
@@ -192,28 +250,43 @@ pub(crate) fn hide_game_cursor(platform: &mut PlatformState) {
     }
 }
 
-/// The image for `frame` of `id` at the window's current size, made on its
+/// The offered frame at the window's current size, made on its
 /// first use. `None` leaves this draw without a cursor and the next ones with
 /// the sprite.
-fn prepare_image(
+fn prepare_image<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     run: &dyn crate::app::RunHost,
-    id: CursorId,
-    frame: usize,
+    offered: CursorFrame,
 ) -> Option<Shape> {
     let scale = crate::app::frontend::shell_layout::menu_cursor_scale(
         platform,
         renderer,
+        shell_art,
         frontend,
+        movie_player,
+        movies,
+        shell_layout,
         match_state,
-        persistence,
+        rules,
+        settings,
+        saved_games,
     ) * zoom_scale(renderer, &frontend.screen);
     let backing = platform.window.scale_factor();
-    let art = match_state.match_presentation.software_cursor.as_ref()?;
+    let presentation = &match_state.match_presentation;
+    let (art, id, frame) = match offered {
+        CursorFrame::Shell => (presentation.shell_cursor()?, CursorId::Default, 0),
+        CursorFrame::Battlefield(id, frame) => (presentation.software_cursor.as_ref()?, id, frame),
+    };
     let shape = Shape {
         id,
         frame,
@@ -308,22 +381,36 @@ fn apply(platform: &mut PlatformState, next: Shown) {
     };
     // Asking winit is not free on Windows: `set_cursor_visible` runs
     // `refresh_os_cursor`, which clears any OS cursor clip winit does not own
-    // itself, so repeating the same answer every frame would tear
-    // `cursor_confined` down once per frame and let the pointer slip out of
-    // the window between two re-asserts. Hand over only a transition, then
-    // put the clip straight back.
-    if platform.os_cursor_visible != Some(window_visible) {
-        crate::app::input::cursor::set_os_cursor_visible(platform, window_visible);
-        crate::app::input::cursor::reassert_cursor_confinement(platform);
+    // itself, so repeating the same answer every frame would tear the cursor
+    // lock's clip down once per frame and let the pointer slip out of the
+    // window between two re-asserts. Hand over only a transition, then put
+    // the clip straight back.
+    if platform.pointer.os_cursor_visible() != Some(window_visible) {
+        platform.set_os_cursor_visible(window_visible);
+        platform.reassert_cursor_confinement();
     }
     #[cfg(target_os = "macos")]
-    super::mac_pointer::set_arrow_hidden(next == Shown::Hidden);
+    platform.pointer.set_arrow_hidden(next == Shown::Hidden);
 }
 
 #[cfg(all(test, tests_app_input_d_z))]
 mod tests {
     use super::*;
     use crate::ui::main_menu_dialogs::options::{FrameShape, ZoomGeometry};
+
+    #[test]
+    fn shell_draw_supplies_the_cursor_when_a_confined_match_has_no_action_sheet() {
+        let mut cursor = HardwareCursor::default();
+        for on_plane in [true, false] {
+            cursor.offer(CursorFrame::Shell, on_plane);
+            assert!(!cursor.wants_system_arrow(true, false, || true));
+            assert!(cursor.wants_system_arrow(false, false, || false));
+            assert!(cursor.wants_system_arrow(true, true, || false));
+
+            cursor.set_frames_read_back(false);
+            assert!(cursor.wants_system_arrow(true, false, || true));
+        }
+    }
 
     /// A 200% 4:3 frame in a 1600x900 window has side bars. The frame's last
     /// column, which the zoom clamps a pixel short of the pointer, keeps the

@@ -2,7 +2,7 @@
 //!
 //! RA2 maps have three overlay-related sections:
 //! - `[OverlayPack]`: base64 → LCW compressed → 262,144 bytes (512×512 grid),
-//!   or 1024×1024 on VERA's extended sizes (`docs/map-format.md`).
+//!   or 1024×1024 on VERA's extended sizes (`docs/en/map-format.md`).
 //!   Each byte is an overlay type ID (0xFF = no overlay).
 //! - `[OverlayDataPack]`: same format. Each byte is a frame/value for the overlay
 //!   (e.g., ore density 0-11, wall connection frame).

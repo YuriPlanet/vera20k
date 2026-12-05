@@ -470,12 +470,32 @@ fn native_decide_unit_fate_corpus() {
         *sim.scenario_rng = SimRng::new(seed);
         assert_ne!(queued_mission(&sim, unit), Some(MissionType::Hunt));
 
-        sim.decide_unit_fate(
+        decide_unit_fate(
+            sim.playfield_bounds(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.team_script_vm,
+            &mut sim.houses,
+            &sim.map,
+            &mut sim.power_states,
+            &sim.ares_firestorm,
+            &sim.ares_tunnels,
+            &mut sim.trigger_runtime,
+            &sim.ext_modules,
             yuri,
             unit,
             rules,
-            &mut crate::sim::world::FrameEffects::default(),
         );
+        sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
 
         let events = row["events"].as_array().unwrap();
         let has = |key: &str| events.iter().any(|event| event.get(key).is_some());
@@ -576,6 +596,36 @@ fn a_captive_sent_to_a_bio_reactor_does_not_hunt() {
     // The Infantry setter's Enter arm HELLOs the absorber (`0x0051ACD4`).
     assert_eq!(entity.seldom.radio_contacts.slot(0), Some(reactor));
     assert_eq!(sim.scenario_rng.state(), replay.state());
+}
+
+/// A computer's unarmed vehicle in its House's team, captured by a
+/// computer's Yuri: leaving the team (`0x004723DF`), it enters its idle
+/// mode, whose unarmed arm queues Guard (`0x00738AEA..0x00738B09`), before
+/// its fate (`0x004723E4..`), so the fate's Hunt (`0x004725E5`) is queued
+/// over that Guard, not under it.
+#[test]
+fn a_captive_leaving_its_team_hunts_after_its_idle_entry() {
+    let mut rules = rules();
+    rules.mind_control.ai_capture = std::array::from_fn(|_| vec![0, 0, 0, 100]);
+    let mut sim = sim(41);
+    let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
+    let tank = spawn(&mut sim, &rules, "HTNK", "Russians", 12, 10);
+    let russians = sim.interner.intern("Russians");
+    let script = sim.interner.intern("RUSSIAN_SCRIPT");
+    sim.team_script_vm
+        .create_team(russians, script, vec![tank], 0);
+
+    assert!(sim.capture_unit(
+        yuri,
+        tank,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+
+    assert_eq!(owner(&sim, tank), "YuriCountry");
+    assert_eq!(sim.team_script_vm.team_of(tank), None);
+    assert_eq!(queued_mission(&sim, tank), Some(MissionType::Hunt));
 }
 
 /// Original CaptureManagerClass::Update `0x00471A50` after the original
@@ -1316,22 +1366,15 @@ fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
     scene
         .simulation_mut()
         .bomb_attach_for_test(ivan, Some(mind), &rules);
-    assert!(
-        scene
-            .simulation()
-            .entities()
-            .get(mind)
-            .unwrap()
-            .bomb()
-            .is_some()
-    );
+    assert!(scene.simulation().bombs.has_bomb(mind));
 
     for _ in 0..=fuse_visits {
         let sim = scene.simulation();
         let controller = sim.entities().get(mind).unwrap();
         assert!(controller.lifecycle.object_alive());
-        let expired = controller
-            .bomb()
+        let expired = sim
+            .bombs
+            .record(mind)
             .unwrap()
             .expired(sim.session.binary_frame() as i32);
         if expired {
@@ -1736,4 +1779,80 @@ fn mind_control_size_limits_finite_capacity_and_release_victim() {
         capture_effective_count(&sim.substrate.entities, &sim.interner, tower, &release),
         Some(2)
     );
+}
+
+/// NPATCH #2969 (NPExt changelog item 68): an engineer capture of a
+/// mind-controlled building dissolves the old controller's link, node and
+/// +2CC house controller. Native TechnoChangeOwner7017A0 clears only +2E0.
+#[test]
+fn npatch_an_engineer_capture_dissolves_a_buildings_mind_control() {
+    use crate::sim::command::{Command, CommandEnvelope, CommandSender};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let mut rules = retail.rules.clone();
+    rules.set_npatch_fixes_for_test(true);
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 79);
+    let yuri = spawn(&mut sim, &rules, "YURIPR", "Americans", 10, 10);
+    let plant = spawn(&mut sim, &rules, "GAPOWR", "Russians", 14, 10);
+    let americans = sim.interner.intern("Americans");
+    sim.queue_command(CommandEnvelope::new(
+        americans,
+        sim.session.tick() + 1,
+        Command::Attack {
+            attacker_id: yuri,
+            target_id: plant,
+        },
+    ));
+    let mut captured = false;
+    for _ in 0..120 {
+        let commands = sim.take_due_commands();
+        sim.advance_tick(&commands, Some(&rules), None, None, 67);
+        if sim.entities().get(plant).unwrap().owner() == americans {
+            captured = true;
+            break;
+        }
+    }
+    assert!(captured, "Yuri Prime captures the power plant");
+    assert_eq!(
+        sim.entities()
+            .get(plant)
+            .unwrap()
+            .seldom
+            .mind_control
+            .controller(),
+        Some(yuri)
+    );
+    assert_eq!(sim.capture_effective_count(yuri, &rules), Some(1));
+
+    let engineer = spawn(&mut sim, &rules, "ENGINEER", "Russians", 13, 10);
+    assert!(
+        sim.apply_command_with_overlays(
+            CommandSender::Player(None),
+            "Russians",
+            &Command::CaptureBuilding {
+                engineer_id: engineer,
+                target_building_id: plant,
+            },
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .is_ok()
+    );
+    let russians = sim.interner.intern("Russians");
+    let mut restored = false;
+    for _ in 0..300 {
+        let commands = sim.take_due_commands();
+        sim.advance_tick(&commands, Some(&rules), None, None, 67);
+        if sim.entities().get(plant).unwrap().owner() == russians {
+            restored = true;
+            break;
+        }
+    }
+    assert!(restored, "the engineer captures the building back");
+    let building = sim.entities().get(plant).unwrap();
+    assert_eq!(building.seldom.mind_control.controller(), None);
+    assert!(building.seldom.mind_control.house_controller().is_none());
+    assert_eq!(sim.capture_effective_count(yuri, &rules), Some(0));
 }

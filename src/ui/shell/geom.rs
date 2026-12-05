@@ -123,6 +123,8 @@ impl ShellAlign {
     /// Centred text whose rect already bounds the painted art.
     pub const ART_CAPTION: ShellAlign = ShellAlign(0x01 | 0x10);
     pub(crate) const SINGLE_LINE: ShellAlign = ShellAlign(0x10);
+    /// Wrap a long description at the font's usual glyph width.
+    pub(crate) const NATURAL_WRAP: ShellAlign = ShellAlign(0x20);
 
     pub fn contains(self, flag: ShellAlign) -> bool {
         (self.0 & flag.0) != 0

@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
+use crate::assets::shp_file::ShpFile;
 use crate::rules::flh::Flh;
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::native_processing::anim_type_runtime_keys;
@@ -66,7 +67,7 @@ impl FactoryDoorArt {
     }
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): an art section's
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): an art section's
 /// `Picture=` and `PictureSize=`. A section with one draws and counts its
 /// frames from the picture and never opens its SHP.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -128,7 +129,7 @@ fn parse_picture_decl(section: &IniSection, size: Option<[i32; 2]>) -> Option<Pi
     Some(PictureDecl { file, size })
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): an art section's
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): an art section's
 /// `Model=` and `ModelSize=`. A section with one draws its voxel parts from
 /// the model and never opens its VXL or HVA.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -193,7 +194,7 @@ fn parse_model_decl(section_name: &str, section: &IniSection) -> Option<ModelDec
     Some(ModelDecl { file, size, voxels })
 }
 
-/// VERA-only, experimental (docs/picture-model-art.md): the art keys that
+/// VERA-only, experimental (docs/en/picture-model-art.md): the art keys that
 /// only choose what is drawn. What the simulation takes from the art they
 /// name (frame counts, admission, `ModelVoxels=`'s tilt half sizes) enters
 /// `RuleSet::file_inputs_hash`, which a network start certifies, so a peer
@@ -264,7 +265,7 @@ pub struct ArtEntry {
     /// in every Rules mode; only Ares' sidebar draws it.
     pub(crate) cameo_pcx: Option<String>,
     pub(crate) alt_cameo_pcx: Option<String>,
-    /// VERA-only, experimental (`docs/picture-model-art.md`): `CameoPicture=`
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): `CameoPicture=`
     /// and `AltCameoPicture=`, PNG cameos drawn in place of the SHP or PCX
     /// ones.
     pub(crate) cameo_picture: Option<String>,
@@ -496,8 +497,8 @@ pub struct AnimTypeRuntimeConfig {
     pub explicit_loop_end: Option<i32>,
     /// Signed SHP frame count read from header offset +6 during asset binding.
     pub raw_shp_frame_count: Option<i32>,
-    /// Resolver427C62's raw-count/2; InitTheater427940 can replace Shape
-    /// without replacing this numeric value. None precedes asset binding.
+    /// YR resolver427C62's raw-count/2, or the largest frame when bound by
+    /// RA2's named constructor. InitTheater can later replace just the image.
     pub middle_frame: Option<i32>,
     /// Signed SHP height read from header offset +4 during asset binding:
     /// `MOVSX [image+4]`, as `LightningStorm::CreateCloudBolt` reads its first
@@ -710,7 +711,7 @@ pub struct AnimTypeRuntimeConfig {
     /// AnimType +180/+184), which a `Bouncer=` chunk plays where it bounces
     /// and where it comes down on dry ground. gamemd reads neither, so only
     /// an ART section that sets one plays it; the rules processor resolves
-    /// them as it does `StopSound=`. See docs/ts-anim-sounds.md.
+    /// them as it does `StopSound=`. See docs/en/ts-anim-sounds.md.
     pub bounce_sound: Option<String>,
     pub expire_sound: Option<String>,
 }
@@ -1389,9 +1390,9 @@ pub struct ArtRegistry {
     /// every insert, rebuilds it with
     /// [`ArtRegistry::refresh_anim_types_affecting_play`].
     anim_types_affecting_play: LookupSet<String>,
-    /// VERA: by AnimType key, the game-folder files whose SHP has another
-    /// frame count than the copy a retail install reads
-    /// (`retail_sources::FolderFiles`), and the ones whose image has another
+    /// VERA: by AnimType key, the game-folder files whose SHP frame count or
+    /// bound middle frame differs from the retail copy (`retail_sources::FolderFiles`),
+    /// and the ones whose image has another
     /// height: what its bound frame count, bounds and height came from.
     anim_folder_files: BTreeMap<String, AnimFolderFiles>,
     /// VERA: the game-folder files whose middle frame puts a smudging
@@ -1411,7 +1412,7 @@ pub struct AnimConfigHandle(u32);
 /// give ([`ArtRegistry::anim_folder_files`]).
 #[derive(Debug, Clone, Default)]
 struct AnimFolderFiles {
-    /// Another frame count than the retail copy's.
+    /// Files that change the frame count or the bound middle frame.
     frames: BTreeSet<String>,
     /// Another image height than the retail copy's.
     height: BTreeSet<String>,
@@ -1972,7 +1973,7 @@ impl ArtRegistry {
         folded_entry_name(&self.entry_names, image_id).and_then(|name| self.entries.get(name))
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`, "Interface
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`, "Interface
     /// art"): `PictureSize=` of the section named `section`
     /// (case-insensitive), with or without `Picture=`.
     pub fn picture_size(&self, section: &str) -> Option<[i32; 2]> {
@@ -2337,11 +2338,9 @@ impl ArtRegistry {
 
     /// Bind registered combat-explosion roots to the common animation runtime.
     /// Canonical processing records whether each AnimType reached fixed-ART
-    /// ReadINI. Unread types retain constructor End0/LoopEnd0/Rate1:427D22 exits
-    /// before427DDD's image loader, and the lazy bounds gates require End=-1.
-    /// They still construct real AnimClass identities and enter Logic; the
-    /// first-AI guard runs before their later expiration. Orphan SHP files do
-    /// not authorize asset loading or drawing for these types.
+    /// ReadINI. For an unread type, RA2's named constructor resolves the
+    /// own-name SHP and sets the frame bounds. YR keeps End0/LoopEnd0/Rate1:
+    /// 427D22 exits before 427DDD's image loader. Both types enter Logic.
     ///
     /// Missing registered ART is therefore handled by the canonical receipt,
     /// not this loader. A name with no AnimType stays unbound and is counted
@@ -2404,9 +2403,15 @@ impl ArtRegistry {
             theater_ext,
             theater_name,
         );
-        // VERA-only: a section of only VERA's drawing keys declares the
-        // picture of a type whose ART body is never read, as the own-name
-        // SHP such a type still loads (AnimTypeLoad428855).
+        let bounds_loads = self
+            .anim_type_images
+            .get(name)
+            .and_then(|image| image.anim_bounds_loads());
+        // RA2 retains the constructor's bounds when the fixed ART reader is
+        // skipped or its blank Image skips the bounds resolver at 425710.
+        let constructor_bounds =
+            bounds_loads.is_some() && (!config.art_body_read || config.image.is_empty());
+        // A declared picture supplies the same frame and height inputs as the SHP.
         if let Some(decl) = self
             .declared_entry(name)
             .and_then(|(_, entry)| entry.picture.clone())
@@ -2418,6 +2423,7 @@ impl ArtRegistry {
                 &candidates,
                 asset_manager,
                 theater_name,
+                constructor_bounds,
             );
             return;
         }
@@ -2453,8 +2459,8 @@ impl ArtRegistry {
                 .unwrap_or(0)
         };
         let raw_count = header_word(data, 6);
-        if !config.art_body_read {
-            // AnimTypeLoad428855 binds physical bytes without427B50: keep
+        if !config.art_body_read && !constructor_bounds {
+            // YR AnimTypeLoad428855 binds physical bytes without427B50: keep
             // constructor End/LoopEnd/Middle0, including after resave/load.
             let bound = self.anim_runtime_configs.get_mut(name).unwrap();
             bound.raw_shp_frame_count = Some(raw_count);
@@ -2466,16 +2472,23 @@ impl ArtRegistry {
         // Read_Map4AD092 / MouseLoad5BE689 -> InitTheater427940 can replace
         // Shape after427B50 wrote End/LoopEnd/Middle. Bind that earlier image
         // for those numbers; drawing and image dimensions use the final one.
-        let bounds_data = match self
-            .anim_type_images
-            .get(name)
-            .and_then(|image| image.anim_bounds_loads())
-        {
+        let middle_frame = |bytes: &[u8]| {
+            if constructor_bounds {
+                ShpFile::largest_frame_from_bytes(bytes)
+            } else {
+                i32::from(word(bytes, 6).unwrap_or(0)) / 2
+            }
+        };
+        let bounds_data = match bounds_loads {
             Some(loads) => loads
                 .iter()
                 .flat_map(|load| load.shp_names(theater_ext, theater_name))
                 .find_map(|candidate| {
-                    folder.read_noting(&candidate, |bytes| word(bytes, 6), &mut folder_files.frames)
+                    folder.read_noting(
+                        &candidate,
+                        |bytes| (word(bytes, 6), middle_frame(bytes)),
+                        &mut folder_files.frames,
+                    )
                 }),
             None => data,
         };
@@ -2495,7 +2508,7 @@ impl ArtRegistry {
                 config.explicit_loop_end.unwrap_or(0),
             )
         };
-        let mut middle = bounds_count / 2;
+        let mut middle = bounds_data.map_or(0, middle_frame);
         if let Some(loads) = self
             .anim_type_images
             .get(name)
@@ -2538,17 +2551,16 @@ impl ArtRegistry {
         }
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`):
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`):
     /// [`Self::bind_one_anim_asset`] for an AnimType whose art declares
     /// `Picture=`. The picture's frame count stands in for the SHP header's
     /// (`427B50`, header `+6`) and its canvas height, `PictureSize=` else the
     /// picture's own, for the header's `+4`; the SHP is never opened. A picture
     /// that is missing or unreadable binds as a missing SHP does. A type whose
     /// ART body was never read (its section holds only VERA's drawing keys)
-    /// binds it as such a type binds its SHP: the count and height, Middle 0,
-    /// the constructor's End and LoopEnd. The picture is noted where its
-    /// frame count or height is not that of the first of the SHP
-    /// `candidates` a retail install ships.
+    /// binds the count and height. In RA2 its constructor also sets End and
+    /// LoopEnd to the frame count. The picture is noted when its frame count,
+    /// middle frame or height differs from the first shipped SHP candidate.
     fn bind_one_anim_picture(
         &mut self,
         name: &str,
@@ -2557,6 +2569,7 @@ impl ArtRegistry {
         candidates: &[String],
         asset_manager: &crate::assets::asset_manager::AssetManager,
         theater_name: &str,
+        constructor_bounds: bool,
     ) {
         let section = self
             .declared_entry(name)
@@ -2564,6 +2577,17 @@ impl ArtRegistry {
         let header = self.picture_header(&section, decl, asset_manager, theater_name);
         let folder = crate::rules::retail_sources::FolderFiles::new(asset_manager);
         let file = header.as_ref().map_or(&decl.file, |header| &header.file);
+        let picture_middle = header
+            .as_ref()
+            .filter(|header| constructor_bounds && header.frames > 1)
+            .and_then(|header| {
+                crate::assets::picture_file::largest_drawn_frame(
+                    &asset_manager.get_shared(&header.file)?,
+                    header.size,
+                )
+            })
+            .unwrap_or(0);
+
         // The SHP header's signed frame and height words (`+6`, `+4`).
         fn word(bytes: &[u8], offset: usize) -> Option<i32> {
             bytes
@@ -2573,9 +2597,22 @@ impl ArtRegistry {
         let mut folder_files = AnimFolderFiles::default();
         folder.note_stand_in(
             file,
-            header.as_ref().map(|header| header.frames),
+            header
+                .as_ref()
+                .map(|header| (header.frames, picture_middle)),
             candidates,
-            |bytes| word(bytes, 6),
+            |bytes| {
+                word(bytes, 6).map(|frames| {
+                    (
+                        frames,
+                        if constructor_bounds {
+                            ShpFile::largest_frame_from_bytes(bytes)
+                        } else {
+                            0
+                        },
+                    )
+                })
+            },
             &mut folder_files.frames,
         );
         folder.note_stand_in(
@@ -2594,7 +2631,11 @@ impl ArtRegistry {
             let bound = self.anim_runtime_configs.get_mut(name).unwrap();
             bound.raw_shp_frame_count = Some(raw_count);
             bound.raw_shp_height = Some(header.as_ref().map_or(0, |header| header.size[1]));
-            bound.middle_frame = Some(0);
+            bound.middle_frame = Some(picture_middle);
+            if constructor_bounds {
+                bound.end = raw_count;
+                bound.loop_end = raw_count;
+            }
             return;
         }
         let (loaded_end, loaded_loop_end) = if header.is_some() {
@@ -2613,7 +2654,11 @@ impl ArtRegistry {
         let bound = self.anim_runtime_configs.get_mut(name).unwrap();
         bound.raw_shp_frame_count = Some(raw_count);
         bound.raw_shp_height = Some(header.as_ref().map_or(0, |header| header.size[1]));
-        bound.middle_frame = Some(raw_count / 2);
+        bound.middle_frame = Some(if constructor_bounds {
+            picture_middle
+        } else {
+            raw_count / 2
+        });
         bound.end = loaded_end;
         bound.loop_end = loaded_loop_end;
     }
@@ -2640,7 +2685,7 @@ impl ArtRegistry {
     }
 
     /// Whether art section `section` declares `Picture=`, so its frames are
-    /// the picture's and its SHP is never opened (docs/picture-model-art.md).
+    /// the picture's and its SHP is never opened (docs/en/picture-model-art.md).
     pub fn declares_picture(&self, section: &str) -> bool {
         self.declared_entry(section)
             .is_some_and(|(_, entry)| entry.picture.is_some())
@@ -2648,7 +2693,7 @@ impl ArtRegistry {
 
     /// The art section an object's art metadata is read through
     /// ([`Self::resolve_metadata_entry`]) and its `Picture=`, when that
-    /// section declares one (docs/picture-model-art.md).
+    /// section declares one (docs/en/picture-model-art.md).
     pub fn resolve_declared_picture(
         &self,
         type_id: &str,
@@ -2662,7 +2707,7 @@ impl ArtRegistry {
         Some((section.as_str(), entry.picture.as_ref()?))
     }
 
-    /// VERA (docs/picture-model-art.md, "Pictures a game folder declares"):
+    /// VERA (docs/en/picture-model-art.md, "Pictures a game folder declares"):
     /// give every art section that declares no `Picture=` the one
     /// `game_folder_art` declares for the same section, when `found`, which
     /// says whether the game's archives hold a file, finds that picture and
@@ -2763,14 +2808,14 @@ impl ArtRegistry {
 
     /// Whether art section `section` declares `Model=`, so its voxel parts
     /// are the model's and its VXL and HVA are never opened
-    /// (docs/picture-model-art.md).
+    /// (docs/en/picture-model-art.md).
     pub fn declares_model(&self, section: &str) -> bool {
         self.declared_entry(section)
             .is_some_and(|(_, entry)| entry.model.is_some())
     }
 
     /// The art section a voxel object's image resolves to and its `Model=`,
-    /// when that section declares one (docs/picture-model-art.md). `image`
+    /// when that section declares one (docs/en/picture-model-art.md). `image`
     /// is the name the VXL would be read through
     /// ([`crate::rules::voxel_frame_catalog::voxel_image_id`]); the section is
     /// that image's, else the type's own, as [`Self::resolve_metadata_entry`]
@@ -3229,7 +3274,7 @@ impl ArtRegistry {
             .and_then(|entry| normalize_id(entry.alt_cameo.as_deref().unwrap_or_default()))
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`): the normal and
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): the normal and
     /// promoted cameo pictures (`CameoPicture=`, `AltCameoPicture=`), read
     /// from the section the Ares PCX cameos are read from
     /// ([`Self::resolve_declared_pcx_cameos`]).
@@ -3405,7 +3450,7 @@ impl ArtRegistry {
                 theater_ext,
                 theater_name,
             );
-            // VERA-only, experimental (docs/picture-model-art.md): the
+            // VERA-only, experimental (docs/en/picture-model-art.md): the
             // picture's middle frame, sized as an SHP frame is, by the
             // rectangle it draws on its canvas (`picture_file::drawn_size`).
             if let Some(decl) = self.get(&name).and_then(|entry| entry.picture.clone()) {

@@ -1031,7 +1031,7 @@ pub struct ScenarioSession {
     /// Scenario+34A8. Execute87 stores the literal low byte at6DDBE1;
     /// Basic's bool reader normalizes only when it actually reads a value.
     /// gamemd has no reader; the Firestorm ice chain's Grow and Solidify
-    /// read it (Firestorm 2.0 Scenario+0x1D84, docs/ts-ice.md).
+    /// read it (Firestorm 2.0 Scenario+0x1D84, docs/en/ts-ice.md).
     ice_growth: u8,
     /// Scenario34A7. Native Veinhole74D80A reads this byte; that separate
     /// TS mechanism is not ported. Do not fabricate growth from this switch.
@@ -1054,7 +1054,7 @@ pub struct ScenarioSession {
     /// in-match readers all gate on GameMode 4 ([`Self::wol_tournament_game`]).
     wol_tournament: i32,
     /// `[0xB77A04]`/`[0xB76568]`: Start Game Now's two clan name lists
-    /// (`0x00795250..0x0079546E`), read by [`Simulation::apply_squad_alliances`].
+    /// (`0x00795250..0x0079546E`), read by [`crate::sim::house_diplomacy::apply_squad_alliances`].
     wol_squad_lists: [Vec<String>; 2],
     /// Scenario flags bit `0x400` (FixedAlliance): set by Apply_Squad_Alliances
     /// (`0x0069B4DB..0x0069B4E5`); it refuses the Ally requests `0x00731840`
@@ -1099,7 +1099,7 @@ pub struct ScenarioSession {
     /// Scenario+1224/+122C, restarted before RegrowFog by
     /// LogicClass::AI55B2DF..55B326. Save/load retains its frame anchor.
     fog_regrow_timer: CdTimer,
-    /// The Firestorm ice growth timer (docs/ts-ice.md), Firestorm 2.0
+    /// The Firestorm ice growth timer (docs/en/ts-ice.md), Firestorm 2.0
     /// Scenario+0x7D4/+0x7DC, restarted by LogicClass::AI 0x506f06..0x506f20
     /// before Grow. None until a map that runs ice first polls it: the
     /// Firestorm constructor (0x5daaf0..0x5daafb) leaves it started at its
@@ -1143,7 +1143,7 @@ pub(crate) struct LocalViewIdentity {
     /// otherwise, when its sender is its current House's index. Local
     /// identity, like `current_house`.
     pub(crate) shared_house_source: Option<i8>,
-    /// VERA watching (docs/Networking.md "Watching"): this process watches
+    /// VERA watching (docs/en/Networking.md "Watching"): this process watches
     /// the match and sends no command records, so no record's sender is its
     /// own, not even the followed player's. Local identity, like
     /// `current_house`, outside the shared hash.
@@ -1153,6 +1153,9 @@ pub(crate) struct LocalViewIdentity {
     /// while its world keeps the House it last followed. Local identity, like
     /// the current House, outside the shared hash.
     pub(crate) observer_sidebar: bool,
+    /// Full-map presentation of a replay opened by the game shell.
+    #[serde(skip)]
+    replay_observer: bool,
 }
 
 impl ScenarioSession {
@@ -1268,10 +1271,10 @@ impl ScenarioSession {
     }
 
     /// `[Map] Size` width plus height past the original engine's 512 limit, so
-    /// only VERA's map extension reads it ([docs/map-format.md]). The session
+    /// only VERA's map extension reads it ([docs/en/map-format.md]). The session
     /// stores that sum as the canonical cell-array extent, not the raw axis.
     ///
-    /// [docs/map-format.md]: ../../docs/map-format.md
+    /// [docs/en/map-format.md]: ../../docs/en/map-format.md
     pub const fn map_exceeds_original_size(&self) -> bool {
         self.map_width > 512
     }
@@ -1525,6 +1528,11 @@ impl ScenarioSession {
         self.game_mode.execution_topology()
     }
 
+    /// A fullscreen trigger movie can suspend only the local campaign session.
+    pub(crate) const fn can_suspend_for_campaign_movie(&self) -> bool {
+        matches!(self.game_mode, ScenarioGameMode::Campaign)
+    }
+
     /// The original campaign uses PlayerPtr discovery for local physics.
     /// Offline Skirmish has its own vision path even though it runs locally.
     pub(crate) const fn uses_local_player_shroud(&self) -> bool {
@@ -1603,10 +1611,12 @@ impl ScenarioSession {
     }
 
     pub(crate) fn has_stock_rule_policy(&self) -> bool {
+        // Both generations of the Brutal commander can play a stock session.
         self.rule_policy
             == self
                 .game_mode
                 .stock_rule_policy(self.multiplayer_mode_class)
+                .with_vera_commander_player_rules(self.rule_policy.vera_commander_player_rules())
     }
 
     pub fn install_network_timing(&mut self, max_ahead_frames: i32) {
@@ -1856,6 +1866,15 @@ impl ScenarioSession {
         self.view.observer_sidebar = shown;
     }
 
+    /// Whether the app is showing this replay through its observer view.
+    pub fn replay_observer(&self) -> bool {
+        self.view.replay_observer
+    }
+
+    pub(crate) fn set_replay_observer(&mut self, shown: bool) {
+        self.view.replay_observer = shown;
+    }
+
     /// Retire the existing admitted timing row at a shared EXIT/REMOVEPLAYER
     /// tail. Local transport loss alone must not change shared timing state.
     pub(crate) fn retire_network_command_source(&mut self, house: i8) {
@@ -1936,7 +1955,12 @@ impl ScenarioSession {
             let use_stock = self.has_stock_rule_policy();
             self.multiplayer_mode_class = Some(class);
             if use_stock {
-                self.rule_policy = self.game_mode.stock_rule_policy(Some(class));
+                self.rule_policy = self
+                    .game_mode
+                    .stock_rule_policy(Some(class))
+                    .with_vera_commander_player_rules(
+                        self.rule_policy.vera_commander_player_rules(),
+                    );
             }
         }
         self.observers = observers;

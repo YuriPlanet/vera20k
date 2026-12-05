@@ -10,15 +10,19 @@
 use super::{WolPage, apply_wol_preferences};
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::frontend::shell_layout;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::persistence::{options_profile::RetailOptionsProfile, profile_file};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_wol::WolVisit;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
 use crate::render::gpu::GpuContext;
 use crate::ui::chat_translation::ChatTranslation;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::page::{self, PageCue, PageEvent};
 use crate::ui::shell::sound::{self, SHELL_SOUND_PAGE, ShellSoundLayout};
 use crate::ui::wol_options::{
@@ -84,12 +88,15 @@ fn page_mut(wol: Option<&mut WolVisit>) -> Option<&mut WolOptionsPage> {
 /// then `UI__BeginDialog(0x2BC)` and its init `0x497`.
 pub(crate) fn commit_open(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
     audio: &AppAudioRuntime,
 ) {
-    let shown = (frontend.wol_preferences, options_profile.chat_translation);
+    let shown = (frontend.wol_preferences, options_profile.chat_translation());
     let Some(visit) = frontend.wol.as_mut() else {
         return;
     };
@@ -100,14 +107,16 @@ pub(crate) fn commit_open(
     visit.page = WolPage::Options(Box::new(WolOptionsPage { shown, sound: None }));
     super::leaf::open_art(
         frontend,
+        shell_layout,
         process_assets,
         renderer,
         crate::ui::wol_options::DIALOG,
     );
-    frontend.shell_controller.reset_to(DIALOG);
+    dialogs.reset_to(DIALOG);
     sync_gui(
         frontend,
-        process_assets,
+        dialogs,
+        strings,
         &renderer.gpu,
         options_profile,
         audio,
@@ -121,8 +130,9 @@ pub(crate) fn commit_open(
 /// Changed translation settings are saved too.
 pub(crate) fn commit_close(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     game_config: Option<&GameConfig>,
-    options_profile: &mut RetailOptionsProfile,
+    settings: &mut RetailOptionsProfile,
     audio: &mut AppAudioRuntime,
     staged: Option<(WolPreferences, ChatTranslation)>,
 ) {
@@ -136,18 +146,16 @@ pub(crate) fn commit_close(
         lobby.shown = true;
         lobby.ui.refocus_chat();
     }
-    frontend.shell_controller.reset_to(super::WOL_LOBBY_DIALOG);
+    dialogs.reset_to(super::WOL_LOBBY_DIALOG);
     if let Some((staged, translate)) = staged {
         frontend.wol_preferences = staged;
-        options_profile.wol_preferences = staged;
-        let translate_changed = options_profile.chat_translation != translate;
-        options_profile.chat_translation = translate;
+        let translate_changed = settings.accept_wol_options(staged, translate);
         if let Some(config) = game_config {
             let dir = config.paths.settings_dir();
-            if let Err(error) = options_profile.commit_wol_preferences(dir) {
+            if let Err(error) = settings.commit_wol_preferences(dir) {
                 log::warn!("Could not save the WOL options: {error}");
             }
-            if translate_changed && let Err(error) = options_profile.commit_chat_translation(dir) {
+            if translate_changed && let Err(error) = settings.commit_chat_translation(dir) {
                 log::warn!("Could not save the chat translation settings: {error}");
             }
         }
@@ -162,23 +170,33 @@ pub(crate) fn commit_close(
 /// `0xD6` because the handler cleared `g_GameActive` (`0x0078EEAD`).
 pub(crate) fn commit_open_sound(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
     audio: &AppAudioRuntime,
 ) {
     let positions = crate::app::input::sound::volume_positions(options_profile);
-    let sliders_enabled = audio.launcher_audio_available;
+    let sliders_enabled = audio.launcher_audio_available();
     let Some(page) = page_mut(frontend.wol.as_mut()) else {
         return;
     };
     // GameActive 0 skips the track list init (0x006B6485).
     page.sound = Some((positions, sliders_enabled));
-    super::leaf::open_art(frontend, process_assets, renderer, SHELL_SOUND_PAGE.dialog);
-    frontend.shell_controller.reset_to(SHELL_SOUND_PAGE.dialog);
+    super::leaf::open_art(
+        frontend,
+        shell_layout,
+        process_assets,
+        renderer,
+        SHELL_SOUND_PAGE.dialog,
+    );
+    dialogs.reset_to(SHELL_SOUND_PAGE.dialog);
     sync_gui(
         frontend,
-        process_assets,
+        dialogs,
+        strings,
         &renderer.gpu,
         options_profile,
         audio,
@@ -189,7 +207,8 @@ pub(crate) fn commit_open_sound(
 /// and `0x0072B930` frees the Sound Options art.
 pub(crate) fn commit_sound_back(
     frontend: &mut FrontendState,
-    process_assets: &ProcessAssets,
+    dialogs: &mut DialogController,
+    strings: &Strings,
     gpu: &GpuContext,
     options_profile: &RetailOptionsProfile,
     audio: &AppAudioRuntime,
@@ -198,8 +217,8 @@ pub(crate) fn commit_sound_back(
     if let Some(page) = page_mut(frontend.wol.as_mut()) {
         page.sound = None;
     }
-    frontend.shell_controller.reset_to(DIALOG);
-    sync_gui(frontend, process_assets, gpu, options_profile, audio);
+    dialogs.reset_to(DIALOG);
+    sync_gui(frontend, dialogs, strings, gpu, options_profile, audio);
 }
 
 /// A control's action; a close or Sound Options' slide is the returned
@@ -207,8 +226,9 @@ pub(crate) fn commit_sound_back(
 #[must_use]
 fn dispatch(
     frontend: &mut FrontendState,
+    dialogs: &DialogController,
     game_config: Option<&GameConfig>,
-    options_profile: &mut RetailOptionsProfile,
+    settings: &mut RetailOptionsProfile,
     audio: &mut AppAudioRuntime,
     action: WolOptionsAction,
 ) -> Option<ClientStep> {
@@ -219,8 +239,9 @@ fn dispatch(
                 Box::new(move |state: &mut AppState| {
                     crate::app::shell_wol::options::commit_close(
                         &mut state.frontend,
-                        state.platform.game_config.as_ref(),
-                        &mut state.persistence.options_profile,
+                        &mut state.dialogs,
+                        state.config.game_config(),
+                        &mut state.settings,
                         &mut state.audio,
                         Some((staged, translate)),
                     )
@@ -233,8 +254,9 @@ fn dispatch(
                 Box::new(move |state: &mut AppState| {
                     crate::app::shell_wol::options::commit_close(
                         &mut state.frontend,
-                        state.platform.game_config.as_ref(),
-                        &mut state.persistence.options_profile,
+                        &mut state.dialogs,
+                        state.config.game_config(),
+                        &mut state.settings,
                         &mut state.audio,
                         None,
                     )
@@ -243,7 +265,7 @@ fn dispatch(
         }
         WolOptionsAction::SoundOptions => {
             // 0x2BC only hides under 0xD6: it shows the same states again.
-            if let Some(shown) = shown(frontend)
+            if let Some(shown) = shown(frontend, dialogs)
                 && let Some(page) = page_mut(frontend.wol.as_mut())
             {
                 page.shown = shown;
@@ -253,9 +275,12 @@ fn dispatch(
                 Box::new(|state: &mut AppState| {
                     crate::app::shell_wol::options::commit_open_sound(
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
-                        &state.persistence.options_profile,
+                        &state.settings,
                         &state.audio,
                     )
                 }),
@@ -265,24 +290,20 @@ fn dispatch(
         WolOptionsAction::LobbyMusic(checked) => {
             let preferences = &mut frontend.wol_preferences;
             preferences.lobby_music = i32::from(checked);
-            options_profile.wol_preferences.lobby_music = preferences.lobby_music;
+            settings.choose_lobby_music(preferences.lobby_music);
             apply_lobby_music(audio, checked);
             if let Some(config) = game_config
-                && let Err(error) =
-                    options_profile.commit_wol_preferences(config.paths.settings_dir())
+                && let Err(error) = settings.commit_wol_preferences(config.paths.settings_dir())
             {
                 log::warn!("Could not save the WOL options: {error}");
             }
         }
         WolOptionsAction::Translation(translate) => {
-            if options_profile.chat_translation != translate {
-                options_profile.chat_translation = translate;
-                if let Some(config) = game_config
-                    && let Err(error) =
-                        options_profile.commit_chat_translation(config.paths.settings_dir())
-                {
-                    log::warn!("Could not save the chat translation settings: {error}");
-                }
+            if settings.choose_chat_translation(translate)
+                && let Some(config) = game_config
+                && let Err(error) = settings.commit_chat_translation(config.paths.settings_dir())
+            {
+                log::warn!("Could not save the chat translation settings: {error}");
             }
         }
     }
@@ -295,7 +316,7 @@ fn apply_lobby_music(audio: &mut AppAudioRuntime, enabled: bool) {
 }
 
 /// The shown page's dialog root, and whether it is `0xD6`'s.
-fn shown_root(frontend: &FrontendState) -> Option<(NodeId, bool)> {
+fn shown_root(frontend: &FrontendState, dialogs: &DialogController) -> Option<(NodeId, bool)> {
     let WolPage::Options(page) = &frontend.wol.as_ref()?.page else {
         return None;
     };
@@ -303,30 +324,38 @@ fn shown_root(frontend: &FrontendState) -> Option<(NodeId, bool)> {
         Some(_) => SHELL_SOUND_PAGE.dialog,
         None => DIALOG,
     };
-    let controller = &frontend.shell_controller;
+    let controller = dialogs;
     let root = controller.root_in(dialog)?;
     Some((root, page.sound.is_some())).filter(|_| controller.top_id() == Some(dialog))
 }
 
 /// `read` of the shown page's tree, when that is `0xD6` (`sound`) or `0x2BC`.
 fn read<'a, T>(
-    frontend: &'a FrontendState,
+    frontend: &FrontendState,
+    dialogs: &'a DialogController,
     sound: bool,
     read: impl FnOnce(&'a Gui, NodeId) -> T,
 ) -> Option<T> {
-    let (root, on_sound) = shown_root(frontend)?;
-    (on_sound == sound).then(|| read(frontend.shell_controller.gui(), root))
+    let (root, on_sound) = shown_root(frontend, dialogs)?;
+    (on_sound == sound).then(|| read(dialogs.gui(), root))
 }
 
 /// What the shown `0x2BC`'s boxes and list hold.
-pub(crate) fn shown(frontend: &FrontendState) -> Option<(WolPreferences, ChatTranslation)> {
-    read(frontend, false, wol_options::shown)
+pub(crate) fn shown(
+    frontend: &FrontendState,
+    dialogs: &DialogController,
+) -> Option<(WolPreferences, ChatTranslation)> {
+    read(frontend, dialogs, false, wol_options::shown)
 }
 
 /// The visible volume controls' positions.
-pub(crate) fn sound_positions(frontend: &FrontendState) -> Option<[u8; 3]> {
+pub(crate) fn sound_positions(
+    frontend: &FrontendState,
+    dialogs: &DialogController,
+) -> Option<[u8; 3]> {
     read(
         frontend,
+        dialogs,
         !modern(frontend.wol.as_ref()),
         sound::shell_sound_positions,
     )
@@ -335,31 +364,32 @@ pub(crate) fn sound_positions(frontend: &FrontendState) -> Option<[u8; 3]> {
 /// Builds the shown page's widgets (`0x2BC`'s or `0xD6`'s) under its dialog
 /// once, and puts them on the current layout.
 pub(crate) fn sync_gui(
-    frontend: &mut FrontendState,
-    process_assets: &ProcessAssets,
+    frontend: &FrontendState,
+    dialogs: &mut DialogController,
+    strings: &Strings,
     gpu: &GpuContext,
     options_profile: &RetailOptionsProfile,
     audio: &AppAudioRuntime,
 ) {
     let options = layout(frontend.wol.as_ref(), gpu);
     let sound = sound_layout(gpu);
-    let off = process_assets.csf.as_ref().map_or_else(
+    let off = strings.table().map_or_else(
         || TRANSLATE_OFF_KEY.to_owned(),
         |csf| csf.text(TRANSLATE_OFF_KEY).into_owned(),
     );
-    let Some((root, _)) = shown_root(frontend) else {
+    let Some((root, _)) = shown_root(frontend, dialogs) else {
         return;
     };
     let audio = modern(frontend.wol.as_ref()).then(|| {
         (
             crate::app::input::sound::volume_positions(options_profile),
-            audio.launcher_audio_available,
+            audio.launcher_audio_available(),
         )
     });
     let Some(WolPage::Options(page)) = frontend.wol.as_ref().map(|visit| &visit.page) else {
         return;
     };
-    let controller = &mut frontend.shell_controller;
+    let controller = dialogs;
     match page.sound {
         Some((positions, enabled)) => {
             controller.set_scale(sound.page.scale);
@@ -393,21 +423,27 @@ fn transform_lobby_volumes(input: &[u8], profile: &RetailOptionsProfile) -> Vec<
 /// re-applies all three (shared with B8). The rail press plays nothing
 /// (`0x006B6382`/`0x006B63EA`/`0x006B6444`).
 fn handle_events(state: &mut AppState) {
-    let raw = state.frontend.shell_controller.drain_events();
-    let Some((root, on_sound)) = shown_root(&state.frontend) else {
+    let raw = state.dialogs.drain_events();
+    let Some((root, on_sound)) = shown_root(&state.frontend, &state.dialogs) else {
         return;
     };
     let modern = modern(state.frontend.wol.as_ref());
-    for event in page::page_events(state.frontend.shell_controller.gui(), raw) {
-        let gui = state.frontend.shell_controller.gui();
+    for event in page::page_events(state.dialogs.gui(), raw) {
+        let gui = state.dialogs.gui();
         match event {
             PageEvent::Cue(cue) => {
-                App::play_page_cue(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
-                    cue,
+                    UiSound::from(cue).into(),
                 );
                 if matches!(cue, PageCue::ComboOpen | PageCue::ComboClose) {
                     state.frontend.shell_status_line.repaint();
@@ -416,11 +452,8 @@ fn handle_events(state: &mut AppState) {
             PageEvent::Activated(id) if on_sound && id == SHELL_SOUND_PAGE.back.id => {
                 let positions = sound::shell_sound_positions(gui, root);
                 crate::app::input::sound::apply_back_volumes(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
                     &mut state.audio,
-                    &mut state.persistence.options_profile,
+                    &mut state.settings,
                     positions,
                 );
                 App::leave_shell_dialog(
@@ -429,9 +462,10 @@ fn handle_events(state: &mut AppState) {
                     |state| {
                         crate::app::shell_wol::options::commit_sound_back(
                             &mut state.frontend,
-                            &state.process_assets,
+                            &mut state.dialogs,
+                            &state.strings,
                             &state.renderer.gpu,
-                            &state.persistence.options_profile,
+                            &state.settings,
                             &state.audio,
                         )
                     },
@@ -439,14 +473,26 @@ fn handle_events(state: &mut AppState) {
             }
             _ if on_sound => {
                 if let Some((id, volume)) = sound::shell_sound_volume(&event) {
+                    let mut sounds = UiSounds::default();
                     crate::app::input::sound::apply_slider_volume(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
                         &mut state.audio,
-                        &mut state.persistence.options_profile,
+                        &mut sounds,
+                        &mut state.settings,
                         id,
                         volume,
+                    );
+                    play_ui_sounds(
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
+                        &mut state.audio.sfx_player,
+                        sounds,
                     );
                 }
             }
@@ -457,13 +503,13 @@ fn handle_events(state: &mut AppState) {
                 ) {
                     state.frontend.shell_status_line.repaint();
                 }
-                if let Some(action) =
-                    wol_options::action(state.frontend.shell_controller.gui(), root, &event, modern)
+                if let Some(action) = wol_options::action(state.dialogs.gui(), root, &event, modern)
                 {
                     let step = dispatch(
                         &mut state.frontend,
-                        state.platform.game_config.as_ref(),
-                        &mut state.persistence.options_profile,
+                        &state.dialogs,
+                        state.config.game_config(),
+                        &mut state.settings,
                         &mut state.audio,
                         action,
                     );
@@ -471,19 +517,31 @@ fn handle_events(state: &mut AppState) {
                         App::apply_step(state, step);
                     }
                 } else if modern && let Some((id, volume)) = sound::shell_sound_volume(&event) {
+                    let mut sounds = UiSounds::default();
                     crate::app::input::sound::apply_slider_volume(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
                         &mut state.audio,
-                        &mut state.persistence.options_profile,
+                        &mut sounds,
+                        &mut state.settings,
                         id,
                         volume,
                     );
-                    if let Some(config) = state.platform.game_config.as_ref()
+                    play_ui_sounds(
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
+                        &mut state.audio.sfx_player,
+                        sounds,
+                    );
+                    if let Some(config) = state.config.game_config()
                         && let Err(error) =
                             profile_file::update(config.paths.settings_dir(), |input| {
-                                transform_lobby_volumes(input, &state.persistence.options_profile)
+                                transform_lobby_volumes(input, &state.settings)
                             })
                     {
                         log::warn!("Could not save the audio volumes: {error}");
@@ -497,13 +555,14 @@ fn handle_events(state: &mut AppState) {
 pub(super) fn cursor_moved(state: &mut AppState) {
     let (x, y) = state.match_state.input.cursor_px();
     sync_gui(
-        &mut state.frontend,
-        &state.process_assets,
+        &state.frontend,
+        &mut state.dialogs,
+        &state.strings,
         &state.renderer.gpu,
-        &state.persistence.options_profile,
+        &state.settings,
         &state.audio,
     );
-    state.frontend.shell_controller.on_pointer_move(x, y);
+    state.dialogs.on_pointer_move(x, y);
     handle_events(state);
     state.frontend.shell_status_line.repaint();
 }
@@ -511,13 +570,14 @@ pub(super) fn cursor_moved(state: &mut AppState) {
 pub(super) fn mouse(state: &mut AppState, pressed: bool) {
     let (x, y) = state.match_state.input.cursor_px();
     sync_gui(
-        &mut state.frontend,
-        &state.process_assets,
+        &state.frontend,
+        &mut state.dialogs,
+        &state.strings,
         &state.renderer.gpu,
-        &state.persistence.options_profile,
+        &state.settings,
         &state.audio,
     );
-    let controller = &mut state.frontend.shell_controller;
+    let controller = &mut state.dialogs;
     if pressed {
         controller.on_pointer_down(x, y);
     } else {
@@ -532,10 +592,11 @@ pub(super) fn key_press(
     code: Option<winit::keyboard::KeyCode>,
     _: Option<&str>,
 ) {
-    if code == Some(winit::keyboard::KeyCode::Escape) && translate_popup(&state.frontend).is_some()
+    if code == Some(winit::keyboard::KeyCode::Escape)
+        && translate_popup(&state.frontend, &state.dialogs).is_some()
     {
         let event = vera20k_gui::InputEvent::Key(vera20k_gui::Key::Escape);
-        state.frontend.shell_controller.on_input(event);
+        state.dialogs.on_input(event);
         handle_events(state);
         state.frontend.shell_status_line.repaint();
         state.platform.window.request_redraw();
@@ -543,8 +604,11 @@ pub(super) fn key_press(
 }
 
 /// The open translation list, where it hits.
-pub(crate) fn translate_popup(frontend: &FrontendState) -> Option<ComboPopup> {
-    read(frontend, false, |gui, root| {
+pub(crate) fn translate_popup(
+    frontend: &FrontendState,
+    dialogs: &DialogController,
+) -> Option<ComboPopup> {
+    read(frontend, dialogs, false, |gui, root| {
         Some(
             gui.combo_drop_down(gui.find_id(root, TRANSLATE.into())?)?
                 .popup,
@@ -554,8 +618,11 @@ pub(crate) fn translate_popup(frontend: &FrontendState) -> Option<ComboPopup> {
 
 /// The status help under the pointer: the hovered `0x2BC` control's
 /// `0x006040B0` row; `0xD6` has none.
-pub(crate) fn status_key(frontend: &FrontendState) -> Option<&str> {
-    read(frontend, false, |gui, _| page::hovered_key(gui))?
+pub(crate) fn status_key<'a>(
+    frontend: &FrontendState,
+    dialogs: &'a DialogController,
+) -> Option<&'a str> {
+    read(frontend, dialogs, false, |gui, _| page::hovered_key(gui))?
 }
 
 #[cfg(all(test, tests_app))]
@@ -564,10 +631,11 @@ mod tests {
 
     #[test]
     fn live_lobby_audio_write_preserves_every_non_volume_key() {
+        use crate::app::persistence::options::audio::AudioVolume;
         let mut profile = RetailOptionsProfile::default();
-        profile.sound_volume = 0.6;
-        profile.voice_volume = 0.9;
-        profile.score_volume = 0.2;
+        profile.store_volume(AudioVolume::Sound, 0.6);
+        profile.store_volume(AudioVolume::Voice, 0.9);
+        profile.store_volume(AudioVolume::Score, 0.2);
         let input = b"[Audio]\r\nSoundVolume=0.1\r\nVoiceVolume=0.1\r\nScoreVolume=0.1\r\n\
                       IsScoreRepeat=yes\r\nOpaque=\xE9\r\n[Video]\r\nScreenWidth=641\r\n[WOnline]\r\nLobMusic=0\r\n";
         let expected = b"[Audio]\r\nSoundVolume=0.600000\r\nVoiceVolume=0.900000\r\nScoreVolume=0.200000\r\n\

@@ -1026,7 +1026,7 @@ fn read_rule(
         "startinghouserolealliances" => RulePolicy::with_starting_house_role_alliances,
         "arespsychicrevealexclusions" => RulePolicy::with_ares_psychic_reveal_exclusions,
         "dissolveunfilledteams" => RulePolicy::with_dissolve_unfilled_teams,
-        _ => return Err("Choose a rule field listed in docs/campaign-manifest.md"),
+        _ => return Err("Choose a rule field listed in docs/en/campaign-manifest.md"),
     };
     boolean(raw)
         .map(|value| setter(policy, value))

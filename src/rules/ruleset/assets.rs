@@ -367,7 +367,7 @@ impl RuleSet {
         self.voxel_assets.voxel_anim(id.0 as usize)
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`): the declared
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): the declared
     /// model building `type_id` draws for its voxel guns. None when its art
     /// declares none, so the VXL path draws; `Some(None)` when the model was
     /// refused and the guns draw nothing.
@@ -378,7 +378,7 @@ impl RuleSet {
         self.voxel_assets.building_gun_model(type_id)
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`): whether the
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): whether the
     /// voxel unit, aircraft or building gun `type_id` draws from a declared
     /// `Model=` (admitted or refused) and never from its VXL, so the unit
     /// atlas need not load it. False for retail art.
@@ -418,7 +418,7 @@ impl RuleSet {
         self.voxel_assets.is_bound()
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`): whether any
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): whether any
     /// type draws an admitted `Model=` ([`crate::rules::voxel_asset_catalog::LoadedVoxelModel::declared_model`],
     /// building guns, voxel projectiles and debris included).
     /// False for retail data, so the renderer does no model work.

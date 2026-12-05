@@ -2,19 +2,20 @@
 //!
 //! Split from the presentation render path. Part of the app layer — may depend on everything.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::cursor::{
     CursorTargets, current_cursor_feedback_kind, cursor_id_for_feedback,
 };
 use crate::app::input::entity_pick::HoverObject;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::frame::{ObjectRecord, PresentationFrame};
 use crate::app::presentation::instances::in_view;
 use crate::app::presentation::state::MatchPresentationState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::app::types::{CursorId, HoverTargetKind, SoftwareCursorSequence};
 use crate::assets::csf_file::{CsfArg, format_csf};
 use crate::map::entities::EntityCategory;
@@ -200,7 +201,7 @@ impl HudFacts {
             } else {
                 Vec::new()
             },
-            bomb: entity.bomb().is_some().then(|| HudBomb {
+            bomb: sim.has_bomb(id).then(|| HudBomb {
                 seen_by_observer: at
                     .observer_id
                     .is_some_and(|viewer| sim.bomb_seen_by(id, viewer)),
@@ -1097,7 +1098,8 @@ pub(crate) fn build_control_group_status_instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    settings: &RetailOptionsProfile,
     local_owner: Option<&str>,
     hovered_entity_id: Option<u64>,
     sw: f32,
@@ -1109,7 +1111,7 @@ pub(crate) fn build_control_group_status_instances(
             .presentation()
             .map(|runtime| &runtime.simulation),
         match_state.sim_runtime.frame(),
-        crate::app::state::active_rules(frontend, match_state),
+        rules,
     ) else {
         return BTreeMap::new();
     };
@@ -1120,7 +1122,7 @@ pub(crate) fn build_control_group_status_instances(
             renderer,
             &frontend.screen,
             &match_state.match_presentation,
-            persistence,
+            settings,
         );
     let zoom = match_state.input.zoom_level;
     let tactical_clip = [
@@ -1478,14 +1480,15 @@ pub(crate) fn build_building_status_instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
     body_opportunities: &BTreeSet<u64>,
 ) -> BuildingStatusTextInstances {
     let (Some(runtime), Some(rules), Some(csf)) = (
         match_state.sim_runtime.presentation(),
-        crate::app::state::active_rules(frontend, match_state),
-        process_assets.csf.as_ref(),
+        rules,
+        strings.table(),
     ) else {
         return BuildingStatusTextInstances::default();
     };
@@ -1505,7 +1508,7 @@ pub(crate) fn build_building_status_instances(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let zoom = match_state.input.zoom_level;
     build_building_status_render_instances(
@@ -2661,7 +2664,7 @@ pub(crate) fn techno_extras_for_parent(
     // DrawHealthBar's unit arm draws PIPBRD.SHP ([0x00AC1478]) frame 1 for
     // infantry (0x006F68AB) and frame 0 otherwise (0x006F693F), with no limpet
     // term (`health_templates`). Firestorm's limpet +8 (0x0062C3D3..0x0062C409)
-    // indexes SELECT.SHP, which gamemd never loads (docs/ts-limpets.md).
+    // indexes SELECT.SHP, which gamemd never loads (docs/en/ts-limpets.md).
     let (num_pips, class) = if infantry {
         (UNIT_PIPS_INFANTRY, HealthClass::Infantry)
     } else {
@@ -3232,19 +3235,25 @@ fn scale_pip_rows(
 /// slot +0xA0) has no display caller among the 47 `call [reg+0xA0]` sites.
 fn active_cursor_id(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
     targets: &CursorTargets,
 ) -> Option<CursorId> {
     match_state.match_presentation.software_cursor.as_ref()?;
     let kind = current_cursor_feedback_kind(
         platform,
+        config,
         renderer,
         frontend,
         match_state,
-        persistence,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
+        settings,
         targets,
     );
     match_state.input.note_shown_cursor(kind);
@@ -3266,18 +3275,28 @@ fn loaded_cursor_sequence(
 /// shown cursor, so a held button over the sidebar keeps it.
 pub(crate) fn shown_cursor_id(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
 ) -> Option<CursorId> {
-    let targets = CursorTargets::read(platform, frontend, match_state);
+    let targets = CursorTargets::read(
+        config,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    );
     active_cursor_id(
         platform,
+        config,
         renderer,
         frontend,
         match_state,
-        persistence,
+        rules_source,
+        shell_rules,
+        settings,
         &targets,
     )
 }
@@ -3286,27 +3305,40 @@ pub(crate) fn shown_cursor_id(
 /// Map captures admit only a static arrow, so cursor wall time cannot alter it.
 pub(crate) fn static_default_cursor(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
 ) -> bool {
     if !crate::app::state::use_software_cursor(
         platform,
         renderer,
+        shell_art,
         frontend,
         match_state,
-        persistence,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
     ) {
         return false;
     }
-    let targets = CursorTargets::read(platform, frontend, match_state);
+    let targets = CursorTargets::read(
+        config,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    );
     active_cursor_id(
         platform,
+        config,
         renderer,
         frontend,
         match_state,
-        persistence,
+        rules_source,
+        shell_rules,
+        settings,
         &targets,
     )
     .is_some_and(|id| {
@@ -3327,28 +3359,37 @@ pub(crate) struct SoftwareCursorDraw {
 /// The draw's cursor sprite, for its cursor `targets`.
 pub(crate) fn build_software_cursor_instances(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
     targets: &CursorTargets,
 ) -> (Vec<SpriteInstance>, Option<SoftwareCursorDraw>) {
     if !crate::app::state::use_software_cursor(
         platform,
         renderer,
+        shell_art,
         frontend,
         match_state,
-        persistence,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
     ) || !match_state.input.cursor_visibility.is_visible()
     {
         return (Vec::new(), None);
     }
     let Some(id) = active_cursor_id(
         platform,
+        config,
         renderer,
         frontend,
         match_state,
-        persistence,
+        rules_source,
+        shell_rules,
+        settings,
         targets,
     ) else {
         return (Vec::new(), None);
@@ -3367,7 +3408,12 @@ pub(crate) fn build_software_cursor_instances(
             renderer,
             frontend,
             match_state,
-            persistence,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            settings,
         )
         .is_some()
     {
@@ -3391,8 +3437,7 @@ pub(crate) fn build_software_cursor_instances(
         renderer,
         &frontend.screen,
         &match_state.input,
-        id,
-        index,
+        crate::app::input::hardware_cursor::CursorFrame::Battlefield(id, index),
     ) {
         return (Vec::new(), None);
     }

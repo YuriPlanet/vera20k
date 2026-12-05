@@ -84,16 +84,11 @@ fn map_music_action_follows_native_read_and_queue() {
         theme.score_volume = input["volume"]
             .as_i64()
             .unwrap_or(prior["volume"].as_i64().unwrap()) as i32;
-        let mut audio = AppAudioRuntime {
-            theme,
-            service_clock: Default::default(),
-            music_player: None,
-            sfx_player: None,
+        let gates = ThemeGates {
             launcher_audio_available: input["device"].as_bool().unwrap_or(true),
-            theme_startup_suppressed: input["suppressed"].as_bool().unwrap_or(false),
-            master_groups: Default::default(),
-            restore_muted: false,
+            startup_suppressed: input["suppressed"].as_bool().unwrap_or(false),
         };
+        let mut audio = AppAudioRuntime::without_outputs_for_test(theme, gates);
         for (index, effect) in effects.iter().enumerate() {
             let TriggerEffect::MusicTheme { request } = effect else {
                 panic!("unexpected effect {effect:?}");
@@ -108,14 +103,9 @@ fn map_music_action_follows_native_read_and_queue() {
                 // Original stream calls are transport observations. Exercise
                 // the existing device-independent Theme owner with that prior;
                 // the app cases below require no audio device or fake player.
-                let output = audio.theme.queue_song(
-                    resolved,
-                    ThemeGates {
-                        launcher_audio_available: audio.launcher_audio_available,
-                        startup_suppressed: audio.theme_startup_suppressed,
-                    },
-                    MusicOutputState::Playing,
-                );
+                let output = audio
+                    .theme
+                    .queue_song(resolved, gates, MusicOutputState::Playing);
                 assert!(output.start.is_none(), "Queue never starts a track inline");
             } else {
                 audio.queue_theme(request, wall_ms);

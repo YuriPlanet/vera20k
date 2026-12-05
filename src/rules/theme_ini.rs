@@ -46,7 +46,7 @@ pub struct ThemeEntry {
 pub struct ThemeCatalog {
     entries: Vec<ThemeEntry>,
     /// VERA: the lowercased `Sound=` stems the scan found a `<stem>.opus`
-    /// override for (docs/opus-audio.md). Empty for retail data, whose
+    /// override for (docs/en/opus-audio.md). Empty for retail data, whose
     /// playback then never looks for one.
     opus_sounds: Arc<BTreeSet<String>>,
 }
@@ -207,7 +207,7 @@ pub fn missing_install_music(assets: &AssetManager) -> Vec<String> {
             }
         };
         let mut entries = catalog_from_ini(&selected.ini);
-        // A `.opus` override counts as the track (docs/opus-audio.md).
+        // A `.opus` override counts as the track (docs/en/opus-audio.md).
         scan_catalog_availability(&mut entries, assets, &mut BTreeSet::new());
         for entry in entries {
             if entry.sound.is_empty() {

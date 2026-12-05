@@ -13,7 +13,7 @@
 //!   `render_frame` after the match service;
 //! - **a simulation frame's service**: every `service_match_runtime` pass,
 //!   which runs a finished tick's tail and prepares and lends the next (the
-//!   frame the draw reads and the world copy, docs/sim-thread.md), less the
+//!   frame the draw reads and the world copy, docs/en/sim-thread.md), less the
 //!   ticks it ran inline. Passes that draw nothing count too.
 //!
 //! The two add up to what one picture of one simulation frame costs, whatever
@@ -99,9 +99,43 @@ impl FrameCost {
         }
     }
 
+    /// What a frame pass measured, once the record counts.
+    pub(crate) fn count(&mut self, sample: Sample<'_>) {
+        if !self.counting() {
+            return;
+        }
+        match sample {
+            Sample::Service(span) => {
+                if let Some(spent) = span.elapsed() {
+                    self.service += spent;
+                }
+            }
+            Sample::InlineTick(span) => {
+                if let Some(spent) = span.elapsed() {
+                    self.inline_ticks += spent;
+                }
+            }
+            Sample::Picture(span) => {
+                if let Some(spent) = span.elapsed() {
+                    self.pictures.push(spent);
+                }
+            }
+            Sample::Tick { took, lent } => {
+                self.ticks.push(took);
+                self.lent += u32::from(lent);
+            }
+            Sample::Battlefield {
+                at,
+                motion,
+                buffered,
+                population,
+            } => self.battlefield_presented(at, motion, buffered, population),
+        }
+    }
+
     /// Cost probe for an actual battlefield hand-off. Count the population
     /// at most once per hundred logic frames, beside the per-picture timer.
-    pub(crate) fn battlefield_presented(
+    fn battlefield_presented(
         &mut self,
         at: Instant,
         motion: &crate::app::presentation::unit_motion::UnitMotion,
@@ -232,54 +266,31 @@ pub(crate) struct FrameCostReport {
     pub(crate) lent_ticks: u32,
 }
 
-fn counting(progress: &mut crate::app::cncnet::ExternalLaunchProgress) -> Option<&mut FrameCost> {
-    progress.frame_cost.as_mut().filter(|cost| cost.counting())
+/// What a frame pass measured, for [`FrameCost::count`].
+pub(crate) enum Sample<'a> {
+    /// A `service_match_runtime` pass ended.
+    Service(Span),
+    /// A tick run inline by the service ended.
+    InlineTick(Span),
+    /// A picture was handed off.
+    Picture(Span),
+    /// A simulation frame took `took` on its thread: the simulation thread
+    /// when `lent`.
+    Tick { took: Duration, lent: bool },
+    /// A battlefield picture was handed off `at`, with the unit motion it
+    /// drew, its buffered voxel draws and the live mobile population.
+    Battlefield {
+        at: Instant,
+        motion: &'a crate::app::presentation::unit_motion::UnitMotion,
+        buffered: crate::render::unit_pose_cache::BufferedDraws,
+        population: &'a dyn Fn() -> Option<usize>,
+    },
 }
 
-/// Start a span on the calling thread.
-pub(crate) fn begin(progress: &crate::app::cncnet::ExternalLaunchProgress) -> Span {
-    let counting = progress
-        .frame_cost
-        .as_ref()
-        .is_some_and(FrameCost::counting);
+/// Start a span on the calling thread; it counts only while `cost` does.
+pub(crate) fn begin(cost: Option<&FrameCost>) -> Span {
+    let counting = cost.is_some_and(FrameCost::counting);
     Span(counting.then(calling_thread_cpu).flatten())
-}
-
-/// A `service_match_runtime` pass ended.
-pub(crate) fn end_service(progress: &mut crate::app::cncnet::ExternalLaunchProgress, span: Span) {
-    if let Some((cost, spent)) = counting(progress).zip(span.elapsed()) {
-        cost.service += spent;
-    }
-}
-
-/// A tick run inline by the service ended.
-pub(crate) fn end_inline_tick(
-    progress: &mut crate::app::cncnet::ExternalLaunchProgress,
-    span: Span,
-) {
-    if let Some((cost, spent)) = counting(progress).zip(span.elapsed()) {
-        cost.inline_ticks += spent;
-    }
-}
-
-/// A picture was handed off.
-pub(crate) fn end_picture(progress: &mut crate::app::cncnet::ExternalLaunchProgress, span: Span) {
-    if let Some((cost, spent)) = counting(progress).zip(span.elapsed()) {
-        cost.pictures.push(spent);
-    }
-}
-
-/// A simulation frame took `tick` on its thread: the simulation thread when
-/// `lent`.
-pub(crate) fn tick(
-    progress: &mut crate::app::cncnet::ExternalLaunchProgress,
-    tick: Duration,
-    lent: bool,
-) {
-    if let Some(cost) = counting(progress) {
-        cost.ticks.push(tick);
-        cost.lent += u32::from(lent);
-    }
 }
 
 #[cfg(all(test, tests_app))]

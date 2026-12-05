@@ -12,7 +12,7 @@
 //!   computer Foot ([`Simulation::area_guard_navigation_head`]), and Unit
 //!   Per_Cell_Process's building Scatter tail, which reads the count
 //!   (`0x0073ABAE`, `Simulation::unit_per_cell_building_scatter`).
-//! - Clears: the MEGAMISSION event (`0x004C7453`, `Simulation::queue_megamission`),
+//! - Clears: the MEGAMISSION event (`0x004C7453`, `crate::sim::mission::retask::queue_megamission`),
 //!   the IDLE event (`0x004C758B`, `0x004C759C`), the Unit setter's
 //!   WeaponsFactory arm (`0x00742DFF`) and Unit Receive_Radio's message 7
 //!   (`0x00737546`, an arm with no represented sender). PointerExpired

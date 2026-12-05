@@ -491,7 +491,22 @@ fn scan_for_tiberium_matches_the_original_ring_scan() {
         let mut s = row_scene(input);
         compare_reach(&s, row, &context);
         let found = crate::sim::miner::ore_scan::scan_for_tiberium(
-            &mut s.sim,
+            s.sim.playfield_bounds(),
+            s.sim.playfield_size_height(),
+            &s.sim.substrate.occupancy,
+            &s.sim.substrate.raw_cell_occupation,
+            &s.sim.substrate.entities,
+            &s.sim.interner,
+            &s.sim.terrain_objects,
+            &s.sim.session,
+            &s.sim.debug_tools,
+            &s.sim.object_placement_scope,
+            &s.sim.fog,
+            &s.sim.house_alliances,
+            &s.sim.team_script_vm,
+            &s.sim.houses,
+            &s.sim.map,
+            &s.sim.ares_firestorm,
             &s.rules,
             Some(registry()),
             s.miner,
@@ -513,7 +528,7 @@ fn search_for_tiberium_matches_the_original_search_and_move() {
         let input = &row["input"];
         let mut s = row_scene(input);
         compare_reach(&s, row, &context);
-        let ok = crate::sim::miner::ore_scan::search_for_tiberium_and_move(
+        let ok = crate::sim::miner::ore_scan::search_for_tiberium_and_move_for_test(
             &mut s.sim,
             &s.rules,
             Some(registry()),
@@ -655,7 +670,22 @@ fn campaign_player_scan_rejects_unexplored_ore() {
     ));
     assert_eq!(
         crate::sim::miner::ore_scan::scan_for_tiberium(
-            &mut scene.sim,
+            scene.sim.playfield_bounds(),
+            scene.sim.playfield_size_height(),
+            &scene.sim.substrate.occupancy,
+            &scene.sim.substrate.raw_cell_occupation,
+            &scene.sim.substrate.entities,
+            &scene.sim.interner,
+            &scene.sim.terrain_objects,
+            &scene.sim.session,
+            &scene.sim.debug_tools,
+            &scene.sim.object_placement_scope,
+            &scene.sim.fog,
+            &scene.sim.house_alliances,
+            &scene.sim.team_script_vm,
+            &scene.sim.houses,
+            &scene.sim.map,
+            &scene.sim.ares_firestorm,
             &scene.rules,
             Some(registry()),
             scene.miner,

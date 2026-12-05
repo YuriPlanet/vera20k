@@ -212,6 +212,12 @@ pub struct Wave {
     /// 10055160) registered for this wave before its constructor.
     #[serde(default)]
     ares_weapon: Option<crate::sim::intern::InternedId>,
+    /// NPatch bug-fix item 14 (#2944): FireAt's weapon index, when NPatch
+    /// fixes play. Native re-reads `GetFLH(0)` and `GetWeapon(0)` regardless
+    /// of the emitting slot; the fix follows this index instead. `None` in
+    /// stock games, which keeps the primary and leaves the state hash alone.
+    #[serde(default)]
+    emitting_weapon_index: Option<i32>,
 }
 
 impl Wave {
@@ -373,7 +379,19 @@ impl Wave {
             intensity: Self::DEFAULT_LASER_INTENSITY,
             recorded_cells: Vec::new(),
             ares_weapon: None,
+            emitting_weapon_index: None,
         }
+    }
+
+    /// NPatch item 14 (#2944): remember FireAt's weapon index so the wave's
+    /// geometry and sonic damage read the emitting slot, not the primary.
+    pub(crate) fn with_emitting_weapon_index(mut self, index: i32) -> Self {
+        self.emitting_weapon_index = Some(index);
+        self
+    }
+
+    pub const fn emitting_weapon_index(&self) -> Option<i32> {
+        self.emitting_weapon_index
     }
 
     /// CreateWave 10055160 registers the firing weapon in WaveExt.
@@ -840,6 +858,10 @@ impl std::hash::Hash for Wave {
         if let Some(weapon) = self.ares_weapon {
             b"ares-wave-weapon-v1".hash(state);
             weapon.hash(state);
+        }
+        if let Some(index) = self.emitting_weapon_index {
+            b"npatch-wave-emitting-slot-v1".hash(state);
+            index.hash(state);
         }
     }
 }

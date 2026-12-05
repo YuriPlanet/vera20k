@@ -6,6 +6,7 @@
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::prerequisite::{Prerequisite, PrerequisiteGroup};
 use crate::rules::ruleset::RuleSet;
+use crate::rules::vera_ai::AiProfile;
 use crate::sim::ai_buildable::{
     CountryBuildMasks, candidate_allowed, first_buildable_from_array,
     first_owner_compatible_harvester,
@@ -32,6 +33,13 @@ pub(crate) enum RecalcPreflightError {
     NoBuildablePower,
 }
 
+/// VERA improvement: VERA AI's own base-defense counts for a house that
+/// plays it (docs/en/vera-ai.md), ahead of its side's Ares
+/// `AI.BaseDefenseCounts=` and the side-index list. `None` for Original AI.
+fn defense_counts_override(rules: &RuleSet, profile: AiProfile, side_index: i32) -> Option<&[i32]> {
+    rules.ai_rules(profile).vera_base_defense_counts(side_index)
+}
+
 /// Validate the directly indexed malformed-vector branches and the lookup
 /// Recalc dereferences unchecked, before an MCV can be destructively removed.
 /// This is a VERA-internal safety boundary: the native code performs
@@ -43,6 +51,7 @@ pub(crate) fn preflight_recalc(
     country_name: &str,
     side_index: i32,
     difficulty: HouseDifficulty,
+    profile: AiProfile,
     super_weapons: bool,
 ) -> Result<(), RecalcPreflightError> {
     rules
@@ -59,8 +68,8 @@ pub(crate) fn preflight_recalc(
         .get(difficulty.table_index())
         .ok_or(RecalcPreflightError::MissingRefineryDifficulty)?;
 
-    let defense_counts = rules
-        .side_base_defense_counts(side_index)
+    let defense_counts = defense_counts_override(rules, profile, side_index)
+        .or_else(|| rules.side_base_defense_counts(side_index))
         .or(match side_index {
             0 => Some(&rules.allied_base_defense_counts[..]),
             1 => Some(&rules.soviet_base_defense_counts[..]),
@@ -94,12 +103,22 @@ pub(crate) fn recalc_base_plan(
     country_name: &str,
     side_index: i32,
     difficulty: HouseDifficulty,
+    profile: AiProfile,
+    commander: bool,
     tech_level: i32,
     super_weapons: bool,
     scenario_rng: &mut SimRng,
 ) {
     debug_assert!(
-        preflight_recalc(rules, country_name, side_index, difficulty, super_weapons).is_ok()
+        preflight_recalc(
+            rules,
+            country_name,
+            side_index,
+            difficulty,
+            profile,
+            super_weapons
+        )
+        .is_ok()
     );
     let ares = rules.ares_form();
 
@@ -297,7 +316,9 @@ pub(crate) fn recalc_base_plan(
     // campaign GameOptions never turn SuperWeapons off (`match_bootstrap`
     // copies only GameSpeed and BuildOffAlly), so `super_weapons` is already
     // true there.
-    let mut defense_count = match rules.side_base_defense_counts(side_index) {
+    let mut defense_count = match defense_counts_override(rules, profile, side_index)
+        .or_else(|| rules.side_base_defense_counts(side_index))
+    {
         Some(counts) => counts.get(difficulty.table_index()).copied().unwrap_or(0),
         None => match side_index {
             0 => rules.allied_base_defense_counts[difficulty.table_index()],
@@ -318,10 +339,38 @@ pub(crate) fn recalc_base_plan(
             defense_count = defense_count.wrapping_sub(1);
         }
     }
+    // VERA improvement: a house VERA AI's commander plays (docs/en/vera-ai.md)
+    // plans its defenses after its first war factory, so its army comes
+    // first; the draws stay as they are.
+    let first_defense_slot = if commander {
+        final_values
+            .iter()
+            .position(|&index| {
+                rules.building_type_at(index).is_some_and(|ty| {
+                    rules
+                        .build_weapons_types
+                        .iter()
+                        .any(|id| id.eq_ignore_ascii_case(&ty.id))
+                })
+            })
+            .map_or(3, |index| index.max(3))
+    } else {
+        3
+    };
     for _ in 0..defense_count.clamp(0, BASE_PLAN_INSERT_LIMIT) {
         let insert_after = scenario_rng
             .next_range_u32_inclusive(3, final_values.len().wrapping_sub(1) as u32)
             as usize;
+        // The draw over the plan past the first war factory, spread as the
+        // draw spreads over the plan past its third node.
+        let last = final_values.len().saturating_sub(1);
+        let insert_after = if commander && first_defense_slot > 3 && last > 3 {
+            first_defense_slot
+                + insert_after.saturating_sub(3) * last.saturating_sub(first_defense_slot)
+                    / (last - 3)
+        } else {
+            insert_after
+        };
         // The draw's bounds swap for a list of three or fewer, where native
         // inserts past the vector's end; VERA appends there.
         final_values.insert((insert_after + 1).min(final_values.len()), -1);
@@ -527,6 +576,8 @@ mod tests {
             country,
             side,
             difficulty,
+            AiProfile::Original,
+            false,
             10,
             true,
             &mut rng,
@@ -705,6 +756,8 @@ mod tests {
             "Americans",
             0,
             HouseDifficulty::Hard,
+            AiProfile::Original,
+            false,
             i32::MIN,
             true,
             &mut rng,

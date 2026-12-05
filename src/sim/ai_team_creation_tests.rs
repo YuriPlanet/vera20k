@@ -427,14 +427,34 @@ fn the_team_block_matches_the_original() {
 
 #[test]
 fn ares_trigger_side_tokens_admit_any_registered_side() {
-    assert!(super::side_admits(0, 3, true), "token 0 is unrestricted");
     assert!(
-        super::side_admits(4, 3, true),
+        super::side_admits(0, 3, true, false),
+        "token 0 is unrestricted"
+    );
+    assert!(
+        super::side_admits(4, 3, true, false),
         "token 4 selects side index 3"
     );
-    assert!(!super::side_admits(4, 2, true));
-    assert!(!super::side_admits(1, 3, true));
-    assert!(super::side_admits(3, 2, true));
+    assert!(!super::side_admits(4, 2, true, false));
+    assert!(!super::side_admits(1, 3, true, false));
+    assert!(super::side_admits(3, 2, true, false));
+}
+
+#[test]
+fn npatch_uses_the_ares_side_mapping_without_ares() {
+    assert!(super::side_admits(4, 3, false, true));
+    assert!(!super::side_admits(4, 0, false, true));
+    assert!(!super::side_admits(4, 2, false, true));
+    assert!(super::side_admits(1, 0, false, true));
+    assert!(
+        super::side_admits(5, 4, false, true),
+        "NPatch uses the same token-to-side mapping for later sides"
+    );
+    assert!(!super::side_admits(5, 0, false, true));
+    assert!(
+        super::side_admits(4, 0, false, false),
+        "stock leaves the fourth token unrestricted"
+    );
 }
 
 /// A non-finite running weight, which only a damaged save can hold, counts
@@ -469,4 +489,36 @@ fn a_non_finite_saved_weight_draws_as_zero() {
         },
     );
     assert_eq!((asked, picked), (vec![(1, 3)], vec![kept_team]));
+}
+
+/// A house that plays VERA AI restarts its team timer on VERA AI's own
+/// `TeamDelays=` (docs/en/vera-ai.md), and one on Original AI on the match's.
+#[test]
+fn a_vera_ai_house_restarts_on_its_own_team_delays() {
+    use crate::rules::vera_ai::AiProfile;
+    let mut rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
+    rules.general.team_delays = vec![2000, 2500, 3500];
+    let vera = rules.ai_rules(AiProfile::Vera).team_delays()[0];
+    assert_ne!(vera, 2000, "VERA AI sets its own TeamDelays");
+    for (profile, delay) in [(AiProfile::Original, 2000), (AiProfile::Vera, vera)] {
+        let mut sim = Simulation::new();
+        sim.session.set_game_mode(
+            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
+        );
+        sim.session.set_binary_frame_for_test(100);
+        let owner = sim.interner.intern("H0");
+        let mut house = HouseState::new(owner, 0, None, false, 0, 10);
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(profile, &rules, 0, 0);
+        house.team_creation_mut().timer = CdTimer::from_raw(0, 1);
+        sim.houses.register(house);
+        update_team_creation(
+            &mut sim,
+            &rules,
+            owner,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        let timer = sim.houses[&owner].team_creation().timer;
+        assert_eq!(timer.duration(), delay, "{profile:?}");
+    }
 }

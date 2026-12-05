@@ -11,7 +11,7 @@
 //! game loaded, network launches in the stock YR modes, and stock YR
 //! campaigns. A game read the Ares way also carries allocated custom Country
 //! identities into Battle startup. External campaigns supply a Scenario; a
-//! launcher catalog selects its matching mission, and retail retains record 0. Multiplayer files (`PlayerCount>1` or `[Relay]`, docs/spawn.md)
+//! launcher catalog selects its matching mission, and retail retains record 0. Multiplayer files (`PlayerCount>1` or `[Relay]`, docs/en/spawn.md)
 //! normalize into a canonical source-ordered session plus a relay or direct
 //! transport.
 //! It does not load native saves or load extension DLLs.
@@ -81,7 +81,7 @@ fn validate_mode_teams(mode: &SkirmishLaunchMode, teams: &[LaunchTeam]) -> Resul
 }
 
 /// `[Settings] ExpectedVersion`, `ExpectedRulesDigest`, `ExpectedMapDigest`
-/// (docs/spawn.md). Absent values are not checked.
+/// (docs/en/spawn.md). Absent values are not checked.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct SpawnExpectations {
     pub(crate) version: Option<String>,
@@ -152,7 +152,7 @@ impl SpawnExpectations {
 
 /// The launch's rules differ from the `ExpectedRulesDigest` the launcher
 /// probed: the launch report names the failure and this game's parts
-/// (docs/spawn.md, "Rules parts").
+/// (docs/en/spawn.md, "Rules parts").
 #[derive(Debug)]
 pub(crate) struct RulesMismatch {
     message: String,
@@ -205,7 +205,7 @@ pub(crate) struct RelaySpawn {
     pub(crate) gateway_url: Option<String>,
     /// Bearer for `service_url`. A watcher's only polls for its renewals.
     pub(crate) token: String,
-    /// `[Relay] Ticket` is a watch ticket (docs/spawn.md "Watching"): this
+    /// `[Relay] Ticket` is a watch ticket (docs/en/spawn.md "Watching"): this
     /// game watches the match from its first frame, controls nothing and
     /// sends the match service nothing but its renewal polls.
     pub(crate) watch: bool,
@@ -666,7 +666,7 @@ fn skirmish(
         } else {
             section.read_string("Name", "Player", 512)
         };
-        // docs/spawn.md: a multiplayer human may watch. Spectators take no
+        // docs/en/spawn.md: a multiplayer human may watch. Spectators take no
         // country, colour or start; scenario startup normalizes them.
         let observer = spectator(ini, house)?;
         ensure!(
@@ -853,7 +853,7 @@ fn skirmish(
         .filter(|(index, human, leader)| index == leader && !human.is_observer())
         .map(|(_, human, _)| &human.slot)
         .collect();
-    // The lobby's start admission (docs/lobby-protocol.md): at least two
+    // The lobby's start admission (docs/en/lobby-protocol.md): at least two
     // participants play; spectators may watch AI play too. Each spectator
     // takes an observer House (`ScenarioSession::observer_houses`).
     ensure!(
@@ -1170,7 +1170,7 @@ fn transport(
         let match_id = text(relay, "MatchId")?;
         let player_id = text(relay, "PlayerId")?;
         let ticket = text(relay, "Ticket")?;
-        // docs/spawn.md "Watching": a watch ticket makes this game a watcher
+        // docs/en/spawn.md "Watching": a watch ticket makes this game a watcher
         // of the match, nothing else does.
         let watch = crate::app::shell_wol::relay_ticket_is_watch(&ticket);
         let grant = if watch {

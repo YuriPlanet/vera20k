@@ -9,6 +9,7 @@ use crate::map::houses::HouseAllianceMap;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::house_diplomacy::apply_squad_alliances;
 use crate::sim::house_diplomacy::computer_paranoid;
 use crate::sim::house_diplomacy::make_ally;
 use crate::sim::house_diplomacy::make_enemy;
@@ -183,6 +184,8 @@ fn computer_paranoid_needs_allies_allowed_and_no_computer_team() {
         handle: None,
         difficulty: crate::sim::house_state::HouseDifficulty::Normal,
         commander: None,
+        original_ai: false,
+        previous_vera: false,
     };
     for (human_team, computer_team, paranoid_runs) in [
         (LaunchTeam::Team(0), LaunchTeam::None, true),
@@ -793,7 +796,30 @@ fn wol_squad_alliances_run_make_ally_live_tail_inside_scenario_init() {
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
     sim.session
         .install_wol_start(2, [vec!["Ann".into(), "Bob".into()], vec!["Cid".into()]]);
-    sim.with_object_placement_scope(|sim| sim.apply_squad_alliances(&rules, None));
+    sim.with_object_placement_scope(|sim| {
+        apply_squad_alliances(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &mut sim.session,
+            &sim.object_placement_scope,
+            &mut sim.fog,
+            &mut sim.house_alliances,
+            &mut sim.sound_events,
+            &sim.projectiles,
+            &sim.team_script_vm,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+            None,
+        );
+    });
 
     assert_eq!(allies(&sim, "A"), set(&["B"]));
     assert_eq!(allies(&sim, "B"), set(&["A"]));

@@ -49,6 +49,8 @@ fn generated_houses(rules: &RuleSet, native: &Value) -> Simulation {
                 handle: None,
                 difficulty: HouseDifficulty::Normal,
                 commander: None,
+                original_ai: false,
+                previous_vera: false,
             }
         })
         .collect();

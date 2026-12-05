@@ -1,4 +1,4 @@
-//! Ares refinery storage (`docs/ares-tiberium.md`): `Refinery.UseStorage`
+//! Ares refinery storage (`docs/en/ares-tiberium.md`): `Refinery.UseStorage`
 //! refineries put raw tiberium into their House's silos instead of cash,
 //! restored from TS by Ares 3.0.
 //!
@@ -680,7 +680,8 @@ pub(crate) fn tiberium_gift(
     if !rules.ares_form() {
         return Some(TiberiumGift::Stock { value, income });
     }
-    if session.rule_policy().uses_ai_economy() && !house.is_human() {
+    let policy = session.rule_policy();
+    if policy.uses_ai_economy() && !house.is_human() && !house.commander_uses_player_rules(policy) {
         return Some(TiberiumGift::AresCash { value, income });
     }
     let silos = house

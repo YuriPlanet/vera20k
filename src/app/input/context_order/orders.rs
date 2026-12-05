@@ -15,11 +15,11 @@ use crate::app::input::dispatch::selected_stable_ids_in_order;
 use crate::app::input::entity_pick::HoverTargetKindWithId;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::types::{HoverTargetKind, OrderMode};
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
@@ -610,9 +610,11 @@ pub(super) fn finish_order(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
     mut queued: Vec<CommandEnvelope>,
     speaker_id: Option<u64>,
     rally_announce: bool,
@@ -638,7 +640,7 @@ pub(super) fn finish_order(
     let sim = match_state.sim_runtime.runtime().map(|rt| &rt.simulation);
     let mut selected = selected_stable_ids_in_order(
         sim,
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -654,8 +656,10 @@ pub(super) fn finish_order(
             diag,
             frontend,
             match_state,
-            process_assets,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            settings,
             &selected,
             queued,
             clicked_cell,
@@ -706,9 +710,11 @@ pub(super) fn finish_order(
                 diag,
                 frontend,
                 match_state,
-                process_assets,
-                sfx_player,
-                persistence,
+                rules_source,
+                shell_rules,
+                strings,
+                sounds,
+                settings,
             );
         }
         accepted

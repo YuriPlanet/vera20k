@@ -363,8 +363,10 @@ fn a_shift_click_on_an_enemy_selects_it_through_select() {
     use super::{SelectionMutation, resolve_selection_mutation};
     let (sim, rules) = two_house_fixture(&[50]);
     for (enemy, ordered) in [(50, vec![50]), (51, vec![42, 43])] {
-        let (x, y) =
-            crate::render::locomotor_visual::screen_position(sim.entities().get(enemy).unwrap());
+        let (x, y) = crate::render::locomotor_visual::screen_position(
+            sim.entities().get(enemy).unwrap(),
+            crate::render::locomotor_visual::HighTerrainLift::Native,
+        );
         let mutation = crate::app::input::entity_pick::compute_click_selection_snapshot(
             sim.entities(),
             &[enemy],

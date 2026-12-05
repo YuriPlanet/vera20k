@@ -133,9 +133,11 @@ pub(crate) fn commit_smudge_request_inline(
         overlay_registry,
         request,
     ) {
-        // Full SmudgeCtor6B4A50 retires after its Mark/Place, before the
-        // producer can make another RNG draw or construct the next object:
-        // its world caller applies the UnInit when this returns.
+        // Full SmudgeCtor6B4A50 retires after its Mark/Place. The UnInit
+        // is left for the world caller: a single request's caller applies
+        // it when this returns, before its next draw or object, and
+        // `commit_smudges` after a batch's last request (a sim-scale
+        // deviation recorded there).
         call_follow_ups.push(super::CallFollowUp::Teardown(super::Teardown::UnInit {
             id,
             effects: false,
@@ -351,6 +353,7 @@ impl Simulation {
     ) -> Option<crate::sim::anim_class::AnimWorldCoord> {
         looping_sound_owner_coord(
             &self.substrate.entities,
+            &self.bombs,
             &self.substrate.anims,
             self.map.resolved_terrain.as_ref(),
             id,
@@ -370,12 +373,13 @@ impl Simulation {
 /// collision against both maps — so one id names at most one object.
 pub fn looping_sound_owner_coord(
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     anims: &AnimStore,
     terrain: Option<&ResolvedTerrainGrid>,
     id: crate::sim::anim_class::AnimId,
 ) -> Option<crate::sim::anim_class::AnimWorldCoord> {
     if let Some(carrier) = crate::sim::bomb::ticking_sound_carrier(id) {
-        return bomb_ticking_coord(entities, carrier);
+        return bomb_ticking_coord(entities, bombs, carrier);
     }
     // `TechnoClass::AI_Update` re-drives a gattling type's loop at its
     // Location every frame (`0x006F9E76..0x006F9EA8`).

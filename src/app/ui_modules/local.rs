@@ -33,6 +33,7 @@ use vera20k_wasm_ext::{ActionParams, ClientEvent, Invalid, Order, Source, Status
 use super::Viewer;
 use super::reads::{self, ClientView};
 use crate::app::AppState;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::sim::command::Command;
 use crate::sim::ext_modules::{
     ClientOutbox, check_client_order, client_cell, client_cell_ref, client_object,
@@ -967,24 +968,44 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                         &state.renderer,
                         &state.frontend.screen,
                         &mut state.match_state,
-                        &state.persistence,
+                        &state.settings,
                         coord,
                         velocity,
                     );
                 }
             }
             LocalEffect::Select { objects, additive } => {
+                let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 crate::app::input::dispatch::queue_selection_snapshot_command(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.process_assets,
-                    &mut state.audio.sfx_player,
-                    &state.persistence,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.strings,
+                    &mut sounds,
+                    &state.settings,
                     objects,
                     additive,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
             }
             LocalEffect::Flash { object, frames } => {
@@ -996,16 +1017,36 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                 crate::app::input::messages::post_module_message(state, &text, rgb);
             }
             LocalEffect::BeginPlacement { tab } => {
+                let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 crate::app::input::dispatch::place_ready_building_for_tab(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.process_assets,
-                    &mut state.audio.sfx_player,
-                    &state.persistence,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.strings,
+                    &mut sounds,
+                    &state.settings,
                     tab,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
             }
         }

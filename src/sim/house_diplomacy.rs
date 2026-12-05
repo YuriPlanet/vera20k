@@ -162,7 +162,7 @@ impl Eq for HouseAlliances {}
 
 impl HouseAlliances {
     /// A copy that shares no storage with this one, for the presentation
-    /// copy of the world (docs/sim-thread.md), whose interner `to` holds
+    /// copy of the world (docs/en/sim-thread.md), whose interner `to` holds
     /// `from`'s ids for the same names. A matrix already built for `from` is
     /// copied in, read through `to`: ids are only ever added, so an id it
     /// covers names the same house in both, and one it does not cover asks
@@ -710,87 +710,109 @@ pub(crate) fn computer_paranoid(
     }
 }
 
-impl Simulation {
-    /// `Apply_Squad_Alliances @ 0x0069B170`, which Read_Scenario calls after
-    /// FillInData (`0x00684B45..0x00684B53`). In GameMode 4 it clears
-    /// FixedAlliance (`0x0069B18A..0x0069B19E`); when both of Start Game
-    /// Now's clan lists hold a name, each entry gathers every human House
-    /// (`+0x1EC`) whose name (`+0x15FF4`) matches it under `_stricmp`, in
-    /// House array order (`0x0069B29B..0x0069B33A`). Each list's Houses then
-    /// ally every other one in it, unannounced (`0x0069B41E..0x0069B4BE`),
-    /// and FixedAlliance is set (`0x0069B4DB..0x0069B4E5`).
-    /// GameMode 4 skips Make_Ally's initialization bypass
-    /// (`0x004F9C1F..0x004F9C28`), so the live tail runs here even while
-    /// ScenarioInit is held; Can_Ally takes its initialization arm
-    /// (`0x005015A1`).
-    /// RESIDUAL: Session+0x688, set beside the flag (`0x0069B4D4`), has no
-    /// traced reader. Whether the live tail's alliance lines reach the
-    /// message list at start is not checked.
-    pub(crate) fn apply_squad_alliances(
-        &mut self,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) {
-        if self.session.game_mode() != crate::sim::scenario_session::ScenarioGameMode::Wol {
-            return;
-        }
-        self.session.set_fixed_alliance(false);
-        let lists = self.session.wol_squad_lists().clone();
-        if lists.iter().any(Vec::is_empty) {
-            return;
-        }
-        for list in &lists {
-            let mut group = Vec::new();
-            for name in list {
-                for owner in self.houses.order() {
-                    let house = &self.houses[owner];
-                    if house.is_human()
-                        && house.native_scenario_name().is_some_and(|house_name| {
-                            crate::util::native_string::crt_strcmpi(house_name, name).is_eq()
-                        })
-                    {
-                        group.push(*owner);
-                    }
-                }
-            }
-            if group.len() > 1 {
-                for &owner in &group {
-                    for &other in &group {
-                        if owner != other {
-                            make_ally(
-                                self.playfield_bounds(),
-                                self.playfield_size_height(),
-                                &mut self.substrate,
-                                &self.interner,
-                                &self.terrain_objects,
-                                &self.session,
-                                &self.object_placement_scope,
-                                &mut self.fog,
-                                &mut self.house_alliances,
-                                &mut self.sound_events,
-                                &self.projectiles,
-                                &self.team_script_vm,
-                                &mut self.houses,
-                                &mut self.reveal_viewers,
-                                &self.map,
-                                &mut self.dirty_cells,
-                                &mut self.power_states,
-                                &self.trigger_runtime,
-                                owner,
-                                other,
-                                rules,
-                                registry,
-                                &mut FrameEffects::default(),
-                                false,
-                            );
-                            self.apply_call_follow_ups(rules, &mut FrameEffects::default());
-                        }
-                    }
-                }
-            }
-        }
-        self.session.set_fixed_alliance(true);
+/// `Apply_Squad_Alliances @ 0x0069B170`, which Read_Scenario calls after
+/// FillInData (`0x00684B45..0x00684B53`). In GameMode 4 it clears
+/// FixedAlliance (`0x0069B18A..0x0069B19E`); when both of Start Game
+/// Now's clan lists hold a name, each entry gathers every human House
+/// (`+0x1EC`) whose name (`+0x15FF4`) matches it under `_stricmp`, in
+/// House array order (`0x0069B29B..0x0069B33A`). Each list's Houses then
+/// ally every other one in it, unannounced (`0x0069B41E..0x0069B4BE`),
+/// and FixedAlliance is set (`0x0069B4DB..0x0069B4E5`).
+/// GameMode 4 skips Make_Ally's initialization bypass
+/// (`0x004F9C1F..0x004F9C28`), so the live tail runs here even while
+/// ScenarioInit is held; Can_Ally takes its initialization arm
+/// (`0x005015A1`).
+/// RESIDUAL: Session+0x688, set beside the flag (`0x0069B4D4`), has no
+/// traced reader. Whether the live tail's alliance lines reach the
+/// message list at start is not checked.
+///
+/// Make_Ally's notes wait for the caller, which applies them after the
+/// pass. Sim-scale deviation (native applies them inside each Make_Ally):
+/// a later pair's walk reads a TarCom its `Assign_Target(NULL)`
+/// (`0x004F9C7F..0x004F9D48`) has not cleared yet and leaves the same
+/// clear again, which changes nothing: the setter returns at the
+/// same-target test (`0x006FCDCC`), and the Infantry one repeats only the
+/// first clear's path head and latch writes (`0x0051B201..0x0051B310`).
+pub(crate) fn apply_squad_alliances(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &mut ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    fog: &mut FogState,
+    alliances: &mut crate::sim::house_diplomacy::HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &ProjectileStore,
+    teams: &TeamScriptVm,
+    houses: &mut Houses,
+    reveal_viewers: &mut RevealViewers,
+    map: &WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    if session.game_mode() != crate::sim::scenario_session::ScenarioGameMode::Wol {
+        return;
     }
+    session.set_fixed_alliance(false);
+    let lists = session.wol_squad_lists().clone();
+    if lists.iter().any(Vec::is_empty) {
+        return;
+    }
+    for list in &lists {
+        let mut group = Vec::new();
+        for name in list {
+            for owner in houses.order() {
+                let house = &houses[owner];
+                if house.is_human()
+                    && house.native_scenario_name().is_some_and(|house_name| {
+                        crate::util::native_string::crt_strcmpi(house_name, name).is_eq()
+                    })
+                {
+                    group.push(*owner);
+                }
+            }
+        }
+        if group.len() > 1 {
+            for &owner in &group {
+                for &other in &group {
+                    if owner != other {
+                        make_ally(
+                            playfield_bounds,
+                            playfield_size_height,
+                            &mut *substrate,
+                            interner,
+                            terrain_objects,
+                            &*session,
+                            object_placement_scope,
+                            &mut *fog,
+                            &mut *alliances,
+                            &mut *sounds,
+                            projectiles,
+                            teams,
+                            &mut *houses,
+                            &mut *reveal_viewers,
+                            map,
+                            &mut *dirty_cells,
+                            &mut *power_states,
+                            triggers,
+                            owner,
+                            other,
+                            rules,
+                            registry,
+                            &mut FrameEffects::default(),
+                            false,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    session.set_fixed_alliance(true);
 }
 
 impl Simulation {

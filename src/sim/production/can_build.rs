@@ -22,7 +22,7 @@
 //!   2026-10-12), so it admits the house's own country only, as VERA does.
 
 use crate::map::entities::EntityCategory;
-use crate::rules::object_type::{FactoryType, ObjectCategory, ObjectType};
+use crate::rules::object_type::{FactoryType, ObjectCategory, ObjectType, TechnoTypeCategory};
 use crate::rules::prerequisite::{Prerequisite, PrerequisiteGroup};
 use crate::rules::rule_policy::DoubleOwnedPolicy;
 use crate::rules::ruleset::RuleSet;
@@ -34,7 +34,7 @@ use crate::sim::ext_modules::ExtModules;
 use crate::sim::ext_modules::ext_module_forbids;
 use crate::sim::ext_modules::module_refuses_production;
 use crate::sim::ext_modules::{ext_module_ignores_prerequisites, module_grants_production};
-use crate::sim::house_state::HouseState;
+use crate::sim::house_state::{HouseDifficulty, HouseState};
 use crate::sim::house_tracking::HouseTracking;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
@@ -64,6 +64,22 @@ pub enum CanBuild {
     Yes,
     /// -1: the house is at the type's build limit.
     AtLimit,
+}
+
+/// Brutal VERA leaves civilians out of its production roster, including
+/// when scenario rules or a Secret Lab unlock one for ordinary production.
+pub(super) fn brutal_vera_bans_civilian(
+    houses: &Houses,
+    owner: InternedId,
+    obj: &ObjectType,
+) -> bool {
+    obj.category != ObjectCategory::Building
+        && (obj.civilian || obj.techno_category == TechnoTypeCategory::Civilian)
+        && houses.get(&owner).is_some_and(|house| {
+            !house.is_human()
+                && house.ai_profile() == crate::rules::vera_ai::AiProfile::Vera
+                && house.difficulty() == HouseDifficulty::Hard
+        })
 }
 
 /// `HouseClass::CanBuild @ 0x004F7870` for house `owner` and type `obj`.
@@ -121,6 +137,9 @@ pub(crate) fn can_build(
     skip_tech: bool,
     count_in_production: bool,
 ) -> CanBuild {
+    if brutal_vera_bans_civilian(houses, owner, obj) {
+        return CanBuild::No;
+    }
     #[cfg(feature = "debug-tools")]
     let trainer = debug_flags_for(session, debug_tools, houses, owner);
     #[cfg(feature = "debug-tools")]
@@ -178,7 +197,7 @@ pub(crate) fn can_build(
     let Some(house) = houses.get(&owner) else {
         return CanBuild::No;
     };
-    let controlled_by_human = house.is_controlled_by_human(session.rule_policy());
+    let player_rules = house.uses_player_rules(session.rule_policy());
     let ares = rules.ares_form();
     let status = requirements_met(
         entities,
@@ -213,11 +232,11 @@ pub(crate) fn can_build(
     if status < RequirementStatus::Complete {
         return CanBuild::No;
     }
-    if !rules.ares_form() && !controlled_by_human {
+    if !rules.ares_form() && !player_rules {
         return CanBuild::Yes;
     }
     if !bypass_prerequisites
-        && controlled_by_human
+        && player_rules
         && !owns_prerequisites(entities, interner, rules, house, obj)
     {
         return CanBuild::No;
@@ -256,6 +275,60 @@ pub(crate) fn can_build(
         owner,
         obj,
         count_in_production,
+    )
+}
+
+/// The eligible online producer for a new player order. A type at its
+/// build limit can remain on the sidebar, but cannot start another item.
+pub(crate) fn player_factory_for_new_order(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    owner: InternedId,
+    obj: &ObjectType,
+) -> Option<u64> {
+    if can_build(
+        entities,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        houses,
+        triggers,
+        ext_modules,
+        rules,
+        owner,
+        obj,
+        false,
+        false,
+    ) != CanBuild::Yes
+    {
+        return None;
+    }
+    find_factory(
+        entities,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        houses,
+        triggers,
+        ext_modules,
+        rules,
+        owner,
+        obj,
+        false,
+        true,
+        true,
     )
 }
 
@@ -371,7 +444,7 @@ pub(crate) fn requirements_met(
     let trainer = debug_flags_for(session, debug_tools, houses, owner);
     #[cfg(not(feature = "debug-tools"))]
     let _ = owner;
-    let controlled_by_human = house.is_controlled_by_human(session.rule_policy());
+    let player_rules = house.uses_player_rules(session.rule_policy());
     let override_on_map = obj.prerequisite_override.iter().any(|&entry| {
         if rules.ares_form() {
             // Ares3.0 qualification10021FF0 calls
@@ -426,7 +499,7 @@ pub(crate) fn requirements_met(
     let type_tech_level = type_tech_levels.get(obj);
     // Installed qualification100220FE calls10020AD0, the same session-
     //aware human predicate; only its human arm rejects TechLevel=-1.
-    if (type_tech_level == -1 && (!rules.ares_form() || controlled_by_human))
+    if (type_tech_level == -1 && (!rules.ares_form() || player_rules))
         || !house.has_stolen_tech_for(obj)
     {
         return RequirementStatus::Incomplete;
@@ -784,7 +857,7 @@ fn build_limit(
     let ares = rules.ares_form();
     if ares
         && houses.get(&owner).is_some_and(|house| {
-            !house.is_controlled_by_human(session.rule_policy())
+            !house.uses_player_rules(session.rule_policy())
                 && rules.ares_ai_bypasses_build_limit(house.difficulty().table_index())
         })
     {
@@ -1243,6 +1316,23 @@ pub fn ares_object_factory(sim: &Simulation, rules: &RuleSet, object_id: u64) ->
         FactorySearch::Online(id) | FactorySearch::Primary(id) => AresObjectFactory::Found(id),
         FactorySearch::Offline => AresObjectFactory::Unpowered,
         FactorySearch::Missing | FactorySearch::BuildLimitRefused => AresObjectFactory::Missing,
+    }
+}
+
+/// The factory a ready cameo's click places `held` from: the product's
+/// `ObjectClass::FindFactory(0, 0)` (`0x005F5C20`, called at `0x006AB31A`),
+/// or with Ares `HouseExt::FindFactory(owner, type, 0, 1, 0, 1)`
+/// (SidebarClass_ProcessCameoClick_Power, Ares.dll `10025170`, hook
+/// `0x006AB312`). None where Ares ends the click because only factories
+/// without power fit (`0x006AB95A`): no abandon and no EVA follow.
+pub fn ready_cameo_factory(sim: &Simulation, rules: &RuleSet, held: u64) -> Option<Option<u64>> {
+    if !rules.ares_form() {
+        return Some(sim.object_find_factory(rules, held, false, false));
+    }
+    match ares_object_factory(sim, rules, held) {
+        AresObjectFactory::Unpowered => None,
+        AresObjectFactory::Missing => Some(None),
+        AresObjectFactory::Found(id) => Some(Some(id)),
     }
 }
 

@@ -143,16 +143,82 @@ impl LiveService {
     }
 
     pub(super) fn publish_room_options(&mut self, options: wire::Options) {
-        let options = json!(options);
-        let id = self.command_with_id("options", json!({"options": &options}));
-        self.room.published_options = Some((id, options));
+        self.room.published_options =
+            Some(self.retrying_command("options", json!({"options": options}), Instant::now()));
     }
 
     pub(super) fn is_room_publication(&self, id: u64) -> bool {
         self.room
             .published_options
             .as_ref()
-            .is_some_and(|(sent, _)| *sent == id)
+            .is_some_and(|sent| sent.request_id == id)
+    }
+
+    /// A successful publication of the lobby's existing settings gets no new
+    /// options event. Reapply the confirmed snapshot if the host retired its pin.
+    pub(super) fn complete_room_publication(
+        &mut self,
+        id: u64,
+        session: &super::MatchSession,
+    ) -> Option<Value> {
+        let mut sent = self
+            .room
+            .published_options
+            .take_if(|sent| sent.request_id == id)?;
+        if !session.host() || session.official_ruleset().is_some() {
+            return None;
+        }
+        let event = self.room.accepted_event.as_ref()?;
+        let snapshot = event.get("options")?;
+        let mut proposed: wire::Options = decode(sent.payload["options"].take()).ok()?;
+        if !proposed.matches_host_selection(session) {
+            return None;
+        }
+        let confirmed_mode = decode(snapshot["launch"]["mode"].clone()).ok()?;
+        proposed
+            .launch
+            .mode
+            .apply_official_settings(&confirmed_mode);
+        (super::canonical_options(&proposed).ok().as_ref() == Some(snapshot)).then(|| event.clone())
+    }
+
+    /// Only the latest room snapshot can retry. A delayed transient refusal
+    /// of an older publication needs no notice or new request.
+    pub(super) fn note_room_options_failure(
+        &mut self,
+        id: u64,
+        failure: http::CommandFailure,
+        now: Instant,
+    ) -> bool {
+        let retry = failure == http::CommandFailure::Retryable;
+        if let Some(sent) = self
+            .room
+            .published_options
+            .as_mut()
+            .filter(|sent| sent.request_id == id)
+        {
+            if retry {
+                sent.failed(now);
+            } else {
+                sent.failures = 0;
+            }
+        }
+        retry
+    }
+
+    pub(super) fn poll_room_options(&mut self, now: Instant) {
+        if self.leaving.is_some() || self.logging_out.is_some() {
+            return;
+        }
+        if let Some((id, operation, payload)) = self
+            .room
+            .published_options
+            .as_mut()
+            .filter(|sent| sent.failures > 0)
+            .and_then(|sent| sent.take_due(now))
+        {
+            self.send_command(id, operation, payload);
+        }
     }
 
     pub(super) fn take_legacy_refusal(
@@ -167,7 +233,7 @@ impl LiveService {
         self.room
             .published_options
             .take()
-            .is_some_and(|(_, sent)| !watches && current().as_ref() == Some(&sent))
+            .is_some_and(|sent| !watches && current().as_ref() == sent.payload.get("options"))
     }
 
     pub(super) fn command(&mut self, operation: &'static str, payload: Value) {
@@ -198,7 +264,7 @@ impl LiveService {
     }
 
     pub(super) fn send_command(&self, id: u64, operation: &'static str, payload: Value) {
-        // A launcher's watcher's bearer acts as no player (docs/spawn.md
+        // A launcher's watcher's bearer acts as no player (docs/en/spawn.md
         // "Watching"); the worker refuses its commands too.
         if self.spawned_watch.is_some() {
             return;
@@ -327,9 +393,9 @@ impl LiveService {
     /// The lobby's `finish` is `{match_id}`, with `back_to_room` when the
     /// player returns to the room it kept and `network_quality` when the match
     /// played; a spawned match adds its local result for the launcher
-    /// (docs/spawn.md), and a lobby match that ended its local result,
+    /// (docs/en/spawn.md), and a lobby match that ended its local result,
     /// `winners` and `ended_ago`, the whole seconds since its result was
-    /// decided at `now`, for the ranked ladder (docs/lobby-protocol.md).
+    /// decided at `now`, for the ranked ladder (docs/en/lobby-protocol.md).
     pub(super) fn finish_payload(&self, match_id: &str, now: Instant) -> Value {
         let mut payload = json!({"match_id":match_id});
         if self.back_to_room {

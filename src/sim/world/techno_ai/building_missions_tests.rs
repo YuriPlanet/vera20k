@@ -19,6 +19,8 @@ use crate::sim::rng::SimRng;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::world_spawn::building_enter_idle_mode;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::world_spawn::spawn_object_limbo_at_height;
 
 #[path = "building_wall_target_tests.rs"]
 mod wall_targets;
@@ -231,6 +233,7 @@ fn set_target_matches_the_original() {
             building_admits_target(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
+                &sim.bombs,
                 &sim.substrate.voxel_anims,
                 &sim.interner,
                 &sim.terrain_objects,
@@ -270,9 +273,24 @@ fn enter_idle_mode_matches_the_unlimbo_rows() {
         let input = &row["input"];
         let name = input["name"].as_str().unwrap();
         let (mut sim, _, _) = fixture(&rules, "DEF", (15, 5));
-        let building = sim
-            .spawn_object_limbo_at_height("DEF", "Americans", 7, 7, 0, 0, &rules)
-            .unwrap();
+        let building = spawn_object_limbo_at_height(
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.session,
+            &sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.houses,
+            &mut sim.planning,
+            "DEF",
+            "Americans",
+            7,
+            7,
+            0,
+            0,
+            &rules,
+        )
+        .unwrap();
         let before = sim
             .substrate
             .entities
@@ -388,6 +406,7 @@ fn the_update_tail_drops_a_target_out_of_range() {
     range_drop(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.bombs,
         &mut sim.substrate.call_follow_ups,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -419,6 +438,7 @@ fn the_update_tail_drops_a_target_out_of_range() {
     range_drop(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.bombs,
         &mut sim.substrate.call_follow_ups,
         &sim.substrate.voxel_anims,
         &sim.interner,

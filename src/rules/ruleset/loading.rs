@@ -51,10 +51,24 @@ impl RuleSet {
         );
         let (rules, reads) = crate::rules::ares_switch::record(|| Self::project(processed));
         let mut rules = rules?;
-        rules.ares = processed.ares_inputs().decide(&reads);
-        rules.ares_kept_off = processed.ares_inputs().kept_off(&reads);
-        rules.phobos = crate::rules::phobos_switch::decide(&reads);
-        rules.kratos = processed.kratos_inputs().decide(&reads);
+        // A save from before this PR's master switches has an empty
+        // `phobos_inputs` and no marker. It must keep the answer it was saved
+        // with: its keys still decide, but the new `[General] Ares/Kratos/
+        // Phobos` keys must not turn an extension on behind its back.
+        let has_master_switches = processed.phobos_inputs().saved_with_switches();
+        let ares_global = has_master_switches
+            .then_some(rules.general.ares_enabled)
+            .flatten();
+        let kratos_global = has_master_switches
+            .then_some(rules.general.kratos_enabled)
+            .flatten();
+        let phobos_global = has_master_switches
+            .then_some(rules.general.phobos_enabled)
+            .flatten();
+        rules.ares = processed.ares_inputs().decide(ares_global, &reads);
+        rules.ares_kept_off = processed.ares_inputs().kept_off(ares_global, &reads);
+        rules.phobos = processed.phobos_inputs().decide(phobos_global, &reads);
+        rules.kratos = processed.kratos_inputs().decide(kratos_global, &reads);
         let npatch_inputs = processed.npatch_inputs();
         let npatch_global = rules.general.npatch_enabled;
         rules.npatch = npatch_inputs.decide(npatch_global, &reads);
@@ -985,6 +999,15 @@ impl RuleSet {
         self.general.building_abandoned_sound = ini.section("AudioVisual").and_then(|section| {
             sounds.read_rules_reference(section, "BuildingAbandonedSound", None)
         });
+        if self.ra2() {
+            self.general.building_drop = match source {
+                SoundReferenceSource::Processed(processed) => processed.building_drop(sounds),
+                #[cfg(any(test, feature = "test-support"))]
+                SoundReferenceSource::Fixture(ini) => ini
+                    .section("AudioVisual")
+                    .and_then(|section| sounds.read_rules_reference(section, "BuildingDrop", None)),
+            };
+        }
         self.general.building_damage_sound = ini
             .section("AudioVisual")
             .and_then(|section| sounds.read_rules_reference(section, "BuildingDamageSound", None));
@@ -1389,10 +1412,11 @@ impl RuleSet {
         general.bomb_attach_sound = processed.bomb_attach_sound().map(str::to_owned);
         general.psychic_reveal_activate_sound =
             processed.psychic_reveal_activate_sound().map(str::to_owned);
-        let [gui_build, gui_tab, building_slam] = processed.ui_sounds();
+        let [gui_build, gui_tab, building_slam, building_drop] = processed.ui_sounds();
         general.gui_build_sound = gui_build.map(str::to_owned);
         general.gui_tab_sound = gui_tab.map(str::to_owned);
         general.building_slam = building_slam.map(str::to_owned);
+        general.building_drop = building_drop.map(str::to_owned);
         let (_, color_indexes) = processed.color_add_state();
         general.laser_target_color = color_indexes.laser_target_color();
         general.iron_curtain_color = color_indexes.iron_curtain_color();
@@ -1934,6 +1958,7 @@ impl RuleSet {
             side_ids: country_side_registry.side_ids,
             personalities,
             commander_feedback: crate::rules::personality::parse_commander_feedback(ini),
+            vera_ai: crate::rules::vera_ai::VeraAiRules::built_in(),
             end_game_screens: crate::rules::end_game::parse_end_game_screens(
                 ini,
                 &parse_registry(ini, "EndGameScreens"),
@@ -2172,12 +2197,30 @@ fn project_country_side_registry<'a>(
     let sides = sides.collect::<Vec<_>>();
     let side_ids: Vec<String> = sides.iter().map(|(id, _)| (*id).to_owned()).collect();
     // Every allocated Side owns its Ares extension when the Rules were read
-    // the Ares way, and none does when they were read the stock way.
-    let side_extensions = sides
-        .iter()
-        .map(|(_, extension)| extension.cloned())
-        .collect::<Option<Vec<_>>>()
-        .unwrap_or_default();
+    // the Ares way. A game read the stock way still needs an extra Side's
+    // initialized defaults, so sides 3 and later get one here; the first
+    // three stay empty so their stock getters are unchanged. A stock
+    // three-side game keeps the vector empty, as before.
+    let side_extensions =
+        if sides.iter().any(|(_, extension)| extension.is_some()) || sides.len() > 3 {
+            sides
+                .iter()
+                .enumerate()
+                .map(|(index, (_, extension))| {
+                    extension.cloned().unwrap_or_else(|| {
+                    if index >= 3 {
+                        crate::rules::ares_side_extension::AresSideExtension::extra_side_defaults(
+                            index,
+                        )
+                    } else {
+                        crate::rules::ares_side_extension::AresSideExtension::default()
+                    }
+                })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
     let mut side_indices = HashMap::with_capacity(side_ids.len());
     for (index, id) in side_ids.iter().enumerate() {
         side_indices

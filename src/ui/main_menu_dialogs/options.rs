@@ -125,6 +125,22 @@ pub(crate) fn npatch_label(setting: crate::util::npatch_launch::NpatchSetting) -
     })
 }
 
+/// The `[VERA] Phobos=` list's rows, top to bottom; the first is the default.
+pub(crate) fn phobos_choices() -> Vec<crate::util::phobos_launch::PhobosSetting> {
+    use crate::util::phobos_launch::PhobosSetting;
+    vec![PhobosSetting::Auto, PhobosSetting::On, PhobosSetting::Off]
+}
+
+/// The `[VERA] Phobos=` list's row text.
+pub(crate) fn phobos_label(setting: crate::util::phobos_launch::PhobosSetting) -> String {
+    use crate::util::phobos_launch::PhobosSetting;
+    crate::i18n::tr(match setting {
+        PhobosSetting::Auto => "VERA:PhobosSettingAuto",
+        PhobosSetting::On => "VERA:PhobosSettingOn",
+        PhobosSetting::Off => "VERA:PhobosSettingOff",
+    })
+}
+
 /// A Zoom row: the zoom and the battle's size in game pixels in this window,
 /// what `App::sync_zoom_pass` will give the match.
 pub(crate) fn zoom_label(zoom: Zoom, (width, height): (u32, u32), original_shape: bool) -> String {
@@ -838,6 +854,9 @@ pub(crate) enum LauncherComboId {
     /// The NPatch extension setting, from the next start
     /// (`util::npatch_launch::NpatchSetting`).
     Npatch,
+    /// The Phobos extension setting, from the next start
+    /// (`util::phobos_launch::PhobosSetting`).
+    Phobos,
     /// The `[VERA] GraphicsAPI=` list: the renderer, from the next start;
     /// on the page where it chooses anything ([`HAS_GRAPHICS_API`]).
     GraphicsApi,
@@ -1042,7 +1061,7 @@ pub(crate) enum LauncherCheckboxId {
     CustomEndGameScore,
     CustomEndGameMovie,
     /// A mod's or map's computer commanders play their clips in the radar in
-    /// skirmish (`docs/ini-commander-personalities.md`).
+    /// skirmish (`docs/en/ini-commander-personalities.md`).
     CommanderFeedback,
     DetailedEvaText,
     /// Quick status rows (repair/reload countdowns today, more later).
@@ -1056,10 +1075,14 @@ pub(crate) enum LauncherCheckboxId {
     /// super weapon type instead of one per Super. Default off; the next
     /// timer draw reads it.
     GroupedSuperTimers,
+    /// VERA improvement: computer players play the original game's AI in
+    /// place of VERA AI, a rule switch the next offline scenario reads
+    /// (`rules::personal_rules`, docs/en/vera-ai.md).
+    OriginalAi,
 }
 
 impl LauncherCheckboxId {
-    pub(crate) const COUNT: usize = Self::GroupedSuperTimers as usize + 1;
+    pub(crate) const COUNT: usize = Self::OriginalAi as usize + 1;
 
     /// Whether a toggle publishes: retail's three apply with the accepted
     /// pack (`0x0055FAA0`); VERA's publish each change.
@@ -1178,12 +1201,14 @@ pub(crate) const ROWS: &[Row] = {
             Checkbox(BuildingProductionQueue),
             "BuildingProductionQueue"
         ),
+        row!(Gameplay, Checkbox(OriginalAi), "OriginalAI"),
         row!(Gameplay, Checkbox(AutoRepair), "AutoRepair"),
         #[cfg(target_os = "android")]
         row!(Gameplay, Checkbox(Ra2Mode), "Ra2Mode"),
         row!(Gameplay, List(Ares), "AresSetting"),
         row!(Gameplay, List(Kratos), "KratosSetting"),
         row!(Extensions, List(Npatch), "NPatchSetting"),
+        row!(Extensions, List(Phobos), "PhobosSetting"),
         row!(
             Gameplay,
             Checkbox(CustomEndGameBanner),
@@ -1399,6 +1424,8 @@ pub(crate) enum LauncherOptionsEvent {
     /// Played from the next start.
     KratosSelected(crate::util::kratos_launch::KratosSetting),
     NpatchSelected(crate::util::npatch_launch::NpatchSetting),
+    /// Played from the next start.
+    PhobosSelected(crate::util::phobos_launch::PhobosSetting),
     /// The `[VERA] GraphicsAPI=` list's pick, read at the next start.
     GraphicsApiSelected(GraphicsApi),
     ColorVisionModeSelected(ColorVisionMode),
@@ -1468,6 +1495,7 @@ pub(crate) struct LauncherOptionsValues {
     pub(crate) ares: crate::util::ares_launch::AresSetting,
     pub(crate) kratos: crate::util::kratos_launch::KratosSetting,
     pub(crate) npatch: crate::util::npatch_launch::NpatchSetting,
+    pub(crate) phobos: crate::util::phobos_launch::PhobosSetting,
     /// The Graphics API list's choice; it applies from the next start.
     pub(crate) graphics_api: GraphicsApi,
     pub(crate) color_vision: ColorVisionMode,
@@ -1503,6 +1531,7 @@ impl Default for LauncherOptionsValues {
             ares: Default::default(),
             kratos: Default::default(),
             npatch: Default::default(),
+            phobos: Default::default(),
             graphics_api: GraphicsApi::default(),
             color_vision: ColorVisionMode::default(),
             hd_look: HdLook::default(),
@@ -1945,6 +1974,7 @@ impl OptionsDialogState {
             E::AresSelected(setting) => v.ares = *setting,
             E::KratosSelected(setting) => v.kratos = *setting,
             E::NpatchSelected(setting) => v.npatch = *setting,
+            E::PhobosSelected(setting) => v.phobos = *setting,
             E::GraphicsApiSelected(api) => v.graphics_api = *api,
             E::ColorVisionModeSelected(mode) => v.color_vision = *mode,
             E::HdLookSelected(look) => v.hd_look = *look,

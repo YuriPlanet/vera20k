@@ -4,7 +4,7 @@
 //! visit discards any advertisement whose name matches the local one. Two peers
 //! left at the default therefore never see each other's games — and the Android
 //! build has no text input to change the name with yet (the IME note in
-//! `docs/android.md` records that P6 keeps text entry open).
+//! `docs/en/android.md` records that P6 keeps text entry open).
 //!
 //! The activity hands over the last three hex digits of the Android ID, so the
 //! default handle becomes `[New Player]-1A2`: the stock-looking name, unique per

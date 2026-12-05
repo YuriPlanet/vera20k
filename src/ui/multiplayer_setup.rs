@@ -49,7 +49,7 @@ pub(crate) const SEAT_MENU: u16 = 0x7F0F;
 /// room holds, spectators too.
 pub(crate) const ROOM_SIZE: u16 = 0x7F10;
 /// VERA-only, in an online room: Lobby, to the public lobby while the room
-/// goes on hidden (docs/lobby-protocol.md "Visiting the lobby").
+/// goes on hidden (docs/en/lobby-protocol.md "Visiting the lobby").
 pub(crate) const LOBBY: u16 = 0x7F16;
 pub(crate) const CAMPAIGN_SERIES: u16 = 0x7F17;
 pub(crate) const CAMPAIGN_STAGE: u16 = 0x7F18;
@@ -971,6 +971,7 @@ pub(crate) struct SetupView {
     /// The team header `0x794`; hidden in a clan room.
     pub(crate) team_header: bool,
     pub(crate) accept_enabled: bool,
+    pub(crate) start_rules_ready: bool,
     pub(crate) start_requested: bool,
     pub(crate) combos: Vec<SetupCombo>,
     pub(crate) trackbars: Vec<SetupTrackbar>,
@@ -1047,7 +1048,7 @@ impl SetupView {
         match id {
             BACK | CHAT | CHAT_LOG | GAME_OPTIONS => true,
             LOBBY => self.lobby_enabled,
-            START => self.dialog.host,
+            START => self.dialog.host && self.start_rules_ready,
             CHOOSE_MAP => self.dialog.host && !self.campaign,
             PAGE => self.dialog.wol(),
             PREVIOUS_ROWS => self.first_row > 0,
@@ -2875,6 +2876,15 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_host_can_start_after_its_room_rules_are_loaded() {
+        let mut view = vera_room_view();
+        view.start_rules_ready = false;
+        assert!(!view.enabled(START));
+        view.start_rules_ready = true;
+        assert!(view.enabled(START));
+    }
+
     /// VERA's online room for its host, with nothing in it.
     fn vera_room_view() -> SetupView {
         SetupView {
@@ -2890,6 +2900,7 @@ mod tests {
             short_game_locked: false,
             team_header: true,
             accept_enabled: false,
+            start_rules_ready: true,
             start_requested: false,
             combos: Vec::new(),
             trackbars: Vec::new(),

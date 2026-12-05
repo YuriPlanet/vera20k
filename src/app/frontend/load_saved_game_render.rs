@@ -6,57 +6,72 @@
 
 use anyhow::Result;
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::main_menu_shell_render as main_menu;
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, encode_family_page, family_art_ready, page_panel_state,
 };
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::skirmish_shell_render::gui_paint::ButtonArt;
 use crate::app::frontend::skirmish_shell_render::{paint_saved_browser, push_saved_browser_box};
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::hud_paint::Material;
 use crate::render::movie_backdrop::WidePage;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::skirmish_shell::saved_seed_browser::BROWSER_DIALOG;
 use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
 
 /// Paint `0xB7`. Returns `false` when the shell chrome is missing.
-pub(crate) fn render_load_saved_game_page(
+pub(crate) fn render_load_saved_game_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
-    if frontend.load_saved_game.is_none()
-        || !family_art_ready(
-            renderer,
-            frontend,
-            process_assets,
-            &persistence.options_profile,
-        )
+    if saved_games.browser().is_none()
+        || !family_art_ready(renderer, shell_art, process_assets, settings)
     {
         return Ok(false);
     }
-    let layout =
-        crate::app::frontend::shell_layout::load_saved_game_layout(&renderer.gpu, frontend);
+    let layout = crate::app::frontend::shell_layout::load_saved_game_layout(
+        &renderer.gpu,
+        saved_games,
+        shell_layout,
+    );
     let panel = page_panel_state(
+        shell_art,
         frontend,
-        process_assets,
+        strings,
         ShellSlideKind::LoadSavedGame,
         false,
-        |frontend| crate::app::App::load_saved_game_status_key(frontend.load_saved_game.as_ref()),
+        |_| crate::app::App::load_saved_game_status_key(saved_games.browser()),
         layout.page.status_help,
     );
     let leaving = panel.leaving;
-    let Some(browser) = frontend.load_saved_game.as_ref() else {
+    let Some(browser) = saved_games.browser() else {
         return Ok(false);
     };
     // The browser's own Load and Back are the column's buttons; a message
@@ -66,10 +81,15 @@ pub(crate) fn render_load_saved_game_page(
     let ui = &browser.ui;
     frame.buttons = ui.root_in(BROWSER_DIALOG).map(|root| (ui.gui(), root));
     frame.backdrop = !layout.page.is_wide();
-    frame.wide =
-        main_menu::wide_still_draws(renderer, frontend, &layout.page, WidePage::LoadGame);
+    frame.wide = main_menu::wide_still_draws(
+        renderer,
+        shell_art,
+        frontend,
+        &layout.page,
+        WidePage::LoadGame,
+    );
     if !leaving && layout.page.is_wide() {
-        let backing = main_menu::wide_list_backing(frontend, layout.list_window);
+        let backing = main_menu::wide_list_backing(shell_art, layout.list_window);
         frame.under.extend(backing);
     } else if !leaving {
         let geometry = ShellListGeometry::new(
@@ -86,23 +106,29 @@ pub(crate) fn render_load_saved_game_page(
     let mut over = paint_saved_browser(
         &platform.ime,
         &renderer.bit_font,
-        frontend,
-        match_state,
-        process_assets,
-        frontend.skirmish_shell_chrome.as_ref(),
+        shell_art,
+        dialogs,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        strings,
+        shell_art.skirmish_chrome(),
         &layout.browser,
         browser,
         ButtonArt::Host,
         !leaving,
     );
-    let atlas = frontend.skirmish_shell_chrome.as_ref();
+    let atlas = shell_art.skirmish_chrome();
     over.draw(Material::Controls, |sprites, texts| {
         push_saved_browser_box(
             &platform.ime,
             &renderer.bit_font,
-            frontend,
-            match_state,
-            process_assets,
+            shell_art,
+            dialogs,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            strings,
             atlas,
             &layout.browser,
             browser,
@@ -115,10 +141,18 @@ pub(crate) fn render_load_saved_game_page(
     encode_family_page(
         platform,
         renderer,
+        shell_art,
         frontend,
+        movie_player,
+        movies,
+        dialogs,
+        shell_layout,
         match_state,
-        process_assets,
-        persistence,
+        rules_source,
+        shell_rules,
+        strings,
+        settings,
+        saved_games,
         encoder,
         destination,
         frame,

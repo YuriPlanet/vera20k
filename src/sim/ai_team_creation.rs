@@ -191,7 +191,9 @@ pub(crate) fn update_team_creation(
         );
     }
     if let Some(house) = sim.houses.get_mut(&owner) {
-        let delay = house.difficulty_value(&rules.general.team_delays);
+        // VERA improvement: a house that plays VERA AI restarts on VERA AI's
+        // own `TeamDelays=` (docs/en/vera-ai.md).
+        let delay = house.difficulty_value(house.ai_rules(rules).team_delays());
         // A commander's `TeamDelayPercent=` re-paces every round after the
         // first. Reading it here instead of caching it on the house keeps the
         // personality in rules, where every client already agrees on it, and
@@ -284,8 +286,11 @@ pub(crate) fn select_team_types_with(
     let enemy = house.enemy_house();
     let ratio = house.team_creation().ratio;
     let triggers_active = house.ai_activation().ai_triggers_active;
-    let team_cap = house.difficulty_value(&rules.general.total_ai_team_cap);
-    let max_defensive = house.difficulty_value(&rules.general.maximum_ai_defensive_teams);
+    // VERA improvement: VERA AI's own caps for a house that plays it
+    // (docs/en/vera-ai.md).
+    let ai = house.ai_rules(rules);
+    let team_cap = house.difficulty_value(ai.total_ai_team_cap());
+    let max_defensive = house.difficulty_value(ai.maximum_ai_defensive_teams());
     let mut picked = Vec::new();
     let roll = draw(sim, 1, 100);
     if roll <= ratio && triggers_active {
@@ -466,9 +471,11 @@ fn draw_ai_trigger(
 ///   `0x005095D0`).
 /// Ares `AITriggerTypeClass_ConditionMet_SideIndex @ 0x1002F2D0` accepts
 /// every registered side: 0 is unrestricted, otherwise token-1 must equal the
-/// house's side index. Any other game keeps the stock three-token domain.
-fn side_admits(trigger_side: i32, house_side: i32, ares: bool) -> bool {
-    if ares {
+/// house's side index. NPatch uses that same mapping without Ares; NPatch
+/// supplies the extra Side registry. A game with neither extension keeps the
+/// stock three-token domain.
+fn side_admits(trigger_side: i32, house_side: i32, ares: bool, npatch: bool) -> bool {
+    if ares || npatch {
         trigger_side == 0 || house_side == trigger_side - 1
     } else {
         match trigger_side {
@@ -543,7 +550,8 @@ fn is_eligible(
         enemy.is_some(),
         rules.general.use_min_defense_rule,
         defense_teams,
-        house.difficulty_value(&rules.general.minimum_ai_defensive_teams),
+        // VERA improvement: VERA AI's own floor (docs/en/vera-ai.md).
+        house.difficulty_value(house.ai_rules(rules).minimum_ai_defensive_teams()),
         base_defense,
         defense_full,
     );
@@ -552,6 +560,11 @@ fn is_eligible(
     }
     let global = trigger.source == TeamAiDefinitionSource::FixedAimd;
     if global && session.ignore_global_ai_triggers() {
+        return false;
+    }
+    // VERA improvement: VERA AI's commander leads the house's army in place
+    // of the global AI teams (`sim::vera_commander`).
+    if global && house.plays_commander() {
         return false;
     }
     if !trigger.enabled {
@@ -573,8 +586,12 @@ fn is_eligible(
             }
         }
     }
-    if !side_admits(trigger.side, house.side_index(), rules.ares_form())
-        || house.tech_level() < trigger.threshold
+    if !side_admits(
+        trigger.side,
+        house.side_index(),
+        rules.ares_form(),
+        rules.npatch(),
+    ) || house.tech_level() < trigger.threshold
     {
         return false;
     }

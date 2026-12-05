@@ -13,7 +13,7 @@
 //! replays it.
 //! Action 56 adapts the author's ra2-mono QueryTeamSuperweaponProgress and
 //! primary-House/building-selector regression under VERA's GPLv3, reusing the
-//! existing shared owners. See `docs/script-action-56.md` for source mapping;
+//! existing shared owners. See `docs/en/script-action-56.md` for source mapping;
 //! the added authored regressions are not native-execution goldens.
 //!
 //! RESIDUALS:
@@ -226,6 +226,7 @@ impl Simulation {
                         self.playfield_bounds(),
                         self.playfield_size_height(),
                         &mut self.substrate,
+                        &self.bombs,
                         &self.interner,
                         &self.type_tech_levels,
                         &self.terrain_objects,

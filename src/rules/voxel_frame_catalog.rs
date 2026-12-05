@@ -105,7 +105,7 @@ pub fn voxel_image_id(type_id: &str, rules: Option<&RuleSet>) -> String {
         Some(retained) => retained.to_owned(),
         None => {
             let rules_image = object.map_or(type_id, |object| object.image.as_str());
-            if rules.general.art_image_swap {
+            if rules.phobos() && rules.general.art_image_swap {
                 rules.art().resolve_effective_image_id(type_id, rules_image)
             } else {
                 rules_image.to_owned()

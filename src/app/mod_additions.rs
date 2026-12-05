@@ -4,7 +4,7 @@
 //! VERA-only. gamemd reads one map file; launchers merged such option files
 //! into the map they handed the game. Here a player puts the file, as its
 //! author ships it, in a folder of its own in `Mods` and picks that folder as
-//! the mod (docs/modding.md). The folder counts only while it holds nothing
+//! the mod (docs/en/modding.md). The folder counts only while it holds nothing
 //! else the game reads: besides INI files the game has no use for, only notes
 //! and pictures ([`NOTES`]), subfolders, VERA's own files
 //! ([`mod_files::uncompared`]) and what systems leave there

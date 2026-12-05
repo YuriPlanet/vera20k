@@ -119,6 +119,8 @@ impl HeadlessScenario {
             handle: None,
             difficulty: crate::sim::house_state::HouseDifficulty::Normal,
             commander: None,
+            original_ai: false,
+            previous_vera: false,
         };
         let runtime = &mut self.runtime;
         crate::sim::scenario_bootstrap::populate_launch_houses(
@@ -257,6 +259,9 @@ pub(crate) fn load_replay_start(
     let mut assets = AssetManager::new(retail_dir, MediaArchiveMode::STOCK_DIGITAL)?;
     if matches!(launch, HeadlessLaunch::Slots(_)) {
         assets = assets.with_ini_roots(&Default::default())?;
+    }
+    if let Some(recorded) = &startup.room_inis {
+        assets.room_inis = Some(std::sync::Arc::new(recorded.bind(&assets)?));
     }
     load_with_inputs(
         retail_dir,
@@ -492,7 +497,7 @@ pub fn load_with_mod_module(
 }
 
 /// Test builds: [`load_session`] with the mod folder `mod_dir` selected, its
-/// files read as if copied on top of the installation (`docs/modding.md`):
+/// files read as if copied on top of the installation (`docs/en/modding.md`):
 /// its `rulesmd.ini` is the rules root, its `rules.wasm` the mod's module
 /// (`on_rules` runs while the rules are processed) and a map file in it is
 /// found by name before the installation's.
@@ -3516,6 +3521,156 @@ mod launch_alliance_tests {
         assert!(
             !sim.house_alliances()
                 .is_allied(sim.interner(), neutral, human)
+        );
+    }
+}
+
+#[cfg(all(test, tests_scenario))]
+mod special_house_type_tests {
+    use super::{battle_session, load_session};
+    use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchTeam};
+
+    /// `map` (Latin-1 text) as a survival map writes it: its `[Neutral]`
+    /// names `Country=Russians` and `MultiplayPassive=no`, the first
+    /// `[Structures]` building is Neutral's, and its type is made
+    /// significant, so it keeps Neutral alive. Returns the type.
+    fn as_survival_map(map: &str) -> (String, String) {
+        let mut section = String::new();
+        let mut building = None;
+        for line in map.lines() {
+            let line = line.trim();
+            if line.starts_with('[') {
+                section = line.to_ascii_lowercase();
+            } else if section == "[structures]" && building.is_none() {
+                building = line
+                    .split_once('=')
+                    .and_then(|(_, value)| value.split(',').nth(1))
+                    .map(str::to_owned);
+            }
+        }
+        let building = building.expect("the map places a building");
+        let building_header = format!("[{}]", building.to_ascii_lowercase());
+        let (mut out, mut section) = (String::new(), String::new());
+        let (mut neutral_seen, mut building_seen, mut moved) = (false, false, false);
+        for line in map.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') {
+                section = trimmed.to_ascii_lowercase();
+                out.push_str(trimmed);
+                out.push('\n');
+                if section == "[neutral]" {
+                    neutral_seen = true;
+                    out.push_str("Country=Russians\nMultiplayPassive=no\n");
+                }
+                if section == building_header {
+                    building_seen = true;
+                    out.push_str("Insignificant=no\n");
+                }
+                continue;
+            }
+            let key = trimmed
+                .split_once('=')
+                .map(|(key, _)| key.trim().to_ascii_lowercase());
+            match key.as_deref() {
+                Some("country" | "multiplaypassive") if section == "[neutral]" => continue,
+                Some("insignificant") if section == building_header => continue,
+                Some(_) if section == "[structures]" && !moved => {
+                    moved = true;
+                    let (key, value) = trimmed.split_once('=').unwrap();
+                    let (_, rest) = value.split_once(',').unwrap();
+                    out.push_str(&format!("{key}=Neutral,{rest}\n"));
+                    continue;
+                }
+                _ => {}
+            }
+            out.push_str(trimmed);
+            out.push('\n');
+        }
+        if !neutral_seen {
+            out.push_str("[Neutral]\nCountry=Russians\nMultiplayPassive=no\n");
+        }
+        if !building_seen {
+            out.push_str(&format!("[{building}]\nInsignificant=no\n"));
+        }
+        (out, building)
+    }
+
+    /// Skirmish `CreateHouses` builds Neutral from the "Neutral" HouseType
+    /// (`HouseTypeClass::FindIndexOfName @ 0x005117D0` at `0x006882E6`); a
+    /// map House's `Country=` is read only by the campaign reader
+    /// (`HouseClass::Read_INI`, `0x005009FD`). Survival maps (Survive It,
+    /// the RAZER maps) name `Country=Russians` there and turn
+    /// `MultiplayPassive=` off to make Neutral their enemy. Built as
+    /// Russians, Neutral took that name, its buildings found no owner, and
+    /// the empty House lost at frame 1: a human teamed with an AI then won
+    /// at once. Neutral must keep its type and buildings and stay in play.
+    #[test]
+    fn a_survival_maps_neutral_keeps_its_type_buildings_and_place_in_the_match() {
+        let Some((root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        let retail = assets.get_ref("XMP29U2.MAP").expect("retail XMP29U2.MAP");
+        let text: String = retail.iter().map(|&byte| char::from(byte)).collect();
+        let (survival, building) = as_survival_map(&text);
+        let roster = crate::map::houses::parse_house_roster(
+            &crate::rules::ini_parser::IniFile::from_str(&survival),
+            &[],
+            None,
+        );
+        assert_eq!(
+            roster
+                .houses
+                .iter()
+                .find(|house| house.name.eq_ignore_ascii_case("Neutral"))
+                .and_then(|house| house.country.as_deref()),
+            Some("Russians"),
+            "the map's own [Neutral] names another Country"
+        );
+        let path = std::env::temp_dir().join(format!(
+            "vera20k-survival-neutral-{}.map",
+            std::process::id()
+        ));
+        std::fs::write(&path, survival.chars().map(|c| c as u8).collect::<Vec<_>>()).unwrap();
+        let map = path.to_str().unwrap();
+        let mut session = battle_session(map, &[(LaunchCountry::Russia, AiDifficulty::Easy)]);
+        session.humans[0].slot.team = LaunchTeam::Team(0);
+        session.opponents[0].team = LaunchTeam::Team(0);
+        let loaded = load_session(&root, map, 0x1234_5678, session);
+        let _ = std::fs::remove_file(&path);
+        let mut scene = loaded.unwrap();
+
+        let sim = scene.sim();
+        let neutral = sim.interner().get("Neutral").expect("Neutral House");
+        let player = sim.session().current_house().expect("local House");
+        let house = &sim.houses()[&neutral];
+        assert_eq!(
+            house
+                .country()
+                .map(|country| sim.interner().resolve(country)),
+            Some("Neutral")
+        );
+        assert!(
+            !house.multiplay_passive(),
+            "the map's [Neutral] rules still make Neutral an enemy"
+        );
+        assert!(
+            sim.entities().values().any(|entity| {
+                entity.category() == crate::map::entities::EntityCategory::Structure
+                    && entity.owner() == neutral
+                    && sim.interner().resolve(entity.type_ref()) == building
+            }),
+            "Neutral's {building} is placed"
+        );
+        // Past frame 1's defeat check and the 90-frame savour delay.
+        while scene.sim().session().binary_frame() < 120 {
+            scene.tick();
+        }
+        let sim = scene.sim();
+        assert!(!sim.houses()[&neutral].is_defeated());
+        assert_eq!(
+            sim.ready_outcome_for_owner(player)
+                .map(|outcome| outcome.kind),
+            None
         );
     }
 }

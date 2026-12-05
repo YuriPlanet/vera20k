@@ -57,6 +57,13 @@ impl ProductionState {
         self.edit_factories().remove_factory(holder);
     }
 
+    /// AbandonProduction's held=NULL (`0x004CA0FF`) of `holder`'s factory,
+    /// after the held object's destructor
+    /// ([`crate::sim::world::CallFollowUp::AbandonTail`]).
+    pub(crate) fn finish_abandon(&mut self, holder: FactoryHolder) {
+        self.edit_factories().finish_abandon(holder);
+    }
+
     /// House Begin_Production (0x004FA350) and forced StartNext (0x004CA60A).
     /// An accepted request spends one order even when it re-arms an idle
     /// factory and its original construction order stays in place.

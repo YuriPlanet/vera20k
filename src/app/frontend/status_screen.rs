@@ -19,12 +19,18 @@ use winit::keyboard::PhysicalKey;
 
 use vera20k_gui::{DialogId, DialogKind, Gui, InputEvent, NodeKind, Prop, UiEvent, Value};
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_pass::{TexturedDraw, encode_sprite_pass};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::precedence::{InputLayer, ModalPage, ScreenPage};
 use crate::app::input::state::MatchInputState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
+use crate::app::startup::Startup;
+use crate::app::strings::Strings;
 use crate::app::{App, AppState, BUILD_STAMP};
 use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
 use crate::render::bit_font::BitFont;
@@ -33,18 +39,20 @@ use crate::render::text_engine::fonts::{BASELINE, CAP_HEIGHT};
 use crate::ui::asset_import::AssetImport;
 use crate::ui::pause_menu::{InGameMenuState, ModalOutcome};
 use crate::ui::shell::geom::RectPx;
+use crate::util::folder_picker::Pick;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Action {
+pub(crate) enum Action {
     Quit,
     BackToMenu,
+    WatchReplay,
     Resume,
     Abort,
     Leave,
     /// Open the import dialog on the startup-failure card.
     ImportAssets,
-    /// Ask the platform for the folder holding the retail installation.
-    ChooseFolder,
+    /// Ask the platform for the retail installation's folder, or a ZIP of it.
+    Choose(Pick),
     /// Leave the import dialog.
     CancelImport,
     /// Dismiss the finished import dialog.
@@ -52,14 +60,16 @@ enum Action {
 }
 
 impl Action {
-    fn label(self, process_assets: &ProcessAssets) -> Cow<'_, str> {
+    fn label(self, strings: &Strings) -> Cow<'_, str> {
         let (key, fallback) = match self {
             // VERA's own words: these cards show before, or without, the
             // game's string table.
             Self::Quit => return crate::i18n::tr("VERA:Quit").into(),
             Self::BackToMenu => return crate::i18n::tr("VERA:BackToMenu").into(),
+            Self::WatchReplay => return crate::i18n::tr("VERA:WatchReplay").into(),
             Self::ImportAssets => return crate::i18n::tr("VERA:ImportGameFiles").into(),
-            Self::ChooseFolder => return crate::i18n::tr("VERA:ChooseFolder").into(),
+            Self::Choose(Pick::Folder) => return crate::i18n::tr("VERA:ChooseFolder").into(),
+            Self::Choose(Pick::Zip) => return crate::i18n::tr("VERA:ChooseZip").into(),
             Self::CancelImport => return crate::i18n::tr("VERA:Cancel").into(),
             Self::CloseImport => return crate::i18n::tr("VERA:Close").into(),
             // The game's own labels, on the in-game cards.
@@ -67,7 +77,7 @@ impl Action {
             Self::Abort => ("GUI:AbortMission", "Abort Mission"),
             Self::Leave => ("GUI:Leave", "Quit"),
         };
-        process_assets.csf_label(key, fallback).into()
+        strings.label(key, fallback).into()
     }
 
     /// Escape's button: the one that backs out of the card.
@@ -78,106 +88,177 @@ impl Action {
         )
     }
 
-    fn commit(self, state: &mut AppState, event_loop: &ActiveEventLoop) {
+    /// Carry out a pressed button ([`handle_event`]'s [`CardEvent::Pressed`]):
+    /// an entry step, since a button can leave the match or its result.
+    pub(crate) fn commit(self, state: &mut AppState, event_loop: &ActiveEventLoop) {
         match self {
             // A startup failure must not write defaults over the retail profile.
             Self::Quit => event_loop.exit(),
             Self::BackToMenu => App::leave_mission_result_screen(state),
-            Self::Resume => App::enter_in_game_menu_state(
-                &mut state.platform,
-                &state.renderer,
-                &mut state.frontend,
-                &mut state.match_state,
-                &state.process_assets,
-                &mut state.audio,
-                &mut state.persistence,
-                InGameMenuState::Closed,
-            ),
-            Self::Abort => App::enter_in_game_menu_state(
-                &mut state.platform,
-                &state.renderer,
-                &mut state.frontend,
-                &mut state.match_state,
-                &state.process_assets,
-                &mut state.audio,
-                &mut state.persistence,
-                InGameMenuState::AbortConfirm,
-            ),
-            Self::Leave => App::apply_in_game_modal_outcome(
-                &mut state.platform,
-                &state.renderer,
-                &state.diag,
-                &mut state.frontend,
-                &mut state.match_state,
-                &state.process_assets,
-                &mut state.audio,
-                &mut state.persistence,
-                ModalOutcome::LeaveMatch { destruct: false },
-            ),
+            Self::WatchReplay => App::watch_result_replay(state),
+            Self::Resume => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                App::enter_in_game_menu_state(
+                    &mut state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.persistence,
+                    &mut state.settings,
+                    InGameMenuState::Closed,
+                )
+            }
+            Self::Abort => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                App::enter_in_game_menu_state(
+                    &mut state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.persistence,
+                    &mut state.settings,
+                    InGameMenuState::AbortConfirm,
+                )
+            }
+            Self::Leave => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                App::apply_in_game_modal_outcome(
+                    &mut state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &state.diag,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.persistence,
+                    &mut state.settings,
+                    ModalOutcome::LeaveMatch { destruct: false },
+                )
+            }
             // The import dialog is self-contained: it owns the step, and the
             // picker itself belongs to the platform (`ui::asset_import`).
             Self::ImportAssets => {
-                state.frontend.asset_import.open();
+                state.startup.asset_import_mut().open();
                 state.platform.window.request_redraw();
             }
-            Self::ChooseFolder => {
-                if !crate::ui::asset_import::choose_folder() {
-                    // The build has no system picker. Say so on the card: a
-                    // button that only writes to the log looks broken.
+            Self::Choose(pick) => {
+                if !crate::ui::asset_import::choose(pick) {
+                    // No system picker opened. Say so on the card: a button
+                    // that only writes to the log looks broken.
+                    let reason = match pick {
+                        Pick::Folder => "VERA:NoFolderPicker",
+                        Pick::Zip => "VERA:NoZipPicker",
+                    };
                     state
-                        .frontend
-                        .asset_import
-                        .fail(crate::i18n::tr("VERA:NoFolderPicker"));
+                        .startup
+                        .asset_import_mut()
+                        .fail(crate::i18n::tr(reason));
                 }
                 state.platform.window.request_redraw();
             }
             Self::CancelImport => {
-                state.frontend.asset_import.press_right();
+                state.startup.asset_import_mut().press_right();
                 if crate::util::folder_picker::cancel_import() {
-                    state.frontend.asset_import.cancel_copy();
+                    state.startup.asset_import_mut().cancel_copy();
                 }
                 state.platform.window.request_redraw();
             }
             Self::CloseImport => {
-                state.frontend.asset_import.close();
+                state.startup.asset_import_mut().close();
                 state.platform.window.request_redraw();
             }
         }
     }
 }
 
+/// A card's buttons, in click order.
 #[derive(Clone, Copy)]
-pub(crate) struct Buttons([Option<Action>; 2]);
+pub(crate) struct Buttons(&'static [Action]);
 
 impl Buttons {
-    pub(crate) const NONE: Self = Self([None, None]);
-    pub(crate) const QUIT: Self = Self([Some(Action::Quit), None]);
-    pub(crate) const BACK_TO_MENU: Self = Self([Some(Action::BackToMenu), None]);
-    pub(crate) const MISSING_MENU: Self = Self([Some(Action::Resume), Some(Action::Abort)]);
-    pub(crate) const ABORT_CONFIRM: Self = Self([Some(Action::Leave), Some(Action::Resume)]);
+    pub(crate) const NONE: Self = Self(&[]);
+    pub(crate) const QUIT: Self = Self(&[Action::Quit]);
+    pub(crate) const BACK_TO_MENU: Self = Self(&[Action::BackToMenu]);
+    pub(crate) const MISSING_MENU: Self = Self(&[Action::Resume, Action::Abort]);
+    pub(crate) const ABORT_CONFIRM: Self = Self(&[Action::Leave, Action::Resume]);
+
+    pub(crate) fn for_result(frontend: &FrontendState) -> Self {
+        if frontend.result_replay.is_some() {
+            Self(&[Action::WatchReplay, Action::BackToMenu])
+        } else {
+            Self::BACK_TO_MENU
+        }
+    }
 
     /// The card that takes input now: render draws the same card from the
     /// same decision (`input::precedence`).
-    fn for_state(
+    fn for_state<R>(
         platform: &crate::app::PlatformState,
         renderer: &RendererState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
+        movie_player: &MoviePlayer<R>,
+        movies: &MoviesPage,
         match_state: &crate::app::match_runtime::state::MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
-        persistence: &crate::app::persistence::PersistenceState,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
+        startup: &Startup,
+        exit: &crate::app::process_exit::ProcessExit,
     ) -> Option<Self> {
         match crate::app::input::precedence::input_layer(
             platform,
             renderer,
+            shell_art,
             frontend,
+            movie_player,
+            movies,
             match_state,
-            persistence,
+            rules,
+            settings,
+            saved_games,
+            exit,
         ) {
             InputLayer::Page(ModalPage::ShellError) => Some(Self::for_shell_error(
-                &frontend.asset_import,
+                startup.asset_import(),
                 process_assets,
             )),
-            InputLayer::Screen(ScreenPage::ResultCard) => Some(Self::BACK_TO_MENU),
+            InputLayer::Screen(ScreenPage::ResultCard) => Some(Self::for_result(frontend)),
             InputLayer::Screen(ScreenPage::InGameCard) => Some(
                 if match_state.match_presentation.in_game_menu == InGameMenuState::AbortConfirm {
                     Self::ABORT_CONFIRM
@@ -190,7 +271,7 @@ impl Buttons {
     }
 
     fn actions(self) -> Vec<Action> {
-        self.0.into_iter().flatten().collect()
+        self.0.to_vec()
     }
 
     /// The startup-failure card: the plain quit, or the import dialog's step
@@ -202,15 +283,17 @@ impl Buttons {
             ImportStep::Closed
                 if crate::ui::asset_import::AVAILABLE && process_assets.manager().is_none() =>
             {
-                Self([Some(Action::ImportAssets), Some(Action::Quit)])
+                Self(&[Action::ImportAssets, Action::Quit])
             }
             ImportStep::Closed => Self::QUIT,
-            ImportStep::ChooseFolder | ImportStep::Failed(_) => {
-                Self([Some(Action::ChooseFolder), Some(Action::CancelImport)])
-            }
-            ImportStep::Copying { .. } => Self([None, Some(Action::CancelImport)]),
+            ImportStep::Choose | ImportStep::Failed(_) => Self(&[
+                Action::Choose(Pick::Folder),
+                Action::Choose(Pick::Zip),
+                Action::CancelImport,
+            ]),
+            ImportStep::Copying { .. } => Self(&[Action::CancelImport]),
             ImportStep::Cancelling => Self::NONE,
-            ImportStep::Done => Self([Some(Action::CloseImport), None]),
+            ImportStep::Done => Self(&[Action::CloseImport]),
         }
     }
 }
@@ -413,20 +496,25 @@ impl CardLayout {
         }
     }
 
-    /// Button rects in click order, centred along the card's foot.
+    /// Button rects in click order, centred along the card's foot. A row wider
+    /// than the text column, such as the import's three buttons on a portrait
+    /// tablet, narrows its buttons to fit; their labels shrink with them.
     fn button_rects(&self, count: usize) -> Vec<RectPx> {
         if count == 0 {
             return Vec::new();
         }
+        let count = count as i32;
         let gap = (12.0 * self.scale).round() as i32;
-        let total = self.button_w * count as i32 + gap * (count as i32 - 1);
+        let column = self.width - self.pad * 2 - gap * (count - 1);
+        let button_w = self.button_w.min(column / count).max(1);
+        let total = button_w * count + gap * (count - 1);
         let x = (self.width - total).max(0) / 2;
         (0..count)
             .map(|index| {
                 RectPx::new(
-                    x + index as i32 * (self.button_w + gap),
+                    x + index * (button_w + gap),
                     self.button_y,
-                    self.button_w,
+                    button_w,
                     self.button_h,
                 )
             })
@@ -457,30 +545,60 @@ pub(crate) fn build_button_glow(gpu: &GpuContext, batch: &BatchRenderer) -> Batc
     batch.create_texture(gpu, &rgba, size, size)
 }
 
-pub(crate) fn handle_event(
-    state: &mut AppState,
+/// What the status card did with a window event.
+pub(crate) enum CardEvent {
+    /// No card takes input now: the event goes on.
+    Passed,
+    /// The card took the event.
+    Taken,
+    /// The card took the event, which fired these buttons (often none): the
+    /// caller commits them in order ([`Action::commit`]), then redraws.
+    Pressed(Vec<Action>),
+}
+
+pub(crate) fn handle_event<R>(
+    platform: &crate::app::PlatformState,
+    renderer: &RendererState,
+    shell_art: &ShellArt,
+    frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
+    startup: &mut Startup,
+    exit: &crate::app::process_exit::ProcessExit,
     event: &WindowEvent,
-    event_loop: &ActiveEventLoop,
-) -> bool {
+) -> CardEvent {
     let Some(buttons) = Buttons::for_state(
-        &state.platform,
-        &state.renderer,
-        &state.frontend,
-        &state.match_state,
-        &state.process_assets,
-        &state.persistence,
+        platform,
+        renderer,
+        shell_art,
+        frontend,
+        movie_player,
+        movies,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        process_assets,
+        settings,
+        saved_games,
+        startup,
+        exit,
     ) else {
-        return false;
+        return CardEvent::Passed;
     };
     let input = match event {
         WindowEvent::CursorMoved { position, .. } => {
             // Match input keeps source pixels even while a card covers a
             // zoomed match; the card maps back through `window_cursor_position`.
             crate::app::state::set_cursor_from_window(
-                &state.platform,
-                &state.renderer,
-                &state.frontend.screen,
-                &mut state.match_state.input,
+                platform,
+                renderer,
+                &frontend.screen,
+                &mut match_state.input,
                 position.x as f32,
                 position.y as f32,
             );
@@ -491,10 +609,9 @@ pub(crate) fn handle_event(
             button: MouseButton::Left,
             ..
         } => {
-            let (x, y) = state
-                .match_state
+            let (x, y) = match_state
                 .input
-                .window_cursor_position(state.renderer.tactical_zoom(&state.frontend.screen));
+                .window_cursor_position(renderer.tactical_zoom(&frontend.screen));
             let (x, y) = (x as i32, y as i32);
             Some(match pressed {
                 ElementState::Pressed => InputEvent::PointerDown {
@@ -511,7 +628,7 @@ pub(crate) fn handle_event(
         }
         WindowEvent::KeyboardInput { event, .. } => {
             if !event.state.is_pressed() || event.repeat {
-                return true;
+                return CardEvent::Taken;
             }
             match event.physical_key {
                 PhysicalKey::Code(code) => {
@@ -520,26 +637,17 @@ pub(crate) fn handle_event(
                 _ => None,
             }
         }
-        WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => return true,
+        WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => return CardEvent::Taken,
         // Focus, resize and close retain the platform lifecycle handler.
-        _ => return false,
+        _ => return CardEvent::Passed,
     };
-    let layout = CardLayout::new(
-        state.renderer.gpu.config.width,
-        state.renderer.gpu.config.height,
-    );
-    let (x, y) = state
-        .match_state
+    let layout = CardLayout::new(renderer.gpu.config().width, renderer.gpu.config().height);
+    let (x, y) = match_state
         .input
-        .window_cursor_position(state.renderer.tactical_zoom(&state.frontend.screen));
-    let card = &mut state.frontend.status_card;
+        .window_cursor_position(renderer.tactical_zoom(&frontend.screen));
+    let card = startup.status_card_mut();
     card.sync(&buttons.actions(), &layout, (x as i32, y as i32));
-    let activated = input.map_or_else(Vec::new, |input| card.input(input));
-    for action in activated {
-        action.commit(state, event_loop);
-    }
-    state.platform.window.request_redraw();
-    true
+    CardEvent::Pressed(input.map_or_else(Vec::new, |input| card.input(input)))
 }
 
 /// Push one solid rectangle.
@@ -647,29 +755,29 @@ impl CardType {
 
 pub(crate) fn render(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    screen: &crate::ui::game_screen::GameScreen,
     input: &MatchInputState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
+    startup: &mut Startup,
     encoder: &mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
     title: &str,
     detail: &str,
     buttons: Buttons,
 ) {
-    apply_import_events(&mut frontend.asset_import);
-    frontend.status_screen_drawn = true;
+    apply_import_events(startup.asset_import_mut());
+    startup.mark_status_drawn();
     // The heading and the buttons are set in capitals, as the Red Alert 2
     // front end sets its own; the message keeps its case to stay readable.
     let title = title.to_uppercase();
-    let layout = CardLayout::new(renderer.gpu.config.width, renderer.gpu.config.height);
+    let layout = CardLayout::new(renderer.gpu.config().width, renderer.gpu.config().height);
     let actions = buttons.actions();
     let labels: Vec<String> = actions
         .iter()
-        .map(|action| action.label(process_assets).to_uppercase())
+        .map(|action| action.label(strings).to_uppercase())
         .collect();
-    let (cursor_x, cursor_y) =
-        input.window_cursor_position(renderer.tactical_zoom(&frontend.screen));
-    let card = &mut frontend.status_card;
+    let (cursor_x, cursor_y) = input.window_cursor_position(renderer.tactical_zoom(screen));
+    let card = startup.status_card_mut();
     card.sync(&actions, &layout, (cursor_x as i32, cursor_y as i32));
     let hovered = card.hovered();
     let button_rects = layout.button_rects(actions.len());
@@ -838,7 +946,8 @@ pub(crate) fn render(
         // largest whole scale under it at which they all fit: a heading-sized
         // label overruns its button. One too long even at 1:1 squeezes as the
         // menus' labels do.
-        let room = layout.button_w as f32 - 8.0 * layout.scale;
+        let button_w = button_rects.first().map_or(layout.button_w, |rect| rect.w);
+        let room = button_w as f32 - 8.0 * layout.scale;
         let face = body.fitting(font, &labels, room);
         for (rect, label) in button_rects.iter().zip(&labels) {
             let fit = font.fit_line(label, (room / face.scale) as u32);
@@ -870,11 +979,11 @@ pub(crate) fn render(
 
     let draws = [
         TexturedDraw {
-            texture: &renderer.status_card_glow,
+            texture: renderer.status_card_glow(),
             instances: glows,
         },
         TexturedDraw {
-            texture: &renderer.status_screen_fill,
+            texture: renderer.status_screen_fill(),
             instances: shapes,
         },
         TexturedDraw {
@@ -882,7 +991,7 @@ pub(crate) fn render(
             instances: text,
         },
     ];
-    let targets = (view, &renderer.depth_view);
+    let targets = (view, renderer.depth_target.view());
     encode_sprite_pass(gpu, batch, encoder, targets, "Utility status card", &draws);
 }
 
@@ -956,10 +1065,16 @@ mod tests {
 
     #[test]
     fn buttons_sit_clear_of_the_frame() {
-        let layout = CardLayout::new(1920, 1080);
-        for rect in layout.button_rects(2) {
-            assert!(rect.y + rect.h <= layout.height - layout.margin);
-            assert!(rect.x >= layout.margin);
+        // The import's three buttons on a portrait tablet (Android 16 ignores
+        // the manifest's landscape there) would run past the right edge at
+        // their full width.
+        for (width, height, count) in [(1920, 1080, 2), (2400, 3392, 3)] {
+            let layout = CardLayout::new(width, height);
+            for rect in layout.button_rects(count) {
+                assert!(rect.y + rect.h <= layout.height - layout.margin);
+                assert!(rect.x >= layout.margin, "{width}x{height}: {rect:?}");
+                assert!(rect.x + rect.w <= layout.width - layout.margin);
+            }
         }
     }
 

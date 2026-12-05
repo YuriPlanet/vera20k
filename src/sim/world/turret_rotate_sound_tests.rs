@@ -615,6 +615,7 @@ fn turret_rotate_sound_matches_native_control_corpus() {
                 if call["call"] == "coordinate" || call["call"] == "play" {
                     let world = looping_sound_owner_coord(
                         &sim.substrate.entities,
+                        &sim.bombs,
                         &sim.substrate.anims,
                         sim.map.resolved_terrain.as_ref(),
                         turret_rotate_sound_owner(id),

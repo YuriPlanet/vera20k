@@ -45,13 +45,13 @@ use crate::sim::movement::jumpjet_movement::jumpjet_flight::{
 use crate::sim::movement::jumpjet_movement::jumpjet_stop_moving;
 use crate::sim::movement::jumpjet_movement::{
     installed_jumpjet_runtime, publish_owner_runtime, reclaim_owner_runtime,
-    reinstall_jumpjet_runtime,
 };
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::RawCellKey;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::lifecycle::discover_techno;
 use crate::sim::world::lifecycle::techno_discovered_by_viewer;
 use crate::sim::world::object_entry::mover_can_enter;
 use crate::sim::world::planning::planning_start_actor;
@@ -201,7 +201,22 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             let context =
                 super::UninitContext::new(self.rules).with_effects(&mut self.frame_effects);
             publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
-            self.sim.discover_techno(id, player, context);
+            discover_techno(
+                &mut self.sim.substrate.entities,
+                &mut self.sim.substrate.call_follow_ups,
+                &self.sim.interner,
+                &self.sim.session,
+                &self.sim.object_placement_scope,
+                &mut self.sim.houses,
+                &mut self.sim.power_states,
+                &self.sim.trigger_runtime,
+                id,
+                player,
+                context,
+            );
+            // What the discovery left reads the published runtime.
+            self.sim
+                .apply_call_follow_ups(self.rules, &mut self.frame_effects);
             reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
             if !self.has_installed_jumpjet() {
                 break;
@@ -920,13 +935,11 @@ impl JumpjetFlightHost for CruiseHost<'_> {
     fn crush_below(&mut self, runtime: &mut JumpjetRuntime) -> bool {
         let rules = self.rules;
         let id = self.stable_id;
-        let registry = Some(self.rules.overlay_registry());
         let frame_effects = &mut self.frame_effects;
         publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
-        let impact = self.sim.dropped_impact(id, rules, registry, frame_effects);
+        let crash = self.sim.dropped_impact(id, rules, frame_effects);
         reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
-        self.bridge_state_changed |= impact.bridge_state_changed;
-        impact.crash
+        crash
     }
     fn jumpjet_type(&self) -> bool {
         self.object_type().is_some_and(|object| object.jumpjet)
@@ -1028,9 +1041,10 @@ fn jumpjet_locomotor(entity: &crate::sim::game_entity::GameEntity) -> bool {
 }
 
 /// Process's discovery probe (`0x0054B112..0x0054B166`): the player
-/// (`0x00A83D4C`) discovers (vt+0x198, [`Simulation::discover_techno`]) another
-/// house's object it has not discovered (`+0x41B`) whose Location is not
-/// shrouded on its map (`MapClass::IsShrouded @ 0x00586360`). So an enemy
+/// (`0x00A83D4C`) discovers (vt+0x198,
+/// [`super::lifecycle::discover_techno`]) another house's object it has
+/// not discovered (`+0x41B`) whose Location is not shrouded on its map
+/// (`MapClass::IsShrouded @ 0x00586360`). So an enemy
 /// jumpjet flying into ground the player has mapped is discovered there;
 /// a Jumpjet's PerCell runs only at touchdown. Outside a campaign a Cell
 /// put (`0x0047E953..0x0047E9DC`, [`super::lifecycle::leave_player_discovery`]) has
@@ -1172,35 +1186,28 @@ pub(crate) fn airborne_jumpjet_bound_for(
         .min()
 }
 
-impl Simulation {
-    /// Process54AEC0 through the one private instance and live owner callbacks.
-    pub(crate) fn tick_jumpjet_cruise_one(
-        &mut self,
-        stable_id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<Option<AirMovementTickStats>, super::FrameAdvanceError> {
-        if !self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(jumpjet_locomotor)
-        {
-            return Ok(None);
-        }
-        let Some(mut runtime) = installed_jumpjet_runtime(&self.substrate.entities, stable_id)
-        else {
-            return Ok(None);
-        };
-        let stats = cruise_process(self, &mut runtime, stable_id, rules, frame_effects);
-        reinstall_jumpjet_runtime(&mut self.substrate.entities, stable_id, runtime);
-        stats.map(Some)
+/// Process54AEC0's admission for the one private instance: an active
+/// Jumpjet locomotor answers the working copy of its installed instance
+/// ([`installed_jumpjet_runtime`]). The caller runs [`cruise_process`] on
+/// it with the live owner callbacks, then puts it back
+/// ([`reinstall_jumpjet_runtime`]) whatever Process answers.
+///
+/// [`reinstall_jumpjet_runtime`]: crate::sim::movement::jumpjet_movement::reinstall_jumpjet_runtime
+#[must_use = "the copy owes `cruise_process`, then `reinstall_jumpjet_runtime`"]
+pub(crate) fn jumpjet_cruise_runtime(
+    entities: &EntityStore,
+    stable_id: u64,
+) -> Option<JumpjetRuntime> {
+    if !entities.get(stable_id).is_some_and(jumpjet_locomotor) {
+        return None;
     }
+    installed_jumpjet_runtime(entities, stable_id)
 }
 
 /// One Jumpjet Process (`0x0054AEC0`) on the working copy of `stable_id`'s
-/// installed instance ([`installed_jumpjet_runtime`]).
-fn cruise_process(
+/// installed instance ([`jumpjet_cruise_runtime`]), which the
+/// caller puts back afterwards, on an error too.
+pub(in crate::sim::world) fn cruise_process(
     sim: &mut Simulation,
     runtime: &mut JumpjetRuntime,
     stable_id: u64,

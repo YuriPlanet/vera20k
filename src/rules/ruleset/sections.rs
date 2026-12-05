@@ -211,8 +211,21 @@ pub struct GeneralBuildingTypes {
     pub nod_regular_power: Option<String>,
     /// `NodAdvancedPower=` (`Rules+0x8A4`).
     pub nod_advanced_power: Option<String>,
-    /// `ThirdPowerPlant=` (`Rules+0x8A8`).
+    /// NPatch `ThirdPowerPlant=` (`Rules+0x8A8`).
     pub third_power_plant: Option<String>,
+    /// NPatch's side-indexed gate lists for sides 2 and later. Each entry is
+    /// indexed by the native Side index; an empty token means that side has no
+    /// gate in this slot.
+    pub side_gate_one: Vec<Option<String>>,
+    pub side_gate_two: Vec<Option<String>>,
+    /// NPatch `[General] OverlayWalls=`: entries are indexed by Side; the
+    /// first four are the GDI, Nod, third and fourth side wall overlays and
+    /// later entries extend the same mapping to later sides. All entries also
+    /// answer ordinary wall queries. Empty keeps the stock overlay choices.
+    pub overlay_walls: Vec<u8>,
+    /// NPatch `[General] PlayableCountries=`: the highest Country index a
+    /// Random draw may reach. `None` keeps the stock `9`.
+    pub playable_countries: Option<u32>,
 }
 
 impl GeneralBuildingTypes {
@@ -234,6 +247,48 @@ impl GeneralBuildingTypes {
                 name.as_deref()
                     .is_some_and(|name| name.eq_ignore_ascii_case(type_id))
             })
+    }
+
+    /// NPatch `SideGateOne=`/`SideGateTwo=`: the side-indexed gate lists.
+    pub fn stands_on_side_wall(&self, side: usize, type_id: &str) -> bool {
+        [
+            self.gate_for_side(side, false),
+            self.gate_for_side(side, true),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|name| name.eq_ignore_ascii_case(type_id))
+    }
+
+    fn gate_for_side(&self, side: usize, second: bool) -> Option<&str> {
+        let listed = if second {
+            &self.side_gate_two
+        } else {
+            &self.side_gate_one
+        };
+        listed.get(side).and_then(Option::as_deref)
+    }
+
+    /// NPatch `OverlayWalls=` side mapping: entries are indexed by Side;
+    /// missing entries fall back to the stock GAWALL, NAWALL, Yuri wall and
+    /// fourth wall choices.
+    pub fn wall_overlay_for_side(&self, side: usize) -> u8 {
+        const DEFAULTS: [u8; 4] = [2, 26, 243, 250];
+        self.overlay_walls
+            .get(side)
+            .copied()
+            .unwrap_or(DEFAULTS[side.min(3)])
+    }
+
+    /// NPatch's effective wall-overlay set: the configured `OverlayWalls=`
+    /// list, or the stock fourth-side-aware defaults when the key is absent.
+    pub fn is_wall_overlay(&self, overlay_id: u8) -> bool {
+        if self.overlay_walls.is_empty() {
+            const DEFAULTS: [u8; 4] = [2, 26, 243, 250];
+            DEFAULTS.contains(&overlay_id)
+        } else {
+            self.overlay_walls.contains(&overlay_id)
+        }
     }
 }
 

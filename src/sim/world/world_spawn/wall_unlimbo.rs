@@ -12,6 +12,7 @@ use crate::map::overlay_mark::{
 };
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::{overlay_types::OverlayTypeRegistry, ruleset::RuleSet};
+use crate::sim::combat::TargetKind;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::{ground_pose, infantry_entry::InfantryEntryArgs};
 use crate::sim::occupancy::CellObjectMember;
@@ -21,9 +22,87 @@ use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::shroud_refresh::fog_viewers;
 use crate::sim::world::shroud_refresh::sight_height_grid;
 use crate::sim::world::shroud_refresh::sight_reveal_config;
+use crate::sim::world::world_commands::begin_wall_sale;
 use crate::sim::world::{FrameEffects, UninitContext};
 
 impl Simulation {
+    /// Building440F6C..44115E and Building445AE1..445C73 update the ends
+    /// of the configured gates and the four sides of a wall tower.
+    pub(in crate::sim::world) fn refresh_building_walls(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        removing: bool,
+    ) {
+        use crate::sim::cell_kernel::WallBuildingRoles;
+        use crate::sim::overlay_grid::{WallPointerTarget, refresh_wall_connections};
+        use crate::sim::world::SimulationWallRuntimeHost;
+
+        let Some(building) = self
+            .substrate
+            .entities
+            .get(id)
+            .filter(|entity| entity.category() == EntityCategory::Structure)
+        else {
+            return;
+        };
+        let Some(type_id) = self.interner.try_resolve(building.type_ref()) else {
+            return;
+        };
+        let roles = WallBuildingRoles::for_type(rules, type_id);
+        let east_west_gate = roles.gdi_ew || roles.nod_ew;
+        let north_south_gate = roles.gdi_ns || roles.nod_ns;
+        if !(roles.tower || east_west_gate || north_south_gate) {
+            return;
+        }
+        let origin = (building.position.rx() as i16, building.position.ry() as i16);
+        let playfield_bounds = self.playfield_bounds();
+        let (Some(grid), Some(terrain)) = (
+            self.map.overlay_grid.as_mut(),
+            self.map.resolved_terrain.as_mut(),
+        ) else {
+            return;
+        };
+        let origin = if removing {
+            origin
+        } else {
+            terrain.native_cell_coord(terrain.native_cell_identity(origin))
+        };
+        let registry = rules.overlay_registry();
+        let mut host = SimulationWallRuntimeHost {
+            buildings: self.substrate.wall_buildings(&self.interner, rules),
+            dirty_cells: &mut self.dirty_cells,
+            zone_grid: &mut self.map.zone_grid,
+            path_grid: &mut self.map.path_grid,
+            bridge_state: self.map.bridge_state.as_ref(),
+            playfield_bounds,
+        };
+        let mut update = |(dx, dy): (i16, i16)| {
+            let cell = terrain
+                .native_cell_identity((origin.0.wrapping_add(dx), origin.1.wrapping_add(dy)));
+            let target = WallPointerTarget::from_cell(terrain, cell);
+            refresh_wall_connections(grid, registry, terrain, target, &mut host);
+        };
+        if roles.tower {
+            let neighbors = if removing {
+                [(0, -1), (1, 0), (0, 1), (-1, 0)]
+            } else {
+                [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            };
+            for offset in neighbors {
+                update(offset);
+            }
+        }
+        if east_west_gate {
+            update((-1, 0));
+            update((3, 0));
+        }
+        if north_south_gate {
+            update((0, -1));
+            update((0, 3));
+        }
+    }
+
     /// None delegates nonwalls to the existing class/generic Reveal path,
     /// after [`Self::clear_site_before_building_unlimbo`] has removed what
     /// they stand on. The native wall arm never reaches Building's live
@@ -354,7 +433,7 @@ impl Simulation {
     ///   `0x00440E2F` in `lifecycle.rs`).
     ///
     /// No RNG draw and no timer write on either arm. Residual: an upgrade
-    /// type is consumed before this (`unlimbo_constructed_upgrade`), where
+    /// type is consumed before this (`constructed_upgrade_host`), where
     /// native walks the sell arms first; only an upgrade that is also the
     /// WallTower, a ToOverlay or a Gate type could tell the two apart.
     fn clear_site_before_building_unlimbo(
@@ -538,7 +617,16 @@ impl Simulation {
             });
             if owned {
                 //44065C/440720 ignore House4FCE80's answer; only the cue is suppressed.
-                self.sell_wall_at_cell(
+                if let Some(wall) = begin_wall_sale(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.sound_events,
+                    &self.houses,
+                    &mut self.map,
+                    &mut self.dirty_cells,
                     owner.into(),
                     None,
                     x as i16,
@@ -546,8 +634,16 @@ impl Simulation {
                     true,
                     rules,
                     registry,
-                    effects,
-                );
+                ) {
+                    // House4FD018 calls 70D4A0, then the sale's tail
+                    // (`sell_wall_at_cell` is the tests' composite).
+                    self.stop_all_targeting_target(
+                        TargetKind::Cell(wall.rx, wall.ry),
+                        rules,
+                        effects,
+                    );
+                    wall.finish(self.playfield_bounds(), &mut self.map);
+                }
             }
         }
     }

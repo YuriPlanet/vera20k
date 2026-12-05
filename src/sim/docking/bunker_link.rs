@@ -324,35 +324,29 @@ pub(crate) fn emit_bunker_wall_sound(
 /// (`0x0073D63B..0x0073D66D`): a Unit linked into a tank bunker (`+0x2E4`)
 /// empties the building on its own cell (GetOccupiedCell vt+0x1BC,
 /// `Look_up_building_in_cell @ 0x0047C520`) through
-/// `BuildingClass::EmptyBunker @ 0x004595C0` ([`release_normal`]). Returns
-/// whether the unit was linked: its Unload then resumes at `0x0073D672`,
+/// `BuildingClass::EmptyBunker @ 0x004595C0` ([`release_normal`], which the
+/// caller runs). Answers `None` for an unlinked unit, else the building on
+/// its cell, if any: a linked unit's Unload then resumes at `0x0073D672`,
 /// past the deploy-fire and transport arms.
-pub(crate) fn unit_unload_empties_bunker(
-    sim: &mut Simulation,
+#[must_use = "release the building (release_normal)"]
+pub(crate) fn unit_unload_bunker(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
     unit_id: u64,
-    rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
-) -> bool {
-    let Some(unit) = sim
-        .substrate
-        .entities
+) -> Option<Option<u64>> {
+    let unit = entities
         .get(unit_id)
-        .filter(|unit| unit.bunker.link().installed_in().is_some())
-    else {
-        return false;
-    };
-    if let Some(building) = sim.substrate.occupancy.first_building_on_layer(
+        .filter(|unit| unit.bunker.link().installed_in().is_some())?;
+    Some(occupancy.first_building_on_layer(
         unit.position.rx(),
         unit.position.ry(),
         crate::sim::movement::locomotor::MovementLayer::Ground,
-    ) {
-        release_normal(sim, building, rules, effects);
-    }
-    true
+    ))
 }
 
-/// Normal release4595C0, reached by linked Unit Mission_Unload73D66D
-/// ([`unit_unload_empties_bunker`]), its one native caller. The VERA-only
+/// Normal release4595C0, reached by linked Unit Mission_Unload73D66D, its
+/// one native caller: the Unit's Unload arm (`dispatch_foot_mission`) runs it
+/// on the building [`unit_unload_bunker`] answers. The VERA-only
 /// bunker-eject record also reaches this owner, through that same Unload
 /// mission rather than at command time (#3675).
 /// Unlike sell/death, it clears the unit link before Power_On/Force, then
@@ -698,6 +692,82 @@ fn break_first_contact(
             contact,
             crate::sim::radio::RadioMessage::Break,
             crate::sim::radio::RadioPayload::default(),
+            rules,
+        );
+    }
+}
+
+impl Simulation {
+    /// Abort an install whose partner left before state 5 wrote the reciprocal
+    /// link. Native `UpdateBunker` state 4 (`0x0045923F..0x00459300`) raises the
+    /// walls and state 5 (`0x00459301..0x00459337`) writes both links from the
+    /// partner resolved at entry, without repeating state 0/3's cell-and-stopped
+    /// test (`0x00458EAF..0x00458EE9`, `0x004591D6..0x00459210`). A unit that
+    /// leaves after state 3 therefore becomes a remote, invulnerable occupant.
+    /// VERA refuses that link: lower the wall art, break radio slot zero, return
+    /// the runtime to Idle and queue Guard so another unit can enter (#5636).
+    pub(crate) fn abort_pending_bunker_install(
+        &mut self,
+        building_id: u64,
+        rules: &RuleSet,
+        walls_up: bool,
+    ) {
+        if walls_up {
+            emit_bunker_wall_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.bunker_wall_events,
+                &mut self.expiry_listeners,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                building_id,
+                false,
+                rules,
+            );
+        } else {
+            self.clear_building_anim_slot(building_id, 10);
+            self.clear_building_anim_slot(building_id, 11);
+        }
+        break_first_contact(
+            &mut self.substrate,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &self.ares_tunnels,
+            self.session.binary_frame(),
+            building_id,
+            rules,
+        );
+        reset_bunker_idle(&mut self.substrate, building_id);
+        queue_guard(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            building_id,
             rules,
         );
     }

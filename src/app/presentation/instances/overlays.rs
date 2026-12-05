@@ -9,9 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::state::PlatformState;
 use crate::map::terrain::{self, TILE_HEIGHT, TILE_WIDTH};
 use crate::render::batch::SpriteInstance;
 use crate::render::bridge_atlas::is_high_bridge_body_identity;
@@ -305,9 +303,10 @@ pub(crate) fn anim_screen_point(
     let anim_coord = frame.anim_coord(id)?;
     let (center_x, mut center_y, rx, ry, _, mut lift_px) = anim_world_render_coords(anim_coord);
     if let Some(building) = anim.building_slot().and_then(|(id, _)| frame.object(id)) {
-        let correction = crate::render::locomotor_visual::building_terrain_correction(i32::from(
-            building.position.z() as i8,
-        ));
+        let correction = crate::render::locomotor_visual::building_terrain_correction(
+            i32::from(building.position.z() as i8),
+            frame.high_terrain_lift(),
+        );
         center_y -= correction as f32;
         lift_px += correction;
     }
@@ -1272,9 +1271,10 @@ fn terrain_object_window(
 /// High-bridge bodies and every overlay shadow come from `instances::bridges`.
 /// Low bridges (LOBRDG*) are ordinary bodies on the regular overlay atlas.
 pub(crate) fn build_overlay_instances(
-    platform: &PlatformState,
-    frontend: &FrontendState,
+    config: &crate::app::config::Config,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     sw: f32,
     sh: f32,
     bodies: &mut Vec<super::CellBody>,
@@ -1304,7 +1304,7 @@ pub(crate) fn build_overlay_instances(
                     .and_then(|name| sim.interner().get(name));
                 (
                     viewer.filter(|_| {
-                        platform.translucent_fog_enabled() && !match_state.sandbox_full_visibility
+                        config.translucent_fog_enabled() && !match_state.sandbox_full_visibility
                     }),
                     Some(sim.fog()),
                     sim.session().game_options().fog_of_war,
@@ -1329,14 +1329,13 @@ pub(crate) fn build_overlay_instances(
             .sim_runtime
             .presentation()
             .and_then(|runtime| runtime.simulation.overlay_grid()),
-        registry: crate::app::state::active_overlay_registry(frontend, match_state),
-        rules: crate::app::state::active_rules(frontend, match_state),
+        registry: overlay_registry,
+        rules,
         interner: match_state
             .sim_runtime
             .presentation()
             .map(|runtime| runtime.simulation.interner()),
-        tiberium_types: crate::app::state::active_rules(frontend, match_state)
-            .map(|rules| &rules.tiberium_types),
+        tiberium_types: rules.map(|rules| &rules.tiberium_types),
         terrain,
         lighting: match_state.match_presentation.lighting.grid(),
         camera: [cam_x, cam_y],
@@ -1429,8 +1428,8 @@ pub(crate) fn build_overlay_instances(
         let type_ref = obj.type_ref();
         let name = sim.interner().resolve(type_ref);
         let (is_animated, spawns_tiberium) = *type_flags.entry(type_ref).or_insert_with(|| {
-            let terrain_type = crate::app::state::active_rules(frontend, match_state)
-                .and_then(|rules| rules.terrain_object_type_case_insensitive(name));
+            let terrain_type =
+                rules.and_then(|rules| rules.terrain_object_type_case_insensitive(name));
             (
                 terrain_type.is_some_and(|terrain_type| terrain_type.is_animated),
                 terrain_type.is_some_and(|terrain_type| terrain_type.spawns_tiberium),

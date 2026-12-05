@@ -858,7 +858,6 @@ fn ares_attack(fixture: &mut Fixture, id: u64) {
         0,
         FireError::Ok,
         &mut ObjectAiCtx::default(),
-        &mut false,
     );
 }
 

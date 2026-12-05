@@ -132,8 +132,8 @@ impl Preview {
     fn new() -> anyhow::Result<Self> {
         let gpu =
             GpuContext::new_offscreen((MOVIE_W as u32, MOVIE_H as u32), wgpu::Backends::all())?;
-        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, FORMAT);
-        let font = BitFont::without_fnt(&gpu.device, &gpu.queue, &batch);
+        let batch = BatchRenderer::new_with_device(gpu.device(), gpu.queue(), FORMAT);
+        let font = BitFont::without_fnt(gpu.device(), gpu.queue(), &batch);
         Ok(Self { gpu, batch, font })
     }
 
@@ -160,7 +160,7 @@ impl Preview {
             matches!(mode, Mode::Outlined),
             margin,
         );
-        let device = &self.gpu.device;
+        let device = self.gpu.device();
         let color = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Subtitle Preview Cell"),
             size: wgpu::Extent3d {
@@ -254,7 +254,7 @@ impl Preview {
             MOVIE_W as u32,
             MOVIE_H as u32,
         )?;
-        let submission = self.gpu.queue.submit([encoder.finish()]);
+        let submission = self.gpu.queue().submit([encoder.finish()]);
         let bgra = readback.finish(device, submission, Duration::from_secs(20))?;
         // Crop to the subtitle band and convert BGRA -> RGBA. PendingTextureReadback
         // returns tightly packed rows (its padding is stripped on finish).

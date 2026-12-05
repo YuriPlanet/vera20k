@@ -2,6 +2,7 @@
 //! compared in the joined bridge producer/flight corpus.
 use super::*;
 use crate::rules::{art_data::ArtRegistry, ini_parser::IniFile, retail_ini_fixture::retail_ini};
+use crate::sim::anim_class::bounce::anim_bounce_contact;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::world::cell_objects;
 use crate::sim::world::intern_rule_type_ids;
@@ -76,17 +77,40 @@ fn debris_contact_matches_original_tree_damage_gates_radius_and_retirement() {
             5248,
             208,
         );
-        assert!(
-            !sim.anim_bounce_contact(
-                0,
-                &config,
-                &rules,
-                None,
+        // The Bounced arm's contact, then its damage, as the bounce step runs
+        // them.
+        let mut bridge_state_changed = false;
+        if let Some((damage, warhead_ref)) = anim_bounce_contact(
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            0,
+            &config,
+            &rules,
+        ) {
+            bridge_state_changed = sim.apply_bounce_contact_damage(
                 position,
-                &mut crate::sim::world::FrameEffects::default()
-            ),
-            "{label}"
-        );
+                config.damage_radius,
+                crate::sim::world::BounceContactDamage::Anim(damage),
+                warhead_ref,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            );
+        }
+        assert!(!bridge_state_changed, "{label}");
         let tree = &sim.terrain_objects.objects()[&id];
         assert_eq!(
             tree.health(),

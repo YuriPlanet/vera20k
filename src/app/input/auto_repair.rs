@@ -1,6 +1,6 @@
 //! VERA Auto Repair: with the Options page's Auto Repair box ticked, the
 //! player's damaged buildings are sent the Repair order by themselves. See
-//! `docs/auto-repair.md`.
+//! `docs/en/auto-repair.md`.
 //!
 //! A helper on the player's own game, like AutoLoad and the ferry: it emits
 //! only the ordinary REPAIR event, the one a wrench click on the building
@@ -98,7 +98,7 @@ fn start_sounds(sim: &Simulation, rules: &RuleSet, building: u64) -> Vec<QuietSo
 /// Once per logic frame: every [`CHECK_INTERVAL`] frames, while the option is
 /// on, send the Repair order to the local player's buildings that want it.
 pub(crate) fn frame_pass(match_state: &mut MatchState, options_profile: &RetailOptionsProfile) {
-    if !options_profile.auto_repair {
+    if !options_profile.auto_repair() {
         match_state.input.auto_repair.sent.clear();
         return;
     }

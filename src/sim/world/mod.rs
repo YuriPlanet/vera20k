@@ -200,6 +200,7 @@ pub use techno_ai::{BuildingDelayedFire, DelayedFire};
 pub(crate) use techno_ai::{can_fire_at, weapon_at_index};
 mod command_schedule;
 mod planning;
+pub(crate) use planning::PlanningState;
 pub use planning::{
     PlanningAppendMessage, PlanningBadgeKind, PlanningDrawGraph, PlanningDrawNode,
     PlanningDrawSegment, PlanningPressRefusal, PlanningSelectionCheck,
@@ -403,6 +404,7 @@ pub(crate) struct MasterFrameOutput {
     network_failure: Option<crate::sim::command_queue::ChecksumMismatch>,
     network_waiting: bool,
     outcome_waiting: bool,
+    trigger_movie_waiting: bool,
 }
 
 impl MasterFrameOutput {
@@ -429,6 +431,30 @@ enum FrameContinuation {
     Interrupted(NetworkInterruptionContinuation),
     Waiting(NetworkWaitContinuation),
     Outcome(HouseOutcomeContinuation),
+    // The movie owns the in-progress frame. The device-loss recovery save
+    // finishes it before writing, as the tactical save paths do at rest.
+    #[serde(skip)]
+    TriggerMovie(TriggerMovieContinuation),
+}
+
+#[derive(Clone)]
+struct TriggerMovieContinuation {
+    resume: TriggerMovieResume,
+    tick_ms: u32,
+    tube_turns: std::collections::BTreeSet<u64>,
+    frame: FrameCompletion,
+}
+
+#[derive(Clone)]
+enum TriggerMovieResume {
+    Logic {
+        step: usize,
+        finish_trigger_modules: bool,
+    },
+    HouseOutcome(house_defeat::HouseOutcomeCursor),
+    BeforeQueue,
+    BeforeCommit,
+    PendingDelete(usize),
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -469,6 +495,7 @@ enum FrameTailResult {
     Interrupted(NetworkInterruption),
     Waiting(NetworkQueueContext),
     OutcomeWait(house_defeat::HouseOutcomeCursor),
+    TriggerMovie(TriggerMovieResume),
 }
 
 /// One authoritative frame plus the transient facts emitted while producing it.
@@ -483,6 +510,7 @@ pub struct SimFrameOutput {
     /// House4F860F/4F8736 is waiting for the process-owned Vox drain.
     /// No frame commit, later House visit or presentation frame ran yet.
     pub outcome_waiting: bool,
+    pub trigger_movie_waiting: bool,
     /// Post-Logic suspension at Execute_DoList64CC61. Earlier effects stand;
     /// acknowledge the client modal, then resume the remaining frame tail once.
     pub network_failure: Option<crate::sim::command_queue::ChecksumMismatch>,
@@ -580,6 +608,7 @@ pub(crate) use alpha_shape::delete_anim_alpha_shape;
 pub(crate) use alpha_shape::unlimbo_alpha_shape;
 pub(crate) use alpha_shape::unlimbo_particle_alpha_shape;
 pub(crate) use alpha_shape::update_alpha_shape;
+pub(crate) use building_upgrade_art::set_building_upgrade_art_name;
 pub(crate) use camera_home::home_camera_coordinate;
 pub(crate) use camera_home::opening_view_on_player_technos;
 #[cfg(feature = "phobos")]
@@ -589,6 +618,9 @@ pub(crate) use cell_content::cell_overlay;
 pub(crate) use cell_content::first_ground_cell_object;
 pub(crate) use cell_content::native_cell_content;
 pub(crate) use cell_content::next_cell_object;
+pub(crate) use cell_content::remove_exploding_overlay;
+pub(crate) use crash::ares_kill_cargo;
+pub(crate) use crash::kill_passengers;
 pub(crate) use death_frames::defer_unit_death;
 pub(crate) use display_registry::entity_display_layer;
 #[cfg(test)]
@@ -609,6 +641,7 @@ pub(crate) use follow_ups::{
     SelfDestructTail, Teardown,
 };
 pub(crate) use gap_generator::building_operational_state;
+pub(crate) use gap_generator::building_operational_state_ignoring_construction;
 pub(crate) use gap_generator::building_power_outage;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use house_base::append_house_base_building_for_test;
@@ -635,6 +668,7 @@ pub(crate) use house_defeat::network_ai_alone;
 pub(crate) use house_defeat::request_player_outcome;
 #[cfg(test)]
 pub(crate) use house_defeat::techno_original_owner;
+pub(crate) use ice::explosion_ice;
 pub(crate) use infantry_death::leave_dead_body;
 pub(crate) use lifecycle::ObjectPlacementScope;
 pub(crate) use lifecycle::base_reservation_house_index;
@@ -696,10 +730,12 @@ pub(crate) use shroud_refresh::reveal_talk_bubble_actor;
 pub(crate) use shroud_refresh::reveal_uncached_object_sight;
 pub(crate) use shroud_refresh::sight_height_grid;
 pub(crate) use shroud_refresh::sight_reveal_config;
+pub(crate) use shroud_refresh::trigger_conceal_area;
 pub(crate) use shroud_refresh::trigger_reveal_at_waypoint;
 #[cfg(test)]
 pub(crate) use shroud_refresh::update_object_sight_in_view;
 pub(crate) use shroud_refresh::update_object_sight_with_context;
+pub(crate) use sim_combat_commit::commit_fired_wave;
 pub(crate) use sim_combat_commit::dispatch_unit_lost_events;
 pub(crate) use sim_combat_commit::notify_house_under_attack;
 pub(crate) use sim_combat_commit::receive_own_health_c4;
@@ -744,6 +780,7 @@ pub(crate) use sim_navigation_rebuild::NavigationRequests;
 pub(crate) use sim_navigation_rebuild::StructureNavigationCells;
 pub(crate) use sim_navigation_rebuild::apply_wall_damage;
 pub(crate) use sim_navigation_rebuild::path_grid_snapshot;
+pub(crate) use sim_navigation_rebuild::publish_cell_and_assign_orphaned_zone;
 pub(crate) use sim_navigation_rebuild::publish_recalculated_cells;
 pub(crate) use sim_navigation_rebuild::rebuild_dynamic_navigation;
 pub(crate) use sim_navigation_rebuild::rebuild_logic_membership;
@@ -821,6 +858,7 @@ pub(crate) use techno_ai::batched_scans_used;
 pub(crate) use techno_ai::bounce_cell_is_water;
 pub(crate) use techno_ai::building_admits_target;
 pub(crate) use techno_ai::building_c4_alarm;
+pub(crate) use techno_ai::emp_cannon_detonate_self;
 pub(crate) use techno_ai::engage_check;
 pub(crate) use techno_ai::finish_batched_scans;
 pub(crate) use techno_ai::greatest_threat_represented;
@@ -828,7 +866,7 @@ pub(crate) use techno_ai::greatest_threat_represented;
 pub(crate) use techno_ai::infantry_idle_guard_pick_for_test;
 pub(crate) use techno_ai::note_disguise_blink_started;
 pub(crate) use techno_ai::object_ai_post_movement_promote_one;
-pub(crate) use techno_ai::object_seen_by;
+pub(crate) use techno_ai::{object_seen_by, object_visible_on_known_cell};
 pub(crate) use techno_ai::selected_weapon_fire_error;
 pub(crate) use techno_ai::target_check;
 pub(crate) use terrain_deformation::dig_meteor_craters;
@@ -846,6 +884,7 @@ pub(crate) use trigger_strikes::trigger_nuke_strike;
 pub(crate) use voxel_anim_effects::trigger_play_voxel_anim_at_waypoint;
 pub(crate) use voxel_anim_effects::voxel_type_damage;
 pub(crate) use voxel_anim_effects::write_voxel_type_damage;
+pub(crate) use world_commands::begin_wall_sale;
 #[cfg(test)]
 pub(crate) use world_commands::decode_native_command_record;
 #[cfg(test)]
@@ -897,8 +936,10 @@ pub(crate) use world_spawn::building_enter_idle_mode;
 pub(crate) use world_spawn::building_upgrade_host_at;
 #[cfg(test)]
 pub(crate) use world_spawn::can_undeploy_building_runtime;
+pub(crate) use world_spawn::construct_resolved_object_limbo_at_height;
 pub(crate) use world_spawn::construction_yard_redeploy_core_gate;
 pub(crate) use world_spawn::entity_object_type;
+pub(crate) use world_spawn::infantry_unlimbo_position;
 #[cfg(all(feature = "telemetry", test))]
 pub(crate) use world_spawn::insert_synthetic_techno_for_diagnostics;
 pub(crate) use world_spawn::is_evacuation_civilian;
@@ -936,7 +977,7 @@ fn every_frame() -> Forked<Option<std::num::NonZeroU64>> {
 /// `Clone` serves exactly one copy, through [`Simulation::presentation_copy`]:
 /// the world without its objects that drawing reads beside the presentation
 /// frame's records while a tick runs on the simulation thread
-/// (docs/sim-thread.md). No authority is copied: gameplay owns the one live
+/// (docs/en/sim-thread.md). No authority is copied: gameplay owns the one live
 /// world.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Simulation {
@@ -1083,9 +1124,9 @@ pub struct Simulation {
     #[serde(skip)]
     mission_spawned_entities: Forked<bool>,
     /// What the frame's end owes navigation: an ice run's Recalc_Ice changed
-    /// land (`ice`, docs/ts-ice.md), a damage commit destroyed a structure or
-    /// changed a bridge. The frame tail rebuilds or publishes once. Derived
-    /// frame output, like `mission_spawned_entities`.
+    /// land (`ice`, docs/en/ts-ice.md), a damage commit destroyed a structure, or
+    /// a bridge changed state. The frame tail rebuilds or publishes once.
+    /// Derived frame output, like `mission_spawned_entities`.
     #[serde(skip)]
     navigation_requests: Forked<NavigationRequests>,
     /// The shared ownership chokepoint's report, drained into the tick's
@@ -1222,8 +1263,8 @@ pub struct Simulation {
     #[serde(default)]
     pub(crate) radiation: Forked<crate::sim::radiation::RadiationState>,
     /// `BombListClass`: authoritative carrier→BombClass records and the
-    /// BombVisible countdown, owned by `bomb`. Entity bomb boxes are derived
-    /// read/save caches; a load rebuilds this table from them.
+    /// BombVisible countdown, owned by `bomb`. Entity bomb boxes are no longer
+    /// retained; a load rebuilds this table from the saved records.
     #[serde(skip)]
     pub(crate) bombs: Forked<crate::sim::bomb::BombList>,
     /// The kamikaze tracker (`0x00ABC5F8`): missiles out of their launcher's
@@ -1652,6 +1693,7 @@ pub(crate) fn repair_zone_after_recalc(
 /// Wall map callbacks over the installed presentation and navigation owners.
 /// Native Cell expiry7258D0 has no Techno listener broadcast.
 pub(crate) struct SimulationWallRuntimeHost<'a> {
+    pub(crate) buildings: crate::sim::cell_kernel::WallBuildings<'a>,
     pub(crate) dirty_cells: &'a mut crate::sim::dirty_cells::DirtyCells,
     pub(crate) zone_grid: &'a mut Option<ZoneGrid>,
     pub(crate) path_grid: &'a mut Option<Arc<PathGrid>>,
@@ -1660,6 +1702,10 @@ pub(crate) struct SimulationWallRuntimeHost<'a> {
 }
 
 impl WallDamageTransactionHost for SimulationWallRuntimeHost<'_> {
+    fn wall_buildings(&self) -> Option<crate::sim::cell_kernel::WallBuildings<'_>> {
+        Some(self.buildings)
+    }
+
     fn dirty_step(&mut self, step: WallDirtyStep, packed_coord: (u16, u16)) {
         match step {
             WallDirtyStep::Tactical => self.dirty_cells.mark_tactical(packed_coord),

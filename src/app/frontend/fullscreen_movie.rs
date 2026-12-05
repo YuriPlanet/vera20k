@@ -13,13 +13,15 @@
 //! Escape release (`Keyboard::Get() == 0x081B`) aborts; other keys and mouse
 //! buttons are consumed and ignored. Afterwards the screen is cleared again,
 //! paused audio resumes, and the caller's dialog is recreated.
+//!
+//! [`MoviePlayer`] holds the one clip that plays and hands its caller's
+//! return back when the clip ends; the caller names what that return is
+//! (`shell_movies_credits::MovieReturn`).
 
 use anyhow::Result;
 
-use crate::app::match_runtime::session::SessionMode;
 use crate::app::movie_playback::MovieActivity;
 use crate::app::movie_subtitles::{BAND_HEIGHT, BAND_WIDTH, SubtitleTrack, text_origin};
-use crate::app::state::PlatformState;
 use crate::render::batch::SpriteInstance;
 use crate::render::bink_movie::BinkMovieSurface;
 use crate::render::bit_font::BitFont;
@@ -34,37 +36,6 @@ pub(crate) const STARTUP_LOGO_MOVIE: &str = "EA_WWLOGO";
 /// `0x0052CB50` (called at `0x0052CA65`): the intro Play_Movie plays while
 /// WinMain's `[Intro] Play=` bit `[0xA8E960] & 4` is set (name `0x82618C`).
 pub(crate) const STARTUP_INTRO_MOVIE: &str = "A00_F00E";
-
-/// The continuation owned by Play_Movie's caller.
-pub(crate) enum MovieReturn {
-    /// `Init_Game` presents the startup splash next (`0x0052C5F3`).
-    StartupLogo,
-    /// `0x0052CB50` draws the empty shell backdrop next; the main menu's
-    /// first paint follows.
-    StartupIntro,
-    /// State `0xD` (Sneak Peeks) sets state 4: Movies & Credits `0x101`.
-    MoviesAndCredits,
-    /// State `0xE` stays in place: the movie list `0x129` reopens.
-    MovieList,
-    /// Start_Scenario683AB0 continues into ReadScenario after the selected
-    /// Intro/Brief finishes, is skipped, is unavailable, or fails to decode.
-    CampaignStart(Box<crate::app::loading::pump::LoadingRequest>),
-    /// Basic.Action plays after ReadScenario, before tactical video mode and
-    /// scenario timing begin (StartScenario683D9C..683DB6).
-    CampaignLoaded(Box<crate::app::loading::init::MapLoadResult>),
-    /// TAction10's5BF260 call returns to the same tactical world. The shared
-    /// fullscreen owner holds media/audio; the screen gate stops new frames.
-    RunningScenario,
-    /// Victory685928 plays Basic.Win before its score/SkipScore destination.
-    /// EOF, Escape, missing media and decode failure all resume that outcome.
-    CampaignResult(Box<crate::app::match_runtime::scenario_exit::ScenarioExitDestination>),
-    /// A won campaign mission's PostScore/PreMapSelect/FinalMovie
-    /// (`0x00685928..0x006859E9`) continues its victory tail.
-    CampaignVictory(Box<crate::app::campaign_victory::CampaignVictory>),
-    /// A lost campaign mission's Lose movie (`0x00686073`) returns to the
-    /// empty backdrop and the `TXT_TO_REPLAY` prompt.
-    CampaignDefeat(Box<crate::app::campaign_defeat::CampaignDefeat>),
-}
 
 /// The name Play_Movie resolves: truncated at the first `.`.
 pub(crate) fn movie_stem(name: &str) -> &str {
@@ -105,31 +76,106 @@ pub(crate) fn movie_rect(screen_w: i32, screen_h: i32, movie_w: i32, movie_h: i3
     [(screen_w - w) / 2, (screen_h - h) / 2, w, h]
 }
 
-impl MovieReturn {
-    pub(crate) fn activity(&self, platform: &PlatformState, session: SessionMode) -> MovieActivity {
-        match self {
-            Self::StartupLogo | Self::StartupIntro | Self::MoviesAndCredits | Self::MovieList => {
-                platform.movie_activity(None)
-            }
-            _ => platform.movie_activity(Some(session)),
+/// Play_Movie's one full-screen clip at a time, and what its caller gets
+/// back when the clip ends (`R`): the caller's own continuation, which the
+/// player holds without knowing it. Code that only asks whether a clip
+/// plays takes `&MoviePlayer<R>` for any `R`.
+pub(crate) struct MoviePlayer<R> {
+    /// The clip that plays (Sneak Peeks, a movie-list entry, a startup,
+    /// campaign or trigger movie).
+    movie: Option<FullscreenMovie<R>>,
+}
+
+impl<R> Default for MoviePlayer<R> {
+    fn default() -> Self {
+        Self { movie: None }
+    }
+}
+
+impl<R> MoviePlayer<R> {
+    /// Show `movie` full-screen until it ends.
+    pub(crate) fn play(&mut self, movie: FullscreenMovie<R>) {
+        self.movie = Some(movie);
+    }
+
+    /// A clip plays.
+    pub(crate) fn is_playing(&self) -> bool {
+        self.movie.is_some()
+    }
+
+    /// The clip that plays, to draw.
+    pub(crate) fn movie(&self) -> Option<&FullscreenMovie<R>> {
+        self.movie.as_ref()
+    }
+
+    /// What the playing clip's caller gets back when it ends.
+    pub(crate) fn return_to(&self) -> Option<&R> {
+        self.movie.as_ref().map(|movie| &movie.return_to)
+    }
+
+    /// Step the clip's video and soundtrack, the soundtrack at
+    /// `voice_volume`: whether it reached its last frame or was aborted, or
+    /// its decode error. `false` while no clip plays.
+    pub(crate) fn advance(
+        &mut self,
+        gpu: &crate::render::gpu::GpuContext,
+        voice_volume: f32,
+    ) -> Result<bool> {
+        let Some(movie) = self.movie.as_mut() else {
+            return Ok(false);
+        };
+        movie.playback.set_voice_volume(voice_volume);
+        movie.playback.step(gpu)
+    }
+
+    /// End the clip and hand back its caller's return; `None` while none
+    /// plays.
+    pub(crate) fn finish(&mut self) -> Option<R> {
+        self.movie.take().map(|movie| movie.return_to)
+    }
+
+    /// Abort the clip, as a bare Escape release does: the next step ends it.
+    pub(crate) fn skip(&mut self) {
+        if let Some(movie) = self.movie.as_mut() {
+            movie.playback.abort();
+        }
+    }
+
+    /// Play, mute or pause the clip as the window's `activity` lets it.
+    pub(crate) fn follow_window(&mut self, activity: MovieActivity) {
+        if let Some(movie) = self.movie.as_mut() {
+            movie.playback.set_activity(activity);
+        }
+    }
+
+    /// Capture only: hold the clip at frame `target`.
+    pub(crate) fn hold_at_frame_for_capture(
+        &mut self,
+        gpu: &crate::render::gpu::GpuContext,
+        target: usize,
+    ) -> Result<()> {
+        match self.movie.as_mut() {
+            Some(movie) => movie.playback.hold_at_frame_for_capture(gpu, target),
+            None => Ok(()),
         }
     }
 }
 
-pub(crate) struct FullscreenMovie {
+/// One full-screen clip, and the return its caller handed over.
+pub(crate) struct FullscreenMovie<R> {
     playback: crate::app::movie_playback::MoviePlayback,
-    return_to: MovieReturn,
+    return_to: R,
     /// `[VERA] MovieSubtitleOutline=`: dark stroke under movie subtitles.
     subtitle_outline: bool,
 }
 
-impl FullscreenMovie {
+impl<R> FullscreenMovie<R> {
     pub(crate) fn new(
         surface: BinkMovieSurface,
         mixer: Option<&rodio::mixer::Mixer>,
         voice_volume: f32,
         subtitles: Option<SubtitleTrack>,
-        return_to: MovieReturn,
+        return_to: R,
         activity: MovieActivity,
         subtitle_outline: bool,
     ) -> Self {
@@ -144,34 +190,6 @@ impl FullscreenMovie {
             return_to,
             subtitle_outline,
         }
-    }
-    pub(crate) fn into_return(self) -> MovieReturn {
-        self.return_to
-    }
-    pub(crate) fn return_to(&self) -> &MovieReturn {
-        &self.return_to
-    }
-    pub(crate) fn sync_window(&mut self, platform: &PlatformState, session: SessionMode) {
-        self.playback
-            .set_activity(self.return_to.activity(platform, session));
-    }
-    pub(crate) fn step(
-        &mut self,
-        gpu: &crate::render::gpu::GpuContext,
-        voice_volume: f32,
-    ) -> Result<bool> {
-        self.playback.set_voice_volume(voice_volume);
-        self.playback.step(gpu)
-    }
-    pub(crate) fn abort(&mut self) {
-        self.playback.abort();
-    }
-    pub(crate) fn hold_at_frame_for_capture(
-        &mut self,
-        gpu: &crate::render::gpu::GpuContext,
-        target: usize,
-    ) -> Result<()> {
-        self.playback.hold_at_frame_for_capture(gpu, target)
     }
     pub(crate) fn displayed_frame(&self) -> usize {
         self.playback.displayed_frame()

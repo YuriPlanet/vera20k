@@ -27,6 +27,7 @@
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::mission::MissionType;
 use crate::sim::projectile::ProjectileStore;
@@ -195,7 +196,11 @@ fn give_up(sim: &mut Simulation, id: u64, rules: &RuleSet, frame_effects: &mut F
         );
     }
     // Wasm module `TargetChanged` (`ext_modules::control`).
-    sim.raise_module_target_changed(rules, frame_effects, id, before);
+    if let Some(event) =
+        ModuleEvent::target_changed(&sim.trigger_runtime, &sim.substrate.entities, id, before)
+    {
+        sim.raise_module_event(rules, frame_effects, event);
+    }
     sim.assign_aircraft_destination(id, None, rules, frame_effects);
     crate::sim::mission::authority::queue_mission(
         &mut sim.substrate.entities,

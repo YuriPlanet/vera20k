@@ -224,3 +224,38 @@ fn reinforcement_cells_share_review_order_without_creating_or_deduping_events() 
     queue.reset_for_view_change();
     assert_eq!(queue.cycle_cell(restart), None);
 }
+
+#[test]
+fn silent_event_erases_the_clipped_old_outline_on_its_final_tick() {
+    use crate::render::radar::geometry::NativeRadarSurfaceGeometry;
+    use crate::render::radar::visibility_cache::DirtyRadarPixels;
+
+    let mut events = queue_ready();
+    let config = configured();
+    assert!(events.create(
+        RadarEventType::ImpactSilent,
+        source((1, 1), (1, 1)),
+        0,
+        (140, 108),
+        &config
+    ));
+    let event = &mut events.events[0];
+    event.radius = 4.0;
+    event.rotation = 0.0;
+    event.expanding = false;
+    event.phase_started_frame = Some(0);
+    events.advance_to_frame(1, &config);
+    assert!(!events.events[0].needs_draw);
+    let mut dirty =
+        DirtyRadarPixels::new(NativeRadarSurfaceGeometry::from_raw_rect(0, 0, 140, 108).unwrap());
+    for outline in events.take_erased_outlines() {
+        dirty.mark_outline(outline);
+    }
+    // TickRadarEvent 65FE00 through XSurface7BAB90, collected at MarkPixelDirty.
+    assert_eq!(
+        dirty.marked_aperture_pixels().collect::<Vec<_>>(),
+        [(4, 0), (5, 1), (4, 2), (3, 3), (0, 4), (2, 4), (1, 5)]
+    );
+    events.advance_to_frame(2, &config);
+    assert!(events.take_erased_outlines().is_empty());
+}

@@ -180,7 +180,7 @@ pub(crate) struct CivilianSideHouse {
     walks: u32,
 }
 
-/// A presentation frame's copy (docs/sim-thread.md) never runs a pass, so
+/// A presentation frame's copy (docs/en/sim-thread.md) never runs a pass, so
 /// it starts with nothing remembered.
 impl Clone for CivilianSideHouse {
     fn clone(&self) -> Self {
@@ -293,18 +293,11 @@ impl Simulation {
                 // they must not publish their own copy of that player's strip.
                 // Source: original gamemd.exe instructions.
                 generated.extend(crate::sim::production::recalculate_strips(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.type_tech_levels,
-                    &self.production,
-                    &self.session,
-                    &self.debug_tools,
-                    &self.houses,
-                    &self.trigger_runtime,
-                    &self.ext_modules,
-                    rules,
-                    owner,
+                    self, rules, owner,
                 ));
+            }
+            if self.houses[&owner].commander_uses_player_rules(self.session.rule_policy()) {
+                crate::sim::production::recheck_commander_orders(self, rules, owner, effects);
             }
             crate::sim::superweapon::update_owned_supers(self, rules, owner, effects);
             crate::sim::superweapon::grant_provided_supers(
@@ -452,7 +445,8 @@ impl Simulation {
                     owner,
                     rules,
                 )
-                && self.module_allows_defeat(rules, owner)
+                && crate::sim::ext_modules::defeat_ask(&self.trigger_runtime, &self.houses, owner)
+                    .is_none_or(|ask| self.decide(rules, ask).defeats())
             {
                 self.house_blowup(
                     owner,

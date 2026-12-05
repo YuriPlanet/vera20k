@@ -15,11 +15,11 @@ use super::{
     OWNERDRAW_BEVEL_DARK_RGB_FROM_PACKED_00807A68, SHELL_DISABLED_TEXT_RGB_FROM_PACKED_0000009F,
     SHELL_DROPDOWN_DEPTH, SHELL_DROPDOWN_TEXT_DEPTH, SHELL_MODAL_PANEL_RGB,
 };
-use crate::app::frontend::state::FrontendState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::input::ime::ImeState;
-use crate::app::match_runtime::state::MatchState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::maps::Maps;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
@@ -104,9 +104,10 @@ fn paint_box_into(
     paint: &mut HudPaint,
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
     shell_box: &ShellBox,
@@ -144,18 +145,8 @@ fn paint_box_into(
     let (scale, covered) = (parts.scale, look.covered);
     if let Some(body) = body_node(gui, root) {
         paint_gui_into(
-            paint,
-            ime,
-            bit_font,
-            frontend,
-            match_state,
-            process_assets,
-            atlas,
-            gui,
-            body,
-            scale,
-            covered,
-            style,
+            paint, ime, bit_font, shell_art, dialogs, rules, strings, atlas, gui, body, scale,
+            covered, style,
         );
     }
     // Only the box's own buttons, each once: a host's dialog may hold more
@@ -170,18 +161,8 @@ fn paint_box_into(
         if painted & bit == 0 {
             painted |= bit;
             paint_gui_into(
-                paint,
-                ime,
-                bit_font,
-                frontend,
-                match_state,
-                process_assets,
-                atlas,
-                gui,
-                node,
-                scale,
-                covered,
-                style,
+                paint, ime, bit_font, shell_art, dialogs, rules, strings, atlas, gui, node, scale,
+                covered, style,
             );
         }
     }
@@ -192,9 +173,10 @@ fn paint_box_into(
 pub(crate) fn paint_shell_box(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
     shell_box: &ShellBox,
@@ -204,18 +186,8 @@ pub(crate) fn paint_shell_box(
 ) -> ModalDraw {
     let mut paint = HudPaint::default();
     paint_box_into(
-        &mut paint,
-        ime,
-        bit_font,
-        frontend,
-        match_state,
-        process_assets,
-        atlas,
-        tree,
-        shell_box,
-        parts,
-        &pressed,
-        look,
+        &mut paint, ime, bit_font, shell_art, dialogs, rules, strings, atlas, tree, shell_box,
+        parts, &pressed, look,
     );
     ModalDraw {
         sprites: paint.take_lane(Material::Controls),
@@ -260,9 +232,10 @@ fn skirmish_box_into(
     mut paint: HudPaint,
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
     shell_box: &ShellBox,
@@ -284,18 +257,8 @@ fn skirmish_box_into(
         });
     }
     paint_box_into(
-        &mut paint,
-        ime,
-        bit_font,
-        frontend,
-        match_state,
-        process_assets,
-        atlas,
-        tree,
-        shell_box,
-        parts,
-        pressed,
-        look,
+        &mut paint, ime, bit_font, shell_art, dialogs, rules, strings, atlas, tree, shell_box,
+        parts, pressed, look,
     );
     SkirmishBoxDraw {
         paint,
@@ -309,9 +272,10 @@ fn skirmish_box_into(
 pub(crate) fn skirmish_box(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
     shell_box: &ShellBox,
@@ -321,18 +285,8 @@ pub(crate) fn skirmish_box(
 ) -> SkirmishBoxDraw {
     let paint = HudPaint::default();
     skirmish_box_into(
-        paint,
-        ime,
-        bit_font,
-        frontend,
-        match_state,
-        process_assets,
-        atlas,
-        tree,
-        shell_box,
-        parts,
-        &pressed,
-        look,
+        paint, ime, bit_font, shell_art, dialogs, rules, strings, atlas, tree, shell_box, parts,
+        &pressed, look,
     )
 }
 
@@ -342,9 +296,10 @@ pub(crate) fn skirmish_box(
 pub(crate) fn push_skirmish_box(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
     shell_box: &ShellBox,
@@ -355,16 +310,7 @@ pub(crate) fn push_skirmish_box(
     (texts, exclude_under): (&mut Vec<ShellTextDraw>, bool),
 ) {
     let mut draw = skirmish_box(
-        ime,
-        bit_font,
-        frontend,
-        match_state,
-        process_assets,
-        atlas,
-        tree,
-        shell_box,
-        parts,
-        pressed,
+        ime, bit_font, shell_art, dialogs, rules, strings, atlas, tree, shell_box, parts, pressed,
         look,
     );
     draw.push_sprites(sprites);
@@ -382,12 +328,12 @@ pub(crate) fn render_size(renderer: &RendererState, screen: &GameScreen) -> (i32
 /// Use Map's two-button box over the chooser as it shows: its body and
 /// captions in the current language.
 pub(crate) fn choose_map_prompt_shell_box(
-    frontend: &FrontendState,
-    process_assets: &ProcessAssets,
+    maps: &Maps,
+    strings: &Strings,
     prompt: &crate::ui::skirmish_shell::ChooseMapPrompt,
 ) -> ShellBox {
-    let (body, ok) = super::text::choose_map_prompt_labels(frontend, process_assets, prompt);
-    let cancel = process_assets.csf_label("GUI:Cancel", "Cancel");
+    let (body, ok) = super::text::choose_map_prompt_labels(maps, strings, prompt);
+    let cancel = strings.label("GUI:Cancel", "Cancel");
     prompt.shell_box(body, ok, cancel)
 }
 
@@ -399,9 +345,11 @@ pub(crate) fn choose_map_prompt_shell_box(
 pub(crate) fn choose_map_prompt_box(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    maps: &Maps,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     prompt: &crate::ui::skirmish_shell::ChooseMapPrompt,
     shell_box: &ShellBox,
@@ -417,7 +365,7 @@ pub(crate) fn choose_map_prompt_box(
     });
     let mut paint = HudPaint::default();
     if let (Some(atlas), Kind::Downloading) = (atlas, prompt.kind)
-        && let Some(progress) = crate::app::map_library::download_progress(frontend)
+        && let Some(progress) = maps.library().download_progress()
     {
         let track = parts.progress_track();
         let depth = BoxLook::skirmish(None).depths.button;
@@ -427,23 +375,13 @@ pub(crate) fn choose_map_prompt_box(
         });
     }
     // Its widgets' captured button keeps its pushed look off the pointer too.
-    let controller = &frontend.shell_controller;
+    let controller = dialogs;
     let held = crate::ui::shell::menu_page::pressed_id(controller, shell_box.dialog);
     let pressed = |id| held == Some(id);
     let look = BoxLook::prompt(background);
     let tree = controller_tree(controller, shell_box.dialog);
     skirmish_box_into(
-        paint,
-        ime,
-        bit_font,
-        frontend,
-        match_state,
-        process_assets,
-        atlas,
-        tree,
-        shell_box,
-        parts,
-        &pressed,
-        look,
+        paint, ime, bit_font, shell_art, dialogs, rules, strings, atlas, tree, shell_box, parts,
+        &pressed, look,
     )
 }

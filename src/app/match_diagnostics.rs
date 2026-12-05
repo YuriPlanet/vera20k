@@ -354,6 +354,13 @@ impl MatchDiagnosticsState {
         self.replay_playback.is_some()
     }
 
+    pub(crate) fn end_playback(&mut self) {
+        self.replay_playback = None;
+        self.replay_capture_output = None;
+        self.replay_artifact_sha256 = None;
+        self.end_presentation_observation();
+    }
+
     pub(crate) fn begin_playback(
         &mut self,
         replay: std::sync::Arc<ReplayLog>,
@@ -425,10 +432,8 @@ impl MatchDiagnosticsState {
         })
     }
 
-    /// The recorded-state check for a finished playback, used by the hidden
-    /// replay-video run. A failed or incomplete playback has no verification
-    /// to report.
-    #[cfg(feature = "video")]
+    /// The recorded-state check for a finished playback. A failed or
+    /// incomplete playback has no verification to report.
     pub(crate) fn playback_verification(
         &self,
         runtime: &crate::sim::runtime::SimRuntime,
@@ -443,7 +448,6 @@ impl MatchDiagnosticsState {
         }
     }
 
-    #[cfg(feature = "video")]
     pub(crate) fn playback_failure(&self) -> Option<&str> {
         match &self.replay_playback {
             Some(ReplayPlaybackState::Failed(error)) => Some(error.as_str()),
@@ -619,6 +623,7 @@ impl MatchDiagnosticsState {
         source: Option<&crate::map::source::LoadedMapSource>,
         map_hash: Option<u64>,
         options: crate::sim::replay::ReplayStartOptions,
+        session: &crate::app::match_runtime::session::MatchSession,
     ) {
         let Some(log) = self.replay_log.as_mut().filter(|log| {
             log.startup.is_none()
@@ -637,7 +642,11 @@ impl MatchDiagnosticsState {
             map_hash,
             crate::app::types::SIM_TICK_MS,
             options,
-        ) {
+        )
+        .and_then(|mut startup| {
+            startup.room_inis = session.record_room_inis()?;
+            Ok(startup)
+        }) {
             Ok(startup) => {
                 log.header.version = crate::sim::replay::REPLAY_VERSION;
                 log.startup = Some(Box::new(startup));
@@ -774,7 +783,7 @@ const KEPT_PLAIN_SEGMENTS: usize = 5;
 
 /// The `(unix_secs, tick, n)` order key of a
 /// `replay_tick{tick}_{secs}[_{n}].json[.gz]` name; None for any other file.
-fn segment_age(name: &str) -> Option<(u64, u64, u64)> {
+pub(super) fn segment_age(name: &str) -> Option<(u64, u64, u64)> {
     let stem = name.strip_prefix("replay_tick")?;
     let stem = stem
         .strip_suffix(".json.gz")

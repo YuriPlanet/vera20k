@@ -843,11 +843,22 @@ impl Simulation {
                 .entities
                 .get_mut(id)
                 .is_some_and(|entity| entity.building_art.take_free_units());
-        if free_units && !captured && !scenario_initialization {
-            if crate::sim::production::spawn_building_free_unit(self, id, rules, registry, effects)
-            {
-                self.note_mission_spawned_entities();
-            }
+        if free_units
+            && !captured
+            && !scenario_initialization
+            && let Some(site) = crate::sim::production::building_free_unit_site(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                id,
+                rules,
+            )
+            && crate::sim::production::try_spawn_building_free_unit(
+                self, rules, site, registry, effects,
+            )
+        {
+            self.note_mission_spawned_entities();
         }
         // Ares 3.0 BuildingClass_Place_InitialPayload (10048EB0, hook
         // 0x446EE2), where every reached opening resumes past the free unit:
@@ -2605,14 +2616,28 @@ pub fn building_image(entity: &GameEntity, has_buildup: bool) -> BuildingImage {
 
 /// GetCurrentFrame's FirestormWall test (`0x0043EFB3`): the retained frame
 /// of a stock `FirestormWall=` type, whose only writer is gone from YR (the
-/// constructor's 0); the Ares hook replaces the test
-/// ([`crate::sim::ares_firestorm::firewall_body_frame`]).
+/// constructor's 0); the Ares hook replaces the test with a
+/// `Firestorm.Wall` section's frame and an `IsTrench` trench's 0
+/// ([`crate::sim::ares_firestorm::ares_static_image_frame`]).
 fn firestorm_body_frame(entity: &GameEntity, object: &ObjectType, rules: &RuleSet) -> Option<i32> {
     if rules.ares_form() {
-        crate::sim::ares_firestorm::firewall_body_frame(entity, object)
+        crate::sim::ares_firestorm::ares_static_image_frame(entity, object)
     } else {
         object.firestorm_wall.then_some(0)
     }
+}
+
+/// Every frame [`firestorm_body_frame`] can answer for `object` beyond the
+/// ordinary ones, for a consumer that must hold an image before DrawBody
+/// asks for it: an Ares `Firestorm.Wall` section's connection frames. A
+/// stock `FirestormWall=` type keeps frame 0.
+pub fn firestorm_body_frames(object: &ObjectType, rules: &RuleSet) -> impl Iterator<Item = u16> {
+    rules
+        .ares_form()
+        .then(|| crate::sim::ares_firestorm::firewall_body_frames(object))
+        .flatten()
+        .into_iter()
+        .flatten()
 }
 
 /// Current `BuildingClass::GetCurrentFrame @ 0x0043EF90`, shared by live

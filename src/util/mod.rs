@@ -14,8 +14,14 @@ pub mod ares_launch;
 pub mod archive_names;
 pub mod base64;
 pub mod android_ime;
+pub mod android_memory;
+pub mod android_credentials;
+pub mod android_autofill;
+pub mod android_editable;
+pub mod extension_setting;
 pub mod kratos_launch;
 pub mod npatch_launch;
+pub mod phobos_launch;
 #[cfg(target_os = "android")]
 pub mod app_icon;
 #[cfg(target_os = "android")]

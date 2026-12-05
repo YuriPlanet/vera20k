@@ -23,6 +23,7 @@ use crate::render::loading_screen_chrome::{LoadingScreenAtlas, LoadingScreenEntr
 use crate::render::shell_surface_present::ShellSurfacePresenter;
 use crate::render::shell_text::{ScissorRect, ShellTextDraw, TextRect, draw_in_rect_scaled};
 use crate::ui::shell::geom::{ShellAlign, ShellScale};
+use crate::util::time::Duration;
 
 const BACKGROUND_DEPTH: f32 = 0.90;
 const PREVIEW_DEPTH: f32 = 0.80;
@@ -80,13 +81,15 @@ pub(super) fn encode_blank_loading_frame(
     encode_blank(&renderer.shell_surface_presenter, encoder, destination);
 }
 
-/// Present the blank at once, outside the frame loop.
+/// Present the blank at once, outside the frame loop. `simulation_cpu` is
+/// for the performance panel (`PerformanceOverlay::encode`).
 pub(super) fn present_blank(
     gpu: &GpuContext,
     presenter: &ShellSurfacePresenter,
     batch: &BatchRenderer,
     performance_overlay: &crate::app::diagnostics::performance_overlay::PerformanceOverlay,
     font: &BitFont,
+    simulation_cpu: Duration,
 ) -> anyhow::Result<()> {
     let Some(output) = gpu
         .acquire_frame()
@@ -95,17 +98,25 @@ pub(super) fn present_blank(
         return Ok(());
     };
     let mut encoder = gpu
-        .device
+        .device()
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Game Mode Blank"),
         });
     encode_blank(presenter, &mut encoder, &output.texture);
-    performance_overlay.encode(gpu, batch, &mut encoder, &output.texture, font, None);
+    performance_overlay.encode(
+        gpu,
+        batch,
+        &mut encoder,
+        &output.texture,
+        font,
+        None,
+        simulation_cpu,
+    );
     // Synchronous repaints present outside the frame loop: the shared filter
     // keeps the loading screen corrected like every other presented frame.
     gpu.encode_color_vision(&mut encoder, &output.texture);
-    gpu.queue.submit(std::iter::once(encoder.finish()));
-    output.present(&gpu.queue);
+    gpu.queue().submit(std::iter::once(encoder.finish()));
+    output.present(gpu.queue());
     Ok(())
 }
 
@@ -131,13 +142,13 @@ pub(super) fn encode_native_loading_frame(
         &native.progress,
         native.backing_rgb,
         native.text_rgb,
-        [renderer.gpu.config.width, renderer.gpu.config.height],
+        [renderer.gpu.config().width, renderer.gpu.config().height],
         scale,
     );
     encode_native_loading_plan(
         &renderer.gpu,
         &renderer.shell_surface_presenter,
-        &renderer.depth_view,
+        renderer.depth_target.view(),
         &renderer.batch_renderer,
         &renderer.bit_font,
         atlas,
@@ -769,6 +780,8 @@ fn build_native_loading_frame_plan(
 /// `WM_PAINT`. All wgpu ops take `&self`, so only shared references are needed.
 /// A surface with no frame to give skips the repaint. Returns an error on
 /// acquire/upload failure; the caller treats it as non-fatal.
+/// `simulation_cpu` is for the performance panel
+/// (`PerformanceOverlay::encode`).
 pub(super) fn present_native_loading(
     gpu: &GpuContext,
     presenter: &ShellSurfacePresenter,
@@ -776,6 +789,7 @@ pub(super) fn present_native_loading(
     batch: &BatchRenderer,
     font: &BitFont,
     performance_overlay: &crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    simulation_cpu: Duration,
     atlas: &LoadingScreenAtlas,
     composition: Option<&LoadingCompositionSnapshot>,
     campaign: Option<&CampaignLoadingPresentation>,
@@ -793,7 +807,7 @@ pub(super) fn present_native_loading(
         return Ok(());
     };
     let mut encoder = gpu
-        .device
+        .device()
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Native Loading Repaint"),
         });
@@ -821,12 +835,20 @@ pub(super) fn present_native_loading(
         &mut encoder,
         &output.texture,
     )?;
-    performance_overlay.encode(gpu, batch, &mut encoder, &output.texture, font, None);
+    performance_overlay.encode(
+        gpu,
+        batch,
+        &mut encoder,
+        &output.texture,
+        font,
+        None,
+        simulation_cpu,
+    );
     // Synchronous repaints present outside the frame loop: the shared filter
     // keeps the loading screen corrected like every other presented frame.
     gpu.encode_color_vision(&mut encoder, &output.texture);
-    gpu.queue.submit(std::iter::once(encoder.finish()));
-    output.present(&gpu.queue);
+    gpu.queue().submit(std::iter::once(encoder.finish()));
+    output.present(gpu.queue());
     Ok(())
 }
 
@@ -849,8 +871,8 @@ fn encode_native_loading_plan(
     let text_draws = frame_plan.text_draws;
     batch.update_camera(
         gpu,
-        gpu.config.width as f32,
-        gpu.config.height as f32,
+        gpu.config().width as f32,
+        gpu.config().height as f32,
         0.0,
         0.0,
         1.0,
@@ -908,7 +930,7 @@ fn encode_native_loading_plan(
         {
             // Backings use their own measured rectangle, not the previous
             // text draw's scissor. Only glyphs use the supplied text clip.
-            pass.set_scissor_rect(0, 0, gpu.config.width, gpu.config.height);
+            pass.set_scissor_rect(0, 0, gpu.config().width, gpu.config().height);
             if let Some((buffer, count)) = backing_buffer.as_ref() {
                 batch.draw_with_buffer_passthrough(&mut pass, &atlas.texture, buffer, *count);
             }
@@ -918,14 +940,14 @@ fn encode_native_loading_plan(
             let Some(scissor) = draw
                 .text
                 .scissor
-                .within(gpu.config.width, gpu.config.height)
+                .within(gpu.config().width, gpu.config().height)
             else {
                 continue;
             };
             pass.set_scissor_rect(scissor.x, scissor.y, scissor.w, scissor.h);
             batch.draw_with_buffer_passthrough(&mut pass, font.atlas(), buffer, *count);
         }
-        pass.set_scissor_rect(0, 0, gpu.config.width, gpu.config.height);
+        pass.set_scissor_rect(0, 0, gpu.config().width, gpu.config().height);
     }
 
     presenter.encode_present(encoder, destination);

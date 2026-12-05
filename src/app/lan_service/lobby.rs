@@ -1,12 +1,14 @@
 //! The LAN lobby's join flow: chat packets, discovered-game projection, lobby
 //! requests, and the host/guest join offer, confirm, denial and cancel exchange.
 
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
 use crate::net::global::GlobalDestination;
 use crate::net::lan_messages::LanJoinRequest;
 use crate::net::lan_messages::LanMessage;
@@ -14,12 +16,14 @@ use crate::net::lan_messages::LanNamedMessage;
 use crate::net::lan_messages::LanParticipantDetails;
 use crate::net::lan_messages::LanSessionProof;
 use crate::net::lan_messages::SessionScope;
+use crate::ui::shell::controller::DialogController;
 use std::net::SocketAddrV4;
 
 use super::{
     AppState, DepartureReason, PeerAdmission, compatibility, direct, endpoint_id, fresh_nonce,
     local_name, options, project_players, send,
 };
+use crate::app::ui_sound::UiSounds;
 
 /// The chat packet `0x005DE360` sends to every other node. The lobby
 /// (`0x005DDEB9`) and both setup rooms (host `0x005DE800`, guest `0x005E1FD5`)
@@ -64,9 +68,15 @@ pub(super) fn chat_line(
 pub(super) fn project_games(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
 ) {
     let Some(service) = match_state.lan_service.as_ref() else {
         return;
@@ -83,9 +93,15 @@ pub(super) fn project_games(
     super::shell_lan::service_event(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
-        sfx_player,
+        strings,
+        sounds,
         super::shell_lan::LanServiceEvent::Games(games),
     );
 }
@@ -93,9 +109,15 @@ pub(super) fn project_games(
 pub(super) fn drain_requests(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     now: u32,
 ) {
     let requests = frontend
@@ -107,9 +129,15 @@ pub(super) fn drain_requests(
         if let Err(error) = lobby_request(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
-            sfx_player,
+            strings,
+            sounds,
             request,
         ) {
             log::warn!("LAN request failed: {error:#}");
@@ -130,19 +158,49 @@ pub(super) fn drain_requests(
         .retain(|peer| (now.wrapping_sub(peer.last_seen) as i32) <= 360);
     let players_changed = old_participants != service.observed_participants.len();
     if changed {
-        project_games(renderer, frontend, match_state, process_assets, sfx_player);
+        project_games(
+            renderer,
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            match_state,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            sounds,
+        );
     }
     if players_changed {
-        project_players(renderer, frontend, match_state, process_assets, sfx_player);
+        project_players(
+            renderer,
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            match_state,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            sounds,
+        );
     }
 }
 
 fn lobby_request(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     request: super::shell_lan::LanServiceRequest,
 ) -> anyhow::Result<()> {
     use super::shell_lan::LanServiceRequest;
@@ -161,7 +219,19 @@ fn lobby_request(
                 .as_mut()
                 .ok_or_else(super::closed_visit)?;
             service.select_game(game_id, change);
-            project_players(renderer, frontend, match_state, process_assets, sfx_player);
+            project_players(
+                renderer,
+                frontend,
+                dialogs,
+                shell_layout,
+                maps,
+                match_state,
+                rules_source,
+                shell_rules,
+                process_assets,
+                strings,
+                sounds,
+            );
         }
         LanServiceRequest::Join { game_id, observe } => {
             let peer = match_state
@@ -219,9 +289,15 @@ fn lobby_request(
                 super::shell_lan::service_event(
                     renderer,
                     frontend,
+                    dialogs,
+                    shell_layout,
+                    maps,
                     match_state,
+                    rules_source,
+                    shell_rules,
                     process_assets,
-                    sfx_player,
+                    strings,
+                    sounds,
                     super::shell_lan::LanServiceEvent::JoinCanceled { game_id },
                 );
             }
@@ -416,7 +492,10 @@ fn join_denial(
         && match_state.session.network_newcomer_ai_seat().is_none()
     {
         Some(1)
-    } else if Some(request.compatibility) != compatibility(process_assets) {
+    } else if request.compatibility.field_0x4f != crate::ui::wol_lobby::EX_INFO_VERSION as u32
+        || (match_state.session.campaign_room().is_some()
+            && Some(request.compatibility) != compatibility(process_assets))
+    {
         Some(6)
     } else if request.version.maximum < crate::net::lan_messages::LanVersionInterval::RETAIL.minimum
     {

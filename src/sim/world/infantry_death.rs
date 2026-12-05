@@ -1348,6 +1348,55 @@ mod corpse_tests {
         assert_eq!(nukedie(&sim), 1);
     }
 
+    /// NPATCH #2950 (NPExt changelog item 38): the same Die1 corpse in the
+    /// same radiation is not re-killed; the corpse finishes its own sequence.
+    #[test]
+    fn npatch_a_corpse_in_radiation_is_not_killed_again() {
+        let (mut sim, mut rules, id) = corpse_scene();
+        rules.set_npatch_fixes_for_test(true);
+        sim.session.set_binary_frame_for_test(10);
+        kill_with_die1(&mut sim, &rules, id);
+        sim.radiation.apply_detonation(
+            crate::sim::radiation::RadDetonation {
+                rx: 5,
+                ry: 5,
+                rad_level: 500,
+                spread: 2,
+                rad_type: None,
+                firing_house: None,
+                invoker: None,
+            },
+            10,
+            &sim.session.theater(),
+            &rules,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.lighting_sources,
+        );
+        for frame in 10..24 {
+            sim.session.set_binary_frame_for_test(frame);
+            sim.advance_tick(&[], Some(&rules), None, None, 100);
+            assert!(
+                sim.substrate
+                    .entities
+                    .get(id)
+                    .is_some_and(|corpse| corpse.lifecycle.object_alive()),
+                "frame {frame}: the corpse stays in its own death animation"
+            );
+        }
+        // The Die1 sequence then finishes on its own; no radiation death.
+        for frame in 24..60 {
+            sim.session.set_binary_frame_for_test(frame);
+            sim.advance_tick(&[], Some(&rules), None, None, 100);
+        }
+        assert_eq!(
+            sim.anims()
+                .filter(|(_, anim)| sim.interner.resolve(anim.type_id()) == "NUKEDIE")
+                .count(),
+            0,
+            "no second, radiation death anim"
+        );
+    }
+
     /// The InfDeath table (`0x00518D58`) dispatches on `InfDeath - 1` over
     /// 0..9 unsigned: 0, negatives and values above 10 take neither a
     /// sequence nor an anim, 1 and 2 are its only sequence arms, and 3..=10

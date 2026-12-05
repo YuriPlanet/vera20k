@@ -7,10 +7,10 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::sim_host::{SimHost, SimWrite};
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::intern::InternedId;
@@ -45,9 +45,11 @@ pub(crate) fn queue_build_by_type(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
     type_id: &str,
     repeat: u32,
 ) {
@@ -62,9 +64,11 @@ pub(crate) fn queue_build_by_type(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
             &owner,
             Command::QueueProduction {
                 type_id: type_interned,
@@ -85,9 +89,11 @@ pub(crate) fn suspend_build(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
     type_id: &str,
 ) {
     let Some(owner) = preferred_command_owner(&match_state.sim_runtime) else {
@@ -109,9 +115,11 @@ pub(crate) fn suspend_build(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
             &owner,
             Command::SynchronizedRecord { record },
         );
@@ -129,9 +137,11 @@ pub(crate) fn cancel_build_by_type(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
     type_id: &str,
     all: bool,
 ) {
@@ -145,9 +155,11 @@ pub(crate) fn cancel_build_by_type(
         diag,
         frontend,
         match_state,
-        process_assets,
-        sfx_player,
-        persistence,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
         &owner,
         Command::CancelProductionByType {
             type_id: type_interned,
@@ -164,16 +176,16 @@ pub(crate) fn cancel_build_by_type(
 
 /// Stable id of the visible object selected by the tactical object picker.
 pub(super) fn visible_object_under_point(
-    platform: &PlatformState,
-    frontend: &FrontendState,
+    config: &crate::app::config::Config,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     world_x: f32,
     world_y: f32,
 ) -> Option<u64> {
     let sim = match_state.sim_runtime.runtime().map(|rt| &rt.simulation)?;
     let owner = preferred_local_owner(match_state)?;
     crate::app::input::entity_pick::hover_target_at_point(
-        crate::app::input::entity_pick::presented(platform, frontend, match_state, sim),
+        crate::app::input::entity_pick::presented(config, match_state, rules, sim),
         world_x,
         world_y,
         &owner,
@@ -210,9 +222,9 @@ fn super_weapon_pointer_target_is_valid(
 /// Reuse the ordinary visible-object picker; do not prefer a building behind
 /// the object the pointer actually selects. No target or alliance is retained.
 pub(crate) fn super_weapon_pointer_target_at_cursor_is_valid(
-    platform: &PlatformState,
-    frontend: &FrontendState,
+    config: &crate::app::config::Config,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     section: &str,
 ) -> bool {
     let Some(runtime) = match_state.sim_runtime.runtime() else {
@@ -238,7 +250,7 @@ pub(crate) fn super_weapon_pointer_target_at_cursor_is_valid(
         &runtime.simulation,
         viewer,
         sw.kind,
-        visible_object_under_point(platform, frontend, match_state, world.0, world.1),
+        visible_object_under_point(config, match_state, rules, world.0, world.1),
     )
 }
 
@@ -264,65 +276,55 @@ fn own_building_id(sim_runtime: &SimHost, stable_id: u64) -> Option<u64> {
 /// Shared by the repair cursor feedback (`input::cursor`) and the repair
 /// click handler below so the two never disagree about the target.
 pub(crate) fn own_repairable_building_under_point(
-    platform: &PlatformState,
-    frontend: &FrontendState,
+    config: &crate::app::config::Config,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     world_x: f32,
     world_y: f32,
 ) -> Option<u64> {
     own_repairable_building_id(
-        frontend,
         match_state,
-        visible_object_under_point(platform, frontend, match_state, world_x, world_y)?,
+        rules,
+        visible_object_under_point(config, match_state, rules, world_x, world_y)?,
     )
 }
 
 fn own_repairable_building_id(
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     stable_id: u64,
 ) -> Option<u64> {
     let id = own_building_id(&match_state.sim_runtime, stable_id)?;
     let sim = &match_state.sim_runtime.runtime()?.simulation;
-    crate::sim::production::can_repair_building(
-        sim.entities(),
-        sim.interner(),
-        crate::app::state::active_rules(frontend, match_state)?,
-        id,
-    )
-    .then_some(id)
+    crate::sim::production::can_repair_building(sim.entities(), sim.interner(), rules?, id)
+        .then_some(id)
 }
 
 /// The local player's own building under the given world point when the sell
 /// cursor takes it: `DisplayClass::DetermineAction 0x006929F2` asks the
 /// building's `CanSell` (`production::can_sell_building`).
 pub(crate) fn own_sellable_building_under_point(
-    platform: &PlatformState,
-    frontend: &FrontendState,
+    config: &crate::app::config::Config,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     world_x: f32,
     world_y: f32,
 ) -> Option<u64> {
     own_sellable_building_id(
-        frontend,
         match_state,
-        visible_object_under_point(platform, frontend, match_state, world_x, world_y)?,
+        rules,
+        visible_object_under_point(config, match_state, rules, world_x, world_y)?,
     )
 }
 
 fn own_sellable_building_id(
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     stable_id: u64,
 ) -> Option<u64> {
     let id = own_building_id(&match_state.sim_runtime, stable_id)?;
     let sim = &match_state.sim_runtime.runtime()?.simulation;
-    crate::sim::production::can_sell_building(
-        sim,
-        crate::app::state::active_rules(frontend, match_state)?,
-        id,
-    )
-    .then_some(id)
+    crate::sim::production::can_sell_building(sim, rules?, id).then_some(id)
 }
 
 /// The local player's own Unit or Aircraft under the given world point when
@@ -331,26 +333,25 @@ fn own_sellable_building_id(
 /// 0x006929F2` found the object's owner the player and its CanBeSold
 /// (`production::foot_can_be_sold`) true, while Ares plays.
 pub(crate) fn own_sellable_unit_under_point(
-    platform: &PlatformState,
-    frontend: &FrontendState,
+    config: &crate::app::config::Config,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     world_x: f32,
     world_y: f32,
 ) -> Option<u64> {
     own_sellable_unit_id(
-        frontend,
         match_state,
-        visible_object_under_point(platform, frontend, match_state, world_x, world_y)?,
+        rules,
+        visible_object_under_point(config, match_state, rules, world_x, world_y)?,
     )
 }
 
 fn own_sellable_unit_id(
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     stable_id: u64,
 ) -> Option<u64> {
-    let rules =
-        crate::app::state::active_rules(frontend, match_state).filter(|rules| rules.ares())?;
+    let rules = rules.filter(|rules| rules.ares())?;
     let sim = &match_state.sim_runtime.runtime()?.simulation;
     let control = sim.control_projection();
     let owner = control.local_command_house()?;
@@ -367,16 +368,17 @@ fn own_sellable_unit_id(
 }
 
 pub(crate) fn sell_wall_under_cursor_is_eligible(
-    platform: &PlatformState,
-    frontend: &FrontendState,
+    config: &crate::app::config::Config,
     match_state: &MatchState,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> bool {
     let (world_x, world_y) = crate::app::match_runtime::sim_tick::screen_point_to_world(
         &match_state.input,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
     );
-    if visible_object_under_point(platform, frontend, match_state, world_x, world_y).is_some() {
+    if visible_object_under_point(config, match_state, rules, world_x, world_y).is_some() {
         return false;
     }
     let (rx, ry) = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
@@ -389,7 +391,7 @@ pub(crate) fn sell_wall_under_cursor_is_eligible(
     };
     match (
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::state::active_overlay_registry(frontend, match_state),
+        overlay_registry,
     ) {
         (Some(sim), Some(overlays)) => sell_wall_command_for_cell(
             sim,
@@ -458,13 +460,16 @@ fn sell_wall_command_for_cell(
 /// whether it landed on a building), `false` when neither mode is on.
 pub(crate) fn try_repair_sell_mode_click(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
 ) -> bool {
     let repair = match_state
         .match_presentation
@@ -482,21 +487,50 @@ pub(crate) fn try_repair_sell_mode_click(
         match_state.input.cursor_x,
         match_state.input.cursor_y,
     );
-    let object_under_cursor =
-        visible_object_under_point(platform, frontend, match_state, world_x, world_y);
+    let object_under_cursor = visible_object_under_point(
+        config,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        world_x,
+        world_y,
+    );
     let building = object_under_cursor.and_then(|id| {
         if repair {
-            own_repairable_building_id(frontend, match_state, id)
+            own_repairable_building_id(
+                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                id,
+            )
         } else {
-            own_sellable_building_id(frontend, match_state, id)
+            own_sellable_building_id(
+                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                id,
+            )
         }
     });
     // `DisplayClass::BandBox_LeftUp @ 0x004AB9B0`'s action 0xD (SellUnit)
     // arm: a Unit or Aircraft target queues the same SELL event.
     let building = building.or_else(|| {
-        object_under_cursor
-            .filter(|_| !repair)
-            .and_then(|id| own_sellable_unit_id(frontend, match_state, id))
+        object_under_cursor.filter(|_| !repair).and_then(|id| {
+            own_sellable_unit_id(
+                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                id,
+            )
+        })
     });
     if let Some(entity_id) = building {
         let Some(owner) = preferred_command_owner(&match_state.sim_runtime) else {
@@ -513,9 +547,11 @@ pub(crate) fn try_repair_sell_mode_click(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
             &owner,
             payload,
         );
@@ -530,7 +566,7 @@ pub(crate) fn try_repair_sell_mode_click(
         };
         let payload = match (
             match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-            crate::app::state::active_overlay_registry(frontend, match_state),
+            crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
         ) {
             (Some(sim), Some(overlays)) => sell_wall_command_for_cell(
                 sim,
@@ -551,9 +587,11 @@ pub(crate) fn try_repair_sell_mode_click(
                     diag,
                     frontend,
                     match_state,
-                    process_assets,
-                    sfx_player,
-                    persistence,
+                    rules_source,
+                    shell_rules,
+                    strings,
+                    sounds,
+                    settings,
                     &command_owner,
                     payload,
                 );
@@ -572,9 +610,11 @@ pub(crate) fn place_ready_building_at_cell(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
     type_id: &str,
     cursor_cell: (u16, u16),
 ) {
@@ -650,6 +690,20 @@ pub(crate) fn place_ready_building_at_cell(
         );
         return;
     }
+    // LeftUp4ABC09 writes the release Cell before SetPendingFoundation4ABC41.
+    // The queued order and pending grid share the resolved foundation origin.
+    let pending_preview = match_state.sim_runtime.runtime().and_then(|runtime| {
+        let rules = &runtime.resources.rules;
+        crate::sim::production::placement_preview_for_owner_with_overlays(
+            &runtime.simulation,
+            rules,
+            &owner,
+            type_id,
+            rx,
+            ry,
+            Some(rules.overlay_registry()),
+        )
+    });
     let type_interned = intern_in_sim(&mut match_state.sim_runtime, type_id);
     schedule_command(
         platform,
@@ -657,9 +711,11 @@ pub(crate) fn place_ready_building_at_cell(
         diag,
         frontend,
         match_state,
-        process_assets,
-        sfx_player,
-        persistence,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
         &owner,
         Command::PlaceReadyBuilding {
             type_id: type_interned,
@@ -669,9 +725,10 @@ pub(crate) fn place_ready_building_at_cell(
     );
     // Clear placement mode immediately so the foundation preview stops following
     // the cursor after the order is issued.
-    match_state
-        .input
-        .submit_building_placement(&mut match_state.match_presentation.sidebar_projection.model);
+    match_state.input.submit_building_placement(
+        &mut match_state.match_presentation.sidebar_projection.model,
+        pending_preview,
+    );
     log::info!(
         "Ready building placement queued: owner={} type={} cell=({}, {}) execute_tick=current",
         owner,
@@ -696,10 +753,13 @@ pub(crate) fn place_ready_building_at_cell(
 /// 0x006CEF80`), which [`special_place_type`] maps to the type it names.
 pub(crate) fn launch_super_weapon_at_cursor(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
     section: &str,
 ) {
     // Guard: arming click's RELEASE lands on the cameo. Don't fire the SW
@@ -710,13 +770,14 @@ pub(crate) fn launch_super_weapon_at_cursor(
         renderer,
         frontend,
         match_state,
-        persistence,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
     ) || crate::app::input::cursor::current_sidebar_view_hit(
         platform,
         renderer,
         &frontend.screen,
         match_state,
-        persistence,
+        settings,
     ) {
         return;
     }
@@ -725,7 +786,12 @@ pub(crate) fn launch_super_weapon_at_cursor(
     // invalid pointer target. FindFirstOfAction6CEEB0 then finds no retail
     // type, so BandBox_LeftUp4AC20C queues no SPECIAL_PLACE and keeps the
     // selected Super. Do not move this UI-only gate into the launch receiver.
-    if !super_weapon_pointer_target_at_cursor_is_valid(platform, frontend, match_state, section) {
+    if !super_weapon_pointer_target_at_cursor_is_valid(
+        config,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        section,
+    ) {
         return;
     }
 
@@ -734,15 +800,17 @@ pub(crate) fn launch_super_weapon_at_cursor(
         match_state.input.cursor_x,
         match_state.input.cursor_y,
     );
-    let Some(action) = crate::app::state::active_rules(frontend, match_state)
-        .and_then(|rules| rules.super_weapon(section))
-        .map(|super_weapon| super_weapon.action.as_deref().unwrap_or("None").to_owned())
+    let Some(action) =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+            .and_then(|rules| rules.super_weapon(section))
+            .map(|super_weapon| super_weapon.action.as_deref().unwrap_or("None").to_owned())
     else {
         return;
     };
     launch_super_weapon_at_cell(
-        frontend,
         match_state,
+        rules_source,
+        shell_rules,
         section,
         PlaceAction::Stock(&action),
         cell,
@@ -794,15 +862,17 @@ pub(crate) fn special_place_type<'a>(
 /// the radar release's (`0x00653D58`), whose action names no pointer target
 /// to admit.
 pub(crate) fn launch_super_weapon_at_cell(
-    frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     armed: &str,
     action: PlaceAction<'_>,
     (rx, ry): (u16, u16),
 ) {
-    let Some(section) = crate::app::state::active_rules(frontend, match_state)
-        .and_then(|rules| special_place_type(rules, armed, action))
-        .map(str::to_owned)
+    let Some(section) =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+            .and_then(|rules| special_place_type(rules, armed, action))
+            .map(str::to_owned)
     else {
         return;
     };
@@ -1285,7 +1355,7 @@ const EXECUTE_MARGIN: u64 = 90;
 
 /// The frame by which a command scheduled at frame `now` has surely executed.
 /// Offline it executes at the next frame. Online it joins the relay's next
-/// unsealed frame (`docs/Networking.md`), past the relay's head this game
+/// unsealed frame (`docs/en/Networking.md`), past the relay's head this game
 /// last heard of, which is far ahead while the game catches up; a direct
 /// match's lockstep puts it up to MaxAhead frames past now. A VERA helper
 /// that sends a toggle waits for this before it sends another.
@@ -1364,9 +1434,11 @@ pub(crate) fn schedule_command(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
     owner: &str,
     payload: Command,
 ) {
@@ -1382,9 +1454,11 @@ pub(crate) fn schedule_command(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
         );
     }
 }
@@ -1395,9 +1469,11 @@ pub(super) fn selection_input_has_capacity(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
     count: usize,
 ) -> bool {
     let blocked = match_state
@@ -1411,9 +1487,11 @@ pub(super) fn selection_input_has_capacity(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
         );
     }
     !blocked

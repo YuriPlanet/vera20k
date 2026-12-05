@@ -21,10 +21,12 @@ use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::movie_playback::{MovieActivity, MoviePlayback};
 use crate::app::movie_subtitles::{self, SubtitleTrack};
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::audio_bag::AudioIndex;
 use crate::audio::arbiter::HandleOwner;
@@ -60,13 +62,12 @@ pub(crate) fn end_radar_sound_loop_with(sfx: &mut crate::audio::sfx::SfxPlayer) 
 /// it runs until the housing settles.
 fn play_radar_sound_loop(
     audio: &mut AppAudioRuntime,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     movie_on: bool,
 ) {
     end_radar_sound_loop(audio);
-    let sound = crate::app::state::active_rules(frontend, match_state).and_then(|rules| {
+    let sound = rules.and_then(|rules| {
         if movie_on {
             rules.general.movie_on.clone()
         } else {
@@ -97,7 +98,7 @@ fn activity(
     if presentation.in_game_menu.is_open() {
         MovieActivity::Paused
     } else {
-        platform.movie_activity(Some(session))
+        platform.focus.movie_activity(Some(session))
     }
 }
 
@@ -164,7 +165,7 @@ impl RadarMovies {
 /// before the asset check, source-preserving YR media resolution, then append.
 pub(crate) fn enqueue(
     match_state: &mut MatchState,
-    profile: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
+    settings: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
     process_assets: &ProcessAssets,
     renderer: &crate::app::renderer_state::RendererState,
     index: i32,
@@ -185,7 +186,7 @@ pub(crate) fn enqueue(
         return;
     };
     let stem = crate::app::frontend::fullscreen_movie::movie_stem(&name);
-    profile.note_movie_played(
+    settings.note_movie_played(
         crate::ui::movies_credits_shell::MovieCatalog::for_launch(),
         stem,
     );
@@ -282,16 +283,26 @@ pub(crate) fn service(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     wall_ms: u64,
 ) {
     if frontend.screen != crate::ui::game_screen::GameScreen::InGame {
         return;
     }
     if ai_runs(match_state) {
-        radar_ai(audio, frontend, match_state, process_assets, wall_ms);
+        radar_ai(
+            audio,
+            match_state,
+            rules_source,
+            shell_rules,
+            process_assets,
+            wall_ms,
+        );
     }
     if match_state.match_presentation.radar_movies.queue.is_empty() {
         wind_down_retired(
@@ -300,9 +311,12 @@ pub(crate) fn service(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             audio,
-            persistence,
+            settings,
             wall_ms,
         );
         return;
@@ -313,9 +327,12 @@ pub(crate) fn service(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
+        strings,
         audio,
-        persistence,
+        settings,
         wall_ms,
     );
 }
@@ -359,9 +376,12 @@ fn wind_down_retired(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     wall_ms: u64,
 ) {
     if !match_state
@@ -391,10 +411,28 @@ fn wind_down_retired(
         if let Some(sfx) = audio.sfx_player.as_mut() {
             sfx.resume_eva(); //65792B/753580
         }
-        play_radar_sound_loop(audio, frontend, match_state, process_assets, true);
+        play_radar_sound_loop(
+            audio,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets,
+            true,
+        );
     }
-    play_radar_sound_loop(audio, frontend, match_state, process_assets, false);
-    set_detail_floor(frontend, match_state, false);
+    play_radar_sound_loop(
+        audio,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        process_assets,
+        false,
+    );
+    set_detail_floor(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        false,
+    );
     if let Some(input) = pause {
         crate::app::match_runtime::scenario_pause::apply_pause_service(
             platform,
@@ -402,9 +440,12 @@ fn wind_down_retired(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             audio,
-            persistence,
+            settings,
             input,
         );
     }
@@ -417,8 +458,9 @@ fn wind_down_retired(
 /// a prelude's suspend, or one a retired movie left, lifts on the next pass.
 fn radar_ai(
     audio: &mut AppAudioRuntime,
-    frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     wall_ms: u64,
 ) {
@@ -458,8 +500,25 @@ fn radar_ai(
     );
     if command == RadarMovieCommand::StartPlayback {
         //6578F0 stage2: SetRadarMode(3), EndLooping, then MovieOn.
-        play_radar_sound_loop(audio, frontend, match_state, process_assets, true);
-        set_detail_floor(frontend, match_state, true);
+        play_radar_sound_loop(
+            audio,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets,
+            true,
+        );
+        set_detail_floor(
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            true,
+        );
     }
 }
 
@@ -533,9 +592,12 @@ fn play_head(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     wall_ms: u64,
 ) {
     let ready = match_state
@@ -570,14 +632,17 @@ fn play_head(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             audio,
-            persistence,
+            settings,
             input,
         );
     }
     reconcile_pause_clock(&frontend.screen, match_state, wall_ms);
-    let voice_volume = persistence.options_profile.voice_volume.clamp(0.0, 1.0);
+    let voice_volume = settings.voice_volume().clamp(0.0, 1.0);
     let activity = activity(
         platform,
         match_state.session_mode(),
@@ -651,17 +716,30 @@ fn play_head(
         });
     }
     for (text, duration) in due {
+        let mut sounds = UiSounds::default();
         crate::app::input::messages::post_movie_subtitle(
             platform,
             renderer,
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            &mut sounds,
+            settings,
             &text,
             duration,
+        );
+        play_ui_sounds(
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets.audio_catalog(),
+            &mut audio.sfx_player,
+            sounds,
         );
     }
     if completed {
@@ -674,7 +752,16 @@ fn play_head(
             .finish_movie(has_next);
         if has_next {
             //657BB9..657BE1: EndLooping, MovieOn, phase4 frame25.
-            play_radar_sound_loop(audio, frontend, match_state, process_assets, true);
+            play_radar_sound_loop(
+                audio,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                process_assets,
+                true,
+            );
         }
         if let Some(input) = service {
             crate::app::match_runtime::scenario_pause::apply_pause_service(
@@ -683,17 +770,37 @@ fn play_head(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
+                strings,
                 audio,
-                persistence,
+                settings,
                 input,
             );
         }
         if !has_next {
             //657C2C..657C5B: ResumeAfterMovie, EndLooping, MovieOff.
             audio.retire_movie_audio(wall_ms);
-            play_radar_sound_loop(audio, frontend, match_state, process_assets, false);
-            set_detail_floor(frontend, match_state, false);
+            play_radar_sound_loop(
+                audio,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                process_assets,
+                false,
+            );
+            set_detail_floor(
+                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                false,
+            );
             reconcile_pause_clock(&frontend.screen, match_state, wall_ms);
         }
     }
@@ -705,8 +812,12 @@ fn play_head(
 /// `PerFrameMovieUpdate`'s last clip with DetailMinFrameRateNormal
 /// (`0x00657C71`). Retirement (`0x005BF450`) leaves it for the next
 /// scenario's `Fill_In_Data`, or for a failed load's wind-down.
-fn set_detail_floor(frontend: &FrontendState, match_state: &MatchState, playing: bool) {
-    if let Some(rules) = crate::app::state::active_rules(frontend, match_state) {
+fn set_detail_floor(
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    playing: bool,
+) {
+    if let Some(rules) = rules {
         apply_detail_floor(
             &mut match_state.match_presentation.detail.borrow_mut(),
             &rules.general.detail,
@@ -752,9 +863,12 @@ pub(crate) fn retire(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     wall_ms: u64,
 ) {
     let held = match_state.match_presentation.radar_movies.scenario_hold;
@@ -772,9 +886,12 @@ pub(crate) fn retire(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             audio,
-            persistence,
+            settings,
             ScenarioPauseInput::Resume,
         );
     }

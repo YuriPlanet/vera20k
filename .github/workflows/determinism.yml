@@ -4,7 +4,7 @@ name: Determinism
 # for, and in wasm, and fails unless every frame's state hash and multiplayer
 # sync checksum match across them (`sim-bench --scenario skirmish --lan
 # --frame-hashes`). It also plays the scale benchmark's 20,000-unit battle
-# (docs/scale-benchmark.md) the same way. Each native platform plays with a
+# (docs/en/scale-benchmark.md) the same way. Each native platform plays with a
 # different number of worker threads, and wasm with none, so equal hashes also
 # show that no result depends on the thread count. The runners hold no retail
 # game data, so each job fetches

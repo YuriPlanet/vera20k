@@ -271,11 +271,7 @@ impl<'a> Replay<'a> {
     }
 }
 
-impl SpawnHost for Replay<'_> {
-    fn frame(&self) -> i32 {
-        self.frame
-    }
-
+impl SpawnPool for Replay<'_> {
     fn manager(&mut self) -> &mut SpawnManagerState {
         &mut self.manager
     }
@@ -283,19 +279,52 @@ impl SpawnHost for Replay<'_> {
     fn manager_ref(&self) -> &SpawnManagerState {
         &self.manager
     }
+}
+
+impl SpawnQuery for Replay<'_> {
+    fn frame(&self) -> i32 {
+        self.frame
+    }
 
     fn is_owner(&self, id: u64) -> bool {
         id == OWNER
     }
 
+    fn child_health(&self, child: u64) -> i32 {
+        self.child(child).health
+    }
+
+    fn child_tracked(&self, child: u64) -> bool {
+        self.child(child).tracked
+    }
+}
+
+impl SpawnFill for Replay<'_> {
+    fn pool_is_spawn_missile(&self) -> bool {
+        self.manager_ref().missile_family.is_some()
+    }
+
+    fn create_child(&mut self) -> Option<u64> {
+        let index = self.spares.pop_front().expect("a spare child");
+        let child = CHILD_BASE + index as u64;
+        self.log(json!(["create_object", name(Some(child))]));
+        Some(child)
+    }
+
+    fn limbo(&mut self, child: u64) {
+        self.log(json!(["limbo", name(Some(child))]));
+    }
+
+    fn adopt(&mut self, child: u64) {
+        self.child_mut(child).spawn_owner = true;
+    }
+}
+
+impl SpawnHost for Replay<'_> {
     /// The oracle points Rules' CMislType at the pool's type for a `cmisl`
     /// row only.
     fn pool_is_cmisl(&self) -> bool {
         self.row["input"]["family"].as_str() == Some("cmisl")
-    }
-
-    fn pool_is_spawn_missile(&self) -> bool {
-        self.manager_ref().missile_family.is_some()
     }
 
     fn owner_is_moving(&mut self) -> bool {
@@ -353,14 +382,6 @@ impl SpawnHost for Replay<'_> {
         }
     }
 
-    fn child_health(&self, child: u64) -> i32 {
-        self.child(child).health
-    }
-
-    fn child_tracked(&self, child: u64) -> bool {
-        self.child(child).tracked
-    }
-
     fn child_cell(&self, child: u64) -> (i32, i32) {
         self.child(child).cell
     }
@@ -412,10 +433,6 @@ impl SpawnHost for Replay<'_> {
         ]));
     }
 
-    fn limbo(&mut self, child: u64) {
-        self.log(json!(["limbo", name(Some(child))]));
-    }
-
     fn refill(&mut self, child: u64) {
         let (ammo, strength) = if self.child(child).other_type {
             (1, 1)
@@ -427,17 +444,6 @@ impl SpawnHost for Replay<'_> {
         child.ammo = ammo;
         child.health = strength;
         child.estimated = strength;
-    }
-
-    fn create_child(&mut self) -> Option<u64> {
-        let index = self.spares.pop_front().expect("a spare child");
-        let child = CHILD_BASE + index as u64;
-        self.log(json!(["create_object", name(Some(child))]));
-        Some(child)
-    }
-
-    fn adopt(&mut self, child: u64) {
-        self.child_mut(child).spawn_owner = true;
     }
 
     fn uninit(&mut self, child: u64) {

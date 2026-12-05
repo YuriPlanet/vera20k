@@ -1,6 +1,6 @@
 [package]
 name = "vera20k-mappic"
-version = "0.4.4"
+version = "0.4.6"
 edition = "2024"
 description = "Android map-picture helper: draws one HD map preview in its own process"
 publish = false
@@ -10,7 +10,7 @@ build = "build.rs"
 # client without the fallback fonts (`ui-fonts`), so it is smaller than the
 # game's own library. Build it in a Cargo run of its own: one that also builds
 # `vera20k-android` gives both libraries the same features
-# (docs/android.md#building).
+# (docs/en/android.md#building).
 [lib]
 name = "vera20k_mappic"
 crate-type = ["cdylib"]

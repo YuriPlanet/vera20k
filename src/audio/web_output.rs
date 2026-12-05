@@ -11,27 +11,46 @@
 //! Here blocks stay short, so the mixer still admits a new Player every
 //! [`BLOCK_FRAMES`] and the `Limit=1` cues that `sfx_buffer_frames` protects
 //! still render before the next pump stops them. Several blocks are queued
-//! ahead to ride out long frames. A cursor that falls behind the context
-//! clock restarts just ahead of it: a stall leaves a gap, never an overlap.
+//! ahead to ride out long frames. A ring the main thread could not refill in
+//! time plays silence until it catches up: a stall leaves a gap, never an
+//! overlap.
+//!
+//! The blocks go into a ring in the Wasm memory that one AudioWorklet node
+//! plays (`web_output.js`), which asks for a refill as it goes. Nothing is
+//! made per block: a source node per block is garbage that WebKit keeps for
+//! gigabytes while the page holds the game's memory (`web::loop_wake`).
 
 use std::cell::RefCell;
 use std::num::NonZero;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use rodio::mixer::{Mixer, MixerSource};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
-use web_sys::{AudioBuffer, AudioContext, AudioScheduledSourceNode};
+use web_sys::AudioContext;
 
-/// Frames per scheduled block, about 11 ms at 44.1/48 kHz.
+#[wasm_bindgen(module = "/src/audio/web_output.js")]
+extern "C" {
+    #[wasm_bindgen(js_name = startAudioOutput)]
+    fn start_audio_output(
+        context: &AudioContext,
+        memory: &JsValue,
+        ring: u32,
+        frames: u32,
+        cursor: u32,
+        refill: &js_sys::Function,
+    ) -> JsValue;
+    #[wasm_bindgen(js_name = publishAudio)]
+    fn publish_audio(output: &JsValue, written: u32);
+}
+
+/// Frames per mixed block, about 11 ms at 44.1/48 kHz.
 const BLOCK_FRAMES: usize = 512;
-/// Blocks queued ahead of the context clock, about 64 ms of main-thread
-/// stall the output survives without a gap.
+/// Blocks queued ahead of the worklet, about 64 ms of main-thread stall the
+/// output survives without a gap.
 const BLOCKS_AHEAD: usize = 6;
-/// Ring of reusable buffers. More than [`BLOCKS_AHEAD`] + 1, so a buffer is
-/// rewritten only after its node has finished playing it.
-const BUFFER_RING: usize = BLOCKS_AHEAD + 2;
-/// How far ahead of the clock a restarted schedule begins.
-const RESTART_MARGIN_SECS: f64 = 0.01;
+/// Frames the ring holds: a power of two above [`BLOCKS_AHEAD`] blocks.
+const RING_FRAMES: usize = (BLOCKS_AHEAD * BLOCK_FRAMES).next_power_of_two();
 const CHANNELS: usize = 2;
 
 // A thread-local because the output is Web Audio nodes, `!Send` JS handles
@@ -107,17 +126,16 @@ struct WebOutput {
     stopped: bool,
     mixer: Mixer,
     source: MixerSource,
-    buffers: Vec<AudioBuffer>,
-    next_buffer: usize,
-    /// Context time at which the next block starts.
-    next_start: f64,
-    block_secs: f64,
-    interleaved: Vec<f32>,
-    planar: Vec<f32>,
-    /// `copyToChannel` refuses a view of the threaded build's shared Wasm
-    /// memory, so each channel crosses in this JavaScript-owned array.
-    channel: js_sys::Float32Array,
-    on_ended: Closure<dyn FnMut()>,
+    /// Interleaved frames, [`RING_FRAMES`] of them; the worklet plays frame
+    /// `n` from `(n % RING_FRAMES) * CHANNELS`.
+    ring: Box<[f32]>,
+    /// Frames played (the worklet's) and written (ours), counting up and
+    /// wrapping; the worklet reads both in place in a shared memory.
+    cursor: Box<[AtomicU32; 2]>,
+    written: u32,
+    /// The worklet side (`web_output.js`).
+    output: JsValue,
+    _refill: Closure<dyn FnMut()>,
 }
 
 impl WebOutput {
@@ -127,9 +145,25 @@ impl WebOutput {
         let rate = NonZero::new(sample_rate as u32)
             .ok_or_else(|| JsValue::from_str("AudioContext reports a zero sample rate"))?;
         let (mixer, source) = rodio::mixer::mixer(NonZero::new(CHANNELS as u16).unwrap(), rate);
-        let buffers = (0..BUFFER_RING)
-            .map(|_| ctx.create_buffer(CHANNELS as u32, BLOCK_FRAMES as u32, sample_rate))
-            .collect::<Result<Vec<_>, _>>()?;
+        let ring = vec![0.0; RING_FRAMES * CHANNELS].into_boxed_slice();
+        let cursor = Box::new([AtomicU32::new(0), AtomicU32::new(0)]);
+        let refill = Closure::<dyn FnMut()>::new(|| {
+            OUTPUT.with(|slot| {
+                if let Ok(mut slot) = slot.try_borrow_mut()
+                    && let Some(output) = slot.as_mut()
+                {
+                    output.top_up();
+                }
+            });
+        });
+        let output = start_audio_output(
+            &ctx,
+            &wasm_bindgen::memory(),
+            ring.as_ptr() as u32,
+            RING_FRAMES as u32,
+            cursor.as_ptr() as u32,
+            refill.as_ref().unchecked_ref(),
+        );
         // The gesture that creates the context also lets it start; resume in
         // case the browser created it suspended anyway.
         let _ = ctx.resume();
@@ -141,59 +175,32 @@ impl WebOutput {
             stopped: false,
             mixer,
             source,
-            buffers,
-            next_buffer: 0,
-            next_start: 0.0,
-            block_secs: BLOCK_FRAMES as f64 / f64::from(sample_rate),
-            interleaved: vec![0.0; BLOCK_FRAMES * CHANNELS],
-            planar: vec![0.0; BLOCK_FRAMES],
-            channel: js_sys::Float32Array::new_with_length(BLOCK_FRAMES as u32),
-            on_ended: Closure::new(|| {
-                OUTPUT.with(|slot| {
-                    if let Some(output) = slot.borrow_mut().as_mut() {
-                        output.top_up();
-                    }
-                });
-            }),
+            ring,
+            cursor,
+            written: 0,
+            output,
+            _refill: refill,
         })
     }
 
-    /// Schedule blocks until [`BLOCKS_AHEAD`] are queued past the clock.
+    /// Mix blocks until [`BLOCKS_AHEAD`] are queued past what the worklet
+    /// has played.
     fn top_up(&mut self) {
         if self.stopped {
             return;
         }
-        let now = self.ctx.current_time();
-        if self.next_start < now {
-            self.next_start = now + RESTART_MARGIN_SECS;
-        }
-        let horizon = now + BLOCKS_AHEAD as f64 * self.block_secs;
-        while self.next_start < horizon {
-            if let Err(error) = self.schedule_block() {
-                log::error!("Browser audio block failed: {error:?}");
-                return;
+        let played = self.cursor[0].load(Ordering::Acquire);
+        let ahead = (BLOCKS_AHEAD * BLOCK_FRAMES) as u32;
+        while self.written.wrapping_sub(played) + BLOCK_FRAMES as u32 <= ahead {
+            for frame in 0..BLOCK_FRAMES {
+                let at = (self.written as usize + frame) % RING_FRAMES * CHANNELS;
+                for sample in &mut self.ring[at..at + CHANNELS] {
+                    *sample = self.source.next().unwrap_or(0.0);
+                }
             }
-            self.next_start += self.block_secs;
+            self.written = self.written.wrapping_add(BLOCK_FRAMES as u32);
         }
-    }
-
-    fn schedule_block(&mut self) -> Result<(), JsValue> {
-        for sample in &mut self.interleaved {
-            *sample = self.source.next().unwrap_or(0.0);
-        }
-        let buffer = &self.buffers[self.next_buffer];
-        self.next_buffer = (self.next_buffer + 1) % BUFFER_RING;
-        for channel in 0..CHANNELS {
-            for (frame, sample) in self.planar.iter_mut().enumerate() {
-                *sample = self.interleaved[frame * CHANNELS + channel];
-            }
-            self.channel.copy_from(&self.planar);
-            buffer.copy_to_channel_with_f32_array(&self.channel, channel as i32)?;
-        }
-        let node = self.ctx.create_buffer_source()?;
-        node.set_buffer(Some(buffer));
-        node.connect_with_audio_node(&self.ctx.destination())?;
-        AudioScheduledSourceNode::set_onended(&node, Some(self.on_ended.as_ref().unchecked_ref()));
-        node.start_with_when(self.next_start)
+        self.cursor[1].store(self.written, Ordering::Release);
+        publish_audio(&self.output, self.written);
     }
 }

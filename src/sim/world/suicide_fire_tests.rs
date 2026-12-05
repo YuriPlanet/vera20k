@@ -8,6 +8,8 @@ use crate::sim::world::command_schedule::take_due_commands;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_rule_animation_lists;
 use crate::sim::world::sim_construction::resolve_type_handles;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::world_spawn::spawn_object_limbo_at_height;
 
 struct TerrorScene {
     rules: RuleSet,
@@ -64,9 +66,24 @@ fn retail_scene() -> Option<TerrorScene> {
     let target = sim
         .spawn_object("GAPOWR", "Americans", 10, 10, 0, &rules)
         .unwrap();
-    let held_source = sim
-        .spawn_object_limbo_at_height("TERROR", "Confederation", 9, 10, 0, 0, &rules)
-        .unwrap();
+    let held_source = spawn_object_limbo_at_height(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.houses,
+        &mut sim.planning,
+        "TERROR",
+        "Confederation",
+        9,
+        10,
+        0,
+        0,
+        &rules,
+    )
+    .unwrap();
     // Match the original Unlimbo request, rather than asking the grid API
     // for its different cell-center input and randomly selected subcell.
     let source = sim
@@ -639,5 +656,82 @@ fn assert_suicide_blast_reports_building_loss(direct: bool) {
     assert!(
         killed,
         "the ordinary Suicide blast must kill the wounded building"
+    );
+}
+
+/// NPATCH (#2947): a `Suicide=` weapon in a non-primary slot still runs the
+/// type's `DeathWeapon`. Native's death arm reads `CurrentWeaponNumber`, which
+/// is 0 without a gunner, so an `Explodes=no` type only self-destructed and
+/// left the target untouched. The fired slot counts under the switch; the
+/// primary Terrorist and the IFV passenger keep their native single blast.
+#[test]
+fn npatch_a_secondary_suicide_weapon_triggers_the_death_weapon() {
+    fn target_health(npatch: bool) -> i32 {
+        let ini = "[CombatDamage]\nC4Warhead=SA\n\
+                   [VehicleTypes]\n0=TEST\n\
+                   [TEST]\nStrength=100\nArmor=heavy\nPrimary=Gun\nSecondary=Bomb\n\
+                   Explodes=no\nDeathWeapon=Blast\n\
+                   [Gun]\nDamage=5\nROF=100\nRange=8\nProjectile=InvisibleLow\nWarhead=SA\n\
+                   [SA]\nVerses.heavy=100%\n\
+                   [Bomb]\nDamage=10\nROF=100\nRange=8\nProjectile=InvisibleLow\nWarhead=SA\nSuicide=yes\n\
+                   [Blast]\nDamage=100\nROF=100\nRange=8\nProjectile=InvisibleLow\nWarhead=BlastWH\n\
+                   [BlastWH]\nCellSpread=2\nVerses.heavy=100%\n";
+        let mut rules =
+            RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(ini)).unwrap();
+        rules.set_npatch_fixes_for_test(npatch);
+        let mut sim = Simulation::with_seed(0x2947);
+        crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+        for (index, (name, human)) in [("Americans", true), ("Russians", false)]
+            .into_iter()
+            .enumerate()
+        {
+            let id = sim.interner.intern(name);
+            sim.houses
+                .register(crate::sim::house_state::HouseState::new(
+                    id,
+                    index as u8,
+                    None,
+                    human,
+                    10_000,
+                    10,
+                ));
+        }
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        sim.resolve_rule_animation_lists(&rules);
+        let source = sim
+            .spawn_object("TEST", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let target = sim
+            .spawn_object("TEST", "Russians", 11, 10, 0, &rules)
+            .unwrap();
+        let owner = sim.entities().get(source).unwrap().owner();
+        sim.session.set_current_house_for_test(Some(owner));
+        sim.commit_fire_visit(
+            FireVisit::Direct {
+                id: source,
+                target: TargetKind::Entity(target),
+                weapon_index: 1,
+            },
+            &rules,
+            None,
+            &mut FrameEffects::default(),
+        );
+        assert!(
+            sim.entities()
+                .get(source)
+                .is_none_or(|source| source.death.is_dying()),
+            "the suicide packet kills the firer"
+        );
+        sim.entities().get(target).unwrap().health.current()
+    }
+    assert_eq!(
+        target_health(false),
+        100,
+        "stock leaves the target untouched"
+    );
+    assert!(
+        target_health(true) < 100,
+        "the fired secondary slot runs the death weapon under NPatch"
     );
 }

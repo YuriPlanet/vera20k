@@ -296,6 +296,7 @@ pub(crate) fn try_fire(
                 sim.playfield_size_height(),
                 sim.object_placement_scope_depth(),
                 &mut sim.substrate,
+                &sim.bombs,
                 &sim.interner,
                 &sim.type_tech_levels,
                 &sim.production,
@@ -316,12 +317,20 @@ pub(crate) fn try_fire(
                 owner,
                 registry,
             ),
-            AiFireArm::LightningStorm if !super::lightning_storm::raging(&sim.lightning_storm) => {
+            // `LightningStorm::IsActive @ 0x0053A100`: no storm rages (a
+            // countdown still picks a target, and ClickFire refuses the
+            // launch); under VERA's `LightningStormMaxConcurrent=`, fewer than
+            // that many.
+            AiFireArm::LightningStorm
+                if sim.lightning_storm.count_raging()
+                    < rules.general.lightning_storm_max_concurrent =>
+            {
                 rally_target(
                     sim.playfield_bounds(),
                     sim.playfield_size_height(),
                     sim.object_placement_scope_depth(),
                     &mut sim.substrate,
+                    &sim.bombs,
                     &sim.interner,
                     &sim.type_tech_levels,
                     &sim.production,
@@ -348,6 +357,7 @@ pub(crate) fn try_fire(
                 sim.playfield_size_height(),
                 sim.object_placement_scope_depth(),
                 &mut sim.substrate,
+                &sim.bombs,
                 &sim.interner,
                 &sim.type_tech_levels,
                 &sim.terrain_objects,
@@ -436,6 +446,7 @@ fn extension_constraints(
     owner: InternedId,
     policy: crate::rules::superweapon_targeting::AresSuperWeaponTargetingState,
     manual: bool,
+    lightning_capacity: i32,
 ) -> bool {
     let Some(house) = houses.get(&owner) else {
         return false;
@@ -449,7 +460,9 @@ fn extension_constraints(
     constraints.allows_automatic_fire(
         observations,
         crate::rules::superweapon_targeting::AutomaticConstraintObservations {
-            lightning_storm_active: super::lightning_storm::raging(lightning_storm),
+            // The native IsActive byte (`0x0053A100`); under VERA's
+            // `LightningStormMaxConcurrent=`, that many storms rage.
+            lightning_storm_active: lightning_storm.count_raging() >= lightning_capacity,
             dominator_active: super::psychic_dominator::active(psychic_dominator),
             last_building_attack_frame: house.strategy_emergency().last_building_attack_frame(),
             frame: binary_frame as i32,
@@ -531,6 +544,7 @@ pub(super) fn fire_extension_automatic(
         owner,
         policy,
         manual,
+        rules.general.lightning_storm_max_concurrent,
     ) {
         return false;
     }
@@ -539,6 +553,7 @@ pub(super) fn fire_extension_automatic(
         sim.playfield_size_height(),
         sim.object_placement_scope_depth(),
         &mut sim.substrate,
+        &sim.bombs,
         &sim.interner,
         &sim.type_tech_levels,
         &sim.production,
@@ -586,6 +601,7 @@ fn extension_target(
     playfield_size_height: Option<i32>,
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
+    bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
     production: &ProductionState,
@@ -710,6 +726,7 @@ fn extension_target(
                     playfield_size_height,
                     object_placement_scope_depth,
                     substrate,
+                    bombs,
                     interner,
                     type_tech_levels,
                     terrain_objects,
@@ -739,6 +756,7 @@ fn extension_target(
                 playfield_size_height,
                 object_placement_scope_depth,
                 substrate,
+                bombs,
                 interner,
                 type_tech_levels,
                 terrain_objects,
@@ -953,6 +971,7 @@ fn rally_target(
     playfield_size_height: Option<i32>,
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
+    bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
     production: &ProductionState,
@@ -1003,6 +1022,7 @@ fn rally_target(
             playfield_size_height,
             object_placement_scope_depth,
             substrate,
+            bombs,
             interner,
             type_tech_levels,
             terrain_objects,
@@ -1038,6 +1058,7 @@ fn find_team_target(
     playfield_size_height: Option<i32>,
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
+    bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
     terrain_objects: &TerrainObjectStore,
@@ -1083,6 +1104,7 @@ fn find_team_target(
         playfield_bounds,
         playfield_size_height,
         substrate,
+        bombs,
         interner,
         type_tech_levels,
         terrain_objects,
@@ -1641,6 +1663,7 @@ fn ground_rally_point(
     playfield_size_height: Option<i32>,
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
+    bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
     terrain_objects: &TerrainObjectStore,
@@ -1675,6 +1698,7 @@ fn ground_rally_point(
             playfield_size_height,
             object_placement_scope_depth,
             substrate,
+            bombs,
             interner,
             type_tech_levels,
             terrain_objects,

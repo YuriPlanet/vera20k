@@ -52,13 +52,22 @@ pub struct SidebarCameoAtlas {
 
 impl SidebarCameoAtlas {
     /// Follow the smooth sidebar's scale; None draws the atlas's own pixels.
+    /// `hd_art` is whether HD art is on (`sidebar_smoothing::follow_scale`).
     pub fn set_smooth_scale(
         &mut self,
         gpu: &GpuContext,
         batch: &BatchRenderer,
         scale: Option<u32>,
+        hd_art: bool,
     ) {
-        sidebar_smoothing::follow_scale(&mut self.smooth, &self.smooth_source, scale, gpu, batch);
+        sidebar_smoothing::follow_scale(
+            &mut self.smooth,
+            &self.smooth_source,
+            scale,
+            hd_art,
+            gpu,
+            batch,
+        );
     }
 
     /// The texture the sidebar draws its cameos from: the smooth copy when
@@ -311,7 +320,7 @@ fn render_cameo(
         .object(type_id)
         .map(|obj| obj.image.clone())
         .unwrap_or_else(|| type_id.to_string());
-    // VERA-only (docs/picture-model-art.md): a declared cameo picture is
+    // VERA-only (docs/en/picture-model-art.md): a declared cameo picture is
     // the cameo; no SHP or PCX cameo is opened. One that cannot be drawn
     // takes the placeholder, as a missing cameo SHP does.
     if let [Some(file), _] = rules
@@ -389,7 +398,7 @@ fn render_alt_cameo(
         .object(type_id)
         .map(|obj| obj.image.clone())
         .unwrap_or_else(|| type_id.to_string());
-    // VERA-only (docs/picture-model-art.md): a declared promoted cameo
+    // VERA-only (docs/en/picture-model-art.md): a declared promoted cameo
     // picture is the promoted cameo, with no fallback, as `AltCameo=`.
     if let [_, Some(file)] = rules
         .art()
@@ -461,7 +470,7 @@ fn render_superweapon_cameo(
 ) -> Option<RenderedCameo> {
     let key = &sw.id;
     let ares = rules.ares();
-    // VERA-only, experimental (docs/picture-model-art.md, "Interface art"):
+    // VERA-only, experimental (docs/en/picture-model-art.md, "Interface art"):
     // `NAME.png` beside the PCX or SHP a superweapon names, sized by
     // `PictureSize=` of the art section `NAME`.
     let sizes = PictureSizes::Art(rules.art());
@@ -566,7 +575,7 @@ fn render_native_pcx(image: &PcxFile) -> Option<NativePcxImage> {
     })
 }
 
-/// VERA-only, experimental (docs/picture-model-art.md, "Interface art"): a
+/// VERA-only, experimental (docs/en/picture-model-art.md, "Interface art"): a
 /// PCX a rules key names, or `NAME.png` beside it in the same lookup
 /// (`render::interface_picture`), which needs no PCX: one frame, its game
 /// size `PictureSize=`, else the PCX's, else its own, shrunk to it as
@@ -649,7 +658,7 @@ fn render_pcx_cameo(
 /// the same destination for its PCX cameos).
 const CAMEO_CANVAS: [u32; 2] = [60, 48];
 
-/// VERA-only, experimental (docs/picture-model-art.md): frame 0 of the
+/// VERA-only, experimental (docs/en/picture-model-art.md): frame 0 of the
 /// cameo picture `declared` on the 60x48 cameo canvas. A picture that is a whole
 /// multiple (2x, 4x) of it is shrunk as other pictures are; a pixel at least
 /// half covered is drawn. None, reported in the game, when the file is
@@ -999,7 +1008,7 @@ fn pack_cameos(
     batch: &BatchRenderer,
     cameos: &[RenderedCameo],
 ) -> Option<SidebarCameoAtlas> {
-    let max_texture_dim = gpu.device.limits().max_texture_dimension_2d;
+    let max_texture_dim = gpu.device().limits().max_texture_dimension_2d;
     let (pictures, picture_of) = distinct_pictures(cameos);
     let widest_cameo = pictures
         .iter()
@@ -1474,7 +1483,7 @@ mod tests {
         }
     }
 
-    /// VERA-only (docs/picture-model-art.md): a 2x cameo picture draws on
+    /// VERA-only (docs/en/picture-model-art.md): a 2x cameo picture draws on
     /// the 60x48 cameo canvas, cropped to its drawn pixels; one of another
     /// size cannot be drawn.
     #[test]

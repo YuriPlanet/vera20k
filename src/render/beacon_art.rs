@@ -42,7 +42,7 @@ pub struct BeaconArt {
     radar: Option<ShpFile>,
     /// Each row's Convert of every RDRBEACN index at brightness 1000.
     radar_colors: Vec<[[u8; 4]; 256]>,
-    /// VERA-only, experimental (`docs/picture-model-art.md`, "Interface
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`, "Interface
     /// art"): `rdrbeacn.png` beside RDRBEACN.SHP at game pixels, drawn in
     /// place of the SHP's pixels; it needs no SHP.
     radar_picture: Option<RadarPicture>,
@@ -192,6 +192,31 @@ impl BeaconArt {
             .instance(index, point, 0.0)?;
         instance.palette_light = PaletteLight::color_scheme([1000; 3], 1000);
         Some(instance)
+    }
+
+    /// MarkPixelDirty in 0x00430650 covers the whole canvas through the
+    /// first dark frame. An explicit erase visits it in any phase.
+    pub(crate) fn radar_erase_rect(
+        &self,
+        center: (i32, i32),
+        frame: Option<u32>,
+    ) -> Option<[i32; 4]> {
+        let ([width, height], frames) = if let Some(picture) = &self.radar_picture {
+            (picture.canvas, picture.frames)
+        } else {
+            let shp = self.radar.as_ref()?;
+            (
+                [u32::from(shp.width), u32::from(shp.height)],
+                shp.frames.len() as u32,
+            )
+        };
+        let period = frames.checked_mul(4).filter(|v| *v != 0)?;
+        if frame.is_some_and(|frame| frame % period > frames) {
+            return None;
+        }
+        let left = center.0 - (width / 2) as i32;
+        let top = center.1 - (height / 2) as i32;
+        Some([left, top, left + width as i32, top + height as i32])
     }
 
     /// `0x00430650`'s shape centred on `center`, the beacon's radar surface

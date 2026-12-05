@@ -13,10 +13,11 @@ use crate::app::AppState;
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::diagnostics::tactical_capture::session::TacticalCaptureSession;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::map_picture::session::MapPictureSession;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::GameRenderOutput;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -101,7 +102,18 @@ impl HiddenRun {
     pub(crate) fn prepare_state(&mut self, state: &mut AppState) -> Result<()> {
         match self {
             Self::Capture(session) => session.prepare_state(state),
-            Self::Picture(session) => session.prepare_state(state),
+            Self::Picture(session) => {
+                let request = session.prepare(
+                    &mut state.platform,
+                    &state.config,
+                    &state.maps,
+                    &mut state.process_assets,
+                )?;
+                crate::app::loading::pump::begin_loading(state, request);
+                state.match_state.input.zoom_level = 1.0;
+                state.match_state.input.zoom_target = 1.0;
+                Ok(())
+            }
             #[cfg(feature = "video")]
             Self::ReplayVideo(session) => session.prepare_state(state),
         }
@@ -117,7 +129,7 @@ impl HiddenRun {
                 &state.renderer,
                 &state.frontend.screen,
                 &mut state.match_state,
-                &state.persistence,
+                &state.settings,
             ),
         }
     }
@@ -126,23 +138,31 @@ impl HiddenRun {
     pub(crate) fn observe_after_render(
         &mut self,
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         output: &GameRenderOutput,
     ) -> Result<bool> {
         match self {
             Self::Capture(session) => session.observe_after_render(
                 platform,
+                config,
                 renderer,
                 diag,
+                shell_art,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
-                persistence,
+                settings,
                 output,
             ),
             #[cfg(feature = "video")]
@@ -153,7 +173,7 @@ impl HiddenRun {
                 frontend,
                 match_state,
                 process_assets,
-                persistence,
+                settings,
                 output,
             ),
             Self::Picture(session) => session.observe_after_render(frontend, match_state, output),
@@ -173,11 +193,14 @@ impl HiddenRun {
     pub(crate) fn complete_after_readback(
         &mut self,
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         process_assets: &ProcessAssets,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         format: wgpu::TextureFormat,
         pixels: &[u8],
     ) -> Result<bool> {
@@ -185,19 +208,22 @@ impl HiddenRun {
             Self::Capture(session) => session
                 .complete_after_readback(
                     platform,
+                    config,
                     renderer,
                     frontend,
                     match_state,
+                    rules,
+                    overlay_registry,
                     process_assets,
-                    persistence,
+                    settings,
                     format,
                     pixels,
                 )
                 .map(|()| true),
             Self::Picture(session) => session.complete_after_readback(
                 renderer,
-                frontend,
                 match_state,
+                overlay_registry,
                 process_assets,
                 format,
                 pixels,
@@ -210,7 +236,7 @@ impl HiddenRun {
                     frontend,
                     match_state,
                     process_assets,
-                    persistence,
+                    settings,
                     format,
                     pixels,
                 )?;

@@ -109,17 +109,24 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::FactoryType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::ScatterFlags;
 use crate::sim::occupancy::RawCellKey;
 use crate::sim::passenger::clear_all_in_open_transport;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::team_add_member;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::foot_can_enter;
+use crate::sim::world::infantry_unlimbo_position;
+use crate::sim::world::kill_passengers;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::owner_is_human;
 use crate::sim::world::techno_select;
 use crate::sim::world::terrain_cell_level;
@@ -130,6 +137,7 @@ use crate::sim::world::{
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_random::unit_draw_threshold;
 use crate::util::native_x87::NativeF64Bits;
+pub(crate) use ares_survivors::ares_survivor_spot;
 
 /// Phase B's in-cell request `(cell.x*256+0x80, cell.y*256+0xA4)`: 36 leptons
 /// south of the centre, inside the 60-lepton centre radius, so
@@ -537,7 +545,11 @@ impl Simulation {
         let has_buildup = rules.has_buildup(self.interner.resolve(building.type_ref()));
         let unlimbo = survivor_unlimbo(self.map.resolved_terrain.as_ref(), cell);
         let (_, _, z) = unlimbo.cell_level();
-        let Some(id) = self.construct_crew_limbo(rules, crew, owner, cell, z, effects) else {
+        // `new InfantryClass(type, Owner)` (the TechnoClass constructor's Scenario
+        // draw): the crewman waits in limbo at the cell until its Unlimbo.
+        let Some(id) = self
+            .construct_object_limbo_at_height(crew, owner, cell.0, cell.1, 0, z, rules, effects)
+        else {
             return false;
         };
         if has_buildup && rules.object(crew).is_some_and(|object| object.nominal()) {
@@ -552,14 +564,43 @@ impl Simulation {
         //mission queue, and is decremented at443288, including failed exits.
         let bracket = self.object_placement_scope.open();
         let placed = 'placement: {
-            if !self.unlimbo_crew(rules, id, unlimbo, None, effects) {
+            // Unlimbo (its test composite is `unlimbo_crew`).
+            let revealed = unlimbo_crew_request(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &self.map,
+                self.session.binary_frame(),
+                rules,
+                id,
+                unlimbo,
+                None,
+            )
+            .is_some_and(|(request, unlimbo_facing)| {
+                matches!(
+                    self.try_reveal_entity_with_context(
+                        id,
+                        request,
+                        UninitContext::new(rules)
+                            .with_effects(effects)
+                            .with_unlimbo_facing(unlimbo_facing),
+                    ),
+                    RevealOutcome::Revealed { .. }
+                )
+            });
+            if !revealed {
                 self.discard_constructed_limbo(id, rules, effects);
                 break 'placement false;
             }
             let strength = rules.object(crew).map_or(0, |object| object.strength);
             let health = self.scenario_rng.next_range_i32_inclusive(5, strength);
             self.substrate.set_crew_health(id, health);
-            self.scatter_crew(rules, registry, id, effects);
+            log_crew_scatter(
+                id,
+                self.scatter(id, None, CREW_SCATTER, rules, registry, effects),
+            );
 
             // `HouseClass::IsAlliedWith(object) @ 0x004F9AF0` on the building owner.
             let enemy_planter = c4_source.filter(|&planter| {
@@ -603,7 +644,7 @@ impl Simulation {
         // Wasm module `Birth`, the building as `other`, once out of the
         // placement bracket.
         if placed {
-            self.raise_module_birth(rules, effects, id, Some(building_id));
+            self.raise_module_event(rules, effects, ModuleEvent::birth(id, Some(building_id)));
         }
         placed
     }
@@ -779,7 +820,10 @@ impl Simulation {
                 passenger,
             );
             if infantry {
-                self.scatter_crew(rules, registry, passenger, effects);
+                log_crew_scatter(
+                    passenger,
+                    self.scatter(passenger, None, CREW_SCATTER, rules, registry, effects),
+                );
             }
             if !owner_is_human(&self.session, &self.houses, owner) {
                 self.substrate
@@ -894,7 +938,10 @@ impl Simulation {
         let strength = rules.object(&crew).map_or(0, |object| object.strength);
         let health = self.scenario_rng.next_range_i32_inclusive(5, strength / 2);
         self.substrate.set_crew_health(id, health);
-        self.scatter_crew(rules, registry, id, effects);
+        log_crew_scatter(
+            id,
+            self.scatter(id, None, CREW_SCATTER, rules, registry, effects),
+        );
         let mission = if owner_is_human(&self.session, &self.houses, owner) {
             MissionType::Guard
         } else {
@@ -920,7 +967,7 @@ impl Simulation {
         //738364..73837A, after Unlimbo, health, Scatter, mission and Select.
         self.trigger_runtime.transfer_object_tag(unit_id, id);
         // Wasm module `Birth`, the vehicle as `other`, after the Tag moved.
-        self.raise_module_birth(rules, effects, id, Some(unit_id));
+        self.raise_module_event(rules, effects, ModuleEvent::birth(id, Some(unit_id)));
     }
 
     /// The passenger block of `UnitClass::ReceiveDamage`
@@ -959,11 +1006,13 @@ impl Simulation {
             clear_all_in_open_transport(&mut self.substrate.entities, unit_id);
         }
         if height > 0xD0 {
-            self.kill_passengers(
+            kill_passengers(
+                &mut self.substrate.call_follow_ups,
                 unit_id,
                 dying.attacker,
                 UninitContext::new(rules).with_effects(effects),
             );
+            self.apply_call_follow_ups(rules, effects);
         }
         // VERA fix of a gamemd bug, in every build (#2958, after NPExt's
         // changelog item 29): gamemd exits here for every `Crashable=` type
@@ -1140,8 +1189,34 @@ impl Simulation {
             {
                 locomotor.store_ground_layer(false);
             }
+            // Unlimbo (its test composite is `unlimbo_crew`).
+            let revealed = unlimbo_crew_request(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &self.map,
+                self.session.binary_frame(),
+                rules,
+                passenger,
+                unlimbo,
+                Some(facing),
+            )
+            .is_some_and(|(request, unlimbo_facing)| {
+                matches!(
+                    self.try_reveal_entity_with_context(
+                        passenger,
+                        request,
+                        UninitContext::new(rules)
+                            .with_effects(effects)
+                            .with_unlimbo_facing(unlimbo_facing),
+                    ),
+                    RevealOutcome::Revealed { .. }
+                )
+            });
             // `0x007380EC..0x007380F4`: a refused Unlimbo kills.
-            if !self.unlimbo_crew(rules, passenger, unlimbo, Some(facing), effects) {
+            if !revealed {
                 self.record_kill_and_uninit(
                     passenger,
                     dying.attacker,
@@ -1161,7 +1236,10 @@ impl Simulation {
             // `0x00738130..0x0073813D`: Scatter(&EmptyCoord, 1, 0).
             // The virtual receiver includes Unit passengers. Its destination
             // can let the following vehicle enter this still-occupied cell.
-            self.scatter_crew(rules, registry, passenger, effects);
+            log_crew_scatter(
+                passenger,
+                self.scatter(passenger, None, CREW_SCATTER, rules, registry, effects),
+            );
             // `0x00738143..0x0073816E`: a computer passenger joins the unit's Team
             // (`TeamClass::Add_Member @ 0x006EA500`), or Hunts without one.
             if !owner_is_human(&self.session, &self.houses, passenger_owner) {
@@ -1231,34 +1309,161 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> Option<u64> {
         let (rx, ry, z) = unlimbo.cell_level();
-        let id = self.construct_crew_limbo(rules, crew, owner, (rx, ry), z, effects)?;
-        if !self.unlimbo_crew(rules, id, unlimbo, None, effects) {
+        let id =
+            self.construct_object_limbo_at_height(crew, owner, rx, ry, 0, z, rules, effects)?;
+        // Unlimbo (its test composite is `unlimbo_crew`).
+        let revealed = unlimbo_crew_request(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.map,
+            self.session.binary_frame(),
+            rules,
+            id,
+            unlimbo,
+            None,
+        )
+        .is_some_and(|(request, unlimbo_facing)| {
+            matches!(
+                self.try_reveal_entity_with_context(
+                    id,
+                    request,
+                    UninitContext::new(rules)
+                        .with_effects(effects)
+                        .with_unlimbo_facing(unlimbo_facing),
+                ),
+                RevealOutcome::Revealed { .. }
+            )
+        });
+        if !revealed {
             self.discard_constructed_limbo(id, rules, effects);
             return None;
         }
         Some(id)
     }
+}
 
-    /// `new InfantryClass(type, Owner)`: the TechnoClass constructor's
-    /// Scenario draw. The crewman waits in limbo at `cell` until its Unlimbo.
-    fn construct_crew_limbo(
-        &mut self,
-        rules: &RuleSet,
-        crew: &str,
-        owner: InternedId,
-        cell: (u16, u16),
-        z: u8,
-        effects: &mut FrameEffects<'_>,
-    ) -> Option<u64> {
-        self.construct_object_limbo_at_height(crew, owner, cell.0, cell.1, 0, z, rules, effects)
+/// Unlimbo a Foot in limbo as `unlimbo` says, up to its Reveal; an
+/// infantryman takes the spot it lands on. `facing` is Unlimbo's
+/// direction; a new crewman (`None`) keeps its constructed facing.
+/// Answers the Reveal request and that direction, or `None`, leaving the
+/// object in limbo, when the ordinary PlaceInfantryInCell arm found no
+/// spot. The world caller then makes the Reveal
+/// (`try_reveal_entity_with_context`) with the direction, which
+/// `TechnoClass::Unlimbo` commits to the body facing (`0x006F6DAA`); a
+/// refused Reveal leaves the object in limbo too.
+#[must_use = "try_reveal_entity_with_context the object with it, facing that direction"]
+fn unlimbo_crew_request(
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    map: &WorldMap,
+    binary_frame: u32,
+    rules: &RuleSet,
+    id: u64,
+    unlimbo: CrewUnlimbo,
+    facing: Option<u8>,
+) -> Option<(RevealRequest, Option<u8>)> {
+    let infantry = substrate
+        .entities
+        .get(id)
+        .is_some_and(|entity| entity.category() == EntityCategory::Infantry);
+    let (rx, ry, z) = unlimbo.cell_level();
+    let requested_z = match unlimbo {
+        CrewUnlimbo::Place { raw_z, .. } | CrewUnlimbo::Exact { raw_z, .. } => raw_z,
+    };
+    let (holds_spot, sub_x, sub_y, on_bridge) = match unlimbo {
+        CrewUnlimbo::Place {
+            cell,
+            mut request,
+            caller_places_first,
+            ..
+        } => {
+            debug_assert!(infantry, "only an infantryman places in a cell");
+            if caller_places_first {
+                // SpawnSurvivors (`0x00443182`) and Mission_Selling
+                // (`0x0044A6ED`): GetCellAt, then PlaceInfantryInCell
+                // (0, 0, 0) on that cell's ground.
+                let spot = Simulation::place_infantry_in_ground_cell(
+                    interner,
+                    rng,
+                    substrate,
+                    &map.resolved_terrain,
+                    rules,
+                    crate::sim::components::DriveCoord {
+                        x: (i32::from(cell.0) << 8).wrapping_add(request.0.to_num::<i32>()),
+                        y: (i32::from(cell.1) << 8).wrapping_add(request.1.to_num::<i32>()),
+                        z: 0,
+                    },
+                )?;
+                request = crate::util::lepton::subcell_lepton_offset(Some(spot));
+            }
+            // The distinct caller placement above remains here; the
+            // class51DFF0 floor/priority/placement owner is shared with
+            // ordinary constructors, factory output and slaves.
+            let position = infantry_unlimbo_position(
+                playfield_bounds,
+                &substrate.occupancy,
+                &substrate.raw_cell_occupation,
+                &substrate.entities,
+                interner,
+                object_placement_scope.depth(),
+                rng,
+                map.path_grid.as_deref(),
+                map.resolved_terrain.as_ref(),
+                RevealPosition::new(cell.0, cell.1, z, requested_z, request.0, request.1),
+                rules,
+            )?;
+            (true, position.sub_x(), position.sub_y(), false)
+        }
+        CrewUnlimbo::Exact {
+            sub_x,
+            sub_y,
+            on_bridge,
+            ..
+        } => (infantry, sub_x, sub_y, on_bridge),
+    };
+    if let Some(entity) = substrate.entities.get_mut(id) {
+        if holds_spot {
+            entity.seldom.sub_cell.hold_offset(sub_x, sub_y);
+        } else {
+            entity.seldom.sub_cell.release();
+        }
+        // The OnBridge the native caller copies from the object being left
+        // before this Unlimbo: `BuildingClass::SpawnSurvivors`
+        // (`0x00442EF7`), `Mission_Selling` (`0x0044A493`) and
+        // `UnitClass::ReceiveDamage` (passenger `0x00738041`, crew
+        // `0x007382B7`). A floor placement comes only from an object off
+        // any deck.
+        entity.on_bridge.store(on_bridge);
     }
+    let facing = facing.or_else(|| {
+        substrate
+            .entities
+            .get(id)
+            .map(|entity| entity.body_facing_dir(binary_frame))
+    });
+    Some((
+        RevealRequest {
+            position: RevealPosition::new(rx, ry, z, requested_z, sub_x, sub_y),
+            placement: PlacementEvidence::MarkSucceeded,
+            logic_eligible: true,
+        },
+        facing,
+    ))
+}
 
-    /// Unlimbo a Foot in limbo as `unlimbo` says; an infantryman takes the
-    /// spot it lands on. `facing` is Unlimbo's direction, which
-    /// `TechnoClass::Unlimbo` commits to the body facing (`0x006F6DAA`); a new
-    /// crewman keeps its constructed facing. False leaves the object in limbo:
-    /// the ordinary PlaceInfantryInCell arm found no spot, or the reveal was
-    /// refused.
+impl Simulation {
+    /// The crew Unlimbo whole, for the tests: [`unlimbo_crew_request`],
+    /// then the Reveal, as each production world caller runs them
+    /// (`spawn_building_survivor`, `escape_dying_unit`, `construct_crew`,
+    /// `spawn_sale_crew` and `ares_survivor_unlimbo`). False leaves the
+    /// object in limbo.
+    #[cfg(test)]
     fn unlimbo_crew(
         &mut self,
         rules: &RuleSet,
@@ -1267,93 +1472,31 @@ impl Simulation {
         facing: Option<u8>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let infantry = self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Infantry);
-        let (rx, ry, z) = unlimbo.cell_level();
-        let requested_z = match unlimbo {
-            CrewUnlimbo::Place { raw_z, .. } | CrewUnlimbo::Exact { raw_z, .. } => raw_z,
-        };
-        let (holds_spot, sub_x, sub_y, on_bridge) = match unlimbo {
-            CrewUnlimbo::Place {
-                cell,
-                mut request,
-                caller_places_first,
-                ..
-            } => {
-                debug_assert!(infantry, "only an infantryman places in a cell");
-                if caller_places_first {
-                    // SpawnSurvivors (`0x00443182`) and Mission_Selling
-                    // (`0x0044A6ED`): GetCellAt, then PlaceInfantryInCell
-                    // (0, 0, 0) on that cell's ground.
-                    let Some(spot) = Self::place_infantry_in_ground_cell(
-                        &self.interner,
-                        &mut self.scenario_rng,
-                        &self.substrate,
-                        &self.map.resolved_terrain,
-                        rules,
-                        crate::sim::components::DriveCoord {
-                            x: (i32::from(cell.0) << 8).wrapping_add(request.0.to_num::<i32>()),
-                            y: (i32::from(cell.1) << 8).wrapping_add(request.1.to_num::<i32>()),
-                            z: 0,
-                        },
-                    ) else {
-                        return false;
-                    };
-                    request = crate::util::lepton::subcell_lepton_offset(Some(spot));
-                }
-                // The distinct caller placement above remains here; the
-                // class51DFF0 floor/priority/placement owner is shared with
-                // ordinary constructors, factory output and slaves.
-                let Some(position) = self.infantry_unlimbo_position(
-                    RevealPosition::new(cell.0, cell.1, z, requested_z, request.0, request.1),
-                    rules,
-                ) else {
-                    return false;
-                };
-                (true, position.sub_x(), position.sub_y(), false)
-            }
-            CrewUnlimbo::Exact {
-                sub_x,
-                sub_y,
-                on_bridge,
-                ..
-            } => (infantry, sub_x, sub_y, on_bridge),
-        };
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            if holds_spot {
-                entity.seldom.sub_cell.hold_offset(sub_x, sub_y);
-            } else {
-                entity.seldom.sub_cell.release();
-            }
-            // The OnBridge the native caller copies from the object being left
-            // before this Unlimbo: `BuildingClass::SpawnSurvivors`
-            // (`0x00442EF7`), `Mission_Selling` (`0x0044A493`) and
-            // `UnitClass::ReceiveDamage` (passenger `0x00738041`, crew
-            // `0x007382B7`). A floor placement comes only from an object off
-            // any deck.
-            entity.on_bridge.store(on_bridge);
-        }
-        let facing = facing.or_else(|| {
-            self.substrate
-                .entities
-                .get(id)
-                .map(|entity| entity.body_facing_dir(self.session.binary_frame()))
-        });
-        let outcome = self.try_reveal_entity_with_context(
+        unlimbo_crew_request(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.map,
+            self.session.binary_frame(),
+            rules,
             id,
-            RevealRequest {
-                position: RevealPosition::new(rx, ry, z, requested_z, sub_x, sub_y),
-                placement: PlacementEvidence::MarkSucceeded,
-                logic_eligible: true,
-            },
-            UninitContext::new(rules)
-                .with_effects(effects)
-                .with_unlimbo_facing(facing),
-        );
-        matches!(outcome, RevealOutcome::Revealed { .. })
+            unlimbo,
+            facing,
+        )
+        .is_some_and(|(request, unlimbo_facing)| {
+            matches!(
+                self.try_reveal_entity_with_context(
+                    id,
+                    request,
+                    UninitContext::new(rules)
+                        .with_effects(effects)
+                        .with_unlimbo_facing(unlimbo_facing),
+                ),
+                RevealOutcome::Revealed { .. }
+            )
+        })
     }
 }
 
@@ -1476,8 +1619,9 @@ impl Simulation {
             if is_engineer(&crew) {
                 engineer_picked = true;
             }
-            let Some(id) = self.construct_crew_limbo(rules, &crew, owner, cells[0], 0, effects)
-            else {
+            let Some(id) = self.construct_object_limbo_at_height(
+                &crew, owner, cells[0].0, cells[0].1, 0, 0, rules, effects,
+            ) else {
                 continue;
             };
             //44A65E..44A74E: the cell pick, ordinary caller placement and
@@ -1487,13 +1631,34 @@ impl Simulation {
             let escaped = 'placement: {
                 let pick = self.scenario_rng.next_range_i32_inclusive(0, last);
                 let cell = cells[pick as usize];
-                if !self.unlimbo_crew(
+                let unlimbo = survivor_unlimbo(self.map.resolved_terrain.as_ref(), cell);
+                // Unlimbo (its test composite is `unlimbo_crew`).
+                let revealed = unlimbo_crew_request(
+                    self.playfield_bounds(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.object_placement_scope,
+                    &mut self.scenario_rng,
+                    &self.map,
+                    self.session.binary_frame(),
                     rules,
                     id,
-                    survivor_unlimbo(self.map.resolved_terrain.as_ref(), cell),
+                    unlimbo,
                     None,
-                    effects,
-                ) {
+                )
+                .is_some_and(|(request, unlimbo_facing)| {
+                    matches!(
+                        self.try_reveal_entity_with_context(
+                            id,
+                            request,
+                            UninitContext::new(rules)
+                                .with_effects(effects)
+                                .with_unlimbo_facing(unlimbo_facing),
+                        ),
+                        RevealOutcome::Revealed { .. }
+                    )
+                });
+                if !revealed {
                     self.discard_constructed_limbo(id, rules, effects);
                     break 'placement false;
                 }
@@ -1516,40 +1681,35 @@ impl Simulation {
             };
             self.object_placement_scope.close(placement_bracket);
             if escaped {
-                self.scatter_crew(rules, registry, id, effects);
+                log_crew_scatter(
+                    id,
+                    self.scatter(id, None, CREW_SCATTER, rules, registry, effects),
+                );
                 let bracket = self.object_placement_scope.open();
                 self.substrate.queue_crew_mission(id, MissionType::Move);
                 self.object_placement_scope.close(bracket);
                 // Wasm module `Birth`, the sold building as `other`.
-                self.raise_module_birth(rules, effects, id, Some(building_id));
+                self.raise_module_event(rules, effects, ModuleEvent::birth(id, Some(building_id)));
                 spawned = true;
             }
         }
         spawned
     }
+}
 
-    /// Class-dispatched `Scatter(&EmptyCoord, 1, 0)` for crew and passengers.
-    /// A receiver error leaves the escapee where it landed. The Infantry
-    /// immediate Process's bridge-state flag, which the hut caller propagates,
-    /// is dropped: a crewman's first walk step does not change bridge state.
-    /// Unit null Scatter only assigns a destination through the shared owner.
-    fn scatter_crew(
-        &mut self,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        id: u64,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        if let Err(cause) = self.scatter(
-            id,
-            None,
-            crate::sim::movement::ScatterFlags::new(true, false),
-            rules,
-            registry,
-            effects,
-        ) {
-            log::debug!("crew {id} did not scatter: {cause}");
-        }
+/// The flags of the class-dispatched `Scatter(&EmptyCoord, 1, 0)` that crew
+/// and passengers run ([`Simulation::scatter`] with no coordinate). Unit null
+/// Scatter only assigns a destination through the shared owner.
+const CREW_SCATTER: ScatterFlags = ScatterFlags::new(true, false);
+
+/// A crew or passenger Scatter's answer ([`CREW_SCATTER`]), which its world
+/// caller makes and hands here: a receiver error leaves the escapee where it
+/// landed and is only logged. The Infantry immediate Process's bridge-state
+/// flag, which the hut caller propagates, is dropped: a crewman's first walk
+/// step does not change bridge state.
+fn log_crew_scatter(id: u64, scattered: Result<bool, String>) {
+    if let Err(cause) = scattered {
+        log::debug!("crew {id} did not scatter: {cause}");
     }
 }
 

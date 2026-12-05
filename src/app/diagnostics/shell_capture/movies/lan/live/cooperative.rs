@@ -18,7 +18,10 @@
 
 use super::*;
 use crate::app::diagnostics::shell_capture::movies::abort_return::{AbortGoal, AbortReturnInput};
+use crate::app::maps::Maps;
 use crate::app::match_runtime::sim_host::SimWrite;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
 /// Both players open the menu at this committed frame, so each B6 still
 /// counts two live humans and offers Observe.
@@ -110,11 +113,16 @@ impl CooperativeRun {
         self.ending != CoopEnding::Retry
     }
 
-    fn setup_settled(&self, frontend: &FrontendState, host: bool) -> bool {
+    fn setup_settled(
+        &self,
+        frontend: &FrontendState,
+        shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+        host: bool,
+    ) -> bool {
         if self.online {
-            super::online::online_setup_settled(frontend, host)
+            super::online::online_setup_settled(frontend, shell_layout, host)
         } else {
-            setup_settled(frontend, host)
+            setup_settled(frontend, shell_layout, host)
         }
     }
 
@@ -130,7 +138,7 @@ impl CooperativeRun {
         match self.phase {
             CoopPhase::OpenChooser
                 if rendered == PresentedShell::NetworkSetup
-                    && self.setup_settled(&state.frontend, true) =>
+                    && self.setup_settled(&state.frontend, &state.shell_layout, true) =>
             {
                 setup_button(state, crate::ui::multiplayer_setup::CHOOSE_MAP)?;
                 self.phase = CoopPhase::Chooser;
@@ -148,8 +156,8 @@ impl CooperativeRun {
                 let labels = click_cooperative_mode(state)?;
                 if self.saved {
                     let label = state
-                        .process_assets
-                        .csf_label("TXT_COOP_USE_SAVE", "TXT_COOP_USE_SAVE");
+                        .strings
+                        .label("TXT_COOP_USE_SAVE", "TXT_COOP_USE_SAVE");
                     let row = labels
                         .iter()
                         .position(|row| *row == label)
@@ -163,11 +171,11 @@ impl CooperativeRun {
             }
             CoopPhase::ChooserReturn
                 if rendered == PresentedShell::NetworkSetup
-                    && self.setup_settled(&state.frontend, true) =>
+                    && self.setup_settled(&state.frontend, &state.shell_layout, true) =>
             {
                 let launch = state.match_state.session.network_setup().context("BC")?;
                 ensure!(
-                    launch.mode.id == cooperative_mode(&state.frontend.skirmish_modes)?.id,
+                    launch.mode.id == cooperative_mode(state.maps.modes())?.id,
                     "Use Map left Cooperative"
                 );
                 self.first_map = launch.selected_map_file.clone();
@@ -209,24 +217,25 @@ impl CooperativeRun {
     pub(super) fn room_returned(
         &mut self,
         frontend: &FrontendState,
+        shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+        maps: &Maps,
         session: &MatchSession,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         host: bool,
         route: &mut Vec<Value>,
         frame: u32,
     ) -> Result<bool> {
-        if self.phase != CoopPhase::AwaitRoom || !self.setup_settled(frontend, host) {
+        if self.phase != CoopPhase::AwaitRoom || !self.setup_settled(frontend, shell_layout, host) {
             return Ok(false);
         }
         let launch = session.network_setup().context("kept room")?;
         let next = launch.selected_map_file.clone();
         if launch.humans.len() == 2
-            && launch.mode.id == cooperative_mode(&frontend.skirmish_modes)?.id
+            && launch.mode.id == cooperative_mode(maps.modes())?.id
             && next.is_some()
             && next != self.first_map
         {
-            let notice =
-                process_assets.csf_label("TXT_SAVE_CAMP_AVAILABLE", "TXT_SAVE_CAMP_AVAILABLE");
+            let notice = strings.label("TXT_SAVE_CAMP_AVAILABLE", "TXT_SAVE_CAMP_AVAILABLE");
             let shown = frontend.multiplayer_setup.as_ref().is_some_and(|setup| {
                 setup
                     .chat
@@ -452,7 +461,7 @@ impl CooperativeRun {
                         crate::app::frontend::shell_layout::shell_screen_size(&state.renderer.gpu);
                     let fills =
                         crate::app::frontend::shell_layout::fills_window(&state.renderer.gpu);
-                    page.layout(width, height, fills, state.frontend.wide_menus)
+                    page.layout(width, height, fills, state.shell_layout.wide())
                 };
                 let continue_button = page_layout.control_rect(page.dialog.continue_button());
                 set_window_pointer_to_rect_center(
@@ -534,21 +543,47 @@ impl CooperativeRun {
 
 /// Clicks one of BC6's buttons through its ordinary mouse input.
 fn press_score_button(state: &mut AppState, control: u16) -> Result<()> {
-    let rect = crate::app::input::coop_score::layout(&state.renderer.gpu, state.frontend.wide_menus)
-        .control_rect(control)
-        .with_context(|| format!("BC6 control {control:#06x}"))?;
+    let rect =
+        crate::app::input::coop_score::layout(&state.renderer.gpu, state.shell_layout.wide())
+            .control_rect(control)
+            .with_context(|| format!("BC6 control {control:#06x}"))?;
     set_window_pointer_to_rect_center(
         &state.renderer,
         &state.frontend.screen,
         &mut state.match_state.input,
         rect,
     );
+    let mut sounds = UiSounds::default();
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     crate::app::input::coop_score::cursor_moved(
         &state.renderer,
-        &mut state.frontend,
+        &state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
         &state.match_state,
-        &state.process_assets,
+        rules,
+        &state.strings,
+        &mut sounds,
+    );
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
+        sounds,
     );
     crate::app::input::coop_score::mouse(state, MouseButton::Left, true);
     crate::app::input::coop_score::mouse(state, MouseButton::Left, false);
