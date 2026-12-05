@@ -614,6 +614,35 @@ fn simulation_config_hash_covers_mind_control_enhancements() {
 }
 
 #[test]
+fn simulation_config_hash_covers_phobos_alternate_flh_gates() {
+    let make = |general: &str, art: &str| {
+        let ini = IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n{general}\n[VehicleTypes]\n0=UNIT\n[UNIT]\nTurret=yes\n"
+        ));
+        let art = IniFile::from_str(&format!("[UNIT]\n{art}\n"));
+        RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap()
+    };
+    let base = make("", "");
+    let mut global_no = make("AlternateFLH.OnTurret=no\n", "");
+    let mut global_apply = make("AlternateFLH.ApplyVehicle=yes\n", "");
+    let mut type_no = make("", "AlternateFLH.OnTurret=no\n");
+    let mut type_apply = make("", "AlternateFLH.ApplyVehicle=yes\n");
+    for changed in [
+        &mut global_no,
+        &mut global_apply,
+        &mut type_no,
+        &mut type_apply,
+    ] {
+        changed.source_ini_hash = base.source_ini_hash;
+        assert_ne!(
+            base.simulation_config_hash(),
+            changed.simulation_config_hash(),
+            "the resolved alternate-FLH gates are part of the Phobos identity"
+        );
+    }
+}
+
+#[test]
 fn simulation_config_hash_covers_canonical_smudge_anim_dimensions() {
     let ini = IniFile::from_str("[InfantryTypes]\n[VehicleTypes]\n");
     let mut first = RuleSet::from_ini(&ini).expect("first rules");

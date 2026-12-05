@@ -1491,6 +1491,19 @@ impl RuleSet {
             self.general.ai_all_to_hunt.hash(&mut hasher);
             self.general.gather_when_mcv_deploy.hash(&mut hasher);
             self.general.art_image_swap.hash(&mut hasher);
+            b"phobos-alternate-flh-v1".hash(&mut hasher);
+            self.general.alternate_flh_on_turret.hash(&mut hasher);
+            self.general.alternate_flh_apply_vehicle.hash(&mut hasher);
+            Self::by_upper_id(self.object_list.iter().map(|object| {
+                (
+                    &object.id,
+                    (
+                        object.alternate_flh_on_turret(),
+                        object.alternate_flh_apply_vehicle(),
+                    ),
+                )
+            }))
+            .hash(&mut hasher);
             b"phobos-power-surplus-v1".hash(&mut hasher);
             self.general.enable_power_surplus.hash(&mut hasher);
             self.general.power_surplus.hash(&mut hasher);

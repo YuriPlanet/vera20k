@@ -1377,6 +1377,15 @@ pub struct GeneralRules {
     /// ART section `Image=` names its visual SHP/VXL files without changing
     /// the ART keys read from that section.
     pub art_image_swap: bool,
+    /// Phobos `[General] AlternateFLH.OnTurret=` (default **yes**): the
+    /// fallback for an unset TechnoType ART `AlternateFLH.OnTurret`; `no`
+    /// keeps an alternate FLH hull-relative while a turret fires.
+    pub alternate_flh_on_turret: bool,
+    /// Phobos `[General] AlternateFLH.ApplyVehicle=` (default no): the
+    /// fallback for an unset carrier ART `AlternateFLH.ApplyVehicle`; `yes`
+    /// lets a Unit passenger fire from its open-topped carrier's
+    /// `AlternateFLH`.
+    pub alternate_flh_apply_vehicle: bool,
     /// Phobos `[AudioVisual] TimerBlinkColorScheme=`: the runtime ColorScheme
     /// a finished superweapon timer blinks in, `[Colors]` entry `R / 2`, or -1
     /// for `none`. Constructor 5, the third `[Colors]` entry the game uses.
@@ -2263,6 +2272,8 @@ impl Default for GeneralRules {
             ai_all_to_hunt: true,
             gather_when_mcv_deploy: true,
             art_image_swap: false,
+            alternate_flh_on_turret: true,
+            alternate_flh_apply_vehicle: false,
             #[cfg(feature = "phobos")]
             timer_blink_color_scheme: 5,
             harvester_too_far_distance: 5,
@@ -3327,6 +3338,15 @@ impl GeneralRules {
             ai_all_to_hunt: phobos_read(|| general.read_bool("AIAllToHunt", true)),
             gather_when_mcv_deploy: phobos_read(|| general.read_bool("GatherWhenMCVDeploy", true)),
             art_image_swap: phobos_read(|| general.read_bool("ArtImageSwap", false)),
+            alternate_flh_on_turret: phobos_read(|| {
+                general.read_bool("AlternateFLH.OnTurret", defaults.alternate_flh_on_turret)
+            }),
+            alternate_flh_apply_vehicle: phobos_read(|| {
+                general.read_bool(
+                    "AlternateFLH.ApplyVehicle",
+                    defaults.alternate_flh_apply_vehicle,
+                )
+            }),
             harvester_too_far_distance: general.read_int("HarvesterTooFarDistance", 5),
             approach_target_reset_multiplier: general.read_int("ApproachTargetResetMultiplier", 1),
             chrono_harv_too_far_distance: general.read_int("ChronoHarvTooFarDistance", 50),

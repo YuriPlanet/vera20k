@@ -27,6 +27,14 @@ pub(crate) struct WeaponOffsets {
     base: [WeaponSlotGeometry; WEAPON_SLOT_COUNT],
     elite: [WeaponSlotGeometry; WEAPON_SLOT_COUNT],
     alternate: [[i32; 3]; 5],
+    /// Phobos ART `AlternateFLH.OnTurret=`; `None` asks the `[General]`
+    /// fallback. Retained across ART passes like the other nullable keys.
+    #[serde(default)]
+    alternate_flh_on_turret: Option<bool>,
+    /// Phobos ART `AlternateFLH.ApplyVehicle=`; `None` asks the `[General]`
+    /// fallback.
+    #[serde(default)]
+    alternate_flh_apply_vehicle: Option<bool>,
     // Ares extension slots past the original eighteen; only a read the Ares
     // way fills them.
     extra_base: Vec<WeaponSlotGeometry>,
@@ -110,6 +118,18 @@ impl WeaponOffsets {
         for (port, offset) in self.alternate.iter_mut().enumerate() {
             *offset = art.read_coord3(&format!("AlternateFLH{port}"), self.base[0].flh);
         }
+        // Phobos `TechnoTypeExt::LoadFromINIFile`, `Ext/TechnoType/Body.cpp:
+        // 1365-1366`: two ART `Nullable<bool>` reads. `phobos_read` records a
+        // present key as the extension's, so the key alone turns Phobos on.
+        self.alternate_flh_on_turret = crate::rules::phobos_switch::phobos_read(|| {
+            art.read_phobos_nullable_bool("AlternateFLH.OnTurret", self.alternate_flh_on_turret)
+        });
+        self.alternate_flh_apply_vehicle = crate::rules::phobos_switch::phobos_read(|| {
+            art.read_phobos_nullable_bool(
+                "AlternateFLH.ApplyVehicle",
+                self.alternate_flh_apply_vehicle,
+            )
+        });
     }
 
     fn read_numbered(
@@ -218,6 +238,16 @@ impl WeaponOffsets {
     pub(crate) fn alternate(&self, port: usize) -> Flh {
         self.alternate.get(port).copied().unwrap_or_default().into()
     }
+
+    /// ART `AlternateFLH.OnTurret=`; `None` asks the `[General]` fallback.
+    pub(crate) fn alternate_flh_on_turret(&self) -> Option<bool> {
+        self.alternate_flh_on_turret
+    }
+
+    /// ART `AlternateFLH.ApplyVehicle=`; `None` asks the `[General]` fallback.
+    pub(crate) fn alternate_flh_apply_vehicle(&self) -> Option<bool> {
+        self.alternate_flh_apply_vehicle
+    }
 }
 
 #[cfg(all(test, tests_rules_o_z))]
@@ -225,6 +255,7 @@ mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
     use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
     use crate::util::save_codec;
 
     fn offsets<'a>(processed: &'a ProcessedRulesLayers, name: &str) -> &'a WeaponOffsets {
@@ -316,6 +347,63 @@ mod tests {
             assert_eq!(pair(slots.offsets().elite[1]), (41, 43));
             assert_eq!(pair(slots.offsets().base[2]), (0, 0));
         }
+    }
+
+    #[test]
+    fn alternate_flh_gates_read_nullable_art_keys() {
+        let mut layers =
+            RulesLayerStack::new(IniFile::from_str("[VehicleTypes]\n0=T\n[T]\nImage=A\n"));
+        let art = IniFile::from_str(
+            "[A]\nAlternateFLH.OnTurret=no\nAlternateFLH.ApplyVehicle=yes\n\
+             [B]\nAlternateFLH.OnTurret=<default>\nAlternateFLH.ApplyVehicle=<default>\n",
+        );
+        let first = layers.process_with_fixed_art(&art).unwrap();
+        let first_offsets = offsets(&first, "T");
+        assert_eq!(first_offsets.alternate_flh_on_turret(), Some(false));
+        assert_eq!(first_offsets.alternate_flh_apply_vehicle(), Some(true));
+        let restored: ProcessedRulesLayers =
+            save_codec::deserialize(&save_codec::serialize(&first).unwrap()).unwrap();
+        let restored_offsets = offsets(&restored, "T");
+        assert_eq!(restored_offsets.alternate_flh_on_turret(), Some(false));
+        assert_eq!(restored_offsets.alternate_flh_apply_vehicle(), Some(true));
+        assert!(
+            RuleSet::from_processed_rules(&first).unwrap().phobos(),
+            "an ART gate key alone turns Phobos on"
+        );
+        assert!(
+            !RuleSet::from_ini(&IniFile::from_str("[General]\n"))
+                .unwrap()
+                .phobos(),
+            "reading a missing gate key does not turn Phobos on"
+        );
+        assert!(
+            RuleSet::from_ini(&IniFile::from_str("[General]\nAlternateFLH.OnTurret=no\n"))
+                .unwrap()
+                .phobos(),
+            "a global gate key alone turns Phobos on"
+        );
+
+        layers.push(
+            RulesLayerKind::GameMode,
+            IniFile::from_str("[T]\nImage=B\n"),
+        );
+        let cleared = layers.process_with_fixed_art(&art).unwrap();
+        let cleared_offsets = offsets(&cleared, "T");
+        assert_eq!(cleared_offsets.alternate_flh_on_turret(), None);
+        assert_eq!(cleared_offsets.alternate_flh_apply_vehicle(), None);
+    }
+
+    #[test]
+    fn alternate_flh_apply_vehicle_key_alone_turns_phobos_on() {
+        let layers = RulesLayerStack::new(IniFile::from_str("[VehicleTypes]\n0=T\n[T]\nImage=A\n"));
+        let art = IniFile::from_str("[A]\nAlternateFLH.ApplyVehicle=yes\n");
+        let processed = layers.process_with_fixed_art(&art).unwrap();
+        let gates = offsets(&processed, "T");
+        assert_eq!(gates.alternate_flh_apply_vehicle(), Some(true));
+        assert!(
+            RuleSet::from_processed_rules(&processed).unwrap().phobos(),
+            "AlternateFLH.ApplyVehicle alone must turn Phobos on"
+        );
     }
 
     #[test]
