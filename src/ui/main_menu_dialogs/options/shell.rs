@@ -1220,8 +1220,15 @@ impl OptionsDialogState {
                 }
                 // The boxes toggle on the press (`0x006163A0`).
                 Control::Setting(Setting::Checkbox(id)) => {
+                    let enabled = self.checkbox_enabled(id);
+                    if !enabled {
+                        // A greyed box's caption takes the red of the page's
+                        // disabled trackbar text (`0x0061E2B1`).
+                        let red = vera20k_gui::Rgba(0x9F, 0, 0, 0xFF);
+                        node = node.with(Prop::DisabledColor, Value::Rgba(red));
+                    }
                     node = node
-                        .with(Prop::Enabled, Value::Bool(self.checkbox_enabled(id)))
+                        .with(Prop::Enabled, Value::Bool(enabled))
                         .with(Prop::Checked, Value::Bool(self.shell_checkbox_checked(id)))
                         .with(
                             Prop::Text,
@@ -1951,6 +1958,24 @@ mod tests {
             (popup.rows, popup.selected),
             (3, 0),
             "an absent screen still falls back to Auto's row"
+        );
+    }
+
+    /// With the experimental switch off its features' boxes grey: their
+    /// captions take the disabled colour, which the painter needs to dim them.
+    #[test]
+    fn a_greyed_experimental_box_has_a_disabled_caption_colour() {
+        let six_tabs = Control::Setting(Setting::Checkbox(LauncherCheckboxId::SidebarSixTabs));
+        let wanted = state().shell_wanted(&page(Category::General));
+        let (_, node) = wanted
+            .iter()
+            .find(|(control, _)| *control == six_tabs)
+            .expect("on the General page");
+        assert!(node.props.contains(&(Prop::Enabled, Value::Bool(false))));
+        assert!(
+            node.props
+                .iter()
+                .any(|(prop, _)| *prop == Prop::DisabledColor)
         );
     }
 }
