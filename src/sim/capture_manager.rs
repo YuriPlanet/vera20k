@@ -1251,6 +1251,26 @@ impl Simulation {
     }
 }
 
+/// game.exe `CaptureManagerClass::CanCapture @ 0x00467F80` / `Capture @
+/// 0x00467FF0` victim gates (RA2 Mode): different house, not
+/// `ImmuneToPsionics=`, not already controlled and not Iron-Curtained
+/// (`vt+0x32C`), with none of gamemd's `Construction`/`Selling`, bunker or
+/// `house_controller` gates.
+fn ra2_can_capture_victim(
+    controller_owner: InternedId,
+    target: &GameEntity,
+    target_obj: &ObjectType,
+    binary_frame: u32,
+) -> bool {
+    target.owner() != controller_owner
+        && !target.module_immune(MindControl, target_obj.immune_to_psionics)
+        && !target.seldom.mind_control.is_mind_controlled()
+        && !crate::sim::superweapon::invulnerability::is_invulnerable(
+            target.invulnerability.as_ref(),
+            binary_frame,
+        )
+}
+
 /// CanCapture for the live pair.
 pub(crate) fn can_capture(
     entities: &EntityStore,
@@ -1263,13 +1283,17 @@ pub(crate) fn can_capture(
     let Some(controller) = entities.get(controller_id) else {
         return false;
     };
-    let Some(controller) = CaptureControllerFacts::of(entities, interner, controller, rules) else {
-        return false;
-    };
     let Some(target) = entities.get(target_id) else {
         return false;
     };
     let Some(target_obj) = interner.object_type(target.type_ref(), rules) else {
+        return false;
+    };
+    if rules.ra2() {
+        return controller.capture_manager().is_some()
+            && ra2_can_capture_victim(controller.owner(), target, target_obj, binary_frame);
+    }
+    let Some(controller) = CaptureControllerFacts::of(entities, interner, controller, rules) else {
         return false;
     };
     can_capture_facts(
@@ -2276,14 +2300,12 @@ impl Simulation {
             return false;
         };
         let original_owner = target.owner();
-        if original_owner == controller_owner
-            || target.module_immune(MindControl, target_obj.immune_to_psionics)
-            || target.seldom.mind_control.is_mind_controlled()
-            || crate::sim::superweapon::invulnerability::is_invulnerable(
-                target.invulnerability.as_ref(),
-                self.session.binary_frame(),
-            )
-        {
+        if !ra2_can_capture_victim(
+            controller_owner,
+            target,
+            target_obj,
+            self.session.binary_frame(),
+        ) {
             return false;
         }
         let foot = target.category() != EntityCategory::Structure;
@@ -2316,9 +2338,12 @@ impl Simulation {
                 rules.mind_control.attack_line_frames,
             ),
         };
-        self.substrate
-            .update_capture_manager(controller_id, |manager| manager.nodes.push(node));
-        if let Some(target) = self.substrate.entities.get_mut(target_id) {
+        if self
+            .substrate
+            .update_capture_manager(controller_id, |manager| manager.nodes.push(node))
+            .is_some()
+            && let Some(target) = self.substrate.entities.get_mut(target_id)
+        {
             target.seldom.mind_control.controller = Some(controller_id);
         }
         if foot {
@@ -2335,7 +2360,7 @@ impl Simulation {
             );
             self.apply_call_follow_ups(rules, frame_effects);
         }
-        self.queue_guard_orders(target_id, rules);
+        self.queue_guard_orders(target_id, rules, frame_effects);
         self.apply_call_follow_ups(rules, frame_effects);
         Self::temporal_release_if_warping(
             &mut self.substrate,
@@ -2405,7 +2430,11 @@ impl Simulation {
                 );
                 self.substrate
                     .update_capture_manager(controller_id, |manager| {
-                        if index < manager.nodes.len() {
+                        if manager
+                            .nodes
+                            .get(index)
+                            .is_some_and(|node| node.victim == victim_id)
+                        {
                             manager.nodes.remove(index);
                         }
                     });

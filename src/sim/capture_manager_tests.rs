@@ -1998,3 +1998,100 @@ fn ra2_capture_requires_a_live_capture_manager() {
             .is_none()
     );
 }
+
+/// game.exe `CaptureManagerClass::Capture @ 0x004680D1..0x004680F5` clears
+/// the victim's target synchronously before queueing Guard (`vt+0x1D0(5, 1)`),
+/// so a moving unit on Attack with a live target commences Guard on the
+/// capture frame instead of failing `Ready_To_Commence`.
+#[test]
+fn ra2_capture_commences_guard_on_a_moving_attacking_victim() {
+    let mut rules = rules_from(&RULES.replace(
+        "[HTNK]\nStrength=400\nSpeed=4",
+        "[HTNK]\nStrength=400\nSpeed=4\nROT=5\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}",
+    ));
+    rules.set_ra2_for_test(true);
+    let mut sim = sim(53);
+    let now = sim.session.binary_frame();
+    let controller = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
+    let victim = spawn(&mut sim, &rules, "HTNK", "Russians", 12, 10);
+    let target = spawn(&mut sim, &rules, "E1", "YuriCountry", 14, 10);
+    {
+        let entity = sim.substrate.entities.get_mut(victim).unwrap();
+        entity
+            .mission
+            .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
+        entity
+            .attack_target
+            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(target)));
+        let next = entity.body_facing.destination().wrapping_add(0x4000);
+        assert!(entity.body_facing.set(next, now));
+        assert!(entity.body_facing.is_rotating(now));
+    }
+
+    assert!(sim.capture_unit(
+        controller,
+        victim,
+        &rules,
+        None,
+        &mut FrameEffects::default()
+    ));
+    let entity = sim.substrate.entities.get(victim).unwrap();
+    assert_eq!(entity.attack_target.target(), None);
+    assert_eq!(entity.mission.current().known(), Some(MissionType::Guard));
+}
+
+/// game.exe `CaptureManagerClass::CanCapture @ 0x00467F80` checks only owner,
+/// `ImmuneToPsionics=`, existing controller and invulnerability — omitting
+/// gamemd's `Selling`/`Construction` gates in RA2 Mode.
+#[test]
+fn ra2_can_capture_matches_game_exe_gates() {
+    let mut rules = rules();
+    let mut sim = sim(53);
+    let now = sim.session.binary_frame();
+    let controller = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
+    let building = spawn(&mut sim, &rules, "GAPOWR", "Russians", 14, 10);
+    sim.substrate
+        .entities
+        .get_mut(building)
+        .unwrap()
+        .mission
+        .set_current_for_test(MissionId::from_known(MissionType::Selling), 0);
+
+    assert!(!can_capture(
+        &sim.substrate.entities,
+        &sim.interner,
+        now,
+        controller,
+        building,
+        &rules
+    ));
+    rules.set_ra2_for_test(true);
+    assert!(can_capture(
+        &sim.substrate.entities,
+        &sim.interner,
+        now,
+        controller,
+        building,
+        &rules
+    ));
+
+    // Same-house, ImmuneToPsionics, already controlled, and invulnerable still refuse.
+    let immune = spawn(&mut sim, &rules, "DOG", "Russians", 12, 10);
+    assert!(!can_capture(
+        &sim.substrate.entities,
+        &sim.interner,
+        now,
+        controller,
+        immune,
+        &rules
+    ));
+    let friendly = spawn(&mut sim, &rules, "HTNK", "YuriCountry", 11, 10);
+    assert!(!can_capture(
+        &sim.substrate.entities,
+        &sim.interner,
+        now,
+        controller,
+        friendly,
+        &rules
+    ));
+}
