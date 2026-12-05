@@ -1056,6 +1056,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
 /// Anim expiry. Before alternate-theater art support, each retained image had
 /// only its stock Arctic setting and latch. Keep both exactly as saved.
 pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
+    // A failed earlier conversion can leave bombs decoded from its entity
+    // caches in the thread-local compatibility map. Every conversion starts
+    // from its own bytes, so drop that state before this decode can add to it.
+    crate::sim::game_entity::clear_legacy_bomb_decode();
     let target = snapshot_layout();
     if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != NPATCH_MANAGER_STORES {
         return Err(MigrationError::UnsupportedTarget(target));

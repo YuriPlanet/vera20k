@@ -999,6 +999,7 @@ impl GameSnapshot {
         let interned = simulation.interner.len();
         saved_ids::check_saved_interned_ids(&self.sidebar_order, interned)?;
         saved_ids::check_saved_interned_ids(&self.continuation, interned)?;
+        saved_ids::check_saved_interned_ids(&self.manager_stores, interned)?;
         self.manager_stores.install(&mut simulation);
         retain_process_state_for_load(
             &mut simulation.substrate.raw_cell_occupation,

@@ -146,3 +146,107 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
     assert_eq!(target.slave_manager(), source.slave_manager());
     assert_eq!(target.cloak(), source.cloak());
 }
+
+#[test]
+fn a_manager_store_id_past_the_saved_interner_refuses_the_load() {
+    use crate::sim::intern::InternedId;
+    use crate::sim::snapshot::SnapshotRestoreError;
+    use crate::sim::snapshot::saved_ids::SavedIdError;
+    use crate::sim::spawn_manager::SpawnManagerState;
+    use crate::sim::world::{Simulation, SnapshotProcessState};
+
+    let (mut sim, id) = manager_state_fixture();
+    let type_ref = sim.interner.intern("SMIN");
+    let owner = sim.interner.intern("Americans");
+    {
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        entity.set_type_ref_for_test(type_ref);
+        entity.set_owner_for_test(owner);
+        *entity.spawn_manager_mut_for_test().unwrap() =
+            SpawnManagerState::for_test(InternedId::from_index(9_999), Vec::new());
+    }
+    adopt_manager_caches_for_test(&mut sim);
+
+    let bytes = GameSnapshot::save(&sim, 0, 0, "unknown manager id", 0);
+    let error = GameSnapshot::load(&bytes)
+        .unwrap()
+        .restore_player_world(
+            SnapshotProcessState::Live(&Simulation::new()),
+            crate::rules::ruleset::RuleSet::empty_for_test(),
+            super::flat_terrain(8, 8),
+            Default::default(),
+            crate::sim::snapshot::PlayerSaveCells::FixtureBaseline,
+        )
+        .err()
+        .expect("the unknown manager id must be refused");
+
+    assert!(
+        matches!(
+            error,
+            SnapshotRestoreError::UnknownSavedId(SavedIdError::Unknown { id: 9_999, .. })
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_failed_conversion_does_not_leak_decoded_bombs_into_the_next_one() {
+    use crate::sim::bomb::Bomb;
+    use crate::sim::game_entity::GameEntity;
+    use crate::sim::snapshot::migration::{self, previous_layout};
+    use crate::sim::world::Simulation;
+    use crate::util::save_codec;
+
+    const OLD_LAYOUT: u32 = 0xE033_4F41;
+    let fixture =
+        include_bytes!("../../../../tools/save_compatibility/fixtures/sparse-349f00aba.sav");
+    let previous = previous_layout(OLD_LAYOUT).expect("the sparse building-facts writer");
+    let decode = || -> GameSnapshot {
+        save_codec::deserialize_previous(fixture, previous, &mut Vec::new())
+            .expect("release fixture")
+            .0
+    };
+    let add_entity = |sim: &mut Simulation| -> u64 {
+        let owner = sim.intern("Americans");
+        let type_ref = sim.intern("SMIN");
+        let id = sim.substrate.allocate_stable_id();
+        let mut entity = GameEntity::test_default(id, "SMIN", "Americans", 1, 1);
+        entity.set_type_ref_for_test(type_ref);
+        entity.set_owner_for_test(owner);
+        sim.substrate.entities.insert(entity);
+        id
+    };
+
+    let mut clean = decode();
+    let id = add_entity(&mut clean.sim);
+    let mut clean_bytes =
+        save_codec::serialize_previous(&clean, &previous).expect("clean old save");
+
+    let mut dirty = decode();
+    assert_eq!(add_entity(&mut dirty.sim), id);
+    let house = dirty.sim.interner.intern("Americans");
+    dirty
+        .sim
+        .substrate
+        .entities
+        .get(id)
+        .expect("the same entity")
+        .seed_legacy_bomb_for_test(Bomb::for_test(Some(id), house, 5, 50));
+    let mut dirty_bytes =
+        save_codec::serialize_previous(&dirty, &previous).expect("dirty old save");
+    dirty_bytes.push(0);
+
+    assert!(matches!(
+        migration::migrate(&mut dirty_bytes),
+        Err(migration::MigrationError::TrailingBytes)
+    ));
+    migration::migrate(&mut clean_bytes).expect("the clean old save converts");
+
+    let restored = GameSnapshot::load(&clean_bytes)
+        .expect("converted snapshot")
+        .sim;
+    assert!(
+        restored.bombs.record(id).is_none(),
+        "a bomb from the failed conversion leaked into the next save"
+    );
+}
