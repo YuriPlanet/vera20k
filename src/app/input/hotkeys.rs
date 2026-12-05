@@ -638,18 +638,18 @@ enum ModifierKind {
     Alt,
 }
 
-impl ModifierKind {
-    /// The side-agnostic bit of a key the layout maps to this modifier.
-    fn any_bit(self) -> u16 {
-        match self {
-            Self::Shift => HeldModifierKeys::SHIFT,
-            Self::Control => HeldModifierKeys::CONTROL,
-            Self::Alt => HeldModifierKeys::ALT,
-        }
-    }
+/// A non-modifier key the layout maps to a modifier.
+///
+/// Keyed by the physical code: one code can be held once, while another code
+/// may map to the same modifier at the same time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RemappedModifier {
+    code: KeyCode,
+    kind: ModifierKind,
 }
 
-/// The modifier keys currently held, one flag per side.
+/// The modifier keys currently held, one flag per side, plus the non-modifier
+/// keys the layout maps to a modifier.
 ///
 /// Modifier state is derived from the key press/release edges and never from
 /// `WindowEvent::ModifiersChanged`. winit re-derives that event from the
@@ -671,9 +671,13 @@ impl ModifierKind {
 /// that a physical Control held at the same time keeps Control down. A key
 /// whose code is the modifier keeps its side even when its logical identity is
 /// not one: AltRight reports AltGraph on some European layouts.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+///
+/// Remapped keys are tracked per physical code rather than as one bit, so two
+/// layout keys mapped to the same modifier release independently.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct HeldModifierKeys {
     bits: u16,
+    remapped: Vec<RemappedModifier>,
 }
 
 impl HeldModifierKeys {
@@ -683,11 +687,6 @@ impl HeldModifierKeys {
     const RCONTROL: u16 = 1 << 3;
     const LALT: u16 = 1 << 4;
     const RALT: u16 = 1 << 5;
-    /// A key the layout maps to a modifier: its side is the map's, not the
-    /// key's, so the bit stands beside the sides instead of claiming one.
-    const SHIFT: u16 = 1 << 6;
-    const CONTROL: u16 = 1 << 7;
-    const ALT: u16 = 1 << 8;
 
     /// The kind and side bit of a physical modifier code.
     fn physical(code: KeyCode) -> Option<(ModifierKind, u16)> {
@@ -713,51 +712,67 @@ impl HeldModifierKeys {
         }
     }
 
-    /// The bit one edge stands for. A physical modifier code keeps its side
-    /// unless the logical key names a different modifier; a key the layout
-    /// made a modifier has no side of its own and sets its kind's bit.
-    fn flag(code: KeyCode, logical: Option<&Key>) -> Option<u16> {
-        let physical = Self::physical(code);
-        let named = logical.and_then(Self::logical);
-        match (physical, named) {
-            (Some((kind, _)), Some(named)) if kind != named => Some(named.any_bit()),
-            (Some((_, bit)), _) => Some(bit),
-            (None, Some(named)) => Some(named.any_bit()),
-            (None, None) => None,
+    /// Remember a key the layout maps to a modifier, one entry per held code.
+    fn remember_remapped(&mut self, code: KeyCode, kind: ModifierKind) {
+        if let Some(entry) = self.remapped.iter_mut().find(|entry| entry.code == code) {
+            entry.kind = kind;
+        } else {
+            self.remapped.push(RemappedModifier { code, kind });
         }
     }
 
     /// Apply one key edge. Returns false when the edge is not a modifier.
     fn record(&mut self, code: KeyCode, logical: Option<&Key>, pressed: bool) -> bool {
-        let Some(flag) = Self::flag(code, logical) else {
+        // A release must remove the key that was held, even if the layout
+        // names it differently now.
+        if !pressed && let Some(index) = self.remapped.iter().position(|entry| entry.code == code) {
+            self.remapped.remove(index);
+            return true;
+        }
+        let named = logical.and_then(Self::logical);
+        if let Some((kind, bit)) = Self::physical(code) {
+            if !pressed {
+                self.bits &= !bit;
+                return true;
+            }
+            if let Some(named) = named.filter(|&named| named != kind) {
+                self.remember_remapped(code, named);
+            } else {
+                self.bits |= bit;
+            }
+            return true;
+        }
+        let Some(named) = named else {
             return false;
         };
         if pressed {
-            self.bits |= flag;
-        } else {
-            self.bits &= !flag;
+            self.remember_remapped(code, named);
         }
-        true
+        // A non-modifier release that was never recorded changes nothing.
+        pressed
     }
 
     pub(crate) fn clear(&mut self) {
         self.bits = 0;
+        self.remapped.clear();
     }
 
-    /// The modifier set the held keys produce: a side-agnostic bit per modifier.
-    pub(crate) fn state(self) -> ModifiersState {
+    /// The modifier set the held keys produce: physical sides plus the layout
+    /// keys that name a modifier.
+    pub(crate) fn state(&self) -> ModifiersState {
+        let remapped = |kind| self.remapped.iter().any(|entry| entry.kind == kind);
         let mut state = ModifiersState::empty();
         state.set(
             ModifiersState::SHIFT,
-            self.bits & (Self::LSHIFT | Self::RSHIFT | Self::SHIFT) != 0,
+            self.bits & (Self::LSHIFT | Self::RSHIFT) != 0 || remapped(ModifierKind::Shift),
         );
         state.set(
             ModifiersState::CONTROL,
-            self.bits & (Self::LCONTROL | Self::RCONTROL | Self::CONTROL) != 0,
+            self.bits & (Self::LCONTROL | Self::RCONTROL) != 0 || remapped(ModifierKind::Control),
         );
         state.set(
             ModifiersState::ALT,
-            self.bits & (Self::LALT | Self::RALT | Self::ALT) != 0,
+            self.bits & (Self::LALT | Self::RALT) != 0 || remapped(ModifierKind::Alt),
         );
         state
     }
@@ -1287,6 +1302,27 @@ mod modifier_owner_tests {
         // A key the layout maps to Control has no modifier code of its own.
         assert!(views.edge_with_logical(KeyCode::SuperLeft, Some(&control), true, false));
         assert_eq!(views.gameplay, ModifiersState::CONTROL);
+        assert!(views.edge_with_logical(KeyCode::SuperLeft, Some(&control), false, false));
+        assert!(views.gameplay.is_empty());
+    }
+
+    /// Two non-modifier keys can be mapped to the same modifier at once.
+    /// Releasing one must not clear the other's held contribution.
+    #[test]
+    fn two_layout_keys_mapped_to_control_release_independently() {
+        let mut views = Views::default();
+        let control = Key::Named(NamedKey::Control);
+        assert!(views.edge_with_logical(KeyCode::CapsLock, Some(&control), true, false));
+        assert!(views.edge_with_logical(KeyCode::SuperLeft, Some(&control), true, false));
+        assert_eq!(views.gameplay, ModifiersState::CONTROL);
+
+        assert!(views.edge_with_logical(KeyCode::CapsLock, Some(&control), false, false));
+        assert_eq!(
+            views.gameplay,
+            ModifiersState::CONTROL,
+            "SuperLeft still contributes Control"
+        );
+
         assert!(views.edge_with_logical(KeyCode::SuperLeft, Some(&control), false, false));
         assert!(views.gameplay.is_empty());
     }
