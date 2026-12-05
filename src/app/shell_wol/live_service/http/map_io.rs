@@ -146,7 +146,7 @@ macro_rules! map_driver {
                             Some(bytes) => pin.verify_and_cache_download(&bytes, &mode, directory).map(Some),
                             None => Ok(directory.and_then(|dir| pin.cached_pack(dir, &mode))),
                         };
-                        WorkResult::Ready(Response::OfficialRulesPack { transfer, pin, pack })
+                        WorkResult::Ready(Response::OfficialRulesPack { transfer, pin, mode, pack })
                     }
                     MapIo::ReadMapUpload {
                         source,

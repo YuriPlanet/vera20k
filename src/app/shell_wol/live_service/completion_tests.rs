@@ -35,7 +35,7 @@ fn a_watcher_follows_the_first_player_or_where_only_ai_play_an_observer() {
     assert_eq!(followed(false, false), Some("Host"));
 }
 
-fn control_service(
+pub(super) fn control_service(
     match_id: Option<&str>,
 ) -> (LiveService, Receiver<http::Request>, Sender<http::Response>) {
     let (requests, input) = mpsc::channel();

@@ -61,7 +61,7 @@ use match_start::{
     poll_spawned_exit, poll_watch, prepare_watch, spawned_visit_mut,
 };
 pub(crate) use match_start::{begin_spawned_match, end_spawned_match};
-pub(crate) use requests::local_choices_agreed;
+pub(crate) use requests::local_options_ready;
 use requests::{
     MapTooSmall, accepted_choices_match, canonical_options, local_agreement, local_map_status,
     options, poll_start_preparation, request_service, request_setup, restore_accepted_options,

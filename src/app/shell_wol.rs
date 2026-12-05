@@ -49,7 +49,7 @@ pub(crate) use live_service::{
     decode_external_watch_grant, end_spawned_match, relay_ticket_is_watch,
 };
 pub(crate) use live_service::{
-    local_choices_agreed, online_cleanup_pending, online_match_id, relay_pass_lapsed,
+    local_options_ready, online_cleanup_pending, online_match_id, relay_pass_lapsed,
 };
 pub(crate) use login::{account_form_layout, login_layout, status_key as login_status_key};
 pub(crate) use service::{

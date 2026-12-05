@@ -316,6 +316,7 @@ pub(super) enum Response {
     OfficialRulesPack {
         transfer: u64,
         pin: Box<crate::rules::room_inis::OfficialRuleset>,
+        mode: String,
         pack: anyhow::Result<Option<crate::rules::room_inis::RoomIniPack>>,
     },
     MapUploadPrepared {
