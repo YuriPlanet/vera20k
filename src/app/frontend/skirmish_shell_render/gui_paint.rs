@@ -43,7 +43,7 @@ use crate::app::frontend::shell_art::ShellArt;
 use crate::app::input::ime::ImeState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
-use crate::render::bit_font::BitFont;
+use crate::render::bit_font::{BitFont, TextWeight};
 use crate::render::hud_paint::{HudPaint, Material, rgba_tint};
 use crate::render::main_menu_shell_chrome::{MainMenuShellChromeEntry, WolPageArt};
 use crate::render::shell_paint::{self, ModalButton, ModalDepths};
@@ -587,7 +587,29 @@ fn text(
     rgb: [f32; 3],
     depth: f32,
 ) -> ShellTextDraw {
-    shell_text::draw_in_rect_scaled(
+    weighted_text(
+        bit_font,
+        value,
+        rect,
+        align,
+        factor,
+        rgb,
+        depth,
+        TextWeight::Regular,
+    )
+}
+
+fn weighted_text(
+    bit_font: &BitFont,
+    value: &str,
+    rect: RectPx,
+    align: ShellAlign,
+    factor: f32,
+    rgb: [f32; 3],
+    depth: f32,
+    weight: TextWeight,
+) -> ShellTextDraw {
+    shell_text::draw_in_rect_weighted(
         bit_font,
         value,
         rect_to_text_rect(rect),
@@ -596,6 +618,7 @@ fn text(
         [0.0; 2],
         depth,
         factor,
+        weight,
     )
 }
 
@@ -841,6 +864,14 @@ pub(crate) fn paint_gui_into(
         let Ok(rect) = gui.tree().screen_rect(node) else {
             return;
         };
+        // 0x694 and 0x695 are the shared panel title and status statics.
+        let weight = if kind == NodeKind::Button
+            || kind == NodeKind::Text && matches!(id(node), Some(0x694 | 0x695))
+        {
+            TextWeight::Bold
+        } else {
+            TextWeight::Regular
+        };
         let covered = super::text_covered_by_overlay(rect, overlays);
         let enabled = match style
             .enabled_of
@@ -874,7 +905,7 @@ pub(crate) fn paint_gui_into(
             let caption = label.as_deref().map(|label| (label, !covered));
             paint.draw(Material::Controls, |controls, texts| {
                 push_frame(
-                    controls, texts, font, white, rect, frame, caption, look, scale,
+                    controls, texts, font, white, rect, frame, caption, look, scale, weight,
                 )
             });
             return;
@@ -984,9 +1015,9 @@ pub(crate) fn paint_gui_into(
                             };
                             let centred = ShellAlign::H_CENTER | ShellAlign::V_CENTER;
                             let depth = look.depths.text;
-                            paint
-                                .texts
-                                .push(text(bit_font, &label, at, centred, glyph, rgb, depth));
+                            paint.texts.push(weighted_text(
+                                bit_font, &label, at, centred, glyph, rgb, depth, weight,
+                            ));
                         }
                         return;
                     }
@@ -1104,9 +1135,9 @@ pub(crate) fn paint_gui_into(
                 let own_align = gui.get(node, Prop::Align).ok().flatten().map(|_| align);
                 let (at, align) =
                     art.caption_rect(rect, pressed, own_align, scale, standard_panel_art);
-                paint
-                    .texts
-                    .push(text(bit_font, &label, at, align, glyph, rgb, depth));
+                paint.texts.push(weighted_text(
+                    bit_font, &label, at, align, glyph, rgb, depth, weight,
+                ));
             }
             // A checkbox that shows as the host's picture (the observer
             // image): no face or caption.
@@ -1474,7 +1505,7 @@ pub(crate) fn paint_gui_into(
                         .zip(id(node))
                         .and_then(|(reveal_of, id)| reveal_of(id));
                     paint.texts.push(match reveal {
-                        Some(reveal) => shell_text::draw_in_rect_path_a_scaled(
+                        Some(reveal) => shell_text::draw_in_rect_path_a_weighted(
                             font,
                             &label,
                             rect_to_text_rect(at),
@@ -1483,6 +1514,7 @@ pub(crate) fn paint_gui_into(
                             depth,
                             reveal,
                             glyph,
+                            weight,
                         ),
                         None => {
                             let rgb = style
@@ -1490,7 +1522,7 @@ pub(crate) fn paint_gui_into(
                                 .zip(id(node))
                                 .and_then(|(rgb_of, id)| rgb_of(id))
                                 .unwrap_or_else(|| text_rgb(gui, node, enabled, style.rgb, None));
-                            text(bit_font, &label, at, align, glyph, rgb, depth)
+                            weighted_text(bit_font, &label, at, align, glyph, rgb, depth, weight)
                         }
                     });
                 }
@@ -1653,7 +1685,7 @@ pub(crate) fn push_side_button(
     let rgb = button_text_rgb(side.theme, look.enabled && !look.highlighted);
     let scale = crate::ui::shell::geom::RETAIL_SCALE;
     let (at, align) = ButtonArt::Side.caption_rect(rect, look.pressed, None, scale, false);
-    texts.push(shell_text::draw_in_rect_scaled(
+    texts.push(shell_text::draw_in_rect_weighted(
         font,
         caption,
         rect_to_text_rect(at),
@@ -1662,6 +1694,7 @@ pub(crate) fn push_side_button(
         [0.0; 2],
         SHELL_CONTROL_TEXT_DEPTH,
         glyph,
+        TextWeight::Bold,
     ));
 }
 
@@ -1678,16 +1711,18 @@ pub(crate) fn push_frame(
     caption: Option<(&str, bool)>,
     look: TextLook,
     scale: ShellScale,
+    weight: TextWeight,
 ) {
     use super::controls::{group_box_geometry, push_group_or_plain_frame};
     match frame {
         FrameArt::Group => {
             let cell = font.cell_height() as i32;
             let (frame, caption_rect) = group_box_geometry(rect, cell, scale);
-            let width = caption.map(|(caption, _)| font.text_width(caption) as i32);
+            let width =
+                caption.map(|(caption, _)| font.text_width_weighted(caption, weight) as i32);
             push_group_or_plain_frame(controls, white, frame, width, false, scale);
             if let Some((caption, true)) = caption {
-                texts.push(shell_text::draw_in_rect_scaled(
+                texts.push(shell_text::draw_in_rect_weighted(
                     font,
                     caption,
                     rect_to_text_rect(caption_rect),
@@ -1696,6 +1731,7 @@ pub(crate) fn push_frame(
                     [0.0; 2],
                     SHELL_CONTROL_TEXT_DEPTH,
                     look.glyph,
+                    weight,
                 ));
             }
         }
@@ -2453,6 +2489,7 @@ mod tests {
                     rgb: [1.0; 3],
                 },
                 RETAIL_SCALE,
+                TextWeight::Regular,
             );
             sprites
         };
