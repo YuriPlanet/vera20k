@@ -2354,4 +2354,352 @@ fn multi_tactics_superweapon_safety_allies_invulnerable_footprints_and_bridges()
         !superweapons::is_pure_water_3x3_for_test(&water_sim, &water_mem, (10, 10)),
         "bridged water cell inside 3x3 must be rejected for Chrono-sink"
     );
+
+    // 6. find_friendly_chrono_cluster rejects 3x3 boxes containing own Harvester,
+    // own MCV, or allied vehicles, and accepts once bystanders are clear.
+    let good_tanks: Vec<Own> = (101..=103u64)
+        .map(|id| Own {
+            type_id: mtnk,
+            kind: Kind::Vehicle,
+            hp: 400,
+            category: EntityCategory::Unit,
+            ..engineer_at(id, (10, 10))
+        })
+        .collect();
+    let good_refs: Vec<&Own> = good_tanks.iter().collect();
+    let mut with_harv = good_tanks.clone();
+    with_harv.push(Own {
+        type_id: mtnk,
+        kind: Kind::Harvester,
+        hp: 1000,
+        category: EntityCategory::Unit,
+        ..engineer_at(200, (11, 10))
+    });
+    assert!(
+        superweapons::find_friendly_chrono_cluster_for_test(
+            &huts_view(500, with_harv, Vec::new()),
+            &profiles,
+            &good_refs,
+        )
+        .is_none(),
+        "Chronosphere must not warp an own Harvester sitting inside the 3x3 box"
+    );
+    let mut with_mcv = good_tanks.clone();
+    with_mcv.push(Own {
+        type_id: mtnk,
+        kind: Kind::Mcv,
+        hp: 1000,
+        category: EntityCategory::Unit,
+        ..engineer_at(201, (9, 10))
+    });
+    assert!(
+        superweapons::find_friendly_chrono_cluster_for_test(
+            &huts_view(500, with_mcv, Vec::new()),
+            &profiles,
+            &good_refs,
+        )
+        .is_none(),
+        "Chronosphere must not warp an own MCV sitting inside the 3x3 box"
+    );
+    let mut view_ally_veh = huts_view(500, good_tanks.clone(), Vec::new());
+    view_ally_veh.allies.push(AlliedObject {
+        cell: (10, 11),
+        category: EntityCategory::Unit,
+        type_id: mtnk,
+    });
+    assert!(
+        superweapons::find_friendly_chrono_cluster_for_test(&view_ally_veh, &profiles, &good_refs)
+            .is_none(),
+        "Chronosphere must not warp an allied vehicle sitting inside the 3x3 box"
+    );
+    view_ally_veh.allies.clear();
+    assert!(
+        superweapons::find_friendly_chrono_cluster_for_test(&view_ally_veh, &profiles, &good_refs)
+            .is_some(),
+        "Chronosphere accepts 3 clean combat vehicles once bystanders are gone"
+    );
+
+    // 7. try_iron_curtain refuses to shield advancing armor when an enemy tank overlaps the 3x3.
+    let ic_rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Russians\n1=Americans\n\
+         [SuperWeaponTypes]\n0=IronCurtainSpecial\n\
+         [IronCurtainSpecial]\nType=IronCurtain\nRechargeTime=5\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Gun]\nDamage=50\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [VehicleTypes]\n0=APOC\n\
+         [APOC]\nStrength=800\nCost=1750\nSpeed=4\nPrimary=Gun\n",
+    ))
+    .unwrap();
+    let mut ic_sim = rival_arena_with_size(&ic_rules, 8, 40);
+    ic_sim.intern_rule_type_ids(&ic_rules);
+    ic_sim.resolve_type_handles(&ic_rules);
+    let ic_owner = ic_sim.interner.get("Russians").unwrap();
+    let ic_sw = ic_sim.interner.get("IronCurtainSpecial").unwrap();
+    let apoc = ic_sim.interner.get("APOC").unwrap();
+    let mut inst = crate::sim::superweapon::SuperWeaponInstance::new(ic_sw, ic_owner, 0);
+    inst.set_is_active_for_test(true);
+    inst.set_is_ready_for_test(true);
+    ic_sim
+        .super_weapons
+        .map_mut_for_test()
+        .entry(ic_owner)
+        .or_default()
+        .insert(ic_sw, inst);
+    let ic_profiles = Profiles::new(&ic_sim.interner, &ic_rules);
+    let ic_tanks: Vec<Own> = (1..=2u64)
+        .map(|id| Own {
+            type_id: apoc,
+            kind: Kind::Vehicle,
+            hp: 800,
+            category: EntityCategory::Unit,
+            ..engineer_at(id, (20, 20))
+        })
+        .collect();
+    let ic_refs: Vec<&Own> = ic_tanks.iter().collect();
+    let mut ic_view = huts_view(500, ic_tanks.clone(), Vec::new());
+    ic_view.owner = ic_owner;
+    ic_view.seen.push(Seen {
+        id: 999,
+        owner: ic_sim.interner.get("Americans").unwrap(),
+        type_id: apoc,
+        kind: Kind::Vehicle,
+        cell: (21, 20),
+        hp: 800,
+        on_bridge: false,
+        cargo: Vec::new(),
+        invulnerable: false,
+    });
+    let mut ic_state = ArmyState {
+        mode: Mode::Advance,
+        target_cell: (25, 20),
+        wave: vec![1, 2],
+        ..ArmyState::default()
+    };
+    let mut ic_orders = Orders::new(ic_owner, 500, 500);
+    superweapons::try_iron_curtain_for_test(
+        &ic_sim,
+        &ic_rules,
+        &ic_view,
+        &ic_profiles,
+        &mut ic_state,
+        &mut ic_orders,
+        &ic_refs,
+    );
+    assert!(
+        ic_orders.groups.is_empty(),
+        "Iron Curtain must not fire when an enemy heavy tank overlaps the 3x3 box"
+    );
+}
+
+#[test]
+fn multi_tactics_flank_wing_mode_handoff_and_clean_sector_clear() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::vera_commander::groups::Hunt;
+    use crate::sim::vera_commander::view::Remembered;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Gun]\nDamage=50\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [MTNK]\nStrength=400\nCost=1000\nSpeed=7\nPrimary=Gun\n\
+         [BuildingTypes]\n0=GAREFN\n1=GAPOWR\n\
+         [GAREFN]\nStrength=1000\nCost=2000\nRefinery=yes\n\
+         [GAPOWR]\nStrength=600\nCost=800\nPower=200\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 8, 60);
+    sim.intern_rule_type_ids(&rules);
+    let profiles = Profiles::new(&sim.interner, &rules);
+    let mtnk = sim.interner.get("MTNK").unwrap();
+    let refn = sim.interner.get("GAREFN").unwrap();
+    let powr = sim.interner.get("GAPOWR").unwrap();
+    let enemy = sim.interner.intern("Enemy");
+
+    let tanks: Vec<Own> = (1..=12u64)
+        .map(|id| Own {
+            type_id: mtnk,
+            kind: Kind::Vehicle,
+            hp: 400,
+            category: EntityCategory::Unit,
+            ..engineer_at(id, (10, 10))
+        })
+        .collect();
+    let tank_refs: Vec<&Own> = tanks.iter().collect();
+    let tuning = BrainTuning {
+        multi_tactics: true,
+        ..BrainTuning::default()
+    };
+
+    // 1. Successful sector clear (wing target destroyed, no nearby buildings/harvesters)
+    // must hold & return wing members and MUST NOT add an entry to state.hunt_fails.
+    let mut clear_state = ArmyState {
+        mode: Mode::Advance,
+        mode_frame: 1000,
+        rally: (10, 10),
+        hunt: Some(Hunt {
+            units: vec![1, 2, 3],
+            target: 999,
+            cell: (48, 12),
+            frame: 1100,
+        }),
+        ..ArmyState::default()
+    };
+    let mut clear_orders = Orders::new(InternedId::default(), 1300, 1300);
+    let released = tactics::manage_flank_wing(
+        &sim,
+        &rules,
+        &huts_view(1300, tanks.clone(), Vec::new()),
+        &Memory::default(),
+        &profiles,
+        &tuning,
+        None,
+        &mut clear_state,
+        &mut clear_orders,
+        &tank_refs,
+        &[],
+        &mut Vec::new(),
+    );
+    assert_eq!(released, vec![1, 2, 3]);
+    assert!(clear_state.hunt.is_none());
+    assert!(
+        clear_state.hunt_fails.is_empty(),
+        "successful flank sector clear must not poison state.hunt_fails"
+    );
+
+    // 2. An older Gather-phase hunt_fails entry (at < state.mode_frame) far from
+    // the flank target must NOT lock out launching a flank wing during Advance.
+    let mut memory = Memory::default();
+    memory.objects.insert(
+        900,
+        Remembered {
+            owner: enemy,
+            type_id: powr,
+            cell: (48, 48),
+            hp: 600,
+            seen: 1200,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    memory.objects.insert(
+        901,
+        Remembered {
+            owner: enemy,
+            type_id: refn,
+            cell: (48, 12),
+            hp: 1000,
+            seen: 1200,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    let buildings = vec![(900u64, (48, 48), powr), (901u64, (48, 12), refn)];
+    let mut adv_state = ArmyState {
+        mode: Mode::Advance,
+        mode_frame: 1200,
+        target: Some(900),
+        target_cell: (48, 48),
+        rally: (10, 10),
+        wave: (1..=12).collect(),
+        // Harvester hunt failed at frame 1100 (< mode_frame 1200) at unrelated cell (20, 45).
+        hunt_fails: vec![((20, 45), 1100)],
+        ..ArmyState::default()
+    };
+    let mut adv_orders = Orders::new(InternedId::default(), 1250, 1250);
+    let launched = tactics::manage_flank_wing(
+        &sim,
+        &rules,
+        &huts_view(1250, tanks.clone(), Vec::new()),
+        &memory,
+        &profiles,
+        &tuning,
+        None,
+        &mut adv_state,
+        &mut adv_orders,
+        &tank_refs,
+        &buildings,
+        &mut Vec::new(),
+    );
+    assert!(
+        (3..=6).contains(&launched.len()),
+        "Gather-phase hunt_fails entry must not lock out Advance flank wing"
+    );
+
+    // 3. army::think clears stale state.hunt started before a mode transition
+    // into Mode::Gather (even with HuntExposed=no) or Mode::Advance.
+    let mut gather_state = ArmyState {
+        mode: Mode::Gather,
+        mode_frame: 1500,
+        rally: (10, 10),
+        hunt: Some(Hunt {
+            units: vec![1, 2, 3],
+            target: 901,
+            cell: (48, 12),
+            frame: 1200,
+        }),
+        ..ArmyState::default()
+    };
+    let tuning_no_hunt = BrainTuning {
+        multi_tactics: true,
+        hunt_exposed: false,
+        ..BrainTuning::default()
+    };
+    let mut g_orders = Orders::new(InternedId::default(), 1530, 1530);
+    think(
+        &sim,
+        &rules,
+        &huts_view(1530, tanks[..3].to_vec(), Vec::new()),
+        &memory,
+        &profiles,
+        &tuning_no_hunt,
+        &mut gather_state,
+        &mut g_orders,
+        &[],
+        &mut Dice::new(1),
+        &mut Vec::new(),
+    );
+    assert!(
+        gather_state.hunt.is_none(),
+        "stale flank wing must be cleared on Mode::Gather even when HuntExposed=no"
+    );
+
+    let mut adv_stale = ArmyState {
+        mode: Mode::Advance,
+        mode_frame: 1600,
+        target: Some(900),
+        target_cell: (48, 48),
+        rally: (10, 10),
+        wave: vec![1, 2, 3],
+        hunt: Some(Hunt {
+            units: vec![1, 2],
+            target: 777,
+            cell: (30, 30),
+            frame: 1400,
+        }),
+        ..ArmyState::default()
+    };
+    let mut a_orders = Orders::new(InternedId::default(), 1630, 1630);
+    think(
+        &sim,
+        &rules,
+        &huts_view(1630, tanks[..3].to_vec(), Vec::new()),
+        &memory,
+        &profiles,
+        &tuning,
+        &mut adv_stale,
+        &mut a_orders,
+        &[],
+        &mut Dice::new(1),
+        &mut Vec::new(),
+    );
+    assert!(
+        adv_stale.hunt.is_none(),
+        "stale Gather harvester hunt (frame < mode_frame) must be cleared on Mode::Advance"
+    );
 }

@@ -113,22 +113,28 @@ pub(super) fn manage_flank_wing(
             .copied()
             .filter(|unit| wing.units.contains(&unit.id))
             .collect();
-        let release_to_rally =
-            |state: &mut ArmyState, orders: &mut Orders, members: &[&Own], cell: (u16, u16)| -> Vec<u64> {
-                if !members.is_empty() {
-                    orders.move_to(state, members, state.rally);
-                    for &u in members {
-                        orders.hold(u.id);
-                    }
+        let release_to_rally = |state: &mut ArmyState,
+                                orders: &mut Orders,
+                                members: &[&Own],
+                                cell: (u16, u16),
+                                record_fail: bool|
+         -> Vec<u64> {
+            if !members.is_empty() {
+                orders.move_to(state, members, state.rally);
+                for &u in members {
+                    orders.hold(u.id);
                 }
+            }
+            if record_fail {
                 state.hunt_fails.push((cell, frame));
                 let over = state.hunt_fails.len().saturating_sub(HUNT_FAILS_MOST);
                 state.hunt_fails.drain(..over);
-                members.iter().map(|u| u.id).collect()
-            };
+            }
+            members.iter().map(|u| u.id).collect()
+        };
         if members.len() < 2 {
             log.push("flank wing ended: too few units left, survivors regroup".to_owned());
-            return release_to_rally(state, orders, &members, wing.cell);
+            return release_to_rally(state, orders, &members, wing.cell, true);
         }
         let Some(center) = centroid(&members) else {
             state.hunt_fails.push((wing.cell, frame));
@@ -142,14 +148,14 @@ pub(super) fn manage_flank_wing(
                 FLANK_MAX_FRAMES,
                 members.len()
             ));
-            return release_to_rally(state, orders, &members, wing.cell);
+            return release_to_rally(state, orders, &members, wing.cell, false);
         }
         if state.mode == Mode::Retreat && distance_sq(center, wing.cell) > 14 * 14 {
             log.push(format!(
                 "flank wing recalled with retreating main army ({} units)",
                 members.len()
             ));
-            return release_to_rally(state, orders, &members, wing.cell);
+            return release_to_rally(state, orders, &members, wing.cell, false);
         }
 
         // Check local enemy combat threat; pull back cleanly if outnumbered.
@@ -173,7 +179,7 @@ pub(super) fn manage_flank_wing(
                 center,
                 odds
             ));
-            return release_to_rally(state, orders, &members, center);
+            return release_to_rally(state, orders, &members, center, true);
         }
 
         // Update target if destroyed: roll onto a nearby enemy building or harvester, else return.
@@ -210,7 +216,7 @@ pub(super) fn manage_flank_wing(
                     wing.cell,
                     members.len()
                 ));
-                return release_to_rally(state, orders, &members, wing.cell);
+                return release_to_rally(state, orders, &members, wing.cell, false);
             }
         }
 
@@ -249,10 +255,9 @@ pub(super) fn manage_flank_wing(
         .hunt_fails
         .retain(|&(_, at)| frame.saturating_sub(at) <= 3000);
     if state.mode != Mode::Advance
-        || state
-            .hunt_fails
-            .iter()
-            .any(|&(_, at)| frame.saturating_sub(at) < FLANK_COOLDOWN_FRAMES)
+        || state.hunt_fails.iter().any(|&(_, at)| {
+            at >= state.mode_frame && frame.saturating_sub(at) < FLANK_COOLDOWN_FRAMES
+        })
         || enemy_buildings.len() < 2
     {
         return Vec::new();
@@ -478,7 +483,7 @@ pub(super) fn maybe_flank_way(
     target: (u16, u16),
     direct: Way,
 ) -> Way {
-    if !tuning.multi_tactics || lean_pick(lean, 4, 3) == 0 {
+    if !tuning.multi_tactics || lean_pick(lean, 5, 3) == 0 {
         return direct;
     }
     let Some(bend) = flank(sim, memory, profiles, tuning, lean, group, center, target) else {

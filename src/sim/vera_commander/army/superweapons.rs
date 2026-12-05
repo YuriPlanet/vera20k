@@ -174,6 +174,19 @@ fn try_iron_curtain(
                 continue;
             }
             let (cx, cy) = (i32::from(center.0), i32::from(center.1));
+            // Never grant 45s invulnerability to an adjacent enemy tank or building.
+            let enemy_shielded = view.seen.iter().any(|e| {
+                if e.kind.building() {
+                    building_overlaps_3x3(sim, rules, e.cell, e.type_id, center)
+                } else {
+                    e.kind != Kind::Infantry
+                        && (i32::from(e.cell.0) - cx).abs() <= 1
+                        && (i32::from(e.cell.1) - cy).abs() <= 1
+                }
+            });
+            if enemy_shielded {
+                continue;
+            }
             let mut value: i64 = 0;
             let mut count: usize = 0;
             for &unit in &candidates {
@@ -467,6 +480,25 @@ fn find_friendly_chrono_cluster(
             continue;
         }
         let (cx, cy) = (i32::from(center.0), i32::from(center.1));
+        // Never warp allied units, non-combat/excluded own units (Harvester,
+        // MCV, Transport, scout, etc.), or enemy vehicles along with our squad.
+        let bystander_inside = view.allies.iter().any(|a| {
+            a.category != EntityCategory::Structure
+                && (i32::from(a.cell.0) - cx).abs() <= 1
+                && (i32::from(a.cell.1) - cy).abs() <= 1
+        }) || view.own.iter().any(|u| {
+            !u.kind.building()
+                && (i32::from(u.cell.0) - cx).abs() <= 1
+                && (i32::from(u.cell.1) - cy).abs() <= 1
+                && !vehicles.iter().any(|v| v.id == u.id)
+        }) || view.seen.iter().any(|e| {
+            !e.kind.building()
+                && (i32::from(e.cell.0) - cx).abs() <= 1
+                && (i32::from(e.cell.1) - cy).abs() <= 1
+        });
+        if bystander_inside {
+            continue;
+        }
         let mut ids = Vec::new();
         let mut value: i64 = 0;
         for &u in &vehicles {
@@ -687,4 +719,18 @@ pub(super) fn is_pure_water_3x3_for_test(
     center: (u16, u16),
 ) -> bool {
     is_pure_water_3x3(sim, memory, center)
+}
+
+#[cfg(all(test, tests_sim_t_z))]
+#[allow(clippy::too_many_arguments, reason = "test wrapper mirroring try_iron_curtain")]
+pub(super) fn try_iron_curtain_for_test(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders,
+    main: &[&Own],
+) {
+    try_iron_curtain(sim, rules, view, profiles, state, orders, main, &mut Vec::new());
 }

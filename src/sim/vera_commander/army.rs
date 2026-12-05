@@ -2344,7 +2344,18 @@ pub(crate) fn think(
     // Its fast vehicles hunt the enemy caught far from its army and
     // defenses (`HuntExposed=`); they leave the army meanwhile. Under
     // `MultiTactics=yes`, `manage_flank_wing` owns `state.hunt` during
-    // `Mode::Advance` and `Mode::Retreat`.
+    // `Mode::Advance` and `Mode::Retreat`; drop any hunt started before the
+    // latest transition into `Mode::Gather` or `Mode::Advance` so neither
+    // phase inherits the other's detachment.
+    if tuning.multi_tactics
+        && state
+            .hunt
+            .as_ref()
+            .is_some_and(|h| h.frame < state.mode_frame)
+        && matches!(state.mode, Mode::Gather | Mode::Advance)
+    {
+        state.hunt = None;
+    }
     let hunting = if tuning.hunt_exposed
         && !tuning.turtle
         && !(tuning.multi_tactics && state.mode != Mode::Gather)
@@ -2363,7 +2374,7 @@ pub(crate) fn think(
             alarms.is_empty(),
             log,
         )
-    } else if !tuning.multi_tactics || tuning.turtle {
+    } else if !tuning.multi_tactics || tuning.turtle || state.mode == Mode::Gather {
         state.hunt = None;
         Vec::new()
     } else {

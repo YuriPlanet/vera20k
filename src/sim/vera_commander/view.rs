@@ -396,7 +396,11 @@ impl View {
                     deploy_transitioning: simple_deployer
                         && (entity.unit_deploying() || entity.landing_for_deploy()),
                     disguised_as_enemy: entity.seldom.disguise.as_ref().is_some_and(|d| {
-                        d.is_disguised() && d.house().is_some_and(|house| house != owner)
+                        d.is_disguised()
+                            && d.house().is_some_and(|house| {
+                                house != owner
+                                    && !sim.house_alliances.is_allied(interner, owner, house)
+                            })
                     }),
                     invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
                         entity.invulnerability.as_ref(),
