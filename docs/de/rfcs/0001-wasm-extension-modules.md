@@ -157,7 +157,7 @@ vera20k_sdk::on_frame!(every = 15, check_waves);   // Ein on_frame! pro Modul
 vera20k_sdk::on_events!(GI_PANIC => gi_panic);     // Verteilt on_events-Datensätze nach Schlüssel
 ```
 
-Jedes SDK baut `rules.wasm` oder `ui.wasm` mit einem Befehl (das Rust-SDK: `cargo build --release` für das wasm32-Ziel mit den erlaubten Features). Funktionen wie `Techno.setMission` und `Trigger.on` sollen aus den Tabellen des Anhangs erzeugt werden. In 0.1.0 ist das Rust-SDK von Hand geschrieben, und ein Engine-Test prüft seine Eigenschaftskonstanten gegen die Eigenschaftstabelle der Engine (Abschnitt 12). Jeder Wrapper macht nur die in [Anhang Abschnitt 3](0001-wasm-extension-modules-api.md#3-sdk-mappings) gelisteten Host-Aufrufe, meist genau einen (Abschnitt 5a). Das Crate des Rust-SDK ist `vera20k-sdk`. Das TypeScript-Paket ist `@vera20k/sdk` und liegt im Quellbaum unter `wasm-sdk/typescript`.
+Jedes SDK baut `rules.wasm` oder `ui.wasm` mit einem Befehl (das Rust-SDK: `cargo build --release` für das wasm32-Ziel mit den erlaubten Features). Funktionen wie `Techno.setMission` und `Trigger.on` sollen aus den Tabellen des Anhangs erzeugt werden. In 0.1.0 ist das Rust-SDK von Hand geschrieben, und ein Engine-Test prüft seine Eigenschaftskonstanten gegen die Eigenschaftstabelle der Engine (Abschnitt 12). Jeder Wrapper macht nur die in [Anhang Abschnitt 3](0001-wasm-extension-modules-api.md#3-sdk-mappings) gelisteten Host-Aufrufe, meist genau einen (Abschnitt 5a). Das Crate des Rust-SDK ist `vera20k-sdk`. Das TypeScript-Paket ist `@vera20k/sdk` und liegt im [wasm-sdk](https://github.com/YuriPlanet/wasm-sdk)-Repository unter `typescript`.
 
 ### Beispiel: Eine Atombombe starten, wenn die erste Einheit feuert <a id="example-launch-a-nuke-when-the-first-unit-fires"></a>
 

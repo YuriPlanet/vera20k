@@ -42,7 +42,7 @@ which is still subject to change until version 1 is frozen.
 crate-type = ["cdylib"]
 
 [dependencies]
-vera20k-sdk = { path = "../../rust/vera20k-sdk" }   # adjust to where the SDK is
+vera20k-sdk = { path = "../../../rust/vera20k-sdk" }   # adjust to where the SDK is
 
 [profile.release]
 opt-level = "s"

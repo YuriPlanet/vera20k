@@ -37,7 +37,7 @@ lang: zh-CN
 crate-type = ["cdylib"]
 
 [dependencies]
-vera20k-sdk = { path = "../../rust/vera20k-sdk" }   # adjust to where the SDK is
+vera20k-sdk = { path = "../../../rust/vera20k-sdk" }   # adjust to where the SDK is
 
 [profile.release]
 opt-level = "s"

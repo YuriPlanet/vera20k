@@ -66,7 +66,7 @@ my-reinforcements/
 
 Rename the two packages in `rules/Cargo.toml` and `ui/Cargo.toml` if you like (the
 `.wasm` files are named after them). Both depend on the SDK with
-`vera20k-sdk = { path = "../../../rust/vera20k-sdk" }`; change the path if the project
+`vera20k-sdk = { path = "../../../../rust/vera20k-sdk" }`; change the path if the project
 lives elsewhere.
 
 ## 3. The simulation module

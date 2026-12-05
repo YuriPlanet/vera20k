@@ -28,7 +28,7 @@ lang: zh-CN
 | 动作种类名称和编号（原版 0..149，原子动作从 1000 起）、`lookup`/`name_of(ActionKind)` | `crates/wasm-ext/src/action_kinds.rs` |
 | `TriggerDef`/`EventDef`/`ActionDef` 解析、`EventRecord`、事件和动作编号 | `crates/wasm-ext/src/triggers.rs` |
 | 自定义段 `vera.vars`、`vera.actions`、`vera.delivery`（一个读取器） | `crates/wasm-ext/src/sections.rs` |
-| 带假宿主的沙箱测试 | `crates/wasm-ext/src/sandbox_tests.rs`、`trigger_tests.rs`、`sections_tests.rs`、`sdk_props_tests.rs` |
+| 带假宿主的沙箱测试 | `crates/wasm-ext/src/sandbox_tests.rs`、`trigger_tests.rs`、`sections_tests.rs` |
 | 模拟侧：槽位、模块阶段、宿主（`Host` 在一次调用期间持有 `&mut Simulation`、覆盖层注册表和帧效果）、存档、哈希、校验和 | `src/sim/ext_modules.rs`，测试在 `ext_modules_tests.rs` 和 `ext_modules_trigger_tests.rs`（XMP03T4，零售数据） |
 | 修饰器存储，以及战斗和移动所有者读取的每对象缓存；所属方修饰器（`BuildTimeMultiplier`，0.3.0）合成到 `HouseState::module_build_time_factor`，由 `object_time_to_build` 读取 | `src/sim/ext_modules/modifiers.rs` |
 | 声明的变量（`vera.vars` 值，ID 从 1000 起） | `src/sim/ext_modules/vars.rs` |

@@ -8,7 +8,7 @@ lang: zh-CN
 
 [English](../../en/wasm-modules/ts-ui-tutorial.md) | [简体中文](ts-ui-tutorial.md)
 
-这份教程在对局画面上做一个按钮：“Reinforcements: Rhino tank, $2000”（增援：犀牛坦克，2000 块）。点一下就买一辆犀牛坦克，每个玩家只能买一次；买完按钮消失，EVA 播报增援已到达。它要两个模块配合完成：客户端模块（`ui.wasm`）负责按钮，模拟模块（`rules.wasm`）负责坦克。完整代码在 VERA20K 源码的 `wasm-sdk/examples/typescript/ui-reinforcements` 里。
+这份教程在对局画面上做一个按钮：“Reinforcements: Rhino tank, $2000”（增援：犀牛坦克，2000 块）。点一下就买一辆犀牛坦克，每个玩家只能买一次；买完按钮消失，EVA 播报增援已到达。它要两个模块配合完成：客户端模块（`ui.wasm`）负责按钮，模拟模块（`rules.wasm`）负责坦克。完整代码在 [wasm-sdk](https://github.com/YuriPlanet/wasm-sdk) 仓库的 `examples/typescript/ui-reinforcements` 里。
 
 - 写给谁：做过[模拟模块教程](ts-tutorial.md)，并且按它的第 2 节装好了 Node.js 和 SDK。
 - 参考资料：[TypeScript SDK 参考](ts-sdk.md#客户端模块)、[模块指南](guide.md)；用界面布局摆放按钮见[界面布局](../../en/interface-layout.md)。

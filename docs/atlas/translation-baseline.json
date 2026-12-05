@@ -354,8 +354,8 @@
     },
     "de/gui-library-api.md": {
       "source": "en/gui-library-api.md",
-      "sourceHash": "b4fdf84d9eb59a96ebc8ca42f3e3a691944f01494a4d5bf4a2bea0bba571df7f",
-      "translationHash": "5fab5ab681f6264f2db553abb390b36bedda11e7f2745367e74c4bfb144b76d7"
+      "sourceHash": "98fb0eecffb572d51d26b7618f3382757e6d5ad4bd24e474a41c019cd69462fb",
+      "translationHash": "7c721c47c4da60302d27b73928467ef090e64388d41d417b23749554d5d17379"
     },
     "de/gui-library-impl.md": {
       "source": "en/gui-library-impl.md",
@@ -685,7 +685,7 @@
     "de/rfcs/0001-wasm-extension-modules.md": {
       "source": "en/rfcs/0001-wasm-extension-modules.md",
       "sourceHash": "92fae18e9849a71932624d3f0bac50652d76d59309130473c3047c52ab42b477",
-      "translationHash": "bc0e90a460751839729e5b29b6b5951c828c266527a5298922cc30fe46c67fb2"
+      "translationHash": "0e70a5833472499b33d42d607a498ed78f4324bfa0c0fc87edd6672d7021fccf"
     },
     "de/rfcs/0002-vscr-language.md": {
       "source": "en/rfcs/0002-vscr-language.md",
@@ -759,7 +759,7 @@
     },
     "de/ts-ice.md": {
       "source": "en/ts-ice.md",
-      "sourceHash": "4f8006a5a6ad6a8f467717bb9e26135f7b0a1aff956887a75bac8fb0f7397826",
+      "sourceHash": "48a991a1bf40c9a7917db3d77db8ec2f39053711861f44564f14c1412da88330",
       "translationHash": "b3870f8b9313055a075db161d5176d96e88f2969b5e97129ccd02e1072347c23"
     },
     "de/ts-ion-cannon.md": {
@@ -1219,8 +1219,8 @@
     },
     "zh-CN/gui-library-api.md": {
       "source": "en/gui-library-api.md",
-      "sourceHash": "b4fdf84d9eb59a96ebc8ca42f3e3a691944f01494a4d5bf4a2bea0bba571df7f",
-      "translationHash": "cdf13e94d35de95f15a6d6582229f6f7fdc85c511f9c79ad66d981b3876caa76"
+      "sourceHash": "98fb0eecffb572d51d26b7618f3382757e6d5ad4bd24e474a41c019cd69462fb",
+      "translationHash": "305ca045def4c5ba6c75b461d7b497896dfbade9d1e6c86799e50ab066201ab5"
     },
     "zh-CN/gui-library-impl.md": {
       "source": "en/gui-library-impl.md",
@@ -1634,7 +1634,7 @@
     },
     "zh-CN/ts-ice.md": {
       "source": "en/ts-ice.md",
-      "sourceHash": "4f8006a5a6ad6a8f467717bb9e26135f7b0a1aff956887a75bac8fb0f7397826",
+      "sourceHash": "48a991a1bf40c9a7917db3d77db8ec2f39053711861f44564f14c1412da88330",
       "translationHash": "4183636b0ba783f0ee5714f56c5c2838528b6e598cb75805f7dc7322ecad44cf"
     },
     "zh-CN/ts-ion-cannon.md": {
@@ -1674,12 +1674,12 @@
     },
     "zh-CN/wasm-modules/rust-sdk.md": {
       "source": "en/wasm-modules/rust-sdk.md",
-      "sourceHash": "cdfabf8a86ad59088d454d958ff3c6c1148c933b001f51689f9abbce0e43b626",
-      "translationHash": "9cc58f8ba60db01f7b95bcfae88e2b5288575c9174a9bdb36c59fe00cfcf50b0"
+      "sourceHash": "06ea9326c9e40014415871e3dc416533728a5288fbc4d408f378b1cc625c04a6",
+      "translationHash": "d9bf1d26db4b1c451da2d45c042384bb6ee5bee3ce9503a352c9da781a6b0825"
     },
     "zh-CN/wasm-modules/rust-tutorial.md": {
       "source": "en/wasm-modules/rust-tutorial.md",
-      "sourceHash": "ebcdb291617f6184b15d9cdeaeca75051d95658604b20dd55db17545fc5f6258",
+      "sourceHash": "61809430ab0af5bd982617ad4cef4e084773fc7f36aa18880ea797a276e9cadb",
       "translationHash": "c08e6670ca5c6ad8564e62724693a9e07b559a938083e7521d7da6a538e41ddf"
     },
     "zh-CN/wasm-modules/rust-ui-tutorial.md": {
@@ -1694,8 +1694,8 @@
     },
     "zh-CN/wasm-modules/status.md": {
       "source": "en/wasm-modules/status.md",
-      "sourceHash": "6744d6f9388f950898362280af62b93692d24f20d6e9c411f2fdcff8b8928de5",
-      "translationHash": "1dc7a0cc0ed8a93c5a5c0c5889c5dc618a0c70a9dce29944a17c2e886ce717cd"
+      "sourceHash": "ea6e8cbb6e8eac8a92dff8c653bbabbc86651ca8c08a02a0d0dde321f4843bf9",
+      "translationHash": "30768472458098766910dda94658fdd885a814437b8b2fb3e37a008f868b49dc"
     },
     "zh-CN/wasm-modules/ts-sdk.md": {
       "source": "en/wasm-modules/ts-sdk.md",

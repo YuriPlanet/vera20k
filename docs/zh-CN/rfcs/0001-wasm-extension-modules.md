@@ -157,7 +157,7 @@ vera20k_sdk::on_frame!(every = 15, check_waves);   // 每个模块只有一个 o
 vera20k_sdk::on_events!(GI_PANIC => gi_panic);     // 按分派键分发 on_events 的记录
 ```
 
-每套 SDK 都用一条命令构建出 `rules.wasm` 或 `ui.wasm`（Rust SDK：以白名单特性为 wasm32 目标执行 `cargo build --release`）。SDK 的函数（`Techno.setMission`、`Trigger.on`）设计上由附录的表生成；0.1.0 的 Rust SDK 是手写的，由引擎测试把它的属性常量与引擎的属性表核对（第 12 节）。每个包装函数只发起[附录第 3 节](0001-wasm-extension-modules-api.md#3-sdk-对应)列出的宿主调用，大多数恰好一次（第 5a 节）。Rust SDK 的 crate 名为 `vera20k-sdk`；TypeScript 包名为 `@vera20k/sdk`，位于源码树的 `wasm-sdk/typescript`。
+每套 SDK 都用一条命令构建出 `rules.wasm` 或 `ui.wasm`（Rust SDK：以白名单特性为 wasm32 目标执行 `cargo build --release`）。SDK 的函数（`Techno.setMission`、`Trigger.on`）设计上由附录的表生成；0.1.0 的 Rust SDK 是手写的，由引擎测试把它的属性常量与引擎的属性表核对（第 12 节）。每个包装函数只发起[附录第 3 节](0001-wasm-extension-modules-api.md#3-sdk-对应)列出的宿主调用，大多数恰好一次（第 5a 节）。Rust SDK 的 crate 名为 `vera20k-sdk`；TypeScript 包名为 `@vera20k/sdk`，位于 [wasm-sdk](https://github.com/YuriPlanet/wasm-sdk) 仓库的 `typescript`。
 
 ### 示例：第一个单位开火时扔核弹
 

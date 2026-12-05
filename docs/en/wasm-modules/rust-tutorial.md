@@ -132,7 +132,7 @@ change the dependency's path so it points at the SDK:
 
 ```toml
 [dependencies]
-vera20k-sdk = { path = "../../rust/vera20k-sdk" }
+vera20k-sdk = { path = "../../../rust/vera20k-sdk" }
 ```
 
 Keep `.cargo/config.toml`. It makes the compiler emit only the WebAssembly features the

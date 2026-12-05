@@ -26,7 +26,7 @@ content as work lands; do not append a diary.
 | Action kind names and numbers (stock 0..149, atomic from 1000), `lookup`/`name_of(ActionKind)` | `crates/wasm-ext/src/action_kinds.rs` |
 | `TriggerDef`/`EventDef`/`ActionDef` parsing, `EventRecord`, event and action numbers | `crates/wasm-ext/src/triggers.rs` |
 | Custom sections `vera.vars`, `vera.actions`, `vera.delivery` (one reader) | `crates/wasm-ext/src/sections.rs` |
-| Sandbox tests with a fake host | `crates/wasm-ext/src/sandbox_tests.rs`, `trigger_tests.rs`, `sections_tests.rs`, `sdk_props_tests.rs` |
+| Sandbox tests with a fake host | `crates/wasm-ext/src/sandbox_tests.rs`, `trigger_tests.rs`, `sections_tests.rs` |
 | Simulation side: slots, module phase, host (`Host` holds `&mut Simulation`, the overlay registry and the frame effects during a call), saves, hash, checksum | `src/sim/ext_modules.rs`, tests in `ext_modules_tests.rs` and `ext_modules_trigger_tests.rs` (XMP03T4, retail) |
 | Modifier store and the per-object cache the combat and movement owners read; house modifiers (`BuildTimeMultiplier`, 0.3.0) compose into `HouseState::module_build_time_factor`, read by `object_time_to_build` | `src/sim/ext_modules/modifiers.rs` |
 | Declared variables (`vera.vars` values, IDs from 1000) | `src/sim/ext_modules/vars.rs` |

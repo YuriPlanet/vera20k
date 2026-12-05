@@ -65,7 +65,7 @@ my-reinforcements/
 ```
 
 想改名的话，在 `rules/Cargo.toml` 和 `ui/Cargo.toml` 里改这两个包名（`.wasm` 文件按包名命名）。
-两个包都用 `vera20k-sdk = { path = "../../../rust/vera20k-sdk" }` 依赖 SDK；项目放在别处时改一下这个路径。
+两个包都用 `vera20k-sdk = { path = "../../../../rust/vera20k-sdk" }` 依赖 SDK；项目放在别处时改一下这个路径。
 
 ## 3. 模拟模块
 

@@ -114,7 +114,7 @@ my-bounty/
 
 ```toml
 [dependencies]
-vera20k-sdk = { path = "../../rust/vera20k-sdk" }
+vera20k-sdk = { path = "../../../rust/vera20k-sdk" }
 ```
 
 `.cargo/config.toml` 一定要保留。它让编译器只生成游戏接受的 WebAssembly 特性，去掉了游戏会拒绝的引用类型和 SIMD 等（RFC 第 3 节）。少了它，`wasm-check` 会报“不支持的特性”。
