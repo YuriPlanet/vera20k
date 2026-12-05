@@ -1345,18 +1345,20 @@ fn check_civilian_garrison_orders(rules: &RuleSet, abilities_claimed: bool) {
 }
 
 #[test]
-fn commander_control_suppresses_native_area_guard_and_base_defense_response() {
+fn commander_control_suppresses_native_base_defense_response() {
     use crate::rules::vera_ai::AiProfile;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
     use crate::sim::house_state::HouseDifficulty;
     use crate::sim::mission::MissionType;
-    use crate::sim::world::infantry_idle_guard_pick_for_test;
+    use crate::sim::combat::BaseDefenseResponseCallSite;
 
     let rules = RuleSet::from_ini(&clear_ground_ini(
-        "[General]\nIQGuardArea=0\n\
+        "[General]\nComputerBaseDefenseResponse=3\nBaseDefenseDelay=0.25\n\
          [Countries]\n0=Americans\n1=Russians\n\
+         [BuildingTypes]\n0=POWR\n\
          [InfantryTypes]\n0=E1\n[Warheads]\n0=SA\n\
-         [E1]\nStrength=125\nSight=5\nPrimary=M60\n\
+         [POWR]\nStrength=500\nCost=800\n\
+         [E1]\nStrength=125\nSpeed=4\nSight=5\nThreatPosed=10\nPrimary=M60\n\
          [M60]\nDamage=15\nROF=20\nRange=4\nWarhead=SA\nProjectile=BULLET\n\
          [BULLET]\nAG=yes\n[SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
     ))
@@ -1365,49 +1367,54 @@ fn commander_control_suppresses_native_area_guard_and_base_defense_response() {
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
     let computer = sim.interner.get("Russians").unwrap();
-    let gi = sim.spawn_object("E1", "Russians", 8, 8, 0, &rules).unwrap();
+    let victim = sim.spawn_object("POWR", "Russians", 8, 8, 0, &rules).unwrap();
+    let defender = sim.spawn_object("E1", "Russians", 14, 14, 0, &rules).unwrap();
+    let attacker = sim
+        .spawn_object("E1", "Americans", 10, 8, 0, &rules)
+        .unwrap();
 
-    // Original AI computer house keeps native AreaGuard.
-    {
-        let house = sim.houses.get_mut(&computer).unwrap();
-        house.set_difficulty_for_test(HouseDifficulty::Hard);
-        house.play_ai_profile(AiProfile::Original, &rules, 0, 0);
-        assert!(!house.commander_controls_units(&rules));
-    }
-    assert_eq!(
-        infantry_idle_guard_pick_for_test(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.session,
-            &sim.team_script_vm,
-            &sim.houses,
-            &sim.ext_modules,
-            gi,
-            &rules,
-        ),
-        MissionType::AreaGuard,
-        "Original AI infantry keeps native AreaGuard"
-    );
-
-    // Brutal VERA commander computer house suppresses native AreaGuard -> Guard.
+    // Brutal VERA commander house suppresses native RespondToBaseAttack.
     {
         let house = sim.houses.get_mut(&computer).unwrap();
         house.set_difficulty_for_test(HouseDifficulty::Hard);
         house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
         assert!(house.commander_controls_units(&rules));
     }
-    assert_eq!(
-        infantry_idle_guard_pick_for_test(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.session,
-            &sim.team_script_vm,
-            &sim.houses,
-            &sim.ext_modules,
-            gi,
-            &rules,
-        ),
-        MissionType::Guard,
-        "Brutal VERA commander infantry idles on Guard, not native AreaGuard"
+    sim.respond_to_base_attack(
+        &rules,
+        BaseDefenseResponseCallSite::BuildingPrelude,
+        victim,
+        attacker,
     );
+    sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
+    assert_eq!(
+        sim.entities().get(defender).unwrap().attack_target.target(),
+        None,
+        "Brutal VERA commander suppresses native RespondToBaseAttack target assignment"
+    );
+
+    // Original AI computer house still triggers native RespondToBaseAttack.
+    {
+        let house = sim.houses.get_mut(&computer).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Original, &rules, 0, 0);
+        assert!(!house.commander_controls_units(&rules));
+    }
+    sim.respond_to_base_attack(
+        &rules,
+        BaseDefenseResponseCallSite::BuildingPrelude,
+        victim,
+        attacker,
+    );
+    sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
+    assert_eq!(
+        sim.entities().get(defender).unwrap().attack_target.target(),
+        Some(crate::sim::combat::TargetKind::Entity(attacker)),
+        "Original AI keeps native RespondToBaseAttack target assignment"
+    );
+    let defender_mission = &sim.entities().get(defender).unwrap().mission;
+    assert!(matches!(
+        defender_mission.current().known().or(defender_mission.queued().known()),
+        Some(MissionType::Rescue | MissionType::AreaGuard)
+    ));
 }

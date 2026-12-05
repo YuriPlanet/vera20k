@@ -128,7 +128,7 @@ impl Simulation {
     /// would widen `commit_entity`'s frame, which the 2 MB Tag chain test
     /// bounds in unoptimized builds.
     #[inline(never)]
-    fn respond_to_base_attack(
+    pub(crate) fn respond_to_base_attack(
         &mut self,
         rules: &RuleSet,
         site: BaseDefenseResponseCallSite,

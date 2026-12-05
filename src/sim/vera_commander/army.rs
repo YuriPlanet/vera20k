@@ -4158,32 +4158,32 @@ fn scout(
                         .iter()
                         .any(|&cell| unit_reaches(sim, profiles, unit, cell, 5))
                 };
-                land.iter()
-                    .filter(|unit| eligible(unit) && reaches_unexplored(unit))
-                    .filter(|unit| {
-                        profiles
-                            .get(unit.type_id)
-                            .is_some_and(|p| p.cost <= WATCH_CHEAP_COST && !p.parasite)
-                    })
-                    .max_by_key(|unit| cheap_key(unit))
-                    .or_else(|| {
-                        if frame > 0 && land.len() < 3 {
-                            return None;
-                        }
-                        land.iter()
-                            .filter(|unit| eligible(unit) && reaches_unexplored(unit))
-                            .filter(|unit| {
-                                profiles.get(unit.type_id).is_some_and(|p| {
-                                    p.cost <= 1000 && !p.flies && !p.parasite
-                                })
-                            })
-                            .max_by_key(|unit| {
-                                let profile = profiles.get(unit.type_id);
-                                let speed = profile.map_or(0, |p| p.speed);
-                                let cost = profile.map_or(1000, |p| p.cost);
-                                (std::cmp::Reverse(cost), speed, std::cmp::Reverse(unit.id))
-                            })
-                    })
+                if state.scout_frame == 0 {
+                    // Opening scout at match start: send one fast reachable unit
+                    // to spot the enemy base and neutral tech buildings quickly.
+                    land.iter()
+                        .filter(|unit| eligible(unit) && reaches_unexplored(unit))
+                        .filter(|unit| {
+                            profiles
+                                .get(unit.type_id)
+                                .is_some_and(|p| p.cost <= 1000 && !p.parasite)
+                        })
+                        .max_by_key(|unit| {
+                            let profile = profiles.get(unit.type_id);
+                            let speed = profile.map_or(0, |p| p.speed);
+                            let cost = profile.map_or(1000, |p| p.cost);
+                            (speed * 100 - cost / 10, std::cmp::Reverse(unit.id))
+                        })
+                } else {
+                    land.iter()
+                        .filter(|unit| eligible(unit) && reaches_unexplored(unit))
+                        .filter(|unit| {
+                            profiles
+                                .get(unit.type_id)
+                                .is_some_and(|p| p.cost <= WATCH_CHEAP_COST && !p.parasite)
+                        })
+                        .max_by_key(|unit| cheap_key(unit))
+                }
             } else {
                 land.iter()
                     .filter(|unit| eligible(unit))

@@ -1723,8 +1723,7 @@ fn infantry_idle_guard_pick(
         entity.owner(),
         vera20k_wasm_ext::DOMAIN_FORCES,
     );
-    let commander = house.is_some_and(|house| house.commander_controls_units(rules));
-    let area_guard = if !human && !teamed && !claimed && !commander {
+    let area_guard = if !human && !teamed && !claimed {
         house.is_some_and(|house| house.current_iq() >= rules.general.iq_guard_area)
             && entity.seldom.slave.owner().is_none()
             && object.is_some_and(|object| {
