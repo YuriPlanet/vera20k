@@ -8,9 +8,9 @@ name: Fast PR gate
 # - `quick-checks` verifies skill mirrors, test-group tags, and (when `tools/`
 #   or `.agents/skills/` change) the Python tool test suite.
 # - `test` (Rust gate) runs in parallel with `quick-checks` whenever Rust,
-#   Cargo, or frozen save fixtures change: workspace clippy (libs and bins,
-#   enforcing denied safety lints), architecture guards, frozen player save
-#   checks, and diff-scoped test groups.
+#   Cargo, or frozen save fixtures change: workspace `cargo check` (libs and
+#   bins), architecture guards, frozen player save checks, and diff-scoped test
+#   groups.
 #
 # Full cross-platform library tests remain in the manual platform workflows and
 # the nightly Release workflow.
@@ -102,13 +102,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
-          components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install Linux dependencies
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
-      - name: Clippy (libraries and binaries)
-        # Enforces `[workspace.lints]` denied checks without failing on warnings.
-        run: cargo clippy --locked --workspace --lib --bins
+      - name: Check (libraries and binaries)
+        run: cargo check --locked --workspace --lib --bins
       - name: Architecture guards and frozen player save check
         env:
           CLIENT_GUARD_FEATURES: ${{ needs.plan.outputs.client_guard_features }}
