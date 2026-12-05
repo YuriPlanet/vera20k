@@ -1015,7 +1015,7 @@ fn floating_ordinary_bridge_middle_collapses_kills_units_and_opens_water_passage
         let road_costs = terrain.land_speed_costs(i32::from(LandType::Road.as_index()));
         let grid = sim.map.overlay_grid.as_mut().unwrap();
 
-        for y in 12..=20u16 {
+        for y in 0..33u16 {
             for x in 15..=17u16 {
                 let cell = terrain.cell_mut_for_test(x, y).unwrap();
                 cell.final_tile_index = 1;
@@ -1201,5 +1201,133 @@ fn floating_ordinary_bridge_middle_collapses_kills_units_and_opens_water_passage
         dest,
         Some((16, 13)),
         "BSUB must be able to navigate straight across through the collapsed bridge gap"
+    );
+
+    // Ground traffic across the river is blocked while the bridge is collapsed.
+    assert!(
+        !sim.map.zone_grid.as_ref().unwrap().can_reach(
+            MovementZone::Normal,
+            (11, 16),
+            MovementLayer::Ground,
+            (21, 16),
+            MovementLayer::Ground,
+        ),
+        "collapsed bridge must disconnect west and east banks for ground traffic"
+    );
+
+    // Now repair the fully collapsed bridge via an Engineer at the west hut.
+    assert!(
+        crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(&sim, (12, 14)),
+        "repair hut must recognize collapsed ordinary bridge as repairable"
+    );
+    let sub_in_gap = sim
+        .spawn_object("BSUB", "Americans", 16, 16, 0, &rules)
+        .expect("spawn BSUB inside open bridge gap");
+    let repair_eng = sim
+        .spawn_object("ENGINEER", "Americans", 12, 14, 0, &rules)
+        .expect("spawn repair engineer at west hut");
+    assert!(
+        repair_from_engineer(&mut sim, &rules, repair_eng, &mut effects)
+            .expect("engineer repairs collapsed ordinary bridge")
+    );
+
+    // Every span cell (x=13..=19, y=15..=17) is restored to Road/GROUND, and
+    // shore ramps return to healthy (92/94).
+    for x in 13..=19u16 {
+        for y in 15..=17u16 {
+            let overlay = sim.map.overlay_grid.as_ref().unwrap().cell(x, y).overlay_id;
+            assert!(
+                matches!(overlay, Some(74..=77)),
+                "repaired cell ({x},{y}) must carry healthy bridge overlay, got {overlay:?}"
+            );
+            let cell = sim
+                .map
+                .resolved_terrain
+                .as_ref()
+                .unwrap()
+                .cell(x, y)
+                .unwrap();
+            assert_eq!(
+                cell.land_type,
+                LandType::Road.as_index(),
+                "repaired cell ({x},{y}) must return to Road"
+            );
+            assert_eq!(
+                cell.zone_type,
+                zone_class::GROUND,
+                "repaired cell ({x},{y}) must return to GROUND zone class"
+            );
+        }
+    }
+    assert_eq!(
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(12, 16)
+            .overlay_id,
+        Some(92)
+    );
+    assert_eq!(
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(20, 16)
+            .overlay_id,
+        Some(94)
+    );
+    assert!(
+        !crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(&sim, (12, 14)),
+        "repaired bridge must no longer report as needing repair"
+    );
+
+    // Any sea vessel sitting inside the gap when repaired is destroyed.
+    assert!(
+        sim.substrate
+            .entities
+            .get(sub_in_gap)
+            .is_none_or(|e| !e.is_alive() || e.death.is_dying()),
+        "naval unit inside the gap when bridge is repaired must be destroyed"
+    );
+
+    // Ground traffic can cross the repaired bridge again.
+    assert!(
+        sim.map.zone_grid.as_ref().unwrap().can_reach(
+            MovementZone::Normal,
+            (11, 16),
+            MovementLayer::Ground,
+            (21, 16),
+            MovementLayer::Ground,
+        ),
+        "repaired bridge must reconnect west and east banks for ground traffic"
+    );
+    let crossing_tank = sim
+        .spawn_object("MTNK", "Americans", 11, 16, 0, &rules)
+        .expect("spawn tank on west bank");
+    assert_eq!(
+        sim.cell_click_destination(owner, crossing_tank, (21, 16), false, &rules)
+            .expect("ground click resolves"),
+        Some((21, 16)),
+        "ground tank must route straight across the repaired bridge"
+    );
+
+    // Sea traffic is blocked again by the repaired bridge.
+    assert!(
+        !sim.map.zone_grid.as_ref().unwrap().can_reach(
+            MovementZone::Water,
+            (16, 19),
+            MovementLayer::Ground,
+            (16, 13),
+            MovementLayer::Ground,
+        ),
+        "repaired bridge must block water connectivity again"
+    );
+    let blocked_dest = sim
+        .cell_click_destination(owner, bsub, (16, 13), false, &rules)
+        .expect("naval click resolves");
+    assert!(
+        blocked_dest.is_none_or(|(_, ry)| ry >= 18),
+        "BSUB must not route across the repaired bridge, got {blocked_dest:?}"
     );
 }
