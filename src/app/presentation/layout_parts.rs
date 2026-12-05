@@ -151,6 +151,10 @@ pub(crate) struct Placed {
     /// names (`render::ui_pictures`); `None`: the named pictures' or the
     /// layout's atlas.
     pub sheet: Option<u16>,
+    /// `picture` is the button's own picture for its look (a picture
+    /// file's `NAME.hover.png` and the like, `render::ui_pictures`): drawn
+    /// as it is, not dimmed, brightened or darkened.
+    pub own_look: bool,
     /// Whether the button is held down.
     pub pressed: bool,
     /// Whether the pointer is over the button (a client module's or a map
@@ -393,6 +397,7 @@ pub(crate) fn placed(
                 button,
                 picture,
                 sheet: None,
+                own_look: false,
                 pressed,
                 hovered: false,
                 group: matches!(
@@ -684,7 +689,7 @@ impl PartsHud {
             let tint = if part.disabled { grey } else { side };
             if let Some(picture) = part.picture {
                 let looks = part.node && part.button;
-                let shade = if !looks {
+                let shade = if !looks || part.own_look {
                     None
                 } else if part.disabled {
                     Some(PICTURE_DISABLED)
@@ -898,6 +903,7 @@ mod tests {
             button,
             picture: None,
             sheet: None,
+            own_look: false,
             pressed,
             hovered: false,
             group: false,

@@ -19,6 +19,12 @@
 //! is uploaded again. The sheets hold [`SHEET_BYTES_MAX`] at most; a picture
 //! past that is not drawn.
 //!
+//! A button's picture may have a picture for each of its looks beside it:
+//! `NAME.hover.png`, `NAME.pressed.png` and `NAME.disabled.png` for
+//! `NAME.png` ([`ButtonLook`]), each the picture's size. A button in that
+//! look shows it as it is, where it would otherwise show its picture
+//! brightened, darkened or dimmed.
+//!
 //! The pictures only draw: nothing here reaches the simulation or its hash,
 //! and players may have different files.
 
@@ -53,6 +59,37 @@ pub(crate) fn is_picture_name(name: &str) -> bool {
 pub(crate) struct SheetPart {
     pub(crate) sheet: u16,
     pub(crate) entry: SidebarChromeEntry,
+}
+
+/// A button's look that has a picture of its own beside the button's
+/// picture, named with its [`ButtonLook::suffix`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ButtonLook {
+    Hovered,
+    Pressed,
+    Disabled,
+}
+
+impl ButtonLook {
+    const ALL: [Self; 3] = [Self::Hovered, Self::Pressed, Self::Disabled];
+
+    /// What `NAME.png`'s picture for this look adds to its name:
+    /// `NAME.hover.png`.
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::Hovered => "hover",
+            Self::Pressed => "pressed",
+            Self::Disabled => "disabled",
+        }
+    }
+}
+
+/// A picture found: where it is drawn from, and its looks' pictures
+/// ([`ButtonLook::ALL`]'s order) where they are beside it.
+#[derive(Clone, Copy, Debug)]
+struct Found {
+    part: SheetPart,
+    looks: [Option<SheetPart>; 3],
 }
 
 /// How large the sheets and pictures may be: the constants above and the
@@ -93,7 +130,7 @@ struct Sheet {
 pub(crate) struct UiPictures {
     /// Every name asked for, in the order asked, with where it is drawn
     /// from: `None` for one not found or not drawn.
-    known: Vec<(String, Option<SheetPart>)>,
+    known: Vec<(String, Option<Found>)>,
     /// `known`'s places by the name in ASCII lower case.
     index: HashMap<String, usize>,
     /// The names to look for again on the next ask: the textures were lost
@@ -171,8 +208,19 @@ impl UiPictures {
     /// Where picture `name` is drawn from, without regard to capitals;
     /// `None` when it was not found, could not be drawn or was never named.
     pub(crate) fn picture(&self, name: &str) -> Option<SheetPart> {
+        Some(self.found(name)?.part)
+    }
+
+    /// Picture `name`'s picture for button look `look`, when one is beside
+    /// it.
+    pub(crate) fn look(&self, name: &str, look: ButtonLook) -> Option<SheetPart> {
+        let at = ButtonLook::ALL.iter().position(|of| *of == look)?;
+        self.found(name)?.looks[at]
+    }
+
+    fn found(&self, name: &str) -> Option<&Found> {
         let at = *self.index.get(&name.to_ascii_lowercase())?;
-        self.known.get(at)?.1
+        self.known.get(at)?.1.as_ref()
     }
 
     /// Picture `name`'s size in pixels: [`Self::picture`]'s.
@@ -206,14 +254,21 @@ impl UiPictures {
 
     /// Pictures already found at the given places, for the tests of the
     /// code that draws them.
+    /// Pictures already found at the given places, each with its looks'
+    /// pictures ([`ButtonLook::ALL`]'s order), for the tests of the code
+    /// that draws them.
     #[cfg(test)] // shared by test groups
-    pub(crate) fn with_known(known: &[(&str, SheetPart)]) -> Self {
+    pub(crate) fn with_known(known: &[(&str, SheetPart, [Option<SheetPart>; 3])]) -> Self {
         let mut pictures = Self::default();
-        for (name, part) in known {
+        for (name, part, looks) in known {
             pictures
                 .index
                 .insert(name.to_ascii_lowercase(), pictures.known.len());
-            pictures.known.push(((*name).to_owned(), Some(*part)));
+            let found = Found {
+                part: *part,
+                looks: *looks,
+            };
+            pictures.known.push(((*name).to_owned(), Some(found)));
         }
         pictures
     }
@@ -244,11 +299,33 @@ impl UiPictures {
         writes
     }
 
-    /// Picture `name` found, decoded and placed, its pixels added to
-    /// `writes`; `None`, logged, when it is not.
+    /// Picture `name` found, decoded and placed with its looks' pictures,
+    /// their pixels added to `writes`; `None`, logged, when it is not.
     fn load<'a>(
         &mut self,
         name: &str,
+        limits: Limits,
+        lookup: &impl Fn(&str) -> Option<&'a [u8]>,
+        writes: &mut Vec<Write>,
+    ) -> Option<Found> {
+        let part = self.load_one(name, None, limits, lookup, writes)?;
+        let size = part.entry.pixel_size.map(|side| side as u32);
+        let looks = ButtonLook::ALL.map(|look| {
+            let (stem, extension) = name.rsplit_once('.')?;
+            let beside = format!("{stem}.{}.{extension}", look.suffix());
+            find_picture(&beside, lookup)?;
+            self.load_one(&beside, Some(size), limits, lookup, writes)
+        });
+        Some(Found { part, looks })
+    }
+
+    /// One picture file `name` found, decoded and placed, its pixels added
+    /// to `writes`; `None`, logged, when it is not, or is not `size` when
+    /// one is asked for.
+    fn load_one<'a>(
+        &mut self,
+        name: &str,
+        size: Option<[u32; 2]>,
         limits: Limits,
         lookup: &impl Fn(&str) -> Option<&'a [u8]>,
         writes: &mut Vec<Write>,
@@ -257,7 +334,13 @@ impl UiPictures {
             log::warn!("Art={name}: no such picture; the node shows none");
             return None;
         };
-        let decoded = first_frame(bytes, limits.picture_side);
+        let decoded = first_frame(bytes, limits.picture_side).and_then(|(own, rgba)| match size {
+            Some([width, height]) if own != [width, height] => Err(format!(
+                "it is {}x{}, not its button picture's {width}x{height}",
+                own[0], own[1]
+            )),
+            _ => Ok((own, rgba)),
+        });
         let placed = decoded.and_then(|(size, rgba)| {
             let (sheet, origin) = self
                 .place(size, limits)
@@ -468,9 +551,10 @@ mod tests {
         assert_eq!(part.entry.uv_size, [5.0 / 64.0, 3.0 / 64.0]);
         assert_eq!(pictures.size("win.png"), Some([5, 3]));
         assert!(pictures.picture("gone.png").is_none());
-        // `gone.png` and its WebP twin were looked for.
+        // `win.png`, its three looks' pictures and `gone.png`, each but the
+        // first with its WebP twin.
         let looked = asked.get();
-        assert_eq!(looked, 3);
+        assert_eq!(looked, 1 + 3 * 2 + 2);
         let again = pictures.find(
             ["Win.png".to_owned(), "GONE.png".to_owned(), String::new()],
             LIMITS,
@@ -532,6 +616,31 @@ mod tests {
         assert_eq!(pictures.sheets[0].shelves.size, [100, 10]);
         assert_eq!(writes[0].origin, [0, 0]);
         assert_eq!(pictures.picture("large.png").unwrap().entry.uv_size, [1.0, 1.0]);
+    }
+
+    /// A button picture's looks are the pictures beside it named for them,
+    /// at its size; one of another size, or not there, leaves that look to
+    /// the picture itself.
+    #[test]
+    fn a_button_picture_has_its_looks_beside_it() {
+        let file = png(6, 4);
+        let other = png(5, 4);
+        let lookup = |name: &str| match name {
+            "buy.png" | "buy.hover.png" | "buy.disabled.webp" => Some(file.as_slice()),
+            "buy.pressed.png" => Some(other.as_slice()),
+            _ => None,
+        };
+        let mut pictures = UiPictures::default();
+        let writes = pictures.find(["buy.png".to_owned()], LIMITS, lookup);
+        assert_eq!(writes.len(), 3, "the picture, its hover and disabled looks");
+        let part = pictures.picture("buy.png").unwrap();
+        let hover = pictures.look("BUY.PNG", ButtonLook::Hovered).unwrap();
+        let disabled = pictures.look("buy.png", ButtonLook::Disabled).unwrap();
+        assert_ne!(hover.entry.uv_origin, part.entry.uv_origin);
+        assert_ne!(disabled.entry.uv_origin, hover.entry.uv_origin);
+        assert_eq!(hover.entry.pixel_size, [6.0, 4.0]);
+        assert!(pictures.look("buy.png", ButtonLook::Pressed).is_none(), "5x4");
+        assert!(pictures.look("gone.png", ButtonLook::Hovered).is_none());
     }
 
     /// A lost device's pictures are looked for again on the next ask.

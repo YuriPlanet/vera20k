@@ -809,6 +809,11 @@ pub struct BatchRenderer {
     frame_passthrough_pipeline: wgpu::RenderPipeline,
     /// The same direct store through VERA's smooth client (`fs_shell_smooth`).
     smooth_chrome_pipeline: wgpu::RenderPipeline,
+    /// VERA (`render::ui_pictures`): the client modules' layers through the
+    /// composition's encoded view, `[fs_ui_encoded, fs_ui_picture]`; `None`
+    /// on the WebGL fallback, which cannot reinterpret an sRGB target, and
+    /// for a target that is not sRGB.
+    ui_encoded_pipelines: Option<[wgpu::RenderPipeline; 2]>,
     surface_store_pipeline: wgpu::RenderPipeline,
     /// [`SurfaceStroke`] points (`surface_strokes.wgsl`): depth compare
     /// Always, no write, the live A for gated strokes.
@@ -1207,6 +1212,50 @@ impl BatchRenderer {
             "vs_main",
             "fs_shell_smooth",
         );
+        // A pass on the composition's encoded (unorm) view: no depth, its
+        // own target format, the stored bytes blended as they are.
+        let ui_encoded_pipelines = (surface_format.is_srgb()
+            && !super::gpu::webgl_fallback(device))
+        .then(|| {
+            let encoded = |label, fragment| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some("vs_main"),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: INSTANCE_STRIDE,
+                            step_mode: wgpu::VertexStepMode::Instance,
+                            attributes: &instance_attrs,
+                        })],
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some(fragment),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: surface_format.remove_srgb_suffix(),
+                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        ..Default::default()
+                    },
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
+            [
+                encoded("Batch Pipeline (UI Encoded)", "fs_ui_encoded"),
+                encoded("Batch Pipeline (UI Picture)", "fs_ui_picture"),
+            ]
+        });
         // Surface stores at neutral A (the ground marks).
         let surface_store_pipeline = passthrough(
             "Batch Pipeline (Surface Stores)",
@@ -1714,6 +1763,7 @@ impl BatchRenderer {
             overlay_passthrough_pipeline,
             frame_passthrough_pipeline,
             smooth_chrome_pipeline,
+            ui_encoded_pipelines,
             surface_store_pipeline,
             stroke_pipeline,
             stroke_block_pipeline,
@@ -3204,6 +3254,39 @@ impl BatchRenderer {
             camera,
             start..start + count,
         );
+    }
+
+    /// Whether a client module layer can be drawn through the composition's
+    /// encoded view ([`Self::draw_ui_encoded`]): not on the WebGL fallback.
+    pub(crate) fn draws_ui_encoded(&self) -> bool {
+        self.ui_encoded_pipelines.is_some()
+    }
+
+    /// Draws `count` of `buffer`'s instances from `start`, with the UI
+    /// camera, into a pass on the composition's encoded view, where they
+    /// blend on the stored bytes as an image editor's layers do
+    /// (`render::ui_pictures`): a picture file's (`picture`) area-weighted
+    /// between whole scales (`fs_ui_picture`), anything else nearest
+    /// (`fs_ui_encoded`). Nothing without [`Self::draws_ui_encoded`].
+    pub(crate) fn draw_ui_encoded(
+        &self,
+        render_pass: &mut wgpu::RenderPass<'_>,
+        texture: &BatchTexture,
+        buffer: &wgpu::Buffer,
+        instances: std::ops::Range<u32>,
+        picture: bool,
+    ) {
+        let Some(pipelines) = &self.ui_encoded_pipelines else {
+            return;
+        };
+        if instances.is_empty() {
+            return;
+        }
+        render_pass.set_pipeline(&pipelines[usize::from(picture)]);
+        render_pass.set_bind_group(0, &self.ui_camera_bind_group, &[]);
+        render_pass.set_bind_group(1, &texture.bind_group, &[]);
+        render_pass.set_vertex_buffer(0, buffer.slice(..));
+        render_pass.draw(0..6, instances);
     }
 
     /// [`Self::draw_passthrough_range_bound`] with a texture's bind group.

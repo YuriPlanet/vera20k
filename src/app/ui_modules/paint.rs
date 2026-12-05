@@ -53,7 +53,7 @@ use crate::render::batch::{InstanceBufferPool, RecordedUploads};
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::sidebar_chrome::{LayoutArt, PictureSource, SidebarChromeEntry};
-use crate::render::ui_pictures::{UiPictures, is_picture_name};
+use crate::render::ui_pictures::{ButtonLook, UiPictures, is_picture_name};
 use crate::ui::added_parts::{Holder, TextValue};
 
 use super::UiModules;
@@ -118,10 +118,18 @@ impl ModuleHuds {
     }
 }
 
-/// A node's picture as drawn: its part of the texture it is on, and that
-/// texture: a picture sheet's number (`render::ui_pictures`), or `None` for
-/// the named pictures' (`NamedPictures`).
-type NodePicture = (SidebarChromeEntry, Option<u16>);
+/// A node's picture as drawn.
+#[derive(Clone, Copy, Debug)]
+struct NodePicture {
+    /// Its part of the texture it is on.
+    entry: SidebarChromeEntry,
+    /// That texture: a picture sheet's number (`render::ui_pictures`), or
+    /// `None` for the named pictures' (`NamedPictures`).
+    sheet: Option<u16>,
+    /// The picture is the button's own for its look (`ButtonLook`): drawn
+    /// as it is.
+    own_look: bool,
+}
 
 /// What the layout measures with this frame: the match's font, the
 /// string table, the named pictures, the picture files and the values a
@@ -268,14 +276,7 @@ pub(crate) fn build(state: &mut AppState) {
     ui.tree
         .layout(match_presentation.dialog_ui.gui_mut(), screen, &measure);
     let gui = match_presentation.dialog_ui.gui();
-    let picture = |name: &str, pressed: bool| -> Option<NodePicture> {
-        if is_picture_name(name) {
-            let part = pictures?.picture(name)?;
-            return Some((part.entry, Some(part.sheet)));
-        }
-        art?.frames(name)
-            .map(|frames| (*frames[usize::from(pressed)], None))
-    };
+    let picture = |name: &str, look| node_picture(art, pictures, name, look);
     for layer in ModuleLayer::ALL {
         let parts = placed_nodes(
             gui,
@@ -288,16 +289,45 @@ pub(crate) fn build(state: &mut AppState) {
     }
 }
 
+/// Art `name` as a node in button look `look` (`None`: up, or no button)
+/// shows it: a picture file from its sheet, its look's own picture where one
+/// is beside it; any other from the named pictures, an SHP's frame 1 while
+/// held down.
+fn node_picture(
+    art: Option<&LayoutArt<SidebarChromeEntry>>,
+    pictures: Option<&UiPictures>,
+    name: &str,
+    look: Option<ButtonLook>,
+) -> Option<NodePicture> {
+    if is_picture_name(name) {
+        let pictures = pictures?;
+        let own = look.and_then(|look| pictures.look(name, look));
+        let part = own.or_else(|| pictures.picture(name))?;
+        return Some(NodePicture {
+            entry: part.entry,
+            sheet: Some(part.sheet),
+            own_look: own.is_some(),
+        });
+    }
+    let pressed = look == Some(ButtonLook::Pressed);
+    art?.frames(name).map(|frames| NodePicture {
+        entry: *frames[usize::from(pressed)],
+        sheet: None,
+        own_look: false,
+    })
+}
+
 /// Every shown node of `layer`'s roots as a part to draw, in paint order:
 /// each root above the earlier ones, a node above its parent. `tree` says
 /// how its buttons look; `label` resolves a `Label` or an item; `picture`
-/// finds an `Art=` picture's frame, the held-down one when asked.
+/// finds an `Art=` picture for a button's look (`None`: as it is up), an
+/// SHP's frame 1 while held down.
 fn placed_nodes(
     gui: &Gui,
     tree: &UiTree,
     layer: Layer,
     label: impl Fn(&str) -> String,
-    picture: impl Fn(&str, bool) -> Option<NodePicture>,
+    picture: impl Fn(&str, Option<ButtonLook>) -> Option<NodePicture>,
 ) -> Vec<Placed> {
     let mut parts = Vec::new();
     for &root in gui.roots(layer) {
@@ -316,7 +346,7 @@ fn node_part(
     tree: &UiTree,
     node: NodeId,
     label: &impl Fn(&str) -> String,
-    picture: &impl Fn(&str, bool) -> Option<NodePicture>,
+    picture: &impl Fn(&str, Option<ButtonLook>) -> Option<NodePicture>,
 ) -> Option<Placed> {
     let kind = gui.tree().kind(node).ok()?;
     let rect = gui.tree().screen_rect(node).ok()?;
@@ -324,14 +354,15 @@ fn node_part(
         Ok(Some(Value::Text(text))) => Some(text.as_str()),
         _ => None,
     };
-    let art = |pressed: bool| {
+    let art = |look: Option<ButtonLook>| {
         text(Prop::Art)
             .filter(|name| !name.is_empty())
-            .and_then(|name| picture(name, pressed))
+            .and_then(|name| picture(name, look))
     };
     let show = |part: &mut Placed, found: Option<NodePicture>| {
-        part.picture = found.map(|(entry, _)| entry);
-        part.sheet = found.and_then(|(_, sheet)| sheet);
+        part.picture = found.map(|found| found.entry);
+        part.sheet = found.and_then(|found| found.sheet);
+        part.own_look = found.is_some_and(|found| found.own_look);
     };
     let mut part = Placed {
         holder: Holder::Field,
@@ -340,6 +371,7 @@ fn node_part(
         button: false,
         picture: None,
         sheet: None,
+        own_look: false,
         pressed: false,
         hovered: false,
         group: false,
@@ -366,10 +398,18 @@ fn node_part(
             part.pressed = look.pressed && !part.disabled;
             part.hovered = look.hovered && !part.disabled;
             part.text = label(text(Prop::Label).unwrap_or_default());
-            let found = art(part.pressed);
-            show(&mut part, found);
+            let look = if part.disabled {
+                Some(ButtonLook::Disabled)
+            } else if part.pressed {
+                Some(ButtonLook::Pressed)
+            } else if part.hovered {
+                Some(ButtonLook::Hovered)
+            } else {
+                None
+            };
+            show(&mut part, art(look));
         }
-        NodeKind::Image => show(&mut part, art(false)),
+        NodeKind::Image => show(&mut part, art(None)),
         NodeKind::Bar => {
             part.fill = Some(match gui.get(node, Prop::Fill) {
                 Ok(Some(Value::Int(fill))) => (*fill).clamp(0, 100),
@@ -420,15 +460,34 @@ pub(crate) fn upload(ui: &UiModules, pool: &mut RecordedUploads<'_>) {
     }
 }
 
+/// Whether `layer` shows a picture file this frame: the frame then draws it
+/// in a pass of its own on the composition's encoded view ([`draw`] with
+/// `encoded`), where the file's partly covered pixels blend as its editor
+/// showed them, when the device has one
+/// (`BatchRenderer::draws_ui_encoded`). A layer without one draws as
+/// before, in the frame's pass.
+pub(crate) fn shows_picture_files(match_state: &MatchState, layer: ModuleLayer) -> bool {
+    match_state.ui_modules.as_ref().is_some_and(|ui| {
+        ui.huds
+            .painted(layer)
+            .runs()
+            .iter()
+            .any(|(material, _)| matches!(material, Material::Sheet(_)))
+    })
+}
+
 /// Draws `layer` into `pass` at the frame's pixels, its runs in their
 /// order: the boxes in one white texel, the text from the font's atlas,
 /// the pictures from the named pictures' texture or their picture sheet.
+/// `encoded`: `pass` is on the composition's encoded view
+/// ([`shows_picture_files`]).
 pub(crate) fn draw<'a>(
     pass: &mut wgpu::RenderPass<'a>,
     renderer: &'a RendererState,
     match_state: &'a MatchState,
     pool: &'a InstanceBufferPool,
     layer: ModuleLayer,
+    encoded: bool,
 ) {
     let Some(ui) = match_state.ui_modules.as_ref() else {
         return;
@@ -460,6 +519,11 @@ pub(crate) fn draw<'a>(
         let Some(texture) = texture else {
             continue;
         };
+        if encoded {
+            let picture = matches!(material, Material::Sheet(_));
+            batch.draw_ui_encoded(pass, texture, buffer, run.clone(), picture);
+            continue;
+        }
         batch.draw_passthrough_range_bound(
             pass,
             texture,
@@ -559,7 +623,7 @@ mod tests {
         tree.layout(&mut gui, Rect::new(0, 0, 800, 600), &measure);
 
         let label = |label: &str| label_text(Some(&csf), label);
-        let none = |_: &str, _: bool| None;
+        let none = |_: &str, _: Option<ButtonLook>| None;
         let panels = placed_nodes(&gui, &tree, Layer::Panels, label, none);
         let [button, bar] = &panels[..] else {
             panic!("two shown panels: {panels:?}");
@@ -640,15 +704,17 @@ mod tests {
         )
         .unwrap();
         tree.layout(&mut gui, Rect::new(0, 0, 800, 600), &measure);
-        let frame = |name: &str, pressed: bool| {
-            (name == "buy.shp").then_some((
-                SidebarChromeEntry {
+        let frame = |name: &str, look: Option<ButtonLook>| {
+            let pressed = look == Some(ButtonLook::Pressed);
+            (name == "buy.shp").then_some(NodePicture {
+                entry: SidebarChromeEntry {
                     uv_origin: [0.0, if pressed { 0.5 } else { 0.0 }],
                     uv_size: [1.0, 0.5],
                     pixel_size: [40.0, 20.0],
                 },
-                None,
-            ))
+                sheet: None,
+                own_look: false,
+            })
         };
         let looks = |tree: &UiTree, gui: &Gui| {
             let parts = placed_nodes(gui, tree, Layer::Panels, |label| label.to_owned(), frame);
@@ -714,15 +780,16 @@ mod tests {
         tree.set_bytes(&mut gui, Source::Mod, MapUi::Overlay, words, prop("Label"), b"a")
             .unwrap();
         tree.layout(&mut gui, Rect::new(0, 0, 800, 600), &measure);
-        let plate = |name: &str, _: bool| {
-            (name == "plate.pcx").then_some((
-                SidebarChromeEntry {
+        let plate = |name: &str, _: Option<ButtonLook>| {
+            (name == "plate.pcx").then_some(NodePicture {
+                entry: SidebarChromeEntry {
                     uv_origin: [0.0; 2],
                     uv_size: [1.0; 2],
                     pixel_size: [40.0, 20.0],
                 },
-                None,
-            ))
+                sheet: None,
+                own_look: false,
+            })
         };
         let paint = |tree: &UiTree, gui: &Gui| {
             let parts = placed_nodes(gui, tree, Layer::Panels, |label| label.to_owned(), plate);
@@ -775,20 +842,21 @@ mod tests {
 
     /// A picture file a module names is measured at its own size and drawn
     /// from its sheet as it is: no tint on an image, whose run samples the
-    /// sheet's texture; a button over it keeps its looks.
+    /// sheet's texture. A button shows its look's own picture as it is where
+    /// one is beside its picture, else its picture shaded for the look.
     #[test]
     fn a_module_picture_file_draws_from_its_sheet() {
         use crate::render::ui_pictures::{SheetPart, UiPictures};
         let (mut gui, mut tree, font) = (Gui::new(256), UiTree::new(), font());
-        let part = SheetPart {
+        let at = |x: f32| SheetPart {
             sheet: 3,
             entry: SidebarChromeEntry {
-                uv_origin: [0.25, 0.0],
+                uv_origin: [x, 0.0],
                 uv_size: [0.5, 0.25],
                 pixel_size: [40.0, 20.0],
             },
         };
-        let pictures = UiPictures::with_known(&[("window.png", part)]);
+        let pictures = UiPictures::with_known(&[("window.png", at(0.25), [Some(at(0.5)), None, None])]);
         let measure = FrameMeasure {
             font: &font,
             csf: None,
@@ -807,10 +875,7 @@ mod tests {
         create(&mut tree, &mut gui, node_kind::IMAGE);
         assert_eq!(tree.take_named_art(), ["Window.PNG"]);
         tree.layout(&mut gui, Rect::new(0, 0, 800, 600), &measure);
-        let picture = |name: &str, _: bool| {
-            let part = pictures.picture(name)?;
-            Some((part.entry, Some(part.sheet)))
-        };
+        let picture = |name: &str, look| node_picture(None, Some(&pictures), name, look);
         let parts = placed_nodes(&gui, &tree, Layer::Panels, |label| label.to_owned(), picture);
         let [image] = &parts[..] else {
             panic!("one image: {parts:?}");
@@ -824,6 +889,24 @@ mod tests {
         assert_eq!(quad.tint, [1.0; 3], "drawn as the file is");
         assert_eq!((quad.uv_origin, quad.uv_size), ([0.25, 0.0], [0.5, 0.25]));
         assert_eq!(quad.size, [40.0, 20.0]);
+
+        // A button over it: hovered it shows its hover picture as it is;
+        // held, with no pressed picture, its picture darkened.
+        let button = create(&mut tree, &mut gui, node_kind::BUTTON);
+        tree.set(&mut gui, Source::Mod, MapUi::Overlay, button, prop("Y"), 100)
+            .unwrap();
+        tree.layout(&mut gui, Rect::new(0, 0, 800, 600), &measure);
+        let shown = |tree: &UiTree, gui: &Gui| {
+            let parts = placed_nodes(gui, tree, Layer::Panels, |label| label.to_owned(), picture);
+            let mut hud = PartsHud::new(Holder::Field);
+            let paint = hud.paint(&parts, [0.5; 3], [0.0; 2], &font);
+            let quad = paint.instances()[1];
+            (quad.uv_origin[0], quad.tint)
+        };
+        tree.pointer_move(&gui, 5, 105, None);
+        assert_eq!(shown(&tree, &gui), (0.5, [1.0; 3]), "its hover picture");
+        tree.pointer_down(&mut gui, 5, 105, 0, None);
+        assert_eq!(shown(&tree, &gui), (0.25, [0.75; 3]), "its picture, darkened");
     }
 
     /// The layers' revision moves with a module's write, a new node, a

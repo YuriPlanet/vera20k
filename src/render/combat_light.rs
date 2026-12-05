@@ -373,6 +373,14 @@ impl CombatLightRenderer {
         self.targets.render_view.clone()
     }
 
+    /// The composition's encoded (unorm) view, through which a pass stores
+    /// and blends its bytes as they are (`BatchRenderer::draw_ui_encoded`).
+    /// On the WebGL fallback it is the sRGB view itself
+    /// (`webgl::encoded_format`), where nothing draws through it.
+    pub(crate) fn encoded_composition_view(&self) -> wgpu::TextureView {
+        self.targets.encoded_view.clone()
+    }
+
     /// Live world composition behind [`Self::composition_view`]. Wheel zoom
     /// resolves this into a separate frame before screen-fixed UI is added.
     pub(crate) fn composition_texture(&self) -> &wgpu::Texture {

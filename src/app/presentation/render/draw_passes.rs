@@ -1546,14 +1546,26 @@ pub(super) fn dispatch_draw_passes(
         .map(|o| o.white_texture());
     // VERA: the client modules' panels (`ui.wasm`, RFC 0001 section 10)
     // over the battlefield and the sidebar, where the pointer reaches them
-    // before the chrome (`ui_modules::tree`), under the message rows.
-    crate::app::ui_modules::paint::draw(
-        &mut pass,
-        renderer,
-        match_state,
-        pool,
-        crate::app::ui_modules::paint::ModuleLayer::Panels,
-    );
+    // before the chrome (`ui_modules::tree`), under the message rows. A
+    // layer that shows a picture file goes down in a pass of its own on the
+    // composition's encoded view, where the file's partly covered pixels
+    // blend as its editor showed them (`ui_modules::paint::shows_picture_files`).
+    let encoded_ui = renderer
+        .batch_renderer
+        .draws_ui_encoded()
+        .then(|| renderer.combat_light_renderer.encoded_composition_view());
+    let exact = |layer| {
+        encoded_ui.is_some() && crate::app::ui_modules::paint::shows_picture_files(match_state, layer)
+    };
+    let panels = crate::app::ui_modules::paint::ModuleLayer::Panels;
+    if let Some(encoded) = encoded_ui.as_ref().filter(|_| exact(panels)) {
+        drop(pass);
+        draw_module_layer_encoded(encoder, encoded, renderer, match_state, pool, panels);
+        pass = begin_main_load_pass(encoder, view, frame_depth);
+        pass.set_scissor_rect(0, 0, target_width, target_height);
+    } else {
+        crate::app::ui_modules::paint::draw(&mut pass, renderer, match_state, pool, panels, false);
+    }
     let font = Some(renderer.bit_font.atlas());
     if text_in_frame {
         for (texture, key) in [(solid, "message_fill"), (font, "message_text")] {
@@ -1562,14 +1574,16 @@ pub(super) fn dispatch_draw_passes(
     }
     // VERA: the map's overlay (its module's nodes under `MapUI=overlay` and
     // its `[VeraUI]` parts), above the whole match interface; the tooltip
-    // and the in-match dialogs go over it.
-    crate::app::ui_modules::paint::draw(
-        &mut pass,
-        renderer,
-        match_state,
-        pool,
-        crate::app::ui_modules::paint::ModuleLayer::Overlay,
-    );
+    // and the in-match dialogs go over it. Its picture files as the panels'.
+    let overlay = crate::app::ui_modules::paint::ModuleLayer::Overlay;
+    if let Some(encoded) = encoded_ui.as_ref().filter(|_| exact(overlay)) {
+        drop(pass);
+        draw_module_layer_encoded(encoder, encoded, renderer, match_state, pool, overlay);
+        pass = begin_main_load_pass(encoder, view, frame_depth);
+        pass.set_scissor_rect(0, 0, target_width, target_height);
+    } else {
+        crate::app::ui_modules::paint::draw(&mut pass, renderer, match_state, pool, overlay, false);
+    }
     if text_in_frame {
         for (texture, key) in [
             (solid, "tooltip_fill"),
@@ -1803,6 +1817,37 @@ pub(super) fn draw_pooled_surface_strokes<'a>(
     if let Some((buf, count)) = pool.get(key) {
         batch.draw_surface_strokes(pass, buf, count);
     }
+}
+
+/// Client module layer `layer` in a pass of its own on the composition's
+/// encoded view `view`, with no depth: its pixels blend on the stored bytes
+/// (`ui_modules::paint::shows_picture_files`). The frame's pass is ended
+/// before and begun again after it.
+fn draw_module_layer_encoded(
+    encoder: &mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    renderer: &crate::app::renderer_state::RendererState,
+    match_state: &MatchState,
+    pool: &InstanceBufferPool,
+    layer: crate::app::ui_modules::paint::ModuleLayer,
+) {
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("Client module layer (encoded)"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            resolve_target: None,
+            depth_slice: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Load,
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    crate::app::ui_modules::paint::draw(&mut pass, renderer, match_state, pool, layer, true);
 }
 
 fn draw_pooled_ui_passthrough<'a>(

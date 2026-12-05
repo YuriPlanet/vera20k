@@ -143,3 +143,5 @@ pub(crate) mod zshape_skips;
 mod sidebar_gpu_tests;
 #[cfg(all(test, tests_render_s_z))]
 mod smooth_chrome_gpu_tests;
+#[cfg(all(test, tests_render_s_z))]
+mod ui_pictures_gpu_tests;
