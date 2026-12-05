@@ -8,7 +8,9 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-VERA20K 可以为某些 Phobos 扩展构建部分 Rust 原生支持。它不加载 Phobos DLL，并且不支持一般 mod。
+VERA20K 为一部分 Phobos 扩展提供 Rust 原生行为。它不加载 Phobos DLL，并且不支持一般 mod。
+
+本页和扩展页标题里的“可选”只表示运行时可由 Phobos 开关关闭，不是移植状态。
 
 <a id="the-phobos-switch"></a>
 ## Phobos开关
@@ -44,7 +46,9 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 
 黑底红字，距离视图右边缘十个像素 — 与 Phobos 的 `GScreenClass::DrawText` 钩子相同的字符串、位置和颜色。保存保留构建功能，并且无法在其他模式下加载，即使具有相同的原版 INI。
 
-支持的扩展：
+## 扩展页面索引
+
+下面的页面按 Phobos 功能索引。只有上面列出的七项已经进入每个构建；未列入七项的页面记录尚未移植的键、原生位置和残留，暂不随构建提供。
 
 - [Custom radiation types](phobos-custom-radiation.md)
 - [Shields](phobos-shields.md)（伤害吸收、护盾条、护盾色调、破坏、重生和自我修复）

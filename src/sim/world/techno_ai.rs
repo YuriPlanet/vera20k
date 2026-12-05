@@ -25,6 +25,7 @@ pub(crate) use building_missions::AresPrismForwarding;
 pub(crate) use building_missions::PendingBuildingFire;
 pub(crate) use building_missions::PrismSupport;
 pub(crate) use building_missions::queue_and_commence;
+pub(crate) use building_missions::scatter_exit_bib_neighbour;
 pub use building_missions::{BuildingDelayedFire, DelayedFire};
 pub(crate) use common_body::ai_alive;
 #[cfg(all(test, tests_sim_world_techno))]

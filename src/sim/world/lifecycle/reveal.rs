@@ -42,8 +42,10 @@ use crate::sim::world::lifecycle::discovery::discover_building_owner_after_unlim
 use crate::sim::world::lifecycle::discovery::discover_by_player;
 use crate::sim::world::lifecycle::discovery::discover_techno;
 use crate::sim::world::lifecycle::logic_objects::register_logic_object;
+use crate::sim::world::lifecycle::placement::begin_mark_entity_put;
 use crate::sim::world::lifecycle::placement::fill_base_plan_from_successful_building_unlimbo;
 use crate::sim::world::lifecycle::placement::mark_building_base_reservation_with_arg;
+use crate::sim::world::lifecycle::placement::mark_building_cell_put;
 use crate::sim::world::lifecycle::placement::reveal_position_is_in_playfield;
 use crate::sim::world::playfield_membership::entity_playfield_membership_mode_one;
 use crate::sim::world::playfield_membership::establish_entity_playfield_membership_on_unlimbo;
@@ -434,7 +436,48 @@ impl Simulation {
             return RevealOutcome::Failed(RevealFailure::MarkFailed);
         }
 
-        if !self.mark_entity_put(stable_id, context.reborrow()) {
+        // Test composite: `Simulation::mark_entity_put`.
+        let marked = match begin_mark_entity_put(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &self.object_placement_scope,
+            &self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.houses,
+            &mut self.map,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            stable_id,
+            context.reborrow(),
+        ) {
+            super::MarkPut::Done(ok) => ok,
+            super::MarkPut::Building(put) => {
+                for index in 0..put.linked_cell_count() {
+                    mark_building_cell_put(
+                        &mut self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &self.session,
+                        &self.object_placement_scope,
+                        &self.fog,
+                        &mut self.houses,
+                        &self.map,
+                        &mut self.power_states,
+                        &self.trigger_runtime,
+                        stable_id,
+                        &put,
+                        index,
+                        context.reborrow(),
+                    );
+                    self.apply_call_follow_ups(context.rules(), context.effects());
+                }
+                self.finish_building_put(stable_id, put, context.reborrow())
+            }
+        };
+        if !marked {
             if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
                 entity.lifecycle.in_limbo = true;
             }
@@ -1182,13 +1225,23 @@ impl Simulation {
                 ))
             })
         {
-            crate::sim::production::update_factory_queue(
-                self,
+            crate::sim::production::queue_factory_update(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.type_tech_levels,
+                &mut self.production,
+                &self.session,
+                &self.debug_tools,
+                &mut self.houses,
+                &self.power_states,
+                &self.trigger_runtime,
+                &self.ext_modules,
                 rules,
                 owner,
                 category,
-                context.effects(),
             );
+            self.apply_call_follow_ups(rules, context.effects());
         }
         RevealOutcome::Revealed { logic_registered }
     }

@@ -761,7 +761,7 @@ impl RulesLayerStack {
             &processor.ares_reads,
             self.kratos_setting,
         );
-        let npatch_inputs = crate::rules::npatch_switch::NPatchInputs::from_passes(
+        let mut npatch_inputs = crate::rules::npatch_switch::NPatchInputs::from_passes(
             &processor.ares_reads,
             self.npatch_setting,
         );
@@ -770,6 +770,12 @@ impl RulesLayerStack {
             self.phobos_setting,
         );
         let (ini, native_type_construction_trace) = processor.finish();
+        npatch_inputs.record_superweapon_actions(
+            &ini,
+            native_type_construction_trace
+                .registry_state()
+                .reads_ares_way(),
+        );
         ProcessedRulesLayers {
             ini,
             content_hash,

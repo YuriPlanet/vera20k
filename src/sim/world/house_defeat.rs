@@ -299,7 +299,31 @@ impl Simulation {
             if self.houses[&owner].commander_uses_player_rules(self.session.rule_policy()) {
                 crate::sim::production::recheck_commander_orders(self, rules, owner, effects);
             }
-            crate::sim::superweapon::update_owned_supers(self, rules, owner, effects);
+            // Test composite: `superweapon::update_owned_supers`.
+            if let Some(mut walk) = crate::sim::superweapon::begin_owned_supers_walk(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.power_states,
+                &self.super_weapons,
+                rules,
+                owner,
+            ) {
+                while crate::sim::superweapon::step_owned_supers_walk(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.sound_events,
+                    &mut self.houses,
+                    &mut self.power_states,
+                    &mut self.super_weapons,
+                    &mut walk,
+                    rules,
+                ) {
+                    self.apply_call_follow_ups(rules, effects);
+                }
+            }
             crate::sim::superweapon::grant_provided_supers(
                 &mut self.substrate,
                 &self.interner,

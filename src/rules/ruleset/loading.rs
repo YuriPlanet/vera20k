@@ -8,6 +8,7 @@ use crate::rules::combat_damage::CombatDamageDefaults;
 use crate::rules::crate_rules::CrateRules;
 use crate::rules::error::RulesError;
 use crate::rules::ini_parser::IniFile;
+use crate::rules::ini_value::NPATCH_ACTION_NAMES;
 use crate::rules::mission_data::MissionControl;
 use crate::rules::native_processing::{
     CountryProjection, ProcessedRulesLayers, RulesLayerStack, SideProjection,
@@ -73,9 +74,29 @@ impl RuleSet {
         let npatch_global = rules.general.npatch_enabled;
         rules.npatch = npatch_inputs.decide(npatch_global, &reads);
         rules.npatch_fixes = npatch_inputs.fixes(npatch_global);
+        rules.clear_npatch_superweapon_actions();
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();
         rules.apply_ra2(crate::util::ra2_launch::enabled());
         Ok(rules)
+    }
+
+    /// A patch action name that survives in a game where NPatch does not play
+    /// would make a stock `Action=` launch where gamemd keeps None. The parser
+    /// keeps the name verbatim for the switch decision; only this owner may
+    /// drop it.
+    fn clear_npatch_superweapon_actions(&mut self) {
+        if self.npatch {
+            return;
+        }
+        for super_weapon in self.super_weapons.values_mut() {
+            if super_weapon.action.as_deref().is_some_and(|action| {
+                NPATCH_ACTION_NAMES
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(action))
+            }) {
+                super_weapon.action = None;
+            }
+        }
     }
 
     /// Record whether this game plays RA2 Mode, with what each type keeps of

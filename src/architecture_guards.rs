@@ -232,6 +232,8 @@ fn raw_ini_walks_have_pinned_production_callers() {
                 ("rules/ruleset/general.rs", 1),
                 // Includes parse_registry copying already resolved stored IDs.
                 ("rules/ruleset/loading.rs", 2),
+                // Finds registered SuperWeaponType sections for NPatch Action=.
+                ("rules/npatch_switch.rs", 1),
                 ("rules/smudge_type.rs", 1),
             ],
         ),
@@ -1559,7 +1561,7 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed takes functions off
 /// this count, which only falls.
-const KNOT_COUNT: usize = 656;
+const KNOT_COUNT: usize = 633;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a

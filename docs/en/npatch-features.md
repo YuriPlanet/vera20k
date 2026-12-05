@@ -14,6 +14,16 @@ This follows NPSE 2.0 #359's ReadGeneral (`0xC31005..0xC31017`) and ObjectClass:
 [author-linked release drive](https://zhytat.ysepan.com/). Parachuted bombs and their `IsBomb=`
 branch remain outside the current descent implementation.
 
+A SuperWeaponType's `Action=` naming `NewIronCurtain`, `NewChronoSphere` or
+`NewChronoWarp` is kept verbatim. NPatch Extended ext173 replaces the tail of
+`ReadAction474EE0` at `0x474F2E` with a jump to its own table at `0xB93E00` and
+accepts these names; the release lookup matches the same string, so the stock
+`None` fallback would make the cameo fire at cell (0,0) with its charge spent.
+The name is also an NPatch feature key, so `NPatch=Off` and `[General] NPatch=no`
+drop it and a stock game keeps `None`. The cursor uses the stock
+IronCurtain/Chronosphere frames; NPatch's animated cursor frames remain a
+residual outside YR's mouse-shape atlas.
+
 Per-building `AIPlanningCount=` repeats eligible base-plan candidates before seed selection
 (`0x5056C1 → 0xC2C331`). The reader stores one byte; the native signed loop comparison repeats
 counts 1–127, while zero and high-bit counts retain one entry. The existing planner and RNG

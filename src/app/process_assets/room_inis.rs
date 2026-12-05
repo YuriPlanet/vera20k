@@ -1,5 +1,6 @@
 use super::{ProcessAssets, StartupRuleSettings};
 use crate::rules::{
+    ini_parser::IniFile,
     process_owner::NativeRulesProcessOwner,
     retail_sources::RetailRulesSources,
     room_inis::{BoundRoomInis, RoomIniManifest, RoomIniPack},
@@ -87,7 +88,11 @@ impl ProcessAssets {
         let result = BoundRoomInis::bind_for_room(&assets, manifest, bytes, mode, official)
             .and_then(|bound| self.activate_room_inis(&mut assets, manifest, mode, bound));
         self.manager = Some(assets);
-        result
+        result?;
+        // A new room rules owner did not go through the multiplayer menu's
+        // country allocation. Use only its declared countries, without a personal Side.
+        self.read_multiplayer_country(&IniFile::empty(), -1);
+        Ok(())
     }
 
     pub(crate) fn restore_replay_inis(

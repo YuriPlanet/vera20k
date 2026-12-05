@@ -10,9 +10,10 @@
 //! found is present in the Rules layers or map the projection reads, or in
 //! the passes: `[General] VehicleParachute=`, `DisableParallelAIQueues=` (or
 //! its ext173 name `DisableAIParallelProduction=`, or
-//! `EnableAIBuildLimitation=`), a TechnoType's `AIBuildLimit=` and a
-//! BuildingType's `AIPlanningCount=`. Retail data holds none of these keys,
-//! so a retail game plays as gamemd.
+//! `EnableAIBuildLimitation=`), a TechnoType's `AIBuildLimit=`, a
+//! BuildingType's `AIPlanningCount=`, and a SuperWeaponType's `Action=`
+//! naming `NewIronCurtain`, `NewChronoSphere` or `NewChronoWarp`. Retail data
+//! holds none of these keys, so a retail game plays as gamemd.
 //!
 //! The pass reads travel with the processed rules ([`NPatchInputs`]), so a
 //! save, a replay and every peer reach the same answer from the same files.
@@ -32,6 +33,7 @@ use std::collections::BTreeSet;
 
 use crate::rules::ares_switch::KeyReads;
 use crate::rules::ini_parser::IniFile;
+use crate::rules::ini_value::{NPATCH_ACTION_NAMES, strtrim_ascii, truncate_native_bytes};
 use crate::util::npatch_launch::NpatchSetting;
 
 /// One NPatch read written inline (a struct field or a call argument), marked
@@ -69,6 +71,12 @@ fn decide_with_global(global: Option<bool>, inputs: &NPatchInputs, projection: &
 pub(crate) struct NPatchInputs {
     /// `(section, key)` pairs only an NPatch reader of the passes found.
     keys: BTreeSet<(String, String)>,
+    /// `(section, "Action")` pairs whose final `Action=` names one of
+    /// [`NPATCH_ACTION_NAMES`]. The rules projection reads these after the
+    /// passes, but before the typed rules are built, so they decide the switch
+    /// the same way a pass key does.
+    #[serde(default)]
+    action_keys: BTreeSet<(String, String)>,
     /// The player's setting this game's rules were processed under
     /// (`AssetManager::npatch_setting`).
     #[serde(default)]
@@ -82,7 +90,36 @@ impl NPatchInputs {
                 .npatch_only()
                 .map(|(section, key)| (section.to_owned(), key.to_owned()))
                 .collect(),
+            action_keys: Default::default(),
             setting,
+        }
+    }
+
+    /// Record the SuperWeaponType `Action=` names that only NPatch's patched
+    /// reader accepts. `ares_way` owns those reads in an Ares game, so it
+    /// leaves the switch alone there.
+    pub(crate) fn record_superweapon_actions(&mut self, ini: &IniFile, ares_way: bool) {
+        if ares_way {
+            return;
+        }
+        let Some(registry) = ini.section("SuperWeaponTypes") else {
+            return;
+        };
+        for id in registry.registry_ids() {
+            let Some(section) = ini.section(id) else {
+                continue;
+            };
+            let Some(raw) = section.peek_value("Action") else {
+                continue;
+            };
+            let name = strtrim_ascii(truncate_native_bytes(raw, 0x1f));
+            if NPATCH_ACTION_NAMES
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(name))
+            {
+                self.action_keys
+                    .insert((section.name.clone(), "Action".to_owned()));
+            }
         }
     }
 
@@ -100,6 +137,7 @@ impl NPatchInputs {
         });
         Self {
             keys: Default::default(),
+            action_keys: Default::default(),
             setting,
         }
         .fixes(global)
@@ -142,6 +180,11 @@ impl NPatchInputs {
         self.keys
             .iter()
             .map(|(section, key)| (section.as_str(), key.as_str()))
+            .chain(
+                self.action_keys
+                    .iter()
+                    .map(|(section, key)| (section.as_str(), key.as_str())),
+            )
             .chain(projection.npatch_only())
             .min()
     }

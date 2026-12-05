@@ -1479,6 +1479,11 @@ impl RuleSet {
         if self.general.building_production_queue {
             b"building-production-queue".hash(&mut hasher);
         }
+        // VERA improvement: on by default; hash only when switched off so stock
+        // rules keep their existing config hash while explicit `=no` differs.
+        if !self.general.collapse_isolated_fences {
+            b"no-collapse-isolated-fences".hash(&mut hasher);
+        }
         if self.phobos {
             b"phobos-ai-dehardcode-v1".hash(&mut hasher);
             self.general.ai_fire_sale.hash(&mut hasher);
