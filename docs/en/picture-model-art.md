@@ -316,6 +316,18 @@ nothing without one. Without the file nothing changes: no other file is read
 and every image is what it was. An invalid `PictureSize=` is reported and
 read as none.
 
+### Client module pictures: `Art=NAME.png`
+
+Not picture art: a Wasm client module's node, a map's `[VeraUI]` part, a
+decoration, a marker or a status template whose `Art` names a `.png` or
+`.webp` (RFC 0001 appendix 7.10 `Art`) shows that file as the file shows it,
+through `render::ui_pictures`. It is found by the same name lookup and
+decoded by the same reader (`picture_file::FrameStream`, the WebP twin
+included), but none of the rules above apply: no SHP, frame count,
+`PictureSize=`, mask, palette light, A plane or half-coverage rule. Its
+straight RGBA is the texture, partly covered pixels stay partly covered, and
+an animation plays by its own frame times. Presentation only.
+
 ### Model: `NAME.glb`
 
 - Nodes by name: `body`, `turret` / `turretN`, `barrel` / `barrelN`, `shadow`.

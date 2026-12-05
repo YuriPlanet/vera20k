@@ -280,6 +280,9 @@ pub(crate) struct UiModules {
     outbox: ClientOutbox,
     /// The last render frame, for `dt`.
     last_render: Option<Instant>,
+    /// When the modules were made: the start of the interface's clock, by
+    /// which the picture files' animations play ([`Self::clock_ms`]).
+    epoch: Instant,
     /// Buttons (bit 0 left, bit 1 right) whose press the tree consumed: their
     /// release is the tree's too.
     consumed_buttons: u8,
@@ -319,6 +322,12 @@ impl UiModules {
         self.art.texture()
     }
 
+    /// The interface's clock: milliseconds since the modules were made. The
+    /// picture files' animations play by it (`render::ui_pictures`).
+    pub(crate) fn clock_ms(&self) -> u64 {
+        u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
     /// Picture sheet `sheet`'s texture (`render::ui_pictures`).
     pub(crate) fn picture_sheet(&self, sheet: u16) -> Option<&crate::render::batch::BatchTexture> {
         self.pictures.sheet(sheet)
@@ -338,6 +347,7 @@ impl UiModules {
             started: false,
             outbox: ClientOutbox::default(),
             last_render: None,
+            epoch: Instant::now(),
             consumed_buttons: 0,
             pending_lines: Vec::new(),
         }
@@ -357,6 +367,7 @@ impl UiModules {
             slots,
             map_ui,
             tree,
+            pictures,
             local,
             status,
             ..
@@ -377,6 +388,7 @@ impl UiModules {
                     inputs,
                     gui: &mut *gui,
                     tree: &mut *tree,
+                    pictures: &*pictures,
                     status: &mut *status,
                     local: &mut *local,
                     storage: &mut slot.storage,
@@ -816,6 +828,10 @@ pub(crate) fn render_frame(state: &mut AppState) {
             return;
         };
         let gui = match_state.match_presentation.dialog_ui.gui_mut();
+        // The animations step on the interface's clock; the ones played once
+        // to their end say so before the modules hear this frame's events.
+        ui.tree.set_clock(ui.clock_ms());
+        ui.tree.end_art(gui, &ui.pictures);
         if ui.slots.is_empty() {
             // Static map parts only: the tree's events have no reader, but
             // their buttons' commands run.

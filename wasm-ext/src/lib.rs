@@ -310,6 +310,12 @@ pub const PROPERTIES: &[&str] = &[
     "IgnorePrerequisites",
     "InstantProduction",
     "ProductionQueued",
+    // 0.4.0: 7.10 client nodes, an image's or a button's picture file's
+    // animation
+    "ArtFrame",
+    "ArtFrames",
+    "ArtSpeed",
+    "ArtLoop",
 ];
 
 /// `Domain` (appendix 8.3, enum 25): the bits of a house's `ControlDomains`.

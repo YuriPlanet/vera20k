@@ -53,7 +53,7 @@ use crate::render::batch::{InstanceBufferPool, RecordedUploads};
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::sidebar_chrome::{LayoutArt, PictureSource, SidebarChromeEntry};
-use crate::render::ui_pictures::{ButtonLook, UiPictures, is_picture_name};
+use crate::render::ui_pictures::{ArtPlay, ButtonLook, UiPictures, is_picture_name};
 use crate::ui::added_parts::{Holder, TextValue};
 
 use super::UiModules;
@@ -264,6 +264,9 @@ pub(crate) fn build(state: &mut AppState) {
     }
     let art = Some(ui.art.art());
     let pictures = Some(&ui.pictures);
+    // The frame each animation shows now.
+    let now = ui.clock_ms();
+    ui.tree.set_clock(now);
     let font = &renderer.bit_font;
     let csf = strings.table();
     let measure = FrameMeasure {
@@ -276,7 +279,9 @@ pub(crate) fn build(state: &mut AppState) {
     ui.tree
         .layout(match_presentation.dialog_ui.gui_mut(), screen, &measure);
     let gui = match_presentation.dialog_ui.gui();
-    let picture = |name: &str, look| node_picture(art, pictures, name, look);
+    let picture = |name: &str, look, play: Option<ArtPlay>| {
+        node_picture(art, pictures, name, look, play.map(|play| (play, now)))
+    };
     for layer in ModuleLayer::ALL {
         let parts = placed_nodes(
             gui,
@@ -290,19 +295,22 @@ pub(crate) fn build(state: &mut AppState) {
 }
 
 /// Art `name` as a node in button look `look` (`None`: up, or no button)
-/// shows it: a picture file from its sheet, its look's own picture where one
-/// is beside it; any other from the named pictures, an SHP's frame 1 while
-/// held down.
+/// playing as `play` says at its time (none: from the first frame) shows
+/// it: a picture file from its sheet, its animation's frame, or its look's
+/// own picture where one is beside it; any other from the named pictures,
+/// an SHP's frame 1 while held down.
 fn node_picture(
     art: Option<&LayoutArt<SidebarChromeEntry>>,
     pictures: Option<&UiPictures>,
     name: &str,
     look: Option<ButtonLook>,
+    play: Option<(ArtPlay, u64)>,
 ) -> Option<NodePicture> {
     if is_picture_name(name) {
         let pictures = pictures?;
         let own = look.and_then(|look| pictures.look(name, look));
-        let part = own.or_else(|| pictures.picture(name))?;
+        let (play, now) = play.unwrap_or((ArtPlay::from(0), 0));
+        let part = own.or_else(|| pictures.shown(name, Some(&play), now))?;
         return Some(NodePicture {
             entry: part.entry,
             sheet: Some(part.sheet),
@@ -327,7 +335,7 @@ fn placed_nodes(
     tree: &UiTree,
     layer: Layer,
     label: impl Fn(&str) -> String,
-    picture: impl Fn(&str, Option<ButtonLook>) -> Option<NodePicture>,
+    picture: impl Fn(&str, Option<ButtonLook>, Option<ArtPlay>) -> Option<NodePicture>,
 ) -> Vec<Placed> {
     let mut parts = Vec::new();
     for &root in gui.roots(layer) {
@@ -346,7 +354,7 @@ fn node_part(
     tree: &UiTree,
     node: NodeId,
     label: &impl Fn(&str) -> String,
-    picture: &impl Fn(&str, Option<ButtonLook>) -> Option<NodePicture>,
+    picture: &impl Fn(&str, Option<ButtonLook>, Option<ArtPlay>) -> Option<NodePicture>,
 ) -> Option<Placed> {
     let kind = gui.tree().kind(node).ok()?;
     let rect = gui.tree().screen_rect(node).ok()?;
@@ -354,10 +362,11 @@ fn node_part(
         Ok(Some(Value::Text(text))) => Some(text.as_str()),
         _ => None,
     };
+    let play = tree.art_play(node);
     let art = |look: Option<ButtonLook>| {
         text(Prop::Art)
             .filter(|name| !name.is_empty())
-            .and_then(|name| picture(name, look))
+            .and_then(|name| picture(name, look, play))
     };
     let show = |part: &mut Placed, found: Option<NodePicture>| {
         part.picture = found.map(|found| found.entry);
@@ -429,10 +438,13 @@ fn node_part(
 
 /// What a picture of the layers is judged by
 /// (`match_runtime::redraw_gate`): their [`layers_revision`], the tree's
-/// buttons' looks ([`UiTree::looks`]), which live beside the GUI, and the
-/// status templates' revision (`status::ModuleStatus::revision`).
-pub(crate) fn layers_key(gui: &Gui, ui: &UiModules) -> ((usize, u64), u64, u64) {
-    (layers_revision(gui), ui.tree.looks(), ui.status.revision())
+/// buttons' looks ([`UiTree::looks`]), which live beside the GUI, the
+/// status templates' revision (`status::ModuleStatus::revision`), and the
+/// frames the shown animations show now (`UiTree::art_phase`), so a
+/// picture that stands still draws again when one of them steps.
+pub(crate) fn layers_key(gui: &Gui, ui: &UiModules) -> ((usize, u64), u64, u64, u64) {
+    let phase = ui.tree.art_phase(gui, &ui.pictures, ui.clock_ms());
+    (layers_revision(gui), ui.tree.looks(), ui.status.revision(), phase)
 }
 
 /// How many top-level nodes the layers hold and the latest GUI revision any
@@ -623,7 +635,7 @@ mod tests {
         tree.layout(&mut gui, Rect::new(0, 0, 800, 600), &measure);
 
         let label = |label: &str| label_text(Some(&csf), label);
-        let none = |_: &str, _: Option<ButtonLook>| None;
+        let none = |_: &str, _: Option<ButtonLook>, _: Option<ArtPlay>| None;
         let panels = placed_nodes(&gui, &tree, Layer::Panels, label, none);
         let [button, bar] = &panels[..] else {
             panic!("two shown panels: {panels:?}");
@@ -704,7 +716,7 @@ mod tests {
         )
         .unwrap();
         tree.layout(&mut gui, Rect::new(0, 0, 800, 600), &measure);
-        let frame = |name: &str, look: Option<ButtonLook>| {
+        let frame = |name: &str, look: Option<ButtonLook>, _: Option<ArtPlay>| {
             let pressed = look == Some(ButtonLook::Pressed);
             (name == "buy.shp").then_some(NodePicture {
                 entry: SidebarChromeEntry {
@@ -780,7 +792,7 @@ mod tests {
         tree.set_bytes(&mut gui, Source::Mod, MapUi::Overlay, words, prop("Label"), b"a")
             .unwrap();
         tree.layout(&mut gui, Rect::new(0, 0, 800, 600), &measure);
-        let plate = |name: &str, _: Option<ButtonLook>| {
+        let plate = |name: &str, _: Option<ButtonLook>, _: Option<ArtPlay>| {
             (name == "plate.pcx").then_some(NodePicture {
                 entry: SidebarChromeEntry {
                     uv_origin: [0.0; 2],
@@ -856,7 +868,8 @@ mod tests {
                 pixel_size: [40.0, 20.0],
             },
         };
-        let pictures = UiPictures::with_known(&[("window.png", at(0.25), [Some(at(0.5)), None, None])]);
+        let pictures =
+            UiPictures::with_known(&[("window.png", at(0.25), [Some(at(0.5)), None, None])]);
         let measure = FrameMeasure {
             font: &font,
             csf: None,
@@ -875,7 +888,7 @@ mod tests {
         create(&mut tree, &mut gui, node_kind::IMAGE);
         assert_eq!(tree.take_named_art(), ["Window.PNG"]);
         tree.layout(&mut gui, Rect::new(0, 0, 800, 600), &measure);
-        let picture = |name: &str, look| node_picture(None, Some(&pictures), name, look);
+        let picture = |name: &str, look, _| node_picture(None, Some(&pictures), name, look, None);
         let parts = placed_nodes(&gui, &tree, Layer::Panels, |label| label.to_owned(), picture);
         let [image] = &parts[..] else {
             panic!("one image: {parts:?}");
@@ -907,6 +920,94 @@ mod tests {
         assert_eq!(shown(&tree, &gui), (0.5, [1.0; 3]), "its hover picture");
         tree.pointer_down(&mut gui, 5, 105, 0, None);
         assert_eq!(shown(&tree, &gui), (0.25, [0.75; 3]), "its picture, darkened");
+    }
+
+    /// A module's image plays its picture file's animation on the
+    /// interface's clock from when its `Art` was written: `ArtFrames` and
+    /// `ArtFrame` read it, `ArtSpeed` and `ArtFrame` move it, `ArtLoop` 0
+    /// plays it once to an `ArtEnded`, and the redraw key moves with each
+    /// step.
+    #[test]
+    fn a_module_image_plays_its_animation() {
+        use crate::render::ui_pictures::{SheetPart, UiPictures};
+        use vera20k_wasm_ext::client::client_event;
+        let (mut gui, mut tree, font) = (Gui::new(256), UiTree::new(), font());
+        let at = |x: f32| SheetPart {
+            sheet: 0,
+            entry: SidebarChromeEntry {
+                uv_origin: [x, 0.0],
+                uv_size: [0.1, 0.1],
+                pixel_size: [8.0, 8.0],
+            },
+        };
+        let pictures =
+            UiPictures::with_animation("spin.png", &[at(0.0), at(0.2), at(0.4)], &[100; 3]);
+        let (image, _) = tree
+            .create(&mut gui, Source::Mod, MapUi::Overlay, node_kind::IMAGE, 0, &[])
+            .unwrap();
+        tree.set_clock(1_000);
+        tree.set_bytes(&mut gui, Source::Mod, MapUi::Overlay, image, prop("Art"), b"spin.png")
+            .unwrap();
+        let get = |tree: &UiTree, gui: &Gui, name: &str| {
+            tree.get_with(gui, image, prop(name), Some(&pictures)).unwrap()
+        };
+        let set = |tree: &mut UiTree, gui: &mut Gui, name: &str, value: i64| {
+            let pictures = Some(&pictures);
+            tree.set_with(gui, Source::Mod, MapUi::Overlay, image, prop(name), value, pictures)
+                .unwrap()
+        };
+        assert_eq!(get(&tree, &gui, "ArtFrames"), (3, Status::Ok));
+        assert_eq!(get(&tree, &gui, "ArtLoop"), (1, Status::Ok));
+        tree.set_clock(1_150);
+        assert_eq!(get(&tree, &gui, "ArtFrame"), (1, Status::Ok));
+        let measure = FrameMeasure {
+            font: &font,
+            csf: None,
+            art: None,
+            pictures: Some(&pictures),
+            values: None,
+        };
+        tree.layout(&mut gui, Rect::new(0, 0, 800, 600), &measure);
+        let picture = |name: &str, look, play: Option<ArtPlay>| {
+            node_picture(None, Some(&pictures), name, look, play.map(|play| (play, 1_150)))
+        };
+        let parts = placed_nodes(&gui, &tree, Layer::Panels, |label| label.to_owned(), picture);
+        assert_eq!(parts[0].picture.map(|shown| shown.uv_origin[0]), Some(0.2));
+
+        // Twice as fast from 150 ms in: frame 2 by 1200.
+        assert_eq!(set(&mut tree, &mut gui, "ArtSpeed", 200), Status::Ok);
+        tree.set_clock(1_200);
+        assert_eq!(get(&tree, &gui, "ArtFrame"), (2, Status::Ok));
+        assert_eq!(get(&tree, &gui, "ArtSpeed"), (200, Status::Ok));
+        // From the first frame, once.
+        assert_eq!(set(&mut tree, &mut gui, "ArtFrame", 3), Status::Refused);
+        assert_eq!(set(&mut tree, &mut gui, "ArtFrames", 1), Status::Refused);
+        assert_eq!(set(&mut tree, &mut gui, "ArtFrame", 0), Status::Ok);
+        assert_eq!(set(&mut tree, &mut gui, "ArtLoop", 0), Status::Ok);
+        let key = tree.art_phase(&gui, &pictures, 1_200);
+        assert_eq!(tree.art_phase(&gui, &pictures, 1_240), key, "still frame 0");
+        assert_ne!(tree.art_phase(&gui, &pictures, 1_260), key, "frame 1");
+        let mut events = Vec::new();
+        tree.set_clock(1_340);
+        tree.end_art(&gui, &pictures);
+        tree.take_events(&mut events);
+        assert!(events.is_empty(), "frame 2 still shows");
+        tree.set_clock(1_360);
+        tree.end_art(&gui, &pictures);
+        tree.end_art(&gui, &pictures);
+        tree.take_events(&mut events);
+        let ended: Vec<_> = events.iter().map(|event| (event.kind, event.reference)).collect();
+        assert_eq!(ended, [(client_event::ART_ENDED, image)], "once");
+        tree.set_clock(5_000);
+        assert_eq!(get(&tree, &gui, "ArtFrame"), (2, Status::Ok), "the last held");
+        // A text has no animation.
+        let (text, _) = tree
+            .create(&mut gui, Source::Mod, MapUi::Overlay, node_kind::TEXT, 0, &[])
+            .unwrap();
+        assert_eq!(
+            tree.get_with(&gui, text, prop("ArtFrame"), Some(&pictures)).unwrap(),
+            (0, Status::Unsupported)
+        );
     }
 
     /// The layers' revision moves with a module's write, a new node, a

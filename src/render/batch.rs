@@ -1214,48 +1214,47 @@ impl BatchRenderer {
         );
         // A pass on the composition's encoded (unorm) view: no depth, its
         // own target format, the stored bytes blended as they are.
-        let ui_encoded_pipelines = (surface_format.is_srgb()
-            && !super::gpu::webgl_fallback(device))
-        .then(|| {
-            let encoded = |label, fragment| {
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some(label),
-                    layout: Some(&pipeline_layout),
-                    vertex: wgpu::VertexState {
-                        module: &shader,
-                        entry_point: Some("vs_main"),
-                        buffers: &[Some(wgpu::VertexBufferLayout {
-                            array_stride: INSTANCE_STRIDE,
-                            step_mode: wgpu::VertexStepMode::Instance,
-                            attributes: &instance_attrs,
-                        })],
-                        compilation_options: Default::default(),
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &shader,
-                        entry_point: Some(fragment),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format: surface_format.remove_srgb_suffix(),
-                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                        compilation_options: Default::default(),
-                    }),
-                    primitive: wgpu::PrimitiveState {
-                        topology: wgpu::PrimitiveTopology::TriangleList,
-                        ..Default::default()
-                    },
-                    depth_stencil: None,
-                    multisample: wgpu::MultisampleState::default(),
-                    multiview_mask: None,
-                    cache: None,
-                })
-            };
-            [
-                encoded("Batch Pipeline (UI Encoded)", "fs_ui_encoded"),
-                encoded("Batch Pipeline (UI Picture)", "fs_ui_picture"),
-            ]
-        });
+        let ui_encoded_pipelines =
+            (surface_format.is_srgb() && !super::gpu::webgl_fallback(device)).then(|| {
+                let encoded = |label, fragment| {
+                    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                        label: Some(label),
+                        layout: Some(&pipeline_layout),
+                        vertex: wgpu::VertexState {
+                            module: &shader,
+                            entry_point: Some("vs_main"),
+                            buffers: &[Some(wgpu::VertexBufferLayout {
+                                array_stride: INSTANCE_STRIDE,
+                                step_mode: wgpu::VertexStepMode::Instance,
+                                attributes: &instance_attrs,
+                            })],
+                            compilation_options: Default::default(),
+                        },
+                        fragment: Some(wgpu::FragmentState {
+                            module: &shader,
+                            entry_point: Some(fragment),
+                            targets: &[Some(wgpu::ColorTargetState {
+                                format: surface_format.remove_srgb_suffix(),
+                                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                                write_mask: wgpu::ColorWrites::ALL,
+                            })],
+                            compilation_options: Default::default(),
+                        }),
+                        primitive: wgpu::PrimitiveState {
+                            topology: wgpu::PrimitiveTopology::TriangleList,
+                            ..Default::default()
+                        },
+                        depth_stencil: None,
+                        multisample: wgpu::MultisampleState::default(),
+                        multiview_mask: None,
+                        cache: None,
+                    })
+                };
+                [
+                    encoded("Batch Pipeline (UI Encoded)", "fs_ui_encoded"),
+                    encoded("Batch Pipeline (UI Picture)", "fs_ui_picture"),
+                ]
+            });
         // Surface stores at neutral A (the ground marks).
         let surface_store_pipeline = passthrough(
             "Batch Pipeline (Surface Stores)",

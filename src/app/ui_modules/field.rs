@@ -29,10 +29,10 @@ use crate::app::presentation::frame::{ObjectRecord, PresentationFrame};
 use crate::app::presentation::ui_overlays::{self, StatusViewport};
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
-use crate::render::sidebar_chrome::SidebarChromeEntry;
-use crate::render::ui_pictures::is_picture_name;
 use crate::render::hud_paint::rgba_tint as tint;
 use crate::render::shell_paint::quad;
+use crate::render::sidebar_chrome::SidebarChromeEntry;
+use crate::render::ui_pictures::is_picture_name;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
@@ -70,11 +70,12 @@ impl FieldInstances {
     }
 }
 
-/// Art `name`'s first frame and the sheet it is on: a picture file's
-/// (`render::ui_pictures`), else the named pictures' (`None`).
+/// Art `name`'s frame now and the sheet it is on: a picture file's
+/// (`render::ui_pictures`), its animation played from the interface clock's
+/// start, else the named pictures' first (`None`).
 fn picture_of(ui: &UiModules, name: &str) -> Option<(SidebarChromeEntry, Option<u16>)> {
     if is_picture_name(name) {
-        let part = ui.pictures.picture(name)?;
+        let part = ui.pictures.shown(name, None, ui.clock_ms())?;
         return Some((part.entry, Some(part.sheet)));
     }
     ui.art.art().frames(name).map(|[up, _]| (*up, None))

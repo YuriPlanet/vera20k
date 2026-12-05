@@ -200,7 +200,10 @@ fn a_picture_between_whole_scales_keeps_its_pixels_widths() {
     let halves = 255.0_f32 / 2.0;
     let expected = [[255; 3], [halves.round() as u8; 3], [0; 3]];
     for (at, (actual, expected)) in drawn.iter().zip(expected).enumerate() {
-        assert!(close(*actual, expected), "pixel {at}: {actual:?}, not {expected:?}");
+        assert!(
+            close(*actual, expected),
+            "pixel {at}: {actual:?}, not {expected:?}"
+        );
     }
     // At twice its size each picture pixel is two target pixels exactly.
     let drawn = renderer.draw(&page, [2, 1], quad([4.0, 1.0], [1.0, 1.0]), [4, 1], true);

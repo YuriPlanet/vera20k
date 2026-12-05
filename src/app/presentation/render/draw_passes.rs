@@ -1254,10 +1254,7 @@ pub(super) fn dispatch_draw_passes(
             .ui_modules
             .as_ref()
             .and_then(|ui| ui.picture_texture());
-        for (texture, key) in [
-            (white, "module_field_fill"),
-            (pictures, "module_field_art"),
-        ] {
+        for (texture, key) in [(white, "module_field_fill"), (pictures, "module_field_art")] {
             draw_pooled_ui_passthrough(&mut pass, &renderer.batch_renderer, pool, texture, key);
         }
         // The picture files, each run from its sheet.
@@ -1555,7 +1552,8 @@ pub(super) fn dispatch_draw_passes(
         .draws_ui_encoded()
         .then(|| renderer.combat_light_renderer.encoded_composition_view());
     let exact = |layer| {
-        encoded_ui.is_some() && crate::app::ui_modules::paint::shows_picture_files(match_state, layer)
+        encoded_ui.is_some()
+            && crate::app::ui_modules::paint::shows_picture_files(match_state, layer)
     };
     let panels = crate::app::ui_modules::paint::ModuleLayer::Panels;
     if let Some(encoded) = encoded_ui.as_ref().filter(|_| exact(panels)) {

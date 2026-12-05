@@ -4,10 +4,17 @@
 //!
 //! An `Art` that names a PNG, an APNG or a WebP ([`is_picture_name`]) is
 //! not an interface SHP or PCX: no palette, light, house colour or coverage
-//! rule touches it. Its first frame, composited as a viewer shows it
-//! (`picture_file::FrameStream`), is the texture: straight RGBA, sampled
-//! nearest and drawn at its own size, its partly covered pixels partly
-//! covered. An image drawn in an editor looks the same in the game.
+//! rule touches it. Its frames, composited as a viewer shows them
+//! (`picture_file::FrameStream`), are the texture: straight RGBA, drawn at
+//! their own size, partly covered pixels partly covered. An image drawn in
+//! an editor looks the same in the game.
+//!
+//! An APNG or an animated WebP plays as a browser plays it: each frame for
+//! the time its file gives (10 ms or less: 100 ms), from the first again
+//! after the last. A node plays it by its [`ArtPlay`] (`ArtSpeed`,
+//! `ArtLoop`, `ArtFrame`) on the interface's clock; anything else that
+//! names it plays it from the clock's start. A frame the same as the one
+//! before takes no room of its own.
 //!
 //! Each name is looked for once, the first time a frame names it, found or
 //! not, through the interface's art lookup (the mod's files first, then the
@@ -31,7 +38,7 @@
 use std::collections::HashMap;
 
 use crate::assets::asset_manager::AssetManager;
-use crate::assets::picture_file::{FrameStream, find_picture};
+use crate::assets::picture_file::{FrameStream, PictureError, find_picture};
 use crate::render::batch::{BatchRenderer, BatchTexture};
 use crate::render::gpu::GpuContext;
 use crate::render::sidebar_chrome::SidebarChromeEntry;
@@ -45,6 +52,10 @@ const PICTURE_SIDE_MAX: u32 = 4096;
 pub(crate) const SHEET_BYTES_MAX: u64 = 128 << 20;
 /// Empty texels right of and under every picture on a sheet.
 const GAP: u32 = 2;
+/// The frames of an animation that play at most.
+pub(crate) const FRAMES_MAX: usize = 1024;
+/// The fastest an animation plays, in percent of its file's speed.
+pub(crate) const SPEED_MAX: u32 = 1000;
 
 /// Whether `name` names a picture file (`.png` or `.webp`, in any case)
 /// rather than an SHP or a PCX.
@@ -84,12 +95,149 @@ impl ButtonLook {
     }
 }
 
-/// A picture found: where it is drawn from, and its looks' pictures
-/// ([`ButtonLook::ALL`]'s order) where they are beside it.
-#[derive(Clone, Copy, Debug)]
+/// A picture found: where each frame is drawn from, when each plays, and
+/// its looks' pictures ([`ButtonLook::ALL`]'s order) where they are beside
+/// it.
+#[derive(Clone, Debug)]
 struct Found {
-    part: SheetPart,
+    /// At least one: the first frame, which a still picture alone has.
+    frames: Vec<SheetPart>,
+    timeline: Timeline,
     looks: [Option<SheetPart>; 3],
+}
+
+/// One picture file placed: its size, frames and their timeline.
+struct Loaded {
+    size: [u32; 2],
+    frames: Vec<SheetPart>,
+    timeline: Timeline,
+}
+
+/// When each frame of an animation starts and how long all of them play,
+/// in milliseconds; empty for a still picture.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Timeline {
+    starts: Vec<u64>,
+    total: u64,
+}
+
+impl Timeline {
+    /// The timeline of frames shown `delays` milliseconds each.
+    fn of(delays: &[u32]) -> Self {
+        let mut total = 0u64;
+        let starts = delays
+            .iter()
+            .map(|delay| {
+                let start = total;
+                total += u64::from(*delay);
+                start
+            })
+            .collect();
+        Self { starts, total }
+    }
+
+    /// How long the frames play, once each; 0 for a still picture.
+    pub(crate) fn total(&self) -> u64 {
+        self.total
+    }
+
+    /// When frame `frame` starts; 0 for a frame it does not have.
+    pub(crate) fn start(&self, frame: usize) -> u64 {
+        self.starts.get(frame).copied().unwrap_or(0)
+    }
+
+    /// The frame shown `position` milliseconds into playing: from the first
+    /// again after the last when `looped`, else the last held.
+    pub(crate) fn frame_at(&self, position: u64, looped: bool) -> usize {
+        if self.total == 0 {
+            return 0;
+        }
+        let at = if looped {
+            position % self.total
+        } else {
+            position.min(self.total - 1)
+        };
+        self.starts
+            .partition_point(|start| *start <= at)
+            .saturating_sub(1)
+    }
+
+    /// Whether playing once has shown its last frame for its time by
+    /// `position`.
+    pub(crate) fn ended(&self, position: u64, looped: bool) -> bool {
+        !looped && self.total > 0 && position >= self.total
+    }
+}
+
+/// How a node plays its picture's animation (appendix 7.10 `ArtSpeed`,
+/// `ArtLoop`, `ArtFrame`), on the interface's clock (milliseconds): a
+/// position into the animation at a time, moving on at `speed`. Counted on
+/// past the animation's end; [`Timeline::frame_at`] wraps or holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ArtPlay {
+    /// Percent of the file's own speed, 0 to [`SPEED_MAX`]; 0 holds the
+    /// frame.
+    speed: u32,
+    /// After the last frame, the first again (the default), or the last
+    /// held.
+    looped: bool,
+    /// The position at `since`.
+    at: u64,
+    since: u64,
+}
+
+impl ArtPlay {
+    /// Playing from the first frame at time `now`, at the file's speed,
+    /// looped.
+    pub(crate) fn from(now: u64) -> Self {
+        Self {
+            speed: 100,
+            looped: true,
+            at: 0,
+            since: now,
+        }
+    }
+
+    pub(crate) fn speed(&self) -> u32 {
+        self.speed
+    }
+
+    pub(crate) fn looped(&self) -> bool {
+        self.looped
+    }
+
+    /// The position at time `now`.
+    pub(crate) fn position(&self, now: u64) -> u64 {
+        let elapsed = now.saturating_sub(self.since);
+        self.at + elapsed.saturating_mul(u64::from(self.speed)) / 100
+    }
+
+    /// Play on from `position` at time `now`.
+    pub(crate) fn seek(&mut self, position: u64, now: u64) {
+        self.at = position;
+        self.since = now;
+    }
+
+    /// Play on at `speed` (clamped to 0 to [`SPEED_MAX`]) from where it is
+    /// at time `now`.
+    pub(crate) fn set_speed(&mut self, speed: i64, now: u64) {
+        self.seek(self.position(now), now);
+        self.speed = speed.clamp(0, i64::from(SPEED_MAX)) as u32;
+    }
+
+    /// Loop or play once from time `now`. Turning the loop off finishes
+    /// the current round of `timeline`, not the rounds already played.
+    pub(crate) fn set_looped(&mut self, looped: bool, timeline: Option<&Timeline>, now: u64) {
+        let position = self.position(now);
+        let total = timeline.map_or(0, Timeline::total);
+        let position = if self.looped && !looped && total > 0 {
+            position % total
+        } else {
+            position
+        };
+        self.seek(position, now);
+        self.looped = looped;
+    }
 }
 
 /// How large the sheets and pictures may be: the constants above and the
@@ -208,7 +356,34 @@ impl UiPictures {
     /// Where picture `name` is drawn from, without regard to capitals;
     /// `None` when it was not found, could not be drawn or was never named.
     pub(crate) fn picture(&self, name: &str) -> Option<SheetPart> {
-        Some(self.found(name)?.part)
+        self.found(name)?.frames.first().copied()
+    }
+
+    /// Picture `name`'s frame as `play` shows it at time `now` (`None`:
+    /// playing from the clock's start); its first for a still picture.
+    pub(crate) fn shown(&self, name: &str, play: Option<&ArtPlay>, now: u64) -> Option<SheetPart> {
+        let found = self.found(name)?;
+        let play = play.copied().unwrap_or(ArtPlay::from(0));
+        let frame = found.timeline.frame_at(play.position(now), play.looped);
+        found.frames.get(frame).or(found.frames.first()).copied()
+    }
+
+    /// Picture `name`'s frames: 1 for a still picture, 0 when it was not
+    /// found or not drawn.
+    pub(crate) fn frame_count(&self, name: &str) -> usize {
+        self.found(name).map_or(0, |found| found.frames.len())
+    }
+
+    /// Picture `name`'s timeline, when it is found.
+    pub(crate) fn timeline(&self, name: &str) -> Option<&Timeline> {
+        Some(&self.found(name)?.timeline)
+    }
+
+    /// Whether any picture found is an animation.
+    pub(crate) fn animates(&self) -> bool {
+        self.known
+            .iter()
+            .any(|(_, found)| found.as_ref().is_some_and(|found| found.timeline.total > 0))
     }
 
     /// Picture `name`'s picture for button look `look`, when one is beside
@@ -265,10 +440,23 @@ impl UiPictures {
                 .index
                 .insert(name.to_ascii_lowercase(), pictures.known.len());
             let found = Found {
-                part: *part,
+                frames: vec![*part],
+                timeline: Timeline::default(),
                 looks: *looks,
             };
             pictures.known.push(((*name).to_owned(), Some(found)));
+        }
+        pictures
+    }
+
+    /// An animation already found: `frames` shown `delays` milliseconds
+    /// each, for the tests of the code that plays it.
+    #[cfg(test)] // shared by test groups
+    pub(crate) fn with_animation(name: &str, frames: &[SheetPart], delays: &[u32]) -> Self {
+        let mut pictures = Self::with_known(&[(name, frames[0], [None; 3])]);
+        if let Some((_, Some(found))) = pictures.known.last_mut() {
+            found.frames = frames.to_vec();
+            found.timeline = Timeline::of(delays);
         }
         pictures
     }
@@ -299,8 +487,9 @@ impl UiPictures {
         writes
     }
 
-    /// Picture `name` found, decoded and placed with its looks' pictures,
-    /// their pixels added to `writes`; `None`, logged, when it is not.
+    /// Picture `name` found, decoded and placed with its animation's frames
+    /// and its looks' pictures, their pixels added to `writes`; `None`,
+    /// logged, when it is not.
     fn load<'a>(
         &mut self,
         name: &str,
@@ -308,53 +497,153 @@ impl UiPictures {
         lookup: &impl Fn(&str) -> Option<&'a [u8]>,
         writes: &mut Vec<Write>,
     ) -> Option<Found> {
-        let part = self.load_one(name, None, limits, lookup, writes)?;
-        let size = part.entry.pixel_size.map(|side| side as u32);
+        let picture = self.load_one(name, None, true, limits, lookup, writes)?;
+        let size = picture.size;
         let looks = ButtonLook::ALL.map(|look| {
             let (stem, extension) = name.rsplit_once('.')?;
             let beside = format!("{stem}.{}.{extension}", look.suffix());
             find_picture(&beside, lookup)?;
-            self.load_one(&beside, Some(size), limits, lookup, writes)
+            let still = self.load_one(&beside, Some(size), false, limits, lookup, writes)?;
+            still.frames.first().copied()
         });
-        Some(Found { part, looks })
+        Some(Found {
+            frames: picture.frames,
+            timeline: picture.timeline,
+            looks,
+        })
     }
 
-    /// One picture file `name` found, decoded and placed, its pixels added
-    /// to `writes`; `None`, logged, when it is not, or is not `size` when
-    /// one is asked for.
+    /// One picture file `name` found, decoded and placed (its animation's
+    /// frames when `animated`, else its first), its pixels added to
+    /// `writes`; `None`, logged, when it is not, or is not `size` when one is
+    /// asked for.
     fn load_one<'a>(
         &mut self,
         name: &str,
         size: Option<[u32; 2]>,
+        animated: bool,
         limits: Limits,
         lookup: &impl Fn(&str) -> Option<&'a [u8]>,
         writes: &mut Vec<Write>,
-    ) -> Option<SheetPart> {
+    ) -> Option<Loaded> {
         let Some((found, bytes)) = find_picture(name, lookup) else {
             log::warn!("Art={name}: no such picture; the node shows none");
             return None;
         };
-        let decoded = first_frame(bytes, limits.picture_side).and_then(|(own, rgba)| match size {
-            Some([width, height]) if own != [width, height] => Err(format!(
-                "it is {}x{}, not its button picture's {width}x{height}",
-                own[0], own[1]
-            )),
-            _ => Ok((own, rgba)),
-        });
-        let placed = decoded.and_then(|(size, rgba)| {
-            let (sheet, origin) = self
-                .place(size, limits)
-                .ok_or("the interface pictures' memory is full")?;
-            Ok((sheet, origin, size, rgba))
-        });
-        let (sheet, origin, size, rgba) = match placed {
-            Ok(placed) => placed,
+        match self.place_frames(bytes, size, animated, limits, writes) {
+            Ok((loaded, note)) => {
+                if let Some(note) = note {
+                    log::warn!("Art={name}: {found}: {note}");
+                }
+                let [width, height] = loaded.size;
+                let frames = loaded.frames.len();
+                log::info!("Art={name} drawn from {found}: {width}x{height}, {frames} frame(s)");
+                Some(loaded)
+            }
             Err(problem) => {
                 log::warn!("Art={name}: {found} cannot be drawn: {problem}; the node shows none");
-                return None;
+                None
             }
+        }
+    }
+
+    /// Picture file `bytes` decoded frame by frame (its first alone unless
+    /// `animated`, at most [`FRAMES_MAX`]), each frame placed on a sheet and
+    /// its pixels added to `writes`; a frame the same as the one before
+    /// shares its place. With what to note about it: frames left out. Else,
+    /// what is wrong with it: unreadable, too large, not `size`, or no room
+    /// for its first frame. When a later frame finds no room it shows its
+    /// first alone.
+    fn place_frames(
+        &mut self,
+        bytes: &[u8],
+        size: Option<[u32; 2]>,
+        animated: bool,
+        limits: Limits,
+        writes: &mut Vec<Write>,
+    ) -> Result<(Loaded, Option<String>), String> {
+        let unreadable = |error: PictureError| format!("it is not readable ({error})");
+        let mut stream = FrameStream::new(bytes).map_err(unreadable)?;
+        let own = stream.size();
+        let [width, height] = own;
+        if width == 0 || height == 0 || width.max(height) > limits.picture_side {
+            return Err(format!(
+                "it is {width}x{height}, not 1 to {} pixels on a side",
+                limits.picture_side
+            ));
+        }
+        if let Some([button_width, button_height]) = size
+            && own != [button_width, button_height]
+        {
+            return Err(format!(
+                "it is {width}x{height}, not its button picture's {button_width}x{button_height}"
+            ));
+        }
+        let count = stream.frame_count();
+        let wanted = if animated { count.min(FRAMES_MAX) } else { 1 };
+        let mut note = (animated && count > FRAMES_MAX)
+            .then(|| format!("it plays its first {FRAMES_MAX} of {count} frames"));
+        let mut frames: Vec<SheetPart> = Vec::new();
+        let mut delays: Vec<u32> = Vec::new();
+        // Where in `writes` the last frame placed is, to tell a repeat.
+        let mut last_write: Option<usize> = None;
+        while frames.len() < wanted {
+            let rgba = match stream.next_frame() {
+                Some(Ok(frame)) => frame.to_vec(),
+                Some(Err(error)) if frames.is_empty() => return Err(unreadable(error)),
+                Some(Err(error)) => {
+                    note = Some(format!(
+                        "frame {} is not readable ({error}); it plays the frames before",
+                        frames.len()
+                    ));
+                    break;
+                }
+                None => break,
+            };
+            delays.push(frame_delay(stream.delay_ms()));
+            if let (Some(at), Some(&last)) = (last_write, frames.last())
+                && writes[at].rgba == rgba
+            {
+                frames.push(last);
+                continue;
+            }
+            let Some((sheet, origin)) = self.place(own, limits) else {
+                if frames.is_empty() {
+                    return Err("the interface pictures' memory is full".to_owned());
+                }
+                note = Some(
+                    "its frames do not fit the interface pictures' memory; it shows its first"
+                        .to_owned(),
+                );
+                frames.truncate(1);
+                delays.truncate(1);
+                break;
+            };
+            frames.push(self.part(sheet, origin, own));
+            last_write = Some(writes.len());
+            writes.push(Write {
+                sheet,
+                origin,
+                size: own,
+                rgba,
+            });
+        }
+        let timeline = if frames.len() > 1 {
+            Timeline::of(&delays)
+        } else {
+            Timeline::default()
         };
-        log::info!("Art={name} drawn from {found}: {}x{}", size[0], size[1]);
+        let loaded = Loaded {
+            size: own,
+            frames,
+            timeline,
+        };
+        Ok((loaded, note))
+    }
+
+    /// Where a picture of `size` placed at `origin` on `sheet` is drawn
+    /// from.
+    fn part(&self, sheet: u16, origin: [u32; 2], size: [u32; 2]) -> SheetPart {
         let [sheet_width, sheet_height] = self.sheets[usize::from(sheet)].shelves.size;
         let entry = SidebarChromeEntry {
             uv_origin: [
@@ -367,13 +656,7 @@ impl UiPictures {
             ],
             pixel_size: [size[0] as f32, size[1] as f32],
         };
-        writes.push(Write {
-            sheet,
-            origin,
-            size,
-            rgba,
-        });
-        Some(SheetPart { sheet, entry })
+        SheetPart { sheet, entry }
     }
 
     /// A place for a picture of `size`: on a sheet with room, else on a
@@ -393,7 +676,11 @@ impl UiPictures {
             size
         };
         let bytes = |[width, height]: [u32; 2]| u64::from(width) * u64::from(height) * 4;
-        let held: u64 = self.sheets.iter().map(|sheet| bytes(sheet.shelves.size)).sum();
+        let held: u64 = self
+            .sheets
+            .iter()
+            .map(|sheet| bytes(sheet.shelves.size))
+            .sum();
         if held + bytes(sheet_size) > limits.sheet_bytes {
             return None;
         }
@@ -408,22 +695,14 @@ impl UiPictures {
     }
 }
 
-/// The first frame of picture file `bytes`, composited on its canvas:
-/// the canvas size and its straight RGBA. Else what is wrong with it.
-fn first_frame(bytes: &[u8], side_max: u32) -> Result<([u32; 2], Vec<u8>), String> {
-    let unreadable = |error| format!("it is not readable ({error})");
-    let mut stream = FrameStream::new(bytes).map_err(unreadable)?;
-    let [width, height] = stream.size();
-    if width == 0 || height == 0 || width.max(height) > side_max {
-        return Err(format!(
-            "it is {width}x{height}, not 1 to {side_max} pixels on a side"
-        ));
+/// How long a frame whose file says `delay_ms` shows, as browsers play an
+/// APNG or an animated WebP: 10 ms or less (0 included), or none said, is
+/// 100 ms.
+fn frame_delay(delay_ms: Option<u32>) -> u32 {
+    match delay_ms {
+        Some(delay) if delay > 10 => delay,
+        _ => 100,
     }
-    let frame = stream
-        .next_frame()
-        .ok_or_else(|| "it has no frame".to_owned())?
-        .map_err(unreadable)?;
-    Ok(([width, height], frame.to_vec()))
 }
 
 /// A sheet's free room, filled shelf by shelf: rows of pictures from the
@@ -451,7 +730,10 @@ impl Shelves {
     /// under the others. `None` when it fits nowhere.
     fn place(&mut self, [width, height]: [u32; 2]) -> Option<[u32; 2]> {
         let [sheet_width, sheet_height] = self.size;
-        let fits = |x: u32| x.checked_add(width).is_some_and(|right| right <= sheet_width);
+        let fits = |x: u32| {
+            x.checked_add(width)
+                .is_some_and(|right| right <= sheet_width)
+        };
         let row = self
             .rows
             .iter_mut()
@@ -594,7 +876,14 @@ mod tests {
             _ => None,
         };
         let mut pictures = UiPictures::default();
-        let names = ["a.png", "b.png", "c.png", "large.png", "huge.png", "broken.png"];
+        let names = [
+            "a.png",
+            "b.png",
+            "c.png",
+            "large.png",
+            "huge.png",
+            "broken.png",
+        ];
         let writes = pictures.find(names.map(str::to_owned), LIMITS, lookup);
         let placed: Vec<_> = writes
             .iter()
@@ -615,7 +904,10 @@ mod tests {
         let writes = pictures.find(["large.png".to_owned()], roomy, lookup);
         assert_eq!(pictures.sheets[0].shelves.size, [100, 10]);
         assert_eq!(writes[0].origin, [0, 0]);
-        assert_eq!(pictures.picture("large.png").unwrap().entry.uv_size, [1.0, 1.0]);
+        assert_eq!(
+            pictures.picture("large.png").unwrap().entry.uv_size,
+            [1.0, 1.0]
+        );
     }
 
     /// A button picture's looks are the pictures beside it named for them,
@@ -639,8 +931,94 @@ mod tests {
         assert_ne!(hover.entry.uv_origin, part.entry.uv_origin);
         assert_ne!(disabled.entry.uv_origin, hover.entry.uv_origin);
         assert_eq!(hover.entry.pixel_size, [6.0, 4.0]);
-        assert!(pictures.look("buy.png", ButtonLook::Pressed).is_none(), "5x4");
+        assert!(
+            pictures.look("buy.png", ButtonLook::Pressed).is_none(),
+            "5x4"
+        );
         assert!(pictures.look("gone.png", ButtonLook::Hovered).is_none());
+    }
+
+    /// An APNG's frames are placed in order, a repeated frame sharing the
+    /// place of the one before, and play for the times the file gives (10 ms
+    /// or less: 100 ms), looped or held at the last.
+    #[test]
+    fn an_animation_plays_its_frames_for_their_times() {
+        let [a, b] = [pixels(3, 2), vec![7; 3 * 2 * 4]];
+        let file = crate::assets::picture_file::encode_timed_frames(
+            3,
+            2,
+            &[a.clone(), a, b],
+            &[100, 5, 300],
+        )
+        .unwrap();
+        let lookup = |name: &str| (name == "spin.png").then_some(file.as_slice());
+        let mut pictures = UiPictures::default();
+        let writes = pictures.find(["spin.png".to_owned()], LIMITS, lookup);
+        assert_eq!(writes.len(), 2, "the repeat takes no room");
+        assert_eq!(pictures.frame_count("spin.png"), 3);
+        let timeline = pictures.timeline("spin.png").unwrap();
+        assert_eq!(
+            (timeline.start(1), timeline.start(2), timeline.total()),
+            (100, 200, 500)
+        );
+        let frame = |position, looped| timeline.frame_at(position, looped);
+        assert_eq!(
+            [frame(0, true), frame(150, true), frame(499, true)],
+            [0, 1, 2]
+        );
+        assert_eq!([frame(550, true), frame(550, false)], [0, 2]);
+        assert!(timeline.ended(500, false) && !timeline.ended(500, true));
+        let origin = |play: ArtPlay, now| {
+            pictures
+                .shown("spin.png", Some(&play), now)
+                .unwrap()
+                .entry
+                .uv_origin
+        };
+        let first = pictures.picture("spin.png").unwrap().entry.uv_origin;
+        assert_eq!(
+            origin(ArtPlay::from(1_000), 1_150),
+            first,
+            "frame 1 is frame 0's"
+        );
+        assert_ne!(origin(ArtPlay::from(1_000), 1_250), first);
+    }
+
+    /// A play moves on at its speed from where it was when the speed
+    /// changed, holds at 0, and stopping the loop finishes the round under
+    /// way.
+    #[test]
+    fn a_play_keeps_its_place_through_speed_and_loop_changes() {
+        let timeline = Timeline::of(&[100, 100]);
+        let mut play = ArtPlay::from(1_000);
+        assert_eq!(play.position(1_050), 50);
+        play.set_speed(200, 1_050);
+        assert_eq!(play.position(1_100), 150);
+        play.set_speed(0, 1_100);
+        assert_eq!(play.position(9_000), 150, "held");
+        play.set_speed(5_000, 9_000);
+        assert_eq!(play.speed(), SPEED_MAX);
+        play.set_speed(100, 9_000);
+        assert_eq!(play.position(9_300), 450);
+        play.set_looped(false, Some(&timeline), 9_300);
+        assert_eq!(play.position(9_300), 50, "the round under way");
+        assert!(!timeline.ended(play.position(9_400), play.looped()));
+        assert!(timeline.ended(play.position(9_450), play.looped()));
+        assert_eq!(timeline.frame_at(play.position(20_000), play.looped()), 1);
+    }
+
+    /// Frames that do not all fit leave the animation its first frame.
+    #[test]
+    fn an_animation_too_large_for_the_sheets_shows_its_first_frame() {
+        let frames: Vec<Vec<u8>> = (0..4u8).map(|n| vec![n; 40 * 40 * 4]).collect();
+        let file =
+            crate::assets::picture_file::encode_timed_frames(40, 40, &frames, &[50; 4]).unwrap();
+        let lookup = |name: &str| (name == "big.png").then_some(file.as_slice());
+        let mut pictures = UiPictures::default();
+        pictures.find(["big.png".to_owned()], LIMITS, lookup);
+        assert_eq!(pictures.frame_count("big.png"), 1);
+        assert_eq!(pictures.timeline("big.png").unwrap().total(), 0);
+        assert!(!pictures.animates());
     }
 
     /// A lost device's pictures are looked for again on the next ask.
