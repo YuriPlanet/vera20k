@@ -2,9 +2,9 @@ package org.vera20k
 
 import android.app.AlertDialog
 import android.content.Context
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -59,6 +59,7 @@ internal class TouchHud(
     private var rowViews = emptyList<HudRow>()
     private var renderedPanel: Panel? = null
     private var renderedTab = -1
+    private var appliedPalette = hudPalette
     private var lastDrawerWire = ""
     private var lastDockWire = ""
     private var lastSafeWire = ""
@@ -486,6 +487,7 @@ internal class TouchHud(
     }
 
     private fun render() {
+        applyPalette(state.optString("side", "allied"))
         val visible = foreground && playing && !state.optBoolean("menu")
         show(visible)
         if (!visible) {
@@ -604,6 +606,28 @@ internal class TouchHud(
                 "w" to drawer.width.toDouble() / width,
                 "h" to drawer.height.toDouble() / height,
             )
+        }
+    }
+
+    private fun applyPalette(side: String) {
+        val next = HudPalette.forSide(side)
+        if (next == appliedPalette && next == hudPalette) return
+        hudPalette = next
+        appliedPalette = next
+        drawer.background = hudBackground(PanelColor)
+        info.background = hudBackground(PanelColor)
+        for (group in listOf(top, mapTools, dock, tabs, aim, info)) retint(group)
+        camera.invalidate()
+        rowViews.forEach { it.applyPalette() }
+    }
+
+    private fun retint(view: View) {
+        if (view is TextView) {
+            if (view.background is GradientDrawable) view.background = hudBackground(PanelColor)
+            view.setTextColor(TextColor)
+        }
+        if (view is android.view.ViewGroup) {
+            for (index in 0 until view.childCount) retint(view.getChildAt(index))
         }
     }
 
@@ -877,14 +901,53 @@ internal class TouchHud(
 private fun JSONArray?.objects(): List<JSONObject> =
     if (this == null) emptyList() else (0 until length()).mapNotNull(::optJSONObject)
 
-internal val TextColor = Color.rgb(234, 245, 246)
-internal val WarningColor = Color.rgb(255, 200, 105)
-internal val PanelColor = Color.argb(225, 19, 36, 46)
-internal val ActiveColor = Color.argb(245, 34, 79, 79)
+internal data class HudPalette(
+    val panel: Int,
+    val active: Int,
+    val border: Int,
+    val text: Int,
+    val warning: Int,
+) {
+    companion object {
+        val Allied = HudPalette(
+            panel = 0xE113242E.toInt(),
+            active = 0xF5224F4F.toInt(),
+            border = 0x9670A5AA.toInt(),
+            text = 0xFFEAF5F6.toInt(),
+            warning = 0xFFFFC869.toInt(),
+        )
+        val Soviet = HudPalette(
+            panel = 0xE1341719.toInt(),
+            active = 0xF5722A26.toInt(),
+            border = 0x96C67C76.toInt(),
+            text = 0xFFF8EEEC.toInt(),
+            warning = 0xFFFFD06E.toInt(),
+        )
+        val Yuri = HudPalette(
+            panel = 0xE1271834.toInt(),
+            active = 0xF556306E.toInt(),
+            border = 0x96AE86C6.toInt(),
+            text = 0xFFF4EDF9.toInt(),
+            warning = 0xFFFFD06E.toInt(),
+        )
+
+        fun forSide(side: String?): HudPalette = when (side) {
+            "soviet" -> Soviet
+            "yuri" -> Yuri
+            else -> Allied
+        }
+    }
+}
+
+internal var hudPalette = HudPalette.Allied
+internal val TextColor get() = hudPalette.text
+internal val WarningColor get() = hudPalette.warning
+internal val PanelColor get() = hudPalette.panel
+internal val ActiveColor get() = hudPalette.active
 
 internal fun hudBackground(color: Int) = GradientDrawable().apply {
     setColor(color)
-    setStroke(1, Color.argb(150, 112, 165, 170))
+    setStroke(1, hudPalette.border)
     cornerRadius = 9f
 }
 
@@ -929,6 +992,7 @@ internal class HudRow(context: Context) : LinearLayout(context) {
             action()
             true
         }
+        applyPalette()
     }
 
     fun bind(row: Row, bitmap: Bitmap?) {
@@ -946,6 +1010,15 @@ internal class HudRow(context: Context) : LinearLayout(context) {
         isLongClickable = row.hold != null
         alpha = if (isEnabled) 1f else 0.55f
         contentDescription = if (row.detail.isBlank()) row.title else row.title + ", " + row.detail
+    }
+
+    fun applyPalette() {
+        title.setTextColor(TextColor)
+        detail.setTextColor(WarningColor)
+        val fill = ColorStateList.valueOf(hudPalette.border or 0xFF000000.toInt())
+        bar.progressTintList = fill
+        bar.indeterminateTintList = fill
+        bar.progressBackgroundTintList = ColorStateList.valueOf(ActiveColor)
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
