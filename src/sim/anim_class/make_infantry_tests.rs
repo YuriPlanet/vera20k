@@ -420,3 +420,79 @@ fn a_make_infantry_anim_writes_owner_minus_one_on_a_real_or_dummy_cell() {
     assert_eq!(raw.bits_at(RawCellKey::Dummy, ground), 0x08);
     assert_eq!(raw.occupant_at(RawCellKey::Dummy, ground).1, None);
 }
+
+/// `AnimClass`'s MakeInfantry reservation writes a raw infantry sub-cell while
+/// no content list holds a member. The frame-end reconcile must leave it alone:
+/// an anim records no Infantry owner, which is what tells it apart from a stale
+/// infantry plane.
+#[test]
+fn make_infantry_reservation_survives_the_occupation_reconcile() {
+    let rules = runtime_rules(
+        "[GENDEATH]\nRate=900\nEnd=1\nLoopCount=1\nMakeInfantry=0\n",
+        &[("GENDEATH", 1)],
+    );
+    let mut sim = Simulation::new();
+    let type_id = sim.interner.intern("GENDEATH");
+    let mut descriptor = runtime_descriptor(type_id, 0);
+    descriptor.rx = 3;
+    descriptor.ry = 4;
+    descriptor.sub_x = SimFixed::from_num(192);
+    descriptor.sub_y = SimFixed::from_num(64);
+    let id = spawn_anim_object(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        descriptor,
+    )
+    .unwrap();
+    sim.visit_anim(
+        id,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    )
+    .unwrap();
+    assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(3, 4), 0x04);
+
+    sim.reconcile_cell_occupation();
+
+    assert_eq!(
+        sim.substrate.raw_cell_occupation.ground_bits(3, 4),
+        0x04,
+        "an anim's sub-cell reservation is not an orphan"
+    );
+}
+
+/// A vehicle plane that no content list explains is what an "air wall" is: the
+/// cell refuses vehicles and building placement while nothing stands there.
+#[test]
+fn an_orphan_vehicle_plane_is_cleared_by_the_reconcile() {
+    let mut sim = Simulation::new();
+    sim.substrate.raw_cell_occupation.mark_ground(5, 6, 0x20);
+    assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(5, 6), 0x20);
+
+    sim.reconcile_cell_occupation();
+
+    assert_eq!(
+        sim.substrate.raw_cell_occupation.ground_bits(5, 6),
+        0,
+        "a vehicle bit with no occupant is the air wall"
+    );
+}
