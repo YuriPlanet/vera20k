@@ -8,7 +8,7 @@ use super::{
     ACTION_END_SCENARIO, ACTION_FORCE_TRIGGER, ACTION_JUMP_CAMERA, ACTION_PLAY_SOUND,
     ACTION_PLAY_SOUND_AT_WAYPOINT, ACTION_SET_ALTERNATE_BASE, ACTION_SET_GLOBAL, ACTION_SET_LOCAL,
     ACTION_SET_SUPER_CHARGE_PERCENTAGE, DefinitionReference, RuntimeAction, TagAttachment,
-    TagEventInput, ThemeRequest, TriggerActionContext, TriggerEffect, parse_visible_map_area,
+    ThemeRequest, TriggerActionContext, TriggerEffect, parse_visible_map_area,
 };
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -296,13 +296,13 @@ impl Simulation {
         // client with a smaller thread stack aborts before the depth guard.
         if action.entry.kind == ACTION_FORCE_TRIGGER {
             if let Some(DefinitionReference::Trigger(target)) = action.reference {
-                super::dispatch::TriggerDispatch::new(
-                    self,
+                super::dispatch::TriggerDispatch {
+                    world: self,
                     effects,
                     rules,
                     overlay_registry,
                     frame_effects,
-                )
+                }
                 .run_forced_triggers(target, 0);
             }
             return true;
@@ -2613,6 +2613,9 @@ impl Simulation {
         true
     }
 }
+
+#[cfg(test)]
+use super::TagEventInput;
 
 #[cfg(test)]
 impl Simulation {
