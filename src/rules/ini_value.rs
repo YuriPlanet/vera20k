@@ -156,6 +156,18 @@ const ACTION_NAMES: [&str; 73] = [
     "PsychicReveal",
 ];
 
+/// NPatch Extended's own `Action=` names, which its `ReadAction474EE0`
+/// replacement accepts beside gamemd's 73: the patch keys them by its
+/// `[MouseCursors]` entries, so `NewIronCurtain` and friends name an animated
+/// cursor, not a stock action.
+///
+/// Kept verbatim rather than folded onto the stock name: the armed type's
+/// `Action=` is also the string the release lookup matches, so both sides must
+/// spell the action the same way (see `special_place_type` in
+/// `app/input/commands.rs`). Retail rules contain none of these names.
+pub(crate) const NPATCH_ACTION_NAMES: [&str; 3] =
+    ["NewIronCurtain", "NewChronoSphere", "NewChronoWarp"];
+
 /// AbstractType_From_Name40DCE0's compiled table at816EE0, read from Steam
 /// gamemd. Values are explicit: Temporal precedes RadSite in
 /// the name table but their RTTI values are70 and69, respectively.
@@ -308,16 +320,16 @@ impl IniSection {
     /// This projection keeps an absent constructor value as Option::None and
     /// returns canonical names for actual reads, including action0's "None".
     pub(crate) fn read_action_name(&self, key: &str) -> Option<&'static str> {
-        self.read_action_name_with(key, None)
+        self.read_action_name_with(key, &[])
     }
 
-    /// [`Self::read_action_name`] that also knows `extra`, an action past
+    /// [`Self::read_action_name`] that also knows `extra`, actions past
     /// gamemd's table (a VERA type's own action, such as Tiberian Sun's
-    /// IonCannon).
+    /// IonCannon, or a patch's [`NPATCH_ACTION_NAMES`]).
     pub(crate) fn read_action_name_with(
         &self,
         key: &str,
-        extra: Option<&'static str>,
+        extra: &[&'static str],
     ) -> Option<&'static str> {
         self.fold_rules_values(key, None, |_, raw| {
             let name = strtrim_ascii(truncate_native_bytes(raw, 0x1f));
@@ -325,7 +337,7 @@ impl IniSection {
                 ACTION_NAMES
                     .iter()
                     .copied()
-                    .chain(extra)
+                    .chain(extra.iter().copied())
                     .find(|candidate| candidate.eq_ignore_ascii_case(name))
                     .unwrap_or(ACTION_NAMES[0]),
             )

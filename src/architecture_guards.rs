@@ -232,6 +232,8 @@ fn raw_ini_walks_have_pinned_production_callers() {
                 ("rules/ruleset/general.rs", 1),
                 // Includes parse_registry copying already resolved stored IDs.
                 ("rules/ruleset/loading.rs", 2),
+                // Finds registered SuperWeaponType sections for NPatch Action=.
+                ("rules/npatch_switch.rs", 1),
                 ("rules/smudge_type.rs", 1),
             ],
         ),

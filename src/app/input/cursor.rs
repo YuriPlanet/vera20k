@@ -2514,6 +2514,12 @@ pub(crate) fn super_weapon_cursor_id(action: &str) -> Option<CursorId> {
         "ChronoSphere" => Some(CursorId::Chronosphere),
         "ChronoWarp" => Some(CursorId::Chronosphere),
         "IronCurtain" => Some(CursorId::IronCurtain),
+        // NPatch's patched ReadAction accepts these names for its own animated
+        // superweapon cursors. VERA has YR's stock frames only, so it aims with
+        // the stock cursor the action replaces.
+        // RESIDUAL: NPatch's animated frames need a cursor atlas owner.
+        "NewIronCurtain" => Some(CursorId::IronCurtain),
+        "NewChronoSphere" | "NewChronoWarp" => Some(CursorId::Chronosphere),
         "LightningStorm" => Some(CursorId::LightningStorm),
         "ParaDrop" => Some(CursorId::Paradrop),
         "AmerParaDrop" => Some(CursorId::Paradrop),
@@ -2664,6 +2670,17 @@ mod tests {
             .as_deref()
             .unwrap();
         assert_eq!(super_weapon_cursor_id(action), Some(CursorId::Paradrop));
+    }
+
+    #[test]
+    fn npatch_superweapon_action_names_use_the_stock_cursor_they_replace() {
+        assert_eq!(
+            super_weapon_cursor_id("NewIronCurtain"),
+            Some(CursorId::IronCurtain)
+        );
+        for action in ["NewChronoSphere", "NewChronoWarp"] {
+            assert_eq!(super_weapon_cursor_id(action), Some(CursorId::Chronosphere));
+        }
     }
 
     /// Rules for the cell-action and best-object contracts: one plain armed
