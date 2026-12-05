@@ -43,7 +43,7 @@ Người đóng góp có thể nhận phụ trách các phần của engine, v�
 đổi giúp VERA20K tiến lên.
 
 Những người bảo trì sẽ hỗ trợ xem xét, tích hợp và sát nhập. Bạn vẫn được ghi công đầy đủ cho đóng góp
-của mình.
+của mình. Xem [CONTRIBUTING.md](CONTRIBUTING.md) để biết điều khoản đóng góp.
 
 Quản trị viên: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
 
@@ -181,7 +181,7 @@ kèm [các điều khoản bổ sung](LEGAL.md#additional-terms) trong phạm vi
 tương ứng của chúng, bao gồm các thành phần được ghi công bên dưới.
 
 Người chơi phải tự cung cấp tệp trò chơi từ bản Red Alert 2: Yuri's Revenge của mình. Command &
-Conquer và Red Alert là thương hiệu của Electronic Arts Inc. Các tệp trò chơi bản thương mại vẫn
+Conquer, Red Alert và Yuri's Revenge là thương hiệu của Electronic Arts Inc. Các tệp trò chơi bản thương mại vẫn
 thuộc quyền sở hữu của Electronic Arts, còn ảnh chụp màn hình và biểu tượng ứng dụng (ngôi sao đỏ
 của Red Alert 2) thể hiện hình ảnh trò chơi thuộc sở hữu của Electronic Arts. VERA20K không liên
 kết với Electronic Arts và không được Electronic Arts chứng thực.
@@ -200,9 +200,8 @@ This product includes software developed by the [Kratos Authors](docs/en/kratos.
 - [Bản xem trước WebAssembly](docs/en/wasm.md): bản build một người chơi tùy chọn, chạy trong trình duyệt.
 - [Hướng dẫn modding](docs/en/modding.md): mod làm được và không làm được gì, và VERA20K khác trò chơi gốc ra sao.
 - [Hồ sơ INI](docs/en/ini-roots.md): chọn các tệp rules, art và AI.
-- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [NPatch](docs/en/npatch.md) và [VeraX](docs/en/verax.md): hỗ trợ phần mở rộng và các giới hạn.
+- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [Kratos](docs/en/kratos.md), [NPatch](docs/en/npatch.md) và [VeraX](docs/en/verax.md): hỗ trợ phần mở rộng và các giới hạn.
 - [Tổng quan engine](docs/en/index.md): bố cục mã và cách các phần của engine kết hợp với nhau.
 - [Công cụ cho nhà phát triển](tools/README.md): build, kiểm thử và xem tài nguyên.
 - [Kiểm thử bản đồ](tools/map_observation.md): kịch bản dựng sẵn, ảnh chụp màn hình và quan sát trận đấu.
 - [So sánh với bản gốc](tools/native_oracle.md): so sánh hành vi với trò chơi gốc.
-- [Quy trình Ghidra](docs/en/ghidra-workflow.md): xem xét engine gốc.

@@ -44,7 +44,7 @@ Katkıda bulunanlar motorun belirli alanlarının sorumluluğunu üstlenebilir v
 ileriye taşıyan değişiklikleri geniş bir özgürlükle yapabilir.
 
 Bakımcılar inceleme, entegrasyon ve birleştirme konusunda yardımcı olur. Katkınız tamamen
-size atfedilir.
+size atfedilir. Katkı koşulları için [CONTRIBUTING.md](CONTRIBUTING.md) dosyasına bakın.
 
 Yöneticiler: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
 
@@ -183,7 +183,7 @@ Yuri's Revenge dosyalarını dağıtmaz. VERA20K'nin kaynak kodu, geçerli oldu�
 lisanslarına tabi üçüncü taraf açık kaynaklı bileşenler de içerir.
 
 Oyuncular Red Alert 2: Yuri's Revenge dosyalarını kendi oyun kopyalarından sağlar.
-Command & Conquer ve Red Alert, Electronic Arts Inc. şirketinin ticari markalarıdır.
+Command & Conquer, Red Alert ve Yuri's Revenge, Electronic Arts Inc. şirketinin ticari markalarıdır.
 Perakende oyun dosyaları Electronic Arts'ın mülkiyetinde kalır; ekran görüntülerindeki ve
 uygulama simgesindeki (Red Alert 2'nin kırmızı yıldızı) oyun grafikleri Electronic Arts'a
 aittir. VERA20K, Electronic Arts ile bağlantılı değildir ve Electronic Arts tarafından
@@ -203,11 +203,10 @@ This product includes software developed by the [Kratos Authors](docs/en/kratos.
 - [WebAssembly önizlemesi](docs/en/wasm.md): tarayıcıda çalışan, isteğe bağlı tek oyunculu bir derleme.
 - [Mod yapım kılavuzu](docs/en/modding.md): modların neleri yapıp neleri yapamayacağı ve VERA20K ile orijinal oyun arasındaki farklar.
 - [INI profilleri](docs/en/ini-roots.md): kural, grafik ve yapay zekâ dosyalarını seçme.
-- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) ve [NPatch](docs/en/npatch.md): eklenti desteği ve sınırlamaları.
+- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [Kratos](docs/en/kratos.md), [NPatch](docs/en/npatch.md) ve [VeraX](docs/en/verax.md): eklenti desteği ve sınırlamaları.
 - [Motora genel bakış](docs/en/index.md): kodun düzeni ve motorun parçalarının nasıl bir araya geldiği.
 - [Geliştirici araçları](tools/README.md): derlemeler, testler ve oyun kaynaklarının incelenmesi.
 - [Harita testleri](tools/map_observation.md): betikli test senaryoları, ekran görüntüleri ve maç gözlemleri.
 - [Orijinalle karşılaştırmalar](tools/native_oracle.md): davranışı orijinal oyunla karşılaştırma.
-- [Ghidra iş akışı](docs/en/ghidra-workflow.md): orijinal motoru inceleme.
 
 [README.md](README.md) dosyasının çevirisidir; lütfen İngilizce sürümle güncel tutun.

@@ -2,6 +2,7 @@
 name = "vera20k-mappic"
 version = "0.4.7"
 edition = "2024"
+license.workspace = true
 description = "Android map-picture helper: draws one HD map preview in its own process"
 publish = false
 build = "build.rs"

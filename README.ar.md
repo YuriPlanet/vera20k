@@ -41,7 +41,7 @@ VERA20K هو إعادة تنفيذ مفتوحة المصدر بلغة Rust لم�
 
 يمكن للمساهمين تولي مسؤولية أجزاء من المحرك، مع حرية واسعة لإجراء تغييرات تدفع VERA20K إلى الأمام.
 
-سيساعد القائمون على المشروع في المراجعة والتكامل والدمج، وسيُنسب إليك الفضل كاملًا في مساهمتك.
+سيساعد القائمون على المشروع في المراجعة والتكامل والدمج، وسيُنسب إليك الفضل كاملًا في مساهمتك. راجع [CONTRIBUTING.md](CONTRIBUTING.md) لمعرفة شروط المساهمة.
 
 المشرفون: [Halvor Nikolai Rusten](https://github.com/hrusten)، [风雨声](https://github.com/996666925)، [Kironix](https://github.com/EncoreAlpha)، [Randerion(HaoJun0823)](https://github.com/HaoJun0823)، [libi](https://github.com/libi)، [zzzzzzh123](https://github.com/zzzzzzh123)، [八音盒](https://github.com/1372704087)
 
@@ -177,7 +177,7 @@ Red Alert 2: Yuri's Revenge. لا يوزّع المشروع ملف `gamemd.exe` 
 أيضًا مكونات مفتوحة المصدر تابعة لأطراف ثالثة بموجب تراخيصها الخاصة، بما في ذلك المذكورة أدناه.
 
 على اللاعبين توفير ملفات اللعبة من نسختهم الخاصة من Red Alert 2: Yuri's Revenge. تُعد
-Command & Conquer وRed Alert علامتين تجاريتين لشركة Electronic Arts Inc. تبقى ملفات النسخة
+Command & Conquer وRed Alert وYuri's Revenge علامات تجارية لشركة Electronic Arts Inc. تبقى ملفات النسخة
 التجارية للعبة ملكًا لشركة Electronic Arts، وتعرض لقطات الشاشة وأيقونة التطبيق (النجمة الحمراء
 من Red Alert 2) رسومات من اللعبة تملكها Electronic Arts. لا يتبع VERA20K شركة Electronic Arts
 ولا يحظى بتأييدها.
@@ -196,12 +196,11 @@ This product includes software developed by the [Kratos Authors](docs/en/kratos.
 - [معاينة WebAssembly](docs/en/wasm.md): بنية اختيارية للعب الفردي تعمل في المتصفح.
 - [دليل التعديلات](docs/en/modding.md): ما تستطيع التعديلات فعله وما لا تستطيعه، وكيف يختلف VERA20K عن اللعبة الأصلية.
 - [ملفات تعريف INI](docs/en/ini-roots.md): اختيار ملفات القواعد والرسوم والذكاء الاصطناعي.
-- [Ares](docs/en/ares.md) و[Phobos](docs/en/phobos.md) و[NPatch](docs/en/npatch.md): دعم الإضافات وحدوده.
+- [Ares](docs/en/ares.md) و[Phobos](docs/en/phobos.md) و[Kratos](docs/en/kratos.md) و[NPatch](docs/en/npatch.md) و[VeraX](docs/en/verax.md): دعم الإضافات وحدوده.
 - [نظرة عامة على المحرك](docs/en/index.md): تنظيم الشيفرة وكيف تترابط أجزاء المحرك.
 - [أدوات المطورين](tools/README.md): البناء والاختبارات وفحص موارد اللعبة.
 - [اختبار الخرائط](tools/map_observation.md): سيناريوهات مبرمجة ولقطات شاشة وملاحظات عن المباريات.
 - [المقارنة مع الأصل](tools/native_oracle.md): مقارنة السلوك مع اللعبة الأصلية.
-- [سير العمل في Ghidra](docs/en/ghidra-workflow.md): فحص المحرك الأصلي.
 
 ترجمة لـ [README.md](README.md)؛ يُرجى تحديثها مع النسخة الإنجليزية.
 

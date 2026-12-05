@@ -2,6 +2,7 @@
 name = "vera20k-gui"
 version = "0.3.8"
 edition = "2024"
+license.workspace = true
 description = "Retained-mode, game-agnostic GUI library (docs/en/gui-library-api.md)"
 publish = false
 

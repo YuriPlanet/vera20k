@@ -45,7 +45,7 @@ Mitwirkende können Verantwortung für Bereiche der Engine übernehmen und haben
 Spielraum für Änderungen, die VERA20K voranbringen.
 
 Die Maintainer helfen beim Review, bei der Integration und beim Mergen. Dein Beitrag wird
-dir vollständig zugeschrieben.
+dir vollständig zugeschrieben. Siehe [CONTRIBUTING.md](CONTRIBUTING.md) für die Beitragsbedingungen.
 
 Admins: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
 
@@ -184,7 +184,7 @@ Originaldateien von Yuri's Revenge verteilt. Der Quellcode von VERA20K steht unt
 ihren jeweiligen Lizenzen, einschließlich der unten genannten.
 
 Die Spieldateien für Red Alert 2: Yuri's Revenge stammen aus deiner eigenen Installation.
-Command & Conquer und Red Alert sind Marken von Electronic Arts Inc. Die Dateien der Kaufversion
+Command & Conquer, Red Alert und Yuri's Revenge sind Marken von Electronic Arts Inc. Die Dateien der Kaufversion
 bleiben Eigentum von Electronic Arts, und die Screenshots sowie das App-Symbol (der rote Stern aus
 Red Alert 2) zeigen Spielgrafiken, die Electronic Arts gehören. VERA20K steht in keiner Verbindung
 zu Electronic Arts und wird nicht von Electronic Arts unterstützt.
@@ -203,11 +203,10 @@ This product includes software developed by the [Kratos Authors](docs/en/kratos.
 - [WebAssembly-Vorschau](docs/en/wasm.md): ein optionaler Einzelspieler-Build, der im Browser läuft.
 - [Modding-Anleitung](docs/en/modding.md): was Mods können und was nicht und worin sich VERA20K vom Originalspiel unterscheidet.
 - [INI-Profile](docs/en/ini-roots.md): Regel-, Grafik- und KI-Dateien auswählen.
-- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) und [NPatch](docs/en/npatch.md): Unterstützung der Erweiterungen und ihre Grenzen.
+- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [Kratos](docs/en/kratos.md), [NPatch](docs/en/npatch.md) und [VeraX](docs/en/verax.md): Unterstützung der Erweiterungen und ihre Grenzen.
 - [Engine-Überblick](docs/en/index.md): Aufbau des Codes und wie die Teile der Engine zusammenspielen.
 - [Entwicklerwerkzeuge](tools/README.md): Builds, Tests und Untersuchung der Spieldaten.
 - [Kartentests](tools/map_observation.md): geskriptete Szenarien, Screenshots und Beobachtungen von Partien.
 - [Vergleiche mit dem Original](tools/native_oracle.md): Verhalten mit dem Originalspiel vergleichen.
-- [Ghidra-Arbeitsablauf](docs/en/ghidra-workflow.md): die ursprüngliche Engine untersuchen.
 
 Übersetzung von [README.md](README.md); bitte mit der englischen Version synchron halten.

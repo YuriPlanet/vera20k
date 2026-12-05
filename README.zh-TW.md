@@ -31,7 +31,7 @@ VERA20K 由玩家打造、為玩家而做，專案的方向由玩家說了算。
 
 ## 現況
 
-遭遇戰、區域網路與線上對戰都已經能玩，VERA20K 還有不少原版沒有的功能，例如陣型指令、地形變形和 RA2 模式。模組和地圖還可以用 [Wasm 模組](docs/en/wasm-modules/guide.zh-CN.md)加入自己的程式碼。戰役還沒做完。接下來我們想把戰役做完，讓大規模戰鬥在舊電腦上也能流暢執行，再加入新的遊戲模式和功能。我們還想修正 bug、改進隨機地圖產生器，並把介面做得更好，尤其是多人遊戲的介面。
+遭遇戰、區域網路與線上對戰都已經能玩，VERA20K 還有不少原版沒有的功能，例如陣型指令、地形變形和 RA2 模式。模組和地圖還可以用 [Wasm 模組](docs/zh-CN/wasm-modules/guide.md)加入自己的程式碼。戰役還沒做完。接下來我們想把戰役做完，讓大規模戰鬥在舊電腦上也能流暢執行，再加入新的遊戲模式和功能。我們還想修正 bug、改進隨機地圖產生器，並把介面做得更好，尤其是多人遊戲的介面。
 
 ## 參與貢獻
 
@@ -39,7 +39,7 @@ VERA20K 由玩家打造、為玩家而做，專案的方向由玩家說了算。
 
 貢獻者可以負責引擎的某些部分，並有很大的自由度去做推動 VERA20K 發展的改動。
 
-維護者會協助審查、整合和合併。你的貢獻會完整保留你的署名。
+維護者會協助審查、整合和合併。你的貢獻會完整保留你的署名。貢獻條款請參閱 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 管理員：[Halvor Nikolai Rusten](https://github.com/hrusten)、[风雨声](https://github.com/996666925)、[Kironix](https://github.com/EncoreAlpha)、[Randerion(HaoJun0823)](https://github.com/HaoJun0823)、[libi](https://github.com/libi)、[zzzzzzh123](https://github.com/zzzzzzh123)、[八音盒](https://github.com/1372704087)
 
@@ -168,7 +168,7 @@ VERA20K 預設使用《尤里的復仇》原版規則。你可以在 **Options**
 版權所有 © 2026 Halvor Nikolai Rusten 及 VERA20K 貢獻者。
 VERA20K 是一個使用 Rust 編寫的獨立重新實現，旨在相容零售版《紅色警戒2：尤里的復仇》的遊戲檔案。本專案不分發 `gamemd.exe` 或其他零售版《尤里的復仇》檔案。VERA20K 的原始碼採用 [GPLv3](LICENSE-GPL) 許可證，並在適用範圍內附帶[附加條款](LEGAL.md#additional-terms)（參見 [LEGAL.md](LEGAL.md)）。本專案還包含各自遵循其對應許可證的第三方開源元件，包括下方署名的專案。
 
-玩家需自行提供《紅色警戒2：尤里的復仇》的遊戲檔案。Command & Conquer 和 Red Alert 是 Electronic Arts Inc. 的商標。零售版遊戲檔案仍歸 Electronic Arts 所有，截圖和應用圖示（《紅色警戒2》的紅星）中展示了 Electronic Arts 所有的遊戲美術資源。VERA20K 與 Electronic Arts 無隸屬關係，也未獲其認可。
+玩家需自行提供《紅色警戒2：尤里的復仇》的遊戲檔案。Command & Conquer、Red Alert 和 Yuri's Revenge 是 Electronic Arts Inc. 的商標。零售版遊戲檔案仍歸 Electronic Arts 所有，截圖和應用圖示（《紅色警戒2》的紅星）中展示了 Electronic Arts 所有的遊戲美術資源。VERA20K 與 Electronic Arts 無隸屬關係，也未獲其認可。
 
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
@@ -181,14 +181,13 @@ This product includes software developed by the [Kratos Authors](docs/zh-CN/krat
 ## 文件
 
 - [文件地形圖](https://yuriplanet.github.io/vera20k/docs-atlas.html)：依玩法、擴展、構建、規則、介面與連線等主題，線上瀏覽全部文件。
-- [WebAssembly 預覽版](docs/wasm.zh-CN.md)：在瀏覽器中執行的可選單人版本。
+- [WebAssembly 預覽版](docs/zh-CN/wasm.md)：在瀏覽器中執行的可選單人版本。
 - [模組製作指南](docs/en/modding.md)：模組能做什麼、不能做什麼，以及 VERA20K 與原版遊戲的區別。
 - [INI 配置方案](docs/en/ini-roots.md)：選擇規則、美術和 AI 檔案。
-- [Ares](docs/en/ares.md)、[Phobos](docs/en/phobos.md) 和 [NPatch](docs/en/npatch.md)：擴充套件的支援情況與限制。
+- [Ares](docs/en/ares.md)、[Phobos](docs/en/phobos.md)、[Kratos](docs/zh-CN/kratos.md)、[NPatch](docs/en/npatch.md) 和 [VeraX](docs/zh-CN/verax.md)：擴充套件的支援情況與限制。
 - [引擎概覽](docs/en/index.md)：程式碼結構以及引擎各部分如何協同工作。
 - [開發者工具](tools/README.md)：構建、測試和資源檢查。
 - [地圖測試](tools/map_observation.md)：指令碼化場景、截圖和對局觀察。
 - [原版對比](tools/native_oracle.md)：將行為與原版遊戲進行對比。
-- [Ghidra 工作流程](docs/en/ghidra-workflow.md)：分析原版引擎。
 
 本檔案譯自 [README.md](README.md)，請與英文版保持同步。

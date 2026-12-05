@@ -40,7 +40,7 @@ VERA20K สร้างโดยเกมเมอร์ เพื่อเก�
 
 ผู้ร่วมพัฒนาสามารถรับผิดชอบส่วนต่าง ๆ ของเอนจินได้ โดยมีอิสระอย่างมากในการเปลี่ยนแปลงที่ช่วยผลักดัน VERA20K ไปข้างหน้า
 
-ผู้ดูแลโครงการจะช่วยในการรีวิว การผสานรวม และการเมิร์จ คุณจะได้รับเครดิตเต็มที่สำหรับผลงานของคุณ
+ผู้ดูแลโครงการจะช่วยในการรีวิว การผสานรวม และการเมิร์จ คุณจะได้รับเครดิตเต็มที่สำหรับผลงานของคุณ ดูเงื่อนไขการร่วมพัฒนาได้ที่ [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ผู้ดูแล: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
 
@@ -162,7 +162,7 @@ Command & Conquer และ Red Alert ภายใต้ GPL, World-Altering Edi
 VERA20K เป็นการสร้างเอนจินขึ้นใหม่อย่างอิสระด้วยภาษา Rust เพื่อให้ทำงานร่วมกับไฟล์เกมฉบับวางจำหน่ายของ Red Alert 2: Yuri's Revenge ได้
 โครงการไม่ได้แจกจ่าย `gamemd.exe` หรือไฟล์เกมฉบับวางจำหน่ายอื่น ๆ ของ Yuri's Revenge ซอร์สโค้ดของ VERA20K เผยแพร่ภายใต้สัญญาอนุญาต [GPLv3](LICENSE-GPL) พร้อม[ข้อกำหนดเพิ่มเติม](LEGAL.md#additional-terms) ในส่วนที่มีผลบังคับใช้ (ดู [LEGAL.md](LEGAL.md)) นอกจากนี้ โครงการยังมีองค์ประกอบโอเพนซอร์สของบุคคลที่สามภายใต้สัญญาอนุญาตของแต่ละโครงการ รวมถึงที่ระบุเครดิตไว้ด้านล่าง
 
-ผู้เล่นต้องใช้ไฟล์เกมจาก Red Alert 2: Yuri's Revenge ฉบับที่ตนเป็นเจ้าของ Command & Conquer และ Red Alert เป็นเครื่องหมายการค้าของ Electronic Arts Inc.
+ผู้เล่นต้องใช้ไฟล์เกมจาก Red Alert 2: Yuri's Revenge ฉบับที่ตนเป็นเจ้าของ Command & Conquer, Red Alert และ Yuri's Revenge เป็นเครื่องหมายการค้าของ Electronic Arts Inc.
 ไฟล์เกมฉบับวางจำหน่ายยังคงเป็นทรัพย์สินของ Electronic Arts และภาพหน้าจอรวมถึงไอคอนแอป (ดาวแดงของ Red Alert 2) แสดงงานภาพจากเกมที่เป็นของ Electronic Arts
 VERA20K ไม่มีความเกี่ยวข้องกับ Electronic Arts และไม่ได้รับการรับรองจาก Electronic Arts
 
@@ -180,11 +180,10 @@ This product includes software developed by the [Kratos Authors](docs/en/kratos.
 - [รุ่นทดลอง WebAssembly](docs/en/wasm.md): บิลด์สำหรับผู้เล่นคนเดียวแบบเลือกใช้ได้ ซึ่งทำงานในเบราว์เซอร์
 - [คู่มือการทำม็อด](docs/en/modding.md): สิ่งที่ม็อดทำได้และทำไม่ได้ และ VERA20K แตกต่างจากเกมต้นฉบับอย่างไร
 - [โปรไฟล์ INI](docs/en/ini-roots.md): การเลือกไฟล์กฎ ไฟล์ art และไฟล์ AI
-- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) และ [NPatch](docs/en/npatch.md): การรองรับส่วนขยายและข้อจำกัด
+- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [Kratos](docs/en/kratos.md), [NPatch](docs/en/npatch.md) และ [VeraX](docs/en/verax.md): การรองรับส่วนขยายและข้อจำกัด
 - [ภาพรวมของเอนจิน](docs/en/index.md): โครงสร้างโค้ดและการทำงานร่วมกันของส่วนต่าง ๆ ในเอนจิน
 - [เครื่องมือสำหรับนักพัฒนา](tools/README.md): การบิลด์ การทดสอบ และการตรวจสอบทรัพยากรเกม
 - [การทดสอบแผนที่](tools/map_observation.md): ฉากทดสอบที่ใช้สคริปต์ ภาพหน้าจอ และการสังเกตการณ์แมตช์
 - [การเปรียบเทียบกับต้นฉบับ](tools/native_oracle.md): การเปรียบเทียบพฤติกรรมกับเกมต้นฉบับ
-- [ขั้นตอนการทำงานกับ Ghidra](docs/en/ghidra-workflow.md): การศึกษาเอนจินต้นฉบับ
 
 แปลจาก [README.md](README.md) โปรดปรับปรุงให้ตรงกับฉบับภาษาอังกฤษเสมอ
