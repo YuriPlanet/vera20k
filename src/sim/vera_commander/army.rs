@@ -42,6 +42,8 @@ use strikes::{hold_drones, hunt_with_drones, lead_navy, strike_air};
 mod bridges;
 pub(crate) mod expand;
 mod scouting;
+mod superweapons;
+pub(super) mod tactics;
 use scouting::{ore_fields, scout};
 pub(crate) use bridges::{blew, hut_given_up};
 #[cfg(all(test, tests_sim_t_z))]
@@ -105,6 +107,8 @@ const DEPLOY: u8 = 6;
 const FIRE_CELL: u8 = 7;
 const DEPLOY_MCV: u8 = 8;
 const UNDEPLOY_BUILDING: u8 = 9;
+const PLANT_C4: u8 = 10;
+pub(super) const SIEGE_IDLE: u8 = 11;
 
 /// A leg of a transport's trip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -736,6 +740,51 @@ impl Orders {
                 })
                 .collect(),
         );
+    }
+
+    pub(crate) fn plant_c4(&mut self, state: &mut ArmyState, unit: &Own, target: u64) -> bool {
+        let ids = self.needing(state, &[unit], PLANT_C4, target, None);
+        self.hold(unit.id);
+        let issued = !ids.is_empty();
+        self.push(
+            ids.into_iter()
+                .map(|attacker_id| Command::PlantC4 {
+                    attacker_id,
+                    target_building_id: target,
+                })
+                .collect(),
+        );
+        issued
+    }
+
+    pub(crate) fn toggle_simple_deploy(&mut self, state: &mut ArmyState, unit: &Own) -> bool {
+        if state.orders.get(&unit.id).is_some_and(|last| {
+            last.kind == DEPLOY_MCV
+                && last.target == unit.id
+                && self.frame.saturating_sub(last.frame) < 90
+        }) {
+            self.hold(unit.id);
+            return false;
+        }
+        state.orders.insert(
+            unit.id,
+            LastOrder {
+                kind: DEPLOY_MCV,
+                target: unit.id,
+                frame: self.frame,
+            },
+        );
+        self.hold(unit.id);
+        self.push(vec![Command::DeployMcv { entity_id: unit.id }]);
+        true
+    }
+
+    pub(crate) fn launch_super_weapon(&mut self, sw_type_id: InternedId, cell: (u16, u16)) {
+        self.push(vec![Command::LaunchSuperWeapon {
+            sw_type_id,
+            target_rx: cell.0,
+            target_ry: cell.1,
+        }]);
     }
 
     /// `units` fire on `cell`, as a player's force-fire there, and hold to
@@ -1676,6 +1725,7 @@ pub(crate) fn think(
     if tuning.deploy_infantry {
         deploy_infantry(sim, view, profiles, state, orders, log);
     }
+    tactics::manage_siege_choppers(sim, view, profiles, tuning, state, orders, log);
     // The enemy fire its units go around (`Routes=`).
     if tuning.repulses {
         state
@@ -2292,8 +2342,24 @@ pub(crate) fn think(
         .filter(|unit| Some(unit.id) != state.scout)
         .collect();
     // Its fast vehicles hunt the enemy caught far from its army and
-    // defenses (`HuntExposed=`); they leave the army meanwhile.
-    let hunting = if tuning.hunt_exposed && !tuning.turtle {
+    // defenses (`HuntExposed=`); they leave the army meanwhile. Under
+    // `MultiTactics=yes`, `manage_flank_wing` owns `state.hunt` during
+    // `Mode::Advance` and `Mode::Retreat`; drop any hunt started before the
+    // latest transition into `Mode::Gather` or `Mode::Advance` so neither
+    // phase inherits the other's detachment.
+    if tuning.multi_tactics
+        && state
+            .hunt
+            .as_ref()
+            .is_some_and(|h| h.frame < state.mode_frame)
+        && matches!(state.mode, Mode::Gather | Mode::Advance)
+    {
+        state.hunt = None;
+    }
+    let hunting = if tuning.hunt_exposed
+        && !tuning.turtle
+        && !(tuning.multi_tactics && state.mode != Mode::Gather)
+    {
         groups::hunt(
             sim,
             view,
@@ -2308,8 +2374,10 @@ pub(crate) fn think(
             alarms.is_empty(),
             log,
         )
-    } else {
+    } else if !tuning.multi_tactics || tuning.turtle || state.mode == Mode::Gather {
         state.hunt = None;
+        Vec::new()
+    } else {
         Vec::new()
     };
     let free: Vec<&Own> = free
@@ -2481,6 +2549,78 @@ pub(crate) fn think(
         alarms.is_empty(),
         log,
     );
+
+    // Multi-tactic coordination: superweapons (Iron Curtain / Chronosphere),
+    // Floating Disc power drains, two-prong flank wings, Spies, and C4 ops.
+    let chrono_taken = superweapons::manage_superweapons(
+        sim,
+        rules,
+        view,
+        memory,
+        profiles,
+        tuning,
+        state,
+        orders,
+        &main,
+        &enemy_buildings,
+        log,
+    );
+    if !chrono_taken.is_empty() {
+        main.retain(|unit| !chrono_taken.contains(&unit.id));
+        state.wave.retain(|id| !chrono_taken.contains(id));
+        state.relief.retain(|id| !chrono_taken.contains(id));
+    }
+    let drain_taken = tactics::manage_drain_fliers(
+        sim,
+        view,
+        memory,
+        profiles,
+        tuning,
+        dangers,
+        state,
+        orders,
+        &main,
+        &enemy_buildings,
+        raided,
+        log,
+    );
+    if !drain_taken.is_empty() {
+        main.retain(|unit| !drain_taken.contains(&unit.id));
+        state.wave.retain(|id| !drain_taken.contains(id));
+        state.relief.retain(|id| !drain_taken.contains(id));
+    }
+    let flank_taken = tactics::manage_flank_wing(
+        sim,
+        rules,
+        view,
+        memory,
+        profiles,
+        tuning,
+        dangers,
+        state,
+        orders,
+        &main,
+        &enemy_buildings,
+        log,
+    );
+    if !flank_taken.is_empty() {
+        main.retain(|unit| !flank_taken.contains(&unit.id));
+        state.wave.retain(|id| !flank_taken.contains(id));
+        state.relief.retain(|id| !flank_taken.contains(id));
+    }
+    tactics::manage_spies(
+        sim,
+        rules,
+        view,
+        memory,
+        profiles,
+        tuning,
+        state,
+        orders,
+        &enemy_buildings,
+        log,
+    );
+    tactics::manage_c4(sim, rules, view, profiles, tuning, state, orders, &main, log);
 
     // The land army.
     let main_walkers: Vec<&Own> = main
@@ -2847,8 +2987,21 @@ fn gather(
         let center = centroid(&group).unwrap_or(state.rally);
         // The way around the defenses it knows (`Routes=`) and those it
         // meets on it, else those along the straight way.
-        let way = dangers
-            .and_then(|dangers| army_way(sim, profiles, dangers, &group, center, target.cell));
+        let way = dangers.and_then(|dangers| {
+            let direct = army_way(sim, profiles, dangers, &group, center, target.cell)?;
+            Some(tactics::maybe_flank_way(
+                sim,
+                memory,
+                profiles,
+                tuning,
+                dangers,
+                state.lean,
+                &group,
+                center,
+                target.cell,
+                direct,
+            ))
+        });
         let mut defense = match (dangers, &way) {
             (Some(dangers), Some(way)) => defenses_met(
                 memory,
@@ -3611,6 +3764,9 @@ fn advance(
             missions(&group)
         ));
     }
+    // Long-range ground siege units focus visible defenses/power plants at
+    // standoff range while the main screen advances in front.
+    let _ = tactics::focus_siege_standoff(view, profiles, tuning, state, orders, &group);
     // Close to the target: break it, defenses first, fighting what comes.
     if distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells {
         let enemies_close = view
