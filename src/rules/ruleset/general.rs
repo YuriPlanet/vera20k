@@ -1346,6 +1346,12 @@ pub struct GeneralRules {
     /// option sets it through the scenario root (`PersonalRules`), and that
     /// must not switch the rest of Phobos on.
     pub building_production_queue: bool,
+    /// VERA improvement: `[General] CollapseIsolatedFences=` (default true).
+    /// Post-destruction wall cleanup auto-collapses newly isolated crushable
+    /// walls/fences (`Wall=yes, Crushable=yes`) when their last neighbor is
+    /// destroyed. Setting `CollapseIsolatedFences=no` runs gamemd's path
+    /// unchanged. Read in every build, outside `phobos_read` and `ares_way`.
+    pub collapse_isolated_fences: bool,
     /// Phobos `[General] BuildingTypeSelectable=` (default false): type select
     /// admits every building, not only the `UndeploysInto=` ones the retail ID
     /// match admits (`0x00732C61..0x00732C83`). Phobos disables the switch
@@ -2249,6 +2255,7 @@ impl Default for GeneralRules {
             slave_miner_kick_frame_delay: 0x7FFF_FFFF,
             maximum_queued_objects: 5,
             building_production_queue: false,
+            collapse_isolated_fences: true,
             #[cfg(feature = "phobos")]
             building_type_selectable: false,
             ai_fire_sale: true,
@@ -3311,6 +3318,7 @@ impl GeneralRules {
             slave_miner_kick_frame_delay: general.read_int("SlaveMinerKickFrameDelay", 0x7FFF_FFFF),
             maximum_queued_objects: general.read_int("MaximumQueuedObjects", 5),
             building_production_queue: general.read_bool("BuildingProductionQueue", false),
+            collapse_isolated_fences: general.read_bool("CollapseIsolatedFences", true),
             #[cfg(feature = "phobos")]
             building_type_selectable: crate::rules::ares_switch::ares_way()
                 && general.read_bool("BuildingTypeSelectable", false),
