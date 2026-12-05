@@ -13,8 +13,8 @@
 
 # VERA20K
 
-VERA20K är en communitydriven nyimplementation av originalmotorn, `gamemd.exe`. Ta med din egen kopia av
-Red Alert 2: Yuri's Revenge för att utveckla eller spela.
+VERA20K är en communitydriven nyimplementation med öppen källkod av spelmotorn för Red Alert 2:
+Yuri's Revenge i Rust. Ta med ditt eget exemplar av spelet för att utveckla eller spela.
 
 VERA20K görs av spelare, för spelare, och det är spelarna som har sista ordet om vart projektet
 ska gå.
@@ -90,8 +90,9 @@ Nu borde spelet starta. Ha så kul med att utveckla och testa det!
 
 ## Så arbetar vi
 
-Större delen av koden skrivs av AI-agenter. De använder Ghidra för att studera originalmotorn,
-portar sedan dess beteende till Rust och kontrollerar det med
+Medverkande bygger och underhåller VERA20K med hjälp av AI-kodningsagenter under mänsklig ledning
+och granskning. Vi studerar hur originalspelet beter sig, nyimplementerar kompatibel spelmekanik
+och kompatibla filformat i Rust och kontrollerar kompatibiliteten med
 [jämförelseverktyg](tools/native_oracle.md) och speltester. Agenterna följer
 [AGENTS.md](AGENTS.md).
 
@@ -171,12 +172,17 @@ Command & Conquer och Red Alert, World-Altering Editor, Final Alert, YRpp, Ares,
 många andra.
 
 Copyright © 2026 Halvor Nikolai Rusten och VERA20K:s bidragsgivare.
-Licensierat under [GPLv3](LICENSE-GPL) med [ytterligare villkor](LEGAL.md#additional-terms).
-Du behöver spelfilerna från ditt eget exemplar av
-Red Alert 2: Yuri's Revenge.
-Command & Conquer och Red Alert är varumärken som tillhör Electronic Arts Inc., och skärmbilderna och
-appikonen, Red Alert 2:s röda stjärna, visar spelgrafik som ägs av Electronic Arts. VERA20K har
-ingen koppling till och stöds inte av Electronic Arts.
+VERA20K är en fristående nyimplementation i Rust byggd för kompatibilitet med originalfilerna
+till Red Alert 2: Yuri's Revenge. Projektet distribuerar inte `gamemd.exe` eller andra
+originalspelfiler. All källkod i VERA20K är licensierad under [GPLv3](LICENSE-GPL) med
+[ytterligare villkor](LEGAL.md#additional-terms), tillsammans med de angivna tredjepartskomponenterna
+med öppen källkod nedan.
+
+Du behöver spelfilerna från ditt eget exemplar av Red Alert 2: Yuri's Revenge. Command & Conquer
+och Red Alert är varumärken som tillhör Electronic Arts Inc. Originalspelfilerna förblir
+Electronic Arts egendom, och skärmbilderna och appikonen (Red Alert 2:s röda stjärna) visar
+spelgrafik som ägs av Electronic Arts. VERA20K har ingen koppling till och stöds inte av
+Electronic Arts.
 
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
