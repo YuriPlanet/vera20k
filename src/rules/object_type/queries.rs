@@ -28,8 +28,8 @@ impl ObjectType {
 
     /// Phobos `AllowAirstrike` as the cursor and `CanFire` tests read it: an
     /// explicit value wins, a building otherwise follows `CanC4`, and every
-    /// other kind is targetable by default.
-    #[cfg(feature = "phobos")]
+    /// other kind is targetable by default. Callers also check
+    /// `RuleSet::phobos()`; the value is retained when Phobos is off.
     pub fn allows_airstrike(&self, is_building: bool) -> bool {
         self.allow_airstrike
             .unwrap_or(if is_building { self.can_c4 } else { true })
@@ -38,7 +38,7 @@ impl ObjectType {
     /// The weapon-choice reading of `AllowAirstrike`. Its vanilla default also
     /// refuses a building that is both a resource destination and a resource
     /// gatherer (`0x6F3477`), which the cursor test above does not apply.
-    #[cfg(feature = "phobos")]
+    /// Callers also check `RuleSet::phobos()`.
     pub fn allows_airstrike_weapon(&self, is_building: bool) -> bool {
         self.allow_airstrike.unwrap_or(if is_building {
             self.can_c4 && (!self.resource_destination || !self.resource_gatherer)

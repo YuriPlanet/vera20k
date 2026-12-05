@@ -209,6 +209,56 @@ fn the_building_colour_word_matches_native() {
     assert_eq!(compared, 29);
 }
 
+/// Phobos `GetTintColor` applies the strike owner's colour word to every
+/// marked Techno. The non-building arm has no Techno+294 link, so the frame
+/// reads its serialized `AirstrikeTargetingMe` marker instead.
+#[test]
+fn a_marked_non_building_target_gets_the_airstrike_colour_word() {
+    use crate::rules::ini_parser::IniFile;
+
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[ColorAdd]\n4=0,0,31\n[AudioVisual]\nLaserTargetColor=4\n",
+    ))
+    .unwrap();
+    rules.set_phobos_for_test(true);
+    let mut sim = Simulation::new();
+    let expected = rules.color_add.rgb565_word(4);
+    for (id, category) in [
+        (1, EntityCategory::Unit),
+        (2, EntityCategory::Infantry),
+        (3, EntityCategory::Aircraft),
+    ] {
+        let mut entity =
+            GameEntity::test_default_of_category(id, "MTNK", "Americans", 10, 10, category);
+        entity.seldom.airstrike.set_test_marker(Some(99));
+        sim.entities_mut_for_test().insert(entity);
+        let marked = ObjectRecord::of_test_sim(&sim, &rules, id);
+        assert!(
+            marked.place.airstrike_tint_active,
+            "{category:?} carries the stored marker into the frame"
+        );
+        assert_eq!(
+            shp_colour_word(&marked, &sim, &rules, || false),
+            expected,
+            "{category:?}"
+        );
+        let (_, light) = techno_effect_light(
+            &marked,
+            TINT,
+            PaletteLight::color_scheme([1000; 3], 1000),
+            &sim,
+            None,
+            TechnoDraw::Voxel,
+        );
+        assert_eq!(
+            light.brightness(),
+            1000,
+            "{category:?} keeps the colour word but no building-only tint stage"
+        );
+        sim.entities_mut_for_test().remove(id);
+    }
+}
+
 /// Original Infantry518F90 -> Foot41C090 -> Techno705E00 -> Shape4AED70,
 /// with physical E1/GI, a selected DarkRed Convert and admitted flat cells.
 /// These retained draw inputs do not replay the gas or Infantry AI lifecycle.

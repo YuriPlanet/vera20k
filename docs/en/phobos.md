@@ -5,14 +5,14 @@ Phobos DLL and is not general mod support.
 
 ## The Phobos switch
 
-Six of these extensions are in every build, the release build too, and play in a game whose rules,
+Seven of these extensions are in every build, the release build too, and play in a game whose rules,
 mode or map hold one of their keys. Such a key turns Phobos on for that game, as loading Phobos.dll
 would, and the game's log names it, e.g.
 `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`.
 `AllowParallelAIQueues`, which Ares reads too, turns neither extension on. Retail data holds no
 such key, so a retail game plays as the original. A save, a replay and every player in an online
 match reach the same answer from the same rules, mode and map
-([Networking](Networking.md)). The six are:
+([Networking](Networking.md)). The seven are:
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
@@ -20,6 +20,7 @@ match reach the same answer from the same rules, mode and map
 - [Target zone scan](phobos-target-zone.md)
 - The image swap (`[General] ArtImageSwap`)
 - [Airstrike flare](phobos-airstrike-flare.md)
+- [Airstrike target eligibility](phobos-airstrike-targets.md)
 
 The rest is not ported yet, so no build has it. Its code is still behind
 `cfg(feature = "phobos")`, which is no Cargo feature any more; each piece moves into every build

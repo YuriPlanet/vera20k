@@ -122,7 +122,6 @@
 pub mod aircraft_trailer;
 pub mod airstrike;
 pub(crate) mod threat_coefficients;
-#[cfg(feature = "phobos")]
 pub mod airstrike_targets;
 pub mod attach_effect;
 pub mod building_select_bracket;

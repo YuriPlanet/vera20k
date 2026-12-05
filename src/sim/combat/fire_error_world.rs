@@ -78,6 +78,7 @@ pub(crate) struct FirerPart {
     ares: bool,
     npatch: bool,
     kratos: bool,
+    phobos: bool,
     class: FirerClass,
     frame: i32,
     /// Every link to the target unset: [`Self::facts`] sets them.
@@ -120,6 +121,7 @@ impl FirerPart {
             ares: self.ares,
             npatch: self.npatch,
             kratos: self.kratos,
+            phobos: self.phobos,
             class: self.class,
             frame: self.frame,
             weapon_index,
@@ -249,9 +251,7 @@ impl<'a> FireSubject<'a> {
                 is_locomotor: warhead.is_locomotor,
                 psychedelic: warhead.psychedelic,
                 bomb_disarm: warhead.bomb_disarm,
-                #[cfg(feature = "phobos")]
                 airstrike: warhead.airstrike,
-                #[cfg(feature = "phobos")]
                 airstrike_targets: warhead.airstrike_targets,
                 armor_rejects_fire: armor.is_some_and(|armor| {
                     // Ares 3.0 hook100542A0 admits ForceFire OR nonzero
@@ -479,6 +479,7 @@ impl<'a> FireSubject<'a> {
             ares: self.rules.ares(),
             npatch: self.rules.npatch_fixes(),
             kratos: self.rules.kratos(),
+            phobos: self.rules.phobos(),
             class,
             frame: frame as i32,
             firer: firer_facts,
@@ -592,9 +593,7 @@ impl<'a> FireSubject<'a> {
                         is_simple_deployer: target_obj.is_simple_deployer,
                         non_vehicle: target_obj.non_vehicle,
                         is_1x1_with_undeploy: target_obj.is_1x1_with_undeploy(),
-                        #[cfg(feature = "phobos")]
                         allow_airstrike: target_obj.allow_airstrike,
-                        #[cfg(feature = "phobos")]
                         can_c4: target_obj.can_c4,
                     },
                 ),

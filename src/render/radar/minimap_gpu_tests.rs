@@ -307,6 +307,7 @@ fn present_with_beacons(
                     view.resolved_terrain(),
                     beacons,
                     0,
+                    false,
                 ))
             },
         )

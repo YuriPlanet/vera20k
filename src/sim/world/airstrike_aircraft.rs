@@ -9,7 +9,6 @@
 //! A failed Unlimbo deletes that plane and returns the prior count minus one.
 
 use super::{FrameEffects, PlacementEvidence, Simulation};
-#[cfg(feature = "phobos")]
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::ruleset::RuleSet;
@@ -50,12 +49,10 @@ impl Simulation {
         //41D8C9 calls GetCoords (+48), not TargetCoords (+A4), and divides
         //towards zero before narrowing to the CellStruct words. Phobos
         //`AirstrikeClass_Fire_SetAirstrike` (`0x41D97B`) keeps that path for a
-        //building only; every other target stays the object itself, so the
-        //aircraft follow a moving unit instead of the cell it stood on.
-        #[cfg(feature = "phobos")]
-        let keep_object = target_entity.category() != EntityCategory::Structure;
-        #[cfg(not(feature = "phobos"))]
-        let keep_object = false;
+        //building only; with Phobos on, every other target stays the object
+        //itself, so the aircraft follow a moving unit instead of the cell it
+        //stood on. With Phobos off the vanilla cell target remains.
+        let keep_object = rules.phobos() && target_entity.category() != EntityCategory::Structure;
         let target = if keep_object {
             TargetKind::Entity(target)
         } else {
@@ -235,14 +232,14 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "phobos")]
     #[test]
     fn a_non_building_target_keeps_the_object_instead_of_its_cell() {
-        let Some((rules, mut sim, boris, _)) = world() else {
+        let Some((mut rules, mut sim, boris, _)) = world() else {
             return;
         };
+        rules.set_phobos_for_test(true);
         let target = sim
-            .spawn_object("MTNK", "Americans", 40, 40, 0, &rules)
+            .spawn_object_limbo_at_height("MTNK", "Americans", 40, 40, 0, 0, &rules)
             .unwrap();
         assert_eq!(
             sim.substrate.entities.get(target).unwrap().category(),
@@ -262,6 +259,35 @@ mod tests {
             plane.attack_target.target(),
             Some(TargetKind::Entity(target)),
             "Phobos keeps a non-building target as the object"
+        );
+    }
+
+    #[test]
+    fn a_non_building_target_uses_its_cell_when_phobos_is_off() {
+        let Some((rules, mut sim, boris, _)) = world() else {
+            return;
+        };
+        let target = sim
+            .spawn_object_limbo_at_height("MTNK", "Americans", 41, 40, 0, 0, &rules)
+            .unwrap();
+        let at = ground_pose::object_get_coords(
+            sim.substrate.entities.get(target).unwrap(),
+            sim.map.resolved_terrain.as_ref(),
+        );
+        let sortie = sim.create_airstrike_aircraft(
+            boris,
+            target,
+            "BPLN",
+            1,
+            &rules,
+            &mut FrameEffects::default(),
+        );
+        assert_eq!(sortie.count, 1);
+        let plane = sim.substrate.entities.get(sortie.aircraft[0]).unwrap();
+        assert_eq!(
+            plane.attack_target.target(),
+            Some(TargetKind::Cell((at.x / 256) as u16, (at.y / 256) as u16)),
+            "without Phobos the aircraft keep the vanilla cell target"
         );
     }
 

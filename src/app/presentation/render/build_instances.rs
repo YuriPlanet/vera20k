@@ -809,9 +809,19 @@ pub(super) fn build_world_instances(
         let sim = &rt.simulation;
         if let Some(viewer) = instances::translucent_fog_viewer(config, match_state, sim) {
             let rules = &rt.resources.rules;
-            let fog_of_war = sim.session().game_options().fog_of_war;
+            let fog_of_war = sim.session().game_options().fog_of_war
+                && !sim
+                    .houses()
+                    .get(&viewer)
+                    .is_some_and(|house| house.is_defeated());
             let concealed = |entity: &crate::app::presentation::frame::ObjectRecord| {
-                instances::translucent_fog_conceals(sim, viewer, &entity.position, entity.owner())
+                instances::translucent_fog_conceals(
+                    sim,
+                    viewer,
+                    entity.stable_id(),
+                    &entity.position,
+                    entity.owner(),
+                )
             };
             let members = frame.display_members(sim);
             let trace = match_state
@@ -1304,11 +1314,13 @@ pub(super) fn prepare_minimap(
 
 /// Compose the minimap after the sidebar has marked its old viewport border.
 pub(super) fn update_minimap(
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     match_state: &mut MatchState,
     local_owner: Option<&str>,
 ) {
     let full_visibility = match_state.sandbox_full_visibility;
+    let translucent_fog = config.translucent_fog_enabled();
     let beacon_draws = crate::app::match_runtime::beacons::draws(match_state);
     let presentation = &mut match_state.match_presentation;
     if let (Some(minimap), Some(runtime), Some(frame)) = (
@@ -1321,6 +1333,11 @@ pub(super) fn update_minimap(
             // production transaction includes composition, queue upload, and
             // only then the acknowledgement of the minimap's own backlog.
             let view = runtime.view();
+            let viewer = local_owner.and_then(|owner| view.interner().get(owner));
+            let viewer_defeated = viewer
+                .or_else(|| view.session().current_house())
+                .and_then(|house| view.houses().get(&house))
+                .is_some_and(|house| house.is_defeated());
             Ok::<_, std::convert::Infallible>(
                 minimap.update_unit_dots(
                     renderer.gpu.device(),
@@ -1334,7 +1351,7 @@ pub(super) fn update_minimap(
                         .unwrap_or(&presentation.house_color_map),
                     view.session().tick(),
                     view.session().binary_frame(),
-                    local_owner.and_then(|owner| view.interner().get(owner)),
+                    viewer,
                     view.fog(),
                     view.house_alliances(),
                     full_visibility,
@@ -1349,6 +1366,7 @@ pub(super) fn update_minimap(
                         .as_ref()
                         .map(|art| (art, beacon_draws.as_slice())),
                     presentation.relation_color_generation,
+                    translucent_fog && view.session().game_options().fog_of_war && !viewer_defeated,
                 ),
             )
         });

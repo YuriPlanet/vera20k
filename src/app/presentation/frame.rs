@@ -283,7 +283,6 @@ struct Answers {
     in_construction_bstate: bool,
     infantry_sprite_pose: Option<(i32, i32)>,
     building_online: bool,
-    has_airstrike_marker: bool,
     building_cloak_stage: u8,
     driver_killed: bool,
     #[cfg(feature = "phobos")]
@@ -314,7 +313,6 @@ impl Answers {
             in_construction_bstate: entity.in_construction_bstate(),
             infantry_sprite_pose: entity.infantry_sprite_pose(),
             building_online: entity.building_online(),
-            has_airstrike_marker: entity.has_airstrike_marker(),
             building_cloak_stage: entity.building_cloak_stage(),
             driver_killed: entity.driver_killed(),
             #[cfg(feature = "phobos")]
@@ -451,11 +449,13 @@ pub(crate) struct Place {
     /// (`AirstrikeState::links_to`) with
     /// `Simulation::airstrike_designation_coordinates`.
     pub(crate) airstrike_designation: Option<AirstrikeDesignation>,
-    /// `Simulation::airstrike_tint_active`.
+    /// A target marker: the last manager whose target is the object
+    /// (Phobos `AirstrikeTargetingMe`; a Structure keeps the native
+    /// `+0x294` link).
     pub(crate) airstrike_tint_active: bool,
     /// `Simulation::ares_is_operated`.
     pub(crate) ares_operated: bool,
-    /// `Simulation::airstrike_laser_target_color`.
+    /// `Simulation::airstrike_laser_target_color_for_owner`.
     pub(crate) airstrike_laser_target_color: i32,
 }
 
@@ -581,6 +581,25 @@ impl Place {
                     .rules()
                     .object(sim.interner().resolve(entity.type_ref()))
                     .is_some_and(|object| object.target_laser));
+        // Phobos `AirstrikeClass_Fire_SetAirstrike` keeps the marker on every
+        // Techno; native execution only steps the tint stage for a Structure,
+        // but `GetTintColor` applies the owner's LaserTargetColor to a
+        // non-building target too. The marker is authoritative when Phobos is
+        // on; a converted old Structure keeps its native Techno+294 link. A
+        // nonnull link itself is the native marker, not a manager-target query.
+        let airstrike_owner = if entity.category() == EntityCategory::Structure {
+            if at.rules().phobos() {
+                entity
+                    .airstrike_marker()
+                    .or_else(|| entity.airstrike_owner())
+            } else {
+                entity.airstrike_owner()
+            }
+        } else if at.rules().phobos() {
+            entity.airstrike_marker()
+        } else {
+            None
+        };
         Self {
             world_z_leptons,
             flight_height: crate::sim::movement::air_movement::queried_flight_height(
@@ -634,14 +653,15 @@ impl Place {
                 })
                 .flatten(),
             psychically_detected,
-            // Only a Structure's is ever active.
-            airstrike_tint_active: entity.category() == EntityCategory::Structure
-                && sim.airstrike_tint_active(entity.stable_id()),
+            // Phobos marks any Techno; a Structure keeps the vanilla marker.
+            airstrike_tint_active: airstrike_owner.is_some(),
             // Read only by the DeactivateDim lighting, which runs when Ares plays.
             ares_operated: at.rules().ares()
                 && sim.ares_is_operated(entity.stable_id(), at.rules()),
-            airstrike_laser_target_color: sim
-                .airstrike_laser_target_color(entity.stable_id(), at.rules()),
+            airstrike_laser_target_color: airstrike_owner
+                .map_or(at.rules().general.laser_target_color, |owner| {
+                    sim.airstrike_laser_target_color_for_owner(owner, at.rules())
+                }),
             contact0: entity
                 .seldom
                 .radio_contacts
@@ -943,10 +963,6 @@ impl ObjectRecord {
 
     pub(crate) fn building_online(&self) -> bool {
         self.answers.building_online
-    }
-
-    pub(crate) fn has_airstrike_marker(&self) -> bool {
-        self.answers.has_airstrike_marker
     }
 
     pub(crate) fn driver_killed(&self) -> bool {
