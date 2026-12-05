@@ -4,8 +4,11 @@
 
 use super::{App, AppState};
 use crate::app::PlatformState;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::{shell_layout, shell_transition};
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::{
     LanRoomRejoin, MatchSession, NetworkReturnContext, NetworkRoomReturn,
 };
@@ -14,6 +17,8 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_route::ShellRoute;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::audio::sfx::SfxPlayer;
 use crate::net::lan_messages::setup;
 use crate::render::gpu::GpuContext;
@@ -22,7 +27,7 @@ use crate::ui::lan_shell::*;
 use crate::ui::room_limits::RoomLimits;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
-use crate::ui::shell::page::{self, PageCue, PageEvent};
+use crate::ui::shell::page::{self, PageEvent};
 use crate::util::time::{Duration, Instant};
 use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
 use vera20k_gui::{NodeKind, NodeSpec, Prop, Value};
@@ -217,7 +222,7 @@ impl LanShellRuntime {
 }
 
 /// BB for painting and for the pointer alike. `wide` is
-/// [`FrontendState::wide_menus`].
+/// [`ShellLayout::wide`].
 pub(crate) fn layout(gpu: &GpuContext, wide: bool) -> LanLobbyLayout {
     shell_layout::on(gpu, |width, height, scale| {
         wide.then(|| LanLobbyLayout::wide(width, height))
@@ -236,26 +241,35 @@ impl App {
     pub(crate) fn open_lan_lobby(
         platform: &crate::app::PlatformState,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
+        maps: &Maps,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &mut crate::app::shell_rules::ShellRules,
         process_assets: &mut ProcessAssets,
+        strings: &Strings,
         sfx_player: &mut Option<SfxPlayer>,
-        options_profile: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
+        settings: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
+        random: &crate::app::process_random::ProcessRandom,
     ) {
         crate::app::shell_main_menu::clear_typed_codes_for_network_session(
             &mut frontend.main_menu_shell_state,
-            options_profile,
+            settings,
         );
         if !Self::prepare_multiplayer_settings(
             frontend,
             match_state,
+            shell_rules,
             process_assets,
+            random,
             crate::app::match_runtime::session::SessionMode::Lan,
         ) {
             return;
         }
-        if !Self::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile)
-        {
+        if !Self::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings) {
             return;
         }
         match_state
@@ -276,30 +290,51 @@ impl App {
         // and watch that network while the lobby is open.
         #[cfg(target_os = "android")]
         crate::util::lan_network::acquire();
+        let mut sounds = UiSounds::default();
         crate::app::lan_service::open(
             platform,
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
-            sfx_player,
+            strings,
+            &mut sounds,
         );
-        App::destroy_current_shell_dialog(frontend);
+        play_ui_sounds(
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets.audio_catalog(),
+            sfx_player,
+            sounds,
+        );
+        App::destroy_current_shell_dialog(frontend, dialogs);
         let route = ShellRoute::LanLobby;
-        App::show_shell_page(frontend, route, PAGE.dialog);
+        App::show_shell_page(frontend, dialogs, route, PAGE.dialog);
         frontend.shell_first_paint_slide = None;
     }
 
     /// Called only after BB's ordinary teardown slide finishes.
-    pub(crate) fn commit_lan_back(frontend: &mut FrontendState, match_state: &mut MatchState) {
+    pub(crate) fn commit_lan_back(
+        frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        match_state: &mut MatchState,
+    ) {
         frontend.multiplayer_shell_runtime.persist_lan_preferences();
         frontend.lan = None;
         crate::app::lan_service::close(frontend, match_state);
         #[cfg(target_os = "android")]
         crate::util::lan_network::release();
         match_state.session.leave_network();
-        Self::close_single_player_shell(frontend);
-        frontend.shell_controller.reset_to(DialogResourceId(0xE2));
+        Self::close_single_player_shell(frontend, dialogs);
+        dialogs.reset_to(DialogResourceId(0xE2));
         frontend.shell_first_paint_slide = None;
     }
 
@@ -308,14 +343,26 @@ impl App {
     /// join it.
     pub(crate) fn reopen_lan_room(state: &mut AppState) {
         let rematch = state.match_state.session.take_network_room_return();
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         Self::open_lan_lobby(
             &state.platform,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &mut state.match_state,
+            rules_source,
+            &mut state.shell_rules,
             &mut state.process_assets,
+            &state.strings,
             &mut state.audio.sfx_player,
-            &mut state.persistence.options_profile,
+            &mut state.settings,
+            &state.random,
         );
         if state.frontend.lan.is_none() {
             return;
@@ -336,11 +383,24 @@ impl App {
                     .match_state
                     .session
                     .wait_for_lan_room(host, game_id, Instant::now());
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 append_chat(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
+                    &state.strings,
                     LanChatLine {
                         text: text.encode_utf16().collect(),
                         color: u32::MAX,
@@ -371,12 +431,12 @@ pub(crate) fn local_lobby_row(name: &str) -> LanPlayerRow {
 // Original5E87A0 populates AC117C..AC1194 in this order. The join caller
 // compares low-byte narrow labels exactly; case-insensitive matching is only
 // used for Create's duplicate game-name test.
-fn reserved_names(process_assets: &ProcessAssets) -> Vec<String> {
+fn reserved_names(strings: &Strings) -> Vec<String> {
     RESERVED_LABELS
         .iter()
         .map(|key| {
-            process_assets
-                .csf_label(key, key)
+            strings
+                .label(key, key)
                 .encode_utf16()
                 .map(|unit| unit as u8)
                 .take_while(|byte| *byte != 0)
@@ -457,11 +517,17 @@ fn denial_modal(reason: u32, observer: bool) -> Option<&'static str> {
     }
 }
 
-fn show_modal(renderer: &RendererState, frontend: &mut FrontendState, key: &'static str) {
+fn show_modal(
+    renderer: &RendererState,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    key: &'static str,
+) {
     let runtime = frontend.lan.as_mut().expect("active BB");
     runtime.modal = Some(key);
     runtime.modal_body = None;
-    push_box(renderer, frontend, box_spec(&[OK]));
+    push_box(renderer, frontend, dialogs, shell_layout, box_spec(&[OK]));
 }
 
 /// A box's root with its buttons.
@@ -485,14 +551,20 @@ fn box_spec(buttons: &[u16]) -> NodeSpec {
 
 /// Pushes the box `0xCE` with its widgets over BB, which lets go of the
 /// pointer.
-fn push_box(renderer: &RendererState, frontend: &mut FrontendState, spec: NodeSpec) {
-    let controller = &mut frontend.shell_controller;
+fn push_box(
+    renderer: &RendererState,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    spec: NodeSpec,
+) {
+    let controller = &mut *dialogs;
     controller.gui_mut().cancel_pointer();
     controller.push_modal(MODAL);
     if let Some(root) = controller.root_in(MODAL) {
         page::ensure_built(controller.gui_mut(), root, || spec);
     }
-    sync_gui(renderer, frontend);
+    sync_gui(renderer, frontend, dialogs, shell_layout);
 }
 
 /// Select the active LAN dialog's transcript; the shared chat owner retains
@@ -500,11 +572,28 @@ fn push_box(renderer: &RendererState, frontend: &mut FrontendState, spec: NodeSp
 pub(crate) fn append_chat(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     line: LanChatLine,
 ) {
-    append_chat_sent_at(renderer, frontend, match_state, process_assets, line, None);
+    append_chat_sent_at(
+        renderer,
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        rules,
+        process_assets,
+        strings,
+        line,
+        None,
+    );
 }
 
 /// [`append_chat`] for a line the WOL service sent at `sent_at` (Unix
@@ -512,8 +601,13 @@ pub(crate) fn append_chat(
 pub(crate) fn append_chat_sent_at(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     line: LanChatLine,
     sent_at: Option<u64>,
 ) {
@@ -522,15 +616,20 @@ pub(crate) fn append_chat_sent_at(
     if route == ShellRoute::Wol
         && crate::app::shell_wol::quick_match::page_open(frontend.wol.as_ref())
     {
-        crate::app::shell_wol::quick_match::append_line(frontend, renderer, line);
+        crate::app::shell_wol::quick_match::append_line(frontend, dialogs, renderer, line);
         return;
     }
     let setup = route == ShellRoute::NetworkSetup;
     append_chat_to(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules,
         process_assets,
+        strings,
         setup,
         !setup && route == ShellRoute::WolLobby,
         line,
@@ -539,24 +638,46 @@ pub(crate) fn append_chat_sent_at(
 }
 
 /// [`append_chat`] for a line of the game room's: VERA keeps a lobby
-/// visitor's room going hidden (docs/lobby-protocol.md "Visiting the lobby"),
+/// visitor's room going hidden (docs/en/lobby-protocol.md "Visiting the lobby"),
 /// and the line goes to its transcript, not to the lobby page on screen.
 pub(crate) fn append_room_chat(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     line: LanChatLine,
 ) {
-    append_room_chat_sent_at(renderer, frontend, match_state, process_assets, line, None);
+    append_room_chat_sent_at(
+        renderer,
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        rules,
+        process_assets,
+        strings,
+        line,
+        None,
+    );
 }
 
 /// [`append_room_chat`] for a line the WOL service sent at `sent_at`.
 pub(crate) fn append_room_chat_sent_at(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     line: LanChatLine,
     sent_at: Option<u64>,
 ) {
@@ -564,8 +685,13 @@ pub(crate) fn append_room_chat_sent_at(
         append_chat_to(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules,
             process_assets,
+            strings,
             true,
             false,
             line,
@@ -575,8 +701,13 @@ pub(crate) fn append_room_chat_sent_at(
         append_chat_sent_at(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules,
             process_assets,
+            strings,
             line,
             sent_at,
         );
@@ -589,16 +720,26 @@ pub(crate) fn append_room_chat_sent_at(
 pub(crate) fn append_wol_lobby_chat(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     line: LanChatLine,
     sent_at: Option<u64>,
 ) {
     append_chat_to(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules,
         process_assets,
+        strings,
         false,
         true,
         line,
@@ -609,8 +750,13 @@ pub(crate) fn append_wol_lobby_chat(
 fn append_chat_to(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     setup: bool,
     wol_lobby: bool,
     mut line: LanChatLine,
@@ -629,8 +775,13 @@ fn append_chat_to(
         let layout = crate::app::input::multiplayer_setup::layout(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules,
             process_assets,
+            strings,
         );
         (layout.chat_log, layout.page.scale, layout.chat_text_scale())
     } else if wol_lobby {
@@ -641,7 +792,7 @@ fn append_chat_to(
         let chat_log = layout.control_rect(crate::ui::wol_lobby::CHAT_LOG);
         (chat_log.unwrap_or_default(), layout.page.scale, 1.0)
     } else {
-        let layout = layout(&renderer.gpu, frontend.wide_menus);
+        let layout = layout(&renderer.gpu, shell_layout.wide());
         (
             layout.rect(CHAT_LOG).unwrap_or_default(),
             layout.page.scale,
@@ -650,13 +801,13 @@ fn append_chat_to(
     };
     let width = crate::ui::lan_shell::chat_wrap_width(rect, scale, text);
     let setup_page = setup.then(|| {
-        crate::app::shell_network_setup::dialog(frontend, match_state)
+        crate::app::shell_network_setup::dialog(frontend, shell_layout, match_state)
             .page()
             .dialog
     });
     let font = &renderer.bit_font;
     let measure = |units: &[u16]| font.text_width(&String::from_utf16_lossy(units)) as i32;
-    let controller = &mut frontend.shell_controller;
+    let controller = dialogs;
     // The transcript and its log's list, which keeps the view.
     let (chat, gui, list) = if let Some(page) = setup_page {
         let list = controller.control(page, crate::ui::multiplayer_setup::CHAT_LOG);
@@ -697,26 +848,34 @@ fn append_chat_to(
 pub(crate) fn report_error(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     key: &str,
 ) {
-    let text = process_assets.csf_label(key, key).encode_utf16().collect();
+    let text = strings.label(key, key).encode_utf16().collect();
     //5E2700 uses -1 for the ordinary yellow message color.
     append_chat(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules,
         process_assets,
+        strings,
         LanChatLine {
             text,
             color: u32::MAX,
         },
     );
-    App::play_shell_rules_sound(frontend, match_state, process_assets, sfx_player, |rules| {
-        rules.general.system_error_sound()
-    });
+    sounds.push(UiSound::SystemError);
 }
 
 /// What the lobby does for `action`. Create (stock BB) and Back return their
@@ -726,9 +885,15 @@ pub(crate) fn dispatch(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     action: LanLobbyAction,
 ) -> Option<ClientStep> {
     let name = frontend.multiplayer_shell_runtime.local_participant().name;
@@ -743,9 +908,15 @@ pub(crate) fn dispatch(
             platform,
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
-            sfx_player,
+            strings,
+            sounds,
         );
         if crate::app::lan_service::unavailable(platform, match_state) {
             if let Some(runtime) = frontend.lan.as_mut() {
@@ -757,7 +928,7 @@ pub(crate) fn dispatch(
     match action {
         // VERA's room limits are modal within BB (0x005DDBD0). Stock BB's
         // Create command goes straight to room setup.
-        LanLobbyAction::Create { observe: _ } if !frontend.native_shell_ui => {
+        LanLobbyAction::Create { observe: _ } if !shell_layout.native_controls() => {
             let limits = frontend.room_limits;
             frontend.lan.as_mut().expect("active BB").creating = true;
             let choices = crate::ui::room_limits::widgets(limits, ROOM_PLAYERS, ROOM_SPECTATORS);
@@ -771,16 +942,23 @@ pub(crate) fn dispatch(
             push_box(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 box_spec(&[OK, CANCEL]).children(choices).child(caption),
             );
             None
         }
-        LanLobbyAction::Create { observe: _ } => {
-            create(renderer, frontend, &mut match_state.session, &name)
-        }
+        LanLobbyAction::Create { observe: _ } => create(
+            renderer,
+            frontend,
+            dialogs,
+            shell_layout,
+            &mut match_state.session,
+            &name,
+        ),
         LanLobbyAction::Join { game_id, observe } => {
             match_state.session.take_network_room_return();
-            let reserved = reserved_names(process_assets);
+            let reserved = reserved_names(strings);
             let error = join_error(
                 &frontend.lan.as_ref().expect("active BB").lobby,
                 &name,
@@ -796,9 +974,18 @@ pub(crate) fn dispatch(
                 report_error(
                     renderer,
                     frontend,
+                    dialogs,
+                    shell_layout,
+                    maps,
                     match_state,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
                     process_assets,
-                    sfx_player,
+                    strings,
+                    sounds,
                     key,
                 );
             } else if let Some(game_id) = game_id {
@@ -819,7 +1006,11 @@ pub(crate) fn dispatch(
         LanLobbyAction::Back => Some(ClientStep::Leave(
             shell_transition::ShellSlideKind::LanLobby,
             Box::new(|state: &mut AppState| {
-                App::commit_lan_back(&mut state.frontend, &mut state.match_state)
+                App::commit_lan_back(
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &mut state.match_state,
+                )
             }),
         )),
         LanLobbyAction::ObserverChanged(value) => {
@@ -852,8 +1043,17 @@ pub(crate) fn dispatch(
             append_chat(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 process_assets,
+                strings,
                 LanChatLine {
                     text: display,
                     // `0x005DDEB9..0x005DDECA`: the echo uses `[0x7EEF44]`;
@@ -885,9 +1085,15 @@ pub(crate) fn dispatch(
 pub(crate) fn service_event(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     event: LanServiceEvent,
 ) {
     if frontend.shell_route != ShellRoute::LanLobby {
@@ -904,9 +1110,18 @@ pub(crate) fn service_event(
                 discovery_notice(
                     renderer,
                     frontend,
+                    dialogs,
+                    shell_layout,
+                    maps,
                     match_state,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
                     process_assets,
-                    sfx_player,
+                    strings,
+                    sounds,
                     &name,
                     open,
                     new_record,
@@ -922,7 +1137,19 @@ pub(crate) fn service_event(
                     .expect("active BB")
                     .select_game(&name, game_id, change);
             }
-            rejoin_host(renderer, frontend, match_state, process_assets, sfx_player);
+            rejoin_host(
+                renderer,
+                frontend,
+                dialogs,
+                shell_layout,
+                maps,
+                match_state,
+                rules_source,
+                shell_rules,
+                process_assets,
+                strings,
+                sounds,
+            );
         }
         LanServiceEvent::Players { game_id, players } => {
             if runtime.lobby.selected_game().map(|game| game.id) == game_id {
@@ -942,13 +1169,22 @@ pub(crate) fn service_event(
             report_error(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 process_assets,
-                sfx_player,
+                strings,
+                sounds,
                 "TXT_REQUEST_DENIED",
             );
             if let Some(message) = message {
-                show_modal(renderer, frontend, message);
+                show_modal(renderer, frontend, dialogs, shell_layout, message);
             }
             // VERA: the host compared the rules hash, and retail's text for
             // it sends the player to Westwood. Say what this game changes.
@@ -1014,13 +1250,19 @@ pub(crate) fn join_accepted(
 fn rejoin_host(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
 ) {
     let observe = frontend.multiplayer_shell_runtime.lan_observer();
     let name = frontend.multiplayer_shell_runtime.local_participant().name;
-    let name_error = join_name_error(&name, &reserved_names(process_assets));
+    let name_error = join_name_error(&name, &reserved_names(strings));
     let Some(end) = frontend.lan.as_mut().and_then(|runtime| {
         runtime.rejoin_host(
             &mut match_state.session,
@@ -1037,9 +1279,18 @@ fn rejoin_host(
             return report_error(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 process_assets,
-                sfx_player,
+                strings,
+                sounds,
                 key,
             );
         }
@@ -1048,8 +1299,13 @@ fn rejoin_host(
     append_chat(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         process_assets,
+        strings,
         LanChatLine {
             text: text.encode_utf16().collect(),
             color: u32::MAX,
@@ -1073,9 +1329,14 @@ fn discovery_notices(old: &[LanGameRow], incoming: &[LanGameRow]) -> Vec<(String
 fn discovery_notice(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     name: &str,
     open: bool,
     new_record: bool,
@@ -1086,35 +1347,36 @@ fn discovery_notice(
         "TXT_GAME_NOW_IN_PROGRESS"
     };
     let text = crate::assets::csf_file::format_csf(
-        &process_assets.csf_label(key, key),
+        &strings.label(key, key),
         &[crate::assets::csf_file::CsfArg::Str(name)],
     );
-    let play = |frontend: &FrontendState, sfx_player: &mut Option<SfxPlayer>| {
-        App::play_shell_rules_sound(frontend, match_state, process_assets, sfx_player, |rules| {
-            if open {
-                rules.general.game_forming_sound()
-            } else {
-                rules.general.game_closed_sound()
-            }
-        });
+    let sound = if open {
+        UiSound::GameForming
+    } else {
+        UiSound::GameClosed
     };
     // Existing-row transitions play5E030A before chat5E031E; new open ads
     // append5E04C1 before playing5E04E0. Both run only in membership0/1 (BB).
     if !new_record {
-        play(frontend, sfx_player);
+        sounds.push(sound);
     }
     append_chat(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules,
         process_assets,
+        strings,
         LanChatLine {
             text: text.encode_utf16().collect(),
             color: u32::MAX,
         },
     );
     if new_record {
-        play(frontend, sfx_player);
+        sounds.push(sound);
     }
 }
 
@@ -1124,6 +1386,8 @@ fn discovery_notice(
 fn create(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     session: &mut MatchSession,
     name: &str,
 ) -> Option<ClientStep> {
@@ -1138,7 +1402,7 @@ fn create(
             .expect("active BB")
             .lobby
             .set_enabled(true);
-        show_modal(renderer, frontend, key);
+        show_modal(renderer, frontend, dialogs, shell_layout, key);
         None
     } else {
         Some(ClientStep::Leave(
@@ -1154,17 +1418,19 @@ fn create(
 fn close_create_box(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     session: &mut MatchSession,
     confirmed: bool,
 ) -> Option<ClientStep> {
     let runtime = frontend.lan.as_mut().filter(|runtime| runtime.creating)?;
     runtime.creating = false;
-    let limits = room_limits(frontend);
-    frontend.shell_controller.pop();
+    let limits = room_limits(frontend, dialogs);
+    dialogs.pop();
     if confirmed {
         frontend.room_limits = limits;
         let name = frontend.multiplayer_shell_runtime.local_participant().name;
-        return create(renderer, frontend, session, &name);
+        return create(renderer, frontend, dialogs, shell_layout, session, &name);
     }
     if let Some(runtime) = frontend.lan.as_mut() {
         runtime.lobby.set_enabled(true);
@@ -1172,12 +1438,12 @@ fn close_create_box(
     None
 }
 
-fn acknowledge(frontend: &mut FrontendState) {
+fn acknowledge(frontend: &mut FrontendState, dialogs: &mut DialogController) {
     if let Some(runtime) = frontend.lan.as_mut() {
         runtime.modal = None;
         runtime.modal_body = None;
     }
-    frontend.shell_controller.pop();
+    dialogs.pop();
 }
 
 /// VERA's Esc menu (`app::shell_menu`): the create box and notices keep Esc.
@@ -1186,7 +1452,9 @@ pub(crate) fn leaves_escape(lan: Option<&LanShellRuntime>) -> bool {
 }
 
 pub(crate) fn key(state: &mut AppState, event: &KeyEvent) {
-    if event.state.is_pressed() && !shell_transition::blocks_shell_input(&state.frontend) {
+    if event.state.is_pressed()
+        && !shell_transition::blocks_shell_input(&state.frontend, &state.exit)
+    {
         let code = match event.physical_key {
             PhysicalKey::Code(code) => Some(code),
             _ => None,
@@ -1202,11 +1470,14 @@ pub(crate) fn key(state: &mut AppState, event: &KeyEvent) {
 pub(crate) fn ime_chat_rect(
     gpu: &GpuContext,
     frontend: &FrontendState,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
+    exit: &crate::app::process_exit::ProcessExit,
 ) -> Option<crate::ui::shell::geom::RectPx> {
     let routed = frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
         && frontend.shell_route == ShellRoute::LanLobby
-        && !shell_transition::blocks_shell_input(frontend);
-    let chat = frontend.shell_controller.focused_control(PAGE.dialog) == Some(CHAT);
+        && !shell_transition::blocks_shell_input(frontend, exit);
+    let chat = dialogs.focused_control(PAGE.dialog) == Some(CHAT);
     frontend
         .lan
         .as_ref()
@@ -1214,7 +1485,7 @@ pub(crate) fn ime_chat_rect(
             routed && runtime.modal.is_none() && !runtime.creating && runtime.lobby.enabled && chat
         })
         .map(|_| {
-            let layout = layout(gpu, frontend.wide_menus);
+            let layout = layout(gpu, shell_layout.wide());
             layout.chat_text().unwrap_or_default()
         })
 }
@@ -1227,11 +1498,13 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
     if runtime.creating || runtime.modal.is_some() {
         if let Some(key) = code.and_then(|code| crate::ui::shell::controller::gui_key(code, false))
         {
-            sync_gui(&state.renderer, &mut state.frontend);
-            state
-                .frontend
-                .shell_controller
-                .on_input(vera20k_gui::InputEvent::Key(key));
+            sync_gui(
+                &state.renderer,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+            );
+            state.dialogs.on_input(vera20k_gui::InputEvent::Key(key));
             handle_events(state);
         }
         return;
@@ -1240,21 +1513,50 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
     if code == Some(KeyCode::Escape) {
         return;
     }
-    sync_gui(&state.renderer, &mut state.frontend);
+    sync_gui(
+        &state.renderer,
+        &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
+    );
     let Some(runtime) = state.frontend.lan.as_mut() else {
         return;
     };
-    let controller = &mut state.frontend.shell_controller;
+    let controller = &mut state.dialogs;
     let actions = crate::ui::lan_shell::key(controller, &mut runtime.lobby, code, text);
     for action in actions {
+        let mut sounds = UiSounds::default();
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         let step = dispatch(
             &state.platform,
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.process_assets,
-            &mut state.audio.sfx_player,
+            &state.strings,
+            &mut sounds,
             action,
+        );
+        play_ui_sounds(
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
+            &mut state.audio.sfx_player,
+            sounds,
         );
         if let Some(step) = step {
             App::apply_step(state, step);
@@ -1267,8 +1569,13 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
 /// rows, selections and tops (the chat log's follows new lines), the edits'
 /// view of their caret, the observer box and whether the page takes input;
 /// and the box over it, if any, on its layout.
-pub(crate) fn sync_gui(renderer: &RendererState, frontend: &mut FrontendState) {
-    let layout = layout(&renderer.gpu, frontend.wide_menus);
+pub(crate) fn sync_gui(
+    renderer: &RendererState,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+) {
+    let layout = layout(&renderer.gpu, shell_layout.wide());
     let create = create_box_layout(&renderer.gpu);
     let (width, height) = (
         renderer.render_width(&frontend.screen) as i32,
@@ -1279,7 +1586,7 @@ pub(crate) fn sync_gui(renderer: &RendererState, frontend: &mut FrontendState) {
     let Some(runtime) = frontend.lan.as_mut() else {
         return;
     };
-    let controller = &mut frontend.shell_controller;
+    let controller = dialogs;
     let (Some(root), boxed) = (controller.root_in(PAGE.dialog), controller.root_in(MODAL)) else {
         return;
     };
@@ -1356,8 +1663,8 @@ pub(crate) fn sync_gui(renderer: &RendererState, frontend: &mut FrontendState) {
 }
 
 /// The limits VERA's Create Game box shows.
-pub(crate) fn room_limits(frontend: &FrontendState) -> RoomLimits {
-    let controller = &frontend.shell_controller;
+pub(crate) fn room_limits(frontend: &FrontendState, dialogs: &DialogController) -> RoomLimits {
+    let controller = dialogs;
     let (gui, root) = (controller.gui(), controller.root_in(MODAL));
     root.map_or(frontend.room_limits, |root| RoomLimits {
         players: page::int(gui, root, ROOM_PLAYERS, Prop::Pos).unwrap_or_default() as u8,
@@ -1379,29 +1686,41 @@ fn on_top(controller: &DialogController) -> bool {
 }
 
 pub(crate) fn cursor_moved(state: &mut AppState) {
-    sync_gui(&state.renderer, &mut state.frontend);
+    sync_gui(
+        &state.renderer,
+        &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
+    );
     let (x, y) = state.match_state.input.cursor_px();
-    state.frontend.shell_controller.on_pointer_move(x, y);
+    state.dialogs.on_pointer_move(x, y);
     handle_events(state);
 }
 
 pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
-    if button != MouseButton::Left || shell_transition::blocks_shell_input(&state.frontend) {
+    if button != MouseButton::Left
+        || shell_transition::blocks_shell_input(&state.frontend, &state.exit)
+    {
         return;
     }
-    sync_gui(&state.renderer, &mut state.frontend);
+    sync_gui(
+        &state.renderer,
+        &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
+    );
     let (x, y) = state.match_state.input.cursor_px();
     // VERA's send key: a platform without Enter sends from the chat box.
     if pressed
-        && layout(&state.renderer.gpu, state.frontend.wide_menus)
-            .with_touch_send(state.platform.touch_send)
+        && layout(&state.renderer.gpu, state.shell_layout.wide())
+            .with_touch_send(state.platform.touch_send())
             .chat_send()
             .is_some_and(|rect| rect.contains(x, y))
     {
         key_press(state, Some(KeyCode::Enter), None);
         return;
     }
-    let controller = &mut state.frontend.shell_controller;
+    let controller = &mut state.dialogs;
     if !pressed {
         controller.on_pointer_up(x, y);
         return handle_events(state);
@@ -1418,9 +1737,15 @@ fn lobby_command(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     id: u16,
 ) -> Option<ClientStep> {
     let observer = frontend.multiplayer_shell_runtime.lan_observer();
@@ -1432,9 +1757,15 @@ fn lobby_command(
         platform,
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
-        sfx_player,
+        strings,
+        sounds,
         action,
     )
 }
@@ -1443,12 +1774,20 @@ fn lobby_command(
 /// then what it does.
 fn handle_events(state: &mut AppState) {
     // The games and players lists play their own GenericClick.
-    let events = App::shell_page_events(
-        &mut state.frontend,
-        &state.match_state,
-        &state.process_assets,
+    let mut sounds = UiSounds::default();
+    let events = App::shell_page_events(&mut state.dialogs, &mut sounds, false);
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
-        false,
+        sounds,
     );
     if events.is_empty() {
         return;
@@ -1464,6 +1803,8 @@ fn handle_events(state: &mut AppState) {
                 let step = close_create_box(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &mut state.match_state.session,
                     event == PageEvent::Activated(OK),
                 );
@@ -1471,17 +1812,41 @@ fn handle_events(state: &mut AppState) {
                     App::apply_step(state, step);
                 }
             }
-            PageEvent::Activated(OK) => acknowledge(&mut state.frontend),
+            PageEvent::Activated(OK) => acknowledge(&mut state.frontend, &mut state.dialogs),
             PageEvent::Activated(id)
             | PageEvent::Toggled(id @ (OBSERVER_TOGGLE | OBSERVER_IMAGE), _) => {
+                let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 let step = lobby_command(
                     &state.platform,
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &state.strings,
+                    &mut sounds,
                     id,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
                 if let Some(step) = step {
                     App::apply_step(state, step);
@@ -1498,25 +1863,55 @@ fn handle_events(state: &mut AppState) {
                     .then(|| runtime.lobby.activate(JOIN, observer))
                     .flatten();
                 for action in selection.into_iter().chain(join) {
+                    let mut sounds = UiSounds::default();
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     let step = dispatch(
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &state.maps,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
-                        &mut state.audio.sfx_player,
+                        &state.strings,
+                        &mut sounds,
                         action,
+                    );
+                    play_ui_sounds(
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
+                        &mut state.audio.sfx_player,
+                        sounds,
                     );
                     if let Some(step) = step {
                         App::apply_step(state, step);
                     }
                 }
-                App::play_page_cue(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
-                    PageCue::ListClick,
+                    UiSound::GenericClick.into(),
                 );
             }
             // A double-click's second press only notifies LBN_DBLCLK
@@ -1531,12 +1926,18 @@ fn handle_events(state: &mut AppState) {
                     .as_mut()
                     .is_some_and(|runtime| runtime.lobby.select_player(row as usize))
                 {
-                    App::play_page_cue(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                    play_ui_sounds(
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
-                        PageCue::ListClick,
+                        UiSound::GenericClick.into(),
                     );
                 }
             }
@@ -1564,18 +1965,45 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
             .requests
             .push(LanServiceRequest::CancelJoin { game_id });
         // Native reports a timeout as a denial; VERA says nothing answered.
-        let key = if state.frontend.native_shell_ui {
+        let key = if state.shell_layout.native_controls() {
             "TXT_REQUEST_DENIED"
         } else {
             "VERA:LanJoinNoAnswer"
         };
+        let mut sounds = UiSounds::default();
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         report_error(
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
-            &mut state.audio.sfx_player,
+            &state.strings,
+            &mut sounds,
             key,
+        );
+        play_ui_sounds(
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
+            &mut state.audio.sfx_player,
+            sounds,
         );
     }
     let deadline = state
@@ -1586,10 +2014,10 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
         .as_ref()
         .filter(|request| !request.canceling)
         .map(|request| request.expires);
-    if !on_top(&state.frontend.shell_controller) {
+    if !on_top(&state.dialogs) {
         return deadline;
     }
-    let repeat = state.frontend.shell_controller.poll();
+    let repeat = state.dialogs.poll();
     handle_events(state);
     deadline.into_iter().chain(repeat).min()
 }

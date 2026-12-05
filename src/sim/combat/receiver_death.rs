@@ -4,6 +4,7 @@
 //! `0x00737C90` and `0x00442230`).
 
 use super::*;
+use crate::sim::ares_rubble::ares_destroy_into_rubble;
 use crate::sim::ares_tiberium::ares_spill_tiberium;
 use crate::sim::ares_tiberium::ares_tiberium_remains;
 use crate::sim::combat::unit_damage_response::drop_unit_cargo_crate;
@@ -41,10 +42,20 @@ pub(crate) fn handle_death(
         if !run.handled_deaths.contains(&dead_id) {
             run.handled_deaths.push(dead_id);
         }
-        let Some(plan) = super::super::death_plan::death_plan(world, rules, dead_id, damage_events)
-        else {
+        let Some((native, ask)) = super::super::death_plan::death_plan(
+            &world.substrate.entities,
+            &world.interner,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            &world.trigger_runtime,
+            rules,
+            dead_id,
+            damage_events,
+        ) else {
             continue;
         };
+        let answer = ask.and_then(|ask| world.decide(rules, ask).answer);
+        let plan = super::super::death_plan::decided_death_plan(native, rules, answer);
         plans.push((dead_id, plan));
         let dead_info = world.substrate.entities.get(dead_id).map(|e| {
             if e.category() == EntityCategory::Structure {
@@ -298,11 +309,13 @@ pub(crate) fn handle_death(
                 if explodes && callbacks_enabled(&world.receiver_fixture) {
                     let attacker =
                         killing_attacker(&world.substrate.entities, damage_events, dead_id);
-                    world.kill_passengers(
+                    crate::sim::world::kill_passengers(
+                        &mut world.substrate.call_follow_ups,
                         dead_id,
                         attacker,
                         crate::sim::world::UninitContext::new(rules).with_effects(run.effects()),
                     );
+                    world.apply_call_follow_ups(rules, run.effects());
                 }
                 // `Fire_Death_Weapon(0)` (`0x0070266D`): its bullet
                 // detonates here, inside this ReceiveDamage, through the
@@ -930,7 +943,31 @@ fn finish_concrete_death(
                     ignore_defenses,
                     &mut effects.explosion_effects,
                     |world, request| {
-                        commit_smudges(world, rules, overlay_registry, vec![request], deferred);
+                        commit_smudges(
+                            &mut world.substrate.next_stable_object_id,
+                            &world.substrate.occupancy,
+                            &world.substrate.raw_cell_occupation,
+                            &world.substrate.entities,
+                            &mut world.substrate.call_follow_ups,
+                            &world.terrain_objects,
+                            &world.ore_growth_config,
+                            &mut world.ore_growth_state,
+                            &world.object_placement_scope,
+                            &mut world.scenario_rng,
+                            &mut world.native_unique_ids,
+                            &world.receiver_fixture,
+                            &mut world.map,
+                            &mut world.dirty_cells,
+                            world.session.binary_frame(),
+                            rules,
+                            overlay_registry,
+                            vec![request],
+                            deferred,
+                        );
+                        world.apply_call_follow_ups(
+                            rules,
+                            &mut crate::sim::world::FrameEffects::default(),
+                        );
                     },
                     frame_effects,
                 );
@@ -939,12 +976,15 @@ fn finish_concrete_death(
                     // before SpawnSurvivors, the building turns into its
                     // Rubble.Destroyed.
                     if rules.ares() {
-                        world.ares_destroy_into_rubble(
+                        ares_destroy_into_rubble(
+                            &world.substrate.entities,
+                            &mut world.substrate.call_follow_ups,
+                            &world.interner,
                             dead_id,
                             rules,
-                            overlay_registry,
-                            frame_effects,
+                            overlay_registry.is_some(),
                         );
+                        world.apply_call_follow_ups(rules, frame_effects);
                     }
                     let deferred = &mut effects.smudge_spawn_requests;
                     world.spawn_building_survivors(
@@ -953,11 +993,29 @@ fn finish_concrete_death(
                         dead_id,
                         |world, (cell_rx, cell_ry)| {
                             commit_smudges(
-                                world,
+                                &mut world.substrate.next_stable_object_id,
+                                &world.substrate.occupancy,
+                                &world.substrate.raw_cell_occupation,
+                                &world.substrate.entities,
+                                &mut world.substrate.call_follow_ups,
+                                &world.terrain_objects,
+                                &world.ore_growth_config,
+                                &mut world.ore_growth_state,
+                                &world.object_placement_scope,
+                                &mut world.scenario_rng,
+                                &mut world.native_unique_ids,
+                                &world.receiver_fixture,
+                                &mut world.map,
+                                &mut world.dirty_cells,
+                                world.session.binary_frame(),
                                 rules,
                                 overlay_registry,
                                 vec![SmudgeSpawnRequest::BuildingSurvivor { cell_rx, cell_ry }],
                                 deferred,
+                            );
+                            world.apply_call_follow_ups(
+                                rules,
+                                &mut crate::sim::world::FrameEffects::default(),
                             );
                         },
                         frame_effects,
@@ -967,11 +1025,13 @@ fn finish_concrete_death(
                     // occupants use their independent vector at44263B above.
                     let attacker =
                         killing_attacker(&world.substrate.entities, damage_events, dead_id);
-                    world.kill_passengers(
+                    crate::sim::world::kill_passengers(
+                        &mut world.substrate.call_follow_ups,
                         dead_id,
                         attacker,
                         crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
                     );
+                    world.apply_call_follow_ups(rules, frame_effects);
                     // Ares 3.0 10017130 (hook 0x441F2C): the Foots on the
                     // foundation leave the rubble.
                     if rules.ares() {

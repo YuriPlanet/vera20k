@@ -9,7 +9,6 @@ use crate::rules::object_type::{FactoryType, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
-use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
 use crate::sim::ares_firestorm::FirestormHouses;
@@ -26,6 +25,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
+use crate::sim::world::WorldMap;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::gated::DebugTools;
 
@@ -497,32 +497,20 @@ fn naval_rally_walk_candidate(
 
 /// Naval ExitObject's selected Cell goes through the same concrete Unlimbo
 /// boundary as every Unit constructor; there is no production +1AC port.
-pub(super) fn unlimbo_held_naval_unit(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    stable_id: u64,
+/// Answers the Cell's GetCoords (`0x00486840`), where the caller unlimbos the
+/// unit ([`Simulation::reveal_constructed_object_at_coord_with_overlay_context`]).
+#[must_use = "unlimbo the unit there"]
+pub(super) fn held_naval_unit_coord(
+    map: &WorldMap,
     cell: (u16, u16),
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    effects: &mut FrameEffects<'_>,
-) -> Option<u64> {
-    // The selected Cell's GetCoords (`0x00486840`).
-    let coord = crate::sim::movement::target_cell_coord(
+) -> crate::sim::components::DriveCoord {
+    crate::sim::movement::target_cell_coord(
         cell.0,
         cell.1,
-        sim.map
-            .resolved_terrain
+        map.resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
             .as_ref(),
-    );
-    sim.reveal_constructed_object_at_coord_with_overlay_context(
-        stable_id,
-        coord,
-        0x40,
-        crate::sim::world::PlacementEvidence::EvaluateMark,
-        rules,
-        overlay_registry,
-        effects,
     )
 }
 
@@ -757,12 +745,14 @@ mod tests {
         let stable_id = sim
             .create_production_object_limbo_at_height("DEST", "Americans", 8, 8, 0x40, 3, &rules)
             .unwrap();
+        let coord = held_naval_unit_coord(&sim.map, (8, 8));
         assert_eq!(
-            unlimbo_held_naval_unit(
-                &mut sim,
-                &rules,
+            sim.reveal_constructed_object_at_coord_with_overlay_context(
                 stable_id,
-                (8, 8),
+                coord,
+                0x40,
+                crate::sim::world::PlacementEvidence::EvaluateMark,
+                &rules,
                 None,
                 &mut crate::sim::world::FrameEffects::default()
             ),

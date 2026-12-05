@@ -1,13 +1,8 @@
-//! The RFC 0001 0.0.22 control points and the step-one gaps on a retail
-//! map: what `has_kind` lists, `FatalDamage` and `ExperienceGained` on a
-//! kill without a damage commit, `TargetChanged` at the class setter,
-//! `Promoted` at the rank sample, `Detonated` after a GI's shot, stock
-//! `SpiedBy`/`ThievedBy` and the garrison exit events at their raises, the
-//! `DamageIncoming`, `DestinationSet` and `FireAllowed` decisions, the
-//! Jumpjet speed factor, an `ImmunityFlags` override at the radiation gate,
-//! a standing GI's `DeployAllowed` refusal, `Crushed` and a `CrushAllowed`
-//! refusal, the `Retaliate` request and its refusal, `Cloaked`/`Decloaked`
-//! through the cloak modifiers, and Fly's and Rocket's speed factor.
+//! The RFC 0001 0.0.22 control points and module modifiers on a retail
+//! map: `FatalDamage` on a kill without a damage commit, `TargetChanged` at
+//! the class setter, the Jumpjet speed factor, `AttachAnim` held for its
+//! frames or until detached, the tint modifiers, `ImageOverride`, and the
+//! variable declarations a world copy keeps.
 
 use vera20k_wasm_ext::triggers::{EVENT_FATAL_DAMAGE, EVENT_TARGET_CHANGED};
 

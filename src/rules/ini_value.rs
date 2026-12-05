@@ -156,6 +156,18 @@ const ACTION_NAMES: [&str; 73] = [
     "PsychicReveal",
 ];
 
+/// NPatch Extended's own `Action=` names, which its `ReadAction474EE0`
+/// replacement accepts beside gamemd's 73: the patch keys them by its
+/// `[MouseCursors]` entries, so `NewIronCurtain` and friends name an animated
+/// cursor, not a stock action.
+///
+/// Kept verbatim rather than folded onto the stock name: the armed type's
+/// `Action=` is also the string the release lookup matches, so both sides must
+/// spell the action the same way (see `special_place_type` in
+/// `app/input/commands.rs`). Retail rules contain none of these names.
+pub(crate) const NPATCH_ACTION_NAMES: [&str; 3] =
+    ["NewIronCurtain", "NewChronoSphere", "NewChronoWarp"];
+
 /// AbstractType_From_Name40DCE0's compiled table at816EE0, read from Steam
 /// gamemd. Values are explicit: Temporal precedes RadSite in
 /// the name table but their RTTI values are70 and69, respectively.
@@ -308,16 +320,16 @@ impl IniSection {
     /// This projection keeps an absent constructor value as Option::None and
     /// returns canonical names for actual reads, including action0's "None".
     pub(crate) fn read_action_name(&self, key: &str) -> Option<&'static str> {
-        self.read_action_name_with(key, None)
+        self.read_action_name_with(key, &[])
     }
 
-    /// [`Self::read_action_name`] that also knows `extra`, an action past
+    /// [`Self::read_action_name`] that also knows `extra`, actions past
     /// gamemd's table (a VERA type's own action, such as Tiberian Sun's
-    /// IonCannon).
+    /// IonCannon, or a patch's [`NPATCH_ACTION_NAMES`]).
     pub(crate) fn read_action_name_with(
         &self,
         key: &str,
-        extra: Option<&'static str>,
+        extra: &[&'static str],
     ) -> Option<&'static str> {
         self.fold_rules_values(key, None, |_, raw| {
             let name = strtrim_ascii(truncate_native_bytes(raw, 0x1f));
@@ -325,7 +337,7 @@ impl IniSection {
                 ACTION_NAMES
                     .iter()
                     .copied()
-                    .chain(extra)
+                    .chain(extra.iter().copied())
                     .find(|candidate| candidate.eq_ignore_ascii_case(name))
                     .unwrap_or(ACTION_NAMES[0]),
             )
@@ -354,7 +366,16 @@ impl IniSection {
     /// frames11/12 index the adjacent Ammo/Tiberium names on the next pass;
     /// neither name belongs to the11-entry pip scan. Original executable:
     /// procedural_drawing_oracle/passenger_pips.json/read_pip.
+    #[cfg(test)]
     pub(crate) fn read_pip(&self, key: &str, current: u32) -> u32 {
+        self.read_pip_with(key, current, false)
+    }
+
+    /// Read a pip with the per-game NPatch fix-chain answer. NPatch
+    /// keeps the current frame when this pass holds neither the key nor an
+    /// empty value; a held name still scans and an unknown name still returns
+    /// 1. Ares's reader wins before either behavior.
+    pub(crate) fn read_pip_with(&self, key: &str, current: u32, npatch_fixes: bool) -> u32 {
         const PIPS: [(&str, u32); 11] = [
             ("green", 1),
             ("yellow", 2),
@@ -385,6 +406,20 @@ impl IniSection {
         // Constructor1/7 and every mapped frame close over indices0..=12.
         // The adjacent literal pointers are original81B9B0/81B9B8; their
         // unrelated numeric table values must not become pip return values.
+        // NPATCH (NPExt changelog item 88, issue #2929): a keyless pass keeps
+        // the current frame instead of deriving the default name from the
+        // retained frame's slot in the adjacent array.
+        if npatch_fixes {
+            let Some(name) = self.read_name(key, 0x20) else {
+                return current;
+            };
+            return PIPS
+                .iter()
+                .find_map(|&(candidate, frame)| {
+                    candidate.eq_ignore_ascii_case(name).then_some(frame)
+                })
+                .unwrap_or(1);
+        }
         let default = match current {
             11 => "Ammo",
             12 => "Tiberium",
@@ -878,7 +913,6 @@ impl IniSection {
     /// `Parser<BYTE,3>` at `src/Utilities/TemplateDef.h`): a comma-separated
     /// `R,G,B` needs all three channels inside `0..=255`. Absent, empty and
     /// rejected text keep the current color.
-    #[cfg(feature = "phobos")]
     pub(crate) fn read_phobos_color(&self, key: &str, current: [u8; 3]) -> [u8; 3] {
         self.read_string_with(key, 2048, current, |current, raw| {
             parse_phobos_color(raw).unwrap_or(current)
@@ -887,7 +921,6 @@ impl IniSection {
 
     /// Phobos `Nullable<ColorStruct>`: the clearing tokens of
     /// [`Self::read_phobos_nullable_with`], then [`parse_phobos_color`].
-    #[cfg(feature = "phobos")]
     pub(crate) fn read_phobos_nullable_color(
         &self,
         key: &str,
@@ -2030,7 +2063,6 @@ pub(crate) fn parse_ares_int(value: &str) -> Option<i32> {
 /// Phobos `Parser<BYTE,3>::Parse`: three comma-separated channels, each
 /// converted with the `BYTE` scan that rejects values above 255. All three
 /// must convert; otherwise no color is produced.
-#[cfg(feature = "phobos")]
 fn parse_phobos_color(value: &str) -> Option<[u8; 3]> {
     let mut channels = [0i32; 3];
     (scan_int_fields(value, &mut channels) == 3

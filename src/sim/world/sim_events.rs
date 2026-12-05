@@ -753,10 +753,18 @@ impl SimSoundEvent {
         sound_id: SoundName,
         coordinate: crate::sim::anim_class::AnimWorldCoord,
     ) -> Self {
+        Self::voc_at_world_coord_for(sound_id, coordinate, None)
+    }
+
+    pub(crate) fn voc_at_world_coord_for(
+        sound_id: SoundName,
+        coordinate: crate::sim::anim_class::AnimWorldCoord,
+        audible_to: Option<[InternedId; 2]>,
+    ) -> Self {
         let (rx, ry, sub_x, sub_y, _) = coordinate.to_cell_sub_z();
         Self::VocAt {
             sound_id,
-            audible_to: None,
+            audible_to,
             rx,
             ry,
             sub_x,

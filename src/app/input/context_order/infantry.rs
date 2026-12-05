@@ -113,22 +113,17 @@ pub(super) fn infantry_attack_action_with(
     // `CanC4` for a building and to targetable for every other kind, while
     // `InvisibleInGame` still refuses a building.
     if weapon.mig_attack_cursor {
-        #[cfg(feature = "phobos")]
         let air_strike = target.is_some_and(|target| {
             sim.interner()
                 .object_type(target.type_ref(), rules)
                 .is_some_and(|object| {
                     let building = target.category() == EntityCategory::Structure;
-                    object.allows_airstrike(building) && !(building && object.invisible_in_game)
+                    if rules.phobos() {
+                        object.allows_airstrike(building) && !(building && object.invisible_in_game)
+                    } else {
+                        building && object.can_c4 && !object.invisible_in_game
+                    }
                 })
-        });
-        #[cfg(not(feature = "phobos"))]
-        let air_strike = target.is_some_and(|target| {
-            target.category() == EntityCategory::Structure
-                && sim
-                    .interner()
-                    .object_type(target.type_ref(), rules)
-                    .is_some_and(|building| building.can_c4 && !building.invisible_in_game)
         });
         return Some(if air_strike {
             InfantryAttackAction::AirStrike
@@ -281,10 +276,7 @@ pub(super) fn disarm_bomb_engineers(
     target: u64,
     player: InternedId,
 ) -> Vec<u64> {
-    let bombed = sim
-        .entities()
-        .get(target)
-        .is_some_and(|entity| entity.bomb().is_some());
+    let bombed = sim.has_bomb(target);
     // Ares InfantryClass_GetActionOnObject2 (10056C00, hook 0x51E488) skips
     // a bomb that is not `IvanBomb.Detachable`.
     if !bombed || !sim.bomb_detachable(target, rules) || !sim.bomb_seen_by(target, player) {
@@ -414,7 +406,7 @@ pub(super) fn friendly_ivans(
 ) -> Vec<(u64, FriendlyIvanAction)> {
     let bombable = sim.entities().get(target).is_some_and(|entity| {
         let obj = sim.interner().object_type(entity.type_ref(), rules);
-        !ivan_bomb_refused(entity, obj)
+        !ivan_bomb_refused(entity, obj, sim.has_bomb(target))
     });
     let control = sim.control_projection();
     selected
@@ -496,8 +488,9 @@ pub(in crate::app::input) fn ares_ivan_grinds(
 pub(crate) fn ivan_bomb_refused(
     target: &crate::sim::game_entity::GameEntity,
     target_obj: Option<&crate::rules::object_type::ObjectType>,
+    bombed: bool,
 ) -> bool {
-    target.bomb().is_some() || !target_obj.is_some_and(|o| o.bombable)
+    bombed || !target_obj.is_some_and(|o| o.bombable)
 }
 
 /// [`ivan_bomb_refused`] for any object under the cursor, a Terrain object
@@ -511,7 +504,11 @@ pub(crate) fn ivan_bomb_object_refused(
     target_id: u64,
 ) -> bool {
     if let Some(target) = sim.entities().get(target_id) {
-        return ivan_bomb_refused(target, sim.interner().object_type(target.type_ref(), rules));
+        return ivan_bomb_refused(
+            target,
+            sim.interner().object_type(target.type_ref(), rules),
+            sim.has_bomb(target_id),
+        );
     }
     !sim.terrain_objects().get(target_id).is_some_and(|terrain| {
         rules
@@ -593,8 +590,9 @@ pub(super) fn shot_is_illegal(
             }
         });
     !infiltrate_arm
-        && sim
-            .effective_shared_cell_dummy()
-            .detached(|| sim.selected_weapon_fire_error(rules, actor_id, *target, true))
-            == crate::sim::combat::fire_error::FireError::Illegal
+        && sim.effective_shared_cell_dummy().detached(|| {
+            sim.selected_warhead_type_immune(rules, actor_id, target_id)
+                || sim.selected_weapon_fire_error(rules, actor_id, *target, true)
+                    == crate::sim::combat::fire_error::FireError::Illegal
+        })
 }

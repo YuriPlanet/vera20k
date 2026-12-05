@@ -18,7 +18,7 @@
 //! - Part of rules/ — no dependencies on sim/, render/, ui/, etc.
 
 use crate::rules::ini_parser::IniSection;
-use crate::rules::ini_value::truncate_native_bytes;
+use crate::rules::ini_value::{NPATCH_ACTION_NAMES, truncate_native_bytes};
 
 /// `SuperWeaponTypeClass` constructor recharge, `0x1194` frames (5 minutes)
 /// at `0x006CE5E9`.
@@ -81,7 +81,7 @@ pub enum SuperWeaponKind {
     /// `DropPod.Types` units around the cell in drop pods
     /// (`sim::superweapon::drop_pod`).
     DropPod,
-    /// Tiberian Sun `Type=IonCannon` (docs/ts-ion-cannon.md), a VERA feature:
+    /// Tiberian Sun `Type=IonCannon` (docs/en/ts-ion-cannon.md), a VERA feature:
     /// Firestorm 2.0's name list (0x70FED4, index 3) holds it and gamemd's
     /// does not. Retail RULESMD.INI keeps Tiberian Sun's `[IonCannonSpecial]`
     /// with this Type but lists it in no `[SuperWeaponTypes]`, so only a mod
@@ -946,9 +946,15 @@ impl SuperWeaponType {
                 // the IonCannon action (its table 0x6CCC70, index 37), which
                 // gamemd's lacks; this type reads it beside gamemd's names.
                 SuperWeaponKind::IonCannon => section
-                    .read_action_name_with("Action", Some("IonCannon"))
+                    .read_action_name_with("Action", &["IonCannon"])
                     .map(str::to_string),
-                _ if !ares_way => section.read_action_name("Action").map(str::to_string),
+                // NPatch Extended patches ReadAction474EE0's name table, and
+                // the `Action=` it accepts are its `[MouseCursors]` keys (NPSE
+                // Ext #173); its source is not public, the names are read from
+                // the patched gamemd.exe. Retail rules have none of them.
+                _ if !ares_way => section
+                    .read_action_name_with("Action", &NPATCH_ACTION_NAMES)
+                    .map(str::to_string),
                 SuperWeaponKind::GenericWarhead => Some("Attack".to_string()),
                 // SW_HunterSeeker::Initialize clears Action (10072A16) after
                 // the first pass's stock read; a later Action= is not modeled.
@@ -2679,6 +2685,42 @@ mod tests {
     }
 
     use crate::rules::ini_parser::IniFile;
+
+    /// NPatch Extended's `Action=` names pass the stock read verbatim, so the
+    /// armed type's action and the release lookup name the same type.
+    #[test]
+    fn npatch_action_names_read_verbatim() {
+        // Section shapes from 无敌之师 3.0 `ExpandMD04.mix` rulesmd.ini; the
+        // `;` cuts the value before the stock name, so only the patch's name
+        // is read. No gamemd address: these names come from the patch.
+        let ini = IniFile::from_str(
+            "[IronCurtainSpecial]\nType=IronCurtain\n\
+             Action=NewIronCurtain;IronCurtain  ; animated cursor\n\
+             [ChronoSphereSpecial]\nType=ChronoSphere\n\
+             Action=NewChronoSphere;ChronoSphere\n\
+             [ChronoWarpSpecial]\nType=ChronoWarp\n\
+             Action=NewChronoWarp;ChronoWarp\n\
+             [Stock]\nType=IronCurtain\nAction=IronCurtain\n\
+             [Unknown]\nType=IronCurtain\nAction=NotAnAction\n",
+        );
+        let sw = |id: &str| SuperWeaponType::from_ini_section(id, ini.section(id).unwrap());
+        for (id, action) in [
+            ("IronCurtainSpecial", "NewIronCurtain"),
+            ("ChronoSphereSpecial", "NewChronoSphere"),
+            ("ChronoWarpSpecial", "NewChronoWarp"),
+        ] {
+            let special = sw(id);
+            assert_eq!(special.action.as_deref(), Some(action));
+            assert!(special.has_action(action));
+        }
+        assert!(
+            !sw("IronCurtainSpecial").has_action("IronCurtain"),
+            "kept verbatim, not an alias of the stock action"
+        );
+        // Stock and unknown text read exactly as gamemd does.
+        assert_eq!(sw("Stock").action.as_deref(), Some("IronCurtain"));
+        assert_eq!(sw("Unknown").action.as_deref(), Some("None"));
+    }
 
     #[test]
     fn parse_lightning_storm_special() {

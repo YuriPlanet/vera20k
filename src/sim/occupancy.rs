@@ -1342,7 +1342,7 @@ impl OccupancyGrid {
 
 impl OccupancyGrid {
     /// Bring `mirror`, the presentation copy of the world's grid, up to
-    /// this one (docs/sim-thread.md).
+    /// this one (docs/en/sim-thread.md).
     pub(crate) fn sync_into(&mut self, mirror: &mut Self) {
         let Self {
             cells,

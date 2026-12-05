@@ -465,6 +465,7 @@ fn an_illegal_shot_is_still_in_range() {
     let code = crate::sim::combat::fire_error_world::FireSubject {
         occupancy: &sim.substrate.occupancy,
         entities: &sim.substrate.entities,
+        bombs: &sim.bombs,
         voxel_anims: &sim.substrate.voxel_anims,
         interner: &sim.interner,
         terrain_objects: &sim.terrain_objects,

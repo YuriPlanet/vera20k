@@ -6,10 +6,11 @@
 //! it in VERA's bundled fonts, the same card that already reports a missing
 //! installation.
 //!
-//! The folder picker itself is the platform's business: Android has to reach
-//! `ACTION_OPEN_DOCUMENT_TREE` through JNI, the desktop builds already have a
-//! native chooser. [`choose_folder`] is the seam; until a platform fills it in,
-//! the dialog explains and the button reports that picking is unavailable.
+//! The pickers themselves are the platform's business: Android has to reach
+//! `ACTION_OPEN_DOCUMENT_TREE` for a folder and `ACTION_OPEN_DOCUMENT` for a ZIP
+//! through JNI, the desktop builds already have a native chooser. [`choose`] is
+//! the seam; until a platform fills it in, the dialog explains and the button
+//! reports that picking is unavailable.
 //!
 //! Its words come from VERA's language files (`crate::i18n`): the dialog shows
 //! before the game's string table can load.
@@ -29,8 +30,8 @@ pub(crate) enum ImportStep {
     /// The card is not showing the import dialog.
     #[default]
     Closed,
-    /// Explaining what to pick, before the player confirms.
-    ChooseFolder,
+    /// Explaining what to pick, before the player picks a folder or a ZIP.
+    Choose,
     /// Copying the installation into the app's own folder.
     Copying { done: u64, total: Option<u64> },
     /// Waiting for the copying worker to stop and remove its partial files.
@@ -64,7 +65,7 @@ impl AssetImport {
     /// The player asked to import: switch to explaining what to pick.
     pub(crate) fn open(&mut self) {
         if self.step == ImportStep::Closed {
-            self.step = ImportStep::ChooseFolder;
+            self.step = ImportStep::Choose;
         }
     }
 
@@ -112,7 +113,7 @@ impl AssetImport {
         let mut text = tr("VERA:ImportExplain");
         text.push_str("\n\n");
         let step = match &self.step {
-            ImportStep::Closed | ImportStep::ChooseFolder => None,
+            ImportStep::Closed | ImportStep::Choose => None,
             ImportStep::Copying {
                 done,
                 total: Some(total),
@@ -147,7 +148,7 @@ impl AssetImport {
     /// platform confirms that copying has stopped.
     pub(crate) fn press_right(&mut self) -> ButtonPress {
         match self.step {
-            ImportStep::ChooseFolder | ImportStep::Failed(_) => self.close(),
+            ImportStep::Choose | ImportStep::Failed(_) => self.close(),
             ImportStep::Copying { .. } => {
                 self.cancel_copy();
                 return ButtonPress::CancelCopy;
@@ -166,13 +167,13 @@ pub(crate) enum ButtonPress {
     Ignored,
 }
 
-/// Ask the platform for the folder holding the retail installation.
+/// Ask the platform for the retail installation: its folder, or a ZIP of it.
 ///
-/// `false` means this build has no picker; `true` means the picker opened and
-/// the platform will deliver the choice through `folder_picker` later.
-pub(crate) fn choose_folder() -> bool {
-    if !crate::util::folder_picker::request() {
-        log::info!("asset import: this build has no folder picker wired yet");
+/// `false` means this build has no such picker; `true` means the picker opened
+/// and the platform will deliver the choice through `folder_picker` later.
+pub(crate) fn choose(pick: crate::util::folder_picker::Pick) -> bool {
+    if !crate::util::folder_picker::request(pick) {
+        log::info!("asset import: this build has no {pick:?} picker wired yet");
         return false;
     }
     true
@@ -188,7 +189,7 @@ mod tests {
         assert!(!dialog.is_open());
         dialog.open();
         assert!(dialog.is_open());
-        assert_eq!(dialog.step(), &ImportStep::ChooseFolder);
+        assert_eq!(dialog.step(), &ImportStep::Choose);
     }
 
     #[test]
@@ -227,6 +228,6 @@ mod tests {
         assert_eq!(dialog.step(), &ImportStep::Cancelling);
         dialog.close(); // The platform's Cancelled completion event.
         dialog.open();
-        assert_eq!(dialog.step(), &ImportStep::ChooseFolder);
+        assert_eq!(dialog.step(), &ImportStep::Choose);
     }
 }

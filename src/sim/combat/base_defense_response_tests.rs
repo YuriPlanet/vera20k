@@ -56,12 +56,31 @@ fn response_world(frame: u32, attacker_at: (u16, u16)) -> Simulation {
 fn respond(sim: &mut Simulation, rules: &RuleSet) {
     *sim.interner = test_interner();
     respond_to_base_attack(
-        sim,
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.bombs,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        &sim.map,
+        &sim.power_states,
+        &mut sim.trigger_runtime,
         rules,
         1,
         2,
-        &mut crate::sim::world::FrameEffects::default(),
     );
+    sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
 }
 
 #[test]
@@ -331,6 +350,111 @@ fn run_native_bridge_response_seams(victim_is_slave: bool) {
     }
 }
 
+/// The suspension (`0x00708198`) frees a low-priority team's member, whose
+/// idle entry (`Remove_Member`, `0x006EAA1E`) applies before the responder
+/// scan (`0x007081A9`) reads its mission and orders it: the freed defender
+/// keeps the response's Rescue and target.
+#[test]
+fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
+    use crate::sim::movement::bridge_layer_oracle_tests as native;
+    let corpus = native::corpus();
+    let row = corpus["response_seams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| {
+            row["input"]["family"] == "drive"
+                && row["movement_zone"] == 0
+                && row["output"]["reachable"] == true
+        })
+        .unwrap();
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nBaseDefenseDelay=.25\nSuspendPriority=1\nSuspendDelay=2\n\
+         [AI]\nComputerBaseDefenseResponse=3\n\
+         [VehicleTypes]\n0=ATTACKER\n1=VICTIM\n2=DEFENDER\n\
+         [ATTACKER]\nStrength=100\nCost=50\nThreatPosed=50\n\
+         [VICTIM]\nStrength=100\n\
+         [DEFENDER]\nStrength=100\nCost=100\nThreatPosed=100\nSpeed=4\nMovementZone=Normal\nPrimary=GUN\n\
+         [GUN]\nDamage=10\nRange=5\nWarhead=WH\n\
+         [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = response_world(41, (5, 5));
+    let input = &row["input"];
+    let terrain = native::terrain(input);
+    *sim.map.zone_grid = Some(native::zones(&terrain, row).into());
+    *sim.map.resolved_terrain = Some(terrain);
+    sim.set_playfield_bounds_for_test(Some(
+        crate::map::playfield::PlayfieldBounds::from_normalized_local_size(8, 0, 0, 8, 8),
+    ));
+    sim.set_playfield_size_height_for_test(Some(8));
+    sim.substrate
+        .entities
+        .insert(native::candidate(&row["victim"], 1, "VICTIM"));
+    let mut defender = native::candidate(input, 3, "DEFENDER");
+    defender.lifecycle.set_in_limbo_for_test(false);
+    sim.substrate.entities.insert(defender);
+    let member_identity = TeamMemberTypeIdentity {
+        category: ObjectCategory::Vehicle,
+        id: test_intern("DEFENDER"),
+    };
+    let (script_id, task_force_id, team_type_id) = (
+        test_intern("LOW_SCRIPT"),
+        test_intern("LOW_TASK_FORCE"),
+        test_intern("LOW_TEAM"),
+    );
+    let teams = &mut sim.team_script_vm;
+    teams.register_script(TeamScriptDefinition {
+        id: script_id,
+        source: TeamAiDefinitionSource::FixedAimd,
+        actions: vec![TeamScriptAction {
+            action_id: 2,
+            argument: 0,
+        }],
+    });
+    teams.register_task_force(TeamTaskForceDefinition {
+        id: task_force_id,
+        source: TeamAiDefinitionSource::FixedAimd,
+        group: -1,
+        entries: vec![TeamTaskForceEntry {
+            member_type: member_identity,
+            count: 1,
+        }],
+    });
+    teams.register_team_type(TeamTypeDefinition {
+        id: team_type_id,
+        script_id,
+        task_force_id,
+        priority: 0,
+        is_base_defense: false,
+        suicide: false,
+        aggressive: false,
+        combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+        base_zone_relation_enforced: true,
+        transport_crossing_required: false,
+    });
+    let team_id = teams.create_team_from_type(
+        test_intern("Victim"),
+        team_type_id,
+        &[TeamScriptMember {
+            entity_id: 3,
+            member_type: member_identity,
+        }],
+        0,
+    );
+    *sim.scenario_rng = SimRng::new(0x708080);
+
+    respond(&mut sim, &rules);
+
+    assert_eq!(sim.team_script_vm.team(team_id).unwrap().member_count(), 0);
+    let defender = sim.substrate.entities.get(3).unwrap();
+    assert_eq!(defender.attack_target.target(), Some(TargetKind::Entity(2)));
+    assert_eq!(
+        defender.mission.queued().known(),
+        Some(crate::sim::mission::MissionType::Rescue)
+    );
+}
+
 /// Production retail ToProtect ReceiveDamage reaches the response scan with
 /// live spawned Unit/Drive state. Terrain and zone scalars are supplied; this
 /// regression does not claim native map-loader or full damage parity.
@@ -462,6 +586,83 @@ fn retail_bridge_base_response_runs_through_the_protected_damage_receiver() {
                 .unwrap()
                 .then_some(TargetKind::Entity(attacker)),
             "{name}: retail responder choice"
+        );
+    }
+}
+
+/// Whether a lone `DEFENDER` with `defender` lines answers the victim's call
+/// against the attacker (`Armor=none`), in RA2 Mode or not.
+fn defender_answers(ra2: bool, defender: &str) -> bool {
+    use crate::sim::movement::bridge_layer_oracle_tests as native;
+    let corpus = native::corpus();
+    let row = corpus["response_seams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| {
+            row["input"]["family"] == "drive"
+                && row["movement_zone"] == 0
+                && row["output"]["reachable"] == true
+        })
+        .unwrap();
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[General]\nBaseDefenseDelay=.25\n\
+         [AI]\nComputerBaseDefenseResponse=3\n\
+         [VehicleTypes]\n0=ATTACKER\n1=VICTIM\n2=DEFENDER\n\
+         [ATTACKER]\nStrength=100\nCost=50\nThreatPosed=50\n\
+         [VICTIM]\nStrength=100\n\
+         [DEFENDER]\nStrength=100\nCost=100\nThreatPosed=100\nSpeed=4\nMovementZone=Normal\n{defender}\
+         [GUN]\nDamage=10\nRange=5\nWarhead=WH\n\
+         [NUMB]\nDamage=10\nRange=5\nWarhead=ZERO\n\
+         [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [ZERO]\nVerses=0%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    )))
+    .unwrap();
+    rules.set_ra2_for_test(ra2);
+    let mut sim = response_world(41, (5, 5));
+    let input = &row["input"];
+    let terrain = native::terrain(input);
+    *sim.map.zone_grid = Some(native::zones(&terrain, row).into());
+    *sim.map.resolved_terrain = Some(terrain);
+    sim.set_playfield_bounds_for_test(Some(
+        crate::map::playfield::PlayfieldBounds::from_normalized_local_size(8, 0, 0, 8, 8),
+    ));
+    sim.set_playfield_size_height_for_test(Some(8));
+    sim.substrate
+        .entities
+        .insert(native::candidate(&row["victim"], 1, "VICTIM"));
+    let mut candidate = native::candidate(input, 3, "DEFENDER");
+    candidate.lifecycle.set_in_limbo_for_test(false);
+    sim.substrate.entities.insert(candidate);
+    *sim.scenario_rng = SimRng::new(0x708080);
+    respond(&mut sim, &rules);
+    sim.substrate
+        .entities
+        .get(3)
+        .unwrap()
+        .attack_target
+        .target()
+        == Some(TargetKind::Entity(2))
+}
+
+/// game.exe's RespondToBaseAttack (`0x006D3400`) admits a candidate whose
+/// current weapon's warhead does not have `Verses=` 0 against the attacker's
+/// armor (`0x006D35F5..0x006D3627`): no GetFireError, no ResourceGatherer=
+/// gate. gamemd refuses a gatherer.
+#[test]
+fn ra2_base_response_admits_by_the_warhead_verses() {
+    for (defender, gamemd, game) in [
+        ("Primary=GUN\n", true, true),
+        ("Primary=GUN\nResourceGatherer=yes\n", false, true),
+        ("Primary=NUMB\n", false, false),
+    ] {
+        assert_eq!(
+            [
+                defender_answers(false, defender),
+                defender_answers(true, defender)
+            ],
+            [gamemd, game],
+            "{defender}"
         );
     }
 }

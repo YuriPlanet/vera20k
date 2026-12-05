@@ -23,7 +23,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
 #[cfg(feature = "phobos")]
 use crate::sim::attach_effect::weapon_attach_effects_allow;
-use crate::sim::bomb::bomb_detachable;
+use crate::sim::bomb::{BombList, bomb_detachable};
 use crate::sim::capture_manager::can_capture;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
@@ -51,6 +51,7 @@ use crate::sim::world::shared_owned_by_current_house;
 pub(crate) struct FireSubject<'a> {
     pub occupancy: &'a OccupancyGrid,
     pub entities: &'a EntityStore,
+    pub bombs: &'a BombList,
     pub voxel_anims: &'a VoxelAnimStore,
     pub interner: &'a StringInterner,
     pub terrain_objects: &'a TerrainObjectStore,
@@ -77,6 +78,7 @@ pub(crate) struct FirerPart {
     ares: bool,
     npatch: bool,
     kratos: bool,
+    phobos: bool,
     class: FirerClass,
     frame: i32,
     /// Every link to the target unset: [`Self::facts`] sets them.
@@ -119,6 +121,7 @@ impl FirerPart {
             ares: self.ares,
             npatch: self.npatch,
             kratos: self.kratos,
+            phobos: self.phobos,
             class: self.class,
             frame: self.frame,
             weapon_index,
@@ -206,13 +209,14 @@ impl<'a> FireSubject<'a> {
     /// occupied building's firing occupant's weapon for every slot, else the
     /// rank-selected slot.
     pub(crate) fn weapon_at(&self, index: i32) -> Option<&'a WeaponType> {
-        combat_weapon::get_weapon(
+        combat_weapon::get_weapon_against(
             self.firer,
             self.obj,
             index,
             self.entities,
             self.rules,
             self.interner,
+            self.target,
         )
     }
 
@@ -247,9 +251,7 @@ impl<'a> FireSubject<'a> {
                 is_locomotor: warhead.is_locomotor,
                 psychedelic: warhead.psychedelic,
                 bomb_disarm: warhead.bomb_disarm,
-                #[cfg(feature = "phobos")]
                 airstrike: warhead.airstrike,
-                #[cfg(feature = "phobos")]
                 airstrike_targets: warhead.airstrike_targets,
                 armor_rejects_fire: armor.is_some_and(|armor| {
                     // Ares 3.0 hook100542A0 admits ForceFire OR nonzero
@@ -329,6 +331,7 @@ impl<'a> FireSubject<'a> {
             }),
             berserk: firer.berserk.is_active(),
             falling: firer.is_falling_down(),
+            crashing: firer.crash.is_crashing(),
             sinking: firer.sinking.is_active(),
             in_open_transport: firer.passenger_role().in_open_transport(),
             // The transport being the target (T9) is [`FirerPart::facts`]'s.
@@ -476,6 +479,7 @@ impl<'a> FireSubject<'a> {
             ares: self.rules.ares(),
             npatch: self.rules.npatch_fixes(),
             kratos: self.rules.kratos(),
+            phobos: self.rules.phobos(),
             class,
             frame: frame as i32,
             firer: firer_facts,
@@ -523,16 +527,17 @@ impl<'a> FireSubject<'a> {
                             EntityCategory::Aircraft => FireTargetKind::Aircraft,
                             EntityCategory::Structure => FireTargetKind::Building,
                         },
-                        bomb: entity.bomb().is_some(),
+                        bomb: self.bombs.has_bomb(entity.stable_id()),
                         bomb_fixed: self.rules.ares()
-                            && entity.bomb().is_some()
+                            && self.bombs.has_bomb(entity.stable_id())
                             && !bomb_detachable(
-                                self.entities,
+                                self.bombs,
                                 self.interner,
                                 entity.stable_id(),
                                 self.rules,
                             ),
                         in_limbo: entity.lifecycle.in_limbo(),
+                        crashing: entity.crash.is_crashing(),
                         sinking: entity.sinking.is_active(),
                         on_bridge: entity.on_bridge(),
                         z: self.terrain().map_or(0, |terrain| {
@@ -588,9 +593,7 @@ impl<'a> FireSubject<'a> {
                         is_simple_deployer: target_obj.is_simple_deployer,
                         non_vehicle: target_obj.non_vehicle,
                         is_1x1_with_undeploy: target_obj.is_1x1_with_undeploy(),
-                        #[cfg(feature = "phobos")]
                         allow_airstrike: target_obj.allow_airstrike,
-                        #[cfg(feature = "phobos")]
                         can_c4: target_obj.can_c4,
                     },
                 ),
@@ -1256,6 +1259,7 @@ mod terrain_target_tests {
         let subject = FireSubject {
             occupancy: &world.substrate.occupancy,
             entities: &world.substrate.entities,
+            bombs: &world.bombs,
             voxel_anims: &world.substrate.voxel_anims,
             interner: &world.interner,
             terrain_objects: &world.terrain_objects,

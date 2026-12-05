@@ -1,6 +1,6 @@
 //! Turn streams: in the live object pass each Logic slot's turn draws from a
 //! random stream of its own instead of the shared Scenario stream (VERA-only,
-//! sim-scale; docs/scale-benchmark.md).
+//! sim-scale; docs/en/scale-benchmark.md).
 //!
 //! gamemd keeps one Scenario stream (`*(0x00A8B230)+0x218`; `Random::Next @
 //! 0x0065C780`, `Random::RandomRanged @ 0x0065C7E0`), and `LogicClass::AI @

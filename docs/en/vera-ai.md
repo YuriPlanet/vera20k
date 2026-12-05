@@ -1,0 +1,382 @@
+# VERA AI
+
+Computer players in a skirmish or an online match play VERA AI: the original
+game's AI with VERA's own values for some of the rules keys it reads. It sends
+teams out more often, builds more base defenses, repairs sooner and spots
+a firing Mirage Tank more often, and it builds more war factories when it has
+money to spare. In new games the Brutal VERA commander plays with the same
+starting cash, ore value, combat multipliers and production limits as a human
+of the same country. Medium, Easy and Original AI use the retail difficulty rules.
+
+VERA AI is a VERA improvement and the default. The original game's AI is one
+switch away.
+
+## Who plays it
+
+- Every computer seat of a skirmish or network match, at every difficulty.
+- Not human players, campaign missions or a map's own houses: they play the
+  original game's AI.
+- Not the computers in a game whose mod ships its own rules (`rulesmd.ini`).
+  Those rules set the mod's own AI keys, so its computers play the original
+  game's AI unless they set `[General] VeraAI=yes`. A mod that ships no rules,
+  such as a map pack or new art, plays the original game's rules and VERA AI.
+
+## In RA2 Mode
+
+The computers of a [RA2 Mode](ra2-mode.md) skirmish or network match play VERA
+AI too. Where RA2 Mode plays Red Alert 2's computer AI, as for base defenses,
+both VERA AI and the original game's AI follow Red Alert 2. VERA AI's values
+apply as below, with two differences that follow what Red Alert 2 reads:
+
+- Red Alert 2 counts base defenses for the Soviets and the Allies only, so a
+  computer on any side but the Soviets' takes `AlliedBaseDefenseCounts=`,
+  never `ThirdBaseDefenseCounts=`.
+- Red Alert 2 reads no `AISuperDefenseProbability=`, so VERA AI keeps the
+  match's.
+
+Set `[General] VeraAI=no` in the match rules to use Red Alert 2's original AI.
+For an offline match, you can also select the Original AI box.
+
+## Turning it off
+
+- **Options, Game Options, Original AI** (`[VERA] OriginalAI=yes` in VERA.INI):
+  the computers of the next offline match, a launcher's one-human match among
+  them, play the original game's AI. Online rooms and a launcher's network matches
+  ignore the box, so every player there meets VERA AI and a room has nothing
+  new to agree on. The launcher probe's rules digest leaves the box out, as it
+  leaves out the Building Production Queue, so a one-human launch that checks
+  it (`ExpectedRulesDigest`) is refused while either is on, with the reason.
+- **`[General] VeraAI=no`** in a mod's `rulesmd.ini` or a map turns VERA AI off
+  for every computer in that game, online too. The Original AI box writes this
+  key into the rules each offline scenario starts from.
+
+```ini
+[General]
+VeraAI=no   ; default yes
+```
+
+## What it changes
+
+Each key below is a rules key the original AI already reads. A computer that
+plays VERA AI reads VERA's value in its place; all else is the original
+game's AI and the match's rules. The values are built into the game
+(`src/rules/vera_ai.ini`); a mod or map does not change them. Lists run hardest
+first, as the rules' own lists do: Brutal, Medium, Easy.
+
+| Key | VERA AI | Retail | What it decides |
+| --- | --- | --- | --- |
+| `TeamDelays=` | 900,1500,3000 | 2000,2500,3500 | Frames between team-creation checks, so how often teams set out. The first check still adds the house's phase, 175 frames per house. |
+| `TotalAITeamCap=` | 45,35,30 | 30,30,30 | The most teams the house runs at once. |
+| `AlliedBaseDefenseCounts=` | 30,22,6 | 25,20,6 | Base defenses in an Allied base plan. |
+| `SovietBaseDefenseCounts=` | 30,24,6 | 25,22,6 | The same for the Soviets. |
+| `ThirdBaseDefenseCounts=` | 30,24,6 | 25,22,6 | The same for Yuri. |
+| `RepairDelay=` | .01,.015,.05 | .02,.02,.05 | Minutes a damaged building waits before the house decides on its repair again. Retail has one value in each difficulty section. |
+| `AISuperDefenseProbability=` | 100,80,25 | 90,50,10 | Percent chance to raise a Force Shield when a superweapon is aimed at its base. |
+| `DisabledDisguiseDetectionPercent=` | 40,15,5 | 15,5,2 | Team AI's chance of spotting a Mirage Tank that has just fired. The Brutal commander uses player detection rules. |
+| `AIAutoDeployFrameDelay=` | 5,15,60 | 15,25,100 | Frames its guarding infantry wait before they deploy. |
+
+VERA AI also reads `MinimumAIDefensiveTeams=` and `MaximumAIDefensiveTeams=`
+from its file, which leaves them at the match's values: retail's 1 and 2 did
+better in head-to-head play than keeping fewer or more teams at home. The
+base-defense counts take the place of a side's Ares `AI.BaseDefenseCounts=` too.
+A commander personality's `TeamDelayPercent=`
+([commander personalities](ini-commander-personalities.md)) scales VERA AI's
+`TeamDelays=`, and `AIMassTeamPhase=` ([mass team phase](ai-mass-team-phase.md))
+wraps its phase as it does the original's.
+
+### More war factories
+
+The original game's AI builds one war factory. A VERA AI computer builds more
+when it has money it cannot spend: while it holds `ExtraFactoryCredits=` and
+every war factory it has planned stands, it plans one more as its next
+building, up to `WarFactoryCounts=` (the first included). The commander builds
+one vehicle at a time. Additional war factories apply the same `MultipleFactory=`
+bonus a player earns. Under the retail rules, a tank with two war factories
+takes 80% of the time it takes with one, and with three it takes 64%.
+A computer on a rich
+map, or with more starting money, builds more of them, and one short of money
+builds none. A destroyed one is built again, as any planned building is. Only
+Brutal computers build extra war factories; Medium and Easy ones keep the
+original's one.
+
+| Key | VERA AI | What it decides |
+| --- | --- | --- |
+| `ExtraFactoryCredits=` | 5000,5000,5000 | Credits it holds before it plans another war factory. |
+| `WarFactoryCounts=` | 3,1,1 | The most war factories it plans, the first included. |
+
+These two keys are VERA AI's own; the original game's AI reads neither. A
+computer plans no war factory it may not build: none past the build limit the
+game holds a player to (`BuildLimit=`) and none without
+its prerequisites, since a planned building it may not build stops its base.
+One that finds no room waits at the end of its plan, so the rest of its base
+still goes up, and it plans no other while that one waits.
+
+The values were tuned with the earlier team AI, which could build tanks in
+parallel. It played headless matches against Original AI
+at Brutal, both sides on the same country. On nine two-player maps, each played
+from both seats as Soviets, Allies and Yuri, VERA AI won 16 of 54 matches and
+Original AI 8 before it built extra war factories, and 22 to 4 with them. Of
+the 28 that 60,000 frames then did not decide, half of them as Allies, VERA AI
+was ahead in 24. On six more maps (GoldSt, Kaliforn, PowdrKeg, Transylv,
+Tsunami and IsleLand) the extra war factories took it from 5 wins against 3 to
+12 against 3. Three war factories at most did better than four.
+
+## Brutal VERA AI's commander
+
+At Brutal, a VERA AI computer is played by VERA's own commander in place of
+the match's AI teams (`Brain=1,0,0`); Medium and Easy computers keep the
+teams. The commander plays as a player would: it gives its units the orders a
+player gives, its factories build what its player may build, and it sees only
+what its own units see. Its starting balance and ore deposits follow the
+player rules. It can earn an ore bonus by building or capturing a real Ore
+Purifier. Its units use the player's difficulty multipliers, including the
+weapon firing interval. Sales pay the player's refund, and each production
+category can work on one item at a time. If a factory is lost, its order keeps
+its progress while another eligible factory remains. The commander can retry a
+shipyard when a suitable shoreline comes within its construction radius.
+
+The commander reevaluates its next actions every `ThinkFrames=` frames.
+
+- **Reads the match.** It counts its own army and remembers each enemy unit
+  and building it has seen, for `MemoryFrames=` after it last saw a unit.
+  Cloaked units need a detector and a disguise hides the unit’s identity.
+  With fog off, a Spy Satellite can also see outside hostile gap coverage.
+  Where it knows no enemy building it scouts the start places it has not
+  seen, then the rest of the map: once every start place is seen, its
+  fliers search the whole map and its ships the water (`SearchMap=`).
+  Once it has found the enemy, a cheap, fast unit keeps scouting all match:
+  the ways into its base, the way to the enemy, the ore fields, the start
+  places and the ground around the enemy base, whichever it has seen least
+  lately, by a way it lives through. A scout that dies is replaced
+  (`KeepScouting=`). It reckons each enemy has spent
+  `EnemySpendPercent=` of what it spent itself, and counts half of what it
+  has not seen of that as more of the army it last saw, so an enemy it has
+  lost sight of is not taken for an empty one. `HiddenArmy=` counts units
+  alone instead: each enemy started with the army it started with itself
+  and spent that share of what it spent less what its standing buildings
+  cost, less the enemy units it knows of and destroyed. That comes closer
+  to the enemy's real army, but it is off: in matches between VERA AIs it
+  held back while the other side attacked first, and lost more than it won.
+  It follows the enemy groups it sees: where each stands, what it is worth
+  and where it heads, and writes them down every 900 frames
+  (`ReadGroups=`).
+- **Weighs a fight.** It rates each side's strength from its units' weapons
+  against the other side's armor: damage, rate of fire, range, splash, a
+  Gattling's spin-up, mind control, a tank running infantry over, and a
+  Terror Drone that keeps hurting the vehicle it latches onto. Each of its
+  unit types fires at what it hurts most next to the rest of its force (a
+  flak track at infantry while tanks take the tanks) and turns to what is
+  left, so a force that hardly hurts one part of the enemy is held up by it
+  (`FocusFire=`). A weapon a unit never fires, such as the scanner that lets
+  a dog or a Terror Drone look farther for targets, counts for nothing. A V3,
+  a Dreadnought, a Boomer or a Carrier counts the blows of the missiles or
+  aircraft it launches, not its launcher's. A unit that neither hurts the
+  other side nor can be hurt by it, such as a submerged dolphin against
+  tanks ashore, takes no part in that fight. A building infantry fires out
+  of, such as a Battle Bunker or a garrisoned house, counts as a defense:
+  each occupant fires its `OccupyWeapon=` at the rules'
+  `OccupyDamageMultiplier=` and `OccupyROFMultiplier=`, and the fire stops
+  only when the building falls (`RateGarrisons=`).
+- **Builds.** Its factories build the units that do best against the enemy
+  it has seen (`PriorEnemy=` before it has seen any). Infantry waits for
+  vehicles once it is a quarter of the army's worth, unless the house has
+  more money than its war factories can spend (`RichInfantryCredits=`) and
+  its army can walk to the enemy: over the water, transports carry few. On
+  an island it builds land units only while its transports have room for
+  them, and units that swim or hover over the water at any time. It builds
+  more refineries as the match goes on and, once it has its first
+  refineries, a war factory and money to spare, a radar and a battle lab
+  (`RadarFrames=`, `LabFrames=`); where no land path leads to the enemy, a
+  naval yard, then a radar and a battle lab without waiting for money to
+  spare. Where the original AI's search
+  finds no place for a building it has built, it puts the building where its
+  player could by hand, nearest its base's middle, with room round it for
+  units to pass, so a cramped or hilly base still gets its war factory and
+  battle lab. An engineer goes for a tech building near its base, and mends
+  a broken bridge near it, since a bridge can be the way to ore or to the
+  enemy (`MendBridges=`), or on the way to the enemy, where the mended
+  bridge may be a shorter way in (`MendWays=`). An engineer that comes no
+  nearer to a bridge's repair hut for 1800 frames gives that hut up, and its
+  engineers leave it for 9000 frames. Its factories weigh the
+  enemy's fliers as a front of their own, by their share of the enemy units
+  it knows, so a fleet of Kirovs draws anti-aircraft by its size
+  (`AirFront=`), and weigh the army's edge on each front by its square
+  root, so a front the army is weak on draws more than one it already holds
+  (`BalanceFronts=`). It builds Terror Drones up to `DronePercent=` of the
+  enemy vehicles it knows.
+- **Leads its army.** The army gathers between its base and the enemy and
+  sets out when it outweighs the target and what defends it by
+  `AttackPercent=` (`FullAttackPercent=` once it is worth
+  `FullAttackValue=`). It picks the target worth most for the fight it
+  takes, may come in from a flank where the defenses there are no stronger,
+  and moves in steps so it stays together. It falls back when the enemy
+  around it is stronger by `RetreatPercent=`, and an attack that lost more
+  than it broke makes it wait for better odds next time. It sends enough of
+  its army home against raiders, carries units over the water in
+  transports (as many as two trips need, `FerryTransports=`) once those
+  aboard outweigh what it knows near the landing by `AttackPercent=`
+  (`FerryOdds=`), sends its ships against what they can reach, strikes with
+  Harriers and Black Eagles where their bombs do the most and anti-aircraft
+  fire is weak, and sends Terror Drones after enemy vehicles and miners. It
+  counts the defenses that stop when it breaks the power plants feeding
+  them (`PowerTargets=`). A building its land army has twice failed to get
+  at, such as a naval yard out in the water, is left to its fliers, ships
+  and transports. It weighs the enemy units it saw lately about each target
+  and the way there, so its attacks go for the weakly held parts of the
+  enemy base (`ShunArmy=`), and counts an enemy group it sees far from the
+  target, and farther from it than its own army, at 40% of its worth, since
+  that group would come back too late (`StrikeAway=`). An attack that lost
+  more than it broke makes it trust its odds less, by the root of what it
+  broke per what it lost; better trades and time win the trust back
+  (`TrustOdds=`). `Repulses=` has it remember where its attacks were beaten
+  back and try another target or way in; it is off, since in matches between
+  VERA AIs it lost more than it won.
+- **Goes around what it knows.** Its army, Terror Drones, scouts and
+  engineers go around the defenses it remembers and the enemy units it
+  sees. They take the way that best weighs the health they would lose
+  against the distance, turn by turn, as a player sets waypoints. A drone or
+  an engineer that would not get through alive waits, and the army counts
+  the defenses on its way in its odds (`Routes=`).
+- **Guards its base.** It finds the land ways an enemy can take into its
+  base: the shortest from the enemy's base, and up to two more not much
+  longer. Its army gathers toward the first, a cheap unit keeps watch at
+  each way the army does not watch, and an enemy at one counts as a raid.
+  When it attacks, it keeps a guard at home worth as much as the biggest
+  raid lately (`Guard=`, `GuardPercent=`). Where a broken bridge cuts its
+  army off and the enemy guards the bridge's repair hut, the army clears the
+  ground there for its engineer first. Each raid is answered apart, by the
+  nearest units that beat it by `DefendPercent=`; only the raiders at its
+  buildings, miners and ways in call an attack home. An enemy group on its
+  way to one of its buildings or miners elsewhere, within 30 cells and come
+  closer, is met on its way, out of reach of the enemy's defenses
+  (`ReadGroups=`). Up to a third of its infantry at home defends nearby
+  garrisons. It fills its own bunkers first, then sends one infantryman to
+  take over nearby empty civilian buildings that change hands when occupied
+  (`RateGarrisons=`). A mod controlling the house’s Abilities chooses its garrisons.
+  Its attack-moving infantry passes empty civilian buildings along the route.
+- **Uses each unit for what it does.** Its GIs and Guardian GIs deploy
+  where an enemy their deployed weapon hurts more is in reach (a Guardian
+  GI's missiles: vehicles and aircraft), hold there while one is, and
+  undeploy when the army moves on (`DeployInfantry=`). Its infantry does not
+  walk into the buildings it fires on to garrison them, as the original AI's
+  does, and stays with its army (`Garrison=`). Infantry boards its Battle
+  Fortresses and IFVs where it adds more to the army from inside, picked
+  for the enemy it knows, and engineers ride in IFVs behind the tanks to
+  mend them (`FillCarriers=`). Its Terror Drones wait behind the army, out
+  of reach of the defenses it knows, and go for the vehicles that come near
+  (`HoldDrones=`). Two to six of its fast vehicles hunt enemy miners,
+  refineries and small groups out of the defenses' reach and far from the
+  enemy army, prey worth at least a third of the hunters, and call the hunt
+  off when the enemy around them is stronger by `RetreatPercent=`; for a
+  while after, no hunt goes near where that one was called off
+  (`HuntExposed=`). With `BlowBridges=yes`, tanks and other units with
+  suitable shells can fire on a bridge carrying an enemy force. This is off
+  by default. In a 96-match test round, all 15 attempts ended with the
+  bridge still standing. `AirDrops=` has its Nighthawks drop infantry by enemy
+  buildings, and `DropLessons=` has it shun a landing where a drop failed; drops
+  are off, since in matches between VERA AIs they cost more than they won.
+- **Varies its play.** Where two choices are about as good (the target, the
+  way there, when to set out, where to gather, which unit to build), it rolls
+  between them with the match's own random numbers, so the same match
+  plays out alike on every machine and in a replay, but two matches seldom
+  play the same. A clearly better choice always wins.
+
+Its values are in `[VeraAIBrain]` of `src/rules/vera_ai.ini`, with a comment on
+each key. It writes its reasoning to the `vera_ai` log target
+(`RUST_LOG=vera_ai=info`): what it builds and why, each attack with its odds,
+each retreat, and a report every 900 frames.
+
+## Saves, replays and online play
+
+A save keeps the AI each computer plays. A save from before VERA AI loads its
+computers as Original AI. Saves from the earlier VERA AI keep their team-based
+Brutal opponent. New Brutal games store the commander’s scouting and plans.
+A replay keeps the player's
+rules, the Original AI box among them, so it plays back the AI it recorded. A
+skirmish or online replay from before VERA AI that has computers in it is
+refused when it starts, since its computers played Original AI. Recordings from the previous VERA AI rebuild their Brutal seats with the
+team controller they used at the time. A save or replay from the first
+adaptive commander retains that match's original economy, combat and factory rules.
+
+VERA AI changes no message between game, lobby and relay. Every player in an
+online room runs the same build (a different build is refused when it joins),
+so all of them play the same computers. A mod or map's `VeraAI=` is part of its
+rules, which the rules check compares.
+
+## Head-to-head matches
+
+`sim-bench` plays a whole skirmish headlessly and can seat one AI against the
+other:
+
+```sh
+python3 -m tools.cargo_run -- build --profile fast -p vera20k-core --bin sim-bench
+sim_bench="$(python3 -m tools.cargo_run --resolve sim-bench --profile fast)"
+"$sim_bench" \
+  --map Death.mmx --scenario skirmish --computers 2 --watchers 1 \
+  --difficulty hard --country Russia --original-ai 2 --seed 1 --ticks 60000
+```
+
+`--original-ai 2` seats `Computer2` as Original AI and the other computer as
+VERA AI. `--watchers 1` makes the match end when one side is defeated, with a
+`match decided` line naming the winner's AI. Each run ends with one `computer`
+line per computer: what it has left, what it spent and built, and what it lost.
+Run each map and seed twice with the seats swapped (`--original-ai 1`), since a
+start position can decide a match on its own.
+
+`--previous-vera 2` seats `Computer2` as VERA AI without its commander, as VERA
+AI played before the commander came (`Brain=0`). `--income-cut 1:10` takes 10
+percent from `Computer1`'s starting credits and from every load its harvesters
+bring in, so the commander can be tried with less money than the AI it plays.
+`--countries Russia,America` gives each computer its own country.
+`--vera-ai-ini <path>` reads VERA AI's values from that file in place of the
+built-in `vera_ai.ini`, so one build can try other values; the game never
+reads it. `--seat-vera-ai-ini 2:<path>` has `Computer2` alone read VERA AI's
+values from that file, so two VERA AIs with different values can play each
+other. These options are for testing only.
+
+A change to the commander is tried in a round of about 100 matches on 12
+maps, small and large, land, island and naval, from both seats and as all
+three sides: against itself with the change off, against VERA AI without its
+commander while it has 10 percent less money itself, against a Soviet VERA AI
+that builds Kirovs alone, and against a Soviet one that only defends, with
+Apocalypses, flak tracks and flak troopers (the testing keys `FavorUnits=`
+and `Turtle=` in `[VeraAIBrain]` make those two). Some of the matches against
+itself are on maps with bridges and bunkers, to check bridge orders
+and bunker use. A change stays when it does not lose these rounds.
+
+A 20-map check of the earlier commander used the retail Brutal bonuses and
+parallel factories. It played both starting seats. Against Brutal Original AI,
+each map used three seeds and rotated through the Soviets, Allies and Yuri.
+Against the previous Brutal VERA AI, the commander played both seats on a
+fourth seed with 10% less starting cash and harvester income. Games stopped
+at 60,000 frames.
+
+| Opponent | Commander wins | Opponent wins | Undecided |
+| --- | ---: | ---: | ---: |
+| Brutal Original AI | 109 | 0 | 11 |
+| Previous Brutal VERA AI | 27 | 5 | 8 |
+
+All eight undecided games against the previous VERA AI were played as Yuri.
+
+## Code
+
+- `src/rules/vera_ai.rs`: `AiProfile`, the built-in values (`VeraAiRules`), and
+  `AiRules`, which gives each AI consumer the list its house reads.
+- `HouseState::play_ai_profile`: the skirmish launch (`populate_launch_houses`)
+  sets each computer's AI once, after `SetDifficulty` (`0x4F6EC0`), and re-arms
+  its first team check and `RepairDelay` from VERA AI's values.
+- The consumers: team creation (`ai_team_creation.rs`), base plans
+  (`base_plan_generation.rs`), extra war factories (`vera_extra_factory` in
+  `ai_base_building.rs`), superweapon defense (`superweapon/fire.rs`),
+  disguise detection (`combat/greatest_threat.rs`) and infantry auto-deploy
+  (`techno_ai/mission_handlers.rs`).
+- `PersonalRules::original_ai` and `vera_ai::mod_scenario_root`: the Original AI
+  box and the default for a mod's own rules (`AssetManager::mod_supplies`), both
+  composed into the scenario's rules root.
+- `src/sim/vera_commander/`: Brutal VERA AI's commander. `view.rs` gathers what
+  the house sees, `model.rs` weighs forces (`Profile`, `Force`, `ratio`),
+  `production.rs` chooses what to build, `army.rs` leads the army, fliers,
+  ships and engineers, `groups.rs` follows the enemy groups it sees and
+  leads its hunts, and `mod.rs` runs each think and keeps its
+  `CommanderState` in the house, so a save keeps it. `BrainTuning` in
+  `vera_ai.rs` reads `[VeraAIBrain]`.

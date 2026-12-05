@@ -64,10 +64,10 @@ mod tests {
                 vxl_raster::prepare_native_draw(&vxl, Some(&hva), &params, Some(&vpl), None)
                     .expect("stock GTNK must use the encoded native path");
             assert_eq!(prepared.rect, rect, "all six native GTNK crop outputs");
-            let sprite = vxl_raster::render_vxl(&vxl, Some(&hva), &params, Some(&vpl));
+            let sprite = vxl_raster::render_vxl(&vxl, Some(&hva), &params, Some(&vpl), false);
             assert_eq!(
                 sprite.palette_indices,
-                prepared.render_cpu().unwrap().palette_indices
+                prepared.render_cpu(false).unwrap().palette_indices
             );
             let mut canonical = vec![0u8; 256 * 256];
             let start_x = sprite.offset_x as i32 + rect[2] - rect[0];
@@ -162,7 +162,7 @@ mod tests {
     fn constructed_preview_without_vpl_contains_only_source_color_indices() {
         let vxl: VxlFile = make_two_voxel_vxl();
         let params: VxlRenderParams = VxlRenderParams::default();
-        let sprite: VxlSprite = vxl_raster::render_vxl(&vxl, None, &params, None);
+        let sprite: VxlSprite = vxl_raster::render_vxl(&vxl, None, &params, None, false);
 
         // Output must contain only bytes 0 (transparent) or one of the source
         // color indices we wrote (10 or 20). Anything else means the

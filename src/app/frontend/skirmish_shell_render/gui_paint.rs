@@ -39,10 +39,9 @@ use super::{
     SHELL_DROPDOWN_DEPTH, SHELL_DROPDOWN_TEXT_DEPTH, SHELL_LABEL_TEXT_RGB, SHELL_MODAL_PANEL_RGB,
     SHELL_SWATCH_DEPTH,
 };
-use crate::app::frontend::state::FrontendState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::input::ime::ImeState;
-use crate::app::match_runtime::state::MatchState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material, rgba_tint};
@@ -53,6 +52,7 @@ use crate::render::shell_text_reveal::PathAReveal;
 use crate::render::sidebar_chrome::SidebarChromeEntry;
 use crate::render::skirmish_shell_chrome::{SkirmishShellChromeAtlas, SkirmishShellChromeEntry};
 use crate::ui::shell::checkbox::CheckboxFace;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::{
     FAMILY_CAPTION_W, RectPx, SDBTNANM_CELL_W_NARROW, ShellAlign, ShellScale,
 };
@@ -144,12 +144,6 @@ pub(crate) enum ButtonArt {
     /// pushed look: a button that keeps a button's presses and events but
     /// shows as a box (Ares' Urban Areas, whose caption is its own static).
     CheckboxFace,
-    /// MNBTTN's face stretched over the rect, pushed under the pointer as
-    /// [`Self::Modal`]'s, its lit frame while [`GuiStyle::lit_of`] says;
-    /// the caption centred in the owner-draw label rect grown with the
-    /// page, squeezed to fit the face less 12 base pixels (VERA online's
-    /// entry chooser).
-    ModalLit,
     /// A message or wait box's button ([`super::shell_box`]): [`Self::Modal`]'s
     /// MNBTTN art at [`GuiStyle::shell_box`]'s depths, its caption centred
     /// in the owner-draw label rect taken at the page's scale, in the style's
@@ -171,8 +165,7 @@ impl ButtonArt {
             | ButtonArt::ModalBox
             | ButtonArt::PanelType2
             | ButtonArt::Side
-            | ButtonArt::Image
-            | ButtonArt::ModalLit => held,
+            | ButtonArt::Image => held,
             _ => captured,
         }
     }
@@ -455,15 +448,6 @@ pub(crate) struct GuiStyle<'a> {
     /// The picture an `Image` node shows from its page's own art by its
     /// `Id` ([`PageArt`]), onto [`Material::PageArt`], before `picture_of`.
     pub(crate) page_art_of: Option<&'a dyn Fn(i32) -> Option<PageArt>>,
-    /// A [`ButtonArt::ModalLit`] button shows MNBTTN's lit frame by its
-    /// `Id` (the host's word: under the pointer, else holding the focus).
-    pub(crate) lit_of: Option<&'a dyn Fn(i32) -> bool>,
-    /// A text's glyph size by its `Id`, a multiple of the page's scale, in
-    /// place of the style's: squeezed to fit its rect's width.
-    pub(crate) glyph_of: Option<&'a dyn Fn(i32) -> Option<f32>>,
-    /// The texts [`Self::glyph_of`] sizes draw over a black copy of
-    /// themselves one base pixel down and right.
-    pub(crate) shadowed_texts: bool,
     /// A message box's depths and greyed caption colour
     /// ([`ButtonArt::ModalBox`]); its body `Text` paints at its own depth.
     pub(crate) shell_box: Option<BoxStyle>,
@@ -517,9 +501,6 @@ impl Default for GuiStyle<'_> {
             solid_lists: false,
             indent_of: None,
             page_art_of: None,
-            lit_of: None,
-            glyph_of: None,
-            shadowed_texts: false,
             shell_box: None,
         }
     }
@@ -540,13 +521,9 @@ impl GuiStyle<'_> {
 
 /// A node's caption: `Label` is a string key (shown as the key when
 /// missing), `Text` a literal (borrowed, not copied).
-fn label_of<'g>(
-    process_assets: &ProcessAssets,
-    gui: &'g Gui,
-    node: NodeId,
-) -> Option<Cow<'g, str>> {
+fn label_of<'g>(strings: &Strings, gui: &'g Gui, node: NodeId) -> Option<Cow<'g, str>> {
     match gui.get(node, Prop::Label).ok().flatten() {
-        Some(Value::Text(key)) => Some(Cow::Owned(process_assets.csf_label(key, key))),
+        Some(Value::Text(key)) => Some(Cow::Owned(strings.label(key, key))),
         _ => match gui.get(node, Prop::Text).ok().flatten() {
             Some(Value::Text(text)) => Some(Cow::Borrowed(text.as_str())),
             _ => None,
@@ -633,9 +610,10 @@ fn items(gui: &Gui, node: NodeId, prop: Prop) -> &[String] {
 pub(crate) fn paint_gui_children(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     gui: &Gui,
     root: NodeId,
     scale: ShellScale,
@@ -643,9 +621,10 @@ pub(crate) fn paint_gui_children(
     paint_gui_styled(
         ime,
         bit_font,
-        frontend,
-        match_state,
-        process_assets,
+        shell_art,
+        dialogs,
+        rules,
+        strings,
         gui,
         root,
         scale,
@@ -661,9 +640,10 @@ pub(crate) fn paint_gui_children(
 pub(crate) fn paint_gui_styled(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     gui: &Gui,
     root: NodeId,
     scale: ShellScale,
@@ -672,16 +652,7 @@ pub(crate) fn paint_gui_styled(
 ) -> HudPaint {
     let mut paint = HudPaint::default();
     paint_gui_styled_into(
-        &mut paint,
-        ime,
-        bit_font,
-        frontend,
-        match_state,
-        process_assets,
-        gui,
-        root,
-        scale,
-        overlays,
+        &mut paint, ime, bit_font, shell_art, dialogs, rules, strings, gui, root, scale, overlays,
         style,
     );
     paint
@@ -693,23 +664,25 @@ pub(crate) fn paint_gui_styled_into(
     paint: &mut HudPaint,
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     gui: &Gui,
     root: NodeId,
     scale: ShellScale,
     overlays: &[RectPx],
     style: GuiStyle<'_>,
 ) {
-    if let Some(atlas) = frontend.skirmish_shell_chrome.as_ref() {
+    if let Some(atlas) = shell_art.skirmish_chrome() {
         paint_gui_into(
             paint,
             ime,
             bit_font,
-            frontend,
-            match_state,
-            process_assets,
+            shell_art,
+            dialogs,
+            rules,
+            strings,
             Some(atlas),
             gui,
             root,
@@ -726,9 +699,10 @@ pub(crate) fn paint_gui_styled_into(
 pub(crate) fn paint_gui_ids(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     gui: &Gui,
     root: NodeId,
     ids: impl IntoIterator<Item = u16>,
@@ -737,17 +711,7 @@ pub(crate) fn paint_gui_ids(
 ) -> HudPaint {
     let mut paint = HudPaint::default();
     paint_gui_ids_into(
-        &mut paint,
-        ime,
-        bit_font,
-        frontend,
-        match_state,
-        process_assets,
-        gui,
-        root,
-        ids,
-        scale,
-        style,
+        &mut paint, ime, bit_font, shell_art, dialogs, rules, strings, gui, root, ids, scale, style,
     );
     paint
 }
@@ -757,9 +721,10 @@ pub(crate) fn paint_gui_ids_into(
     paint: &mut HudPaint,
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     gui: &Gui,
     root: NodeId,
     ids: impl IntoIterator<Item = u16>,
@@ -774,9 +739,10 @@ pub(crate) fn paint_gui_ids_into(
             paint,
             ime,
             bit_font,
-            frontend,
-            match_state,
-            process_assets,
+            shell_art,
+            dialogs,
+            rules,
+            strings,
             gui,
             node,
             scale,
@@ -786,14 +752,15 @@ pub(crate) fn paint_gui_ids_into(
     }
 }
 
-/// [`paint_gui_styled`] on `atlas`, for a renderer that holds the shell
-/// chrome while it paints (the Skirmish family's).
+/// [`paint_gui_styled`] on `atlas`, for a renderer that already has the
+/// shell chrome in hand (the Skirmish family's).
 pub(crate) fn paint_gui_with(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     atlas: &SkirmishShellChromeAtlas,
     gui: &Gui,
     root: NodeId,
@@ -806,9 +773,10 @@ pub(crate) fn paint_gui_with(
         &mut paint,
         ime,
         bit_font,
-        frontend,
-        match_state,
-        process_assets,
+        shell_art,
+        dialogs,
+        rules,
+        strings,
         Some(atlas),
         gui,
         root,
@@ -830,9 +798,10 @@ pub(crate) fn paint_gui_into(
     paint: &mut HudPaint,
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     gui: &Gui,
     root: NodeId,
@@ -862,7 +831,7 @@ pub(crate) fn paint_gui_into(
         .and_then(|(text_of, id)| text_of(id))
     {
         Some(text) => Some(Cow::Owned(text)),
-        None => label_of(process_assets, gui, node),
+        None => label_of(strings, gui, node),
     };
     // Each visible node in paint order, its sprites before its text.
     gui.tree().walk_visible(root, |node| {
@@ -959,7 +928,7 @@ pub(crate) fn paint_gui_into(
                         let frame = super::chrome::right_panel_button_sdbtnanm_frame_index(
                             visual, !enabled,
                         );
-                        let chrome = frontend.main_menu_shell_chrome.as_ref();
+                        let chrome = shell_art.main_menu_chrome();
                         paint.draw(Material::Column, |out, _| {
                             out.extend(chrome.and_then(|chrome| {
                                 shell_paint::column_button(chrome, rect, frame, SHELL_CONTROL_DEPTH)
@@ -1048,48 +1017,6 @@ pub(crate) fn paint_gui_into(
                                 });
                             }
                         }
-                        return;
-                    }
-                    (ButtonArt::ModalLit, Some(atlas)) => {
-                        let lit = style
-                            .lit_of
-                            .zip(id(node))
-                            .is_some_and(|(lit_of, id)| lit_of(id));
-                        let mut frames = super::type3_button_frames(atlas);
-                        if lit {
-                            frames.up = atlas.modal_button_mnbttn_frame2.or(frames.up);
-                        }
-                        if let Some(face) = frames.select(pressed, true) {
-                            paint.draw(Material::Controls, |out, _| {
-                                super::chrome::push_entry(out, face, rect, SHELL_CONTROL_DEPTH)
-                            });
-                        }
-                        let Some(label) = caption(node).filter(|t| !covered && !t.is_empty())
-                        else {
-                            return;
-                        };
-                        let at = scale.derive_rect(rect, |r| {
-                            crate::app::frontend::shell_pass::owner_draw_button_label_rect(
-                                r, pressed,
-                            )
-                        });
-                        let face_width = (scale.base_rect(at).w - 12).max(1) as u32;
-                        let rgb = text_rgb(gui, node, true, style.rgb, None);
-                        let centred = ShellAlign::H_CENTER | ShellAlign::V_CENTER;
-                        paint
-                            .texts
-                            .push(font.fitted(font.fit_line(&label, face_width), |font| {
-                                shell_text::draw_in_rect_scaled(
-                                    font,
-                                    &label,
-                                    rect_to_text_rect(at),
-                                    rgb,
-                                    centred,
-                                    [0.0; 2],
-                                    depth,
-                                    scale.factor(),
-                                )
-                            }));
                         return;
                     }
                     (ButtonArt::CheckboxFace, Some(_)) => {
@@ -1279,17 +1206,7 @@ pub(crate) fn paint_gui_into(
                 }
                 let face = (rect, !covered);
                 paint_combo(
-                    paint,
-                    bit_font,
-                    frontend,
-                    match_state,
-                    atlas,
-                    gui,
-                    node,
-                    face,
-                    enabled,
-                    scale,
-                    style,
+                    paint, bit_font, rules, atlas, gui, node, face, enabled, scale, style,
                 );
             }
             NodeKind::List => {
@@ -1426,7 +1343,7 @@ pub(crate) fn paint_gui_into(
                 };
                 let caret = match style.caret_of {
                     Some(caret_of) => caret_of(node),
-                    None => frontend.shell_controller.caret_visible(node),
+                    None => dialogs.caret_visible(node),
                 };
                 edit.focused |= style.caret_of.is_some() && caret;
                 let rgb = text_rgb(gui, node, true, style.rgb, None);
@@ -1546,39 +1463,6 @@ pub(crate) fn paint_gui_into(
                     )
                 });
                 paint.texts.extend(hint);
-            }
-            // A text the host sizes: squeezed to its rect's width at that
-            // size, over its shadow when the style shadows them.
-            NodeKind::Text
-                if style
-                    .glyph_of
-                    .zip(id(node))
-                    .is_some_and(|(f, id)| f(id).is_some()) =>
-            {
-                let size = style.glyph_of.zip(id(node)).and_then(|(f, id)| f(id));
-                let Some(label) = caption(node).filter(|t| !covered && !t.is_empty()) else {
-                    return;
-                };
-                let sized = glyph * size.unwrap_or(1.0);
-                let fit = font.fit_line(&label, (rect.w as f32 / sized).max(1.0) as u32);
-                let rgb = text_rgb(gui, node, enabled, style.rgb, None);
-                let shadow = style
-                    .shadowed_texts
-                    .then(|| (scale.derive_rect(rect, |r| r.translate(1, 1)), [0.0; 3]));
-                font.fitted(fit, |font| {
-                    for (at, rgb) in shadow.into_iter().chain([(rect, rgb)]) {
-                        paint.texts.push(shell_text::draw_in_rect_scaled(
-                            font,
-                            &label,
-                            rect_to_text_rect(at),
-                            rgb,
-                            align,
-                            [0.0; 2],
-                            depth,
-                            sized,
-                        ));
-                    }
-                });
             }
             NodeKind::Text => {
                 // A box's body sits at the box's depth.
@@ -2242,8 +2126,7 @@ fn combo_popup_rows(
 fn paint_combo(
     paint: &mut HudPaint,
     bit_font: &BitFont,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     atlas: &SkirmishShellChromeAtlas,
     gui: &Gui,
     node: NodeId,
@@ -2258,10 +2141,7 @@ fn paint_combo(
     let swatches = items(gui, node, Prop::Swatches);
     let swatch = |row: usize| {
         let index = swatches.get(row)?.parse().ok()?;
-        Some(super::controls::house_color_tint(
-            crate::app::state::active_rules(frontend, match_state),
-            index,
-        ))
+        Some(super::controls::house_color_tint(rules, index))
     };
     let face_swatch = selected.and_then(swatch);
     let items = items(gui, node, Prop::Items);

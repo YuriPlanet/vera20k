@@ -8,7 +8,7 @@
 @group(1) @binding(0) var t_sprite: texture_2d<f32>;
 @group(1) @binding(1) var s_sprite: sampler;
 @group(1) @binding(3) var source_indices: texture_2d<u32>;
-// VERA-only, experimental (docs/zoom-one-pass.md): an RGBA HD page's
+// VERA-only, experimental (docs/en/zoom-one-pass.md): an RGBA HD page's
 // binding (a picture page, `picture_zoom::PictureHdPage`, the only binding
 // it has; or the overlay atlas's HD art twin, `hd_terrain::RgbaTwin`) binds
 // premultiplied encoded colour with mipmaps at 0 and a linear sampler at 1,

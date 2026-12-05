@@ -7,6 +7,7 @@ use crate::util::time::Instant;
 
 use super::{App, AppState};
 use crate::app::frontend::shell_layout;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
@@ -15,6 +16,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_route::ShellRoute;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::audio::sfx::SfxPlayer;
 use crate::render::gpu::GpuContext;
 use crate::ui::campaign_shell::catalog;
@@ -25,7 +27,7 @@ use crate::ui::campaign_shell::{
 use crate::ui::movies_credits_shell::{family_list_selected, find_family_list};
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::menu_page;
-use crate::ui::shell::page::{PageCue, PageEvent};
+use crate::ui::shell::page::PageEvent;
 use vera20k_gui::Key;
 
 /// Owner id of the campaign voice handle `0x00A8F300`: a new voice stops the
@@ -51,14 +53,16 @@ impl App {
     /// Only a game whose battle file lists no campaign reaches it.
     pub(super) fn open_campaign_page(
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         options_profile: &RetailOptionsProfile,
         process_assets: &mut ProcessAssets,
     ) {
-        Self::destroy_current_shell_dialog(frontend);
+        Self::destroy_current_shell_dialog(frontend, dialogs);
         process_assets.refresh_empty_campaigns_if_available();
-        let menu = Self::campaign_menu(frontend.frontend_rules.as_ref(), process_assets);
-        frontend.campaign = Some(CampaignShellState::open(options_profile.difficulty, menu));
-        Self::show_shell_page(frontend, ShellRoute::Campaign, CAMPAIGN_DIALOG);
+        let menu = Self::campaign_menu(shell_rules.rules(), process_assets);
+        frontend.campaign = Some(CampaignShellState::open(options_profile.difficulty(), menu));
+        Self::show_shell_page(frontend, dialogs, ShellRoute::Campaign, CAMPAIGN_DIALOG);
     }
 
     /// What the dialog offers: when Ares plays in the front end, what
@@ -95,16 +99,21 @@ impl App {
 
     /// Back's teardown has run: the art is freed (`0x0072DAA0`) and state 1
     /// recreates Single Player.
-    pub(super) fn commit_campaign_back(frontend: &mut FrontendState, repository: &SaveRepository) {
+    pub(super) fn commit_campaign_back(
+        frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        repository: &SaveRepository,
+    ) {
         frontend.campaign = None;
         frontend.campaign_art = None;
-        Self::open_single_player_shell(frontend, repository);
+        Self::open_single_player_shell(frontend, dialogs, repository);
     }
 
     /// Load the dialog's art (`0x0072D9A0`) for the current screen width.
     pub(crate) fn ensure_campaign_art(
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        shell_layout: &ShellLayout,
         process_assets: &ProcessAssets,
     ) -> bool {
         if frontend.campaign_art.is_some() {
@@ -118,7 +127,7 @@ impl App {
         // always authors `0x94` at 800x600, so it takes the large set and the
         // trackbar frame of that control size.
         let small = shell_layout::art_key_screen_width(&renderer.gpu) == 640;
-        let layout = shell_layout::campaign_layout(&renderer.gpu, frontend.wide_menus);
+        let layout = shell_layout::campaign_layout(&renderer.gpu, shell_layout.wide());
         let menu = frontend.campaign.as_ref().map(CampaignShellState::menu);
         let slider = menu.map_or(layout.slider, |menu| layout.slider_rect(menu));
         let base = layout.scale.base_rect(slider);
@@ -143,7 +152,7 @@ impl App {
             small,
             (base.w as u32, base.h as u32),
             ares,
-            frontend.wide_menus,
+            shell_layout.wide(),
         );
         let ready = frontend.campaign_art.is_some();
         if !ready {
@@ -159,14 +168,17 @@ impl App {
     fn campaign_pointer(
         gpu: &GpuContext,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
         sfx_player: &mut Option<SfxPlayer>,
         down: Option<bool>,
     ) -> Vec<PageEvent> {
         let difficulty = frontend.campaign.as_ref().map(|c| c.difficulty());
-        let wide = frontend.wide_menus;
-        let controller = &mut frontend.shell_controller;
+        let wide = shell_layout.wide();
+        let controller = &mut *dialogs;
         if let Some(rows) = process_assets.client_campaigns() {
             let layout = shell_layout::campaign_catalog_layout(gpu, wide);
             catalog::sync(controller, &layout, rows, difficulty.unwrap_or(1));
@@ -206,21 +218,21 @@ impl App {
             frontend.shell_status_line.repaint();
         }
         let mut rest = Vec::new();
-        for event in
-            Self::shell_page_events(frontend, match_state, process_assets, sfx_player, true)
-        {
+        let mut sounds = UiSounds::default();
+        let events = Self::shell_page_events(dialogs, &mut sounds, true);
+        play_ui_sounds(rules, process_assets.audio_catalog(), sfx_player, sounds);
+        for event in events {
             match event {
                 PageEvent::Slid { value, .. } => {
                     let moved = (frontend.campaign.as_mut())
                         .is_some_and(|campaign| campaign.set_difficulty(value));
                     if moved {
                         // 0x0061E6DD: mouse-driven position changes click.
-                        Self::play_page_cue(
-                            frontend,
-                            match_state,
-                            process_assets,
+                        play_ui_sounds(
+                            rules,
+                            process_assets.audio_catalog(),
                             sfx_player,
-                            PageCue::ListClick,
+                            UiSound::GenericClick.into(),
                         );
                     }
                 }
@@ -265,13 +277,26 @@ impl App {
     pub(super) fn handle_campaign_mouse_move(
         gpu: &GpuContext,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
         sfx_player: &mut Option<SfxPlayer>,
     ) {
-        Self::campaign_pointer(gpu, frontend, match_state, process_assets, sfx_player, None);
-        if Self::campaign_captured(&frontend.shell_controller).is_none() {
-            let under = Self::campaign_emblem_hovered(&frontend.shell_controller);
+        Self::campaign_pointer(
+            gpu,
+            frontend,
+            dialogs,
+            shell_layout,
+            match_state,
+            rules,
+            process_assets,
+            sfx_player,
+            None,
+        );
+        if Self::campaign_captured(dialogs).is_none() {
+            let under = Self::campaign_emblem_hovered(dialogs);
             if let Some(campaign) = frontend.campaign.as_mut() {
                 campaign.pointer_moved(under, Instant::now());
             }
@@ -283,14 +308,20 @@ impl App {
     pub(super) fn handle_campaign_mouse_down(
         gpu: &GpuContext,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
         sfx_player: &mut Option<SfxPlayer>,
     ) {
         Self::campaign_pointer(
             gpu,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
+            rules,
             process_assets,
             sfx_player,
             Some(true),
@@ -298,12 +329,23 @@ impl App {
     }
 
     pub(super) fn handle_campaign_mouse_up(state: &mut AppState) {
-        let captured = Self::campaign_captured(&state.frontend.shell_controller);
-        let hovered = menu_page::hovered_id(&state.frontend.shell_controller, CAMPAIGN_DIALOG);
+        let captured = Self::campaign_captured(&state.dialogs);
+        let hovered = menu_page::hovered_id(&state.dialogs, CAMPAIGN_DIALOG);
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let events = Self::campaign_pointer(
             &state.renderer.gpu,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.match_state,
+            rules,
             &state.process_assets,
             &mut state.audio.sfx_player,
             Some(false),
@@ -311,10 +353,21 @@ impl App {
         if captured == Some(DIFFICULTY_SLIDER) {
             // The release frees the mouse; the pointer's next hit test finds
             // what lies under it.
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             Self::handle_campaign_mouse_move(
                 &state.renderer.gpu,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &mut state.audio.sfx_player,
             );
@@ -326,6 +379,7 @@ impl App {
                     Self::leave_shell_dialog(state, ShellSlideKind::Campaign, |state| {
                         App::commit_campaign_back(
                             &mut state.frontend,
+                            &mut state.dialogs,
                             &state.persistence.repository,
                         )
                     });
@@ -365,7 +419,7 @@ impl App {
     /// The selected row's campaign: a catalog's enabled row, or what Ares's
     /// list holds for it (its item data, hook 0x52ED21).
     fn start_selected_mission(state: &mut AppState) {
-        let selected = family_list_selected(&state.frontend.shell_controller, CAMPAIGN_DIALOG);
+        let selected = family_list_selected(&state.dialogs, CAMPAIGN_DIALOG);
         let Some(row) = selected else {
             return;
         };
@@ -389,13 +443,10 @@ impl App {
         let Some(campaign) = state.frontend.campaign.as_mut() else {
             return;
         };
-        let controller = &mut state.frontend.shell_controller;
+        let controller = &mut state.dialogs;
         catalog::sync(
             controller,
-            &shell_layout::campaign_catalog_layout(
-                &state.renderer.gpu,
-                state.frontend.wide_menus,
-            ),
+            &shell_layout::campaign_catalog_layout(&state.renderer.gpu, state.shell_layout.wide()),
             rows,
             campaign.difficulty(),
         );
@@ -414,8 +465,8 @@ impl App {
         }
     }
 
-    pub(super) fn campaign_catalog_wheel(frontend: &mut FrontendState, lines: f32) {
-        let controller = &mut frontend.shell_controller;
+    pub(super) fn campaign_catalog_wheel(dialogs: &mut DialogController, lines: f32) {
+        let controller = dialogs;
         if let Some(node) = find_family_list(controller, CAMPAIGN_DIALOG) {
             let now = controller.now();
             controller
@@ -450,7 +501,7 @@ impl App {
             // CampaignDialog52F28B rearms the process's initial-save attempt.
             state.persistence.arm_initial_campaign_save();
         }
-        state.persistence.options_profile.difficulty = difficulty;
+        state.settings.choose_difficulty(difficulty);
         if let Some(slot) = voice {
             Self::play_campaign_voice(
                 &state.process_assets,
@@ -468,7 +519,10 @@ impl App {
         let mut clock = crate::app::match_bootstrap::OrdinaryMatchSeedClock;
         let startup = state.process_assets.campaigns().and_then(|campaigns| {
             use crate::app::match_bootstrap::CampaignLaunchOptions;
-            let profile = &state.persistence.options_profile;
+            let profile = &state.settings;
+            // A retail campaign starts at gamemd's speed 2 with no options;
+            // Restart and the next mission keep the speed played at
+            // (`PreparedCampaignStartup::restart`).
             let (index, difficulty, options) = match selection {
                 // Ares hook 0x52F232 looks the slot's Battle up instead.
                 Selection::Emblem(slot) => (
@@ -481,20 +535,10 @@ impl App {
                             .campaign(slot)?
                             .battle,
                     )?,
-                    profile.difficulty,
-                    CampaignLaunchOptions::for_speed_control(
-                        state.frontend.campaign_speed_control,
-                        profile.game_speed,
-                    ),
+                    profile.difficulty(),
+                    None,
                 ),
-                Selection::AresListed(index) => (
-                    index,
-                    profile.difficulty,
-                    CampaignLaunchOptions::for_speed_control(
-                        state.frontend.campaign_speed_control,
-                        profile.game_speed,
-                    ),
-                ),
+                Selection::AresListed(index) => (index, profile.difficulty(), None),
                 Selection::Listed(index) => {
                     let row = state.process_assets.client_campaigns()?.get(index)?;
                     (
@@ -502,10 +546,17 @@ impl App {
                         if row.no_difficulty {
                             1
                         } else {
-                            profile.difficulty
+                            profile.difficulty()
                         },
+                        // A hand-edited `[Options] GameSpeed=` is held to a
+                        // speed the in-game menu offers: SpeedNormalize
+                        // (`GameOptions::speed_normalize`) has no column for
+                        // another.
                         Some(CampaignLaunchOptions {
-                            game_speed: profile.game_speed.max(1),
+                            game_speed: i32::from(crate::sim::game_options::clamp_game_speed(
+                                profile.game_speed(),
+                            ))
+                            .max(1),
                             build_off_ally: row.build_off_ally,
                             scenario_directory: None,
                         }),
@@ -519,12 +570,16 @@ impl App {
         let Some(startup) = startup else {
             // FindIndex46CC90's -1 follows the same result as Back.
             log::warn!("The selected campaign is unavailable");
-            Self::commit_campaign_back(&mut state.frontend, &state.persistence.repository);
+            Self::commit_campaign_back(
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.persistence.repository,
+            );
             return;
         };
         state.frontend.campaign = None;
         state.frontend.campaign_art = None;
-        Self::destroy_current_shell_dialog(&mut state.frontend);
+        Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
         state.frontend.shell_route = ShellRoute::MainMenu;
         state.frontend.shell_first_paint_slide = None;
         let request = crate::app::loading::pump::LoadingRequest::campaign(startup);
@@ -546,7 +601,7 @@ impl App {
             let (Some(assets), Some(rules), Some(config)) = (
                 state.process_assets.manager(),
                 state.process_assets.native_rules(),
-                state.platform.game_config.as_ref(),
+                state.config.game_config(),
             ) else {
                 return Ok(None);
             };
@@ -582,9 +637,7 @@ impl App {
             Self::start_fullscreen_movie(
                 state,
                 &movie,
-                crate::app::frontend::fullscreen_movie::MovieReturn::CampaignStart(Box::new(
-                    request,
-                )),
+                crate::app::shell_movies_credits::MovieReturn::CampaignStart(Box::new(request)),
             );
         } else {
             crate::app::loading::pump::begin_loading(state, request);

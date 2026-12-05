@@ -491,7 +491,22 @@ fn scan_for_tiberium_matches_the_original_ring_scan() {
         let mut s = row_scene(input);
         compare_reach(&s, row, &context);
         let found = crate::sim::miner::ore_scan::scan_for_tiberium(
-            &mut s.sim,
+            s.sim.playfield_bounds(),
+            s.sim.playfield_size_height(),
+            &s.sim.substrate.occupancy,
+            &s.sim.substrate.raw_cell_occupation,
+            &s.sim.substrate.entities,
+            &s.sim.interner,
+            &s.sim.terrain_objects,
+            &s.sim.session,
+            &s.sim.debug_tools,
+            &s.sim.object_placement_scope,
+            &s.sim.fog,
+            &s.sim.house_alliances,
+            &s.sim.team_script_vm,
+            &s.sim.houses,
+            &s.sim.map,
+            &s.sim.ares_firestorm,
             &s.rules,
             Some(registry()),
             s.miner,
@@ -513,7 +528,7 @@ fn search_for_tiberium_matches_the_original_search_and_move() {
         let input = &row["input"];
         let mut s = row_scene(input);
         compare_reach(&s, row, &context);
-        let ok = crate::sim::miner::ore_scan::search_for_tiberium_and_move(
+        let ok = crate::sim::miner::ore_scan::search_for_tiberium_and_move_for_test(
             &mut s.sim,
             &s.rules,
             Some(registry()),
@@ -565,56 +580,81 @@ fn harvest_ore_tick_matches_the_original_tick() {
 fn mission_harvest_states_zero_and_one_match_the_original_dispatch() {
     let corpus = corpus();
     for (row, context) in rows(&corpus, "harvest") {
-        let input = &row["input"];
-        let mut s = row_scene(input);
-        compare_reach(&s, row, &context);
-        let frame = s.sim.session.binary_frame();
-        crate::sim::world::dispatch_foot_mission(
-            &mut s.sim,
-            s.miner,
-            &s.rules,
-            &mut crate::sim::world::ObjectAiCtx {
-                overlay_registry: Some(registry()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let entity = s.sim.substrate.entities.get(s.miner).unwrap();
-        let timer = entity.mission.dispatch_timer();
-        assert_eq!(
-            timer.start_frame(),
-            frame as i32,
-            "{context}: epilogue frame"
-        );
-        assert_eq!(
-            i64::from(timer.delay()),
-            row["delay"].as_i64().unwrap(),
-            "{context}: delay"
-        );
-        let status = entity.miner_state().map(MinerState::cursor);
-        assert_eq!(
-            status.map(u64::from),
-            row["state"]["miner_status"].as_u64(),
-            "{context}: Harvest cursor"
-        );
-        if input["cmin"] == true {
-            // The Unit setter's NULL destination on a Teleporter piggybacks
-            // a Drive over the Teleport (the oracle's `begin_piggyback`).
-            let piggybacked = input["loco"] == "drive_piggy"
-                || row["events"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|event| event[0] == "begin_piggyback");
-            assert_eq!(
-                entity.locomotor.as_ref().unwrap().active_kind()
-                    == crate::rules::locomotor_type::LocomotorKind::Drive,
-                piggybacked,
-                "{context}: active locomotor"
-            );
-        }
-        compare_state(&s, row, &context);
+        let mut s = row_scene(&row["input"]);
+        replay_harvest(&mut s, row, &context);
     }
+}
+
+/// RA2 Mode's Mission_Harvest scans `[AI] TiberiumFarScan=` in state 0 and
+/// `TiberiumNearScan=` in state 1 (game.exe `0x0070270C`, `0x00702988..`),
+/// never the `[General]` radii: native rows that find ore within their
+/// radii replay with those radii in the `[AI]` fields and none in
+/// `[General]`.
+#[test]
+fn ra2_mission_harvest_scans_the_ai_sections_radii() {
+    let corpus = corpus();
+    for name in ["s0_ore_nearby", "s1_depleted_hop"] {
+        let (row, context) = rows(&corpus, "harvest")
+            .find(|(_, row_name)| row_name == name)
+            .unwrap();
+        let mut s = row_scene(&row["input"]);
+        s.rules.set_ra2_for_test(true);
+        s.rules.tiberium_far_scan = std::mem::take(&mut s.rules.general.tiberium_long_scan);
+        s.rules.tiberium_near_scan = std::mem::take(&mut s.rules.general.tiberium_short_scan);
+        replay_harvest(&mut s, row, &context);
+    }
+}
+
+/// Dispatches the row's Mission_Harvest once on `s` and compares the result.
+fn replay_harvest(s: &mut Scene, row: &Value, context: &str) {
+    let input = &row["input"];
+    compare_reach(s, row, context);
+    let frame = s.sim.session.binary_frame();
+    crate::sim::world::dispatch_foot_mission(
+        &mut s.sim,
+        s.miner,
+        &s.rules,
+        &mut crate::sim::world::ObjectAiCtx {
+            overlay_registry: Some(registry()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let entity = s.sim.substrate.entities.get(s.miner).unwrap();
+    let timer = entity.mission.dispatch_timer();
+    assert_eq!(
+        timer.start_frame(),
+        frame as i32,
+        "{context}: epilogue frame"
+    );
+    assert_eq!(
+        i64::from(timer.delay()),
+        row["delay"].as_i64().unwrap(),
+        "{context}: delay"
+    );
+    let status = entity.miner_state().map(MinerState::cursor);
+    assert_eq!(
+        status.map(u64::from),
+        row["state"]["miner_status"].as_u64(),
+        "{context}: Harvest cursor"
+    );
+    if input["cmin"] == true {
+        // The Unit setter's NULL destination on a Teleporter piggybacks
+        // a Drive over the Teleport (the oracle's `begin_piggyback`).
+        let piggybacked = input["loco"] == "drive_piggy"
+            || row["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|event| event[0] == "begin_piggyback");
+        assert_eq!(
+            entity.locomotor.as_ref().unwrap().active_kind()
+                == crate::rules::locomotor_type::LocomotorKind::Drive,
+            piggybacked,
+            "{context}: active locomotor"
+        );
+    }
+    compare_state(s, row, context);
 }
 
 #[test]
@@ -655,7 +695,22 @@ fn campaign_player_scan_rejects_unexplored_ore() {
     ));
     assert_eq!(
         crate::sim::miner::ore_scan::scan_for_tiberium(
-            &mut scene.sim,
+            scene.sim.playfield_bounds(),
+            scene.sim.playfield_size_height(),
+            &scene.sim.substrate.occupancy,
+            &scene.sim.substrate.raw_cell_occupation,
+            &scene.sim.substrate.entities,
+            &scene.sim.interner,
+            &scene.sim.terrain_objects,
+            &scene.sim.session,
+            &scene.sim.debug_tools,
+            &scene.sim.object_placement_scope,
+            &scene.sim.fog,
+            &scene.sim.house_alliances,
+            &scene.sim.team_script_vm,
+            &scene.sim.houses,
+            &scene.sim.map,
+            &scene.sim.ares_firestorm,
             &scene.rules,
             Some(registry()),
             scene.miner,

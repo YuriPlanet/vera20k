@@ -201,6 +201,7 @@ fn a_dying_war_miners_tyres_draw_from_admission_to_the_pose_page() {
                 ..VxlRenderParams::default()
             },
             Some(&vpl),
+            false,
         );
         let [x, y] = screen(location.x, location.y, location.z);
         assert_eq!(

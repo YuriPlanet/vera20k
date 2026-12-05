@@ -332,6 +332,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
                 occupancy: &world.substrate.occupancy,
                 raw_occupation: &world.substrate.raw_cell_occupation,
                 entities: &world.substrate.entities,
+                bombs: &world.bombs,
                 voxel_anims: &world.substrate.voxel_anims,
                 interner: &world.interner,
                 type_tech_levels: &world.type_tech_levels,
@@ -363,6 +364,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
             occupancy: &world.substrate.occupancy,
             raw_occupation: &world.substrate.raw_cell_occupation,
             entities: &world.substrate.entities,
+            bombs: &world.bombs,
             voxel_anims: &world.substrate.voxel_anims,
             interner: &world.interner,
             type_tech_levels: &world.type_tech_levels,
@@ -419,6 +421,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         FireSubject {
             occupancy: &world.substrate.occupancy,
             entities: &world.substrate.entities,
+            bombs: &world.bombs,
             voxel_anims: &world.substrate.voxel_anims,
             interner: &world.interner,
             terrain_objects: &world.terrain_objects,

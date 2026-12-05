@@ -35,8 +35,11 @@ use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
+use crate::sim::world::lifecycle::shorten_passive_scan_timer;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// Techno `+0x2A4`, a deployed infantryman's crush immunity, which the crush
@@ -294,6 +297,7 @@ impl Simulation {
                 let subject = crate::sim::combat::fire_error_world::FireSubject {
                     occupancy: &self.substrate.occupancy,
                     entities: &self.substrate.entities,
+                    bombs: &self.bombs,
                     voxel_anims: &self.substrate.voxel_anims,
                     interner: &self.interner,
                     terrain_objects: &self.terrain_objects,
@@ -585,55 +589,6 @@ impl Simulation {
         Ok(())
     }
 
-    /// An infantryman's deploy request, Do_Action(Deploy 0x1B) with
-    /// `force`, asked of the Wasm module `DeployAllowed` first (veto,
-    /// `ext_modules::control`). Every infantry deploy goes through it: the
-    /// pending deploy's Stop callback (`0x00521B40`) once its stop has
-    /// returned ([`CallFollowUp::PendingDeploy`]), Mission_Unload
-    /// (`0x0051F6E0`), the computer's automatic deploy in Guard
-    /// (`0x00521631`) and the Approach deploy arm (`0x00522472`). `None`
-    /// when a module refused: nothing was requested and the caller leaves
-    /// the infantryman as he stands; otherwise Do_Action's own answer.
-    pub(crate) fn infantry_request_deploy(
-        &mut self,
-        id: u64,
-        force: bool,
-        rules: &RuleSet,
-    ) -> Result<Option<bool>, String> {
-        if !self.module_allows_deploy(rules, id) {
-            return Ok(None);
-        }
-        let answer = infantry_do_action(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &self.team_script_vm,
-            &self.houses,
-            self.map.zone_grid.as_ref(),
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.trigger_runtime,
-            id,
-            crate::sim::movement::infantry_action::DO_DEPLOY,
-            force,
-            rules,
-        );
-        answer.map(Some)
-    }
-
     /// Infantry vtable+54C = Stop callback521B40. Clear6E4 BEFORE calling
     /// unforced Do_Action27: a zero-health action may re-enter Stop_Driver.
     /// A module deciding `DeployAllowed` is asked with the world, so then
@@ -726,6 +681,68 @@ pub(crate) fn infantry_pending_deploy_stop_callback(
         .take_infantry_pending_deploy();
     // A refused deploy (`DeployAllowed`) leaves the pending byte dropped
     // and the infantryman as he is.
+    infantry_request_deploy(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        rng,
+        fog,
+        alliances,
+        lifecycle_test_events,
+        sounds,
+        teams,
+        houses,
+        zone_grid,
+        path_grid_slot,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlays,
+        ares_firestorm,
+        triggers,
+        id,
+        rules,
+    )
+}
+
+/// An infantryman's unforced deploy request, Do_Action(Deploy 0x1B): the
+/// pending deploy's Stop callback (`0x00521B40`), the computer's automatic
+/// deploy in Guard (`0x00521631`) and the Approach deploy arm
+/// (`0x00522472`). A Wasm module deciding `DeployAllowed` (veto,
+/// `ext_modules::control`) is asked by the first caller holding the world:
+/// then the request waits as [`CallFollowUp::PendingDeploy`], which that
+/// caller applies right after the call. Without one nothing refuses it and
+/// Do_Action runs here, as in gamemd.
+pub(crate) fn infantry_request_deploy(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+) -> Result<(), String> {
     if crate::sim::ext_modules::module_decides_deploy(triggers) {
         substrate
             .call_follow_ups
@@ -763,87 +780,108 @@ pub(crate) fn infantry_pending_deploy_stop_callback(
     Ok(())
 }
 
-impl Simulation {
-    /// Admitted completion arms of DoType_Sequencer520AE0. Its owner tests
-    /// signed Stage/count before entering here. The suffix is independent of
-    /// Do_Action's return:27→28 then2A4/timer70F770;31→0 then2A4 only.
-    /// Original controls: tools/spatial_oracle/infantry_deploy_action.json.
-    pub(crate) fn infantry_deploy_completion(
-        &mut self,
-        id: u64,
-        completed_doing: i32,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        let next = match completed_doing {
-            27 => 28,
-            31 => 0,
-            other => return Err(format!("deployment completion received Doing{other}")),
-        };
-        let answer = infantry_do_action(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &self.team_script_vm,
-            &self.houses,
-            self.map.zone_grid.as_ref(),
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.trigger_runtime,
-            id,
-            next,
-            true,
-            rules,
-        );
-        // Sim-scale deviation (notes wait for the world caller): what the
-        // receiver leaves (a zero-health re-entry's notes, a Wasm
-        // `DeployAllowed` deploy) applies after this body, where gamemd runs it
-        // before 0x00520B3B: the crush flag, the scan timer and the `Deployed`
-        // event come first.
-        answer?;
-        //520B3B/520B9A re-read the type AFTER the concrete action receiver.
-        let actor = self
-            .substrate
+/// Admitted completion arms of DoType_Sequencer520AE0. Its owner tests
+/// signed Stage/count before entering here. The suffix is independent of
+/// Do_Action's return:27→28 then2A4/timer70F770;31→0 then2A4 only.
+/// Original controls: tools/spatial_oracle/infantry_deploy_action.json.
+/// Answers whether the infantry deployed (27) rather than undeployed (31),
+/// for the caller's Wasm module `Deployed` event
+/// ([`ModuleEvent::deployed`](crate::sim::ext_modules::ModuleEvent::deployed)).
+pub(crate) fn infantry_deploy_completion(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    completed_doing: i32,
+    rules: &RuleSet,
+) -> Result<bool, String> {
+    let next = match completed_doing {
+        27 => 28,
+        31 => 0,
+        other => return Err(format!("deployment completion received Doing{other}")),
+    };
+    let answer = infantry_do_action(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope.depth(),
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        rng,
+        fog,
+        alliances,
+        lifecycle_test_events,
+        sounds,
+        teams,
+        houses,
+        map.zone_grid.as_ref(),
+        &map.path_grid,
+        &map.resolved_terrain,
+        &map.shared_cell_dummy,
+        map.overlay_grid.as_ref(),
+        ares_firestorm,
+        triggers,
+        id,
+        next,
+        true,
+        rules,
+    );
+    // Sim-scale deviation (notes wait for the world caller): what the
+    // receiver leaves (a zero-health re-entry's notes, a Wasm
+    // `DeployAllowed` deploy) applies after this body, where gamemd runs it
+    // before 0x00520B3B: the crush flag, the scan timer and the `Deployed`
+    // event come first.
+    answer?;
+    //520B3B/520B9A re-read the type AFTER the concrete action receiver.
+    let actor = substrate
+        .entities
+        .get(id)
+        .ok_or("deployment completion receiver retired")?;
+    let crushable = interner
+        .object_type(actor.type_ref(), rules)
+        .ok_or("deployment completion requires the Infantry type")?
+        .deployed_crushable;
+    if !crushable {
+        let actor = substrate
             .entities
-            .get(id)
-            .ok_or("deployment completion receiver retired")?;
-        let crushable = self
-            .object_type(actor.type_ref(), rules)
-            .ok_or("deployment completion requires the Infantry type")?
-            .deployed_crushable;
-        if !crushable {
-            let actor = self
-                .substrate
-                .entities
-                .get_mut(id)
-                .expect("same deployment completion receiver");
-            if completed_doing == 27 {
-                actor.seldom.native_crush_immunity.grant();
-            } else {
-                actor.seldom.native_crush_immunity.revoke();
-            }
-        }
+            .get_mut(id)
+            .expect("same deployment completion receiver");
         if completed_doing == 27 {
-            self.shorten_passive_scan_timer(id);
+            actor.seldom.native_crush_immunity.grant();
+        } else {
+            actor.seldom.native_crush_immunity.revoke();
         }
-        // Wasm module `Deployed` (1 deployed, 0 undeployed).
-        self.raise_module_deployed(rules, effects, id, None, completed_doing == 27);
-        Ok(())
     }
+    if completed_doing == 27 {
+        shorten_passive_scan_timer(
+            &mut substrate.entities,
+            object_placement_scope.depth(),
+            rng,
+            session.binary_frame(),
+            id,
+        );
+    }
+    Ok(completed_doing == 27)
+}
 
+impl Simulation {
     /// Original Infantry Mission_Unload51F6E0. Action admission does not gate
     /// the subsequent weapon, direct Mission::Assign(Guard), or NULL class
     /// destination effects. FootUnload4DA2B0→Mission5B2EF0 returns450.
@@ -920,7 +958,40 @@ impl Simulation {
             if rules.ares() {
                 delay = 1;
             }
-        } else if self.infantry_request_deploy(id, true, rules)?.is_some() {
+        } else if !crate::sim::ext_modules::deploy_allowed_ask(&self.trigger_runtime, id)
+            .is_some_and(|ask| self.decide(rules, ask).refuses())
+        {
+            // The forced Do_Action(Deploy 0x1B), once the Wasm module
+            // `DeployAllowed` (veto, `ext_modules::control`) allows it:
+            // Mission_Unload holds the world and asks first.
+            infantry_do_action(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                id,
+                crate::sim::movement::infantry_action::DO_DEPLOY,
+                true,
+                rules,
+            )?;
             //70E120 uses the SprayAttack selector70DD70, not GetCurrentWeapon
             //70E1A0. The shared owner forwards it through GetWeapon70E140.
             let actor = self.substrate.entities.get(id).expect("same Unload actor");

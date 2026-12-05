@@ -43,8 +43,8 @@ pub(super) fn diplomacy_row(sim: &crate::sim::world::Simulation, owner: &str) ->
 }
 
 pub(super) fn disguise_inputs(
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     entity: &crate::sim::game_entity::GameEntity,
 ) -> Result<Value> {
     use crate::app::presentation::instances;
@@ -69,21 +69,14 @@ pub(super) fn disguise_inputs(
         let chosen = instances::drawn_model_id(
             entity,
             sim.interner(),
-            crate::app::state::active_rules(frontend, match_state),
+            rules,
             sim.session().binary_frame(),
             observer,
         );
-        let voxel = instances::drawn_type_uses_voxel(
-            entity,
-            &chosen,
-            sim.interner(),
-            crate::app::state::active_rules(frontend, match_state),
-        );
+        let voxel = instances::drawn_type_uses_voxel(entity, &chosen, sim.interner(), rules);
         observer.drawn_voxel = Some(voxel);
         let frame = (!voxel)
-            .then(|| {
-                instances::resolve_object_shp_frame(frontend, match_state, &chosen, entity, None)
-            })
+            .then(|| instances::resolve_object_shp_frame(match_state, rules, &chosen, entity, None))
             .flatten();
         let terrain_pair = frame.is_some_and(|frame| {
             match_state
@@ -688,8 +681,8 @@ pub(super) fn terrain_render_observation(
         .flatten();
     let a_center = center.and_then(|point| {
         a_source?.read_world(
-            &gpu.device,
-            &gpu.queue,
+            gpu.device(),
+            gpu.queue(),
             point[0],
             point[1],
             camera[0],

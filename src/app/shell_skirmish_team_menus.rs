@@ -8,7 +8,7 @@
 use super::*;
 use crate::app::PlatformState;
 use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::maps::Maps;
 use crate::app::process_assets::ProcessAssets;
 use crate::ui::skirmish_shell::MenuPick;
 use crate::ui::team_tools::{SeatAction, TeamTool};
@@ -18,8 +18,10 @@ impl App {
     /// Carries out the item last picked from the page's two lists, if any.
     pub(super) fn run_skirmish_menu_pick(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         frontend: &mut FrontendState,
-        match_state: &MatchState,
+        maps: &Maps,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &mut ProcessAssets,
     ) {
         let Some(pick) = frontend.skirmish_shell_state.menu_pick.take() else {
@@ -27,32 +29,32 @@ impl App {
         };
         match pick {
             MenuPick::Team(TeamTool::Starts) => {
-                Self::skirmish_team_starts(platform.game_config.as_ref(), frontend, process_assets)
+                Self::skirmish_team_starts(config.game_config(), frontend, maps, process_assets)
             }
             MenuPick::Team(TeamTool::Colors) => {
-                let listed = crate::app::state::active_rules(frontend, match_state)
+                let listed = rules
                     .map(crate::ui::team_tools::listed_hues)
                     .unwrap_or_default();
                 crate::ui::skirmish_shell::apply_team_colors(
                     &mut frontend.skirmish_shell_state,
-                    frontend.scenario_catalog.shell_maps(),
+                    maps.catalog().shell_maps(),
                     &listed,
                 );
             }
             MenuPick::Team(TeamTool::Balance) => {
                 crate::ui::skirmish_shell::balance_teams_by_strength(
                     &mut frontend.skirmish_shell_state,
-                    frontend.scenario_catalog.shell_maps(),
+                    maps.catalog().shell_maps(),
                 );
             }
             MenuPick::Team(TeamTool::Preset(preset)) => {
                 crate::ui::skirmish_shell::apply_team_preset(
                     &mut frontend.skirmish_shell_state,
-                    frontend.scenario_catalog.shell_maps(),
+                    maps.catalog().shell_maps(),
                     preset,
                 );
             }
-            MenuPick::Seats(action) => Self::skirmish_seat_action(frontend, action),
+            MenuPick::Seats(action) => Self::skirmish_seat_action(frontend, maps, action),
         }
         platform.window.request_redraw();
     }
@@ -64,24 +66,20 @@ impl App {
     fn skirmish_team_starts(
         game_config: Option<&GameConfig>,
         frontend: &mut FrontendState,
+        maps: &Maps,
         process_assets: &mut ProcessAssets,
     ) {
         let map = frontend.skirmish_shell_state.selected_map_idx;
-        let starts = Self::map_start_cells(frontend, map);
+        let starts = Self::map_start_cells(frontend, maps, map);
         if starts.len() < 2 {
             return;
         }
         let seats = crate::ui::skirmish_shell::team_start_seats(
             &frontend.skirmish_shell_state,
-            frontend.scenario_catalog.shell_maps(),
+            maps.catalog().shell_maps(),
         );
-        let drive = Self::map_drive_distances(
-            game_config,
-            &frontend.scenario_catalog,
-            process_assets,
-            map,
-            &starts,
-        );
+        let drive =
+            Self::map_drive_distances(game_config, maps.catalog(), process_assets, map, &starts);
         let teams: Vec<i32> = seats.iter().map(|&(_, team)| team).collect();
         let given =
             crate::ui::skirmish_shell::starts_by_team(&starts, drive.as_deref(), &teams, &[]);
@@ -95,10 +93,10 @@ impl App {
 
     /// A Bulk Seat Actions item; Fill with AI's random difficulty is drawn
     /// for each row from the OS, as nothing the match replays depends on it.
-    fn skirmish_seat_action(frontend: &mut FrontendState, action: SeatAction) {
+    fn skirmish_seat_action(frontend: &mut FrontendState, maps: &Maps, action: SeatAction) {
         crate::ui::skirmish_shell::apply_seat_action(
             &mut frontend.skirmish_shell_state,
-            frontend.scenario_catalog.shell_maps(),
+            maps.catalog().shell_maps(),
             action,
             random_difficulty,
         );

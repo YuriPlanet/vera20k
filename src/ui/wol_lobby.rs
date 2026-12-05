@@ -139,7 +139,7 @@ const ONLINE_PAGE: MenuPageSpec = MenuPageSpec {
 };
 
 /// The online page while this player visits the lobby from a game room
-/// (docs/lobby-protocol.md "Visiting the lobby"): Join Game, which leaves
+/// (docs/en/lobby-protocol.md "Visiting the lobby"): Join Game, which leaves
 /// that room, Options, Back to Room and the view button. Its Back goes back
 /// to the room too, so it says nothing of the online menu.
 const ONLINE_VISIT_PAGE: MenuPageSpec = MenuPageSpec {

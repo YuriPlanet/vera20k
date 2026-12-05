@@ -1,5 +1,5 @@
 //! Ares building tunnels through their production owners
-//! (`docs/ares-building-hooks.md`): the `[TunnelTypes]` read, entry by
+//! (`docs/en/ares-building-hooks.md`): the `[TunnelTypes]` read, entry by
 //! CAN_LOAD and the Unit arrival arm, the exit through another entrance's
 //! Unload, and the last entrance's death and sale.
 

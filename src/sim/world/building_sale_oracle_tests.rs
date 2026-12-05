@@ -706,8 +706,7 @@ fn the_computers_low_credit_sale_matches_the_original_admission() {
             row["random_indices"]["before"],
             "{name}: seeded"
         );
-        production::update_repair_and_power(
-            &mut sim,
+        sim.update_repair_and_power(
             &rules,
             1,
             None,

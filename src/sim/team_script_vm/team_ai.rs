@@ -49,16 +49,20 @@ use crate::sim::team_script_vm::actions::patrol_scan_due;
 use crate::sim::team_script_vm::actions::team_leader;
 use crate::sim::team_script_vm::follow_friendlies::team_follow_friendly_center;
 use crate::sim::team_script_vm::membership::destroy_team;
+use crate::sim::team_script_vm::membership::team_recruit;
 use crate::sim::team_script_vm::orders::team_member_clear_target;
 use crate::sim::team_script_vm::orders::team_member_queue_mission;
 use crate::sim::team_script_vm::orders::team_member_set_destination;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ScanBatch;
 use crate::sim::world::TypeTechLevels;
+use crate::sim::world::WorldMap;
 use crate::sim::world::answer_batched_direct_scans;
 use crate::sim::world::finish_batched_scans;
 use crate::sim::world::gated::DebugTools;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::mover_can_enter;
 use crate::sim::world::owner_is_human;
@@ -188,7 +192,7 @@ fn first_weapon_armed(interner: &StringInterner, entity: &GameEntity, rules: &Ru
         .is_some()
 }
 
-/// Whether the join-up step ([`Simulation::team_member_join_up`]) has
+/// Whether the join-up step ([`team_member_join_up`]) has
 /// anything to do for a member: it is live and has not joined up. A walk
 /// asks first, and keeps what it has read of the member and the team when
 /// the step would change nothing.
@@ -298,6 +302,7 @@ impl Simulation {
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
                 &self.substrate.entities,
+                &self.bombs,
                 &self.substrate.voxel_anims,
                 &self.interner,
                 &self.type_tech_levels,
@@ -645,7 +650,32 @@ impl Simulation {
                 return;
             };
             if super::membership::entry_short(entry.count, team.slot_counts[slot]) {
-                self.team_recruit(team_id, slot, &mut walks, rules, frame_effects);
+                team_recruit(
+                    self.playfield_bounds(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.type_tech_levels,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.object_placement_scope,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.team_script_vm,
+                    &self.houses,
+                    &self.map,
+                    &self.ares_firestorm,
+                    &mut self.trigger_runtime,
+                    team_id,
+                    slot,
+                    &mut walks,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             slot += 1;
         }
@@ -987,7 +1017,25 @@ impl Simulation {
             if !entity.lifecycle.object_alive() {
                 continue;
             }
-            self.team_member_join_up(team_id, position, member, rules, frame_effects);
+            team_member_join_up(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.object_placement_scope,
+                &self.house_alliances,
+                &mut self.team_script_vm,
+                &self.houses,
+                &self.map,
+                team_id,
+                position,
+                member,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
             let Some(entity) = self.substrate.entities.get(member) else {
                 continue;
             };
@@ -1468,93 +1516,101 @@ fn ares_team_retaliate(
     }
 }
 
-impl Simulation {
-    /// The join-up step `Regroup`, `Coordinate_Move`, `Coordinate_Attack`
-    /// and action 11 inline for each member: a live member not yet joined
-    /// (`+0x689`) joins when within stray of the centre (`Distance @
-    /// 0x005F6360`); outside it, without a destination, it is sent to the
-    /// centre (Move, target cleared). True when it stayed outside stray.
-    /// `position` is where the caller's walk met `member`
-    /// ([`Self::team_member_initiated`]).
-    pub(super) fn team_member_join_up(
-        &mut self,
-        team_id: u64,
-        position: usize,
-        member: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        use crate::sim::mission::MissionType;
-        let Some(entity) = self.substrate.entities.get(member) else {
-            return false;
-        };
-        let vm = &self.team_script_vm;
-        let team = vm.teams.get(&team_id);
-        let initiated = team.is_some_and(|team| team.member_initiated(position, member));
-        if !member_awaits_join_up(entity, initiated, self.object_placement_scope_active()) {
-            return false;
-        }
-        let zone = team.and_then(|team| team.zone);
-        let stray = team.map_or(rules.general.stray, |team| team.stray(vm, rules));
-        if team_member_distance(
-            &self.substrate.entities,
-            &self.substrate.voxel_anims,
-            &self.terrain_objects,
-            self.map.resolved_terrain.as_ref(),
-            entity,
-            zone,
-        ) <= stray
-        {
-            self.team_script_vm
-                .team_set_member_initiated(team_id, member);
-            return false;
-        }
-        if entity.navigation.nav_com().is_none() {
-            team_member_queue_mission(
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &self.interner,
-                &self.houses,
-                self.map.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                member,
-                MissionType::Move,
-                rules,
-            );
-            team_member_clear_target(
-                &self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.substrate.voxel_anims,
-                &self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.house_alliances,
-                &self.houses,
-                self.map.resolved_terrain.as_ref(),
-                self.map.overlay_grid.as_ref(),
-                member,
-                rules,
-            );
-            self.apply_call_follow_ups(rules, frame_effects);
-            team_member_set_destination(
-                &self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.substrate.voxel_anims,
-                &self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.house_alliances,
-                &self.houses,
-                self.map.resolved_terrain.as_ref(),
-                self.map.overlay_grid.as_ref(),
-                member,
-                zone,
-                rules,
-            );
-            self.apply_call_follow_ups(rules, frame_effects);
-        }
-        true
+/// The join-up step `Regroup`, `Coordinate_Move`, `Coordinate_Attack`
+/// and action 11 inline for each member: a live member not yet joined
+/// (`+0x689`) joins when within stray of the centre (`Distance @
+/// 0x005F6360`); outside it, without a destination, it is sent to the
+/// centre (Move, target cleared). True when it stayed outside stray.
+/// `position` is where the caller's walk met `member`
+/// ([`team_member_initiated`]).
+/// The target and destination setters leave their notes for the caller,
+/// which applies them right after the call because its walk reads the
+/// member again; action 14's walk leaves them to `team_run_action`.
+pub(super) fn team_member_join_up(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    alliances: &HouseAlliances,
+    teams: &mut crate::sim::team_script_vm::TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    team_id: u64,
+    position: usize,
+    member: u64,
+    rules: &RuleSet,
+) -> bool {
+    use crate::sim::mission::MissionType;
+    let Some(entity) = entities.get(member) else {
+        return false;
+    };
+    let vm = &*teams;
+    let team = vm.teams.get(&team_id);
+    let initiated = team.is_some_and(|team| team.member_initiated(position, member));
+    if !member_awaits_join_up(entity, initiated, object_placement_scope.active()) {
+        return false;
     }
+    let zone = team.and_then(|team| team.zone);
+    let stray = team.map_or(rules.general.stray, |team| team.stray(vm, rules));
+    if team_member_distance(
+        &*entities,
+        voxel_anims,
+        terrain_objects,
+        map.resolved_terrain.as_ref(),
+        entity,
+        zone,
+    ) <= stray
+    {
+        teams.team_set_member_initiated(team_id, member);
+        return false;
+    }
+    if entity.navigation.nav_com().is_none() {
+        team_member_queue_mission(
+            occupancy,
+            &mut *entities,
+            interner,
+            houses,
+            map.resolved_terrain.as_ref(),
+            session.binary_frame(),
+            member,
+            MissionType::Move,
+            rules,
+        );
+        team_member_clear_target(
+            &*entities,
+            &mut *call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            member,
+            rules,
+        );
+        team_member_set_destination(
+            &*entities,
+            &mut *call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            member,
+            zone,
+            rules,
+        );
+    }
+    true
 }
 
 /// Whether `member` of team `team_id` has joined up (`+0x689`).

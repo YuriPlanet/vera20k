@@ -1,7 +1,7 @@
 //! Original contribution by baixiong443, adapting the contributor-identified
 //! ra2-mono cost/preflight code (donor source unavailable for independent
 //! comparison). Public Ares contract and VERA-specific limits:
-//! `docs/ares-superweapon-money.md`. The existing House wallet owns balances,
+//! `docs/en/ares-superweapon-money.md`. The existing House wallet owns balances,
 //! spending and score; there is no competing financial state here.
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;

@@ -19,7 +19,7 @@
 //! (`SidebarFrame::in_window`): each sidebar pixel a block of whole window
 //! pixels. Their cameras stay in sidebar pixels, so every draw lands where
 //! it did and covers its pixels' blocks. The match composition is at the
-//! window's pixels too (`docs/zoom-one-pass.md`), so the copy puts them
+//! window's pixels too (`docs/en/zoom-one-pass.md`), so the copy puts them
 //! there at full size, and the UI drawn after it goes over them.
 //!
 //! The column's text always draws at the window's pixels: in the surface
@@ -27,7 +27,7 @@
 //! ([`column_text`]).
 
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::render::batch::{BatchRenderer, CameraUniform};
@@ -135,24 +135,41 @@ impl SidebarSurface {
         batch: &BatchRenderer,
         frame: SidebarFrame,
     ) -> Self {
-        let part = |label, size| {
+        let part = |label, size, framed: bool| {
             let (camera_buffer, camera) = batch.create_ui_camera(device);
+            let surface = ScaledSurface::new(
+                device,
+                label,
+                format,
+                size,
+                Some(wgpu::TextureFormat::Depth32Float),
+            );
+            #[cfg(any(
+                test,
+                target_os = "android",
+                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+            ))]
+            let surface = if framed {
+                surface.with_framed(device, Some(wgpu::TextureFormat::Depth32Float))
+            } else {
+                surface
+            };
+            #[cfg(not(any(
+                test,
+                target_os = "android",
+                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+            )))]
+            let _ = framed;
             PartSurface {
-                surface: ScaledSurface::new(
-                    device,
-                    label,
-                    format,
-                    size,
-                    Some(wgpu::TextureFormat::Depth32Float),
-                ),
+                surface,
                 camera_buffer,
                 camera,
             }
         };
         let (text_camera_buffer, text_camera) = batch.create_ui_camera(device);
         let surface = Self {
-            column: part("Sidebar Surface", frame.surface_draw_size()),
-            bar: part("Command Bar Surface", frame.bar_draw_size()),
+            column: part("Sidebar Surface", frame.surface_draw_size(), true),
+            bar: part("Command Bar Surface", frame.bar_draw_size(), false),
             frame,
             packed: None,
             column_camera: sidebar_ui(batch.ui_camera_uniform()),
@@ -488,21 +505,27 @@ impl SidebarSurface {
     }
 
     /// The touch HUD's copy: only `area` of the column (frame pixels),
-    /// where its radar is. Its column floats over the battlefield, and the
-    /// rest of it, empty, would cover the battlefield black.
+    /// where its radar aperture sits, clipped to a rounded rectangle with a
+    /// border matching Android's `TouchHud.kt` controls (`cornerRadius = 9f`,
+    /// `setStroke(1, hudPalette.border)`).
     #[cfg(any(
+        test,
         target_os = "android",
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     ))]
     pub(crate) fn composite_area(
         &self,
+        queue: &wgpu::Queue,
         pass: &mut wgpu::RenderPass<'_>,
         scale: f32,
         target: (u32, u32),
-        area: (u32, u32, u32, u32),
+        area: crate::ui::sidebar::Rect,
+        side: &str,
     ) {
-        let rect = crate::app::renderer_state::scale_frame_rect(scale, target, area);
-        self.column.surface.draw(pass, None, rect);
+        let rect = area_to_target_rect(scale, target, area);
+        self.column
+            .surface
+            .draw_framed(queue, pass, rect, touch_hud_frame(side));
     }
 
     /// The frame the surfaces are laid out for.
@@ -513,6 +536,67 @@ impl SidebarSurface {
     pub(crate) fn frame(&self) -> SidebarFrame {
         self.frame
     }
+}
+
+/// The radar frame in the local side's touch-HUD border colour. The allied
+/// frame is the original cold steel; custom/unknown sides use it too.
+#[cfg(any(
+    test,
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) fn touch_hud_frame(side: &str) -> crate::render::scaled_copy::RoundedFrame {
+    let border_rgba = match side {
+        "soviet" => [198, 124, 118, 150],
+        "yuri" => [174, 134, 198, 150],
+        _ => TOUCH_HUD_RADAR_FRAME.border_rgba,
+    };
+    crate::render::scaled_copy::RoundedFrame {
+        border_rgba,
+        ..TOUCH_HUD_RADAR_FRAME
+    }
+}
+
+/// Default (allied) rounded frame matching `TouchHud.kt`'s `hudBackground`:
+/// 9 px corner radius, 1 px inner stroke in `HudPalette.Allied.border`.
+#[cfg(any(
+    test,
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) const TOUCH_HUD_RADAR_FRAME: crate::render::scaled_copy::RoundedFrame =
+    crate::render::scaled_copy::RoundedFrame {
+        corner_radius: 9.0,
+        border_width: 1.0,
+        border_rgba: [112, 165, 170, 150],
+    };
+
+/// Scale a frame-space rect into target composition pixels, rounding inward
+/// (with a small epsilon so exact integers remain exact) so fractional scales
+/// never pull in pixels outside the radar aperture.
+#[cfg(any(
+    test,
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) fn area_to_target_rect(
+    scale: f32,
+    target: (u32, u32),
+    area: crate::ui::sidebar::Rect,
+) -> [u32; 4] {
+    const EPS: f32 = 1e-3;
+    let max_w = target.0 as f32;
+    let max_h = target.1 as f32;
+    let left = (area.x * scale - EPS).ceil().clamp(0.0, max_w) as u32;
+    let top = (area.y * scale - EPS).ceil().clamp(0.0, max_h) as u32;
+    let right = ((area.x + area.w) * scale + EPS).floor().clamp(0.0, max_w) as u32;
+    let bottom = ((area.y + area.h) * scale + EPS).floor().clamp(0.0, max_h) as u32;
+    [
+        left,
+        top,
+        right.saturating_sub(left),
+        bottom.saturating_sub(top),
+    ]
 }
 
 /// The UI camera `ui` for the sidebar's surfaces: they draw in sidebar
@@ -574,13 +658,13 @@ pub(crate) fn column_text(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> ColumnText {
     let input = &match_state.input;
     place_column_text(
         crate::app::state::sidebar_frame(
             platform,
-            persistence,
+            settings,
             renderer,
             screen,
             &match_state.match_presentation.sidebar_layout_spec,
@@ -1293,6 +1377,202 @@ mod tests {
         assert_eq!(
             surface.column_area(&quad(16.0, 49.0)),
             Some([48, 147, 420, 324])
+        );
+    }
+
+    #[test]
+    fn area_to_target_rect_keeps_exact_aperture_without_bezel_bleed() {
+        use crate::ui::sidebar::Rect;
+        // OPD2413 touch HUD: sidebar_percent = 150 (scale 1.5), frame_scale = 2.0.
+        // minimap_rect (22, 7, 140, 108) -> frame (33.0, 10.5, 210.0, 162.0) -> window (66, 21, 420, 324).
+        let opd = Rect {
+            x: 33.0,
+            y: 10.5,
+            w: 210.0,
+            h: 162.0,
+        };
+        assert_eq!(
+            area_to_target_rect(2.0, (3392, 2400), opd),
+            [66, 21, 420, 324]
+        );
+
+        // Fractional window scale rounds inward so outer housing pixels never leak in.
+        let frac = Rect {
+            x: 22.0,
+            y: 7.0,
+            w: 140.0,
+            h: 108.0,
+        };
+        assert_eq!(
+            area_to_target_rect(1.25, (1280, 720), frac),
+            [28, 9, 174, 134]
+        );
+
+        // Touch HUD sharpen + whole_draw_scale keeps OPD2413 (150% @ 200% zoom)
+        // at exact 3x surface pixels (1:1 sharp copy, uniform 3 px borders) and
+        // upgrades unzoomed fractional phones (e.g. 137% @ 100%) to whole 3x.
+        let opd_frame = SidebarFrame::new(1696, 1200, 150)
+            .in_window(200, true)
+            .with_whole_draw_scale();
+        assert_eq!(opd_frame.draw_scale(), 3.0);
+        assert_eq!(opd_frame.window_copy_scale(), 1.0);
+        assert!(opd_frame.window_copy_is_sharp());
+        let phone_frame = SidebarFrame::new(1280, 720, 137)
+            .in_window(100, true)
+            .with_whole_draw_scale();
+        assert_eq!(phone_frame.draw_scale(), 3.0);
+    }
+
+    #[test]
+    fn touch_hud_frame_border_follows_the_side() {
+        assert_eq!(
+            touch_hud_frame("allied").border_rgba,
+            TOUCH_HUD_RADAR_FRAME.border_rgba
+        );
+        assert_eq!(touch_hud_frame("soviet").border_rgba, [198, 124, 118, 150]);
+        assert_eq!(touch_hud_frame("yuri").border_rgba, [174, 134, 198, 150]);
+        assert_eq!(
+            touch_hud_frame("custom").border_rgba,
+            TOUCH_HUD_RADAR_FRAME.border_rgba
+        );
+    }
+
+    /// Touch HUD `composite_area` clips square corners so the battlefield shows
+    /// through, and draws the 1 px TouchHud-coloured rounded border inside.
+    #[test]
+    #[ignore = "requires a wgpu adapter; renders framed radar copy"]
+    fn composite_area_clips_rounded_corners_and_draws_hud_border() {
+        use crate::ui::sidebar::Rect;
+
+        const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let gpu = gpu();
+        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, FORMAT);
+        let frame = SidebarFrame::native(400, 300);
+        let surface = SidebarSurface::new(&gpu.device, &gpu.queue, FORMAT, &batch, frame);
+        let area = Rect {
+            x: 240.0,
+            y: 20.0,
+            w: 140.0,
+            h: 108.0,
+        };
+        let target_size = (400u32, 300u32);
+        let make_target = |format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
+            gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: extent(target_size),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
+                view_formats: &[],
+            })
+        };
+        let color = make_target(FORMAT, wgpu::TextureUsages::COPY_SRC);
+        let depth = make_target(
+            wgpu::TextureFormat::Depth32Float,
+            wgpu::TextureUsages::empty(),
+        );
+        let color_view = color.create_view(&Default::default());
+        let depth_view = depth.create_view(&Default::default());
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        // Fill column surface with solid dark blue (radar interior).
+        {
+            let _pass = surface.begin_pass(
+                SidebarPart::Column,
+                &mut encoder,
+                wgpu::Color {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.05,
+                    a: 1.0,
+                },
+            );
+        }
+        // Clear target with bright green (battlefield), then composite framed area.
+        let battlefield_clear = wgpu::Color {
+            r: 0.01,
+            g: 0.5,
+            b: 0.01,
+            a: 1.0,
+        };
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &color_view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(battlefield_clear),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            surface.composite_area(&gpu.queue, &mut pass, 1.0, target_size, area, "allied");
+        }
+        let readback = crate::render::frame_readback::PendingTextureReadback::encode(
+            &gpu.device,
+            &mut encoder,
+            &color,
+            FORMAT,
+            target_size.0,
+            target_size.1,
+        )
+        .unwrap();
+        let submission = gpu.queue.submit([encoder.finish()]);
+        let pixels = readback
+            .finish(&gpu.device, submission, Duration::from_secs(20))
+            .unwrap();
+
+        let battlefield = pixel(&pixels, 400, 10, 10);
+        let interior = pixel(&pixels, 400, 310, 74);
+        let top_left_corner = pixel(&pixels, 400, 240, 20);
+        let bottom_right_corner = pixel(&pixels, 400, 379, 127);
+        let top_border = pixel(&pixels, 400, 310, 20);
+        let below_top_border = pixel(&pixels, 400, 310, 21);
+        let right_border = pixel(&pixels, 400, 379, 74);
+        let inside_right_border = pixel(&pixels, 400, 378, 74);
+
+        // Square corners outside the 9 px rounded arc keep the battlefield untouched.
+        assert_eq!(
+            top_left_corner, battlefield,
+            "top-left corner must show battlefield"
+        );
+        assert_eq!(
+            bottom_right_corner, battlefield,
+            "bottom-right corner must show battlefield"
+        );
+        // Interior stays pure radar colour (not battlefield).
+        assert_ne!(interior, battlefield);
+        assert_eq!(
+            below_top_border, interior,
+            "1 px inside top edge must be radar interior"
+        );
+        assert_eq!(
+            inside_right_border, interior,
+            "1 px inside right edge must be radar interior"
+        );
+        // 1 px border pixels on straight edges are blended with the teal TouchHud stroke.
+        // Readback is BGRA: [B, G, R, A].
+        assert!(
+            top_border[1] > interior[1] + 50 && top_border[2] > interior[2] + 30,
+            "top border {top_border:?} should show teal HUD stroke over interior {interior:?}"
+        );
+        assert_eq!(
+            right_border, top_border,
+            "right border should match top border"
         );
     }
 }

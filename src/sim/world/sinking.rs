@@ -40,7 +40,7 @@ pub(crate) enum LivingSinkTrigger {
 pub struct SinkingState {
     active: bool,
     sound_edge_seen: bool,
-    /// Sinking through broken ice (Firestorm 2.0 Unit+0x1F4, docs/ts-ice.md):
+    /// Sinking through broken ice (Firestorm 2.0 Unit+0x1F4, docs/en/ts-ice.md):
     /// Unit AI drifts the hull down instead of the ship sink's fall.
     ice: bool,
 }
@@ -154,7 +154,7 @@ pub(crate) fn begin_living_ship_sinking(
     call_follow_ups.push(CallFollowUp::Stun { id });
 }
 
-/// A unit sinking through broken ice (docs/ts-ice.md): Firestorm 2.0
+/// A unit sinking through broken ice (docs/en/ts-ice.md): Firestorm 2.0
 /// sets Unit+0x1F4 and calls Stun (vt+0x2E4) from Break_Ice
 /// (0x520c06..0x520c0c) and from Per_Cell_Process (0x651963..0x65196a).
 pub(crate) fn begin_ice_sinking(

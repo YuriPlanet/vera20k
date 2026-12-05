@@ -11,15 +11,21 @@
 
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::app::{App, PlatformState};
 use crate::ui::game_screen::GameScreen;
 use crate::ui::pause_menu::{InGameMenuState, ModalOutcome};
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::RectPx;
 use crate::ui::shell::modal::{BoxParts, message_box_parts};
@@ -41,24 +47,40 @@ pub(crate) enum SurrenderButton {
 /// otherwise the box opens.
 pub(crate) fn open(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
 ) {
     if frontend.multiplayer_shell_runtime.lan_observer() {
         App::apply_in_game_modal_outcome(
             platform,
+            config,
             renderer,
             diag,
+            shell_art,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             audio,
             persistence,
+            settings,
             ModalOutcome::LeaveMatch { destruct: false },
         );
         return;
@@ -74,12 +96,20 @@ pub(crate) fn open(
         .unwrap_or(true);
     App::enter_in_game_menu_state(
         platform,
+        config,
         renderer,
+        shell_art,
         frontend,
+        dialogs,
+        shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
+        strings,
         audio,
         persistence,
+        settings,
         if finished {
             InGameMenuState::Closed
         } else {
@@ -148,13 +178,21 @@ pub(crate) fn root(presentation: &MatchPresentationState) -> Option<vera20k_gui:
 /// One pointer message on the box (`down`: `None` moves).
 pub(super) fn pointer(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     down: Option<bool>,
 ) {
     let layout = layout(renderer, &frontend.screen);
@@ -164,34 +202,52 @@ pub(super) fn pointer(
     let rect = |id| rect_of(&layout, id);
     let events =
         super::dialog_page::route(ui, DIALOG, nodes, rect, super::dialog_page::no_sync, event);
-    for event in super::dialog_page::play_cues(
-        frontend,
-        match_state,
-        process_assets,
+    let mut sounds = UiSounds::default();
+    let events = super::dialog_page::take_cues(&mut sounds, events);
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        process_assets.audio_catalog(),
         &mut audio.sfx_player,
-        events,
-    ) {
+        sounds,
+    );
+    for event in events {
         match event {
             PageEvent::Activated(0x5AE) => activate(
                 platform,
+                config,
                 renderer,
                 diag,
+                shell_art,
                 frontend,
+                dialogs,
+                shell_layout,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
+                strings,
                 audio,
                 persistence,
+                settings,
                 SurrenderButton::Ok,
             ),
             PageEvent::Activated(2) => activate(
                 platform,
+                config,
                 renderer,
                 diag,
+                shell_art,
                 frontend,
+                dialogs,
+                shell_layout,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
+                strings,
                 audio,
                 persistence,
+                settings,
                 SurrenderButton::Cancel,
             ),
             _ => {}
@@ -208,23 +264,39 @@ pub(crate) fn pressed(presentation: &MatchPresentationState, button: SurrenderBu
 /// Enter (IDOK) and Escape (IDCANCEL) both give result 1.
 pub(crate) fn key(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
 ) {
     activate(
         platform,
+        config,
         renderer,
         diag,
+        shell_art,
         frontend,
+        dialogs,
+        shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
+        strings,
         audio,
         persistence,
+        settings,
         SurrenderButton::Cancel,
     );
 }
@@ -233,24 +305,40 @@ pub(crate) fn key(
 /// latch (`0x0048CBAE..0x0048CC23`); anything else returns to state 0.
 fn activate(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     button: SurrenderButton,
 ) {
     App::apply_in_game_modal_outcome(
         platform,
+        config,
         renderer,
         diag,
+        shell_art,
         frontend,
+        dialogs,
+        shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
+        strings,
         audio,
         persistence,
+        settings,
         match button {
             SurrenderButton::Ok => ModalOutcome::LeaveMatch { destruct: true },
             SurrenderButton::Cancel => ModalOutcome::Enter(InGameMenuState::Closed),

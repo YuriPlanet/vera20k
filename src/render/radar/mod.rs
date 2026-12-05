@@ -23,4 +23,5 @@ pub use terrain_updates::RadarTerrainBacklog;
 mod tracker;
 mod viewport;
 mod visibility;
+mod visibility_cache;
 pub(crate) use visibility::RadarFacts;

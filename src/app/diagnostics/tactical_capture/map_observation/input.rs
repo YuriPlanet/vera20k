@@ -2,7 +2,7 @@
 //! selection, placement, sidebar and command-bar state seen around each gesture.
 
 use super::*;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 
 #[derive(Debug, Serialize)]
 pub(super) struct MapCommandReceipt {
@@ -212,8 +212,8 @@ pub(super) struct MapLocalInputObservation {
 
 impl MapLocalInputObservation {
     pub(super) fn capture(
-        frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         sim: &crate::sim::world::Simulation,
     ) -> Self {
         use crate::app::types::TargetingMode;
@@ -253,10 +253,7 @@ impl MapLocalInputObservation {
                         Some(MapSelectionVoiceRequest {
                             speaker_id: *speaker_id,
                             sound_id: event
-                                .sound_id(
-                                    crate::app::state::active_rules(frontend, match_state)
-                                        .map(|rules| rules.sound_names()),
-                                )
+                                .sound_id(rules.map(|rules| rules.sound_names()))
                                 .to_string(),
                         })
                     }
@@ -280,8 +277,8 @@ impl MapLocalInputObservation {
 
 impl MapInputObservation {
     pub(super) fn capture(
-        frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         local_input: bool,
     ) -> Result<Self> {
         let sim = &match_state
@@ -293,7 +290,7 @@ impl MapInputObservation {
         Ok(Self {
             selected_ids: crate::app::input::dispatch::selected_stable_ids_in_order(
                 Some(sim),
-                crate::app::state::active_rules(frontend, match_state),
+                rules,
                 &match_state.input.selection_order,
                 match_state.input.selection_order_pending,
             ),
@@ -316,7 +313,7 @@ impl MapInputObservation {
                         .collect()
                 }),
             local_input: local_input
-                .then(|| MapLocalInputObservation::capture(frontend, match_state, sim)),
+                .then(|| MapLocalInputObservation::capture(match_state, rules, sim)),
         })
     }
 
@@ -726,7 +723,8 @@ impl MapCommandBarGestureReceipt {
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &MatchState,
-        persistence: &PersistenceState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+        settings: &RetailOptionsProfile,
         command: &str,
     ) -> Result<(Self, vera20k_gui::NodeId)> {
         let (layout, slots) =
@@ -735,7 +733,8 @@ impl MapCommandBarGestureReceipt {
                 renderer,
                 frontend,
                 match_state,
-                persistence,
+                rules,
+                settings,
             )
             .context("command-bar layout is absent")?;
         let (gui, nodes) = crate::app::input::chrome_input::chrome(&match_state.match_presentation)

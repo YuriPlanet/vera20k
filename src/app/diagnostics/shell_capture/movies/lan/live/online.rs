@@ -4,6 +4,9 @@
 
 use super::*;
 use crate::app::diagnostics::shell_capture::LiveOnlineConfig;
+use crate::app::maps::Maps;
+use crate::app::strings::Strings;
+use crate::sim::scenario_session::ScenarioGameMode;
 use crate::ui::wol_lobby;
 
 mod watch;
@@ -31,6 +34,9 @@ enum RoundPhase {
     HoldFailureGuest,
     EndRound,
     Results,
+    ReplayFromScore,
+    ReplayReturn,
+    ReplayHistory,
     Returning,
     LeaveRoom,
     LeaveLobby,
@@ -50,6 +56,7 @@ pub(super) struct LiveRoundFlow {
     latency_failure: Option<String>,
     menu_return: Option<Value>,
     result_rows: Vec<[String; 5]>,
+    replay_path: Option<PathBuf>,
     abort: Option<super::super::super::abort_return::AbortReturnInput>,
     route: Vec<Value>,
     last_refresh: Instant,
@@ -95,6 +102,7 @@ impl LiveRoundFlow {
             latency_failure: None,
             menu_return: None,
             result_rows: Vec::new(),
+            replay_path: None,
             abort: None,
             route: Vec::new(),
             last_refresh: Instant::now(),
@@ -169,9 +177,9 @@ impl LiveRoundFlow {
             return Ok(true);
         }
         let settled = if self.config.is_some() {
-            online_setup_settled(&state.frontend, true)
+            online_setup_settled(&state.frontend, &state.shell_layout, true)
         } else {
-            setup_settled(&state.frontend, true)
+            setup_settled(&state.frontend, &state.shell_layout, true)
         };
         if rendered != PresentedShell::NetworkSetup || !settled {
             return Ok(false);
@@ -256,8 +264,8 @@ impl LiveRoundFlow {
     fn write_prefix(
         &mut self,
         core: &LiveLanCapture,
-        frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         frame: u32,
     ) -> Result<()> {
         if self.failure_prefix_written {
@@ -303,7 +311,7 @@ impl LiveRoundFlow {
             .port();
         let prefix = json!({"schema":schema,"account":account,"host":host,
             "prefix_frame":prefix_frame,"primary_port":primary_port,
-            "external_fault_pending":true,"runtime":core.observed_receipt(frontend, match_state)?});
+            "external_fault_pending":true,"runtime":core.observed_receipt(match_state, rules)?});
         write_new_file(path, &serde_json::to_vec_pretty(&prefix)?)?;
         self.failure_prefix_written = true;
         self.record(frame, "Real300-frame command/checksum prefix saved; external fault may begin after both receipts agree");
@@ -314,8 +322,13 @@ impl LiveRoundFlow {
         &mut self,
         renderer: &RendererState,
         frontend: &FrontendState,
+        dialogs: &crate::ui::shell::controller::DialogController,
+        shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+        maps: &Maps,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         rendered: PresentedShell,
     ) {
         if self.last_heartbeat.elapsed() < std::time::Duration::from_secs(10) {
@@ -366,8 +379,18 @@ impl LiveRoundFlow {
         let local = setup.and_then(|launch| launch.humans.get(launch.local_player_index));
         let local_row = local.and_then(|human| human.raw_slot_index);
         let local_start = local.map(|human| human.slot.start_position);
-        let accept_enabled = setup::view(renderer, frontend, match_state, process_assets)
-            .map(|view| view.accept_enabled);
+        let accept_enabled = setup::view(
+            renderer,
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            match_state,
+            rules,
+            process_assets,
+            strings,
+        )
+        .map(|view| view.accept_enabled);
         let desired_start = self.config.as_ref().and_then(|config| config.start);
         let sim = match_state
             .sim_runtime
@@ -440,8 +463,8 @@ impl LiveRoundFlow {
                     .iter()
                     .position(|row| row.locale != 0)
                     .unwrap_or(0);
-                let (geometry, top) = persona::list_view(&state.frontend.shell_controller)
-                    .context("online location list")?;
+                let (geometry, top) =
+                    persona::list_view(&state.dialogs).context("online location list")?;
                 ensure!(
                     row >= top && row < top + geometry.visible_rows,
                     "online location choice is outside the visible list"
@@ -492,11 +515,24 @@ impl LiveRoundFlow {
         rendered: PresentedShell,
         frame: u32,
     ) -> Result<()> {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         self.heartbeat(
             &state.renderer,
             &state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
+            &state.strings,
             rendered,
         );
         if self.profile.is_none()
@@ -588,7 +624,7 @@ impl LiveRoundFlow {
         };
         let online_room = online
             && rendered == PresentedShell::NetworkSetup
-            && online_setup_settled(&state.frontend, host);
+            && online_setup_settled(&state.frontend, &state.shell_layout, host);
         // On LAN the guest rejoins the host after the room reopens. Note
         // the visit even while the room still slides in.
         if !online
@@ -610,9 +646,18 @@ impl LiveRoundFlow {
                         MainMenuCaptureSnapshot::from_state(
                             &state.platform,
                             &state.renderer,
+                            &state.shell_art,
                             &state.frontend,
                             &state.match_state,
-                            &state.persistence,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
+                            &state.settings,
                         ),
                         self.config.as_ref().is_some_and(|config| config.latency),
                     )? =>
@@ -629,13 +674,14 @@ impl LiveRoundFlow {
                 if rendered == PresentedShell::WolLogin
                     && MoviesCapture::slide_settled(&state.frontend, ShellSlideKind::WolLogin) =>
             {
-                let chooser = crate::app::shell_wol::login_layout(
+                let guest = crate::app::shell_wol::login_layout(
                     state.frontend.wol.as_ref(),
                     &state.renderer.gpu,
                 )
-                .entry_choice()
-                .context("online entry chooser")?;
-                click(state, chooser.guest);
+                .page
+                .button_rect(crate::ui::wol_login::PLAY_AS_GUEST)
+                .context("online guest button")?;
+                click(state, guest);
                 // The live clients locate each other's games by their agreed
                 // command-line names. Set that fixture identity before the
                 // normal slide-out commits the guest's Connect request.
@@ -679,6 +725,12 @@ impl LiveRoundFlow {
                     return Ok(());
                 }
                 if core.host() {
+                    if self.online_config().replay_opponent.is_some() {
+                        state.frontend.room_limits.players = 2;
+                        state.frontend.room_limits.spectators = false;
+                        state.frontend.wol_room_unranked = true;
+                        state.frontend.wol_room_watching = wol_lobby::RoomWatching::Off;
+                    }
                     let layout = crate::app::shell_wol::lobby::layout(
                         state.frontend.wol.as_ref(),
                         &state.renderer.gpu,
@@ -704,7 +756,7 @@ impl LiveRoundFlow {
                     .and_then(|visit| visit.lobby())
                     .is_some_and(|lobby| lobby.ui.popup.is_some());
                 if open {
-                    let size = &state.renderer.gpu.config;
+                    let size = state.renderer.gpu.config();
                     let layout = crate::ui::shell::modal::wol_create_game_layout(
                         size.width as i32,
                         size.height as i32,
@@ -773,7 +825,7 @@ impl LiveRoundFlow {
             }
             RoundPhase::HostAi
                 if rendered == PresentedShell::NetworkSetup
-                    && online_setup_settled(&state.frontend, true) =>
+                    && online_setup_settled(&state.frontend, &state.shell_layout, true) =>
             {
                 let difficulty = self.online_config().ai.context("explicit AI difficulty")?;
                 let launch = state
@@ -787,11 +839,24 @@ impl LiveRoundFlow {
                     crate::skirmish_launch::AiDifficulty::Normal => 5,
                     crate::skirmish_launch::AiDifficulty::Hard => 6,
                 };
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let view = setup::view(
                     &state.renderer,
                     &state.frontend,
+                    &state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
+                    &state.strings,
                 )
                 .context("AI Player dropdown view")?;
                 let row = view
@@ -836,7 +901,9 @@ impl LiveRoundFlow {
                     self.phase = RoundPhase::HostReady;
                 }
             }
-            RoundPhase::HostReady if online_setup_settled(&state.frontend, true) => {
+            RoundPhase::HostReady
+                if online_setup_settled(&state.frontend, &state.shell_layout, true) =>
+            {
                 if core.select_start(state, self.online_config().start)? {
                     self.record(
                         frame,
@@ -845,6 +912,18 @@ impl LiveRoundFlow {
                     return Ok(());
                 }
                 let session = &state.match_state.session;
+                if let Some(opponent) = self.online_config().replay_opponent.as_deref()
+                    && let Some(launch) = session.network_setup()
+                {
+                    let account = &self.online_config().account;
+                    ensure!(
+                        launch.humans.iter().all(|human| {
+                            human.name.eq_ignore_ascii_case(account)
+                                || human.name.eq_ignore_ascii_case(opponent)
+                        }),
+                        "replay test room contains a player other than the two capture guests"
+                    );
+                }
                 let ready = session.network_setup().is_some_and(|launch| {
                     launch.humans.len() == self.players()
                         && launch.humans.iter().enumerate().all(|(i, human)| {
@@ -870,7 +949,9 @@ impl LiveRoundFlow {
                     );
                 }
             }
-            RoundPhase::GuestSetup if online_setup_settled(&state.frontend, false) => {
+            RoundPhase::GuestSetup
+                if online_setup_settled(&state.frontend, &state.shell_layout, false) =>
+            {
                 if self.online_config().start.is_some()
                     && !core.start_selection_admitted(&state.match_state.session)
                 {
@@ -903,6 +984,13 @@ impl LiveRoundFlow {
                     self.phase != RoundPhase::QuickMatch || self.quick_match_room.is_some(),
                     "Quick Match reached gameplay before its room was checked"
                 );
+                if self.online_config().replay_opponent.is_some() {
+                    ensure!(
+                        crate::app::shell_wol::online_match_id(state.frontend.wol.as_ref())
+                            .is_some(),
+                        "online replay test reached gameplay without a live match ID"
+                    );
+                }
                 core.startup = Some(startup_receipt(&state.frontend.wol, &state.match_state)?);
                 if let Some(run) = core.cooperative.as_mut() {
                     run.match_loaded(&state.match_state.session);
@@ -951,8 +1039,10 @@ impl LiveRoundFlow {
                 if rendered == PresentedShell::NetworkSetup
                     && run.room_returned(
                         &state.frontend,
+                        &state.shell_layout,
+                        &state.maps,
                         &state.match_state.session,
-                        &state.process_assets,
+                        &state.strings,
                         host,
                         &mut self.route,
                         frame,
@@ -976,17 +1066,37 @@ impl LiveRoundFlow {
             RoundPhase::Running => {
                 core.observe_run(state, frame, self.players())?;
                 if core.failure.as_ref().is_some_and(|failure| failure.armed()) {
-                    self.write_prefix(core, &state.frontend, &state.match_state, frame)?;
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
+                    self.write_prefix(core, &state.match_state, rules, frame)?;
                 }
                 if core.phase == Phase::Finished {
                     if core.target == LanTarget::OnlineFailureGuest {
-                        self.write_prefix(core, &state.frontend, &state.match_state, frame)?;
+                        self.write_prefix(
+                            core,
+                            &state.match_state,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
+                            frame,
+                        )?;
                         self.record(frame, "Guest remains live for external termination; no Observe or fabricated departure");
                         self.phase = RoundPhase::HoldFailureGuest;
                         return Ok(());
                     }
                     self.current_round = Some(
-                        json!({"runtime":core.round_receipt(&state.frontend, &state.match_state)?}),
+                        json!({"runtime":core.round_receipt(&state.match_state, crate::app::shell_rules::active_rules(crate::app::shell_rules::RulesSource::of(state.frontend.shell_route, &state.frontend.screen), &state.shell_rules, &state.match_state.sim_runtime))?}),
                     );
                     if self.latency_failure.is_none()
                         && let Some(reason) = core
@@ -1151,10 +1261,12 @@ impl LiveRoundFlow {
                 );
                 self.result_rows.extend(visible);
                 if page.page_index() + 1 < page.page_count() {
-                    let rect =
-                        crate::app::frontend::shell_layout::score_layout(&state.renderer.gpu, state.frontend.wide_menus)
-                            .paging_button(crate::ui::score_shell::NEXT_PAGE)
-                            .context("score Next")?;
+                    let rect = crate::app::frontend::shell_layout::score_layout(
+                        &state.renderer.gpu,
+                        state.shell_layout.wide(),
+                    )
+                    .paging_button(crate::ui::score_shell::NEXT_PAGE)
+                    .context("score Next")?;
                     set_window_pointer_to_rect_center(
                         &state.renderer,
                         &state.frontend.screen,
@@ -1188,11 +1300,37 @@ impl LiveRoundFlow {
                 self.current_round.as_mut().context("completed round")?["result"]["displayed_table_rows"] =
                     json!(self.result_rows);
                 self.current_round.as_mut().context("completed round")?["terminal_simulation"] =
-                    terminal_simulation_receipt(&state.match_state)?;
-                let rect = crate::app::frontend::shell_layout::score_layout(&state.renderer.gpu, state.frontend.wide_menus)
-                    .page
-                    .button_rect(crate::ui::score_shell::CONTINUE_BUTTON)
-                    .context("score Continue")?;
+                    terminal_simulation_receipt(
+                        &state.match_state,
+                        state.frontend.replays.result(),
+                    )?;
+                let check_replay = self
+                    .config
+                    .as_ref()
+                    .is_some_and(|config| config.replay_opponent.is_some());
+                let button = if check_replay {
+                    let path = state
+                        .frontend
+                        .replays
+                        .result()
+                        .map(std::path::Path::to_path_buf)
+                        .context("online score has no saved replay")?;
+                    ensure!(
+                        ReplayLog::inspect(&path)?.1 == ScenarioGameMode::Wol,
+                        "results replay does not record an online match"
+                    );
+                    self.replay_path = Some(path);
+                    crate::ui::score_shell::WATCH_REPLAY
+                } else {
+                    crate::ui::score_shell::CONTINUE_BUTTON
+                };
+                let rect = crate::app::frontend::shell_layout::score_layout(
+                    &state.renderer.gpu,
+                    state.shell_layout.wide(),
+                )
+                .page
+                .button_rect(button)
+                .context("score action button")?;
                 set_window_pointer_to_rect_center(
                     &state.renderer,
                     &state.frontend.screen,
@@ -1206,8 +1344,78 @@ impl LiveRoundFlow {
                     &state.renderer.gpu,
                     &mut state.match_state.input,
                 );
-                self.record(frame, "Real multiplayer results acknowledged");
-                self.phase = RoundPhase::Returning;
+                if check_replay {
+                    ensure!(
+                        state.frontend.shell_exit.is_some(),
+                        "Watch Replay did not leave the online score page"
+                    );
+                    self.record(frame, "Watch Replay selected on actual online results");
+                    self.phase = RoundPhase::ReplayFromScore;
+                } else {
+                    self.record(frame, "Real multiplayer results acknowledged");
+                    self.phase = RoundPhase::Returning;
+                }
+            }
+            RoundPhase::ReplayFromScore => {
+                let diagnostics = &state.match_state.match_diagnostics;
+                if let Some(error) = diagnostics.playback_failure() {
+                    bail!("online results replay failed: {error}");
+                }
+                ensure!(
+                    state.frontend.replays.playing() || state.frontend.shell_exit.is_some(),
+                    "online results replay closed before playback finished"
+                );
+                if state.frontend.screen == GameScreen::InGame {
+                    let runtime = state
+                        .match_state
+                        .sim_runtime
+                        .runtime()
+                        .context("replay world")?;
+                    if let Some(verified) = diagnostics.playback_verification(runtime)? {
+                        ensure!(
+                            verified.ticks > 0 && verified.checked_hashes > 0,
+                            "online results replay verified no recorded state"
+                        );
+                        self.current_round.as_mut().context("completed round")?["replay"] = json!({
+                            "file":self.replay_path,
+                            "ticks":verified.ticks,
+                            "checked_hashes":verified.checked_hashes,
+                            "final_tick":verified.final_tick,
+                            "final_state_hash":verified.final_state_hash,
+                        });
+                        self.record(frame, "Results replay verified through its recorded ending");
+                        App::apply_step(
+                            state,
+                            crate::app::shell_main_menu::ClientStep::ReturnToReplays,
+                        );
+                        MoviesCapture::restore_neutral_pointer(
+                            &state.renderer.gpu,
+                            &mut state.match_state.input,
+                        );
+                        self.phase = RoundPhase::ReplayReturn;
+                    }
+                }
+            }
+            RoundPhase::ReplayReturn | RoundPhase::ReplayHistory
+                if rendered == PresentedShell::Replays
+                    && MoviesCapture::slide_settled(&state.frontend, ShellSlideKind::Replays) =>
+            {
+                if self.phase == RoundPhase::ReplayReturn {
+                    App::apply_step(state, crate::app::shell_main_menu::ClientStep::CloseReplays);
+                    self.phase = RoundPhase::MainReturn;
+                } else {
+                    let path = self.replay_path.as_ref().context("online replay path")?;
+                    let row = state.frontend.replays.entries().iter().position(|entry| &entry.path == path)
+                        .context("the online match is missing from the Replays list opened from the main menu")?;
+                    let mut round = self.current_round.take().context("completed round")?;
+                    round["replay"]["history_row"] = json!(row + 1);
+                    self.record(
+                        frame,
+                        "Main Menu Replays shows the same completed online match",
+                    );
+                    self.rounds.push(round);
+                    self.phase = RoundPhase::Finished;
+                }
             }
             RoundPhase::Results
                 if self
@@ -1244,8 +1452,14 @@ impl LiveRoundFlow {
                 if if online {
                     lobby_ready(&state.frontend, rendered)
                         || (core.failure.is_none() && online_room)
-                } else if returns_to_room(core, &state.frontend) {
-                    room_returned(core, &state.frontend, &state.match_state.session, rendered)
+                } else if returns_to_room(core, &state.shell_layout) {
+                    room_returned(
+                        core,
+                        &state.frontend,
+                        &state.shell_layout,
+                        &state.match_state.session,
+                        rendered,
+                    )
                 } else {
                     rendered == PresentedShell::LanLobby && lobby_settled(&state.frontend)
                 } =>
@@ -1324,7 +1538,7 @@ impl LiveRoundFlow {
                 }
             }
             RoundPhase::LeaveRoom
-                if (online_room || (!online && rendered == PresentedShell::NetworkSetup && setup_settled(&state.frontend, host)))
+                if (online_room || (!online && rendered == PresentedShell::NetworkSetup && setup_settled(&state.frontend, &state.shell_layout, host)))
                     // Online the service reopens with everyone seated. A guest
                     // can leave before the host draws that first roster.
                     && (!host
@@ -1398,23 +1612,12 @@ impl LiveRoundFlow {
                     .button_rect(crate::ui::wol_login::BACK)
                     .context("WOL sign-in Back button")?;
                 click(state, rect);
-                if layout.entry_choice().is_some() {
-                    self.record(
-                        frame,
-                        "Online entry chooser Back clicked through ordinary input",
-                    );
-                    self.phase = RoundPhase::MainReturn;
-                } else {
-                    ensure!(
-                        crate::app::shell_wol::login_layout(
-                            state.frontend.wol.as_ref(),
-                            &state.renderer.gpu
-                        )
-                        .entry_choice()
-                        .is_some(),
-                        "Back did not return to the online entry chooser"
-                    );
-                }
+                ensure!(
+                    state.frontend.shell_exit.is_some(),
+                    "Back did not start the sign-in slide-out"
+                );
+                self.record(frame, "Online sign-in Back clicked through ordinary input");
+                self.phase = RoundPhase::MainReturn;
             }
             RoundPhase::MainReturn
                 if rendered == PresentedShell::MainMenu
@@ -1422,9 +1625,18 @@ impl LiveRoundFlow {
                         MainMenuCaptureSnapshot::from_state(
                             &state.platform,
                             &state.renderer,
+                            &state.shell_art,
                             &state.frontend,
                             &state.match_state,
-                            &state.persistence,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
+                            &state.settings,
                         ),
                         self.config.as_ref().is_some_and(|config| config.latency),
                     )? =>
@@ -1472,7 +1684,15 @@ impl LiveRoundFlow {
                     frame,
                     "Settled Main Menu and acknowledged quiescent cleanup observed",
                 );
-                self.phase = RoundPhase::Finished;
+                if self.replay_path.is_some() {
+                    click_main_menu(
+                        state,
+                        crate::ui::main_menu_shell::MainMenuControlId::Replays,
+                    )?;
+                    self.phase = RoundPhase::ReplayHistory;
+                } else {
+                    self.phase = RoundPhase::Finished;
+                }
             }
             _ => {}
         }
@@ -1492,7 +1712,7 @@ impl LiveRoundFlow {
                 && self.rounds.len()
                     == if self.profile.is_some() {
                         0
-                    } else if self.failure_prefix_written {
+                    } else if self.failure_prefix_written || self.replay_path.is_some() {
                         1
                     } else {
                         2
@@ -1505,7 +1725,7 @@ impl LiveRoundFlow {
         );
         ensure!(
             self.failure_prefix_written || self.menu_return.is_some(),
-            "successful rematch capture did not return to the settled Main Menu"
+            "successful network capture did not return to the settled Main Menu"
         );
         Ok(
             json!({"target":if self.config.is_some() {"online-live"} else {"lan-live"},
@@ -1516,7 +1736,7 @@ impl LiveRoundFlow {
             "players":self.players(),"required_frames":self.config.as_ref().map_or(300, |config|config.frames),"simple_input":self.config.as_ref().is_none_or(|config|config.simple_input),
             "failure_prefix":self.config.as_ref().and_then(|config|config.failure_prefix_output.as_ref()),
             "profile_check":self.profile.as_ref().map(|profile|profile.receipt()).transpose()?,
-            "scope":if self.profile.is_some() { "host-only actual map/page/combo/Back/Create profile reconstruction followed by settled Menu; no match or30-human acceptance claim" } else if self.config.as_ref().is_some_and(|config|config.ai.is_some()) { "two one-human/one-CPU games with ordinary AI dropdown input, actual CPU House/activity, local command/checksum progress, actual B6 Leave, lobby rematch and acknowledged Main Menu return; results are recorded only when shown, with no cross-client determinism claim" } else if self.failure_prefix_written && self.config.is_none() { "real300-frame CRC and strong-hash prefix, external scoped FRAMEINFO corruption, actual checksum CE Stop and settled LAN lobby cleanup" } else if self.failure_prefix_written { "real300-frame command/checksum prefix, externally terminated peer, expected ordinary connection timeout/removal or Quit, and authenticated lobby return" } else { "two complete games with tactical input, shared simulation checksums, Observe defeat, real results, lobby rematch and settled Main Menu return; unit scale is measured from each runtime snapshot" },
+            "scope":if self.replay_path.is_some() { "one live online game, verified Watch Replay from results, acknowledged logout and the same match in Main Menu Replays" } else if self.profile.is_some() { "host-only actual map/page/combo/Back/Create profile reconstruction followed by settled Menu; no match or30-human acceptance claim" } else if self.config.as_ref().is_some_and(|config|config.ai.is_some()) { "two one-human/one-CPU games with ordinary AI dropdown input, actual CPU House/activity, local command/checksum progress, actual B6 Leave, lobby rematch and acknowledged Main Menu return; results are recorded only when shown, with no cross-client determinism claim" } else if self.failure_prefix_written && self.config.is_none() { "real300-frame CRC and strong-hash prefix, external scoped FRAMEINFO corruption, actual checksum CE Stop and settled LAN lobby cleanup" } else if self.failure_prefix_written { "real300-frame command/checksum prefix, externally terminated peer, expected ordinary connection timeout/removal or Quit, and authenticated lobby return" } else { "two complete games with tactical input, shared simulation checksums, Observe defeat, real results, lobby rematch and settled Main Menu return; unit scale is measured from each runtime snapshot" },
             "returned_to_menu":self.menu_return.is_some(),"menu_return":self.menu_return,
             "rounds":self.rounds,"route":self.route}),
         )
@@ -1558,18 +1778,22 @@ fn reset_round(core: &mut LiveLanCapture) {
 /// opens it again at once and the guest joins it again once it is open. The
 /// original-style room returns to BB, and the desync route keeps its own
 /// return check.
-fn returns_to_room(core: &LiveLanCapture, frontend: &FrontendState) -> bool {
-    core.failure.is_none() && !frontend.native_shell_ui
+fn returns_to_room(
+    core: &LiveLanCapture,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+) -> bool {
+    core.failure.is_none() && !shell_layout.native_controls()
 }
 
 fn room_returned(
     core: &LiveLanCapture,
     frontend: &FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     session: &MatchSession,
     rendered: PresentedShell,
 ) -> bool {
     rendered == PresentedShell::NetworkSetup
-        && setup_settled(frontend, core.host())
+        && setup_settled(frontend, shell_layout, core.host())
         && session
             .network_setup()
             .is_some_and(|launch| core.host() || launch.humans.len() == 2)
@@ -1588,11 +1812,16 @@ pub(super) fn online_lobby_settled(frontend: &FrontendState) -> bool {
             .is_some_and(|lobby| lobby.interactive())
 }
 
-pub(super) fn online_setup_settled(frontend: &FrontendState, host: bool) -> bool {
+pub(super) fn online_setup_settled(
+    frontend: &FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+    host: bool,
+) -> bool {
     MoviesCapture::slide_settled(
         frontend,
         ShellSlideKind::NetworkSetup(crate::app::shell_network_setup::setup_dialog(
             frontend,
+            shell_layout,
             host,
             crate::ui::multiplayer_setup::SetupFlavor::Wol,
         )),

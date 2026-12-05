@@ -1,5 +1,5 @@
 //! Optional Ares transport payloads and Hospital/Armory eviction
-//! (`docs/ares-transports.md`).
+//! (`docs/en/ares-transports.md`).
 //!
 //! - `InitialPayload.Types`/`.Nums` (`rules::ares_techno_type`): an object
 //!   fills its hold or garrison once, `TechnoExt::ExtData::CreateInitialPayload
@@ -22,6 +22,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_threat::refresh_spatial_threat;
 use crate::sim::intern::StringInterner;
+use crate::sim::passenger::add_cargo_members;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::{CallFollowUp, FrameEffects, Simulation, UninitContext};
@@ -211,10 +212,12 @@ impl Simulation {
                         );
                     }
                     // A building's cargo shares VERA's carrier relation.
-                    let _ = self.add_cargo_members(
+                    // AddPassenger (`0x004733A0`) Limbos the head first.
+                    let _ = self.techno_limbo_with_context(payload, context.reborrow());
+                    let _ = add_cargo_members(
+                        &mut self.substrate.entities,
                         id,
                         &[(payload, payload_type.size)],
-                        context.reborrow(),
                     );
                     if let Some(passenger) = self.substrate.entities.get_mut(payload) {
                         // AbortMotion (`0x004DF0D0`).

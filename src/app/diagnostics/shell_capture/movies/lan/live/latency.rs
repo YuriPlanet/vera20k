@@ -372,7 +372,7 @@ impl LatencyCapture {
     pub(super) fn step(&mut self, state: &mut AppState, limit: u32) -> Result<bool> {
         // Nonblocking dispatch of completion callbacks; delayed callbacks only
         // overestimate latency, unlike CPU submission timestamps.
-        let _ = state.renderer.gpu.device.poll(wgpu::PollType::Poll);
+        let _ = state.renderer.gpu.device().poll(wgpu::PollType::Poll);
         let now = ObservationTime::now();
         let sim = &state
             .match_state
@@ -408,7 +408,7 @@ impl LatencyCapture {
                             &state.renderer,
                             &state.frontend.screen,
                             &state.match_state.match_presentation,
-                            &state.persistence,
+                            &state.settings,
                         ),
                         first_draw: None,
                         maintained: true,
@@ -461,7 +461,7 @@ impl LatencyCapture {
                             &state.renderer,
                             &state.frontend.screen,
                             &state.match_state.match_presentation,
-                            &state.persistence,
+                            &state.settings,
                         ))
             {
                 prepared.maintained = false;
@@ -755,7 +755,11 @@ impl LatencyCapture {
             .context("latency simulation")?
             .simulation;
         let entity = sim.entities().get(actor).context("latency actor")?;
-        let pose = crate::app::presentation::render_pose::RenderPose::read(entity, frame);
+        let pose = crate::app::presentation::render_pose::RenderPose::read(
+            entity,
+            frame,
+            state.config.high_terrain_building_lift(),
+        );
         log::info!(
             "Latency action issued: kind={kind} actor={actor} issue_unix_us={} frame={frame}",
             at.unix_us

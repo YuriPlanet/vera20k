@@ -17,8 +17,11 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::DiscoveryFollowUps;
 use crate::sim::world::FrameContinuation;
+use crate::sim::world::WorldMap;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::master_frame::pending_network_wait;
 use crate::sim::world::shroud_refresh::network_player_maps;
@@ -37,32 +40,46 @@ pub(crate) enum DiscoveryOutcome {
     Left(DiscoveryFollowUp),
 }
 
-impl Simulation {
-    /// Building440E5C..440E7C, after registration: owner50B730 alone
-    /// admits the owner virtual+198 callback. This establishes41C for AI
-    /// map buildings before a subsequent campaign reveal discovers them
-    /// for PlayerPtr. Construction/radio are checked by the override.
-    pub(crate) fn discover_building_owner_after_unlimbo(
-        &mut self,
-        id: u64,
-        context: UninitContext<'_>,
-    ) {
-        let Some(owner) = self
-            .substrate
-            .entities
-            .get(id)
-            .filter(|entity| entity.category() == EntityCategory::Structure)
-            .map(|entity| entity.owner())
-        else {
-            return;
-        };
-        if self
-            .houses
-            .get(&owner)
-            .is_some_and(|house| !house.is_controlled_by_human(self.session.rule_policy()))
-        {
-            self.discover_techno(id, owner, context);
-        }
+/// Building440E5C..440E7C, after registration: owner50B730 alone
+/// admits the owner virtual+198 callback. This establishes41C for AI
+/// map buildings before a subsequent campaign reveal discovers them
+/// for PlayerPtr. Construction/radio are checked by the override.
+pub(crate) fn discover_building_owner_after_unlimbo(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    houses: &mut Houses,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    context: UninitContext<'_>,
+) {
+    let Some(owner) = entities
+        .get(id)
+        .filter(|entity| entity.category() == EntityCategory::Structure)
+        .map(|entity| entity.owner())
+    else {
+        return;
+    };
+    if houses
+        .get(&owner)
+        .is_some_and(|house| !house.is_controlled_by_human(session.rule_policy()))
+    {
+        discover_techno(
+            entities,
+            call_follow_ups,
+            interner,
+            session,
+            object_placement_scope,
+            houses,
+            power_states,
+            triggers,
+            id,
+            owner,
+            context,
+        );
     }
 }
 
@@ -92,7 +109,7 @@ fn network_discovery_view_bit(
 }
 
 impl Simulation {
-    /// VERA watching (docs/Networking.md "Watching"): this world plays a
+    /// VERA watching (docs/en/Networking.md "Watching"): this world plays a
     /// match its game watches. It stands in the followed player's seat for
     /// that player's view, sidebar and sounds, or shows the observer's
     /// sidebar there, but sends nothing, so every command record is another
@@ -103,7 +120,7 @@ impl Simulation {
     }
 }
 
-/// VERA watching (docs/Networking.md "Watching"): this world plays a
+/// VERA watching (docs/en/Networking.md "Watching"): this world plays a
 /// match its game watches. It stands in the followed player's seat for
 /// that player's view, sidebar and sounds, or shows the observer's
 /// sidebar there, but sends nothing, so every command record is another
@@ -184,6 +201,16 @@ impl Simulation {
     /// shows it and when the view may not change.
     pub fn observe(&mut self) -> bool {
         observe(&mut self.session, &self.frame_continuation)
+    }
+
+    /// Set the replay's local observer view while keeping its recorded House
+    /// and command stream.
+    pub fn set_replay_observer(&mut self, shown: bool) {
+        if shown {
+            self.session.enter_replay_observer_view();
+        } else {
+            self.session.leave_replay_observer_view();
+        }
     }
 }
 
@@ -582,10 +609,11 @@ fn discover_techno_with_tail(
 }
 
 impl Simulation {
-    /// Run what a discovery left ([`DiscoveryFollowUp`]): at once from
-    /// [`Self::discover_techno`], or from [`Self::apply_world_follow_ups`]
-    /// for [`leave_techno_discovery`] when it still applies
-    /// ([`DiscoveryFollowUp::still_applies`]).
+    /// Run what a discovery left ([`DiscoveryFollowUp`]): when
+    /// [`discover_techno`]'s call returns
+    /// ([`crate::sim::world::CallFollowUp::Discovery`]), or from
+    /// [`Self::apply_world_follow_ups`] for [`leave_techno_discovery`] when
+    /// it still applies ([`DiscoveryFollowUp::still_applies`]).
     pub(crate) fn apply_discovery_follow_up(
         &mut self,
         follow_up: DiscoveryFollowUp,
@@ -643,48 +671,159 @@ impl Simulation {
     /// repeated base callback returns false before any Building tail.
     /// Original execution controls: trigger_action_values.py's discovery
     /// aggregate, including owner-entry/current/repeat and6E4 fast return.
+    /// Tests call it as a world caller does: what the discovery left (its
+    /// Tag event or Grand_Opening,
+    /// [`crate::sim::world::CallFollowUp::Discovery`]) applies
+    /// right after it.
+    #[cfg(test)]
     pub(crate) fn discover_techno(
         &mut self,
         id: u64,
         viewer: InternedId,
-        context: UninitContext<'_>,
-    ) -> bool {
-        self.discover_techno_in_views(id, viewer, context, 0)
-    }
-
-    /// The same virtual owner with a single CellPUT's represented admission
-    /// set. Shared Tag/Building tails run once, not once per stored map.
-    fn discover_techno_in_views(
-        &mut self,
-        id: u64,
-        viewer: InternedId,
         mut context: UninitContext<'_>,
-        admitted_network_views: u32,
     ) -> bool {
-        match discover_techno_with_tail(
-            self.object_placement_scope_depth(),
+        let discovered = discover_techno(
             &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
             &self.interner,
             &self.session,
+            &self.object_placement_scope,
             &mut self.houses,
             &mut self.power_states,
             &self.trigger_runtime,
             id,
             viewer,
-            context.rules(),
-            admitted_network_views,
-        ) {
-            DiscoveryOutcome::Known => false,
-            DiscoveryOutcome::Finished => true,
-            DiscoveryOutcome::Left(follow_up) => {
-                self.apply_discovery_follow_up(follow_up, context.rules(), context.effects());
-                true
-            }
+            context.reborrow(),
+        );
+        self.apply_call_follow_ups(context.rules(), context.effects());
+        discovered
+    }
+
+    /// [`discover_building_owner_after_unlimbo`] as a world caller makes it,
+    /// with what it left applied right after.
+    #[cfg(test)]
+    pub(crate) fn discover_building_owner_after_unlimbo(
+        &mut self,
+        id: u64,
+        mut context: UninitContext<'_>,
+    ) {
+        discover_building_owner_after_unlimbo(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.session,
+            &self.object_placement_scope,
+            &mut self.houses,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            id,
+            context.reborrow(),
+        );
+        self.apply_call_follow_ups(context.rules(), context.effects());
+    }
+
+    /// [`discover_by_player`] as a world caller makes it, with what it left
+    /// applied right after.
+    #[cfg(test)]
+    pub(crate) fn discover_by_player(
+        &mut self,
+        id: u64,
+        cell_put: Option<(u16, u16)>,
+        mut context: UninitContext<'_>,
+    ) {
+        discover_by_player(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.session,
+            &self.object_placement_scope,
+            &self.fog,
+            &mut self.houses,
+            &self.map,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            id,
+            cell_put,
+            context.reborrow(),
+        );
+        self.apply_call_follow_ups(context.rules(), context.effects());
+    }
+}
+
+/// The Techno virtual DiscoveredBy slot (+198): Foot uses6F4960;
+/// Building44D5D0 calls that same base before its own admission. A
+/// repeated base callback returns false before any Building tail.
+/// Original execution controls: trigger_action_values.py's discovery
+/// aggregate, including owner-entry/current/repeat and6E4 fast return.
+pub(crate) fn discover_techno(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    houses: &mut Houses,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    viewer: InternedId,
+    context: UninitContext<'_>,
+) -> bool {
+    discover_techno_in_views(
+        entities,
+        call_follow_ups,
+        interner,
+        session,
+        object_placement_scope,
+        houses,
+        power_states,
+        triggers,
+        id,
+        viewer,
+        context,
+        0,
+    )
+}
+
+/// The same virtual owner with a single CellPUT's represented admission
+/// set. Shared Tag/Building tails run once, not once per stored map.
+fn discover_techno_in_views(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    houses: &mut Houses,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    viewer: InternedId,
+    context: UninitContext<'_>,
+    admitted_network_views: u32,
+) -> bool {
+    match discover_techno_with_tail(
+        object_placement_scope.depth(),
+        &mut *entities,
+        interner,
+        session,
+        &mut *houses,
+        &mut *power_states,
+        triggers,
+        id,
+        viewer,
+        context.rules(),
+        admitted_network_views,
+    ) {
+        DiscoveryOutcome::Known => false,
+        DiscoveryOutcome::Finished => true,
+        DiscoveryOutcome::Left(follow_up) => {
+            // Its last act: the caller applies it when this returns.
+            call_follow_ups.push(crate::sim::world::CallFollowUp::Discovery(follow_up));
+            true
         }
     }
 }
 
-/// [`Simulation::discover_techno`] for the sight walk's cell notification
+/// [`discover_techno`] for the sight walk's cell notification
 /// (CellChangeNotify `0x005865F0`) and a Foot's cell entry
 /// (`0x006F5140..0x006F516C`) and Place_Down (`0x005683C0`), which leave
 /// what waits for the world
@@ -727,37 +866,57 @@ pub(crate) fn leave_techno_discovery(
     }
 }
 
-impl Simulation {
-    /// DiscoveredBy(PlayerPtr) for every represented player map: CellPUT's
-    /// (CellAddContent47E953..47E9DC, `cell_put` holds its Cell) and Building
-    /// Unlimbo's when it does not light (`0x00440D61`, `None`). In active YR
-    /// the IsFogged5865E0 body always returns false. Any noncampaign CellPUT
-    /// therefore calls DiscoveredBy(PlayerPtr); campaigns do so only when
-    /// the height-projected Cell coordinate is unshrouded. Reuse the existing
-    ///586360 and Fog authority instead of a presentation visibility cache.
-    pub(crate) fn discover_by_player(
-        &mut self,
-        id: u64,
-        cell_put: Option<(u16, u16)>,
-        context: UninitContext<'_>,
-    ) {
-        let Some((viewer, views)) = player_discovery_viewer(
-            &self.substrate.entities,
-            &self.session,
-            &self.fog,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            id,
-            cell_put,
-            context.terrain(),
-        ) else {
-            return;
-        };
-        self.discover_techno_in_views(id, viewer, context, views);
-    }
+/// DiscoveredBy(PlayerPtr) for every represented player map: CellPUT's
+/// (CellAddContent47E953..47E9DC, `cell_put` holds its Cell) and Building
+/// Unlimbo's when it does not light (`0x00440D61`, `None`). In active YR
+/// the IsFogged5865E0 body always returns false. Any noncampaign CellPUT
+/// therefore calls DiscoveredBy(PlayerPtr); campaigns do so only when
+/// the height-projected Cell coordinate is unshrouded. Reuse the existing
+///586360 and Fog authority instead of a presentation visibility cache.
+pub(crate) fn discover_by_player(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    fog: &FogState,
+    houses: &mut Houses,
+    map: &WorldMap,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    cell_put: Option<(u16, u16)>,
+    context: UninitContext<'_>,
+) {
+    let Some((viewer, views)) = player_discovery_viewer(
+        &*entities,
+        session,
+        fog,
+        &*houses,
+        map.resolved_terrain.as_ref(),
+        id,
+        cell_put,
+        context.terrain(),
+    ) else {
+        return;
+    };
+    discover_techno_in_views(
+        entities,
+        call_follow_ups,
+        interner,
+        session,
+        object_placement_scope,
+        houses,
+        power_states,
+        triggers,
+        id,
+        viewer,
+        context,
+        views,
+    );
 }
 
-/// [`Simulation::discover_by_player`] for a CellPUT that leaves what waits
+/// [`discover_by_player`] for a CellPUT that leaves what waits
 /// for the world ([`leave_techno_discovery`], sim-scale deviation): a Foot's
 /// in its Place_Down ([`crate::sim::movement::foot_mark::foot_place_down`]), whose discovery
 /// leaves at most its Tag's "discovered" event, never an opening, and a

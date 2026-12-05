@@ -138,6 +138,15 @@ struct AssetLocation {
     entry_id: i32,
 }
 
+/// The game composes this store with its bound room INIs. Archive lookup only
+/// needs their physical bytes and optional replacement root names.
+pub trait RoomIniSources {
+    fn raw(&self, name: &str) -> Option<Option<&[u8]>>;
+    fn gameplay_roots(&self) -> Option<&crate::util::ini_roots::IniRoots>;
+}
+
+pub use crate::GameAssetManager as AssetManager;
+
 /// Where a named archive comes from (`AssetManager::locate_named_archive`).
 enum NamedArchiveLocation {
     Registered,
@@ -400,7 +409,8 @@ pub struct MixFileLoad {
 /// Pick by invalidation semantics, not convenience: provenance/evidence reads
 /// and theater-dependent assets want current-resolution; anything mirroring
 /// the native `LoadFileFromMIX` contract wants the sticky path.
-pub struct AssetManager {
+pub struct AssetStore<Room> {
+    pub room_inis: Option<Arc<Room>>,
     /// Loaded MIX archives in search priority order.
     archives: Vec<NamedArchive>,
     /// `-ra2`: MD archives deferred until after the base stack is mounted, so
@@ -437,7 +447,7 @@ pub struct AssetManager {
     active_sidebar_archives: Vec<String>,
     /// Path to the RA2 installation directory.
     ra2_dir: PathBuf,
-    /// VERA: the mod folder in use (docs/modding.md), read as if its files
+    /// VERA: the mod folder in use (docs/en/modding.md), read as if its files
     /// had been copied on top of the installation directory: a file here
     /// takes the place of the installation's file of the same name. `None`
     /// is the original game.
@@ -455,6 +465,10 @@ pub struct AssetManager {
     /// and `RuleSet::npatch_fixes` in every game whose rules this manager
     /// selects.
     npatch_setting: crate::util::npatch_launch::NpatchSetting,
+    /// VERA: the player's Phobos setting this game opened with
+    /// (`util::phobos_launch::PhobosSetting`). It decides `RuleSet::phobos` in
+    /// every game whose rules this manager selects.
+    phobos_setting: crate::util::phobos_launch::PhobosSetting,
     /// VERA: names every lookup reads from fixed archives alone
     /// ([`Self::pin_names`]); `None` reads all names as found.
     pinned_names: Option<PinnedNames>,
@@ -466,7 +480,7 @@ pub struct AssetManager {
 /// snapshots as the original. Production code holds one manager and never
 /// copies it.
 #[cfg(any(test, feature = "test-support"))]
-impl Clone for AssetManager {
+impl<Room> Clone for AssetStore<Room> {
     fn clone(&self) -> Self {
         Self {
             archives: self.archives.clone(),
@@ -479,6 +493,7 @@ impl Clone for AssetManager {
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .clone(),
             ),
+            room_inis: self.room_inis.clone(),
             loose_files: self.loose_files.clone(),
             audio_pairs: self.audio_pairs.clone(),
             ini_roots: self.ini_roots.clone(),
@@ -492,6 +507,7 @@ impl Clone for AssetManager {
             ares_setting: self.ares_setting,
             kratos_setting: self.kratos_setting,
             npatch_setting: self.npatch_setting,
+            phobos_setting: self.phobos_setting,
             pinned_names: self.pinned_names.clone(),
         }
     }
@@ -676,7 +692,7 @@ pub fn mod_resources_for_media(
     Ok(resources)
 }
 
-impl AssetManager {
+impl<Room: RoomIniSources> AssetStore<Room> {
     pub fn client_install(&self) -> Option<&ClientInstall> {
         self.client_install.as_deref()
     }
@@ -721,6 +737,14 @@ impl AssetManager {
     }
 
     pub fn ini_roots(&self) -> &crate::util::ini_roots::IniRoots {
+        self.room_inis
+            .as_ref()
+            .and_then(|room| room.gameplay_roots())
+            .unwrap_or(&self.ini_roots)
+    }
+
+    /// The configured installation, including while a network match is using an official release.
+    pub fn installed_ini_roots(&self) -> &crate::util::ini_roots::IniRoots {
         &self.ini_roots
     }
 
@@ -738,6 +762,23 @@ impl AssetManager {
     /// selected mod's folder rather than the installation's.
     pub fn from_mod_folder(&self, file: &str) -> bool {
         self.mod_loose_asset(file).is_some()
+    }
+
+    /// VERA: whether the copy of `name` the game reads ([`Self::resolve_ref`])
+    /// is the selected mod's: a loose file in its folder, or a file inside an
+    /// archive read from there.
+    pub fn mod_supplies(&self, name: &str) -> bool {
+        let Some(folder) = self.mod_dir() else {
+            return false;
+        };
+        match self.resolve_file(name) {
+            Some(ResolvedAssetFile::Loose { path, .. }) => path.starts_with(folder),
+            Some(ResolvedAssetFile::Mix(_)) => self
+                .lookup_asset_entry(name)
+                .and_then(|(named, _)| named.archive.container_path())
+                .is_some_and(|path| path.starts_with(folder)),
+            None => false,
+        }
     }
 
     /// Read a loose file from the selected mod using the asset catalogue's
@@ -804,6 +845,11 @@ impl AssetManager {
         self.npatch_setting
     }
 
+    /// The player's Phobos setting this game opened with.
+    pub fn phobos_setting(&self) -> crate::util::phobos_launch::PhobosSetting {
+        self.phobos_setting
+    }
+
     /// Read the launch's Kratos setting before the game's rules are selected.
     /// A launch does this once, from the Options profile, as it sets the Ares
     /// setting when it opens its archives.
@@ -814,6 +860,11 @@ impl AssetManager {
     /// Read the launch's NPatch setting before the game's rules are selected.
     pub fn set_npatch_setting(&mut self, setting: crate::util::npatch_launch::NpatchSetting) {
         self.npatch_setting = setting;
+    }
+
+    /// Read the launch's Phobos setting before the game's rules are selected.
+    pub fn set_phobos_setting(&mut self, setting: crate::util::phobos_launch::PhobosSetting) {
+        self.phobos_setting = setting;
     }
 
     /// Whether the Ares setting Auto mounts `ares.mix` for this game: a mod
@@ -859,6 +910,7 @@ impl AssetManager {
             archive_catalog: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
+            room_inis: None,
             loose_files,
             audio_pairs: Vec::new(),
             ini_roots: Default::default(),
@@ -873,6 +925,7 @@ impl AssetManager {
             ares_setting: Default::default(),
             kratos_setting: Default::default(),
             npatch_setting: Default::default(),
+            phobos_setting: Default::default(),
             pinned_names: None,
         })
     }
@@ -880,6 +933,15 @@ impl AssetManager {
     #[cfg(any(test, feature = "test-support"))]
     pub fn from_loose_root_for_test(ra2_dir: &Path) -> Self {
         let mut manager = Self::from_ini_probe_root(ra2_dir).expect("open loose test root");
+        manager.select_audio_pair();
+        manager
+    }
+
+    /// [`Self::from_loose_root_for_test`] with a selected mod's loose folder
+    /// read on top, as [`Self::with_mod`] reads one ([`Self::mod_selected`]).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn from_loose_roots_with_mod_for_test(ra2_dir: &Path, mod_dir: &Path) -> Self {
+        let mut manager = Self::from_roots(ra2_dir, Some(mod_dir)).expect("open loose test roots");
         manager.select_audio_pair();
         manager
     }
@@ -987,11 +1049,7 @@ impl AssetManager {
         // — a ra2 launch plays the base game, not a mod's md expansion stack.
         let ra2_names = ArchiveNames::ra2();
         let ra2_mode = crate::util::ra2_launch::enabled();
-        let archive_names = if ra2_mode {
-            &ra2_names
-        } else {
-            archive_names
-        };
+        let archive_names = if ra2_mode { &ra2_names } else { archive_names };
         // RA2 shipped movies/maps as a numbered family from the discs
         // (MOVIES01.., MAPS01..), not YR's single index-3 slot. The wildcard
         // mode mounts the whole family, so use it for a ra2 launch unless the
@@ -1351,6 +1409,9 @@ impl AssetManager {
 
     /// Look up a file by name across all loaded archives.
     pub fn get(&self, name: &str) -> Option<Vec<u8>> {
+        if let Some(file) = self.room_inis.as_ref().and_then(|room| room.raw(name)) {
+            return file.map(<[u8]>::to_vec);
+        }
         if let Some((loose, bytes)) = self.loose_bytes(name) {
             log::trace!("Found loose '{}' at {}", name, loose.path.display());
             return Some(bytes.to_vec());
@@ -1370,6 +1431,9 @@ impl AssetManager {
 
     /// Look up a file by name without copying the asset bytes.
     pub fn get_ref(&self, name: &str) -> Option<&[u8]> {
+        if let Some(file) = self.room_inis.as_ref().and_then(|room| room.raw(name)) {
+            return file;
+        }
         if let Some((loose, bytes)) = self.loose_bytes(name) {
             log::trace!("Found loose '{}' at {}", name, loose.path.display());
             return Some(bytes);
@@ -1430,6 +1494,13 @@ impl AssetManager {
 
     /// Resolve one file through the normal first-match archive lookup.
     pub fn resolve_ref(&self, name: &str) -> Option<AssetResolutionRef<'_>> {
+        if let Some(file) = self.room_inis.as_ref().and_then(|room| room.raw(name)) {
+            return file.map(|bytes| AssetResolutionRef {
+                bytes,
+                source_archive: "room",
+                entry_id: mix_hash(name),
+            });
+        }
         self.resolve_file(name).map(ResolvedAssetFile::entry)
     }
 
@@ -1446,6 +1517,29 @@ impl AssetManager {
         name: &str,
         maximum: usize,
     ) -> Result<Option<AssetResolutionRef<'_>>, AssetError> {
+        if let Some(file) = self.room_inis.as_ref().and_then(|room| room.raw(name)) {
+            if let Some(bytes) = file
+                && bytes.len() > maximum
+            {
+                return Err(AssetError::ReadLimitExceeded {
+                    maximum,
+                    actual: bytes.len() as u64,
+                });
+            }
+            return Ok(file.map(|bytes| AssetResolutionRef {
+                bytes,
+                source_archive: "room",
+                entry_id: mix_hash(name),
+            }));
+        }
+        self.local_ref_bounded(name, maximum)
+    }
+
+    pub(crate) fn local_ref_bounded(
+        &self,
+        name: &str,
+        maximum: usize,
+    ) -> Result<Option<AssetResolutionRef<'_>>, AssetError> {
         Ok(self
             .resolve_file_with_limit(name, Some(maximum))?
             .map(ResolvedAssetFile::entry))
@@ -1457,7 +1551,7 @@ impl AssetManager {
         &'a self,
         name: &str,
         maximum: usize,
-    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a> {
+    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a, Room> {
         self.presentation_asset_candidates(name, maximum, true)
     }
 
@@ -1466,7 +1560,7 @@ impl AssetManager {
         &'a self,
         name: &str,
         maximum: usize,
-    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a> {
+    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a, Room> {
         self.presentation_asset_candidates(name, maximum, false)
     }
 
@@ -1475,7 +1569,7 @@ impl AssetManager {
         name: &str,
         maximum: usize,
         from_selected_mod: bool,
-    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a> {
+    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a, Room> {
         let from_mod = |path: &Path| self.mod_dir().is_some_and(|root| path.starts_with(root));
         let loose = self
             .loose_asset(name)
@@ -3103,6 +3197,7 @@ mod tests {
             deferred_md_archives: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
+            room_inis: None,
             loose_files: HashMap::new(),
             audio_pairs: Vec::new(),
             ini_roots: Default::default(),
@@ -3116,6 +3211,7 @@ mod tests {
             ares_setting: Default::default(),
             kratos_setting: Default::default(),
             npatch_setting: Default::default(),
+            phobos_setting: Default::default(),
             pinned_names: None,
         };
         manager.rebuild_indexes();
@@ -3145,6 +3241,7 @@ mod tests {
             deferred_md_archives: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
+            room_inis: None,
             loose_files: HashMap::new(),
             audio_pairs: Vec::new(),
             ini_roots: Default::default(),
@@ -3158,6 +3255,7 @@ mod tests {
             ares_setting: Default::default(),
             kratos_setting: Default::default(),
             npatch_setting: Default::default(),
+            phobos_setting: Default::default(),
             pinned_names: None,
         };
         manager.rebuild_indexes();

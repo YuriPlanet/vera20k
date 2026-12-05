@@ -30,12 +30,7 @@ mod pictures;
 mod placement;
 pub(crate) mod session;
 
-pub(crate) use pictures::drawing_map;
-#[cfg(not(target_os = "android"))]
-pub(crate) use pictures::poll;
-#[cfg(target_os = "android")]
-pub(crate) use pictures::poll_helper;
-pub(crate) use pictures::{MapPictures, picture_for_map, stop_for_exit};
+pub(crate) use pictures::{MapPictures, drawing_map, stop_for_exit};
 
 /// The switch that starts a hidden map-picture run.
 const FLAG: &str = "--map-picture";

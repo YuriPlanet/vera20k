@@ -5,14 +5,27 @@
 use super::*;
 
 impl WolCapture {
-    /// The host's Lobby and Back to Room (docs/lobby-protocol.md "Visiting
+    /// The host's Lobby and Back to Room (docs/en/lobby-protocol.md "Visiting
     /// the lobby"); this plays the lobby's answers and the room's events.
     pub(super) fn lobby_visit(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         crate::app::shell_lan::append_chat(
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
+            &state.strings,
             crate::ui::lan_shell::LanChatLine {
                 text: "before the lobby".encode_utf16().collect(),
                 color: u32::MAX,
@@ -109,8 +122,7 @@ impl WolCapture {
         self.event(frame, "Lobby: the public lobby over the hidden room");
         // The destination can fill between listing and joining. The current
         // host and their guests must still be together after the refusal.
-        let destination =
-            local_games(&state.frontend.scenario_catalog, &state.process_assets).remove(0);
+        let destination = local_games(state.maps.catalog(), &state.process_assets).remove(0);
         let switch = |movie: &mut Self, state: &mut AppState| -> Result<()> {
             service_event(
                 state,
@@ -140,7 +152,7 @@ impl WolCapture {
             Self::lobby(&state.frontend.wol)?.message().is_some(),
             "no room-full message"
         );
-        let screen = &state.renderer.gpu.config;
+        let screen = state.renderer.gpu.config();
         let ok =
             crate::ui::shell::modal::menu_message_box(1, screen.width as i32, screen.height as i32)
                 .button(0);
@@ -314,11 +326,24 @@ impl WolCapture {
                     .iter()
                     .map(|human| (human.name.clone(), human.raw_slot_index))
                     .collect();
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let view = setup_view(
                     &state.renderer,
                     &state.frontend,
+                    &state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
+                    &state.strings,
                 )?;
                 let marked = view.row_icons.iter().flatten().any(|icon| icon.host);
                 ensure!(
@@ -331,13 +356,26 @@ impl WolCapture {
             WolTarget::GuestAccept => {
                 setup_button(state, setup_ui::ACCEPT)?;
                 let requests = setup_requests(&mut state.frontend.network_setup_protocol);
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 ensure!(
                     requests.contains(&NetworkSetupRequest::Ready(true))
                         && !setup_view(
                             &state.renderer,
                             &state.frontend,
+                            &state.dialogs,
+                            &state.shell_layout,
+                            &state.maps,
                             &state.match_state,
+                            rules,
                             &state.process_assets,
+                            &state.strings,
                         )?
                         .enabled(setup_ui::ACCEPT),
                     "C9 Accept did not report readiness: {requests:?}"
@@ -348,11 +386,24 @@ impl WolCapture {
                 // VERA's lobby gives the room to the player in it longest when
                 // its host leaves: `host_changed`, then the old host's
                 // `member_left`. This guest's game hosts it on, chat and all.
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 crate::app::shell_lan::append_chat(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
+                    &state.strings,
                     crate::ui::lan_shell::LanChatLine {
                         text: "before the host left".encode_utf16().collect(),
                         color: u32::MAX,
@@ -426,8 +477,8 @@ impl WolCapture {
                         setup_button(state, setup_ui::START)?;
                         let requests = setup_requests(&mut state.frontend.network_setup_protocol);
                         let line = state
-                            .process_assets
-                            .csf_label("GUI:HostGameStartHost", "GUI:HostGameStartHost");
+                            .strings
+                            .label("GUI:HostGameStartHost", "GUI:HostGameStartHost");
                         ensure!(
                             requests == [NetworkSetupRequest::RequestAcceptance]
                                 && setup_chat_has(&state.frontend.multiplayer_setup, &line)?,
@@ -599,14 +650,25 @@ impl WolCapture {
 
     /// C2 chat: a page through the CSF command, then an emote.
     fn setup_chat(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
-        let page = state
-            .process_assets
-            .csf_label("TXT_PAGE_COMMAND", "TXT_PAGE_COMMAND");
+        let page = state.strings.label("TXT_PAGE_COMMAND", "TXT_PAGE_COMMAND");
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let layout = crate::app::input::multiplayer_setup::layout(
             &state.renderer,
             &state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
+            &state.strings,
         );
         setup_click(state, layout.chat);
         crate::app::input::multiplayer_setup::key_press(
@@ -650,6 +712,8 @@ impl WolCapture {
                 && state.frontend.multiplayer_setup.is_some()
                 && crate::app::input::multiplayer_setup::chat_text(
                     &state.frontend,
+                    &state.dialogs,
+                    &state.shell_layout,
                     &state.match_state
                 )
                 .is_empty(),
@@ -693,11 +757,24 @@ impl WolCapture {
             accepted: true,
         };
         setup::service_event(state, ready())?;
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let layout = crate::app::input::multiplayer_setup::layout(
             &state.renderer,
             &state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
+            &state.strings,
         );
         // A clan room's Short Game is locked (0x78F85E), so the edit is
         // made only elsewhere.
@@ -818,7 +895,12 @@ impl WolCapture {
         setup::service_event(state, NetworkSetupEvent::VerifyStarted { pairs: true })?;
         setup::service_event(state, NetworkSetupEvent::PeerConnected { node: 1 })?;
         // A click holds node 0's box and clears a peer's (0x7932D7).
-        let layout = setup::verify_layout(&state.renderer.gpu, &state.frontend, &state.match_state);
+        let layout = setup::verify_layout(
+            &state.renderer.gpu,
+            &state.frontend,
+            &state.shell_layout,
+            &state.match_state,
+        );
         for node in [0, 1] {
             setup_click(
                 state,
@@ -953,7 +1035,7 @@ impl WolCapture {
             state,
             WolServiceEvent::Channels {
                 kind: GAME_CHANNEL,
-                channels: local_games(&state.frontend.scenario_catalog, &state.process_assets),
+                channels: local_games(state.maps.catalog(), &state.process_assets),
             },
         );
         self.event(frame, "controlled lobbies, join and games");
@@ -992,13 +1074,11 @@ impl WolCapture {
         let layout =
             crate::app::shell_wol::lobby::layout(state.frontend.wol.as_ref(), &state.renderer.gpu);
         let (width, height) = (
-            state.renderer.gpu.config.width as i32,
-            state.renderer.gpu.config.height as i32,
+            state.renderer.gpu.config().width as i32,
+            state.renderer.gpu.config().height as i32,
         );
-        let joined = state
-            .process_assets
-            .csf_label("TXT_JOINED_S", "TXT_JOINED_S");
-        let base = state.process_assets.csf_label("TXT_LOB_1", "TXT_LOB_1");
+        let joined = state.strings.label("TXT_JOINED_S", "TXT_JOINED_S");
+        let base = state.strings.label("TXT_LOB_1", "TXT_LOB_1");
         ensure!(
             Self::chat_has(
                 &state.frontend.wol,
@@ -1039,7 +1119,7 @@ impl WolCapture {
         self.event(frame, "0x113 settled");
         if self.target.options() {
             self.options_before = Some((
-                read_settings(&state.platform.game_config)?,
+                read_settings(state.config.game_config())?,
                 state.frontend.wol_preferences,
             ));
             lobby_button(state, &layout, lobby_ui::OPTIONS)?;
@@ -1191,9 +1271,7 @@ impl WolCapture {
                 );
                 // /clan: the local user has no clan, so only clanless users
                 // show; Echo's clan hides it.
-                let clan = state
-                    .process_assets
-                    .csf_label("TXT_CLAN_FILTER", "TXT_CLAN_FILTER");
+                let clan = state.strings.label("TXT_CLAN_FILTER", "TXT_CLAN_FILTER");
                 Self::type_line(state, &clan);
                 ensure!(
                     state.frontend.wol_preferences.display_clan,
@@ -1208,9 +1286,7 @@ impl WolCapture {
                 );
                 // /clan off and /buddy on: no buddies, every sender hidden.
                 Self::type_line(state, &clan);
-                let buddy = state
-                    .process_assets
-                    .csf_label("TXT_BUDDY_FILTER", "TXT_BUDDY_FILTER");
+                let buddy = state.strings.label("TXT_BUDDY_FILTER", "TXT_BUDDY_FILTER");
                 Self::type_line(state, &buddy);
                 say(state, "Foxtrot", "", "buddy one");
                 say(state, "Hotel", "", "buddy two");
@@ -1223,18 +1299,16 @@ impl WolCapture {
             }
             WolTarget::LobbyFind => {
                 let online = state
-                    .process_assets
-                    .csf_label("TXT_ONLINE_COMMAND", "TXT_ONLINE_COMMAND");
-                let room = state.process_assets.csf_label("TXT_LOB_1", "TXT_LOB_1");
+                    .strings
+                    .label("TXT_ONLINE_COMMAND", "TXT_ONLINE_COMMAND");
+                let room = state.strings.label("TXT_LOB_1", "TXT_LOB_1");
                 use crate::assets::csf_file::{CsfArg, format_csf};
                 let cases: [(&str, Result<WolChannel, u32>, String); 3] = [
                     (
                         "Hotel",
                         Ok(lobbies()[0].clone()),
                         format_csf(
-                            &state
-                                .process_assets
-                                .csf_label("TXT_USER_FOUND", "TXT_USER_FOUND"),
+                            &state.strings.label("TXT_USER_FOUND", "TXT_USER_FOUND"),
                             &[CsfArg::Str("Hotel"), CsfArg::Str(&room)],
                         ),
                     ),
@@ -1243,8 +1317,8 @@ impl WolCapture {
                         Err(0x0004_0130),
                         format_csf(
                             &state
-                                .process_assets
-                                .csf_label("TXT_USER_NOT_ONLINE", "TXT_USER_NOT_ONLINE"),
+                                .strings
+                                .label("TXT_USER_NOT_ONLINE", "TXT_USER_NOT_ONLINE"),
                             &[CsfArg::Str("Zulu")],
                         ),
                     ),
@@ -1253,8 +1327,8 @@ impl WolCapture {
                         Err(0x0004_0132),
                         format_csf(
                             &state
-                                .process_assets
-                                .csf_label("TXT_USER_FIND_DISABLED", "TXT_USER_FIND_DISABLED"),
+                                .strings
+                                .label("TXT_USER_FIND_DISABLED", "TXT_USER_FIND_DISABLED"),
                             &[CsfArg::Str("Kilo")],
                         ),
                     ),
@@ -1317,15 +1391,14 @@ impl WolCapture {
                 App::handle_wol_mouse_move(state);
                 let expected = format!(
                     "Echo : {} 42: Westwood Warriors : {}",
-                    state.process_assets.csf_label("TXT_RANK", "TXT_RANK"),
-                    state
-                        .process_assets
-                        .csf_label("WOL:Locale02", "WOL:Locale02")
+                    state.strings.label("TXT_RANK", "TXT_RANK"),
+                    state.strings.label("WOL:Locale02", "WOL:Locale02")
                 );
                 let help = crate::app::shell_wol::lobby::status_help(
                     &state.frontend,
+                    &state.maps,
                     &state.match_state.input,
-                    &state.process_assets,
+                    &state.strings,
                 );
                 ensure!(help == expected, "the user tooltip read {help:?}");
                 self.event(frame, json!({"hovered user help": help}));
@@ -1434,10 +1507,10 @@ impl WolCapture {
             WolTarget::LobbyGameTooltip => {
                 // Rows: Alpha (the retail map), Charlie, Delta, Bravo (the
                 // random map, full).
-                let (_, map) = first_record(&state.frontend.scenario_catalog);
+                let (_, map) = first_record(state.maps.catalog());
                 let random = state
-                    .process_assets
-                    .csf_label("TXT_RANDOM_MAP_DESCRIPTION", "TXT_RANDOM_MAP_DESCRIPTION");
+                    .strings
+                    .label("TXT_RANDOM_MAP_DESCRIPTION", "TXT_RANDOM_MAP_DESCRIPTION");
                 let mut helps = Vec::new();
                 for (row, name) in [(0, map), (3, random)] {
                     let lobby = Self::lobby(&state.frontend.wol)?;
@@ -1459,8 +1532,9 @@ impl WolCapture {
                     App::handle_wol_mouse_move(state);
                     let help = crate::app::shell_wol::lobby::status_help(
                         &state.frontend,
+                        &state.maps,
                         &state.match_state.input,
-                        &state.process_assets,
+                        &state.strings,
                     );
                     ensure!(
                         !name.is_empty() && help.ends_with(&format!(", {name}")),
@@ -1477,9 +1551,7 @@ impl WolCapture {
                     state,
                     WolServiceEvent::NetStatus(crate::app::shell_wol::NET_STATUS_LOST),
                 );
-                let expected = state
-                    .process_assets
-                    .csf_label("TXT_YOURE_DISCON", "TXT_YOURE_DISCON");
+                let expected = state.strings.label("TXT_YOURE_DISCON", "TXT_YOURE_DISCON");
                 ensure!(
                     state
                         .frontend
@@ -1525,9 +1597,7 @@ impl WolCapture {
                     },
                 );
                 let other = format_csf(
-                    &state
-                        .process_assets
-                        .csf_label("TXT_USER_KICKED", "TXT_USER_KICKED"),
+                    &state.strings.label("TXT_USER_KICKED", "TXT_USER_KICKED"),
                     &[
                         CsfArg::Str("Foxtrot"),
                         CsfArg::Str(&channel.name),
@@ -1535,9 +1605,7 @@ impl WolCapture {
                     ],
                 );
                 let ban = format_csf(
-                    &state
-                        .process_assets
-                        .csf_label("TXT_CHAN_BAN", "TXT_CHAN_BAN"),
+                    &state.strings.label("TXT_CHAN_BAN", "TXT_CHAN_BAN"),
                     &[CsfArg::Str("Foxtrot")],
                 );
                 ensure!(
@@ -1560,9 +1628,7 @@ impl WolCapture {
                     },
                 );
                 let kicked = format_csf(
-                    &state
-                        .process_assets
-                        .csf_label("TXT_YOURE_KICKED", "TXT_YOURE_KICKED"),
+                    &state.strings.label("TXT_YOURE_KICKED", "TXT_YOURE_KICKED"),
                     &[CsfArg::Str(&channel.name), CsfArg::Str("Hotel")],
                 );
                 ensure!(
@@ -1577,10 +1643,8 @@ impl WolCapture {
                 let ok = crate::ui::shell::modal::menu_message_box(1, width, height).button(0);
                 welcome_click(state, ok);
                 let left = format_csf(
-                    &state.process_assets.csf_label("TXT_YOULEFT", "TXT_YOULEFT"),
-                    &[CsfArg::Str(
-                        &state.process_assets.csf_label("TXT_LOB_1", "TXT_LOB_1"),
-                    )],
+                    &state.strings.label("TXT_YOULEFT", "TXT_YOULEFT"),
+                    &[CsfArg::Str(&state.strings.label("TXT_LOB_1", "TXT_LOB_1"))],
                 );
                 ensure!(
                     Self::chat_has(&state.frontend.wol, &left)?
@@ -1595,12 +1659,8 @@ impl WolCapture {
                 // Rows: Alpha, Charlie (other rules), Delta, Bravo (full).
                 game_row_click(state, 1)?;
                 game_row_click(state, 3)?;
-                let mismatch = state
-                    .process_assets
-                    .csf_label("TXT_MISMATCH", "TXT_MISMATCH");
-                let full = state
-                    .process_assets
-                    .csf_label("WOL:GameFull", "WOL:GameFull");
+                let mismatch = state.strings.label("TXT_MISMATCH", "TXT_MISMATCH");
+                let full = state.strings.label("WOL:GameFull", "WOL:GameFull");
                 ensure!(
                     Self::chat_has(&state.frontend.wol, &mismatch)?
                         && Self::chat_has(&state.frontend.wol, &full)?,

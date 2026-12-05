@@ -159,7 +159,7 @@ fn shroud_current_sight_world_collector_and_native_frame_restore() {
     let (mut sim, rules, owner) = fixture();
     let gapper = sim.interner.intern("Soviet");
     insert_structure(&mut sim, 1, gapper, "GAGAP", 12);
-    sim.visit_building_operational(
+    sim.visit_building_operational_for_test(
         1,
         &rules,
         None,
@@ -393,7 +393,7 @@ fn shroud_current_sight_live_foot_timer_keeps_viewer_histories_and_snapshot() {
         &rules,
     );
     insert_structure(&mut sim, 1, gapper, "GAGAP", 12);
-    sim.visit_building_operational(
+    sim.visit_building_operational_for_test(
         1,
         &rules,
         None,
@@ -468,7 +468,7 @@ fn shroud_current_sight_live_foot_timer_keeps_viewer_histories_and_snapshot() {
         &rules,
     );
     insert_structure(&mut sim, 3, gapper, "GAGAP", 12);
-    sim.visit_building_operational(
+    sim.visit_building_operational_for_test(
         3,
         &rules,
         None,
@@ -914,7 +914,7 @@ fn shroud_current_sight_spy_sat_event_preserves_registration_order_and_restore()
             &rules,
         );
         insert_structure(&mut sim, first_gap, gapper, "GAGAP", 12);
-        sim.visit_building_operational(
+        sim.visit_building_operational_for_test(
             first_gap,
             &rules,
             None,
@@ -989,7 +989,7 @@ fn shroud_current_sight_spy_sat_event_preserves_registration_order_and_restore()
             &rules,
         );
         insert_structure(&mut sim, 3, gapper, "GAGAP", 12);
-        sim.visit_building_operational(
+        sim.visit_building_operational_for_test(
             3,
             &rules,
             None,
@@ -1255,7 +1255,7 @@ fn shroud_current_sight_spy_sat_replays_allied_buildings_but_not_mobile_admissio
         );
         let admission = sim.fog.sight_admissions_for_test()[&(1, viewer)].clone();
         insert_structure(&mut sim, 2, hostile, "GAGAP", 12);
-        sim.visit_building_operational(
+        sim.visit_building_operational_for_test(
             2,
             &rules,
             None,

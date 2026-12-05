@@ -1,0 +1,1345 @@
+use super::*;
+use crate::rules::ini_parser::IniFile;
+
+#[test]
+fn a_commander_only_recognizes_detected_enemies_in_sight() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::cloak_disguise::{CloakRuntime, DisguiseRuntime};
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[InfantryTypes]\n0=E1\n1=SPY\n\
+         [E1]\nStrength=125\nSight=8\n[SPY]\nStrength=100\n[VehicleTypes]\n0=TANK\n1=HIDDEN\n\
+         [TANK]\nStrength=300\n[HIDDEN]\nStrength=200\nInvisible=yes\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 123);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
+    let owner = sim.interner.get("Russians").unwrap();
+    let infantry = sim.interner.get("E1").unwrap();
+    sim.spawn_object("E1", "Russians", 8, 8, 0, &rules).unwrap();
+    let mut enemy = |kind, x, y| {
+        sim.spawn_object(kind, "Americans", x, y, 0, &rules)
+            .unwrap()
+    };
+    let visible = enemy("TANK", 9, 8);
+    let cloaked = enemy("TANK", 8, 11);
+    let spy = enemy("SPY", 10, 8);
+    enemy("HIDDEN", 11, 8);
+    enemy("TANK", 24, 24);
+    let mut cloak = CloakRuntime::new(0);
+    cloak.set_state_for_test(2);
+    sim.entity_mut_for_test(cloaked)
+        .unwrap()
+        .install_cloak(Some(Box::new(cloak)));
+    sim.entity_mut_for_test(spy)
+        .unwrap()
+        .seldom
+        .disguise
+        .get_or_insert_with(|| DisguiseRuntime::new(0))
+        .acquire(0, Some(infantry), Some(owner));
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let seen = |sim: &Simulation| {
+        let view = view::View::read(sim, &rules, &profiles, owner, true).unwrap();
+        view.seen
+            .into_iter()
+            .map(|object| object.id)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(seen(&sim), [visible].into());
+    sim.fog_mut_for_test().sensors_add_at(owner, (8, 11), 2);
+    sim.fog_mut_for_test()
+        .disguise_detect_add_at(owner, (10, 8), 2);
+    assert_eq!(seen(&sim), [visible, cloaked, spy].into());
+}
+
+#[test]
+fn a_spy_satellite_cannot_expose_an_enemy_inside_a_gap() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[InfantryTypes]\n0=E1\n[E1]\nStrength=100\nSight=3\n\
+         [BuildingTypes]\n0=GAP\n[GAP]\nStrength=300\nGapGenerator=yes\nGapRadiusInCells=4\nPowered=no\n",
+    )).unwrap();
+    let mut sim = rival_arena(&rules, 123);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .set_spy_sat_active_for_test(true);
+    sim.spawn_object("E1", "Russians", 4, 4, 0, &rules).unwrap();
+    sim.spawn_object("GAP", "Americans", 20, 20, 0, &rules)
+        .unwrap();
+    let covered = sim
+        .spawn_object("E1", "Americans", 21, 20, 0, &rules)
+        .unwrap();
+    let exposed = sim
+        .spawn_object("E1", "Americans", 29, 16, 0, &rules)
+        .unwrap();
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false).unwrap();
+    assert!(view.seen.iter().any(|object| object.id == exposed));
+    assert!(view.seen.iter().all(|object| object.id != covered));
+}
+
+#[test]
+fn a_match_snapshot_restores_the_commanders_last_enemy_sighting() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::snapshot::GameSnapshot;
+
+    crate::test_fixture::on_game_stack(|| {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n[InfantryTypes]\n0=E1\n[E1]\nStrength=125\nSight=8\n",
+        )).unwrap();
+        let mut sim = rival_arena(&rules, 7);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.interner.get("Russians").unwrap();
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        sim.spawn_object("E1", "Russians", 8, 8, 0, &rules).unwrap();
+        let enemy = sim
+            .spawn_object("E1", "Americans", 9, 8, 0, &rules)
+            .unwrap();
+        sim.advance_tick(&[], Some(&rules), None, None, 33);
+        let state = sim.houses.get(&owner).unwrap().vera_commander().unwrap();
+        assert_eq!(state.memory.objects[&enemy].cell, (9, 8));
+        assert!(state.next_think > sim.session.binary_frame());
+        let bytes = GameSnapshot::save_validated(&sim, 1, 2, "scouting", 0);
+        let restored = GameSnapshot::load(&bytes)
+            .unwrap()
+            .restore_references_for_test()
+            .unwrap();
+        assert_eq!(
+            restored.houses.get(&owner).unwrap().vera_commander(),
+            Some(state)
+        );
+    });
+}
+
+#[test]
+fn dice_roll_alike_from_one_draw() {
+    let rolls = |roll| {
+        let mut dice = Dice::new(roll);
+        (0..8).map(|_| dice.next()).collect::<Vec<u32>>()
+    };
+    assert_eq!(rolls(7), rolls(7));
+    assert_ne!(rolls(7), rolls(8));
+    // One think's numbers differ from each other.
+    let seven = rolls(7);
+    assert!(seven.windows(2).all(|pair| pair[0] != pair[1]));
+}
+
+#[test]
+fn a_slave_miner_counts_as_a_refinery() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=NAREFN\n1=YAREFN\n2=NAPOWR\n[VehicleTypes]\n0=SMIN\n\
+         [AI]\nBuildRefinery=NAREFN,YAREFN\n\
+         [NAREFN]\nRefinery=yes\n[YAREFN]\nResourceGatherer=yes\nResourceDestination=yes\nUndeploysInto=SMIN\n\
+         [NAPOWR]\n[SMIN]\nDeploysInto=YAREFN\n",
+    ))
+    .unwrap();
+    let is = |name: &str| model::is_refinery(&rules, rules.object(name).unwrap());
+    assert!(is("NAREFN"));
+    assert!(
+        is("YAREFN"),
+        "a BuildRefinery= building without Refinery=yes"
+    );
+    assert!(!is("NAPOWR"));
+}
+
+#[test]
+fn the_bench_income_cut_keeps_the_rest_of_the_income() {
+    use crate::sim::house_state::BenchHandicap;
+    use crate::util::native_x87::NativeF32Bits;
+    let mult = NativeF32Bits::from_bits(1.0f32.to_bits());
+    let kept = |cut| {
+        f32::from_bits(
+            BenchHandicap {
+                income_cut: cut,
+                ..Default::default()
+            }
+            .income(mult)
+            .bits(),
+        )
+    };
+    assert_eq!(kept(0), 1.0);
+    assert!((kept(10) - 0.9).abs() < 1e-6);
+    assert_eq!(kept(100), 0.0);
+    assert_eq!(kept(250), 0.0, "a cut past 100 takes all");
+}
+
+/// A conscript, a heavy tank and a flak track, as the retail rules have them.
+const FIGHT_RULES: &str = "\
+[InfantryTypes]
+0=E2
+[VehicleTypes]
+0=HTNK
+1=HTK
+[Warheads]
+0=AP
+1=SA
+2=FlakTWH
+[E2]
+Strength=125
+Armor=flak
+Cost=100
+Primary=M1Carbine
+[HTNK]
+Strength=400
+Armor=heavy
+Cost=900
+Primary=120mm
+[HTK]
+Strength=180
+Armor=heavy
+Cost=500
+Primary=FlakTrackGun
+[M1Carbine]
+Damage=15
+ROF=25
+Range=4
+Projectile=InvisibleLow
+Warhead=SA
+[120mm]
+Damage=90
+ROF=65
+Range=5.75
+Projectile=Cannon
+Warhead=AP
+[FlakTrackGun]
+Damage=25
+ROF=25
+Range=5
+Projectile=FlakTProj
+Warhead=FlakTWH
+[InvisibleLow]
+[Cannon]
+[FlakTProj]
+[AP]
+CellSpread=.3
+PercentAtMax=.5
+Verses=25%,25%,15%,75%,100%,100%,65%,45%,60%,60%,100%
+[SA]
+Verses=100%,80%,80%,50%,25%,25%,75%,50%,25%,100%,100%
+[FlakTWH]
+CellSpread=1.0
+PercentAtMax=1.0
+Verses=150%,125%,100%,60%,10%,10%,30%,20%,10%,100%,100%
+";
+
+#[test]
+fn a_force_is_held_up_by_the_part_it_hardly_hurts() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(FIGHT_RULES)).unwrap();
+    let mut interner = crate::sim::intern::StringInterner::new();
+    for name in ["E2", "HTNK", "HTK"] {
+        interner.intern(name);
+    }
+    let profiles = model::Profiles::new(&interner, &rules);
+    let force = |parts: &[(&str, i32)]| {
+        let mut force = model::Force::default();
+        for &(name, count) in parts {
+            let id = interner.get(name).unwrap();
+            let profile = profiles.get(id).unwrap();
+            for _ in 0..count {
+                force.add(id, profile, profile.hp);
+            }
+        }
+        force
+    };
+    let ratio = |a: &model::Force, b: &model::Force| model::ratio(a, b, &profiles);
+    // Two forces of 4500 credits.
+    let flak = force(&[("HTK", 9)]);
+    let tanks = force(&[("HTNK", 5)]);
+    let infantry = force(&[("E2", 8)]);
+    let mixed = force(&[("E2", 8), ("HTNK", 4)]);
+    // Against infantry alone the flak tracks do better than the tanks...
+    assert!(ratio(&flak, &infantry) > ratio(&tanks, &infantry));
+    // ...but where tanks fight beside the infantry, the flak tracks cannot
+    // break the tanks and lose.
+    assert!(ratio(&tanks, &mixed) > ratio(&flak, &mixed));
+    assert!(ratio(&flak, &mixed) < 50);
+    // Beside the tanks, flak tracks take the infantry: the two together
+    // destroy the mix sooner than the tanks alone.
+    let both = force(&[("HTNK", 5), ("HTK", 4)]);
+    let per_tank = |army: &model::Force| army.rate_vs(&mixed, &profiles);
+    assert!(per_tank(&both) > per_tank(&tanks) * 3 / 2);
+    // One type against one part deals its own rate.
+    let tank = profiles.get(interner.get("HTNK").unwrap()).unwrap();
+    let track = profiles.get(interner.get("HTK").unwrap()).unwrap();
+    assert_eq!(
+        force(&[("HTNK", 1)]).rate_vs(&force(&[("HTK", 1)]), &profiles),
+        tank.rate_vs(track)
+    );
+    // Nothing to fight, no rate.
+    assert_eq!(
+        force(&[("HTNK", 3)]).rate_vs(&model::Force::default(), &profiles),
+        0
+    );
+}
+
+/// A dog, a Terror Drone and a heavy tank as the retail rules have them: the
+/// dog and the drone carry the scanner they never fire.
+const SCANNER_RULES: &str = "\
+[InfantryTypes]
+0=ADOG
+[VehicleTypes]
+0=DRON
+1=HTNK
+[Warheads]
+0=ParasiteDog
+1=Parasite
+2=SA
+3=AP
+[ADOG]
+Strength=100
+Armor=none
+Cost=200
+Primary=GoodTeeth
+Secondary=VirtualScanner
+[DRON]
+Strength=100
+Armor=special_1
+Cost=500
+Primary=DroneJump
+Secondary=VirtualScanner
+[HTNK]
+Strength=400
+Armor=heavy
+Cost=900
+Primary=120mm
+[GoodTeeth]
+Damage=30
+ROF=30
+Range=1.5
+Projectile=ADOGJUMP
+Warhead=ParasiteDog
+[DroneJump]
+Damage=50
+ROF=60
+Range=1.83
+Projectile=JUMP
+Warhead=Parasite
+[VirtualScanner]
+Damage=1
+Range=5
+NeverUse=yes
+Projectile=InvisibleAll
+Warhead=SA
+[120mm]
+Damage=90
+ROF=65
+Range=5.75
+Projectile=Cannon
+Warhead=AP
+[ADOGJUMP]
+AA=no
+[JUMP]
+AA=no
+[InvisibleAll]
+AA=yes
+AG=yes
+[Cannon]
+[ParasiteDog]
+Verses=100%,100%,100%,0%,0%,0%,0%,0%,0%,0%,0%
+Parasite=yes
+[Parasite]
+Verses=100%,100%,100%,100%,100%,100%,0%,0%,0%,0%,0%
+Parasite=yes
+[SA]
+Verses=100%,80%,80%,50%,25%,25%,75%,50%,25%,100%,100%
+[AP]
+Verses=25%,25%,15%,75%,100%,100%,65%,45%,60%,60%,100%
+";
+
+#[test]
+fn a_scanner_it_never_fires_hurts_nothing() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(SCANNER_RULES)).unwrap();
+    let mut interner = crate::sim::intern::StringInterner::new();
+    for name in ["ADOG", "DRON", "HTNK"] {
+        interner.intern(name);
+    }
+    let profiles = model::Profiles::new(&interner, &rules);
+    let get = |name: &str| profiles.get(interner.get(name).unwrap()).unwrap();
+    let (dog, drone, tank) = (get("ADOG"), get("DRON"), get("HTNK"));
+    // The dog bites infantry and nothing else; it hunts no vehicle.
+    assert!(dog.rate_vs(dog) > 0);
+    assert_eq!(dog.rate_vs(tank), 0);
+    assert_eq!(dog.rate_vs_buildings(), 0);
+    assert!(!dog.hits_air());
+    assert!(!dog.parasite);
+    // The drone latches onto vehicles.
+    assert!(drone.rate_vs(tank) > 0);
+    assert!(drone.parasite);
+    // Each reaches as far as its bite, not the scanner's 5 cells.
+    assert_eq!((dog.range, drone.range), (1, 1));
+}
+
+/// A Dreadnought and a V3 that strike with their missiles, a dolphin that
+/// hits only ships, and a tank (retail values).
+const SPAWNER_RULES: &str = "\
+[General]
+V3RocketType=V3ROCKET
+V3RocketDamage=200
+DMislType=DMISL
+DMislDamage=300
+[CombatDamage]
+V3Warhead=V3WH
+DMislWarhead=DMISLWH
+[VehicleTypes]
+0=DRED
+1=V3
+2=HTNK
+3=DLPH
+4=DEST
+[AircraftTypes]
+0=V3ROCKET
+1=DMISL
+2=ASW
+[Warheads]
+0=V3WH
+1=DMISLWH
+2=Special
+3=AP
+4=Sonic
+5=APSplash
+[DRED]
+Strength=800
+Armor=heavy
+Cost=2000
+Naval=yes
+Primary=DredLauncher
+Spawns=DMISL
+SpawnsNumber=2
+SpawnRegenRate=80
+SpawnReloadRate=0
+[V3]
+Strength=150
+Armor=light
+Cost=800
+Primary=V3Launcher
+Spawns=V3ROCKET
+SpawnsNumber=1
+SpawnRegenRate=400
+SpawnReloadRate=0
+[V3ROCKET]
+Strength=50
+Spawned=yes
+MissileSpawn=yes
+Ammo=1
+Cost=50
+[DMISL]
+Strength=50
+Spawned=yes
+MissileSpawn=yes
+Ammo=1
+Cost=50
+[HTNK]
+Strength=400
+Armor=heavy
+Cost=900
+Primary=120mm
+[DLPH]
+Strength=200
+Armor=light
+Cost=500
+Naval=yes
+Underwater=yes
+LandTargeting=1
+NavalTargeting=5
+Primary=SonicZap
+[DEST]
+Strength=600
+Armor=heavy
+Cost=1000
+Naval=yes
+NavalTargeting=1
+Primary=155mm
+Secondary=ASWLauncher
+Spawns=ASW
+SpawnsNumber=1
+SpawnRegenRate=500
+SpawnReloadRate=200
+[ASW]
+Strength=30
+Spawned=yes
+Ammo=1
+NavalTargeting=2
+LandTargeting=1
+Primary=ASWBomb
+[155mm]
+Damage=60
+ROF=110
+Range=8
+Projectile=Cannon
+Warhead=AP
+[ASWLauncher]
+Damage=1
+ROF=150
+Range=-2
+Spawner=yes
+Projectile=InvisibleHigh
+Warhead=Special
+[ASWBomb]
+Damage=50
+Range=3
+Projectile=Cannon
+Warhead=APSplash
+[APSplash]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+[DredLauncher]
+Damage=50
+ROF=50
+Burst=2
+Range=25
+Spawner=yes
+Projectile=InvisibleHigh
+Warhead=Special
+[V3Launcher]
+Damage=1
+ROF=150
+Range=18
+Spawner=yes
+Projectile=InvisibleHigh
+Warhead=Special
+[120mm]
+Damage=90
+ROF=65
+Range=5.75
+Projectile=Cannon
+Warhead=AP
+[SonicZap]
+Damage=60
+ROF=60
+Range=5
+Projectile=Invisible
+Warhead=Sonic
+[InvisibleHigh]
+[Invisible]
+[Cannon]
+[Special]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+[V3WH]
+CellSpread=1
+PercentAtMax=.25
+Verses=100%,90%,80%,90%,70%,70%,100%,100%,50%,80%,0%
+[DMISLWH]
+CellSpread=1.5
+PercentAtMax=.25
+Verses=100%,90%,80%,100%,80%,80%,85%,65%,28%,80%,0%
+[AP]
+Verses=25%,25%,15%,75%,100%,100%,65%,45%,60%,60%,100%
+[Sonic]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+";
+
+fn spawner_profiles() -> (crate::sim::intern::StringInterner, model::Profiles) {
+    let rules = RuleSet::from_ini(&IniFile::from_str(SPAWNER_RULES)).unwrap();
+    let mut interner = crate::sim::intern::StringInterner::new();
+    for name in [
+        "DRED", "V3", "HTNK", "DLPH", "DEST", "V3ROCKET", "DMISL", "ASW",
+    ] {
+        interner.intern(name);
+    }
+    let profiles = model::Profiles::new(&interner, &rules);
+    (interner, profiles)
+}
+
+#[test]
+fn a_spawner_strikes_with_its_missiles() {
+    let (interner, profiles) = spawner_profiles();
+    let get = |name: &str| profiles.get(interner.get(name).unwrap()).unwrap();
+    let (dread, v3, tank) = (get("DRED"), get("V3"), get("HTNK"));
+    // Two 300-damage missiles each 80 frames' regrowth and a flight, not the
+    // launcher's own damage of 50: well past what a tank's gun deals.
+    assert!(
+        dread.rate_vs(tank) > tank.rate_vs(tank) * 2,
+        "{} vs {}",
+        dread.rate_vs(tank),
+        tank.rate_vs(tank)
+    );
+    assert!(dread.rate_vs_buildings() > 0);
+    assert_eq!(dread.range, 25);
+    // One 200-damage rocket every 400 frames and its flight: about 350.
+    let v3_rate = v3.rate_vs(tank);
+    assert!((200..600).contains(&v3_rate), "{v3_rate}");
+    assert_eq!(v3.range, 18);
+    // The missiles themselves are no units of the army.
+    assert_eq!(get("V3ROCKET").kind, model::Kind::Other);
+    // A Destroyer's anti-submarine Ospreys, which strike only under the
+    // water, add nothing on land, nor their launcher's endless reach: it
+    // reaches as far as its gun.
+    let destroyer = get("DEST");
+    assert_eq!(destroyer.range, 8);
+    assert_eq!(destroyer.rate_vs(tank), 60 * 1000 / 110 * 100 / 100);
+}
+
+#[test]
+fn a_unit_that_neither_hurts_nor_is_hurt_takes_no_part() {
+    let (interner, profiles) = spawner_profiles();
+    let id = |name: &str| interner.get(name).unwrap();
+    let get = |name: &str| profiles.get(id(name)).unwrap();
+    let (tank, dolphin) = (get("HTNK"), get("DLPH"));
+    // Neither reaches the other: the dolphin hits no land, the tank no
+    // submerged dolphin.
+    assert_eq!((tank.rate_vs(dolphin), dolphin.rate_vs(tank)), (0, 0));
+    let mut tanks = model::Force::default();
+    tanks.add(id("HTNK"), tank, tank.hp);
+    let mut with_dolphins = tanks.clone();
+    for _ in 0..10 {
+        with_dolphins.add(id("DLPH"), dolphin, dolphin.hp);
+    }
+    // Ten dolphins add nothing to a tank's fight with a tank.
+    assert_eq!(
+        model::ratio(&with_dolphins, &tanks, &profiles),
+        model::ratio(&tanks, &tanks, &profiles)
+    );
+    assert_eq!(model::ratio(&tanks, &with_dolphins, &profiles), 100);
+    assert!(with_dolphins.engaged(&tanks, &profiles).value < with_dolphins.value);
+}
+
+/// An IFV and a Battle Fortress with the infantry that fires from them, a
+/// dog, and the enemy's conscript and heavy tank, as the retail rules have
+/// them.
+const CARRIER_RULES: &str = "\
+[InfantryTypes]
+0=E1
+1=GGI
+2=ADOG
+3=E2
+4=ENGINEER
+[VehicleTypes]
+0=FV
+1=BFRT
+2=HTNK
+[Warheads]
+0=SSA
+1=SA
+2=GUARDWH
+3=HE
+4=HARVWH
+5=AP
+6=Mechanical
+7=ParasiteDog
+[CombatDamage]
+OpenToppedDamageMultiplier=1.2
+OpenToppedRangeBonus=2
+[E1]
+Strength=125
+Armor=none
+Cost=200
+Speed=4
+Primary=M60
+Secondary=Para
+Deployer=yes
+DeployFire=yes
+OpenTransportWeapon=1
+IFVMode=2
+[GGI]
+Strength=100
+Armor=none
+Cost=400
+Speed=3
+Primary=M60
+Secondary=MissileLauncher
+Deployer=yes
+DeployFire=yes
+OpenTransportWeapon=1
+IFVMode=16
+[ADOG]
+Strength=100
+Armor=none
+Cost=200
+Speed=8
+Primary=GoodTeeth
+IFVMode=0
+[E2]
+Strength=125
+Armor=flak
+Cost=100
+Speed=4
+Primary=M1Carbine
+[ENGINEER]
+Strength=75
+Armor=none
+Cost=500
+Speed=4
+Engineer=yes
+IFVMode=1
+[FV]
+Strength=200
+Armor=light
+Cost=600
+Speed=10
+Passengers=1
+SizeLimit=1
+Gunner=yes
+TurretCount=4
+WeaponCount=17
+Weapon1=HoverMissile
+Weapon2=RepairBullet
+Weapon3=CRM60
+Weapon17=CRMissileLauncher
+[BFRT]
+Strength=600
+Armor=heavy
+Cost=2000
+Speed=4
+Passengers=5
+SizeLimit=2
+OpenTopped=yes
+Crusher=yes
+OmniCrusher=yes
+Primary=20mmRapid
+[HTNK]
+Strength=400
+Armor=heavy
+Cost=900
+Speed=6
+Crusher=yes
+Primary=120mm
+[M60]
+Damage=15
+ROF=20
+Range=4
+Projectile=InvisibleLow
+Warhead=SA
+[Para]
+Damage=25
+ROF=15
+Range=5
+Projectile=InvisibleLow
+Warhead=SSA
+[MissileLauncher]
+Damage=40
+ROF=40
+Range=8
+Projectile=AAHeatSeeker2
+Warhead=GUARDWH
+[GoodTeeth]
+Damage=30
+ROF=30
+Range=1.5
+Projectile=InvisibleLow
+Warhead=ParasiteDog
+[M1Carbine]
+Damage=15
+ROF=25
+Range=4
+Projectile=InvisibleLow
+Warhead=SA
+[HoverMissile]
+Damage=25
+ROF=50
+Range=6
+Burst=2
+Projectile=AAHeatSeeker2
+Warhead=HE
+[RepairBullet]
+Damage=-50
+ROF=80
+Range=1.8
+Projectile=InvisibleLow
+Warhead=Mechanical
+[CRM60]
+Damage=25
+ROF=15
+Range=6
+Projectile=InvisibleLow
+Warhead=SSA
+[CRMissileLauncher]
+Damage=30
+ROF=40
+Range=8
+Burst=2
+Projectile=AAHeatSeeker2
+Warhead=GUARDWH
+[20mmRapid]
+Damage=30
+ROF=20
+Range=5.5
+Projectile=InvisibleLow
+Warhead=HARVWH
+[120mm]
+Damage=90
+ROF=65
+Range=5.75
+Projectile=Cannon
+Warhead=AP
+[InvisibleLow]
+[Cannon]
+[AAHeatSeeker2]
+AA=yes
+AG=yes
+[SSA]
+Verses=100%,100%,100%,60%,40%,40%,75%,50%,25%,100%,100%
+[SA]
+Verses=100%,80%,80%,50%,25%,25%,75%,50%,25%,100%,100%
+[GUARDWH]
+CellSpread=.5
+PercentAtMax=.5
+Verses=20%,20%,20%,100%,50%,100%,10%,10%,10%,100%,100%
+[HE]
+CellSpread=.5
+PercentAtMax=.5
+Verses=100%,100%,100%,70%,70%,35%,75%,40%,20%,80%,100%
+[HARVWH]
+Verses=100%,80%,70%,50%,20%,20%,20%,15%,10%,400%,100%
+[AP]
+CellSpread=.3
+PercentAtMax=.5
+Verses=25%,25%,15%,75%,100%,100%,65%,45%,60%,60%,100%
+[Mechanical]
+Verses=0%,0%,0%,100%,100%,100%,0%,0%,0%,100%,100%
+[ParasiteDog]
+Verses=100%,100%,100%,0%,0%,0%,0%,0%,0%,0%,0%
+";
+
+fn carrier_profiles() -> (crate::sim::intern::StringInterner, model::Profiles) {
+    let rules = RuleSet::from_ini(&IniFile::from_str(CARRIER_RULES)).unwrap();
+    let mut interner = crate::sim::intern::StringInterner::new();
+    for name in ["E1", "GGI", "ADOG", "E2", "ENGINEER", "FV", "BFRT", "HTNK"] {
+        interner.intern(name);
+    }
+    let profiles = model::Profiles::new(&interner, &rules);
+    (interner, profiles)
+}
+
+#[test]
+fn a_gunner_sets_its_ifv_weapon() {
+    use model::Part;
+    let (interner, profiles) = carrier_profiles();
+    let id = |name: &str| interner.get(name).unwrap();
+    let empty = profiles.get(id("FV")).unwrap();
+    assert!(empty.gunner && !empty.open_topped);
+    let tank = profiles.get(id("HTNK")).unwrap();
+    let conscript = profiles.get(id("E2")).unwrap();
+    let with = |gunner: &str| profiles.part(Part::Gunner(id("FV"), id(gunner))).unwrap();
+    // An empty IFV fires its two hover missiles: 25 x 2 per 50 frames, HE
+    // at 35% on heavy armor, splashing a little.
+    assert_eq!(
+        empty.rate_vs(tank),
+        25 * 2 * 1000 / 50 * 35 / 100 * 122 / 100
+    );
+    // A Guardian GI turns it into a tank hunter that also hits aircraft...
+    let guardian = with("GGI");
+    assert!(guardian.rate_vs(tank) > empty.rate_vs(tank) * 3 / 2);
+    assert!(guardian.hits_air());
+    assert_eq!(guardian.range, 8);
+    // ...a GI into an infantry killer, about as good as its hover missiles
+    // splashing infantry.
+    let gi = with("E1");
+    assert!(gi.rate_vs(conscript) * 10 > empty.rate_vs(conscript) * 9);
+    assert!(gi.rate_vs(conscript) > guardian.rate_vs(conscript) * 3);
+    assert!(gi.rate_vs(tank) * 2 < guardian.rate_vs(tank));
+    // A dog leaves it as it was, so it is no gunner; the gunner's cost is
+    // the carrier's too.
+    assert!(profiles.part(Part::Gunner(id("FV"), id("ADOG"))).is_none());
+    assert_eq!(gi.cost, 600 + 200);
+    assert_eq!(gi.hp, empty.hp + 125);
+    assert_eq!(gi.armor, empty.armor);
+    assert_eq!(gi.kind, model::Kind::Vehicle);
+}
+
+#[test]
+fn riders_fire_out_of_a_battle_fortress_behind_its_armor() {
+    use model::Part;
+    let (interner, profiles) = carrier_profiles();
+    let id = |name: &str| interner.get(name).unwrap();
+    let fortress = profiles.get(id("BFRT")).unwrap();
+    assert!(fortress.open_topped && !fortress.gunner);
+    let tank = profiles.get(id("HTNK")).unwrap();
+    // A GI fires its Para out of it (`OpenTransportWeapon=1`) 1.2 times as
+    // hard and two cells farther, behind its heavy armor; a dog bites
+    // nothing from there.
+    let rider = Part::Rider(id("BFRT"), id("E1"));
+    let gi = profiles.part(rider).unwrap();
+    assert_eq!(gi.rate_vs(tank), 25 * 1000 / 15 * 40 / 100 * 120 / 100);
+    assert_eq!(gi.range, 5 + 2);
+    assert_eq!(gi.armor, fortress.armor);
+    assert!(!gi.crushable && !gi.deploys);
+    assert!(profiles.part(Part::Rider(id("BFRT"), id("ADOG"))).is_none());
+    // Five GIs aboard add their fire, their cost and their health, as long
+    // as the carrier's lasts.
+    let mut loaded = model::Force::default();
+    let five = vec![id("E1"); 5];
+    loaded.add_loaded(&profiles, id("BFRT"), fortress.hp, &five);
+    assert_eq!(loaded.hp, 600 + 5 * 125);
+    assert_eq!(loaded.value, 2000 + 5 * 200);
+    let mut worn = model::Force::default();
+    worn.add_loaded(&profiles, id("BFRT"), fortress.hp / 2, &five);
+    assert_eq!(worn.hp, 300 + 5 * 62);
+    let mut walking = model::Force::default();
+    walking.add_loaded(&profiles, id("BFRT"), fortress.hp, &[]);
+    let e1 = profiles.get(id("E1")).unwrap();
+    for _ in 0..5 {
+        walking.add(id("E1"), e1, e1.hp);
+    }
+    // Against conscripts, whose rifles hardly scratch its armor, they do far
+    // better aboard than on foot beside it.
+    let mut conscripts = model::Force::default();
+    let e2 = profiles.get(id("E2")).unwrap();
+    for _ in 0..15 {
+        conscripts.add(id("E2"), e2, e2.hp);
+    }
+    let edge = |army: &model::Force| model::edge(army, &conscripts, &profiles);
+    assert!(
+        edge(&loaded) > edge(&walking) * 3 / 2,
+        "{} {}",
+        edge(&loaded),
+        edge(&walking)
+    );
+    // Riders come out again.
+    let mut out = loaded.clone();
+    for _ in 0..5 {
+        out.remove(rider, gi, gi.hp);
+    }
+    assert_eq!((out.hp, out.value), (600, 2000));
+    assert!(
+        out.parts()
+            .all(|(part, _, _)| part == Part::Plain(id("BFRT")))
+    );
+}
+
+#[test]
+fn the_best_gunner_answers_the_enemy() {
+    use model::Part;
+    let (interner, profiles) = carrier_profiles();
+    let id = |name: &str| interner.get(name).unwrap();
+    let enemy = |name: &str, count: usize| {
+        let mut force = model::Force::default();
+        let profile = profiles.get(id(name)).unwrap();
+        for _ in 0..count {
+            force.add(id(name), profile, profile.hp);
+        }
+        force
+    };
+    let ifv = |gunner: &str| {
+        let mut force = model::Force::default();
+        let fv = profiles.get(id("FV")).unwrap();
+        force.add_loaded(&profiles, id("FV"), fv.hp, &[id(gunner)]);
+        force
+    };
+    let tanks = enemy("HTNK", 2);
+    let infantry = enemy("E2", 8);
+    let edge = |army: &model::Force, enemy: &model::Force| model::edge(army, enemy, &profiles);
+    assert!(edge(&ifv("GGI"), &tanks) > edge(&ifv("E1"), &tanks));
+    assert!(edge(&ifv("E1"), &infantry) > edge(&ifv("GGI"), &infantry));
+    // The loaded IFV is one part, as its gunner made it.
+    assert!(
+        ifv("GGI")
+            .parts()
+            .all(|(part, _, _)| part == Part::Gunner(id("FV"), id("GGI")))
+    );
+}
+
+#[test]
+fn an_engineer_makes_an_ifv_mend_vehicles() {
+    use model::Part;
+    let (interner, profiles) = carrier_profiles();
+    let id = |name: &str| interner.get(name).unwrap();
+    // An empty IFV fires its first weapon only: it mends nothing.
+    let empty = profiles.get(id("FV")).unwrap();
+    assert!(!empty.repairs());
+    // With an engineer it fires RepairBullet: 50 health per 80 frames on
+    // vehicles, nothing on infantry, and it hurts nothing.
+    let (carrier, gunner, kit) = profiles.repair_kit().unwrap();
+    assert_eq!((carrier, gunner), (id("FV"), id("ENGINEER")));
+    let tank = profiles.get(id("HTNK")).unwrap();
+    let gi = profiles.get(id("E1")).unwrap();
+    assert_eq!(kit.repair[tank.armor], 50 * 1000 / 80);
+    assert_eq!(kit.repair[gi.armor], 0);
+    assert_eq!(kit.repair_range, 1);
+    assert!(!kit.hits_ground() && !kit.hits_air());
+    assert_eq!(kit.kind, model::Kind::Vehicle);
+    assert!(std::ptr::eq(
+        kit,
+        profiles
+            .part(Part::Gunner(id("FV"), id("ENGINEER")))
+            .unwrap()
+    ));
+}
+
+/// A heavy tank, a flak track that fires only at aircraft, a Kirov and a
+/// Nighthawk, after the retail rules.
+const AIR_RULES: &str = "\
+[VehicleTypes]
+0=HTNK
+1=HTK
+[AircraftTypes]
+0=ZEP
+1=SHAD
+[Warheads]
+0=AP
+1=FlakWH
+2=BlimpHE
+[HTNK]
+Strength=400
+Armor=heavy
+Cost=900
+Speed=6
+Primary=120mm
+[HTK]
+Strength=180
+Armor=heavy
+Cost=500
+Speed=8
+Primary=FlakTrackAAGun
+[ZEP]
+Strength=2000
+Armor=heavy
+Cost=2000
+Speed=2
+Primary=BlimpBomb
+[SHAD]
+Strength=200
+Armor=light
+Cost=1000
+Speed=14
+Primary=BlackHawkCannon
+Passengers=5
+SizeLimit=2
+PreventAttackMove=yes
+CanPassiveAquire=no
+[120mm]
+Damage=90
+ROF=65
+Range=5.75
+Projectile=Cannon
+Warhead=AP
+[FlakTrackAAGun]
+Damage=50
+ROF=20
+Range=8
+Projectile=FlakProj
+Warhead=FlakWH
+[BlimpBomb]
+Damage=150
+ROF=60
+Range=1.5
+Projectile=BombProj
+Warhead=BlimpHE
+[BlackHawkCannon]
+Damage=40
+ROF=40
+Range=6
+Projectile=Cannon
+Warhead=AP
+[Cannon]
+[FlakProj]
+AA=yes
+AG=no
+[BombProj]
+[AP]
+Verses=25%,25%,15%,75%,100%,100%,65%,45%,60%,60%,100%
+[FlakWH]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+[BlimpHE]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+";
+
+fn air_profiles() -> (crate::sim::intern::StringInterner, model::Profiles) {
+    let rules = RuleSet::from_ini(&IniFile::from_str(AIR_RULES)).unwrap();
+    let mut interner = crate::sim::intern::StringInterner::new();
+    for name in ["HTNK", "HTK", "ZEP", "SHAD"] {
+        interner.intern(name);
+    }
+    let profiles = model::Profiles::new(&interner, &rules);
+    (interner, profiles)
+}
+
+#[test]
+fn seen_fliers_draw_anti_air() {
+    let (interner, profiles) = air_profiles();
+    let id = |name: &str| interner.get(name).unwrap();
+    let force = |parts: &[(&str, i32)]| {
+        let mut force = model::Force::default();
+        for &(name, count) in parts {
+            let profile = profiles.get(id(name)).unwrap();
+            for _ in 0..count {
+                force.add(id(name), profile, profile.hp);
+            }
+        }
+        force
+    };
+    let army = force(&[("HTNK", 8)]);
+    let ground = force(&[("HTNK", 6)]);
+    let air = force(&[("ZEP", 4)]);
+    let mut whole = ground.clone();
+    whole.merge(&air);
+    let worth = |situation: &production::Situation, name: &str| {
+        let profile = profiles.get(id(name)).unwrap();
+        let mut with = army.clone();
+        with.add(id(name), profile, profile.hp);
+        let base = production::edges(&army, situation, &profiles);
+        production::worth(
+            &with,
+            situation,
+            base,
+            profile.speed,
+            profile.cost,
+            &profiles,
+        )
+    };
+    let fronts = |balance: bool| production::Situation {
+        enemy: whole.clone(),
+        enemy_units: ground.clone(),
+        enemy_air: air.clone(),
+        balance,
+        ..Default::default()
+    };
+    // Kirovs a front of their own, the first flak track lifts that front
+    // from nothing...
+    assert!(worth(&fronts(false), "HTK") > 0);
+    // ...and weighed by the root of the edges, a ratio of forces, it is
+    // worth more than one more tank against tanks the army already beats.
+    assert!(worth(&fronts(true), "HTK") > worth(&fronts(true), "HTNK"));
+    // Against tanks alone, a tank is worth more than a flak track.
+    let tanks = production::Situation {
+        enemy: ground.clone(),
+        enemy_units: ground.clone(),
+        balance: true,
+        ..Default::default()
+    };
+    assert!(worth(&tanks, "HTNK") > worth(&tanks, "HTK"));
+}
+
+#[test]
+fn a_nighthawk_is_a_flying_transport() {
+    let (interner, profiles) = air_profiles();
+    let id = |name: &str| interner.get(name).unwrap();
+    let nighthawk = profiles.get(id("SHAD")).unwrap();
+    // It fires only where it is told: the army leads it as a carrier.
+    assert_eq!(nighthawk.kind, model::Kind::Transport);
+    assert!(nighthawk.flies);
+    assert!(profiles.lifts().any(|(type_id, _)| type_id == id("SHAD")));
+    // Only anti-aircraft fire hits it.
+    let tank = profiles.get(id("HTNK")).unwrap();
+    let flak = profiles.get(id("HTK")).unwrap();
+    assert_eq!(tank.rate_vs(nighthawk), 0);
+    assert!(flak.rate_vs(nighthawk) > 0);
+}
+
+#[test]
+fn attacks_teach_it_how_far_to_trust_its_odds() {
+    let record = army::AttackRecord {
+        odds: 200,
+        value: 10000,
+        defense: 5000,
+        ..Default::default()
+    };
+    // An even trade leaves the trust be: it bled the enemy as much as
+    // itself.
+    assert_eq!(army::trust_after(80, &record, 5000, 5000), 80);
+    // A quarter of what it lost broke: half the trust, at most half.
+    assert_eq!(army::trust_after(80, &record, 8000, 2000), 40);
+    assert_eq!(army::trust_after(80, &record, 8000, 0), 40);
+    // Half of what it lost: by the root, about seven tenths.
+    assert_eq!(army::trust_after(100, &record, 6000, 3000), 70);
+    // A good trade wins a quarter back, to 100 at most.
+    assert_eq!(army::trust_after(40, &record, 2000, 8000), 50);
+    assert_eq!(army::trust_after(90, &record, 0, 3000), 100);
+    // A skirmish that lost little and broke nothing tells nothing.
+    assert_eq!(army::trust_after(60, &record, 1000, 0), 60);
+}
+
+/// A heavy tank whose shells break walls, as the retail AP warhead does,
+/// and a flak track whose shells do not.
+const BRIDGE_RULES: &str = "\
+[VehicleTypes]
+0=HTNK
+1=HTK
+[Warheads]
+0=AP
+1=FlakGroundWH
+[HTNK]
+Strength=400
+Armor=heavy
+Cost=900
+Speed=6
+Primary=120mm
+[HTK]
+Strength=180
+Armor=heavy
+Cost=500
+Speed=8
+Primary=FlakTrackGun
+[120mm]
+Damage=90
+ROF=65
+Range=5.75
+Projectile=Cannon
+Warhead=AP
+[FlakTrackGun]
+Damage=50
+ROF=20
+Range=8
+Projectile=Cannon
+Warhead=FlakGroundWH
+[Cannon]
+[AP]
+Wall=yes
+Verses=25%,25%,15%,75%,100%,100%,65%,45%,60%,60%,100%
+[FlakGroundWH]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+";
+
+#[test]
+fn wall_breaking_shells_can_drop_a_bridge() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(BRIDGE_RULES)).unwrap();
+    let mut interner = crate::sim::intern::StringInterner::new();
+    for name in ["HTNK", "HTK"] {
+        interner.intern(name);
+    }
+    let profiles = model::Profiles::new(&interner, &rules);
+    let blow = |name: &str| {
+        profiles
+            .get(interner.get(name).unwrap())
+            .unwrap()
+            .bridge_blow
+    };
+    // Each 120mm shell breaks a bridge of strength 1500 about once in 17.
+    assert_eq!(blow("HTNK"), 90);
+    assert_eq!(blow("HTK"), 0);
+}
+
+/// Attack-move passed these farmhouses in a retail skirmish. Occupier infantry
+/// may claim the one by its base while a distant unoccupied building stays intact.
+#[test]
+fn a_brutal_conscript_garrisons_the_nearby_farm_and_spares_the_empty_one() {
+    let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    for abilities_claimed in [false, true] {
+        check_civilian_garrison_orders(&battle.rules, abilities_claimed);
+    }
+}
+
+fn check_civilian_garrison_orders(rules: &RuleSet, abilities_claimed: bool) {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::combat::TargetKind;
+    use crate::sim::house_state::{HouseDifficulty, HouseState};
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::sim::world::{FrameEffects, TickLane};
+
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 379, 56);
+    let ai = sim.intern("Russians");
+    let player = sim.intern("Americans");
+    let neutral = sim.intern("Neutral");
+    let mut civilians = HouseState::new(neutral, 2, Some(neutral), false, 0, 10);
+    civilians.resolve_multiplay_passive(rules, Some("Neutral"));
+    sim.register_house(civilians);
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Skirmish);
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(player));
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(56, 56);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let house = sim.houses.get_mut(&ai).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Vera, rules, 0, 0);
+    house.set_base_center((12, 16));
+    sim.spawn_object("NAPOWR", "Russians", 12, 16, 0, rules)
+        .unwrap();
+    sim.spawn_object("GAPOWR", "Americans", 48, 48, 0, rules)
+        .unwrap();
+    let nearby = sim
+        .spawn_object("CAFRMA", "Neutral", 16, 16, 0, rules)
+        .unwrap();
+    let remote = sim
+        .spawn_object("CAFARM01", "Neutral", 40, 35, 0, rules)
+        .unwrap();
+    for x in 7..16 {
+        sim.spawn_object("E2", "Russians", x, 12, 0, rules).unwrap();
+    }
+    let patrol = sim
+        .spawn_object("E2", "Russians", 38, 35, 0, rules)
+        .unwrap();
+    assert!(sim.apply_command(
+        "Russians",
+        &crate::sim::command::Command::AttackMove {
+            entity_id: patrol,
+            target: None,
+            destination: Some(TargetKind::Cell(44, 35)),
+        },
+        Some(rules)
+    ));
+    // A mapped army bunker can accept infantry but keeps its passive owner.
+    let passive_bunker = sim
+        .spawn_object("NABNKR", "Neutral", 11, 8, 0, rules)
+        .expect("neutral bunker on clear ground");
+    if abilities_claimed {
+        assert_eq!(
+            crate::sim::ext_modules::claim_for_test(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                &mut sim.ext_modules,
+                sim.session.binary_frame(),
+                "Russians",
+                vera20k_wasm_ext::DOMAIN_ABILITIES as u8,
+                rules,
+            ),
+            vera20k_wasm_ext::Status::Ok
+        );
+    }
+    let initial_health = sim.entities().get(remote).unwrap().health.current();
+    let mut manned = false;
+    for _ in 0..600 {
+        let frame = sim
+            .advance_app_frame(
+                &[],
+                rules,
+                33,
+                TickLane::Ordinary,
+                &mut FrameEffects::default(),
+            )
+            .unwrap();
+        assert!(
+            !frame.fire_events.iter().any(
+                |shot| matches!(shot.target, TargetKind::Entity(id) if id == nearby || id == remote)
+            ),
+            "the Conscripts opened fire on a civilian farmhouse"
+        );
+        assert!(
+            sim.entities()
+                .get(passive_bunker)
+                .unwrap()
+                .passenger_role()
+                .occupants()
+                .is_empty(),
+            "the commander cannot claim an authored army bunker from the civilian house"
+        );
+        if sim
+            .entities()
+            .get(nearby)
+            .unwrap()
+            .passenger_role()
+            .occupants()
+            .ids()
+            .iter()
+            .any(|&id| {
+                sim.entities()
+                    .get(id)
+                    .is_some_and(|soldier| soldier.owner() == ai)
+            })
+        {
+            manned = true;
+        }
+    }
+    assert_eq!(
+        manned, !abilities_claimed,
+        "only the controller that owns garrison orders assigns a defender"
+    );
+    let untouched = sim.entities().get(remote).unwrap();
+    assert_eq!(untouched.health.current(), initial_health);
+    assert!(untouched.passenger_role().occupants().is_empty());
+}

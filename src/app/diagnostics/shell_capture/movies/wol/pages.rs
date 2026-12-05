@@ -79,9 +79,8 @@ impl WolCapture {
                 else {
                     bail!("0xFE is not open");
                 };
-                let (geometry, _) =
-                    crate::app::shell_wol::persona::list_view(&state.frontend.shell_controller)
-                        .context("0xFE list")?;
+                let (geometry, _) = crate::app::shell_wol::persona::list_view(&state.dialogs)
+                    .context("0xFE list")?;
                 let locale = page.rows.get(2).context("0xFE rows")?.locale;
                 welcome_click(state, geometry.row(2));
                 welcome_click(state, layout.page.button_rect(ACCEPT).context("0xFE OK")?);
@@ -211,7 +210,7 @@ impl WolCapture {
                 key(state, None, Some(text));
                 ensure!(
                     crate::app::shell_wol::leaf::enabled(
-                        &state.frontend.shell_controller,
+                        &state.dialogs,
                         crate::ui::wol_page::PAGE_DIALOG,
                         crate::ui::wol_page::SEND
                     ),
@@ -240,7 +239,7 @@ impl WolCapture {
             .iter()
             .map(|line| String::from_utf16_lossy(&line.text))
             .collect();
-        let csf = |key: &str| state.process_assets.csf_label(key, key);
+        let csf = |key: &str| state.strings.label(key, key);
         let done = match self.target {
             WolTarget::PageFindStatus => page.status == csf("TXT_FINDPAGE_NOT_ONLINE"),
             WolTarget::PageUserGone => texts.contains(&csf("TXT_PAGEUSERGONE")),
@@ -427,8 +426,9 @@ impl WolCapture {
         }
         let help = crate::app::shell_wol::lobby::status_help(
             &state.frontend,
+            &state.maps,
             &state.match_state.input,
-            &state.process_assets,
+            &state.strings,
         );
         let (size, seats, limit, capacity_key) = if watch {
             (2, 1, 8, "VERA:LobbyWatchCapacity")
@@ -468,7 +468,7 @@ impl WolCapture {
     /// Once the local loader reports 100, the controlled guest finishes too.
     pub(super) fn complete_peer_loading(
         &mut self,
-        frontend: &mut FrontendState,
+        loading: &mut LoadingScreen,
         session: &mut MatchSession,
         frame: u32,
     ) -> Result<()> {
@@ -477,7 +477,7 @@ impl WolCapture {
             return Ok(());
         }
         ensure!(
-            crate::app::loading::pump::accept_network_loading_progress(frontend, session, 1, 100),
+            loading.accept_progress(session, 1, 100),
             "controlled guest completion was refused"
         );
         self.route.push(json!({"frame": frame,
@@ -512,7 +512,7 @@ impl WolCapture {
         match target {
             WolTarget::ModernForgotPassword => {
                 account_type(state, &["Player"]);
-                let (login, ui) = login_mut(&mut state.frontend)?;
+                let (login, ui) = login_mut(&mut state.frontend, &mut state.dialogs)?;
                 let form = login.account.as_mut().context("Forgot Password")?;
                 ensure!(
                     matches!(
@@ -533,7 +533,7 @@ impl WolCapture {
                 account_type(state, &["Player", "player@example.com", PASSWORD, PASSWORD]);
                 self.event(frame, "Create Account filled in");
                 if target == WolTarget::ModernAccountCode {
-                    let (login, ui) = login_mut(&mut state.frontend)?;
+                    let (login, ui) = login_mut(&mut state.frontend, &mut state.dialogs)?;
                     let form = login.account.as_mut().context("Create Account")?;
                     ensure!(
                         matches!(form.activate(ui, FORM_OK), Some(AccountFormAction::Send(_)))
@@ -546,7 +546,7 @@ impl WolCapture {
                 }
             }
         }
-        let (login, ui) = login_mut(&mut state.frontend)?;
+        let (login, ui) = login_mut(&mut state.frontend, &mut state.dialogs)?;
         let form = login.account.as_ref().context("account popup")?;
         ensure!(
             form.ok_enabled(ui),

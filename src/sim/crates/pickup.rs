@@ -492,12 +492,11 @@ pub(crate) fn pickup_crate(
         // Wasm module triggers on event 50 (RFC 0001 appendix 4.1), at the
         // pickup the Scenario byte records.
         sim.raise_module_global_stock_event(
-            rules,
-            frame_effects,
             50,
             None,
             crate::sim::trigger_runtime::StockInput::NONE,
         );
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     //481AC8/481B3D..481B90 reread Cell data/images;4824A7..4824CE
     //reread the actor's House. A synchronous Tag can change all three.
@@ -752,7 +751,18 @@ pub(crate) fn pickup_crate(
                 // PickupCrate482C13 plays before the first healing receiver
                 // at482C8C, including that receiver's sound/RNG effects.
                 frame_effects.flush_sound(|| sim.client_world(), rules);
-                effects::apply_heal_base_crate(sim, rules, Some(registry), actor_id, frame_effects);
+                // The live Logic loop `0x00482C18..0x00482C9C`: each receiver
+                // finishes before the walk reads the next slot.
+                let mut walk = effects::HealBaseWalk::new(&mut sim.interner, rules);
+                while let Some(event) = walk.next(
+                    sim.logic_order(),
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    rules,
+                    actor_id,
+                ) {
+                    sim.commit_direct_damage_receiver(rules, Some(registry), event, frame_effects);
+                }
             }
             POWERUP_DARKNESS => {
                 sim.reset_shroud_for_owner(owner, rules);

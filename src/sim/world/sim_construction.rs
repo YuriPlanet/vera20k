@@ -371,6 +371,7 @@ impl Simulation {
     // and spread (queue, direction, variant, TIBTRE); the building damage-fire
     // type and start frame; a Smoke system's children's AI
     // (`ParticleSystemStore::system_and_rng_mut`).
+    #[cfg(all(test, tests_sim_world_p_s))]
     pub(crate) fn bridge_rng(&mut self) -> &mut SimRng {
         &mut self.scenario_rng
     } // bridge collapse/debris/explosion
@@ -450,6 +451,21 @@ impl Simulation {
         &self.substrate.entities
     }
 
+    /// The authoritative bomb records. Read access for systems above sim/.
+    pub fn bombs(&self) -> &crate::sim::bomb::BombList {
+        &self.bombs
+    }
+
+    /// Whether `carrier` holds a planted bomb.
+    pub fn has_bomb(&self, carrier: u64) -> bool {
+        self.bombs.has_bomb(carrier)
+    }
+
+    /// The planted bomb on `carrier`, if any.
+    pub fn bomb_record(&self, carrier: u64) -> Option<&crate::sim::bomb::Bomb> {
+        self.bombs.record(carrier)
+    }
+
     /// The objects that may draw differently since the last take, leaving
     /// none: for the presentation's atlas check, which then checks only
     /// those. The simulation never reads these logs.
@@ -470,7 +486,7 @@ pub fn take_looks(entities: &mut EntityStore, anims: &mut AnimStore) -> ChangedL
 
 impl Simulation {
     /// The copy of the world drawing reads while this one ticks elsewhere
-    /// (docs/sim-thread.md). It shares no storage with this world:
+    /// (docs/en/sim-thread.md). It shares no storage with this world:
     ///
     /// - it holds no objects (its entity store is [`EntityStore::detached`];
     ///   the presentation frame holds their draw records), and none of the

@@ -242,6 +242,7 @@ fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
     assert!(!combat_targeting::should_retaliate(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
         &sim.terrain_objects,
@@ -278,6 +279,7 @@ fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
     assert!(combat_targeting::should_retaliate(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
         &sim.terrain_objects,
@@ -572,7 +574,7 @@ fn smoke_hit(
     );
 }
 
-/// A save keeps no presentation smoke (docs/scale-benchmark.md): the loaded
+/// A save keeps no presentation smoke (docs/en/scale-benchmark.md): the loaded
 /// world has neither the smoke nor its link. A hit makes a smoke only when it
 /// takes the object into yellow or red (the result of
 /// `ObjectClass::ReceiveDamage @ 0x005F5390`), so the yellow tank smokes again

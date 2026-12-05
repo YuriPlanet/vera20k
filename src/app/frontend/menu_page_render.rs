@@ -6,7 +6,9 @@
 //! with what it draws under and over them. [`FamilyPage`] names the pages
 //! whose buttons are `ui::shell::menu_page` specs.
 
-use crate::app::persistence::PersistenceState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_route::ShellRoute;
@@ -22,6 +24,7 @@ use crate::app::frontend::main_menu_shell_render::{
     shell_reveal_path_a,
 };
 use crate::app::frontend::shell_layout;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_pass::{
     ShellComposition, TexturedDraw, encode_shell_pass, software_cursor,
 };
@@ -31,6 +34,8 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
+use crate::app::saved_games_page::SavedGamesPage;
+use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::gpu::GpuContext;
@@ -63,12 +68,16 @@ pub(crate) enum FamilyPage {
 
 impl FamilyPage {
     /// Which RA2TS menu page owns the `MainMenu` screen, if any.
-    pub(crate) fn menu_page(frontend: &FrontendState) -> Option<Self> {
+    pub(crate) fn menu_page<R>(
+        frontend: &FrontendState,
+        movie_player: &MoviePlayer<R>,
+        movies: &MoviesPage,
+    ) -> Option<Self> {
         if frontend.screen != crate::ui::game_screen::GameScreen::MainMenu {
             return None;
         }
         // Play_Movie and Show_Credits run after the page is destroyed.
-        if frontend.fullscreen_movie.is_some() || frontend.credits_roll.is_some() {
+        if movie_player.is_playing() || movies.credits_rolling() {
             return None;
         }
         match frontend.shell_route {
@@ -177,7 +186,8 @@ impl FamilyPage {
     pub(crate) fn tree(
         self,
         gpu: &GpuContext,
-        frontend: &mut FrontendState,
+        frontend: &FrontendState,
+        dialogs: &mut DialogController,
         wide_main_menu: bool,
     ) -> Option<(Gui, NodeId)> {
         let layout = self.layout(gpu, wide_main_menu);
@@ -194,7 +204,7 @@ impl FamilyPage {
             frontend.campaign.as_ref(),
         );
         page_tree(
-            &mut frontend.shell_controller,
+            dialogs,
             self.dialog(),
             || self.nodes(menu),
             rect_of,
@@ -247,9 +257,8 @@ pub(crate) struct PanelState {
 }
 
 /// The CSF text of a status help key; empty off every control.
-pub(crate) fn help_text(process_assets: &ProcessAssets, key: Option<&str>) -> String {
-    key.map(|key| process_assets.csf_text(key))
-        .unwrap_or_default()
+pub(crate) fn help_text(strings: &Strings, key: Option<&str>) -> String {
+    key.map(|key| strings.text(key)).unwrap_or_default()
 }
 
 /// The slide and statics of a family page other than `0xE2`: its teardown
@@ -258,8 +267,9 @@ pub(crate) fn help_text(process_assets: &ProcessAssets, key: Option<&str>) -> St
 /// dialog repaint (`0x00622C4F`) and pumps no messages until it ends: the
 /// statics stay blank and the monitor window shows the right panel's own art.
 pub(crate) fn page_panel_state(
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     kind: ShellSlideKind,
     monitor: bool,
     status_key: impl FnOnce(&FrontendState) -> Option<String>,
@@ -279,12 +289,12 @@ pub(crate) fn page_panel_state(
         .as_ref()
         .map(|wave| wave.button_draws());
     let monitor = if monitor {
-        paint_shell_monitor(frontend)
+        paint_shell_monitor(shell_art, frontend)
     } else {
         None
     };
     let title = frontend.shell_page_title.paint(Instant::now());
-    let text = help_text(process_assets, status_key(frontend).as_deref());
+    let text = help_text(strings, status_key(frontend).as_deref());
     let status = paint_shell_status_line(&mut frontend.shell_status_line, text, status_rect);
     PanelState {
         leaving: false,
@@ -369,9 +379,11 @@ impl<'a> PanelStatic<'a> {
 pub(crate) fn paint_panel_statics(
     ime: &ImeState,
     bit_font: &BitFont,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     statics: [Option<PanelStatic<'_>>; 2],
     scale: crate::ui::shell::geom::ShellScale,
 ) -> Vec<crate::render::shell_text::ShellTextDraw> {
@@ -412,9 +424,10 @@ pub(crate) fn paint_panel_statics(
         &mut paint,
         ime,
         bit_font,
-        frontend,
-        match_state,
-        process_assets,
+        shell_art,
+        dialogs,
+        rules,
+        strings,
         None,
         gui,
         root,
@@ -428,10 +441,12 @@ pub(crate) fn paint_panel_statics(
 /// Advance the showing family dialog's `0x71C` for this recomposition; the
 /// frame loop commits it after present. No timer reaches the static while the
 /// dialog's first-paint slide runs.
-pub(crate) fn paint_shell_monitor(frontend: &mut FrontendState) -> Option<usize> {
-    let frames = frontend
-        .main_menu_shell_chrome
-        .as_ref()
+pub(crate) fn paint_shell_monitor(
+    shell_art: &ShellArt,
+    frontend: &mut FrontendState,
+) -> Option<usize> {
+    let frames = shell_art
+        .main_menu_chrome()
         .map_or(0, |chrome| chrome.warning_monitor_frames.len());
     let timers = !crate::app::frontend::shell_transition::shell_slide_running(frontend);
     frontend.shell_monitor.paint(Instant::now(), frames, timers)
@@ -462,7 +477,8 @@ pub(crate) fn paint_shell_status_line(
 /// Heading text of the menu page a first-paint slide belongs to.
 pub(crate) fn active_page_title_text(
     frontend: &FrontendState,
-    process_assets: &ProcessAssets,
+    saved_games: &SavedGamesPage,
+    strings: &Strings,
     kind: crate::app::frontend::shell_transition::ShellSlideKind,
 ) -> String {
     use crate::app::frontend::shell_transition::ShellSlideKind;
@@ -474,9 +490,10 @@ pub(crate) fn active_page_title_text(
             crate::ui::movies_credits_shell::MOVIES_CREDITS_PAGE.title_key
         }
         ShellSlideKind::MovieList => crate::ui::movies_credits_shell::MOVIE_LIST_PAGE.title_key,
+        ShellSlideKind::Replays => crate::ui::replays_shell::PAGE.title_key,
         ShellSlideKind::Mods => crate::ui::mods_shell::PAGE.title_key,
         ShellSlideKind::Campaign => crate::ui::campaign_shell::CAMPAIGN_PAGE.title_key,
-        ShellSlideKind::LoadSavedGame => frontend.load_saved_game.as_ref().map_or(
+        ShellSlideKind::LoadSavedGame => saved_games.browser().map_or(
             crate::ui::shell::saved_games::LOAD_SAVED_GAME_PAGE.title_key,
             |browser| browser.game_title_label().0,
         ),
@@ -519,7 +536,7 @@ pub(crate) fn active_page_title_text(
             return String::new();
         }
     };
-    process_assets.csf_text(key)
+    strings.text(key)
 }
 
 fn wol_login_title_key(policy: Option<crate::ui::wol_login::LoginPolicy>) -> &'static str {
@@ -530,24 +547,42 @@ fn wol_login_title_key(policy: Option<crate::ui::wol_login::LoginPolicy>) -> &'s
 }
 
 /// Paint whichever RA2TS menu page the route selects.
-pub(crate) fn render_active_menu_page(
+pub(crate) fn render_active_menu_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<MenuPageRenderResult> {
-    match FamilyPage::menu_page(frontend) {
+    match FamilyPage::menu_page(frontend, movie_player, movies) {
         Some(page) => render_menu_page(
             platform,
             renderer,
+            shell_art,
             frontend,
+            movie_player,
+            movies,
+            dialogs,
+            shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
-            persistence,
+            strings,
+            settings,
+            saved_games,
             encoder,
             destination,
             page,
@@ -558,13 +593,22 @@ pub(crate) fn render_active_menu_page(
 
 /// Single Player `0x100` or Movies & Credits `0x101`: the RA2TS movie under
 /// the shared family shell.
-pub(crate) fn render_menu_page(
+pub(crate) fn render_menu_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     page: FamilyPage,
@@ -574,16 +618,11 @@ pub(crate) fn render_menu_page(
         renderer,
         frontend,
         process_assets,
-        &persistence.options_profile,
+        settings,
         page.movie_owner(),
     )?;
     if frontend.main_menu_shell_error.is_some()
-        || !family_art_ready(
-            renderer,
-            frontend,
-            process_assets,
-            &persistence.options_profile,
-        )
+        || !family_art_ready(renderer, shell_art, process_assets, settings)
     {
         frontend
             .main_menu_shell_error
@@ -602,16 +641,17 @@ pub(crate) fn render_menu_page(
     if !movie::step_ra2ts_movie(platform, &renderer.gpu, frontend, !sliding) {
         return Ok(MenuPageRenderResult::Fallback);
     }
-    let wide_main_menu = persistence.options_profile.wide_main_menu;
-    let tree = page.tree(&renderer.gpu, frontend, wide_main_menu);
+    let wide_main_menu = settings.wide_main_menu();
+    let tree = page.tree(&renderer.gpu, frontend, dialogs, wide_main_menu);
     let layout = page.layout(&renderer.gpu, wide_main_menu);
-    movie::sync_wide_backdrop(renderer, frontend, &layout, page.wide_page());
+    movie::sync_wide_backdrop(renderer, shell_art, frontend, &layout, page.wide_page());
     let panel = page_panel_state(
+        shell_art,
         frontend,
-        process_assets,
+        strings,
         page.slide_kind(),
         true,
-        |frontend| page.status_key(&frontend.shell_controller),
+        |_| page.status_key(dialogs),
         layout.status_help,
     );
     let title = page.spec().title_key;
@@ -619,18 +659,27 @@ pub(crate) fn render_menu_page(
     // Menu pages have no parent background under the movie; while a slide
     // runs the RA2TS area shows the shell background instead.
     frame.backdrop = sliding;
-    frame.wide = movie::wide_backdrop_draws(renderer, frontend, &layout, page.wide_page());
+    frame.wide =
+        movie::wide_backdrop_draws(renderer, shell_art, frontend, &layout, page.wide_page());
     frame
         .under
         .extend(movie::movie_draw(&frontend.main_menu_movie, layout.movie).filter(|_| !sliding));
-    let frame = frame.on(&frontend.shell_controller, page.dialog(), &tree);
+    let frame = frame.on(dialogs, page.dialog(), &tree);
     encode_family_page(
         platform,
         renderer,
+        shell_art,
         frontend,
+        movie_player,
+        movies,
+        dialogs,
+        shell_layout,
         match_state,
-        process_assets,
-        persistence,
+        rules_source,
+        shell_rules,
+        strings,
+        settings,
+        saved_games,
         encoder,
         destination,
         frame,
@@ -642,14 +691,14 @@ pub(crate) fn render_menu_page(
 /// Skirmish family's that the pages' buttons and lists paint with.
 pub(crate) fn family_art_ready(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    shell_art: &mut ShellArt,
     process_assets: &ProcessAssets,
     options_profile: &RetailOptionsProfile,
 ) -> bool {
-    frontend.main_menu_shell_chrome.is_some()
+    shell_art.main_menu_chrome().is_some()
         && crate::app::App::ensure_skirmish_shell_chrome(
             renderer,
-            frontend,
+            shell_art,
             process_assets,
             options_profile,
         )
@@ -740,21 +789,27 @@ impl<'a> FamilyFrame<'a> {
 /// strip with the monitor, the button column (owner-draw buttons with their
 /// captions, or the slide's tiles), the page's text, heading and status line,
 /// what it draws over them, and the cursor.
-pub(crate) fn encode_family_page(
+pub(crate) fn encode_family_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     frame: FamilyFrame<'_>,
 ) {
-    let (Some(chrome), Some(atlas)) = (
-        frontend.main_menu_shell_chrome.as_ref(),
-        frontend.skirmish_shell_chrome.as_ref(),
-    ) else {
+    let (Some(chrome), Some(atlas)) = (shell_art.main_menu_chrome(), shell_art.skirmish_chrome())
+    else {
         return;
     };
     let FamilyFrame {
@@ -825,9 +880,14 @@ pub(crate) fn encode_family_page(
             paint_gui_ids(
                 &platform.ime,
                 &renderer.bit_font,
-                frontend,
-                match_state,
-                process_assets,
+                shell_art,
+                dialogs,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                strings,
                 gui,
                 root,
                 ids,
@@ -839,7 +899,7 @@ pub(crate) fn encode_family_page(
     };
     let title = panel.title.map(|window| {
         let rect = layout.right_panel.family_title_caption(layout.title);
-        let text = process_assets.csf_text(title_key);
+        let text = strings.text(title_key);
         PanelStatic::title(text, rect, ShellAlign::ART_CAPTION, window)
     });
     let mut text = shell_paint::paint_labels_scaled(&renderer.bit_font, &labels, scale.factor());
@@ -847,9 +907,11 @@ pub(crate) fn encode_family_page(
     text.extend(paint_panel_statics(
         &platform.ime,
         &renderer.bit_font,
+        shell_art,
         frontend,
-        match_state,
-        process_assets,
+        dialogs,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        strings,
         [title, status],
         scale,
     ));
@@ -892,9 +954,16 @@ pub(crate) fn encode_family_page(
                 software_cursor(
                     platform,
                     renderer,
+                    shell_art,
                     frontend,
+                    movie_player,
+                    movies,
+                    shell_layout,
                     match_state,
-                    persistence,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                    saved_games,
                     CURSOR_DEPTH,
                 )
             } else {
@@ -915,7 +984,7 @@ mod tests {
     fn the_wol_login_heading_comes_from_the_drawn_page() {
         use crate::ui::wol_login::LoginPolicy;
         assert_eq!(
-            wol_login_title_key(Some(LoginPolicy::ChooseEntry)),
+            wol_login_title_key(Some(LoginPolicy::Account)),
             "VERA:OnlineTitle"
         );
         assert_eq!(

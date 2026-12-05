@@ -53,9 +53,9 @@ impl ChronoScreenRenderer {
             depth_or_array_layers: 1,
         };
         let format = source.format();
-        let encoded_format = super::webgl::encoded_format(&gpu.device, format);
-        let webgl = super::gpu::webgl_fallback(&gpu.device);
-        let snapshot = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        let encoded_format = super::webgl::encoded_format(gpu.device(), format);
+        let webgl = super::gpu::webgl_fallback(gpu.device());
+        let snapshot = gpu.device().create_texture(&wgpu::TextureDescriptor {
             label: Some("Chrono native retained scene"),
             size: extent,
             mip_level_count: 1,
@@ -71,7 +71,7 @@ impl ChronoScreenRenderer {
             format: Some(encoded_format),
             ..Default::default()
         });
-        let params = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        let params = gpu.device().create_buffer(&wgpu::BufferDescriptor {
             label: Some("Chrono native draw parameters"),
             size: std::mem::size_of::<Params>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -80,7 +80,7 @@ impl ChronoScreenRenderer {
         // One immutable retail table owner; do not regenerate sin/cos.
         // WebGL2 has no storage buffers; the same bytes become a data texture.
         let trig = (!webgl).then(|| {
-            gpu.device
+            gpu.device()
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Chrono shared retail trig table"),
                     contents: crate::util::native_trig::RETAIL_SINE_TABLE,
@@ -89,15 +89,15 @@ impl ChronoScreenRenderer {
         });
         let trig_table = webgl.then(|| {
             super::webgl::table_texture(
-                &gpu.device,
-                &gpu.queue,
+                gpu.device(),
+                gpu.queue(),
                 "Chrono shared retail trig table",
                 wgpu::TextureFormat::R32Float,
                 crate::util::native_trig::RETAIL_SINE_TABLE,
             )
         });
         let layout = gpu
-            .device
+            .device()
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Chrono screen layout"),
                 entries: &[
@@ -141,7 +141,7 @@ impl ChronoScreenRenderer {
                     },
                 ],
             });
-        let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let group = gpu.device().create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Chrono screen group"),
             layout: &layout,
             entries: &[
@@ -164,20 +164,20 @@ impl ChronoScreenRenderer {
             ],
         });
         let shader = gpu
-            .device
+            .device()
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Chrono native screen shader"),
                 source: wgpu::ShaderSource::Wgsl(shader_source(webgl).into()),
             });
-        let pipeline_layout = gpu
-            .device
-            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("Chrono screen pipeline layout"),
-                bind_group_layouts: &[Some(&layout)],
-                immediate_size: 0,
-            });
+        let pipeline_layout =
+            gpu.device()
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Chrono screen pipeline layout"),
+                    bind_group_layouts: &[Some(&layout)],
+                    immediate_size: 0,
+                });
         let pipeline = gpu
-            .device
+            .device()
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("Chrono screen pipeline"),
                 layout: Some(&pipeline_layout),
@@ -248,7 +248,7 @@ impl ChronoScreenRenderer {
             ChronoScreenDraw::White => (1, 0, 0.0),
             ChronoScreenDraw::Restore => (2, 0, 0.0),
         };
-        gpu.queue.write_buffer(
+        gpu.queue().write_buffer(
             &self.params,
             0,
             bytemuck::bytes_of(&Params {

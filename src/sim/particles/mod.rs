@@ -1301,7 +1301,7 @@ impl ParticleSystemStore {
             presented.names.remove(&(object, id));
         }
         // As the Limbo of a shared smoke clears its owner's `+0x310`
-        // (control 1, `retire_particle_system`).
+        // (control 1, the expiry `begin_particle_system_retirement` asks for).
         if let Some(owner) = presented.damage_smoke_owners.remove(&id) {
             presented.damage_smoke.remove(&owner);
         }

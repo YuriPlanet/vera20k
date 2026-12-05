@@ -1,6 +1,6 @@
 [package]
 name = "vera20k-core"
-version = "0.4.4"
+version = "0.4.7"
 edition = "2024"
 description = "VERA20k's GPU-free engine: assets, rules, map, simulation, lockstep and the headless scenario"
 publish = false
@@ -84,7 +84,7 @@ wasm-threads = ["wasm", "dep:rayon", "dep:wasm_sync"]
 # build (`rules::ares_switch`, `rules::npatch_switch`), as does the ported part
 # of Phobos (`rules::phobos_switch`). `phobos` and `verax` are not features:
 # code still behind `cfg(feature = "phobos")` or `cfg(feature = "verax")` is
-# unported and no build compiles it (docs/phobos.md, docs/verax.md).
+# unported and no build compiles it (docs/en/phobos.md, docs/en/verax.md).
 # The client's Ctrl+Shift dev chord reaches simulation and utility hooks.
 dev-overlays = []
 # Read-only snapshots and opt-in frame timing for the browser dashboard.
@@ -126,7 +126,7 @@ tests-util = []
 [dependencies]
 # Shared authenticated datagram codec used by the standalone relay.
 vera20k-relay-protocol = { path = "../services/relay-protocol" }
-# Wasm extension modules (docs/rfcs/0001-wasm-extension-modules.md).
+# Wasm extension modules (docs/en/rfcs/0001-wasm-extension-modules.md).
 vera20k-wasm-ext = { path = "../wasm-ext" }
 glam = { workspace = true }
 # Fixed-point arithmetic for simulation positions and other fixed-width mechanisms.
@@ -153,13 +153,13 @@ flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 # memmap2 maps disk MIX archives instead of reading them into memory.
 
 # --- Picture art ---
-# VERA's experimental `Picture=` art (docs/picture-model-art.md) reads PNG and
+# VERA's experimental `Picture=` art (docs/en/picture-model-art.md) reads PNG and
 # APNG headers in the core crate: their frame counts reach the simulation as an
 # SHP header's do. `png` is already in the lock via `image`.
 png = "0.18"
 
 # --- Opus audio overrides ---
-# `<name>.opus` files that replace retail sounds and music (docs/opus-audio.md).
+# `<name>.opus` files that replace retail sounds and music (docs/en/opus-audio.md).
 # Pure Rust with Ogg demuxing built in, no dependencies; the choice is argued in
 # src/assets/opus_file.rs.
 opus-pure = "0.2.5"

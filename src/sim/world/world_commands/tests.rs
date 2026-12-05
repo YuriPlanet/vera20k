@@ -79,42 +79,65 @@ pub(super) fn spawn_rule_backed_unit(
     entities.insert(entity);
 }
 
-/// NPSE 2.0 keeps `Spawned=yes` aircraft selectable; NPExt ext173's
-/// `0x5F6C5C -> 0xC2D1DB` gate is not adopted.
+/// NPExt item 15: ext173 (`0x5F6C5C -> 0xC2D1DB`, `WhatAmI==2`,
+/// `[type+0xD54]`) refuses a `Spawned=yes` Aircraft. Stock's
+/// `ObjectClass::CanBeSelected` (0x005F6C30) reads only `Selectable=`.
 #[test]
-fn npse_keeps_a_spawned_aircraft_selectable() {
+fn npatch_hides_a_spawned_aircraft_from_selection() {
     let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[AircraftTypes]\n0=HORNET\n\
-         [HORNET]\nStrength=100\nSelectable=yes\nSpawned=yes\n",
+        "[AircraftTypes]\n0=HORNET\n1=NORMAL\n\
+         [HORNET]\nStrength=100\nSelectable=yes\nSpawned=yes\n\
+         [NORMAL]\nStrength=100\nSelectable=yes\nSpawned=no\n",
     ))
-    .expect("HORNET rules");
+    .expect("aircraft rules");
     let mut sim = Simulation::new();
-    let type_ref = sim.interner.intern("HORNET");
-    let mut entity = GameEntity::test_default(101, "HORNET", "Test", 20, 5);
-    entity.set_type_ref_for_test(type_ref);
-    entity.set_category_for_test(EntityCategory::Aircraft);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    sim.substrate.entities.insert(entity);
-    assert!(object_is_selectable(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.session,
-        &sim.fog,
-        &sim.house_alliances,
-        101,
-        &rules
-    ));
+    let hornet = sim.interner.intern("HORNET");
+    let normal = sim.interner.intern("NORMAL");
+    let mut spawned = GameEntity::test_default(101, "HORNET", "Test", 20, 5);
+    spawned.set_type_ref_for_test(hornet);
+    spawned.set_category_for_test(EntityCategory::Aircraft);
+    spawned.lifecycle.set_in_limbo_for_test(false);
+    sim.substrate.entities.insert(spawned);
+    let mut ordinary = GameEntity::test_default(102, "NORMAL", "Test", 20, 5);
+    ordinary.set_type_ref_for_test(normal);
+    ordinary.set_category_for_test(EntityCategory::Aircraft);
+    ordinary.lifecycle.set_in_limbo_for_test(false);
+    sim.substrate.entities.insert(ordinary);
+    let mut spawned_vehicle = GameEntity::test_default(103, "HORNET", "Test", 20, 5);
+    spawned_vehicle.set_type_ref_for_test(hornet);
+    spawned_vehicle.set_category_for_test(EntityCategory::Unit);
+    spawned_vehicle.lifecycle.set_in_limbo_for_test(false);
+    sim.substrate.entities.insert(spawned_vehicle);
+
+    let selectable = |rules: &RuleSet, stable_id| {
+        object_is_selectable(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            stable_id,
+            rules,
+        )
+    };
+    assert!(
+        selectable(&rules, 101),
+        "stock keeps Spawned=yes selectable"
+    );
+    assert!(selectable(&rules, 102));
+    assert!(selectable(&rules, 103));
+
     let mut npatch = rules.clone();
-    npatch.set_npatch_for_test(true);
-    assert!(object_is_selectable(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.session,
-        &sim.fog,
-        &sim.house_alliances,
-        101,
-        &npatch
-    ));
+    npatch.set_npatch_fixes_for_test(true);
+    assert!(
+        !selectable(&npatch, 101),
+        "NPExt hides the spawned aircraft"
+    );
+    assert!(
+        selectable(&npatch, 102),
+        "an ordinary aircraft stays selectable"
+    );
+    assert!(selectable(&npatch, 103), "only Aircraft are gated");
 }
 
 #[test]
@@ -131,6 +154,7 @@ fn lockstep_subject_gate_refuses_an_unrecognized_native_opcode() {
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &sim.substrate.entities,
+        &sim.bombs,
         &sim.interner,
         &sim.session,
         &sim.houses,

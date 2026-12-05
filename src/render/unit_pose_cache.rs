@@ -64,6 +64,23 @@ pub struct VxlPoseFrameCache {
     pub(crate) buffered_draws: BufferedDraws,
     /// The GPU raster that draws the images it admits.
     gpu: VoxelGpu,
+    /// This frame's HD voxel switches ([`Self::set_hd_switches`]).
+    hd: HdSwitches,
+}
+
+/// VERA's HD voxels, VERA-only, experimental (`docs/en/hd-art.md`): what this
+/// frame's posed bodies make while the camera zooms in. Both off draws them
+/// as the original does.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct HdSwitches {
+    /// Voxel draws also make their [`crate::render::vxl_raster::VxlHd`]
+    /// picture: on once the camera has zoomed in during this run.
+    pub(crate) voxels: bool,
+    /// This frame's posed voxels (tilted, crashing, rocking, tumbling) are
+    /// rasterized on the CPU, which makes their HD picture, instead of by
+    /// the GPU raster, which makes none: on while the camera zooms in (a
+    /// zoom above 1).
+    pub(crate) poses: bool,
 }
 
 /// The native byte depth stays available for the next object's draw. With
@@ -124,7 +141,7 @@ struct PosePage {
     /// Holds stable raster-style variants for the whole match.
     retained: bool,
     texture: Option<BatchTexture>,
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): the images'
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): the images'
     /// [`crate::render::vxl_raster::VxlHd`] pictures at twice the resolution,
     /// 0 where an image has none. Made with the first HD picture placed on
     /// the page and bound beside it (`BatchRenderer::bind_unit_atlas_hd`).
@@ -310,11 +327,14 @@ impl VxlPoseFrameCache {
                 PagePixels::Gpu { pose, .. } => {
                     let (key, tilt) = pose.as_ref()?;
                     let vpl = self.vpl.as_ref().and_then(Option::as_ref);
-                    let (sprite, _) = self
-                        .models
-                        .get(&key.type_id)?
-                        .as_ref()?
-                        .render_pose(key, vpl, *tilt, false, None)?;
+                    let (sprite, _) = self.models.get(&key.type_id)?.as_ref()?.render_pose(
+                        key,
+                        vpl,
+                        *tilt,
+                        false,
+                        None,
+                        self.hd.voxels,
+                    )?;
                     if [sprite.width, sprite.height] != image.size {
                         return None;
                     }
@@ -381,6 +401,12 @@ impl VxlPoseFrameCache {
         Some(entry)
     }
 
+    /// This frame's HD voxel switches, which every pose rasterized from now
+    /// on follows. `render_game` sets them before each frame's first draws.
+    pub(crate) fn set_hd_switches(&mut self, hd: HdSwitches) {
+        self.hd = hd;
+    }
+
     /// Invalidate all frame-local entries while retaining parsed models,
     /// raster-style variants and page allocations. No live instance survives
     /// this presentation boundary.
@@ -422,9 +448,17 @@ impl VxlPoseFrameCache {
             .entry(key.type_id.clone())
             .or_insert_with(|| UnitModel::load(asset_manager, &key.type_id, rules))
             .as_ref()?;
-        let (image, bounds) = model.pose_image(key, vpl, tilt, depth_tested)?;
+        let (image, bounds) = model.pose_image(key, vpl, tilt, depth_tested, self.hd.voxels)?;
         let pose = Some((key, tilt));
-        let entry = place_image(&mut self.pages, &mut self.gpu, vpl, image, bounds, pose)?;
+        let entry = place_image(
+            &mut self.pages,
+            &mut self.gpu,
+            vpl,
+            image,
+            bounds,
+            pose,
+            self.hd,
+        )?;
         self.unit_poses
             .entry(key.clone())
             .or_default()
@@ -447,12 +481,15 @@ impl VxlPoseFrameCache {
             return *image;
         }
         let vpl = load_vpl(&mut self.vpl, asset_manager);
+        let hd = self.hd.voxels;
         let image = self
             .models
             .entry(key.type_id.clone())
             .or_insert_with(|| UnitModel::load(asset_manager, &key.type_id, rules))
             .as_ref()
-            .and_then(|model| model.render_styled(key, vpl, None, &mut None, depth_tested, None))
+            .and_then(|model| {
+                model.render_styled(key, vpl, None, &mut None, depth_tested, None, hd)
+            })
             .and_then(|(sprite, bounds)| {
                 let bytes = crate::render::voxel_image_cache::sprite_pool_bytes(
                     &sprite.palette_indices,
@@ -478,7 +515,7 @@ impl VxlPoseFrameCache {
         depth: &mut crate::render::vxl_raster::DepthMap,
         stale: bool,
     ) -> Option<UnitSpriteEntry> {
-        if !crate::render::vxl_raster::hd_poses() && !crate::render::vxl_raster::hd_voxels() {
+        if !self.hd.poses && !self.hd.voxels {
             let prepared = self.buffered_bodies.get(key, || {
                 let vpl = load_vpl(&mut self.vpl, assets);
                 let model = self
@@ -542,8 +579,8 @@ impl VxlPoseFrameCache {
             .or_insert_with(|| UnitModel::load(asset_manager, &key.type_id, rules))
             .as_ref()?;
         let (sprite, bounds) = match tilt {
-            Some(tilt) => model.render_pose(key, vpl, tilt, true, Some(depth))?,
-            None => model.render_depth_tested(key, vpl, Some(depth))?,
+            Some(tilt) => model.render_pose(key, vpl, tilt, true, Some(depth), self.hd.voxels)?,
+            None => model.render_depth_tested(key, vpl, Some(depth), self.hd.voxels)?,
         };
         let retained = match page {
             LivePage::None => return None,
@@ -579,18 +616,27 @@ impl VxlPoseFrameCache {
         depth: Option<&mut crate::render::vxl_raster::DepthMap>,
     ) -> Option<(UnitSpriteEntry, Option<UnitSpriteEntry>)> {
         let vpl = load_vpl(&mut self.vpl, asset_manager);
+        let hd = self.hd;
         if let Some(depth) = depth {
-            let (body, shadow) =
-                UnitModel::render_tumble(model, section, matrix, vpl, use_buffer, Some(depth))?;
+            let (body, shadow) = UnitModel::render_tumble(
+                model,
+                section,
+                matrix,
+                vpl,
+                use_buffer,
+                Some(depth),
+                hd.voxels,
+            )?;
             let shadow =
                 shadow.and_then(|sprite| place_sprite(&mut self.pages, sprite, None, false));
             return Some((place_sprite(&mut self.pages, body, None, false)?, shadow));
         }
-        let (body, shadow) = UnitModel::tumble_images(model, section, matrix, vpl, use_buffer)?;
+        let (body, shadow) =
+            UnitModel::tumble_images(model, section, matrix, vpl, use_buffer, hd.voxels)?;
         let shadow = shadow.and_then(|shadow| {
-            place_image(&mut self.pages, &mut self.gpu, vpl, shadow, None, None)
+            place_image(&mut self.pages, &mut self.gpu, vpl, shadow, None, None, hd)
         });
-        let body = place_image(&mut self.pages, &mut self.gpu, vpl, body, None, None)?;
+        let body = place_image(&mut self.pages, &mut self.gpu, vpl, body, None, None, hd)?;
         Some((body, shadow))
     }
 
@@ -628,6 +674,7 @@ impl VxlPoseFrameCache {
             return Some(*entry);
         }
         let vpl = load_vpl(&mut self.vpl, asset_manager);
+        let hd = self.hd;
         let model = image_model(&mut self.image_models, asset_manager, image)
             .model
             .as_ref()?;
@@ -641,13 +688,22 @@ impl VxlPoseFrameCache {
                     vpl,
                     use_buffer,
                     Some(depth),
+                    hd.voxels,
                 )?;
                 place_sprite(&mut self.pages, sprite, bounds, false)?
             }
             None => {
-                let (picture, bounds) =
-                    model.matrix_image(matrix, frame, use_hva, lighting, vpl, use_buffer)?;
-                place_image(&mut self.pages, &mut self.gpu, vpl, picture, bounds, None)?
+                let (picture, bounds) = model
+                    .matrix_image(matrix, frame, use_hva, lighting, vpl, use_buffer, hd.voxels)?;
+                place_image(
+                    &mut self.pages,
+                    &mut self.gpu,
+                    vpl,
+                    picture,
+                    bounds,
+                    None,
+                    hd,
+                )?
             }
         };
         if !live {
@@ -856,8 +912,8 @@ fn write_hd(
 
 /// Put one voxel image on this frame's pages: for the GPU raster where it
 /// admits the image, else rasterized here. `pose` is a unit pose's key and
-/// tilt. While HD poses are on ([`crate::render::vxl_raster::hd_poses`]),
-/// every image is rasterized here, which also makes its HD picture.
+/// tilt. While `hd`'s poses are on ([`HdSwitches::poses`]), every image is
+/// rasterized here, which also makes its HD picture.
 fn place_image(
     pages: &mut Vec<PosePage>,
     gpu: &mut VoxelGpu,
@@ -865,8 +921,9 @@ fn place_image(
     image: VoxelImage<'_>,
     bounds: Option<[i32; 4]>,
     pose: Option<(&UnitSpriteKey, PoseTilt)>,
+    hd: HdSwitches,
 ) -> Option<UnitSpriteEntry> {
-    if !crate::render::vxl_raster::hd_poses()
+    if !hd.poses
         && let Some(admitted) = gpu.admit(&image, vpl)
     {
         let (size, offset) = image.frame();
@@ -876,7 +933,7 @@ fn place_image(
         };
         return place_on(pages, pixels, size, offset, bounds, false, None);
     }
-    place_sprite(pages, image.render_cpu(vpl)?, bounds, false)
+    place_sprite(pages, image.render_cpu(vpl, hd.voxels)?, bounds, false)
 }
 
 /// Put one rasterized sprite on a frame-local or retained page.

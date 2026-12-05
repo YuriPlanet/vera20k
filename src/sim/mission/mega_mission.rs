@@ -24,6 +24,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::in_range::techno_can_fire_at_target;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -416,6 +417,7 @@ impl Simulation {
         }) = foot_arrival_step(
             &self.substrate.occupancy,
             &self.substrate.entities,
+            &self.bombs,
             &self.substrate.voxel_anims,
             &self.interner,
             &self.terrain_objects,
@@ -441,7 +443,14 @@ impl Simulation {
             let entity = self.substrate.entities.get_mut(id).unwrap();
             let note = entity.note_names();
             entity.attack_target.set(None, note);
-            self.raise_module_target_changed(rules, &mut ctx.effects, id, before);
+            if let Some(event) = ModuleEvent::target_changed(
+                &self.trigger_runtime,
+                &self.substrate.entities,
+                id,
+                before,
+            ) {
+                self.raise_module_event(rules, &mut ctx.effects, event);
+            }
         }
         let found = crate::sim::world::retaliate_and_scan(
             self,
@@ -460,7 +469,14 @@ impl Simulation {
                 let note = entity.note_names();
                 entity.attack_target.set(target, note);
             }
-            self.raise_module_target_changed(rules, &mut ctx.effects, id, before);
+            if let Some(event) = ModuleEvent::target_changed(
+                &self.trigger_runtime,
+                &self.substrate.entities,
+                id,
+                before,
+            ) {
+                self.raise_module_event(rules, &mut ctx.effects, event);
+            }
             return;
         }
         foot_queue_mission_now(
@@ -485,6 +501,7 @@ impl Simulation {
 pub(crate) fn foot_arrival_step(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -507,6 +524,7 @@ pub(crate) fn foot_arrival_step(
         foot_in_auxiliary_search_range(
             occupancy,
             entities,
+            bombs,
             voxel_anims,
             interner,
             terrain_objects,
@@ -587,6 +605,7 @@ fn foot_queue_mission_now(
 fn foot_in_auxiliary_search_range(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -612,6 +631,7 @@ fn foot_in_auxiliary_search_range(
         return crate::sim::world::can_fire_at(
             occupancy,
             entities,
+            bombs,
             voxel_anims,
             interner,
             terrain_objects,

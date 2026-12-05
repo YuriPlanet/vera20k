@@ -192,6 +192,7 @@ fn post_map_ai_hate_delays_defer_enemy_selection_across_save_load() {
         &mut custom.houses,
         custom_owner,
         rules.ares_form(),
+        None,
         false,
     );
     assert_eq!(
@@ -210,6 +211,7 @@ fn post_map_ai_hate_delays_defer_enemy_selection_across_save_load() {
         &mut sim.houses,
         owner,
         rules.ares_form(),
+        None,
         false,
     );
     assert_eq!(sim.houses[&owner].enemy_house(), None);
@@ -230,6 +232,7 @@ fn post_map_ai_hate_delays_defer_enemy_selection_across_save_load() {
         &mut restored.houses,
         owner,
         rules.ares_form(),
+        None,
         false,
     );
     assert_eq!(restored.houses[&owner].enemy_house(), Some(names[1]));
@@ -413,6 +416,37 @@ fn the_strategy_matches_native() {
     assert_eq!(rows.len(), 188);
 }
 
+/// game.exe `0x004E8C53..0x004E8CD4`: original RA2's no-factory block sells
+/// off and hunts only for a house with a tracked building (`+0x230`);
+/// gamemd's (`0x004FD879`) asks for none.
+#[test]
+fn ra2_no_factory_block_needs_a_tracked_building() {
+    for (ra2, buildings, hunts) in [(false, 0, true), (true, 0, false), (true, 1, true)] {
+        let mut rules = rules();
+        rules.set_ra2_for_test(ra2);
+        let (mut sim, names) = houses(true, 2);
+        let owner = names[0];
+        let tracking = sim.houses.get_mut(&owner).unwrap().tracking_mut_for_test();
+        tracking.set_buildings_for_test(buildings);
+        tracking.set_economy_for_test(1, 1, 0);
+        // Past the 900 frames that hold a house attacked at frame 0 in state 3.
+        sim.session.set_binary_frame_for_test(1000);
+        *sim.scenario_rng = SimRng::answering(1, 7, 1);
+        building_strategy(
+            &mut sim,
+            &rules,
+            owner,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert_eq!(
+            sim.houses[&owner].strategy_emergency().all_to_hunt_bias(),
+            hunts,
+            "ra2 {ra2}, {buildings} buildings"
+        );
+    }
+}
+
 fn house(name: InternedId, side: i32) -> HouseState {
     HouseState::new(name, side, None, false, 0, 10)
 }
@@ -464,7 +498,7 @@ fn gsi_04_05_update_anger_nodes_wraps_and_selects_first_positive_eligible_peer()
         0,
         RulePolicy::stock_multiplayer(),
         false,
-        false,
+        None,
     );
     assert_eq!(houses[&owner].enemy_house(), Some(first));
 
@@ -482,7 +516,7 @@ fn gsi_04_05_update_anger_nodes_wraps_and_selects_first_positive_eligible_peer()
         5,
         RulePolicy::stock_multiplayer(),
         false,
-        false,
+        None,
     );
     assert_eq!(houses[&owner].grudge_scores()[&missing], missing_score);
     assert_eq!(
@@ -510,7 +544,7 @@ fn gsi_04_05_update_anger_nodes_wraps_and_selects_first_positive_eligible_peer()
         1,
         RulePolicy::stock_multiplayer(),
         false,
-        false,
+        None,
     );
     assert_eq!(houses[&owner].grudge_scores()[&first], i32::MIN);
     assert_eq!(houses[&owner].enemy_house(), Some(second));
@@ -524,7 +558,7 @@ fn gsi_04_05_update_anger_nodes_wraps_and_selects_first_positive_eligible_peer()
         5,
         RulePolicy::stock_multiplayer(),
         false,
-        false,
+        None,
     );
     assert!(!houses[&owner].grudge_scores().contains_key(&unregistered));
     assert_eq!(houses[&owner].enemy_house(), Some(second));
@@ -542,7 +576,7 @@ fn gsi_04_05_update_anger_nodes_wraps_and_selects_first_positive_eligible_peer()
         5,
         RulePolicy::stock_multiplayer(),
         false,
-        false,
+        None,
     );
     assert!(!houses[&owner].grudge_scores().contains_key(&owner));
     assert_eq!(houses[&owner].enemy_house(), None);
@@ -576,7 +610,7 @@ fn gsi_04_05_sparse_zero_updates_preserve_representation_and_rescan() {
         0,
         RulePolicy::stock_multiplayer(),
         false,
-        false,
+        None,
     );
     assert!(!houses[&owner].grudge_scores().contains_key(&first));
     assert_eq!(houses[&owner].enemy_house(), Some(second));
@@ -599,7 +633,7 @@ fn gsi_04_05_sparse_zero_updates_preserve_representation_and_rescan() {
         -5,
         RulePolicy::stock_multiplayer(),
         false,
-        false,
+        None,
     );
     assert_eq!(houses[&owner].grudge_scores().get(&first), Some(&0));
     assert_eq!(houses[&owner].enemy_house(), Some(second));
@@ -676,4 +710,401 @@ fn all_to_hunt_override_is_persistent_and_follows_designated_enemy() {
     house.set_enemy_house_for_test(None);
     assert_eq!(all_to_hunt_score_override(&house, bystander), None);
     assert!(house.strategy_emergency().all_to_hunt_bias());
+}
+
+fn ra2_enemy_oracle() -> &'static [Value] {
+    crate::test_fixture::json("tools/ra2_ai_oracle/enemy_search.json")["cases"]
+        .as_array()
+        .unwrap()
+}
+
+fn lepton_coord(value: &Value) -> [i32; 3] {
+    if value.is_null() {
+        return [0; 3];
+    }
+    [int(&value[0]), int(&value[1]), int(&value[2])]
+}
+
+/// game.exe's enemy search distances (`0x004E8A6E..0x004E8ACA`, executed
+/// from `0x004E8990`): every candidate's against the searching house's
+/// centre, the empty coordinate for a house without one.
+#[test]
+fn ra2_center_distances_match_native_execution() {
+    for row in ra2_enemy_oracle() {
+        let houses = row["houses"].as_array().unwrap();
+        let origin = lepton_coord(&houses[int(&row["own"]) as usize][0]);
+        for entry in row["distances"].as_array().unwrap() {
+            let peer = lepton_coord(&houses[int(&entry[0]) as usize][0]);
+            assert_eq!(
+                ra2_center_distance(origin, peer),
+                int(&entry[1]),
+                "{}: peer {}",
+                row["name"],
+                entry[0]
+            );
+        }
+    }
+}
+
+/// game.exe's enemy search (`0x004E8990..0x004E8AFC`) on houses whose
+/// centres are cell centres or none: the house that takes the anger point.
+#[test]
+fn ra2_enemy_search_matches_native_execution() {
+    let mut replayed = 0;
+    for row in ra2_enemy_oracle() {
+        let rows = row["houses"].as_array().unwrap();
+        let cells: Option<Vec<Option<(u16, u16)>>> = rows
+            .iter()
+            .map(|house| {
+                let coord = &house[0];
+                if coord.is_null() {
+                    return Some(None);
+                }
+                let [x, y, z] = lepton_coord(coord);
+                (x & 0xFF == 0x80 && y & 0xFF == 0x80 && z == 0)
+                    .then(|| Some(((x >> 8) as u16, (y >> 8) as u16)))
+            })
+            .collect();
+        let Some(cells) = cells else {
+            continue;
+        };
+        let (mut sim, names) = houses(true, cells.len());
+        for ((&name, house), cell) in names.iter().zip(rows).zip(&cells) {
+            let state = sim.houses.get_mut(&name).unwrap();
+            state.set_base_center_for_test(*cell);
+            state.set_multiplay_passive_for_test(flag(&house[1]));
+            state.set_is_defeated_for_test(flag(&house[2]));
+        }
+        let owner = names[int(&row["own"]) as usize];
+        pick_enemy(
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.houses,
+            owner,
+            false,
+            None,
+            true,
+        );
+        let native = row["enemy"].as_i64().map(|index| names[index as usize]);
+        assert_eq!(sim.houses[&owner].enemy_house(), native, "{}", row["name"]);
+        // `AINearestEnemy=` in RA2 mode measures the same distances; these
+        // houses have no allies to leave out.
+        let mut option = sim.houses.clone();
+        for &name in &names {
+            option.get_mut(&name).unwrap().forget_enemy();
+            option
+                .get_mut(&name)
+                .unwrap()
+                .grudge_scores_mut_for_test()
+                .clear();
+        }
+        pick_enemy(
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &mut option,
+            owner,
+            false,
+            Some(RA2_NEAREST),
+            true,
+        );
+        assert_eq!(
+            option[&owner].enemy_house(),
+            native,
+            "{}: option",
+            row["name"]
+        );
+        replayed += 1;
+    }
+    assert_eq!(replayed, 9, "every cell-centre case");
+}
+
+/// VERA's RA2 Mode lobby teams (game.exe's lobby has none): with a
+/// computer slot on a team, Computer_Paranoid stays off and game.exe's
+/// search passes the house's allies, so a computer next to its teammate
+/// still finds an enemy. Without teams, as in game.exe, the nearest house
+/// takes the anger point, ally or not.
+#[test]
+fn ra2_enemy_search_passes_allies_with_lobby_teams() {
+    for teams in [false, true] {
+        let (mut sim, names) = houses(true, 3);
+        for (&name, centre) in names.iter().zip([(10, 10), (10, 12), (20, 20)]) {
+            sim.houses
+                .get_mut(&name)
+                .unwrap()
+                .set_base_center_for_test(Some(centre));
+        }
+        let [owner, teammate, other] = names[..] else {
+            panic!("three houses");
+        };
+        let key = |id| sim.interner.resolve(id).to_string();
+        let (owner_key, teammate_key) = (key(owner), key(teammate));
+        sim.house_alliances_mut_for_test()
+            .insert(owner_key.clone(), BTreeSet::from([teammate_key.clone()]));
+        sim.house_alliances_mut_for_test()
+            .insert(teammate_key, BTreeSet::from([owner_key]));
+        if teams {
+            sim.session.set_computer_slot_has_team();
+        }
+        pick_enemy(
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.houses,
+            owner,
+            false,
+            None,
+            true,
+        );
+        let house = &sim.houses[&owner];
+        if teams {
+            assert_eq!(house.enemy_house(), Some(other));
+        } else {
+            assert_eq!(house.grudge_scores().get(&teammate), Some(&1));
+            assert_eq!(house.enemy_house(), None);
+        }
+    }
+}
+
+#[test]
+fn ra2_nearest_enemy_falls_back_to_the_modes_search_when_all_are_allies() {
+    for teams in [false, true] {
+        let (mut sim, names) = houses(true, 3);
+        let [owner, far, near] = names[..] else {
+            panic!("three houses")
+        };
+        for (&id, centre) in names.iter().zip([(10, 10), (40, 40), (10, 12)]) {
+            sim.houses
+                .get_mut(&id)
+                .unwrap()
+                .set_base_center_for_test(Some(centre));
+        }
+        let owner_name = sim.interner.resolve(owner).to_owned();
+        let allies = [far, near].map(|id| sim.interner.resolve(id).to_owned());
+        sim.house_alliances_mut_for_test()
+            .insert(owner_name, BTreeSet::from(allies));
+        if teams {
+            sim.session.set_computer_slot_has_team();
+        }
+        pick_enemy(
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.houses,
+            owner,
+            false,
+            Some(RA2_NEAREST),
+            true,
+        );
+        let house = &sim.houses[&owner];
+        assert_eq!(house.enemy_house(), None);
+        assert_eq!(house.grudge_scores().get(&far), None);
+        assert_eq!(house.grudge_scores().get(&near), (!teams).then_some(&1));
+    }
+}
+
+fn nearest_oracle() -> &'static Value {
+    crate::test_fixture::json("tools/ai_nearest_enemy_oracle.json")
+}
+
+fn optional_cell(value: &Value) -> Option<(u16, u16)> {
+    (!value.is_null()).then(|| cell(value))
+}
+
+/// A flat map large enough for the oracle's cells, with `ground`'s
+/// `[x, y, level, slope]` rows.
+fn nearest_grid(ground: &[Value]) -> crate::map::resolved_terrain::ResolvedTerrainGrid {
+    let mut grid = crate::map::resolved_terrain::test_flat_ground_grid(213);
+    for row in ground {
+        let cell = grid
+            .cell_mut_for_test(int(&row[0]) as u16, int(&row[1]) as u16)
+            .unwrap();
+        cell.level = int(&row[2]) as u8;
+        cell.slope_type = int(&row[3]) as u8;
+    }
+    grid
+}
+
+/// gamemd's enemy search with each candidate's own centre read
+/// (`0x004FD500..0x004FD723`, the three reads at `0x004FD63A`, `0x004FD649`
+/// and `0x004FD651` taken from the candidate), the distance VERA's
+/// `AINearestEnemy=` compares: every candidate's distance, the house the
+/// search angers, and the same house winning a tie of equal anger.
+#[test]
+fn ai_nearest_enemy_distances_match_the_intended_native_search() {
+    let oracle = nearest_oracle();
+    for row in &oracle["cell_10_10_heights"].as_array().unwrap()[..] {
+        let grid = nearest_grid(&[serde_json::json!([10, 10, row[0], row[1]])]);
+        let nearest = NearestEnemy {
+            terrain: Some(&grid),
+            ra2: false,
+        };
+        let (mut sim, names) = houses(true, 1);
+        let house = sim.houses.get_mut(&names[0]).unwrap();
+        house.set_base_center_for_test(Some((10, 10)));
+        assert_eq!(nearest.centre(house), [2688, 2688, int(&row[2])], "{row}");
+    }
+    for row in oracle["cases"].as_array().unwrap() {
+        let name = &row["name"];
+        let entries = row["houses"].as_array().unwrap();
+        let grid = nearest_grid(row["ground"].as_array().unwrap());
+        let nearest = NearestEnemy {
+            terrain: Some(&grid),
+            ra2: false,
+        };
+        let (mut sim, names) = houses(true, entries.len());
+        for (&id, entry) in names.iter().zip(entries) {
+            let house = sim.houses.get_mut(&id).unwrap();
+            house.set_base_center_for_test(optional_cell(&entry[0]));
+            house.set_alternate_base_center_for_test(optional_cell(&entry[1]).unwrap_or((0, 0)));
+            house.set_multiplay_passive_for_test(flag(&entry[2]));
+            house.set_is_defeated_for_test(flag(&entry[3]));
+        }
+        let owner = names[int(&row["own"]) as usize];
+        let origin = nearest.centre(&sim.houses[&owner]);
+        for entry in row["distances"].as_array().unwrap() {
+            let peer = &sim.houses[&names[int(&entry[0]) as usize]];
+            assert_eq!(
+                nearest.distance(origin, peer),
+                int(&entry[1]),
+                "{name}: peer {}",
+                entry[0]
+            );
+        }
+
+        let native = row["enemy"].as_i64().map(|index| names[index as usize]);
+        let mut searched = sim.houses.clone();
+        pick_enemy(
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &mut searched,
+            owner,
+            false,
+            Some(nearest),
+            false,
+        );
+        assert_eq!(searched[&owner].enemy_house(), native, "{name}: search");
+
+        // Equal anger against every house; the rescan skips no passive one.
+        let passive = entries.iter().any(|entry| flag(&entry[2]));
+        if let Some(native) = native.filter(|_| !passive) {
+            let mut tied = sim.houses.clone();
+            for &peer in &names {
+                if peer != owner {
+                    tied.get_mut(&owner)
+                        .unwrap()
+                        .grudge_scores_mut_for_test()
+                        .insert(peer, 5);
+                }
+            }
+            update_anger_nodes(
+                &mut tied,
+                &sim.house_alliances,
+                &sim.interner,
+                owner,
+                owner,
+                0,
+                RulePolicy::stock_multiplayer(),
+                false,
+                Some(nearest),
+            );
+            assert_eq!(
+                tied[&owner].enemy_house(),
+                Some(native),
+                "{name}: equal anger"
+            );
+        }
+    }
+}
+
+const RA2_NEAREST: NearestEnemy<'static> = NearestEnemy {
+    terrain: None,
+    ra2: true,
+};
+
+/// VERA `[General] AINearestEnemy=` in RA2 mode: game.exe's centres
+/// ([`HouseState::ra2_center_coord`], no alternate centre) and distances, with the
+/// option's own rules: allies are left out, and equal anger goes to the
+/// nearer house.
+#[test]
+fn ra2_ai_nearest_enemy_measures_game_exe_centres() {
+    let (mut sim, names) = houses(true, 4);
+    for (index, (centre, alternate)) in [
+        ((10, 10), (0, 0)),
+        // Nearest by its alternate centre, which RA2 has not.
+        ((40, 40), (11, 11)),
+        ((20, 20), (0, 0)),
+        // Nearest, and an ally.
+        ((10, 12), (0, 0)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let house = sim.houses.get_mut(&names[index]).unwrap();
+        house.set_base_center_for_test(Some(centre));
+        house.set_alternate_base_center_for_test(alternate);
+    }
+    let owner = names[0];
+    let owner_name = sim.interner.resolve(owner).to_string();
+    let ally = sim.interner.resolve(names[3]).to_string();
+    sim.house_alliances_mut_for_test()
+        .insert(owner_name, BTreeSet::from([ally]));
+    let origin = RA2_NEAREST.centre(&sim.houses[&owner]);
+    assert_eq!(
+        RA2_NEAREST.distance(origin, &sim.houses[&names[1]]),
+        ra2_center_distance(origin, sim.houses[&names[1]].ra2_center_coord())
+    );
+
+    let mut searched = sim.houses.clone();
+    pick_enemy(
+        &sim.interner,
+        &sim.session,
+        &sim.house_alliances,
+        &mut searched,
+        owner,
+        false,
+        Some(RA2_NEAREST),
+        true,
+    );
+    assert_eq!(searched[&owner].enemy_house(), Some(names[2]), "search");
+
+    let mut tied = sim.houses.clone();
+    for &peer in &names[1..] {
+        tied.get_mut(&owner)
+            .unwrap()
+            .grudge_scores_mut_for_test()
+            .insert(peer, 5);
+    }
+    update_anger_nodes(
+        &mut tied,
+        &sim.house_alliances,
+        &sim.interner,
+        owner,
+        owner,
+        0,
+        RulePolicy::stock_multiplayer(),
+        false,
+        Some(RA2_NEAREST),
+    );
+    assert_eq!(tied[&owner].enemy_house(), Some(names[2]), "equal anger");
+
+    // Without a base centre of its own (an alternate one only) the house
+    // does not search.
+    let mut alone = sim.houses.clone();
+    let house = alone.get_mut(&owner).unwrap();
+    house.set_base_center_for_test(None);
+    house.set_alternate_base_center_for_test((10, 10));
+    pick_enemy(
+        &sim.interner,
+        &sim.session,
+        &sim.house_alliances,
+        &mut alone,
+        owner,
+        false,
+        Some(RA2_NEAREST),
+        true,
+    );
+    assert_eq!(alone[&owner].enemy_house(), None, "no centre");
 }

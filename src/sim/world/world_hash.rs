@@ -136,7 +136,12 @@ impl Simulation {
                 digest(|h| {
                     let entities: Vec<_> = self.substrate.entities.values().collect();
                     Self::hash_entities(
-                        &entity_digests(&self.substrate.entities, &self.session, &entities),
+                        &entity_digests(
+                            &self.substrate.entities,
+                            &self.bombs,
+                            &self.session,
+                            &entities,
+                        ),
                         h,
                     )
                 }),
@@ -368,7 +373,12 @@ impl Simulation {
         parallel::alongside(
             || {
                 entity_digests =
-                    self::entity_digests(&self.substrate.entities, &self.session, &entities);
+                    self::entity_digests(
+                        &self.substrate.entities,
+                        &self.bombs,
+                        &self.session,
+                        &entities,
+                    );
                 cells_or_entities_retain_dummy =
                     cells_anchor_dummy(self.map.resolved_terrain.as_ref())
                         || entities_target_dummy(self.map.resolved_terrain.as_ref(), &entities);
@@ -1052,6 +1062,26 @@ fn hash_houses(session: &ScenarioSession, houses: &Houses, hasher: &mut impl Has
             house.player_control().hash(hasher);
         }
         (house.difficulty() as i32).hash(hasher);
+        // VERA AI (docs/en/vera-ai.md): tagged only off Original AI, so a world
+        // without it hashes as before.
+        if house.ai_profile() != crate::rules::vera_ai::AiProfile::Original {
+            b"house-vera-ai-v1".hash(hasher);
+        }
+        // Include the controller from launch, so a pre-commander replay
+        // with Brutal VERA seats is caught by the startup hash check.
+        if let Some(commander) = house.vera_commander() {
+            b"house-vera-commander-v1".hash(hasher);
+            if house.commander_uses_player_rules(session.rule_policy()) {
+                b"vera-commander-player-rules-v1".hash(hasher);
+            }
+            commander.hash(hasher);
+        }
+        // A sim-bench handicap (docs/en/vera-ai.md): no game a player starts
+        // sets one.
+        if house.bench_handicap() != crate::sim::house_state::BenchHandicap::default() {
+            b"house-bench-handicap-v1".hash(hasher);
+            house.bench_handicap().hash(hasher);
+        }
         house.rof_bias().bits().hash(hasher);
         house.is_defeated().hash(hasher);
         if house.is_to_die() {
@@ -1467,6 +1497,7 @@ fn hash_super_weapons(
 /// spread over threads in large worlds.
 fn entity_digests(
     entity_store: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     session: &ScenarioSession,
     entities: &[&GameEntity],
 ) -> Vec<u64> {
@@ -1488,7 +1519,7 @@ fn entity_digests(
         &entities,
         entities.len() >= 4096,
         |&(entity, owed), hasher| {
-            hash_entity_owed(entity, frame, owed, hasher);
+            hash_entity_owed(entity, bombs, frame, owed, hasher);
             if network {
                 entity.seldom.discovery.hash_network(hasher);
             }

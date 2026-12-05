@@ -14,7 +14,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use super::canvas::{Canvas, Field, Picture, Place, Resource, Tile, WorldRect, tiles};
 use super::{MapPictureRequest, PictureArea, placement};
-use crate::app::AppState;
+use crate::app::loading::pump::LoadingRequest;
 use crate::app::presentation::render::GameRenderOutput;
 use crate::map::map_file::MapHeader;
 use crate::map::preview::DecodedPreview;
@@ -78,15 +78,17 @@ impl MapPictureSession {
         FRAME
     }
 
-    /// Check the map is the one asked for, then start loading it.
-    pub(crate) fn prepare_state(&mut self, state: &mut AppState) -> Result<()> {
-        let config = state
-            .platform
-            .game_config
-            .as_ref()
-            .context("VERA20k has no game folder")?;
-        let assets = state
-            .process_assets
+    /// Check the map is the one asked for, and the Battle that loads it, for
+    /// the hidden run to start ([`crate::app::hidden_run`]).
+    pub(crate) fn prepare(
+        &mut self,
+        platform: &mut crate::app::PlatformState,
+        config: &crate::app::config::Config,
+        maps: &crate::app::maps::Maps,
+        process_assets: &mut crate::app::process_assets::ProcessAssets,
+    ) -> Result<LoadingRequest> {
+        let config = config.game_config().context("VERA20k has no game folder")?;
+        let assets = process_assets
             .manager()
             .context("the game's archives are not loaded")?;
         let loaded = crate::map::source::load_map_ini_by_name_or_path_with_assets(
@@ -119,13 +121,13 @@ impl MapPictureSession {
 
         let mut session = crate::app::initialize::quickplay_launch_session(
             self.request.map.clone(),
-            &state.frontend.skirmish_modes,
+            maps.modes(),
         )
         .context("the game has no Battle mode")?;
         session.options.shroud = false;
         session.options.fog_of_war = false;
         crate::app::frontend::skirmish_session::prepare_external_skirmish_countries(
-            &mut state.process_assets,
+            process_assets,
             &session,
         );
         // A fixed seed, so a map always gets the same picture.
@@ -134,14 +136,8 @@ impl MapPictureSession {
             source: crate::app::match_bootstrap::MatchSeedSource::Controlled,
             seed_authority_certifying: false,
         };
-        state.platform.capture_presentation.map_picture = true;
-        crate::app::loading::pump::begin_loading(
-            state,
-            crate::app::loading::pump::LoadingRequest::unverified_legacy_skirmish(session, seed),
-        );
-        state.match_state.input.zoom_level = 1.0;
-        state.match_state.input.zoom_target = 1.0;
-        Ok(())
+        platform.capture.start_map_picture();
+        Ok(LoadingRequest::unverified_legacy_skirmish(session, seed))
     }
 
     /// Wait for the battle, then put the camera where the next frame goes.
@@ -151,7 +147,7 @@ impl MapPictureSession {
         renderer: &crate::app::renderer_state::RendererState,
         screen: &GameScreen,
         match_state: &mut crate::app::match_runtime::state::MatchState,
-        persistence: &crate::app::persistence::PersistenceState,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     ) -> Result<()> {
         ensure!(self.outcome.is_none(), "the map picture already ended");
         ensure!(
@@ -166,7 +162,7 @@ impl MapPictureSession {
             _ => bail!("{} did not load", self.request.map),
         }
         if self.plan.is_none() {
-            self.plan = Some(self.plan(platform, renderer, screen, match_state, persistence)?);
+            self.plan = Some(self.plan(platform, renderer, screen, match_state, settings)?);
             // The battle starts with the cursor at the battlefield's centre
             // (`loading::transitions`); it rests on the sidebar instead,
             // outside every frame's battlefield.
@@ -188,7 +184,7 @@ impl MapPictureSession {
             platform,
             renderer,
             match_state,
-            persistence,
+            settings,
             width,
             height,
         );
@@ -205,7 +201,7 @@ impl MapPictureSession {
         renderer: &crate::app::renderer_state::RendererState,
         screen: &GameScreen,
         match_state: &crate::app::match_runtime::state::MatchState,
-        persistence: &crate::app::persistence::PersistenceState,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     ) -> Result<Plan> {
         let view = crate::app::input::camera::tactical_view_area(&match_state.sim_runtime)
             .and_then(WorldRect::of_view_area)
@@ -231,7 +227,7 @@ impl MapPictureSession {
             renderer,
             screen,
             &match_state.match_presentation,
-            persistence,
+            settings,
         );
         let tiles = tiles(area, battlefield);
         let canvas = Canvas::new(area, largest).context("the picture's area is empty")?;
@@ -315,8 +311,8 @@ impl MapPictureSession {
     pub(crate) fn complete_after_readback(
         &mut self,
         renderer: &crate::app::renderer_state::RendererState,
-        frontend: &crate::app::frontend::state::FrontendState,
         match_state: &crate::app::match_runtime::state::MatchState,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         process_assets: &crate::app::process_assets::ProcessAssets,
         format: wgpu::TextureFormat,
         pixels: &[u8],
@@ -346,7 +342,7 @@ impl MapPictureSession {
             plan.tiles[self.next_tile].fills,
             camera,
             pixels,
-            renderer.gpu.config.width,
+            renderer.gpu.config().width,
             plan.battlefield,
         );
         self.next_tile += 1;
@@ -368,7 +364,7 @@ impl MapPictureSession {
                 let (place, shape) = self.preview_place(&picture, &candidates, fallback);
                 // Marked after the match, which compares the map's own
                 // preview with the battlefield as drawn.
-                picture.mark_fields(&resource_fields(frontend, match_state));
+                picture.mark_fields(&resource_fields(match_state, overlay_registry));
                 picture
                     .part(place, shape, self.request.max_size)
                     .context("the picture shows nothing of its place")?
@@ -415,8 +411,8 @@ impl MapPictureSession {
 /// Each ore and gem cell the map starts with, as the radar tells them apart,
 /// at its centre on the terrain.
 fn resource_fields(
-    frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> Vec<Field> {
     use crate::render::radar::minimap::{OverlayClassification, overlay_classification};
     let Some(view) = match_state.sim_view() else {
@@ -425,7 +421,7 @@ fn resource_fields(
     let (Some(overlays), Some(terrain)) = (view.overlay_grid(), view.resolved_terrain()) else {
         return Vec::new();
     };
-    let registry = crate::app::state::active_overlay_registry(frontend, match_state);
+    let registry = overlay_registry;
     let (sub_x, sub_y) = crate::util::lepton::subcell_lepton_offset(None);
     overlays
         .iter_occupied()

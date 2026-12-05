@@ -659,8 +659,7 @@ fn the_repair_step_keeps_signed_adds_and_the_live_strength() {
         building.estimated_health = EstimatedHealth::from_raw(estimate);
         building.building.repairing.set_for_test(true);
         sim.substrate.entities.insert(building);
-        production::update_repair_and_power(
-            &mut sim,
+        sim.update_repair_and_power(
             &rules,
             1,
             None,
@@ -713,8 +712,7 @@ fn ares_broke_human_repair_stays_on_without_repair_stop() {
         );
         building.building.repairing.set_for_test(true);
         sim.substrate.entities.insert(building);
-        production::update_repair_and_power(
-            &mut sim,
+        sim.update_repair_and_power(
             &rules,
             1,
             None,

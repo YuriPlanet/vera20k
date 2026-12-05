@@ -9,6 +9,7 @@ use super::{
     wire,
 };
 use crate::app::shell_network_setup::NetworkSetupEvent;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
 use crate::i18n::tr;
 use crate::ui::wol_account::AccountSuccess;
@@ -24,19 +25,33 @@ pub(super) fn apply_response(
     service: &mut LiveService,
     response: http::Response,
 ) {
+    let mut lobby_event = None;
     match response {
         response @ (http::Response::MapChunk { .. }
+        | http::Response::OfficialRulesPack { .. }
         | http::Response::MapUploadPrepared { .. }
         | http::Response::MapUploaded { .. }
         | http::Response::CachedMap { .. }
         | http::Response::MapInstalled { .. }
         | http::Response::MapFailure { .. }
         | http::Response::MapPending { .. }) => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             maps::response(
+                &mut state.shell_art,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &mut state.maps,
                 &state.platform,
+                &state.config,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 service,
                 response,
@@ -81,6 +96,7 @@ pub(super) fn apply_response(
             sign_in_token,
             lobby_visits,
             campaign_rooms,
+            official_rulesets,
         } if attempt == service.auth_attempt
             && state.frontend.wol.as_ref().is_some_and(|visit| {
                 matches!(
@@ -91,24 +107,23 @@ pub(super) fn apply_response(
         {
             // The wait may have ended before its queued CancelWait reaches the worker.
             // Only a still-awaited session can set the current name or saved credentials.
+            let password = std::mem::take(&mut state.frontend.wol_account.password);
             if !generated_guest {
+                if !password.is_empty() {
+                    crate::util::android_credentials::save(&nickname, &password);
+                }
                 if let Some(token) = sign_in_token {
                     remember_sign_in(
-                        settings_dir(state.platform.game_config.as_ref()),
+                        settings_dir(state.config.game_config()),
                         service,
                         &nickname,
                         token,
                     );
                 }
-                remember_online_name(
-                    state.platform.game_config.as_ref(),
-                    &mut state.persistence.options_profile,
-                    &nickname,
-                );
+                remember_online_name(state.config.game_config(), &mut state.settings, &nickname);
             }
             service.player_id = player_id;
             state.frontend.wol_account.nickname = nickname;
-            state.frontend.wol_account.password.clear();
             // The operator's welcome is the only one: the game has none of its own.
             let motd = motd
                 .filter(|motd| !motd.trim().is_empty())
@@ -119,6 +134,7 @@ pub(super) fn apply_response(
                     motd,
                     lobby_visits,
                     campaign_rooms,
+                    official_rulesets,
                 })),
             );
         }
@@ -140,7 +156,7 @@ pub(super) fn apply_response(
             bad_credential,
         } if attempt == service.auth_attempt => {
             if bad_credential && service.signing_in_remembered {
-                forget_sign_in(settings_dir(state.platform.game_config.as_ref()), service);
+                forget_sign_in(settings_dir(state.config.game_config()), service);
             }
             state.frontend.wol_account.password.clear();
             service_event(state, WolServiceEvent::Login(Err(0)));
@@ -149,11 +165,24 @@ pub(super) fn apply_response(
                 &state.platform.window,
                 &message,
             ) {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 notice(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     &message,
                 );
@@ -170,28 +199,54 @@ pub(super) fn apply_response(
                 &state.platform.window,
                 &text,
             ) {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 notice(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     &text,
                 );
             }
-            lobby_says_outdated(&mut state.frontend);
+            lobby_says_outdated(&mut state.frontend, state.external_launch.is_external());
         }
         http::Response::Outdated { message } => {
             if let Some(text) = service.outdated_notice(message.as_deref()) {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 notice(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     &text,
                 );
-                lobby_says_outdated(&mut state.frontend);
+                lobby_says_outdated(&mut state.frontend, state.external_launch.is_external());
             }
         }
         http::Response::Channels(list) => service_event(
@@ -202,10 +257,23 @@ pub(super) fn apply_response(
             },
         ),
         http::Response::WatchListFailed => {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             super::lobby::watch_list_refresh(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
                 &state.match_state,
+                rules,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 super::lobby::WatchListRefresh::Failed,
             );
@@ -224,9 +292,10 @@ pub(super) fn apply_response(
                 service.take_legacy_refusal(id, watches, || {
                     options(
                         &state.frontend,
-                        state.platform.game_config.as_ref(),
+                        state.config.game_config(),
                         &state.match_state,
                         &state.process_assets,
+                        &state.random,
                     )
                     .ok()
                     .map(|room| json!(room))
@@ -250,11 +319,24 @@ pub(super) fn apply_response(
                     .as_mut()
                     .is_some_and(|room| room.stop_legacy_watching())
                 {
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     notice(
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
+                        rules,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         &tr("VERA:WatchingNotTaken"),
                     );
@@ -264,11 +346,24 @@ pub(super) fn apply_response(
                         &mut state.match_state.session,
                     )
                 {
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     notice(
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
+                        rules,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         &tr(key),
                     );
@@ -294,35 +389,39 @@ pub(super) fn apply_response(
                 } else {
                     super::lobby::WatchListRefresh::Unsupported
                 };
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 super::lobby::watch_list_refresh(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     refresh,
                 );
             }
         }
         http::Response::Event(event) => {
-            // The reason goes in the log: a guest who sees too little of the
-            // host's room can only tell from it which check refused it.
-            if let Err(error) = apply_event(state, service, &event.kind, event.payload) {
-                log::warn!(
-                    "Online lobby update rejected: kind={}: {error:#}",
-                    event.kind
-                );
-                notice(
-                    &mut state.frontend,
-                    &state.platform.window,
-                    &state.match_state,
-                    &state.process_assets,
-                    &state.renderer,
-                    &tr("VERA:InvalidLobbyUpdate"),
-                );
-            }
+            lobby_event = Some((event.kind, event.payload));
         }
         http::Response::CommandCompleted { id, operation } => match operation {
-            "options" if service.is_room_publication(id) => service.room.published_options = None,
+            "options" => {
+                if let Some(payload) =
+                    service.complete_room_publication(id, &state.match_state.session)
+                {
+                    lobby_event = Some(("options".to_owned(), payload));
+                }
+            }
             "finish" => service.finish_completed(id),
             "leave" => service.leave_completed(id),
             "logout" => service.logout_completed(id),
@@ -348,10 +447,23 @@ pub(super) fn apply_response(
                         // Acknowledge cleanup before binding another attempt.
                         service.begin_leave(Instant::now());
                     }
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     let step = super::lobby::online_request_failed(
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &state.maps,
                         &state.match_state,
+                        rules,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         id,
                         failure.wol_code(),
@@ -362,12 +474,25 @@ pub(super) fn apply_response(
                 }
             }
             // VERA: a refused visit leaves the player in their room
-            // (docs/lobby-protocol.md "Visiting the lobby").
+            // (docs/en/lobby-protocol.md "Visiting the lobby").
             "visit_lobby" => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let step = super::lobby::online_request_failed(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     id,
                     failure.wol_code(),
@@ -379,10 +504,23 @@ pub(super) fn apply_response(
             // A watch joins no room, so nothing needs leaving; a place it
             // took anyway frees itself once its grant runs out.
             "watch" => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let step = super::lobby::online_request_failed(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     id,
                     failure.wol_code(),
@@ -402,6 +540,7 @@ pub(super) fn apply_response(
                 service.start_preparation = None;
                 fail_start(state, &tr("VERA:SettingsNotPublished"));
             }
+            "options" if service.note_room_options_failure(id, failure, Instant::now()) => {}
             "options"
                 if failure == http::CommandFailure::InvalidOptions
                     && service.is_room_publication(id)
@@ -410,11 +549,24 @@ pub(super) fn apply_response(
                 if let Some(visit) = state.frontend.wol.as_mut() {
                     visit.lobby_campaign_rooms = false;
                 }
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 notice(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     &tr("VERA:CampaignRoomOnlineUnsupported"),
                 );
@@ -428,20 +580,46 @@ pub(super) fn apply_response(
                 {
                     // The newest room options first: a lobby from before them
                     // lists matches, so the capability check below cannot tell.
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     notice(
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
+                        rules,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         &tr(key),
                     );
                 } else if service.is_room_publication(id) {
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     notice(
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
+                        rules,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         &tr("VERA:OnlineRequestRefused"),
                     );
@@ -460,11 +638,24 @@ pub(super) fn apply_response(
             {
                 service.room.pending_choices = None;
                 restore_accepted_options(state, service);
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 notice(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     &tr("VERA:ChoicesRefused"),
                 );
@@ -507,18 +698,41 @@ pub(super) fn apply_response(
                     .is_some_and(|finish| finish.request_id == id && finish.failures == 0);
                 if service.finish_failed(id, failure, Instant::now()) {
                     // No room comes back: the waiting runner goes to the lobby.
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     super::lobby::room_refused(
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &state.maps,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                     );
                 } else if first_failure && failure != http::CommandFailure::AlreadyFinished {
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     notice(
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
+                        rules,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         &tr("VERA:FinishingPreviousMatch"),
                     );
@@ -529,48 +743,100 @@ pub(super) fn apply_response(
             "ladder" => {}
             // The match ended for its players: the watcher plays on to the
             // end of the stream with the grant it holds, which outlasts the
-            // delay (docs/lobby-protocol.md "Watching").
+            // delay (docs/en/lobby-protocol.md "Watching").
             "renew_watch" if failure != http::CommandFailure::Retryable => {
                 service.relay_renewal_due = None;
             }
             "renew_watch" | "unwatch" => {}
             "relay_ready" | "latency_ready" => {
                 if !service.report_failed(id, failure, Instant::now()) {
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     notice(
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
+                        rules,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         &tr("VERA:OnlineRequestRefused"),
                     );
                 }
             }
-            _ => notice(
-                &mut state.frontend,
-                &state.platform.window,
-                &state.match_state,
-                &state.process_assets,
-                &state.renderer,
-                &tr("VERA:OnlineRequestRefused"),
-            ),
+            _ => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
+                notice(
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
+                    &state.platform.window,
+                    &state.match_state,
+                    rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &state.renderer,
+                    &tr("VERA:OnlineRequestRefused"),
+                )
+            }
         },
         http::Response::Translated { id, outcome } => {
             if let Some((line, target, reply)) =
                 service.translations.reply(id, outcome, Instant::now())
             {
+                let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 super::translation::show(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.platform,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     &state.diag,
-                    &mut state.audio.sfx_player,
-                    &state.persistence,
+                    &mut sounds,
+                    &state.settings,
                     line,
                     target,
                     &reply,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
             }
         }
@@ -578,8 +844,9 @@ pub(super) fn apply_response(
             if let Ok(AccountSuccess::Deleted(name)) = &answer {
                 forget_deleted_account(
                     &mut state.frontend,
-                    state.platform.game_config.as_ref(),
-                    &mut state.persistence.options_profile,
+                    &mut state.dialogs,
+                    state.config.game_config(),
+                    &mut state.settings,
                     &service.lobby,
                     name,
                 );
@@ -593,35 +860,83 @@ pub(super) fn apply_response(
                 service_event(state, WolServiceEvent::Account(answer));
             }
         }
-        http::Response::Failure(label) => notice(
-            &mut state.frontend,
-            &state.platform.window,
-            &state.match_state,
-            &state.process_assets,
-            &state.renderer,
-            &tr(label),
-        ),
-        http::Response::LobbyUnreachable => notice(
-            &mut state.frontend,
-            &state.platform.window,
-            &state.match_state,
-            &state.process_assets,
-            &state.renderer,
-            &tr("VERA:OnlineNotResponding"),
-        ),
-        http::Response::LobbyReachable => notice(
-            &mut state.frontend,
-            &state.platform.window,
-            &state.match_state,
-            &state.process_assets,
-            &state.renderer,
-            &tr("VERA:OnlineRespondingAgain"),
-        ),
+        http::Response::Failure(label) => {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
+            notice(
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &state.platform.window,
+                &state.match_state,
+                rules,
+                &state.process_assets,
+                &state.strings,
+                &state.renderer,
+                &tr(label),
+            )
+        }
+        http::Response::LobbyUnreachable => {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
+            notice(
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &state.platform.window,
+                &state.match_state,
+                rules,
+                &state.process_assets,
+                &state.strings,
+                &state.renderer,
+                &tr("VERA:OnlineNotResponding"),
+            )
+        }
+        http::Response::LobbyReachable => {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
+            notice(
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &state.platform.window,
+                &state.match_state,
+                rules,
+                &state.process_assets,
+                &state.strings,
+                &state.renderer,
+                &tr("VERA:OnlineRespondingAgain"),
+            )
+        }
         http::Response::LobbyLost => {
             // A match keeps its relay through a lobby outage; this asks
             // again after it.
             if super::in_match(state.frontend.wol.as_ref())
-                || crate::app::loading::pump::network_loading_active(&state.frontend)
+                || crate::app::loading::pump::network_loading_active(
+                    &state.frontend.screen,
+                    &state.loading,
+                )
             {
                 return;
             }
@@ -650,16 +965,30 @@ pub(super) fn apply_response(
             if !super::lobby::replace_box_body(state.frontend.wol.as_mut(), &text)
                 && !super::service::show_text_box(
                     &mut state.frontend,
+                    &mut state.dialogs,
                     &state.platform.window,
-                    &state.process_assets,
+                    &state.strings,
                     &text,
                 )
             {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 notice(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     &text,
                 );
@@ -697,6 +1026,34 @@ pub(super) fn apply_response(
         | http::Response::LoginFailed { .. }
         | http::Response::UpgradeRequired { .. }
         | http::Response::SignInRefused { .. } => {}
+    }
+    if let Some((kind, payload)) = lobby_event {
+        // The reason goes in the log: a guest who sees too little of the
+        // host's room can only tell from it which check refused it.
+        if let Err(error) = apply_event(state, service, &kind, payload) {
+            log::warn!("Online lobby update rejected: kind={kind}: {error:#}");
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
+            notice(
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &state.platform.window,
+                &state.match_state,
+                rules,
+                &state.process_assets,
+                &state.strings,
+                &state.renderer,
+                &tr("VERA:InvalidLobbyUpdate"),
+            );
+        }
     }
 }
 
@@ -774,7 +1131,7 @@ impl Chat {
 
     /// VERA: the lobby's line that a player's game differs from the host's,
     /// which no match between them can start with: another version, build or
-    /// rules (docs/lobby-protocol.md). The room shows it red
+    /// rules (docs/en/lobby-protocol.md). The room shows it red
     /// (`wol_chat::WARNING_COLOR`).
     pub(super) fn warns_of_other_game(&self) -> bool {
         self.says_any(&[
@@ -932,7 +1289,7 @@ pub(super) fn decode_watch_grant(
 }
 
 /// A spawn.ini `[Relay]` section carries the same `game_started` grant fields
-/// (docs/spawn.md); admit it through the lobby's own decoder.
+/// (docs/en/spawn.md); admit it through the lobby's own decoder.
 pub(crate) fn decode_external_relay_grant(
     address: SocketAddrV4,
     ticket: String,

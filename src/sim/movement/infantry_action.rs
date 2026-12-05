@@ -37,8 +37,10 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::deploy::infantry_deploy_completion;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -308,8 +310,12 @@ pub(crate) fn foot_play_idle_animation(
 impl Simulation {
     /// `InfantryClass::Do_Action` 0x0051D6F0 for `requested` with the
     /// caller's `force` and a random-frame argument 0, as the class's own
-    /// receivers request it. Answers whether the action was accepted.
-    #[cfg(any(test, feature = "test-support"))]
+    /// receivers request it. Answers whether the action was accepted. Out
+    /// of line: the applier's
+    /// [`CallFollowUp::PendingDeploy`](crate::sim::world::CallFollowUp::PendingDeploy)
+    /// arm calls it, whose frame the 2 MB Tag chain test bounds in
+    /// unoptimized builds.
+    #[inline(never)]
     pub(crate) fn infantry_do_action(
         &mut self,
         id: u64,
@@ -1171,7 +1177,34 @@ impl Simulation {
                     false
                 }
                 DO_DEPLOY | 31 => {
-                    let completion = self.infantry_deploy_completion(id, doing, rules, effects);
+                    let completion = infantry_deploy_completion(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.debug_tools,
+                        &self.object_placement_scope,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &self.team_script_vm,
+                        &self.houses,
+                        &self.map,
+                        &self.ares_firestorm,
+                        &self.trigger_runtime,
+                        id,
+                        doing,
+                        rules,
+                    );
+                    // Wasm module `Deployed` (1 deployed, 0 undeployed).
+                    if let Ok(deployed) = completion {
+                        let event = ModuleEvent::deployed(id, None, deployed);
+                        self.raise_module_event(rules, effects, event);
+                    }
                     self.apply_call_follow_ups(rules, effects);
                     if let Err(cause) = completion {
                         log::debug!("infantry {id} deployment completion: {cause}");

@@ -251,6 +251,15 @@ impl BasePlanState {
         }
     }
 
+    /// VERA improvement: node `index` found no place to stand; VERA AI's
+    /// commander counts it, so it stops asking for that building sooner
+    /// (docs/en/vera-ai.md).
+    pub(crate) fn count_failed_site(&mut self, index: usize) {
+        if let Some(node) = self.nodes.get_mut(index) {
+            node.retry_count = node.retry_count.saturating_add(1);
+        }
+    }
+
     /// Count a try-later exit against node `index` (`0x0042F380` returns the
     /// incremented signed count); a nonzero mode drops the node once the count
     /// exceeds `maximum_failures` (`0x00445249..0x004452C3`, the ordered
@@ -284,6 +293,38 @@ impl BasePlanState {
     pub(crate) fn remove(&mut self, index: usize) {
         if index < self.nodes.len() {
             self.nodes.remove(index);
+        }
+    }
+
+    /// VERA improvement: node `index` moves to the end, the nodes after it
+    /// shifting down; nothing past the end. A VERA AI house's extra war
+    /// factory that found no site waits there
+    /// (`ai_base_building::forget_failed_site`).
+    pub(crate) fn move_to_end(&mut self, index: usize) {
+        if index < self.nodes.len() {
+            let node = self.nodes.remove(index);
+            self.nodes.push(node);
+        }
+    }
+
+    /// VERA improvement: the unbuilt nodes of the types `wanted` admits whose
+    /// sites failed `tries` times or more start counting again, so VERA AI's
+    /// commander gives them another try (docs/en/vera-ai.md).
+    pub(crate) fn forgive_failed_sites(&mut self, tries: i32, wanted: impl Fn(i32) -> bool) {
+        for node in &mut self.nodes {
+            if !node.filled && node.retry_count >= tries && wanted(node.type_or_control) {
+                node.retry_count = 0;
+            }
+        }
+    }
+
+    /// VERA improvement: node `from` moves to `to` (before it), the nodes
+    /// between shifting up; VERA AI's commander moves a building it needs
+    /// sooner ahead (docs/en/vera-ai.md). Nothing past the end.
+    pub(crate) fn move_ahead(&mut self, from: usize, to: usize) {
+        if to < from && from < self.nodes.len() {
+            let node = self.nodes.remove(from);
+            self.nodes.insert(to, node);
         }
     }
 
@@ -481,5 +522,40 @@ mod tests {
         assert!(!wrapping.count_placement_failure(0, replacement, 3));
         assert_eq!(wrapping.nodes[0].retry_count, i32::MIN);
         assert!(!wrapping.count_placement_failure(99, replacement, 3));
+    }
+
+    #[test]
+    fn vera_commander_forgives_only_the_failed_unbuilt_nodes_it_wants() {
+        let mut plan = BasePlanState {
+            percent_built: 0,
+            nodes: vec![
+                node(4, 10, 10, false, 2),
+                node(4, 12, 10, true, 5),
+                node(4, 14, 10, false, 1),
+                node(7, 16, 10, false, 3),
+                node(-3, 0, 0, false, 9),
+            ],
+        };
+        plan.forgive_failed_sites(2, |index| index == 4);
+        let retries: Vec<i32> = plan.nodes.iter().map(|node| node.retry_count).collect();
+        // A failed unbuilt refinery starts over; a built one, one that failed
+        // less, another type and a control node keep their counts.
+        assert_eq!(retries, vec![0, 5, 1, 3, 9]);
+    }
+
+    #[test]
+    fn vera_commander_moves_a_node_ahead_keeping_the_rest_in_order() {
+        let mut plan = BasePlanState {
+            percent_built: 0,
+            nodes: vec![node(1, 1, 1, false, 0), node(2, 2, 2, false, 0), node(3, 3, 3, false, 0)],
+        };
+        plan.move_ahead(2, 0);
+        let order: Vec<i32> = plan.nodes.iter().map(|node| node.type_or_control).collect();
+        assert_eq!(order, vec![3, 1, 2]);
+        // Backwards or past the end changes nothing.
+        plan.move_ahead(0, 2);
+        plan.move_ahead(9, 0);
+        let order: Vec<i32> = plan.nodes.iter().map(|node| node.type_or_control).collect();
+        assert_eq!(order, vec![3, 1, 2]);
     }
 }

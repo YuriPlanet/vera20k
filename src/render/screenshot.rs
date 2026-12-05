@@ -74,8 +74,10 @@ impl<T> PresentedFrameSlots<T> {
 /// Last cursor-free composition committed to successful presentation.
 #[derive(Default)]
 pub(crate) struct PresentedFrameCache {
-    // Shell draw lists borrow their source atlases while this derived GPU cache
-    // is staged. Keep this presentation-only mutation inside its single owner.
+    // A `RefCell`: the shell composition stages it through the
+    // `&RendererState` every shell page's paint holds, while the page's draw
+    // lists borrow their source atlases from the same state. Keep this
+    // presentation-only mutation inside its single owner.
     state: RefCell<PresentedFrameCacheState>,
 }
 
@@ -359,7 +361,7 @@ impl PresentedFrameCache {
 
 impl PresentedFrameCacheState {
     /// The retained composition is a match frame at the window's pixels (the
-    /// frame's rect there, `docs/zoom-one-pass.md`) or an active-game shell's
+    /// frame's rect there, `docs/en/zoom-one-pass.md`) or an active-game shell's
     /// at frame pixels. Into a `frame` the cache's own size it is copied.
     /// Into the whole client it goes through the zoom pass: a match
     /// composition between the bars (`UpscalePass::present`), a shell's

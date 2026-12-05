@@ -13,6 +13,7 @@ use crate::map::map_file::MapFile;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::waypoints::Waypoint;
 use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
@@ -72,6 +73,13 @@ pub struct NormalizedSkirmishSlot {
     /// (native behaviour, no clips) or to `none`, and
     /// [`crate::rules::personality::personality_for_house`] does the rest.
     pub commander: Option<String>,
+    /// VERA AI: a computer slot the launch seats as Original AI
+    /// ([`crate::skirmish_launch::SkirmishLaunchSession::original_ai_slots`]);
+    /// every other computer slot plays the match's choice
+    /// (`[General] VeraAI=`). Always false for a human.
+    pub original_ai: bool,
+    /// A replay or comparison may seat the earlier VERA team AI.
+    pub(crate) previous_vera: bool,
 }
 
 /// One human controlling a launch House.
@@ -912,6 +920,8 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
             handle: Some(human.name.clone()),
             difficulty: HouseDifficulty::Normal,
             commander: None,
+            original_ai: false,
+            previous_vera: false,
         });
     }
     for (leader, controller) in members {
@@ -936,6 +946,10 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
             difficulty: HouseDifficulty::from_native(opponent.difficulty.as_i32())
                 .expect("native AI difficulty"),
             commander: None,
+            original_ai: session.original_ai_slots.contains(&opponent.raw_slot_index),
+            previous_vera: session
+                .previous_vera_slots
+                .contains(&opponent.raw_slot_index),
         });
     }
     slots
@@ -949,9 +963,17 @@ pub fn populate_special_houses(sim: &mut Simulation, house_roster: &HouseRoster,
             .find(|house| house.name.eq_ignore_ascii_case(special_name));
         let name = definition.map_or(special_name, |house| house.name.as_str());
         let name_id = sim.interner.intern(name);
-        let country_name = definition
-            .and_then(|house| house.country.as_deref())
-            .unwrap_or(special_name);
+        // CreateHouses builds each from its own HouseType,
+        // `HouseTypeClass::FindIndexOfName @ 0x005117D0` of the literals
+        // "Neutral" (`0x006882E6`) and "Special" (`0x00688338`), never from
+        // the map. A map House's `Country=` is read only by the campaign
+        // reader (`HouseClass::Read_INI`, `0x005009FD`). Survival maps name
+        // `Country=Russians` in their `[Neutral]`: built as Russians, the
+        // House took that name, so the map's Neutral objects found no owner
+        // and were never placed, and the empty House lost at frame 1. The
+        // same `[Neutral]` section still reaches the Neutral type's rules
+        // (`MultiplayPassive=`, `Side=`, the armor multipliers).
+        let country_name = special_name;
         let country_id = Some(sim.interner.intern(country_name));
         let declared_side = definition.and_then(|house| house.side.as_deref());
         let side_idx = crate::sim::house_state::resolve_house_side_index(
@@ -991,10 +1013,8 @@ pub fn populate_special_houses(sim: &mut Simulation, house_roster: &HouseRoster,
                 .unwrap_or(country_name),
         );
         // Stock Neutral/Special are MultiplayPassive, which keeps them out of
-        // defeat evaluation and out of the game-over alive scan. `country_name`
-        // is always concrete here — the roster's `Country=` when the map named
-        // one, otherwise the special house's own `[Countries]` entry, which is
-        // what this house is being built as.
+        // defeat evaluation and out of the game-over alive scan. A map's own
+        // `[Neutral]` rules can turn that off to make Neutral its enemy.
         house.resolve_multiplay_passive(rules, Some(country_name));
         house.project_country_mults(rules, &sim.interner);
         sim.houses.register(house);
@@ -1096,6 +1116,35 @@ pub fn populate_launch_houses(
         // the constructor value zero and stamps generated computer slots with
         // Rules.MaxIQLevels in non-campaign sessions.
         if !slot.is_human {
+            // VERA improvement (docs/en/vera-ai.md): a computer slot plays VERA
+            // AI unless the match turns it off (`[General] VeraAI=no`), the
+            // launch seats it as Original AI or the slots build a campaign
+            // world. Humans keep Original AI.
+            let profile = if slot.original_ai
+                || !rules.general.vera_ai
+                || sim.session.uses_campaign_world()
+            {
+                crate::rules::vera_ai::AiProfile::Original
+            } else {
+                crate::rules::vera_ai::AiProfile::Vera
+            };
+            house.play_ai_profile(
+                profile,
+                rules,
+                sim.houses.order().len() as i32,
+                sim.session.binary_frame() as i32,
+            );
+            if slot.previous_vera {
+                house.keep_team_ai();
+            }
+            if house.commander_uses_player_rules(sim.session.rule_policy()) {
+                house.set_difficulty_multipliers(
+                    HouseDifficulty::Normal,
+                    &rules.general,
+                    rules.country_difficulty_biases(country_name),
+                    sim.session.rule_policy(),
+                );
+            }
             house.stamp_computer_iq(rules.general.max_iq_levels);
             // `0x006881F5..0x00688209`: a computer slot's team marks the
             // Scenario, which turns Computer_Paranoid off.
@@ -1134,7 +1183,7 @@ pub fn populate_launch_houses(
                 // same person who talks must also fight differently.
                 house.apply_commander_strategy(
                     definition,
-                    &rules.general,
+                    rules,
                     sim.houses.order().len() as i32,
                     sim.session.binary_frame() as i32,
                 );
@@ -1179,16 +1228,24 @@ pub(crate) fn native_ai_opening_grant(coefficient: i32, money: i32) -> i32 {
 /// empty for generated Battle houses so this is the current balance), then
 /// computes [`native_ai_opening_grant`] and passes the result to
 /// `HouseClass__Add_Credits @ 0x004F9950`. Stock `MultiplayerAICM=400,0,0`
-/// therefore gives a Hard AI 5x its balance and leaves Normal/Easy unchanged.
+/// therefore gives a retail Hard AI 5x its balance and leaves Normal/Easy
+/// unchanged. A Brutal VERA commander on player rules skips the grant.
 ///
 /// Sequencing: `Generate_Starting_Units @ 0x005D6D80` is called earlier in the
 /// same function (`0x00686937`), so the balance multiplied here already carries
 /// the leftover starting-unit budget credited by `seed_starting_extra_units`
 /// (pure integer arithmetic on the native side: `CDQ/SAR/IDIV` budget thirds
 /// and integer cost subtraction, no x87 involvement).
-pub fn apply_skirmish_ai_opening_credits(houses: &mut crate::sim::houses::Houses, rules: &RuleSet) {
+pub fn apply_skirmish_ai_opening_credits(
+    houses: &mut crate::sim::houses::Houses,
+    rules: &RuleSet,
+    policy: RulePolicy,
+) {
     for house in houses.values_mut() {
-        if house.is_human() || house.multiplay_passive() {
+        if house.is_human()
+            || house.multiplay_passive()
+            || house.commander_uses_player_rules(policy)
+        {
             continue;
         }
         let coefficient = rules

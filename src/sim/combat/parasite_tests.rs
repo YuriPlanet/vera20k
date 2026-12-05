@@ -3,6 +3,7 @@
 //! releases (PointerExpired, ExitUnit). Rust regression coverage; the fixture
 //! copies retail `rulesmd.ini` values for every key these chains read.
 
+use crate::map::entities::EntityCategory;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::combat::parasite::parasite_can_infect;
 use crate::sim::combat::parasite::parasite_can_place_at_victim;
@@ -632,4 +633,138 @@ fn ares_a_cloaking_host_keeps_its_drone() {
         .sim
         .detach_all(tank, false, crate::sim::world::UninitContext::new(&rules));
     assert_eq!(arena.eater_of(tank), Some(drone));
+}
+
+/// NPatch NPExt item 26 (#2957): a drone whose aircraft host is killed in
+/// flight releases at the host's air coordinate and crashes there; stock
+/// snaps it to the ground cell under the kill.
+#[test]
+fn npatch_a_drone_ejected_in_flight_stays_at_the_air_position_and_crashes() {
+    let mut rules = rules();
+    rules.set_npatch_fixes_for_test(true);
+    let mut arena = Arena::new(&rules);
+    let drone = arena.spawn(&rules, "DRON", "Russians", (10, 10));
+    // The fixture has no AircraftTypes entry: a flier reclassified as an
+    // aircraft stands in for the host, hovering over a free land cell.
+    let plane = arena.spawn(&rules, "DRON", "Americans", (20, 20));
+    {
+        let entity = arena.sim.substrate.entities.get_mut(plane).unwrap();
+        entity.set_category_for_test(EntityCategory::Aircraft);
+        entity.position.set_exact_z_leptons_for_test(Some(3000));
+    }
+    // The drone rides inside the victim: limboed, like the native host ride.
+    {
+        let entity = arena.sim.substrate.entities.get_mut(drone).unwrap();
+        entity.lifecycle.set_in_limbo_for_test(true);
+        entity.lifecycle.set_cell_marked_for_test(false);
+    }
+    // Attach the drone by hand: the eject (PointerExpired) path is what the
+    // fix changes, not the capture admission.
+    let frame = arena.frame();
+    {
+        let entity = arena.sim.substrate.entities.get_mut(drone).unwrap();
+        entity.parasite.allocate_class(frame);
+        entity
+            .parasite
+            .class_mut()
+            .unwrap()
+            .set_victim_for_test(Some(plane));
+    }
+    arena
+        .sim
+        .substrate
+        .entities
+        .get_mut(plane)
+        .unwrap()
+        .parasite
+        .eater = Some(drone);
+    arena
+        .sim
+        .substrate
+        .entities
+        .get_mut(plane)
+        .unwrap()
+        .health
+        .set_for_test(0);
+    arena.sim.parasite_pointer_expired(
+        drone,
+        plane,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+
+    let released = arena.sim.substrate.entities.get(drone).unwrap();
+    assert!(
+        !released.lifecycle.in_limbo() && released.lifecycle.object_alive(),
+        "the drone ejected alive"
+    );
+    assert!(
+        released.crash.is_crashing(),
+        "the drone crashes instead of standing under the kill"
+    );
+    assert_eq!(arena.cell(drone), (20, 20), "at the victim's cell");
+    let z = crate::sim::movement::ground_pose::position_world_coord(&released.position).z;
+    assert!(z > 1000, "kept the victim's air height, got Z {z}");
+}
+
+#[test]
+fn stock_keeps_the_in_flight_eject_on_the_ground() {
+    let rules = rules();
+    let mut arena = Arena::new(&rules);
+    let drone = arena.spawn(&rules, "DRON", "Russians", (10, 10));
+    let plane = arena.spawn(&rules, "DRON", "Americans", (20, 20));
+    {
+        let entity = arena.sim.substrate.entities.get_mut(plane).unwrap();
+        entity.set_category_for_test(EntityCategory::Aircraft);
+        entity.position.set_exact_z_leptons_for_test(Some(3000));
+    }
+    {
+        let entity = arena.sim.substrate.entities.get_mut(drone).unwrap();
+        entity.lifecycle.set_in_limbo_for_test(true);
+        entity.lifecycle.set_cell_marked_for_test(false);
+    }
+    let frame = arena.frame();
+    {
+        let entity = arena.sim.substrate.entities.get_mut(drone).unwrap();
+        entity.parasite.allocate_class(frame);
+        entity
+            .parasite
+            .class_mut()
+            .unwrap()
+            .set_victim_for_test(Some(plane));
+    }
+    arena
+        .sim
+        .substrate
+        .entities
+        .get_mut(plane)
+        .unwrap()
+        .parasite
+        .eater = Some(drone);
+    arena
+        .sim
+        .substrate
+        .entities
+        .get_mut(plane)
+        .unwrap()
+        .health
+        .set_for_test(0);
+    arena.sim.parasite_pointer_expired(
+        drone,
+        plane,
+        &rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+
+    let released = arena.sim.substrate.entities.get(drone).unwrap();
+    assert!(
+        !released.lifecycle.in_limbo() && released.lifecycle.object_alive(),
+        "the drone ejected alive"
+    );
+    assert!(
+        !released.crash.is_crashing(),
+        "stock releases it standing, not crashing"
+    );
+    let z = crate::sim::movement::ground_pose::position_world_coord(&released.position).z;
+    assert!(z < 1000, "stock snaps to the ground, got Z {z}");
 }

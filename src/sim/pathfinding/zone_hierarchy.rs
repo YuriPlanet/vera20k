@@ -297,6 +297,16 @@ impl ZoneLevelGraph {
             .unwrap_or_default()
     }
 
+    /// RemoveBridgeZoneEdges (0x584E50) searches from the front by destination
+    /// alone (0x5892D0), then shifts the surviving connections (0x589290).
+    pub(crate) fn remove_first_edge_to(&mut self, zone: ZoneId, neighbor: ZoneId) {
+        if let Some(edges) = self.edges.get_mut(zone as usize)
+            && let Some(index) = edges.iter().position(|edge| edge.neighbor == neighbor)
+        {
+            edges.remove(index);
+        }
+    }
+
     /// Remove the last reciprocal occurrence while preserving every surviving
     /// edge's relative order.
     pub(crate) fn remove_last_edge_to(&mut self, zone: ZoneId, neighbor: ZoneId) {

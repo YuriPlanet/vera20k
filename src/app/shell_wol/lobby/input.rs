@@ -2,6 +2,8 @@
 //! their layouts, key presses and the pointer, all through the lobby's
 //! widget tree, with the effects they ask of the app.
 
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_transition;
 use crate::app::{App, AppState};
 use crate::ui::shell::geom::ShellScale;
@@ -10,17 +12,20 @@ use winit::keyboard::KeyCode;
 
 use super::{WolLobby, dispatch, layout, lobby, lobby_mut, modern_lobby};
 use crate::app::frontend::state::FrontendState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::shell_wol::WolVisit;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use crate::render::gpu::GpuContext;
 
 /// Puts `0x113`'s children and the open popup's on their layouts, the
 /// lists in range and the edits' carets in view (text widths in the box's
 /// authored pixels).
 pub(crate) fn sync(
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
 ) {
     let layout = layout(frontend.wol.as_ref(), &renderer.gpu);
@@ -47,7 +52,7 @@ pub(crate) fn sync(
         false => password.rect_of(id),
     });
     ui.scroll_edits(&|text| font.text_width(text));
-    super::player_card::sync(frontend, process_assets, &renderer.gpu);
+    super::player_card::sync(shell_art, frontend, strings, &renderer.gpu);
 }
 
 /// The lobby's own dialog tree (`0x113` and its popups), while the lobby page
@@ -68,10 +73,13 @@ pub(crate) fn ime_gui(state: &AppState) -> Option<&vera20k_gui::Gui> {
 #[cfg(not(target_os = "android"))]
 pub(crate) fn ime_edit_rect(
     frontend: &FrontendState,
+    movies: &MoviesPage,
+    exit: &crate::app::process_exit::ProcessExit,
+    saved_games: &SavedGamesPage,
     gpu: &GpuContext,
 ) -> Option<crate::ui::shell::geom::RectPx> {
     lobby(frontend.wol.as_ref())
-        .filter(|_| takes_input(frontend))
+        .filter(|_| takes_input(frontend, movies, exit, saved_games))
         .map(|lobby| {
             let edit = if lobby.ui.shows_chat() { CHAT } else { SEARCH };
             layout(frontend.wol.as_ref(), gpu)
@@ -84,10 +92,15 @@ pub(crate) fn ime_edit_rect(
 /// `0x130`, page dialog, popup, player card, box or wait is over it. VERA's
 /// join of a room the player waits for ([`super::join_next_room`]) runs only
 /// then, as Join would.
-pub(super) fn takes_input(frontend: &FrontendState) -> bool {
-    crate::app::input::precedence::route_page(frontend)
+pub(super) fn takes_input(
+    frontend: &FrontendState,
+    movies: &MoviesPage,
+    exit: &crate::app::process_exit::ProcessExit,
+    saved_games: &SavedGamesPage,
+) -> bool {
+    crate::app::input::precedence::route_page(frontend, saved_games, movies)
         == crate::app::input::precedence::ScreenPage::Wol
-        && !shell_transition::blocks_shell_input(frontend)
+        && !shell_transition::blocks_shell_input(frontend, exit)
         && !App::wol_quick_match_verify(frontend.network_setup_protocol.as_ref())
         && !super::page::open(frontend.wol.as_ref())
         && App::wol_page_is_lobby(frontend.wol.as_ref())
@@ -101,12 +114,18 @@ pub(super) fn takes_input(frontend: &FrontendState) -> bool {
 fn apply(state: &mut AppState, effects: Vec<WolLobbyEffect>) {
     for effect in effects {
         match effect {
-            WolLobbyEffect::Cue(cue) => App::play_page_cue(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+            WolLobbyEffect::Cue(cue) => play_ui_sounds(
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
-                cue,
+                UiSound::from(cue).into(),
             ),
             WolLobbyEffect::Card(name) => super::player_card::opened(
                 state.frontend.wol.as_mut(),
@@ -115,16 +134,17 @@ fn apply(state: &mut AppState, effects: Vec<WolLobbyEffect>) {
             ),
             WolLobbyEffect::CardButton(id) => super::player_card::button(
                 &mut state.frontend,
+                &mut state.dialogs,
                 &mut state.platform,
                 &mut state.match_state,
-                &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 id,
             ),
             WolLobbyEffect::CardCountry(row) => super::player_card::country_picked(
                 &mut state.frontend,
-                state.platform.game_config.as_ref(),
-                &mut state.persistence.options_profile,
+                state.config.game_config(),
+                &mut state.settings,
                 row,
             ),
             WolLobbyEffect::CardDismissed => {
@@ -142,14 +162,14 @@ fn apply(state: &mut AppState, effects: Vec<WolLobbyEffect>) {
 
 pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Option<&str>) {
     use vera20k_gui::{InputEvent, Key};
-    if shell_transition::blocks_shell_input(&state.frontend)
+    if shell_transition::blocks_shell_input(&state.frontend, &state.exit)
         || !lobby(state.frontend.wol.as_ref()).is_some_and(WolLobby::interactive)
         || super::player_card::key_press(state.frontend.wol.as_ref(), code)
     {
         return;
     }
     // The edits take no vertical keys.
-    let shift = state.platform.live_modifiers.shift_key();
+    let shift = state.platform.modifiers.live().shift_key();
     let (key, text) = match crate::ui::shell::controller::gui_input(code, shift, text) {
         Some(InputEvent::Key(Key::Up | Key::Down | Key::PageUp | Key::PageDown)) | None => {
             (None, None)
@@ -158,12 +178,22 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
         Some(InputEvent::Text(text)) => (None, Some(text)),
         Some(_) => (None, None),
     };
-    sync(&mut state.frontend, &state.process_assets, &state.renderer);
+    sync(
+        &state.shell_art,
+        &mut state.frontend,
+        &state.strings,
+        &state.renderer,
+    );
     let effects = lobby_mut(state.frontend.wol.as_mut())
         .expect("checked")
         .ui
         .key(key, text.as_deref());
-    sync(&mut state.frontend, &state.process_assets, &state.renderer);
+    sync(
+        &state.shell_art,
+        &mut state.frontend,
+        &state.strings,
+        &state.renderer,
+    );
     apply(state, effects);
 }
 
@@ -174,7 +204,7 @@ pub(crate) fn popup_scale(wol: Option<&WolVisit>, gpu: &GpuContext) -> ShellScal
 }
 
 fn popup_screen(gpu: &GpuContext) -> (i32, i32) {
-    (gpu.config.width as i32, gpu.config.height as i32)
+    (gpu.config().width as i32, gpu.config().height as i32)
 }
 
 pub(crate) fn create_layout(
@@ -201,7 +231,12 @@ pub(crate) fn password_layout(
 /// The pointer moved, pressed or released over the popup, else the open
 /// player card, else `0x113`'s children.
 fn pointer(state: &mut AppState, press: Option<bool>) {
-    sync(&mut state.frontend, &state.process_assets, &state.renderer);
+    sync(
+        &state.shell_art,
+        &mut state.frontend,
+        &state.strings,
+        &state.renderer,
+    );
     let (x, y) = state.match_state.input.cursor_px();
     let Some(lobby) = lobby_mut(state.frontend.wol.as_mut()) else {
         return;
@@ -222,7 +257,7 @@ pub(in crate::app::shell_wol) fn cursor_moved(state: &mut AppState) {
 }
 
 pub(in crate::app::shell_wol) fn mouse(state: &mut AppState, pressed: bool) {
-    if shell_transition::blocks_shell_input(&state.frontend)
+    if shell_transition::blocks_shell_input(&state.frontend, &state.exit)
         || !lobby(state.frontend.wol.as_ref()).is_some_and(WolLobby::interactive)
     {
         return;

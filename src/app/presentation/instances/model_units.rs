@@ -1,4 +1,4 @@
-//! VERA-only, experimental model art (`Model=`, `docs/picture-model-art.md`):
+//! VERA-only, experimental model art (`Model=`, `docs/en/picture-model-art.md`):
 //! the piece a voxel unit or aircraft whose type declares a model draws in
 //! place of its VXL body, turret and barrel.
 //!
@@ -136,8 +136,15 @@ pub(super) enum ShadowDepth {
 /// while no type declares a model, so retail data allocates and walks
 /// nothing here.
 pub(crate) fn begin_model_frame(state: &mut AppState, camera_zoom: f32) {
-    if !crate::app::state::active_rules(&state.frontend, &state.match_state)
-        .is_some_and(|rules| rules.declares_models())
+    if !crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    )
+    .is_some_and(|rules| rules.declares_models())
     {
         return;
     }
@@ -145,8 +152,8 @@ pub(crate) fn begin_model_frame(state: &mut AppState, camera_zoom: f32) {
     let Some(atlas) = state.match_state.match_presentation.sprite_atlas.as_mut() else {
         return;
     };
-    renderer.model_frame.get_mut().begin_frame(
-        &renderer.gpu.device,
+    renderer.unit_frame.begin_models(
+        renderer.gpu.device(),
         &renderer.batch_renderer,
         atlas,
         camera_zoom,
@@ -242,7 +249,9 @@ pub(super) struct ModelUnitContext<'a> {
     pub renderer: &'a crate::app::renderer_state::RendererState,
     pub frontend: &'a crate::app::frontend::state::FrontendState,
     pub match_state: &'a crate::app::match_runtime::state::MatchState,
-    pub persistence: &'a crate::app::persistence::PersistenceState,
+    /// The active rules, resolved where the draw began.
+    pub rules: Option<&'a crate::rules::ruleset::RuleSet>,
+    pub settings: &'a crate::app::persistence::options_profile::RetailOptionsProfile,
 }
 
 pub(super) fn emit_model_unit(
@@ -252,8 +261,10 @@ pub(super) fn emit_model_unit(
     draw: ModelUnitDraw<'_>,
     shadow: Option<ModelShadowDraw>,
     pieces: &mut Vec<ObjectPieceInstance>,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) {
-    let ramp = crate::app::state::active_rules(state.frontend, state.match_state)
+    let ramp = state
+        .rules
         .and_then(|rules| super::model_art::model_ramp(rules, draw.house));
     let request = ModelPose {
         model: Arc::clone(declared),
@@ -263,7 +274,13 @@ pub(super) fn emit_model_unit(
         frames: model_frames(draw.entity, &declared.model, pose.gun),
         light: ModelLight::Unit,
     };
-    let Some(image) = state.renderer.model_frame.borrow_mut().request(request) else {
+    let Some(image) = state
+        .renderer
+        .unit_frame
+        .models()
+        .borrow_mut()
+        .request(request)
+    else {
         return;
     };
     let [x, y, width, height] = image.rect;
@@ -276,9 +293,18 @@ pub(super) fn emit_model_unit(
         bottom + draw.dock_depth_y_offset,
         draw.z,
         draw.lift_correction,
+        high_terrain,
     );
     if let Some(shadow) = shadow {
-        emit_model_shadow(state, declared, draw.entity, shadow, depth, pieces);
+        emit_model_shadow(
+            state,
+            declared,
+            draw.entity,
+            shadow,
+            depth,
+            pieces,
+            high_terrain,
+        );
     }
     // The drawn rectangle is the composite's, so the sinking waterline is
     // captured from it as from the voxel composite's (`0x0073BEA4`).
@@ -299,7 +325,7 @@ pub(super) fn emit_model_unit(
         state.renderer,
         &state.frontend.screen,
         state.match_state,
-        state.persistence,
+        state.settings,
         draw.entity,
         draw.draw_state,
         bounds,
@@ -359,6 +385,7 @@ fn emit_model_shadow(
     shadow: ModelShadowDraw,
     body_depth: f32,
     pieces: &mut Vec<ObjectPieceInstance>,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) {
     let request = ModelShadow {
         model: Arc::clone(declared),
@@ -372,7 +399,8 @@ fn emit_model_shadow(
     };
     let Some(image) = state
         .renderer
-        .model_frame
+        .unit_frame
+        .models()
         .borrow_mut()
         .request_shadow(request)
     else {
@@ -389,6 +417,7 @@ fn emit_model_shadow(
             bottom,
             entity.position.z(),
             lift_correction,
+            high_terrain,
         ),
         ShadowDepth::Ground => {
             compute_sprite_depth(&state.match_state.match_presentation, bottom, 0)

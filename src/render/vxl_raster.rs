@@ -397,7 +397,7 @@ fn voxel_params_draw_rotation(params: &VxlRenderParams, step: u8) -> Mat4 {
     }
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): the camera-space
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): the camera-space
 /// draw matrix a body drawn through `params` takes, every locomotor arm
 /// included, for a declared model's parts.
 pub(crate) fn body_draw_matrix(params: &VxlRenderParams) -> Mat4 {
@@ -589,7 +589,7 @@ fn building_gun_translations(
     [turret, barrel]
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): the camera-space
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): the camera-space
 /// draw matrices of a building's B8 turret and C0 barrel (Building draw
 /// `43DA80`) for a declared model, each part's translation included: the
 /// turret turns by the facing, the barrel turns and pitches as its VXL draws
@@ -743,12 +743,13 @@ pub struct VxlSprite {
     pub offset_x: f32,
     /// Y offset from model center to sprite top-left.
     pub offset_y: f32,
-    /// VERA's HD voxels ([`set_hd_voxels`]): the same draw at twice the
-    /// resolution, `2 * width` by `2 * height`, aligned with this one.
+    /// VERA's HD voxels, made when the draw's `hd` asks for them
+    /// ([`render_vxl`]): the same draw at twice the resolution, `2 * width`
+    /// by `2 * height`, aligned with this one.
     pub hd: Option<std::sync::Arc<VxlHd>>,
 }
 
-/// VERA's HD voxels, VERA-only, experimental (`docs/zoom-one-pass.md`): no
+/// VERA's HD voxels, VERA-only, experimental (`docs/en/zoom-one-pass.md`): no
 /// gamemd counterpart. A draw's stores placed at twice the resolution, each
 /// covering two by two pixels at the half pixel its cursor reached
 /// ([`native::PaintWrite::half`]), so a model with more voxels than its
@@ -763,33 +764,6 @@ pub struct VxlHd {
     pub palette_indices: Vec<u8>,
     /// The auxiliary depth of each pixel, as [`VxlSprite::depth`].
     pub depth: Vec<f32>,
-}
-
-static HD_VOXELS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Whether voxel draws also make their [`VxlHd`] picture. Set once the
-/// camera has zoomed in (it is not part of the HD art switch); pictures made
-/// before it was on stay native.
-pub fn set_hd_voxels(on: bool) {
-    HD_VOXELS.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-pub(crate) fn hd_voxels() -> bool {
-    HD_VOXELS.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-static HD_POSES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Whether this frame's posed voxels (tilted, crashing, rocking, tumbling:
-/// `render::unit_pose_cache`) are rasterized on the CPU, which makes their
-/// [`VxlHd`] picture, instead of by the GPU raster, which makes none. Set
-/// each frame while the camera zooms in (a zoom above 1).
-pub fn set_hd_poses(on: bool) {
-    HD_POSES.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-pub(crate) fn hd_poses() -> bool {
-    HD_POSES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 // ---------------------------------------------------------------------------
@@ -1335,13 +1309,18 @@ pub fn compute_sprite_bounds(
 /// that closer voxels naturally overwrite farther ones (painter's algorithm).
 /// Each voxel is projected and drawn as a small filled rectangle. Z-buffer is
 /// maintained for inter-limb occlusion and downstream body/turret compositing.
+///
+/// `hd` also makes the encoded draw's [`VxlHd`] picture: the unit atlas and
+/// the pose cache pass the frame's switch they keep; tools and tests pass
+/// false.
 pub fn render_vxl(
     vxl: &VxlFile,
     hva: Option<&HvaFile>,
     params: &VxlRenderParams,
     vpl: Option<&VplFile>,
+    hd: bool,
 ) -> VxlSprite {
-    render_vxl_on(vxl, hva, params, vpl, None)
+    render_vxl_on(vxl, hva, params, vpl, None, hd)
 }
 
 /// A voxel image rasterized on the CPU, or one for the GPU raster
@@ -1364,13 +1343,14 @@ pub(crate) enum VoxelImage<'a> {
 }
 
 impl VoxelImage<'_> {
-    /// The image rasterized on the CPU; None where that raster fails.
-    pub fn render_cpu(self, vpl: Option<&VplFile>) -> Option<VxlSprite> {
+    /// The image rasterized on the CPU, `hd` as [`render_vxl`]'s; None where
+    /// that raster fails.
+    pub fn render_cpu(self, vpl: Option<&VplFile>, hd: bool) -> Option<VxlSprite> {
         match self {
             Self::Cpu(sprite) => Some(sprite),
             Self::Paint {
                 vxl, hva, params, ..
-            } => Some(render_vxl(vxl, hva, &params, vpl)),
+            } => Some(render_vxl(vxl, hva, &params, vpl, hd)),
             Self::Stencil { vxl, raster } => shadow::render_raster(vxl, &raster),
         }
     }
@@ -1392,12 +1372,13 @@ impl VoxelImage<'_> {
 }
 
 /// [`render_vxl`] as an image for the GPU raster wherever the native raster
-/// draws it.
+/// draws it; `hd` is the CPU raster's elsewhere.
 pub(crate) fn voxel_image<'a>(
     vxl: &'a VxlFile,
     hva: Option<&'a HvaFile>,
     params: &VxlRenderParams,
     vpl: Option<&VplFile>,
+    hd: bool,
 ) -> VoxelImage<'a> {
     match native::prepare_raster(vxl, hva, params) {
         Some(raster) => VoxelImage::Paint {
@@ -1406,21 +1387,22 @@ pub(crate) fn voxel_image<'a>(
             params: params.clone(),
             raster,
         },
-        None => VoxelImage::Cpu(render_vxl(vxl, hva, params, vpl)),
+        None => VoxelImage::Cpu(render_vxl(vxl, hva, params, vpl, hd)),
     }
 }
 
 /// [`render_vxl`] on the shared `depth` map when depth-tested; None draws on
-/// a clear one. The legacy fallback ignores it.
+/// a clear one. The legacy fallback ignores it, and makes no HD picture.
 pub(crate) fn render_vxl_on(
     vxl: &VxlFile,
     hva: Option<&HvaFile>,
     params: &VxlRenderParams,
     vpl: Option<&VplFile>,
     depth: Option<&mut DepthMap>,
+    hd: bool,
 ) -> VxlSprite {
     if let Some(draw) = prepare_native_draw(vxl, hva, params, vpl, depth)
-        && let Some(sprite) = draw.render_cpu()
+        && let Some(sprite) = draw.render_cpu(hd)
     {
         return sprite;
     }

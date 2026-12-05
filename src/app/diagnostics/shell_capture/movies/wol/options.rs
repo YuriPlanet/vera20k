@@ -33,7 +33,8 @@ impl WolCapture {
             BUDDIES, CANCEL, CHECKBOXES, MUSIC, OK, PAGES, SOUND_OPTIONS,
         };
         let live = state.frontend.wol_preferences;
-        let checks = shown(&state.frontend).map(|(preferences, _)| preferences.checks());
+        let checks =
+            shown(&state.frontend, &state.dialogs).map(|(preferences, _)| preferences.checks());
         ensure!(
             checks == Some(live.checks())
                 && Self::options_page(&state.frontend.wol)?.sound.is_none(),
@@ -46,7 +47,7 @@ impl WolCapture {
         self.event(frame, json!({"0x2BC settled": checks}));
         let checked = |state: &AppState, id| {
             let index = CHECKBOXES.iter().position(|checkbox| checkbox.id == id);
-            shown(&state.frontend)
+            shown(&state.frontend, &state.dialogs)
                 .zip(index)
                 .is_some_and(|((preferences, _), index)| preferences.checks()[index])
         };
@@ -70,7 +71,7 @@ impl WolCapture {
                 );
                 App::handle_wol_mouse_move(state);
                 ensure!(
-                    crate::app::shell_wol::options::status_key(&state.frontend)
+                    crate::app::shell_wol::options::status_key(&state.frontend, &state.dialogs)
                         == Some("STT:WOLOptionsPage"),
                     "Pages has no help"
                 );
@@ -96,7 +97,7 @@ impl WolCapture {
                 );
                 App::handle_wol_mouse_move(state);
                 ensure!(
-                    crate::app::shell_wol::options::status_key(&state.frontend)
+                    crate::app::shell_wol::options::status_key(&state.frontend, &state.dialogs)
                         == Some("STT:WOLOptionsMusic"),
                     "Play Music has no help"
                 );
@@ -114,7 +115,7 @@ impl WolCapture {
                 );
                 ensure!(
                     state.frontend.wol_preferences == live
-                        && read_settings(&state.platform.game_config)?
+                        && read_settings(state.config.game_config())?
                             == self.options_before.clone().context("before")?.0,
                     "the preview changed a preference"
                 );
@@ -165,7 +166,7 @@ impl WolCapture {
         use crate::ui::shell::sound::SHELL_SOUND_SLIDERS;
         use crate::ui::wol_options::{CANCEL, MUSIC, OK, SOUND_OPTIONS};
         self.options_before = Some((
-            read_settings(&state.platform.game_config)?,
+            read_settings(state.config.game_config())?,
             state.frontend.wol_preferences,
         ));
         let layout = options::layout(state.frontend.wol.as_ref(), &state.renderer.gpu);
@@ -176,18 +177,12 @@ impl WolCapture {
         options_checkbox(state, MUSIC)?;
         ensure!(
             state.frontend.wol_preferences.lobby_music == 0
-                && state
-                    .persistence
-                    .options_profile
-                    .wol_preferences
-                    .lobby_music
-                    == 0
+                && state.settings.wol_preferences().lobby_music == 0
                 && state.audio.theme.saved_slots()[1] == crate::audio::theme::THEME_HOLD,
             "Play Music did not apply in place"
         );
-        if state.audio.launcher_audio_available {
-            let mut expected =
-                crate::app::input::sound::volume_positions(&state.persistence.options_profile);
+        if state.audio.launcher_audio_available() {
+            let mut expected = crate::app::input::sound::volume_positions(&state.settings);
             for (index, id) in SHELL_SOUND_SLIDERS.into_iter().enumerate() {
                 let rail = layout.rect(id).context("volume trackbar")?;
                 let base = layout.page.scale.base_rect(rail);
@@ -203,9 +198,9 @@ impl WolCapture {
                 welcome_click(state, press);
                 expected[index] = if index == 1 { 10 } else { 0 };
                 ensure!(
-                    crate::app::input::sound::volume_positions(&state.persistence.options_profile)
-                        == expected
-                        && options::sound_positions(&state.frontend) == Some(expected),
+                    crate::app::input::sound::volume_positions(&state.settings) == expected
+                        && options::sound_positions(&state.frontend, &state.dialogs)
+                            == Some(expected),
                     "volume {id:#x} did not update the corresponding channel in place"
                 );
             }
@@ -214,18 +209,19 @@ impl WolCapture {
         let arrow = translate_list_arrow(&layout)?;
         welcome_click(state, arrow);
         ensure!(
-            options::translate_popup(&state.frontend).is_some(),
+            options::translate_popup(&state.frontend, &state.dialogs).is_some(),
             "the list did not open"
         );
         App::handle_wol_key(state, Some(winit::keyboard::KeyCode::Escape), true, None);
         ensure!(
-            options::translate_popup(&state.frontend).is_none()
+            options::translate_popup(&state.frontend, &state.dialogs).is_none()
                 && state.frontend.shell_exit.is_none(),
             "Escape did not dismiss just the translation list"
         );
         welcome_click(state, arrow);
-        let popup = crate::app::shell_wol::options::translate_popup(&state.frontend)
-            .context("the translation list did not open")?;
+        let popup =
+            crate::app::shell_wol::options::translate_popup(&state.frontend, &state.dialogs)
+                .context("the translation list did not open")?;
         welcome_click(state, popup.row_rect(2).context("Simplified Chinese")?);
         let row = layout
             .checkbox_rect(crate::ui::wol_options::TRANSLATE_MATCHES)
@@ -234,16 +230,16 @@ impl WolCapture {
             state,
             crate::ui::skirmish_shell::checkbox_icon_rect(row, layout.page.scale),
         );
-        let translate =
-            crate::app::shell_wol::options::shown(&state.frontend).map(|(_, chat)| chat);
+        let translate = crate::app::shell_wol::options::shown(&state.frontend, &state.dialogs)
+            .map(|(_, chat)| chat);
         ensure!(
             translate == Some(translated_lobby_only())
-                && state.persistence.options_profile.chat_translation == translated_lobby_only()
-                && options::translate_popup(&state.frontend).is_none(),
+                && state.settings.chat_translation() == translated_lobby_only()
+                && options::translate_popup(&state.frontend, &state.dialogs).is_none(),
             "the clicks did not pick the settings: {translate:?}"
         );
         let saved =
-            read_settings(&state.platform.game_config)?.context("VERA.INI before Previous")?;
+            read_settings(state.config.game_config())?.context("VERA.INI before Previous")?;
         let ini = crate::rules::ini_parser::IniFile::from_bytes(&saved)?;
         let wonline = ini.section_or_empty("WOnline");
         let vera = ini.section_or_empty("VERA");
@@ -253,7 +249,7 @@ impl WolCapture {
                 && !vera.read_bool("TranslateMatches", true),
             "the active options did not save before Previous"
         );
-        if state.audio.launcher_audio_available {
+        if state.audio.launcher_audio_available() {
             let audio = ini.section_or_empty("Audio");
             for (key, expected) in [
                 ("ScoreVolume", 0.0),
@@ -282,12 +278,12 @@ impl WolCapture {
 
     /// The lobby returns and Options opens again with the live settings.
     pub(super) fn translation_saved(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
-        let chat = state.persistence.options_profile.chat_translation;
+        let chat = state.settings.chat_translation();
         ensure!(
             chat == translated_lobby_only(),
             "Previous did not keep the settings: {chat:?}"
         );
-        let saved = read_settings(&state.platform.game_config)?.context("VERA.INI")?;
+        let saved = read_settings(state.config.game_config())?.context("VERA.INI")?;
         let saved = String::from_utf8_lossy(&saved);
         ensure!(
             saved.contains("TranslateChat=zh-Hans") && saved.contains("TranslateMatches=no"),
@@ -306,16 +302,16 @@ impl WolCapture {
             state.frontend.wol.as_ref(),
             &state.renderer.gpu,
         );
-        let shown = crate::app::shell_wol::options::shown(&state.frontend);
+        let shown = crate::app::shell_wol::options::shown(&state.frontend, &state.dialogs);
         ensure!(
             shown.is_some_and(|(preferences, chat)| {
                 preferences.lobby_music == 0 && chat == translated_lobby_only()
             }),
             "the reopened page does not show the saved settings"
         );
-        if state.audio.launcher_audio_available {
+        if state.audio.launcher_audio_available() {
             ensure!(
-                crate::app::shell_wol::options::sound_positions(&state.frontend)
+                crate::app::shell_wol::options::sound_positions(&state.frontend, &state.dialogs)
                     == Some([0, 10, 0]),
                 "the reopened page does not show the saved volumes"
             );
@@ -323,12 +319,13 @@ impl WolCapture {
         self.event(frame, "reopened with the saved settings");
         // The capture's isolated profile goes back as it was.
         let (bytes, _) = self.options_before.clone().context("saved VERA.INI")?;
-        restore_settings(&state.platform.game_config, bytes)?;
+        restore_settings(state.config.game_config(), bytes)?;
         if self.target == WolTarget::ModernOptionsTranslationList {
             welcome_click(state, translate_list_arrow(&layout)?);
-            let row = crate::app::shell_wol::options::translate_popup(&state.frontend)
-                .and_then(|popup| popup.row_rect(4))
-                .context("the translation list did not open")?;
+            let row =
+                crate::app::shell_wol::options::translate_popup(&state.frontend, &state.dialogs)
+                    .and_then(|popup| popup.row_rect(4))
+                    .context("the translation list did not open")?;
             set_window_pointer_to_rect_center(
                 &state.renderer,
                 &state.frontend.screen,
@@ -348,7 +345,7 @@ impl WolCapture {
         }
         App::handle_wol_mouse_move(state);
         ensure!(
-            crate::app::shell_wol::options::status_key(&state.frontend).is_some()
+            crate::app::shell_wol::options::status_key(&state.frontend, &state.dialogs).is_some()
                 || self.target == WolTarget::ModernOptionsTranslationList,
             "the translation list has no help"
         );
@@ -377,8 +374,8 @@ impl WolCapture {
         if self.target == WolTarget::OptionsCancel {
             ensure!(
                 live == before
-                    && state.persistence.options_profile.wol_preferences == before
-                    && read_settings(&state.platform.game_config)? == bytes,
+                    && state.settings.wol_preferences() == before
+                    && read_settings(state.config.game_config())? == bytes,
                 "Cancel changed the preferences"
             );
             self.event(frame, "0x113 again: Cancel applied the unchanged values");
@@ -391,10 +388,10 @@ impl WolCapture {
             ..WolPreferences::default()
         };
         ensure!(
-            live == expected && state.persistence.options_profile.wol_preferences == expected,
+            live == expected && state.settings.wol_preferences() == expected,
             "OK did not commit the staged values: {live:?}"
         );
-        let saved = read_settings(&state.platform.game_config)?.context("VERA.INI after OK")?;
+        let saved = read_settings(state.config.game_config())?.context("VERA.INI after OK")?;
         let text = String::from_utf8_lossy(&saved).into_owned();
         let ini = crate::rules::ini_parser::IniFile::from_bytes(&saved)
             .context("parse VERA.INI after OK")?;
@@ -451,15 +448,16 @@ impl WolCapture {
 
     /// `0xD6` shown and settled over the hidden `0x2BC`.
     pub(super) fn sound_settled(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
-        let positions =
-            crate::app::input::sound::volume_positions(&state.persistence.options_profile);
-        let shown = crate::app::shell_wol::options::sound_positions(&state.frontend);
+        let positions = crate::app::input::sound::volume_positions(&state.settings);
+        let shown =
+            crate::app::shell_wol::options::sound_positions(&state.frontend, &state.dialogs);
         ensure!(shown == Some(positions), "0xD6 init positions differ");
         // A press on the music rail near its left end jumps once.
         let rail = crate::app::shell_wol::options::sound_layout(&state.renderer.gpu).sliders[0];
         welcome_click(state, RectPx::new(rail.x + 8, rail.y, 4, rail.h));
-        let moved = crate::app::shell_wol::options::sound_positions(&state.frontend)
-            .context("0xD6 state")?;
+        let moved =
+            crate::app::shell_wol::options::sound_positions(&state.frontend, &state.dialogs)
+                .context("0xD6 state")?;
         ensure!(
             moved[0] < positions[0] && moved[1..] == positions[1..],
             "the music rail press did not move it: {positions:?} -> {moved:?}"

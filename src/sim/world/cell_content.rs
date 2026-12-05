@@ -10,80 +10,85 @@ use super::Simulation;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayCell;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::WorldMap;
 use crate::sim::world::sim_map_services::cell_grid;
 use crate::sim::world::sim_navigation_rebuild::publish_cell_and_assign_orphaned_zone;
 
-impl Simulation {
-    /// AreaDamage48A2C4..48A319 (original gamemd.exe): redraw, clear only
-    /// Overlay identity, Recalc, AssignOrphaned/hierarchy, then70D4A0. The
-    /// Cell pointer was looked up at489EA4, before bridge callbacks; a Dummy
-    /// reads its current fields here and is never looked up a second time.
-    pub(crate) fn remove_exploding_overlay(
-        &mut self,
-        cell: NativeCellIdentity,
-        rules: &crate::rules::ruleset::RuleSet,
-        registry: &crate::rules::overlay_types::OverlayTypeRegistry,
-        effects: &mut super::FrameEffects<'_>,
-    ) -> bool {
-        if !cell_overlay(
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            cell,
-        )
-        .overlay_id
-        .and_then(|id| registry.flags(id))
-        .is_some_and(|flags| flags.explodes)
-        {
-            return false;
-        }
-        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
-            return false;
-        };
-        let (x, y) = terrain.native_cell_coord(cell);
-        let coord = (x as u16, y as u16);
-        // CellRedraw486E70 unions the tactical rectangles and marks radar.
-        // Tactical presentation rebuilds each frame; DirtyCells owns radar.
-        self.dirty_cells.mark_cell(coord);
-        match cell {
-            NativeCellIdentity::Real(_) => {
-                let (Some(grid), Some(terrain)) = (
-                    self.map.overlay_grid.as_mut(),
-                    self.map.resolved_terrain.as_mut(),
-                ) else {
-                    return false;
-                };
-                grid.clear_literal_overlay_identity(coord.0, coord.1);
-                grid.recalculate_runtime_cell(terrain, registry, coord);
-            }
-            NativeCellIdentity::Dummy => {
-                // Recalc47D2B8 returns immediately for the shared Dummy.
-                terrain.shared_cell_dummy().write_overlay_identity(-1);
-            }
-        }
-        publish_cell_and_assign_orphaned_zone(
-            self.playfield_bounds(),
-            &self.substrate.entities,
-            &self.interner,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &mut self.map.structure_navigation_cells,
-            self.map.resolved_terrain.as_ref(),
-            self.map.bridge_state.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            rules,
-            coord,
-            None,
-        );
-        self.stop_all_targeting_cell(coord.0, coord.1, rules, effects);
-        true
+/// AreaDamage48A2C4..48A319 (original gamemd.exe): redraw, clear only
+/// Overlay identity, Recalc and AssignOrphaned/hierarchy. The Cell
+/// pointer was looked up at489EA4, before bridge callbacks; a Dummy reads
+/// its current fields here and is never looked up a second time. Answers
+/// the cleared cell, whose detach sweep (70D4A0,
+/// [`Simulation::stop_all_targeting_target`]) the caller,
+/// `continue_area_damage`, makes next; `None` when no Explodes overlay
+/// went.
+#[must_use = "a removed overlay's cell owes stop_all_targeting_target"]
+pub(crate) fn remove_exploding_overlay(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    cell: NativeCellIdentity,
+    rules: &crate::rules::ruleset::RuleSet,
+    registry: &crate::rules::overlay_types::OverlayTypeRegistry,
+) -> Option<(u16, u16)> {
+    if !cell_overlay(
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        cell,
+    )
+    .overlay_id
+    .and_then(|id| registry.flags(id))
+    .is_some_and(|flags| flags.explodes)
+    {
+        return None;
     }
+    let terrain = map.resolved_terrain.as_ref()?;
+    let (x, y) = terrain.native_cell_coord(cell);
+    let coord = (x as u16, y as u16);
+    // CellRedraw486E70 unions the tactical rectangles and marks radar.
+    // Tactical presentation rebuilds each frame; DirtyCells owns radar.
+    dirty_cells.mark_cell(coord);
+    match cell {
+        NativeCellIdentity::Real(_) => {
+            let (Some(grid), Some(terrain)) =
+                (map.overlay_grid.as_mut(), map.resolved_terrain.as_mut())
+            else {
+                return None;
+            };
+            grid.clear_literal_overlay_identity(coord.0, coord.1);
+            grid.recalculate_runtime_cell(terrain, registry, coord);
+        }
+        NativeCellIdentity::Dummy => {
+            // Recalc47D2B8 returns immediately for the shared Dummy.
+            terrain.shared_cell_dummy().write_overlay_identity(-1);
+        }
+    }
+    publish_cell_and_assign_orphaned_zone(
+        playfield_bounds,
+        entities,
+        interner,
+        &mut map.zone_grid,
+        &mut map.path_grid,
+        &mut map.structure_navigation_cells,
+        map.resolved_terrain.as_ref(),
+        map.bridge_state.as_ref(),
+        map.overlay_grid.as_ref(),
+        rules,
+        coord,
+        None,
+    );
+    Some(coord)
 }
 
 /// Cell+0x44 overlay index, +0x11E data and +0x50 wall owner of a cell

@@ -42,8 +42,9 @@
 //!   invoker on this branch).
 //! - `Crit.SuppressWhenIntercepted` is read but VERA tracks no intercepted
 //!   bullet, so the bullet's `false` value never suppresses.
-//! - `Crit.AffectsTarget` treats every building as a plain building; native's
-//!   `IsStrange` split has no VERA reader.
+//! - `Crit.AffectsTarget` treats every building as a plain building; the
+//!   `IsStrange` split is not applied there even though
+//!   [`crate::rules::object_type::ObjectType::is_1x1_with_undeploy`] answers it.
 //! - `ApplyPerTargetEffectsOnDetonate=no`: native skips this prefix and runs
 //!   `DetonateOnOneUnit` from `TechnoClass::ReceiveDamage` for every target
 //!   that receives non-zero damage, with the attacker's house. VERA keeps the

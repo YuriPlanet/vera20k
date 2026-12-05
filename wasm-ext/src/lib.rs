@@ -1,4 +1,4 @@
-//! The sandbox for Wasm extension modules ([RFC 0001](../../docs/rfcs/0001-wasm-extension-modules.md)).
+//! The sandbox for Wasm extension modules ([RFC 0001](../../docs/en/rfcs/0001-wasm-extension-modules.md)).
 //!
 //! A simulation module (`rules.wasm`) is checked, compiled and called under
 //! an operation budget, and reaches the game only through [`SimHost`]. It
@@ -972,9 +972,6 @@ impl std::fmt::Display for Fault {
 
 #[cfg(test)]
 mod sandbox_tests;
-
-#[cfg(test)]
-mod sdk_props_tests;
 
 #[cfg(test)]
 mod trigger_tests;

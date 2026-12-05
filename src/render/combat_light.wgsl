@@ -34,7 +34,7 @@ fn surface_origin(light: Light) -> vec2f {
     // conversion to float happens only for camera/zoom presentation.
     let screen_center = (vec2f(light.center) - camera.camera_pos) * camera.zoom;
     // The BSurface is 256x128 world pixels. A zoomed world camera
-    // (`docs/zoom-one-pass.md`, the battlefield drawn once at the wheel zoom)
+    // (`docs/en/zoom-one-pass.md`, the battlefield drawn once at the wheel zoom)
     // shows each of them as a `zoom`-sized block, so the surface covers
     // `zoom` times the target pixels; at zoom 1 this is the native footprint.
     return screen_center - vec2f(128.0, 64.0) * camera.zoom;

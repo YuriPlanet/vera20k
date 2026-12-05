@@ -25,8 +25,10 @@ use crate::assets::asset_manager::MediaArchiveMode;
 /// before anything reads them. The built-in default rule tests for exactly this.
 const SCREEN_SIZE_UNSET: i32 = -1;
 
-/// Native substring switch chain, in order. Speed control has a retained local
-/// effect; the other networking/debug switches remain accepted without one.
+/// Native substring switch chain, in order. Each stays accepted without a
+/// local effect: SPEEDCONTROL only shows Game Speed in a campaign, which VERA
+/// does in every campaign mission (`docs/en/campaign-game-speed.md`), and the
+/// networking/debug switches have no counterpart here.
 /// `true` marks a branch that sets its flag and falls through to the later
 /// tests instead of jumping to the loop tail `0x0052FB17`: MPDEBUG
 /// (`0x0052F8EB`), SPEEDCONTROL (`0x0052F949`), DLINK1, NETGEAR and NOROUTER
@@ -70,6 +72,8 @@ const WINDOWED_SWITCH: &str = "-WIN";
 /// Audio off.
 const NO_AUDIO_SWITCH: &str = "-NOAUDIO";
 
+/// Parse_Command_Line52F939..52F94B sets the process flag 0xA8EDDC, which
+/// Main_Tick55D767 and Options init4E2050 read for campaigns.
 const SPEED_CONTROL_SWITCH: &str = "-SPEEDCONTROL";
 
 /// A resolved client size in pixels.
@@ -112,9 +116,6 @@ pub struct RetailStartupOptions {
     /// Cleared by `-NOAUDIO`; the interactive `App` consumes it before audio
     /// output and index construction.
     pub audio_enabled: bool,
-    /// Parse_Command_Line52F939..52F94B sets the process flag 0xA8EDDC.
-    /// Main_Tick55D767 and Options init4E2050 consume it for campaigns.
-    pub campaign_speed_control: bool,
     /// `-X` followed by `Q`s: Parse_Command_Line52FB0A sets 0xA8ED64, which
     /// turns off every Theme entry point and EVA's dequeue.
     pub theme_and_eva_quiet: bool,
@@ -131,7 +132,6 @@ impl Default for RetailStartupOptions {
             media_archive_mode: MediaArchiveMode::STOCK_DIGITAL,
             windowed: false,
             audio_enabled: true,
-            campaign_speed_control: false,
             theme_and_eva_quiet: false,
             screen_width: SCREEN_SIZE_UNSET,
             screen_height: SCREEN_SIZE_UNSET,
@@ -148,7 +148,6 @@ impl RetailStartupOptions {
             RecognizedSwitch::CdMedia => self.media_archive_mode = MediaArchiveMode::CdWildcard,
             RecognizedSwitch::Windowed => self.windowed = true,
             RecognizedSwitch::NoAudio => self.audio_enabled = false,
-            RecognizedSwitch::SpeedControl => self.campaign_speed_control = true,
             RecognizedSwitch::ThemeAndEvaQuiet => self.theme_and_eva_quiet = true,
             RecognizedSwitch::ScreenSize { width, height } => {
                 self.screen_width = width;
@@ -168,7 +167,6 @@ enum RecognizedSwitch {
     CdMedia,
     Windowed,
     NoAudio,
-    SpeedControl,
     ThemeAndEvaQuiet,
     ScreenSize {
         width: i32,
@@ -235,11 +233,7 @@ fn classify(normalized: &str) -> Vec<RecognizedSwitch> {
         if !normalized.contains(switch) {
             continue;
         }
-        matched.push(if switch == SPEED_CONTROL_SWITCH {
-            RecognizedSwitch::SpeedControl
-        } else {
-            RecognizedSwitch::NoLocalEffect
-        });
+        matched.push(RecognizedSwitch::NoLocalEffect);
         if !falls_through {
             return matched;
         }
@@ -469,10 +463,8 @@ mod tests {
     }
 
     #[test]
-    fn speed_control_retains_the_native_case_insensitive_substring_switch() {
-        assert!(!consume(&[]).0.campaign_speed_control);
+    fn speed_control_is_still_consumed_as_a_native_case_insensitive_substring() {
         let (options, rest) = consume(&["prefix-speedcontrolsuffix", "-WIN", "--other"]);
-        assert!(options.campaign_speed_control);
         assert!(options.windowed);
         assert_eq!(rest, ["--other"]);
     }

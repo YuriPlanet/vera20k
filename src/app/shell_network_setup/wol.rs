@@ -6,9 +6,11 @@
 use super::actions::queue;
 use super::chat_notice as message;
 use super::*;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::render::gpu::GpuContext;
 use crate::skirmish_launch::LaunchTeam;
 use crate::ui::lan_shell::LanChatLine;
@@ -168,12 +170,18 @@ pub(crate) fn user_joined(state: &mut AppState, name: String) -> anyhow::Result<
             .map(|row| (Some(row), false))
     };
     let Some((row, observer)) = place.filter(|_| !pending) else {
-        App::play_shell_rules_sound(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+        play_ui_sounds(
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
-            |rules| rules.general.player_joined_sound(),
+            UiSound::PlayerJoined.into(),
         );
         queue(
             &mut state.frontend.network_setup_protocol,
@@ -211,11 +219,18 @@ pub(crate) fn user_left(state: &mut AppState, name: &str, operator: bool) -> any
 }
 
 fn departed(state: &mut AppState, name: &str, operator: bool, tell: bool) -> anyhow::Result<()> {
-    play_player_left(
-        &state.frontend,
-        &state.match_state,
-        &state.process_assets,
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
+        UiSound::PlayerLeft.into(),
     );
     if state
         .frontend
@@ -235,12 +250,25 @@ fn departed(state: &mut AppState, name: &str, operator: bool, tell: bool) -> any
     };
     service::service_event(state, service::NetworkSetupEvent::ParticipantLeft { index })?;
     if tell {
-        let dialog = super::dialog(&state.frontend, &state.match_state);
+        let dialog = super::dialog(&state.frontend, &state.shell_layout, &state.match_state);
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         service::tell_room(
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
+            &state.strings,
             dialog,
             "VERA:PlayerLeftRoom",
             name,
@@ -376,6 +404,7 @@ fn quick_match_start(frontend: &mut FrontendState, session: &MatchSession, name:
         .is_some_and(|human| human.name.eq_ignore_ascii_case(name));
     if !session.host()
         || !second
+        || crate::app::shell_wol::quick_match::awaiting_online_picks(frontend.wol.as_ref())
         || crate::app::shell_wol::lobby::member_count(frontend.wol.as_ref()) != 2
     {
         return;
@@ -479,7 +508,7 @@ fn guest_sink_tail(protocol: &mut Option<NetworkSetupProtocol>, session: &mut Ma
 /// RESIDUAL: the sink's `P%s` preview request to the first channel user and
 /// its 900-bucket repeat (`0x007A802B..0x007A80D7`) are not sent, and the
 /// host's `Z3` and `P` arms are not ported: the online lobby moves previews
-/// as map transfers (docs/lobby-protocol.md).
+/// as map transfers (docs/en/lobby-protocol.md).
 pub(super) fn options_preview(
     protocol: &mut Option<NetworkSetupProtocol>,
     session: &mut MatchSession,
@@ -529,11 +558,24 @@ fn participant_in(launch: &SkirmishLaunchSession, name: &str) -> Option<usize> {
 pub(crate) fn user_kicked(state: &mut AppState, name: &str, line: String) -> anyhow::Result<()> {
     let full = state.match_state.session.network_no_open_player_row();
     if !full {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         crate::app::shell_lan::append_room_chat(
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
+            &state.strings,
             LanChatLine {
                 text: line.encode_utf16().collect(),
                 color: u32::MAX,
@@ -557,36 +599,37 @@ pub(crate) fn kicked_key(session: &MatchSession) -> &'static str {
 /// PlayerLeft (`0x785764`), then the dialog closes (`CloseAndPop`) and the
 /// lobby rejoins (`0x788A30`). No box.
 pub(crate) fn local_left(state: &mut AppState) {
-    play_player_left(
-        &state.frontend,
-        &state.match_state,
-        &state.process_assets,
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
+        UiSound::PlayerLeft.into(),
     );
     if super::quick_match(state.frontend.network_setup_protocol.as_ref()) {
         // No dialog: the nodes go with the setup; the runner's stage
         // timeout moves on.
-        super::abandon_for_wol_runner(&mut state.frontend, &mut state.match_state);
+        super::abandon_for_wol_runner(
+            &mut state.shell_art,
+            &mut state.frontend,
+            &state.shell_layout,
+            &state.maps,
+            &mut state.match_state,
+        );
         return;
     }
-    let dialog = super::dialog(&state.frontend, &state.match_state);
+    let dialog = super::dialog(&state.frontend, &state.shell_layout, &state.match_state);
     App::leave_shell_dialog(
         state,
         crate::app::frontend::shell_transition::ShellSlideKind::NetworkSetup(dialog),
         crate::app::shell_network_setup::commit_back,
     );
-}
-
-/// `0x750920(Rules+0x6BC)` while in a channel (`[0xB76B10]` != 0).
-pub(crate) fn play_player_left(
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-) {
-    App::play_shell_rules_sound(frontend, match_state, process_assets, sfx_player, |rules| {
-        rules.general.player_left_sound()
-    });
 }
 
 /// `005E9850`: clear every acceptance but the host's and enable Accept on C9.
@@ -610,6 +653,7 @@ pub(super) fn clear_guest_acceptance(
 /// (`0x794BA0`), whose timing block decides MaxAhead.
 pub(super) fn game_started(
     frontend: &mut FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
     match_state: &mut MatchState,
     users: Vec<WolStartUser>,
     pings: Vec<i32>,
@@ -640,7 +684,7 @@ pub(super) fn game_started(
     // 0x7A7CC3..0x7A7CE9: modes 1-3 close 0x117; 0x7A7CEE..0x7A7CFC: an
     // open 0xCF closes.
     crate::app::shell_wol::quick_match::game_started(frontend);
-    crate::app::shell_wol::page::close_page_dialog(frontend);
+    crate::app::shell_wol::page::close_page_dialog(frontend, dialogs);
     // 0x794F6F..: the first user row with flag bit0 is the channel owner.
     let channel_owner = users
         .iter()
@@ -745,7 +789,7 @@ pub(super) fn negotiated(state: &mut AppState, result: u8) -> anyhow::Result<()>
             if protocol.external {
                 // A watch stays in the lobby. Its service owns the grant and
                 // must receive a refused start so it can release the place.
-                if !state.frontend.external_launch {
+                if !state.external_launch.is_external() {
                     return super::actions::try_commit_start(state, seed);
                 }
                 super::commit_start(state, seed);
@@ -753,7 +797,8 @@ pub(super) fn negotiated(state: &mut AppState, result: u8) -> anyhow::Result<()>
             }
             let quick_match = super::quick_match(state.frontend.network_setup_protocol.as_ref());
             let back_to_room =
-                super::dialog(&state.frontend, &state.match_state).modern && !quick_match;
+                super::dialog(&state.frontend, &state.shell_layout, &state.match_state).modern
+                    && !quick_match;
             let protocol = state
                 .frontend
                 .network_setup_protocol
@@ -762,7 +807,7 @@ pub(super) fn negotiated(state: &mut AppState, result: u8) -> anyhow::Result<()>
             if !back_to_room {
                 protocol.requests.push(NetworkSetupRequest::Leave);
             }
-            state.frontend.skirmish_preview_texture = None;
+            state.shell_art.clear_map_preview();
             if quick_match {
                 // 0x130 closes without a slide and no setup dialog exists.
                 crate::app::shell_wol::quick_match::start_leave(state.frontend.wol.as_mut());
@@ -771,16 +816,14 @@ pub(super) fn negotiated(state: &mut AppState, result: u8) -> anyhow::Result<()>
             }
             App::leave_shell_dialog_for_network_start(
                 state,
-                super::dialog(&state.frontend, &state.match_state),
+                super::dialog(&state.frontend, &state.shell_layout, &state.match_state),
                 seed,
             );
         }
         1 => crate::app::shell_wol::start_aborted(state),
         2 => {
-            let message = crate::app::shell_wol::message_box(
-                &state.process_assets,
-                "TXT_SCENARIOS_DO_NOT_MATCH",
-            );
+            let message =
+                crate::app::shell_wol::message_box(&state.strings, "TXT_SCENARIOS_DO_NOT_MATCH");
             verify_mut(&mut state.frontend.network_setup_protocol)?.mismatch = Some(message);
         }
         other => anyhow::bail!("unknown negotiation result {other}"),
@@ -799,26 +842,27 @@ pub(crate) fn mismatch_ok(state: &mut AppState) {
 }
 
 fn screen(gpu: &GpuContext) -> (i32, i32) {
-    (gpu.config.width as i32, gpu.config.height as i32)
+    (gpu.config().width as i32, gpu.config().height as i32)
 }
 
 /// `0x130`'s layout on the live screen.
 pub(crate) fn verify_layout(
     gpu: &GpuContext,
     frontend: &FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     match_state: &MatchState,
 ) -> crate::ui::shell::modal::WolVerifyLayout {
     use crate::app::frontend::shell_layout;
     use crate::ui::shell::geom::RETAIL_SCALE;
 
     let (width, height) = screen(gpu);
-    let scale = if !setup_dialog(frontend, false, SetupFlavor::Wol).modern {
+    let scale = if !setup_dialog(frontend, shell_layout, false, SetupFlavor::Wol).modern {
         RETAIL_SCALE
     } else if super::quick_match(frontend.network_setup_protocol.as_ref()) {
         // Quick Match has no C2/C9 room; its backdrop uses the fitted WOL shell.
         shell_layout::shell_scale_for_screen((width as u32, height as u32))
     } else {
-        crate::app::input::multiplayer_setup::page_layout(gpu, frontend, match_state)
+        crate::app::input::multiplayer_setup::page_layout(gpu, frontend, shell_layout, match_state)
             .page
             .scale
     };
@@ -844,18 +888,30 @@ pub(crate) fn verify_pointer(state: &mut AppState, down: Option<bool>) {
         .and_then(|verify| verify.mismatch.as_ref())
         .map(|message| verify_mismatch_parts(&state.renderer.gpu, message).button(0))
         .unwrap_or_default();
-    let layout = verify_layout(&state.renderer.gpu, &state.frontend, &state.match_state);
+    let layout = verify_layout(
+        &state.renderer.gpu,
+        &state.frontend,
+        &state.shell_layout,
+        &state.match_state,
+    );
     let Ok(verify) = verify_mut(&mut state.frontend.network_setup_protocol) else {
         return;
     };
     let events = verify.pointer(&layout, ok, at, down);
-    let events = App::play_page_cues(
-        &state.frontend,
-        &state.match_state,
-        &state.process_assets,
+    let mut sounds = UiSounds::default();
+    let events = App::take_page_cues(&mut sounds, events, false);
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
-        events,
-        false,
+        sounds,
     );
     if events.contains(&PageEvent::Activated(crate::ui::wol_shell::BOX_OK)) {
         mismatch_ok(state);
@@ -867,6 +923,7 @@ pub(crate) fn verify_pointer(state: &mut AppState, down: Option<bool>) {
 pub(crate) fn verify_sync(
     gpu: &GpuContext,
     frontend: &mut FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     match_state: &MatchState,
 ) {
     let Some(shown) = verify(frontend.network_setup_protocol.as_ref()) else {
@@ -879,7 +936,7 @@ pub(crate) fn verify_sync(
         .as_ref()
         .map(|parts| parts.button(0))
         .unwrap_or_default();
-    let layout = verify_layout(gpu, frontend, match_state);
+    let layout = verify_layout(gpu, frontend, shell_layout, match_state);
     if let Ok(verify) = verify_mut(&mut frontend.network_setup_protocol) {
         verify.sync_widgets(&layout, ok);
         verify.sync_mismatch(parts.as_ref());
@@ -894,8 +951,13 @@ pub(crate) fn verify_poll_scroll(protocol: &mut Option<NetworkSetupProtocol>) ->
 pub(super) fn chat(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     text: Vec<u16>,
 ) {
     // 5EDD00's TrimRight("\n\r") result is what WOL sends.
@@ -904,17 +966,29 @@ pub(super) fn chat(
         return;
     }
     let commands = wol_chat::WolChatCommands {
-        page: csf_units(process_assets, "TXT_PAGE_COMMAND"),
-        reply: csf_units(process_assets, "TXT_REPLY_COMMAND"),
-        reply_short: csf_units(process_assets, "TXT_REPLY_COMMAND_SHORT"),
-        online: csf_units(process_assets, "TXT_ONLINE_COMMAND"),
+        page: csf_units(strings, "TXT_PAGE_COMMAND"),
+        reply: csf_units(strings, "TXT_REPLY_COMMAND"),
+        reply_short: csf_units(strings, "TXT_REPLY_COMMAND_SHORT"),
+        online: csf_units(strings, "TXT_ONLINE_COMMAND"),
     };
     let last_pager = crate::app::shell_wol::last_pager(frontend.wol.as_ref()).map(str::to_owned);
     let nickname = local_nickname(&match_state.session);
     let line = wol_chat::parse(&text, &commands, last_pager.is_some());
     let echo = match &line {
         WolChatLine::Notice(key) => {
-            message(renderer, frontend, match_state, process_assets, key, &[]);
+            message(
+                renderer,
+                frontend,
+                dialogs,
+                shell_layout,
+                maps,
+                match_state,
+                rules,
+                process_assets,
+                strings,
+                key,
+                &[],
+            );
             return;
         }
         // 0078A470 prints nothing locally on success.
@@ -941,8 +1015,13 @@ pub(super) fn chat(
         crate::app::shell_lan::append_room_chat(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules,
             process_assets,
+            strings,
             LanChatLine { text, color },
         );
     }
@@ -953,25 +1032,42 @@ pub(super) fn chat(
 pub(super) fn emote(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
 ) {
     if frontend.multiplayer_setup.is_none() {
         return;
     }
-    let units: Vec<u16> = crate::app::input::multiplayer_setup::chat_text(frontend, match_state)
-        .encode_utf16()
-        .collect();
+    let units: Vec<u16> = crate::app::input::multiplayer_setup::chat_text(
+        frontend,
+        dialogs,
+        shell_layout,
+        match_state,
+    )
+    .encode_utf16()
+    .collect();
     let text = wol_chat::trim_line_end(&units).to_vec();
-    let page = super::dialog(frontend, match_state).page().dialog;
+    let page = super::dialog(frontend, shell_layout, match_state)
+        .page()
+        .dialog;
     let chat = crate::ui::multiplayer_setup::CHAT;
-    frontend.shell_controller.set_text(page, chat, "");
+    dialogs.set_text(page, chat, "");
     if text.is_empty() {
         message(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules,
             process_assets,
+            strings,
             "TXT_ENTER_MESSAGE",
             &[],
         );
@@ -981,8 +1077,13 @@ pub(super) fn emote(
     crate::app::shell_lan::append_room_chat(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules,
         process_assets,
+        strings,
         LanChatLine {
             text: wol_chat::emote_echo(&nickname, &text),
             color: wol_chat::EMOTE_COLOR,
@@ -994,8 +1095,8 @@ pub(super) fn emote(
     );
 }
 
-fn csf_units(process_assets: &ProcessAssets, key: &str) -> Vec<u16> {
-    process_assets.csf_label(key, "").encode_utf16().collect()
+fn csf_units(strings: &Strings, key: &str) -> Vec<u16> {
+    strings.label(key, "").encode_utf16().collect()
 }
 
 /// `00B73E40` is the login nickname, which the login made the MultiPlayer

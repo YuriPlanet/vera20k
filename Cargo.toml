@@ -1,6 +1,6 @@
 [package]
 name = "vera20k"
-version = "0.4.4"
+version = "0.4.7"
 edition = "2024"
 description = "Vera20k Engine — a from-scratch Rust engine for Red Alert 2: Yuri's Revenge"
 autobins = false
@@ -14,8 +14,6 @@ publish = false
 # still names every source file `src/...`.
 [workspace]
 members = ["src", "gui", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic", "wasm-ext"]
-# Module SDK examples build for wasm32 in their own workspace.
-exclude = ["sdk"]
 # Plain `cargo build`/`cargo test --lib` cover both crates.
 default-members = [".", "src"]
 
@@ -83,9 +81,9 @@ default = ["dev-overlays"]
 # build, as does the ported part of Phobos (`rules::phobos_switch`). `phobos`
 # and `verax` are not features: code still behind `cfg(feature = "phobos")` or
 # `cfg(feature = "verax")` is unported and no build compiles it
-# (docs/phobos.md, docs/verax.md).
+# (docs/en/phobos.md, docs/en/verax.md).
 # The Noto/Unifont fallback fonts (27 MB embedded) for text a retail font
-# lacks. Android only (docs/android.md#hd-map-previews): every other build has
+# lacks. Android only (docs/en/android.md#hd-map-previews): every other build has
 # them whatever its features; on Android the app library turns this on and the
 # map-picture helper, whose only text is GAME.FNT's, leaves it off. It does not
 # enter the network build (`network_build::add_features`).
@@ -216,6 +214,8 @@ rodio = { version = "0.22", default-features = false, features = ["playback"] }
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
 # Identify a selected save even through a hard link or symlink.
 same-file = "1.0.6"
+# Stage a replay and its map before publishing the directory.
+tempfile = "=3.27.0"
 # platform-verifier: the updater trusts the system's certificates first
 # (src/app/updater/fetch.rs); the lobby's agents keep ureq's webpki roots.
 ureq = { version = "3.5", default-features = false, features = ["rustls", "json", "platform-verifier"] }
@@ -232,7 +232,7 @@ ring = "0.17"
 wasm-bindgen = { version = "0.2", optional = true }
 wasm-bindgen-futures = { version = "0.4", optional = true }
 js-sys = { version = "0.3", optional = true }
-web-sys = { version = "0.3", optional = true, features = ["Window", "Document", "HtmlCanvasElement", "Element", "HtmlElement", "AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioDestinationNode", "AudioNode", "AudioScheduledSourceNode", "BaseAudioContext", "CompositionEvent", "CssStyleDeclaration", "DomRect", "Event", "EventTarget", "FocusEvent", "HtmlTextAreaElement", "KeyboardEvent", "KeyboardEventInit", "Node", "UiEvent"] }
+web-sys = { version = "0.3", optional = true, features = ["Window", "Document", "HtmlCanvasElement", "Element", "HtmlElement", "AudioContext", "BaseAudioContext", "CompositionEvent", "CssStyleDeclaration", "DomRect", "Event", "EventTarget", "FocusEvent", "HtmlTextAreaElement", "KeyboardEvent", "KeyboardEventInit", "Node", "UiEvent"] }
 console_log = { version = "1", optional = true }
 console_error_panic_hook = { version = "0.1", optional = true }
 # Starts rayon's pool on Web Workers. `no-bundler` fits the plain `--target web`
@@ -257,7 +257,7 @@ x11-dl = "2.21"
 # without a platform backend feature; the desktop features above stay in the
 # unconditional table, and winit gates their crates by target internally, so
 # this only adds the Android backend: `android-game-activity`, whose
-# GameActivity carries the platform's text input (docs/android.md).
+# GameActivity carries the platform's text input (docs/en/android.md).
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "android-game-activity"] }
 

@@ -1,4 +1,4 @@
-//! VERA-only, experimental model art (`Model=`, `docs/picture-model-art.md`),
+//! VERA-only, experimental model art (`Model=`, `docs/en/picture-model-art.md`),
 //! chain 5: the voxel art that is not a unit body. A building's voxel guns, a
 //! `Voxel=yes` projectile and a debris piece whose art section declares
 //! `Model=` draw the model in place of their VXL, through the same model

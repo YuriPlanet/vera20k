@@ -8,6 +8,7 @@ use super::world_fire::{object_get_coords, retaliation_reaches};
 use super::*;
 use crate::rules::ruleset::SoundName;
 use crate::sim::credit_income;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::modifiers::Immunity::Radiation;
 use crate::sim::movement::{DamageRetaliation, ScatterFlags};
 use crate::sim::world::cell_grid;
@@ -35,6 +36,7 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::EffectAnims;
 use crate::sim::ares_firestorm::ares_firestorm_absorbs_damage;
 use crate::sim::ares_garrison::ares_eval_raid_status;
+use crate::sim::ares_tiberium::ares_area_damage_chain_reaction;
 #[cfg(feature = "phobos")]
 use crate::sim::attach_effect::apply_unkillable_clamp;
 #[cfg(feature = "phobos")]
@@ -49,6 +51,7 @@ use crate::sim::cell_rect::PlayfieldBounds;
 #[cfg(feature = "debug-tools")]
 use crate::sim::cheats::debug_damage_event;
 use crate::sim::cloak_disguise::disguise_as;
+use crate::sim::combat::ares_warhead_effects::ares_perma_mc_detonation_target;
 use crate::sim::combat::destruction_effects::aircraft_death_explosion;
 use crate::sim::combat::destruction_effects::emit_debris_anim;
 use crate::sim::combat::destruction_effects::unit_dropped_bomb_water_splash;
@@ -56,6 +59,7 @@ use crate::sim::combat::destruction_effects::unit_sinks_on_death;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::apply_ares_attach_effect_detonation;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::refresh_spatial_threat;
 use crate::sim::houses::Houses;
 use crate::sim::infantry::infantry_take_web;
@@ -63,6 +67,8 @@ use crate::sim::limpet::clear_limpets;
 use crate::sim::movement::receive_damage_scatter;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -75,17 +81,23 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::leave_team;
 use crate::sim::team_script_vm::team_took_damage;
 use crate::sim::terrain_fire::terrain_catch_fire;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vehicle_theft::ares_driver_kill_aftermath;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::StableIdCursor;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
 use crate::sim::world::building_c4_alarm;
@@ -94,10 +106,13 @@ use crate::sim::world::defer_unit_death;
 use crate::sim::world::dispatch_unit_lost_events;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::emit_debris_voxel;
+use crate::sim::world::explosion_ice;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::gated::WarheadAnimRuntime;
 use crate::sim::world::house_is_human_player;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
+use crate::sim::world::remove_exploding_overlay;
 use crate::sim::world::roll_terrain_deformation;
 use crate::sim::world::submit_under_attack_warning;
 pub(crate) use receiver_death::handle_death;
@@ -107,22 +122,84 @@ pub(crate) use receiver_radiation::apply_foot_radiation;
 #[cfg(not(feature = "phobos"))]
 pub(crate) use receiver_radiation::radiation_reaches_foot;
 
+impl Simulation {
+    /// `commit_entity`'s call of [`respond_to_base_attack`] (the Building
+    /// prelude's and the protected Techno's sites), out of line: its owners
+    /// would widen `commit_entity`'s frame, which the 2 MB Tag chain test
+    /// bounds in unoptimized builds.
+    #[inline(never)]
+    fn respond_to_base_attack(
+        &mut self,
+        rules: &RuleSet,
+        site: BaseDefenseResponseCallSite,
+        victim_id: u64,
+        attacker_id: u64,
+    ) {
+        respond_to_base_attack(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.bombs,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.receiver_fixture,
+            &self.active_wave_links,
+            &mut self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.power_states,
+            &mut self.trigger_runtime,
+            rules,
+            site,
+            victim_id,
+            attacker_id,
+        );
+    }
+}
+
 fn respond_to_base_attack(
-    world: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    bombs: &crate::sim::bomb::BombList,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    receiver_fixture: &mut ReceiverFixture,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &mut TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    power_states: &PowerStates,
+    triggers: &mut TriggerRuntime,
     rules: &RuleSet,
     _site: BaseDefenseResponseCallSite,
     victim_id: u64,
     attacker_id: u64,
-    effects: &mut FrameEffects<'_>,
 ) {
+    #[cfg(not(test))]
+    let _ = receiver_fixture;
     #[cfg(test)]
-    if let Some(fixture) = world.receiver_fixture.as_mut() {
-        let victim = world
-            .substrate
-            .entities
+    if let Some(fixture) = receiver_fixture.as_mut() {
+        let victim = entities
             .get(victim_id)
             .expect("response victim represented");
-        let last_attacker_house_index = world.houses.get(&victim.owner()).map_or(-1, |house| {
+        let last_attacker_house_index = houses.get(&victim.owner()).map_or(-1, |house| {
             house.strategy_emergency().last_attacker_house_index()
         });
         fixture
@@ -136,7 +213,31 @@ fn respond_to_base_attack(
             });
         return;
     }
-    base_defense_response::respond_to_base_attack(world, rules, victim_id, attacker_id, effects);
+    base_defense_response::respond_to_base_attack(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        entities,
+        bombs,
+        call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        object_placement_scope,
+        rng,
+        fog,
+        alliances,
+        active_wave_links,
+        teams,
+        houses,
+        map,
+        power_states,
+        triggers,
+        rules,
+        victim_id,
+        attacker_id,
+    );
 }
 
 /// Apply_area_damage's bridge flag (`0x00489E9F`, `sete` on the warhead
@@ -243,15 +344,16 @@ pub(crate) fn collect_area(
         // Ares 3.0 DamageArea_ChainReaction (10051000, hook 0x48964F): the
         // cell's CellChainReact precedes its Reduce_Tiberium (the prelude).
         if rules.ares() {
-            world.ares_area_damage_chain_reaction(
+            ares_area_damage_chain_reaction(
+                &mut world.substrate.call_follow_ups,
+                &world.map,
                 cell,
                 (dx, dy),
                 warhead,
                 affects_tiberium,
-                rules,
                 overlay_registry,
-                effects,
             );
+            world.apply_call_follow_ups(rules, effects);
         }
         let (spread_cell, detached_cell) = {
             let mut prelude = crate::sim::world::simulation_area_damage_cell_prelude(
@@ -296,8 +398,15 @@ pub(crate) fn collect_area(
                 air_impact,
                 impact_z,
             };
-            let spread_cell =
-                collector.prepare_cell(dx, dy, warhead, &mut context, &mut Some(prelude));
+            let buildings = world.substrate.wall_buildings(&world.interner, rules);
+            let spread_cell = collector.prepare_cell(
+                dx,
+                dy,
+                warhead,
+                Some(buildings),
+                &mut context,
+                &mut Some(prelude),
+            );
             let detached_cell = spread_cell.detached_cell(&context);
             (spread_cell, detached_cell)
         };
@@ -305,7 +414,8 @@ pub(crate) fn collect_area(
         // BEFORE4896BF captures this cell's residents. Concrete Restore4D8F80
         // runs its destination setter synchronously with all world authorities.
         if let Some((rx, ry)) = detached_cell {
-            let _receipt = world.stop_all_targeting_cell(rx, ry, rules, effects);
+            let _receipt =
+                world.stop_all_targeting_target(TargetKind::Cell(rx, ry), rules, effects);
             #[cfg(any(test, feature = "test-support"))]
             collector
                 .result
@@ -615,41 +725,60 @@ fn collect_area_at<'r>(
     }
 }
 
+/// Commit `requests`' smudges in order, or, while a receiver test fixture
+/// records callbacks, keep them in `deferred`. Each smudge's UnInit
+/// (`0x005F65F0`) is left for the caller, which applies them right after
+/// the call. Sim-scale deviation (native retires each smudge in its
+/// constructor `0x006B4A50`, before the next request): the UnInit draws no
+/// number, takes no ID and writes no cell, and no later request reads what
+/// it writes (the smudge object's alive byte and the pointer walk).
 pub(super) fn commit_smudges(
-    world: &mut Simulation,
+    next_stable_object_id: &mut StableIdCursor,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    terrain_objects: &TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    receiver_fixture: &ReceiverFixture,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    binary_frame: u32,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     requests: Vec<SmudgeSpawnRequest>,
-    _deferred: &mut Vec<SmudgeSpawnRequest>,
+    deferred: &mut Vec<SmudgeSpawnRequest>,
 ) {
-    #[cfg(test)]
-    if world.receiver_fixture.is_some() {
-        _deferred.extend(requests);
+    if !callbacks_enabled(receiver_fixture) {
+        deferred.extend(requests);
         return;
     }
     for request in requests {
         commit_smudge_request_inline(
-            world.object_placement_scope_depth(),
-            &mut world.substrate.next_stable_object_id,
-            &world.substrate.occupancy,
-            &world.substrate.raw_cell_occupation,
-            &world.substrate.entities,
-            &mut world.substrate.call_follow_ups,
-            &world.terrain_objects,
-            &world.ore_growth_config,
-            &mut world.ore_growth_state,
-            &mut world.scenario_rng,
-            &mut world.native_unique_ids,
-            &mut world.map.resolved_terrain,
-            &mut world.map.overlay_grid,
-            &mut world.map.smudge_grid,
-            &mut world.dirty_cells,
-            world.session.binary_frame(),
+            object_placement_scope.depth(),
+            &mut *next_stable_object_id,
+            occupancy,
+            raw_occupation,
+            entities,
+            &mut *call_follow_ups,
+            terrain_objects,
+            ore_growth_config,
+            &mut *ore_growth_state,
+            &mut *rng,
+            &mut *native_unique_ids_slot,
+            &mut map.resolved_terrain,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            &mut *dirty_cells,
+            binary_frame,
             rules,
             overlay_registry,
             request,
         );
-        world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
     }
 }
 
@@ -689,6 +818,8 @@ impl<'a> ReceiverRun<'a> {
     }
 }
 
+/// For tests: [`commit_area_with_dispatch`]'s death effects.
+#[cfg(test)]
 pub(crate) fn commit_area(
     world: &mut Simulation,
     run: &mut ReceiverRun,
@@ -1202,14 +1333,13 @@ fn commit_entity(
                     }
                 }
                 {
-                    respond_to_base_attack(
-                        world,
+                    world.respond_to_base_attack(
                         rules,
                         BaseDefenseResponseCallSite::BuildingPrelude,
                         event.target_id,
                         event.attacker_id,
-                        run.effects(),
                     );
+                    world.apply_call_follow_ups(rules, run.effects());
                 }
             }
             BuildingReceivePrelude::Continue => {}
@@ -1472,14 +1602,20 @@ fn commit_entity(
             .map_or(event.damage, |receipt| receipt.remaining);
         #[cfg(not(feature = "phobos"))]
         let incoming = event.damage;
-        let decided_incoming = super::damage_incoming::decide_damage_incoming(
-            world,
+        let decided_incoming = super::damage_incoming::damage_incoming_ask(
+            &world.substrate.entities,
+            &world.interner,
+            &world.house_alliances,
+            &world.houses,
+            &world.trigger_runtime,
             rules,
             event,
             incoming,
             scenario_no_damage,
             current_tick,
-        );
+        )
+        .and_then(|ask| world.decide(rules, ask).answer)
+        .and_then(|answer| i32::try_from(answer).ok());
         if let Some(decided) = decided_incoming {
             caller_damage.write(&mut world.voxel_type_damage, rules, decided);
         }
@@ -1863,14 +1999,13 @@ fn commit_entity(
                         && !owner_is_human(&world.session, &world.houses, target.owner())
                 });
         if protected_techno_response {
-            respond_to_base_attack(
-                world,
+            world.respond_to_base_attack(
                 rules,
                 BaseDefenseResponseCallSite::ProtectedTechno,
                 target_id,
                 attacker_id,
-                run.effects(),
             );
+            world.apply_call_follow_ups(rules, run.effects());
         }
 
         // Installed Ares702819 ->1004AB50 is a receiver aftermath, after
@@ -1879,15 +2014,23 @@ fn commit_entity(
         // damage field before the aftermath reads it again.
         if rules.ares() {
             let current_damage = caller_damage.read(&world.voxel_type_damage, rules);
-            world.ares_driver_kill_aftermath(
+            ares_driver_kill_aftermath(
+                &mut world.substrate,
+                &world.interner,
+                &world.session,
+                &mut world.scenario_rng,
+                &world.fog,
+                &world.house_alliances,
+                &world.houses,
+                &world.map,
                 event,
                 receive_state,
                 ares_initially_positive,
                 current_damage,
                 rules,
-                overlay_registry,
-                run.effects(),
+                overlay_registry.is_some(),
             );
+            world.apply_call_follow_ups(rules, run.effects());
         }
 
         //1004AB68..1004AB88 returns702823 for result0, skipping Uncloak
@@ -1999,6 +2142,7 @@ fn commit_entity(
                 let native = combat_targeting::should_retaliate(
                     &world.substrate.occupancy,
                     &world.substrate.entities,
+                    &world.bombs,
                     &world.substrate.voxel_anims,
                     &world.interner,
                     &world.terrain_objects,
@@ -2016,12 +2160,23 @@ fn commit_entity(
                     attacker_id,
                 );
                 // Wasm module `Retaliate` (`ext_modules::control`).
-                world.module_retaliates(rules, target_id, attacker_id, event.warhead_ref, native)
+                crate::sim::ext_modules::retaliate_ask(
+                    &world.trigger_runtime,
+                    &world.interner,
+                    rules,
+                    target_id,
+                    attacker_id,
+                    event.warhead_ref,
+                    native,
+                )
+                .and_then(|ask| world.decide(rules, ask).answer)
+                .map_or(native, |answer| answer == 1)
             };
             if retaliates
                 && retaliation_reaches(
                     &world.substrate.occupancy,
                     &world.substrate.entities,
+                    &world.bombs,
                     &world.substrate.voxel_anims,
                     &world.interner,
                     &world.terrain_objects,
@@ -3021,7 +3176,7 @@ pub(crate) fn area_routes_to_wall(
     };
     overlay_id
         .and_then(|id| registry.flags(id))
-        .is_some_and(|flags| flags.wall && warhead_damages_wall(warhead, flags))
+        .is_some_and(|flags| flags.wall && super::combat_aoe::warhead_damages_wall(warhead, flags))
 }
 
 /// Apply_area_damage489B49..48A479 (original gamemd.exe). After synchronous
@@ -3076,12 +3231,13 @@ fn continue_area_damage(
             ),
             impact_z_leptons: context.impact.z,
         };
-        death.bridge_state_changed |= crate::sim::world::bridge_orchestrator::apply_bridge_damage_events_with_overlay_registry(
-            world,
-            rules,
+        crate::sim::world::bridge_orchestrator::apply_bridge_damage_events_with_overlay_registry(
+            &mut world.substrate.call_follow_ups,
+            &world.map,
             std::slice::from_ref(&event),
-            run.effects(),
         );
+        // The bridge callbacks run before the Explodes overlay is read.
+        world.apply_call_follow_ups(rules, run.effects());
     }
     let coord = crate::sim::anim_class::AnimWorldCoord {
         x: context.impact.x,
@@ -3097,8 +3253,20 @@ fn continue_area_damage(
             .overlay_explodes(context.damage);
     if let (Some(cell), Some(registry)) = (cell, overlay_registry)
         && threshold_met
-        && world.remove_exploding_overlay(cell, rules, registry, run.effects())
+        && let Some((rx, ry)) = remove_exploding_overlay(
+            world.playfield_bounds(),
+            &world.substrate.entities,
+            &world.interner,
+            &mut world.map,
+            &mut world.dirty_cells,
+            cell,
+            rules,
+            registry,
+        )
     {
+        //AreaDamage48A2C4..48A319 ends with the cleared cell's detach sweep
+        //(70D4A0), after remove_exploding_overlay's Recalc and AssignOrphaned.
+        world.stop_all_targeting_target(TargetKind::Cell(rx, ry), rules, run.effects());
         //48A34D: loop1/600h/z0/delay0 at the unchanged impact. The shared
         //nullable constructor preserves identity and constructor RNG order.
         if let Err(error) = emit_debris_anim(
@@ -3292,15 +3460,24 @@ fn continue_area_damage(
         );
     }
     // Firestorm ice: TS Explosion_Damage cracked ice after its particle
-    // system (Firestorm 2.0 0x4601b4..0x46024f, docs/ts-ice.md).
-    world.explosion_ice(
+    // system (Firestorm 2.0 0x4601b4..0x46024f, docs/en/ts-ice.md). Break_Ice's
+    // occupant passes go before Recalc_Ice.
+    let ice = explosion_ice(
+        &world.substrate.entities,
+        &mut world.substrate.call_follow_ups,
+        &mut world.scenario_rng,
+        &mut world.sound_events,
+        &mut world.map,
+        world.session.binary_frame(),
         rules,
-        overlay_registry,
-        run.effects(),
         context.warhead,
         context.impact,
         context.cell,
     );
+    world.apply_call_follow_ups(rules, run.effects());
+    if let Some(ice) = ice {
+        world.finish_explosion_ice(ice, rules, overlay_registry);
+    }
     death
 }
 
@@ -3469,7 +3646,9 @@ fn ares_damage_occupants(
             .map_or(0, |building| {
                 building.passenger_role().occupants().ids().len() as i32
             });
-        world.raise_module_garrison_left(rules, context.effects(), building_id, victim, inside);
+        for event in ModuleEvent::garrison_left(building_id, victim, inside) {
+            world.raise_module_event(rules, context.effects(), event);
+        }
         crate::sim::passenger::garrison_eject::uninit_garrison_passenger_without_exit(
             &mut world.substrate.entities,
             &mut world.substrate.call_follow_ups,
@@ -3714,19 +3893,19 @@ fn emit_detonation_receivers<'r>(
             }
         }
         //10053851 reads the Bullet's live Target (+0x10C) after the effects;
-        // a permanent capture returns 0x469AA4 past every vanilla arm.
+        // a permanent capture (TechnoExt::ApplyPermaMC answering true) returns
+        // 0x469AA4 past every vanilla arm.
         let target = match world.projectiles.current_detonation(*detonation).target {
             ProjectileTarget::Entity(id) => Some(id),
             _ => None,
         };
-        if world.apply_ares_perma_mc_detonation(
+        if let Some((target, house)) = ares_perma_mc_detonation_target(
+            &world.substrate.entities,
             target,
             source_house,
             warhead,
-            rules,
-            overlay_registry,
-            run.effects(),
-        ) {
+        ) && world.ares_apply_perma_mc(target, house, rules, overlay_registry, run.effects())
+        {
             return (None, false);
         }
     }
@@ -4494,12 +4673,27 @@ pub(crate) fn commit_projectile_detonations_inline(
                         .contains_object(&detonation.projectile_id))
             {
                 commit_smudges(
-                    world,
+                    &mut world.substrate.next_stable_object_id,
+                    &world.substrate.occupancy,
+                    &world.substrate.raw_cell_occupation,
+                    &world.substrate.entities,
+                    &mut world.substrate.call_follow_ups,
+                    &world.terrain_objects,
+                    &world.ore_growth_config,
+                    &mut world.ore_growth_state,
+                    &world.object_placement_scope,
+                    &mut world.scenario_rng,
+                    &mut world.native_unique_ids,
+                    &world.receiver_fixture,
+                    &mut world.map,
+                    &mut world.dirty_cells,
+                    world.session.binary_frame(),
                     rules,
                     overlay_registry,
                     outer_anim_requests,
                     &mut emit.effects.smudge_spawn_requests,
                 );
+                world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
                 break;
             }
             let anim_start = emit.effects.smudge_spawn_requests.len();
@@ -4544,12 +4738,27 @@ pub(crate) fn commit_projectile_detonations_inline(
             let mut anim_requests = outer_anim_requests;
             anim_requests.extend(emit.effects.smudge_spawn_requests.split_off(anim_start));
             commit_smudges(
-                world,
+                &mut world.substrate.next_stable_object_id,
+                &world.substrate.occupancy,
+                &world.substrate.raw_cell_occupation,
+                &world.substrate.entities,
+                &mut world.substrate.call_follow_ups,
+                &world.terrain_objects,
+                &world.ore_growth_config,
+                &mut world.ore_growth_state,
+                &world.object_placement_scope,
+                &mut world.scenario_rng,
+                &mut world.native_unique_ids,
+                &world.receiver_fixture,
+                &mut world.map,
+                &mut world.dirty_cells,
+                world.session.binary_frame(),
                 rules,
                 overlay_registry,
                 anim_requests,
                 &mut emit.effects.smudge_spawn_requests,
             );
+            world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
             //46A2A1..46A2FB returns immediately after the nullify Anim.
             // The ordinary outer cluster successor still follows that return.
             if area_continuation.is_none() || area_result != AreaDamageResult::IronCurtain {
@@ -4600,8 +4809,11 @@ pub(crate) fn commit_projectile_detonations_inline(
         }
         // Wasm module `Detonated` (RFC 0001 appendix 4.3) once the whole
         // detonation is done, only for a projectile that was fired.
-        if represented_bullet {
-            world.raise_module_detonated(rules, run.effects(), detonation);
+        if represented_bullet
+            && let Some(event) =
+                ModuleEvent::detonated(&world.trigger_runtime, &world.interner, rules, detonation)
+        {
+            world.raise_module_event(rules, run.effects(), event);
         }
     }
 }
@@ -4780,10 +4992,3 @@ mod building_hit_fire_tests;
 #[cfg(all(test, tests_sim_combat_d_z, feature = "phobos"))]
 #[path = "phobos_bullet_init_tests.rs"]
 mod phobos_bullet_init_tests;
-
-fn warhead_damages_wall(
-    warhead: &WarheadType,
-    wall_flags: &crate::rules::overlay_types::OverlayTypeFlags,
-) -> bool {
-    warhead.wall || warhead.wall_absolute_destroyer || (warhead.wood && wall_flags.armor_is_wood)
-}

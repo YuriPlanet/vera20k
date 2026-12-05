@@ -138,7 +138,7 @@ fn a_module_pays_a_house_and_sets_a_variable_identically_on_every_run() {
 }
 
 /// Runs a `rules.wasm` built by a real toolchain when
-/// `VERA20K_TEST_RULES_WASM` names one (`sdk/examples/minimal-rules`).
+/// `VERA20K_TEST_RULES_WASM` names one (`wasm-sdk/examples/rust/minimal-rules`).
 #[test]
 fn a_rust_built_module_runs() {
     let Some(path) = std::env::var_os("VERA20K_TEST_RULES_WASM") else {
@@ -265,7 +265,7 @@ fn check_typescript_module_restore(half: u32, whole_game: bool) {
     }
 }
 
-/// Smoke-runs the playtest mods (`sdk/examples/veteran-fury`,
+/// Smoke-runs the playtest mods (`wasm-sdk/examples/rust/veteran-fury`,
 /// `siege-doctrine`, `meteor-storm`, `trigger-lab`) when
 /// `VERA20K_TEST_PLAYTEST_WASM` lists their modules, `:`-separated: each
 /// plays 2000 frames of a Battle against one computer house and must still
@@ -303,7 +303,7 @@ fn playtest_modules_keep_running() {
     }
 }
 
-/// The INI demo mods (`sdk/examples/ini-*`) when `VERA20K_TEST_INI_DEMOS`
+/// The INI demo mods (`wasm-sdk/examples/rust/ini-*`) when `VERA20K_TEST_INI_DEMOS`
 /// lists them, `;`-separated, each `module.wasm|rulesmd.ini|MARK1,MARK2`
 /// with an optional `|FRAMES` (3000 by default):
 /// the module installs (its `vera_init` registers its INI names), the mod's
@@ -371,10 +371,13 @@ fn ini_demo_mods_reach_their_marks() {
     }
 }
 
-/// The Control Bench (`sdk/examples/control-bench`) played as a mod when
-/// `VERA20K_TEST_CONTROL_BENCH` names its built module
-/// (`VERA20K_TEST_CONTROL_BENCH_FRAMES` frames, 6000 by default). The test
-/// makes the mod's folder as a modder ships it (docs/modding.md): the module
+/// The Control Bench (YuriPlanet/wasm-sdk `examples/rust/control-bench`, or
+/// its TypeScript port) played as a mod when `VERA20K_TEST_CONTROL_BENCH`
+/// names its built module (`VERA20K_TEST_CONTROL_BENCH_FRAMES` frames, 6000
+/// by default). The bench's `mod.ini`, `rulesmd.ini` and `map.ini` come from
+/// the nearest folder above the module that holds a `mod.ini`: the bench's
+/// own, when the module is built there. The test
+/// makes the mod's folder as a modder ships it (docs/en/modding.md): the module
 /// as `rules.wasm`; `rulesmd.ini`, the retail file with the bench's
 /// `rulesmd.ini` merged in, since a mod's `rulesmd.ini` takes the place of
 /// the game's; `mod.ini`; and the bench's `ControlBench.map`. The match then loads through
@@ -401,9 +404,17 @@ fn control_bench_reaches_every_mark() {
             .parse()
             .expect("VERA20K_TEST_CONTROL_BENCH_FRAMES is a number")
     });
-    let bench = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("sdk/examples/control-bench");
+    let wasm = std::path::PathBuf::from(wasm);
+    let bench = wasm
+        .ancestors()
+        .skip(1)
+        .find(|dir| dir.join("mod.ini").is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "no folder above {} holds the bench's mod.ini: build the bench in its folder",
+                wasm.display()
+            )
+        });
     let read = |name: &str| {
         std::fs::read_to_string(bench.join(name))
             .unwrap_or_else(|e| panic!("{}: {e}", bench.join(name).display()))
@@ -639,7 +650,7 @@ fn play_until(scene: &mut HeadlessScenario, wanted: &str, frames: usize) -> Vec<
     log
 }
 
-/// Plays `sdk/examples/muster-field`: a muster that waits for the player,
+/// Plays `wasm-sdk/examples/rust/muster-field`: a muster that waits for the player,
 /// hire, redraw, improve, a merge and its supply, then the first wave, all
 /// from player orders.
 #[test]
@@ -875,8 +886,12 @@ fn muster_field_plays_from_its_interface() {
         return;
     };
     let ui = std::fs::read(ui_path).expect("ui.wasm reads");
-    let client = vera20k_wasm_ext::ClientModule::load(&ui, vera20k_wasm_ext::Limits::MOD)
-        .unwrap_or_else(|e| panic!("ui.wasm loads: {e}"));
+    let client = vera20k_wasm_ext::ClientModule::load(
+        &ui,
+        vera20k_wasm_ext::Limits::MOD,
+        vera20k_wasm_ext::client::CLIENT_FRAME_BUDGET,
+    )
+    .unwrap_or_else(|e| panic!("ui.wasm loads: {e}"));
     for export in ["client_on_start", "client_on_render", "client_on_events"] {
         assert!(client.has_export(export), "ui.wasm exports {export}");
     }
@@ -1001,7 +1016,7 @@ pub(super) fn spawn_for_computer(
     panic!("no free cell beside the computer base");
 }
 
-/// Runs the `sdk/examples/orders-rules` module when
+/// Runs the `wasm-sdk/examples/rust/orders-rules` module when
 /// `VERA20K_TEST_ORDERS_WASM` names its build.
 #[test]
 fn a_rust_built_orders_module_runs() {
@@ -1446,7 +1461,7 @@ fn declared_variables_keep_their_scopes_defaults_and_saves() {
 }
 
 /// Runs the SDK's `modifier-vars` example when `VERA20K_TEST_MODIFIER_WASM`
-/// names its build (`sdk/examples/modifier-vars`).
+/// names its build (`wasm-sdk/examples/rust/modifier-vars`).
 #[test]
 fn a_rust_built_modifier_module_runs() {
     let Some(path) = std::env::var_os("VERA20K_TEST_MODIFIER_WASM") else {
@@ -1496,7 +1511,7 @@ pub(super) fn params_wat(at: u32, id: i32, arg: i32, value: i64, house: i64) -> 
     )
 }
 
-/// Runs `sdk/examples/actions-demo` when `VERA20K_TEST_ACTIONS_WASM` names
+/// Runs `wasm-sdk/examples/rust/actions-demo` when `VERA20K_TEST_ACTIONS_WASM` names
 /// its `rules.wasm`: SDK actions reach the owners.
 #[test]
 fn a_rust_built_actions_module_runs() {
@@ -1644,4 +1659,47 @@ fn page_digests_are_xxh32() {
     assert_eq!(page_digest(b"abc"), 0x32D1_53FF);
     let long = b"Nobody inspects the spammish repetition";
     assert_eq!(page_digest(long), 0xE229_3B2F);
+}
+
+/// A module that traps in `vera_init` when it is installed (a TypeScript
+/// module without `on_rules` runs its top-level code there) stops the load
+/// with the last line it logged in that call, past the log lines kept
+/// before it.
+#[test]
+fn an_install_stop_quotes_the_last_line_vera_init_logged() {
+    const ABORT: &str = "abort: Index out of range at assembly/index.ts:42:7";
+    let module = |init: &str| {
+        wat::parse_str(format!(
+            r#"(module
+  (import "vera:sim@1.0" "log" (func $log (param i32 i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 0) "{ABORT}")
+  (func (export "vera_init") {init}))"#
+        ))
+        .expect("test module parses")
+    };
+    let log_abort = format!("(call $log (i32.const 0) (i32.const {}))", ABORT.len());
+    let empty = crate::rules::ini_parser::IniFile::empty();
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&empty).expect("empty rules read");
+    let mut sim = crate::sim::world::Simulation::new();
+    for _ in 0..super::LOG_KEPT {
+        sim.ext_modules.keep_log("earlier".to_owned());
+    }
+    let trap = "vera_init trapped: wasm `unreachable` instruction executed";
+    let stop = sim
+        .install_ext_module(
+            &rules,
+            ModuleSource::Mod,
+            &module(&format!("{log_abort} unreachable")),
+        )
+        .expect_err("vera_init traps");
+    assert_eq!(stop, format!("{trap}; its last log line: {ABORT:?}"));
+    // The next module's stop does not borrow that line.
+    let stop = sim
+        .install_ext_module(&rules, ModuleSource::Mod, &module("unreachable"))
+        .expect_err("vera_init traps");
+    assert_eq!(stop, trap);
+    // A module that logs and runs to the end installs.
+    sim.install_ext_module(&rules, ModuleSource::Mod, &module(&log_abort))
+        .expect("vera_init returns");
 }

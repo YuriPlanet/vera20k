@@ -1,21 +1,21 @@
 <img src="docs/images/new-conscirpt-hero-image.png" alt="VERA20K 대표 이미지" width="100%">
 
 <p align="center" dir="ltr">
-  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ja.md" lang="ja">日本語</a> · <strong>한국어</strong> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
+  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl"><img src="docs/images/readme-arabic.svg" height="24" align="top" alt="العربية"></a> · <a href="README.es.md" lang="es">Español</a> · <strong>한국어</strong> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
 </p>
 <p align="center" dir="ltr">
-  <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="최신 Linux 라이브러리 테스트 실행 결과 (수동 실행)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="Linux 라이브러리 테스트" height="23" align="middle"></a>
-  <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml?query=branch%3Amain" title="최신 Windows 라이브러리 테스트 실행 결과 (수동 실행)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows 라이브러리 테스트" height="23" align="middle"></a>
-  <a href="https://discord.gg/kmjRUn5m5F"><img src="https://raster.shields.io/badge/dynamic/xml.png?url=https://badgen.net/discord/online-members/kmjRUn5m5F&amp;query=substring-after%28/%2A/%40aria-label%2C%20%27%3A%20%27%29&amp;label=VERA20K%20Discord&amp;style=flat&amp;color=5865F2&amp;logo=discord&amp;logoColor=white&amp;cacheSeconds=3600" alt="Discord 참여" height="23" align="middle"></a>
+  <a href="https://discord.gg/kmjRUn5m5F"><img src="https://img.shields.io/badge/dynamic/xml?url=https://badgen.net/discord/online-members/kmjRUn5m5F&amp;query=substring-after%28/%2A/%40aria-label%2C%20%27%3A%20%27%29&amp;label=VERA20K%20Discord&amp;style=flat&amp;color=5865F2&amp;logo=discord&amp;logoColor=white&amp;cacheSeconds=3600" alt="Discord 참여" height="23" align="middle"></a>
   <img src="https://img.shields.io/badge/VERA20K_QQ-1097193563-1EBAFC?style=flat&amp;logo=qq&amp;logoColor=white" alt="QQ 그룹 (VERA20K)" height="23" align="middle">
   <img src="https://img.shields.io/badge/RA20K.com_QQ-319832195-1EBAFC?style=flat&amp;logo=qq&amp;logoColor=white" alt="QQ 그룹 (RA20K.com)" height="23" align="middle">
+  <a href="https://space.bilibili.com/3747591147752186"><img src="https://img.shields.io/badge/Bilibili-VERA20K-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="Bilibili의 VERA20K" height="23" align="middle"></a>
+  <a href="https://space.bilibili.com/24957695"><img src="https://img.shields.io/badge/Bilibili-Rust%E7%BA%A2%E8%AD%A6-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="Bilibili의 Rust红警" height="23" align="middle"></a>
 </p>
 
 <!-- Keep all translated READMEs in sync when changing the text below. -->
 
 # VERA20K
 
-VERA20K는 레드얼럿 2: 유리의 복수(Red Alert 2: Yuri's Revenge)를 위한 새로운 엔진입니다. 원작의 유닛, 맵, 그래픽을 그대로 사용해 원작처럼 플레이할 수 있으며 Windows, macOS, Linux에서 실행됩니다. 하나의 맵에서 최대 20,000개의 유닛이 등장하는 전투를 지원합니다. 오프라인 스커미시에서는 최대 120개의 플레이어 슬롯을, LAN 및 온라인 대전에서는 최대 30개를 지원합니다.
+VERA20K는 원작 엔진 `gamemd.exe`를 커뮤니티 주도로 다시 작성하는 프로젝트입니다. 개발이나 플레이를 시작하려면 레드얼럿 2: 유리의 복수(Red Alert 2: Yuri's Revenge)를 직접 준비해 주세요.
 
 VERA20K는 게이머가 만들고 게이머를 위해 만드는 프로젝트이며, 나아갈 방향을 최종적으로 결정하는 것도 게이머입니다.
 
@@ -33,7 +33,7 @@ Nintendo Switch를 사용 중이라면 chumenzuoguai가 만든 비공식 [홈브
 
 ## 현재 상태
 
-스커미시, LAN, 온라인 대전이 모두 동작하며, VERA20K에는 원작에 없던 대형 명령, 지형 변형, 레드얼럿 2 모드 같은 기능이 이미 포함되어 있습니다. 모드와 맵은 [Wasm 모듈](docs/wasm-modules/guide.md)을 통해 자체 코드를 추가할 수도 있습니다. 캠페인은 아직 완성되지 않았습니다. 앞으로 캠페인을 완성하고, 오래된 PC에서도 대규모 전투가 원활하게 실행되도록 개선하며, 새로운 게임 모드와 기능을 추가할 계획입니다. 버그 수정, 랜덤 맵 생성기 개선, 특히 멀티플레이를 위한 UI 개선도 계획하고 있습니다.
+스커미시, LAN, 온라인 대전이 모두 동작하며, VERA20K에는 원작에 없던 대형 명령, 지형 변형, 레드얼럿 2 모드 같은 기능이 이미 포함되어 있습니다. 모드와 맵은 [Wasm 모듈](docs/en/wasm-modules/guide.md)을 통해 자체 코드를 추가할 수도 있습니다. 캠페인은 아직 완성되지 않았습니다. 앞으로 캠페인을 완성하고, 오래된 PC에서도 대규모 전투가 원활하게 실행되도록 개선하며, 새로운 게임 모드와 기능을 추가할 계획입니다. 버그 수정, 랜덤 맵 생성기 개선, 특히 멀티플레이를 위한 UI 개선도 계획하고 있습니다.
 
 ## 기여하기
 
@@ -63,6 +63,11 @@ Nintendo Switch를 사용 중이라면 chumenzuoguai가 만든 비공식 [홈브
 
 ## 빌드 및 실행
 
+<p dir="ltr">
+  <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="최신 Linux 라이브러리 테스트 실행 결과 (수동 실행)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="Linux 라이브러리 테스트" height="23" align="middle"></a>
+  <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml?query=branch%3Amain" title="최신 Windows 라이브러리 테스트 실행 결과 (수동 실행)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows 라이브러리 테스트" height="23" align="middle"></a>
+</p>
+
 다음 항목이 필요합니다.
 
 - **Rust와 Git:** rustup으로 설치한 [Rust](https://rustup.rs/) 1.97 이상과 [Git](https://git-scm.com/).
@@ -91,12 +96,12 @@ VERA20K는 기본적으로 유리의 복수 원작의 규칙을 사용합니다.
 - **모드:** **옵션 → 모드**에서 **모드 추가**로 다운로드한 모드를 설치하고, **새 모드**로 직접 모드를 만들 수 있습니다. 각 모드는 `Mods` 폴더 안에 별도의 폴더를 갖습니다.
 - **맵:** `.map`, `.mpr`, `.yrm` 파일을 `Maps`에 넣으면 스커미시에서 플레이할 수 있습니다. 온라인에서 다운로드한 맵도 여기에 저장됩니다.
 - **음악:** WAV 또는 AUD 파일을 `musics`에 넣고, 같은 폴더에 `[Music]` 아래 `enable=yes`를 적은 `music.ini`를 추가합니다. 그러면 게임 음악과 함께 대전 중에 곡이 재생되며, `ExclusiveMode=yes`로 설정하면 내 곡만 재생됩니다.
-- **HD 그래픽:** [HD 그래픽 팩](docs/hd-art.md)은 모드와 같은 방식으로 설치하고 선택합니다. 그다음 **옵션**에서 **HD 그래픽**을 켭니다.
+- **HD 그래픽:** [HD 그래픽 팩](docs/en/hd-art.md)은 모드와 같은 방식으로 설치하고 선택합니다. 그다음 **옵션**에서 **HD 그래픽**을 켭니다.
 - **언어:** `vera20k.<language>.ini` 파일로 언어를 추가하거나 게임 문구를 변경할 수 있습니다. [번역 안내](src/i18n/README.md)를 참고하세요.
 
-로비 설정, 모드, 맵에 따라 대전 규칙이 달라질 수 있습니다. 모드와 맵은 자체 INI 파일로 VERA20K가 지원하는 [Ares](docs/ares.md), [Phobos](docs/phobos.md), [Kratos](docs/kratos.md) 기능을 활성화할 수 있습니다. 모드에 `ares.mix`를 포함해도 Ares가 활성화됩니다. 일부 Phobos 기능은 아직 이식되지 않아 게임에 포함되어 있지 않습니다.
+로비 설정, 모드, 맵에 따라 대전 규칙이 달라질 수 있습니다. 모드와 맵은 자체 INI 파일로 VERA20K가 지원하는 [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [Kratos](docs/en/kratos.md) 기능을 활성화할 수 있습니다. 모드에 `ares.mix`를 포함해도 Ares가 활성화됩니다. 일부 Phobos 기능은 아직 이식되지 않아 게임에 포함되어 있지 않습니다.
 
-모드를 만들려면 [모드 제작 가이드](docs/modding.md)부터 시작하세요.
+모드를 만들려면 [모드 제작 가이드](docs/en/modding.md)부터 시작하세요.
 
 ## 후원
 
@@ -111,15 +116,16 @@ VERA20K는 기본적으로 유리의 복수 원작의 규칙을 사용합니다.
 ## 미디어
 
 <p>
-  <a href="https://www.youtube.com/@cncvietnam-huydeptrai"><img src="docs/images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)"></a>
-  VERA20K가 <a href="https://www.youtube.com/@cncvietnam-huydeptrai">Command &amp; Conquer Vietnam</a>에서 소개되었습니다.<br>
+  <img src="docs/images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
+  VERA20K가 Command &amp; Conquer Vietnam에서 소개되었습니다.<br>
   <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">Arctic Circle 30에서 1대 29 Brutal AI</a><br>
-  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br clear="all">
+  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br>
+  <a href="https://www.youtube.com/watch?v=wHDX_ixacF0&amp;t=329s">FlyingZ Elite Survival Map</a><br clear="all">
 </p>
 
 <p>
-  <a href="https://www.youtube.com/@haojunyang2337"><img src="docs/images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang"></a>
-  VERA20K가 <a href="https://www.youtube.com/@haojunyang2337">HaoJun Yang</a>에서 소개되었습니다.<br>
+  <img src="docs/images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
+  VERA20K가 HaoJun Yang에서 소개되었습니다.<br>
   <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">VERA20K 0.41의 Red Alert 2</a><br clear="all">
 </p>
 
@@ -153,22 +159,23 @@ OpenRA, XCC Mixer, ModEnc 위키, Project Perfect Mod, EA가 GPL로 공개한 Co
 
 본 제품에는 [Ares 기여자](LICENSES/Ares.txt)가 개발한 소프트웨어가 포함되어 있습니다.
 
-본 제품에는 [Phobos 개발자](docs/phobos.md#original-project-and-authors)가 개발한 소프트웨어가 포함되어 있습니다.
+본 제품에는 [Phobos 개발자](docs/en/phobos.md#original-project-and-authors)가 개발한 소프트웨어가 포함되어 있습니다.
 
-본 제품에는 [Kratos 작성자](docs/kratos.md#original-project-and-authors)가 개발한 소프트웨어가 포함되어 있습니다.
+본 제품에는 [Kratos 작성자](docs/en/kratos.md#original-project-and-authors)가 개발한 소프트웨어가 포함되어 있습니다.
 
 **VERA20K를 공유, 판매 또는 포크하기 전에 [법적 고지](LEGAL.md)를 읽어보세요.**
 
 ## 문서
 
-- [WebAssembly 미리보기](docs/wasm.md): 브라우저에서 실행되는 싱글플레이 빌드(선택 사항).
-- [모드 제작 가이드](docs/modding.md): 모드로 할 수 있는 일과 없는 일, 그리고 VERA20K가 원작과 어떻게 다른지.
-- [INI 프로필](docs/ini-roots.md): 규칙, 아트, AI 파일 선택.
-- [Ares](docs/ares.md), [Phobos](docs/phobos.md), [Kratos](docs/kratos.md), [NPatch](docs/npatch.md), [VeraX](docs/verax.md): 확장 기능 지원 범위와 제한 사항.
-- [엔진 개요](docs/index.md): 코드 구조와 엔진의 구성 방식.
+- [문서 아틀라스](https://yuriplanet.github.io/vera20k/docs-atlas.html): 브라우저에서 게임플레이, 확장, 빌드, 규칙, 인터페이스, 멀티플레이어 등 주제별로 모든 문서를 찾아보세요.
+- [WebAssembly 미리보기](docs/en/wasm.md): 브라우저에서 실행되는 싱글플레이 빌드(선택 사항).
+- [모드 제작 가이드](docs/en/modding.md): 모드로 할 수 있는 일과 없는 일, 그리고 VERA20K가 원작과 어떻게 다른지.
+- [INI 프로필](docs/en/ini-roots.md): 규칙, 아트, AI 파일 선택.
+- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [Kratos](docs/en/kratos.md), [NPatch](docs/en/npatch.md), [VeraX](docs/en/verax.md): 확장 기능 지원 범위와 제한 사항.
+- [엔진 개요](docs/en/index.md): 코드 구조와 엔진의 구성 방식.
 - [개발자 도구](tools/README.md): 빌드, 테스트, 게임 리소스 분석.
 - [맵 테스트](tools/map_observation.md): 스크립트 시나리오, 스크린샷, 대전 관찰.
 - [원작 엔진과의 비교](tools/native_oracle.md): 원작 게임과의 동작 비교.
-- [Ghidra 워크플로](docs/ghidra-workflow.md): 원작 엔진 분석.
+- [Ghidra 워크플로](docs/en/ghidra-workflow.md): 원작 엔진 분석.
 
 이 문서는 [README.md](README.md)를 번역한 것입니다. 영문판에 맞춰 최신 상태로 유지해 주세요.

@@ -11,12 +11,25 @@
 //! opens the pause menu. A request that nobody uses is cleared, so it cannot
 //! open a menu by itself later.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Set by the monitor, taken once by the event loop.
-static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
-/// Whether a match is running, so the monitor leaves the menus to AppKit.
-static IN_MATCH: AtomicBool = AtomicBool::new(false);
+/// What the monitor reads and writes.
+#[derive(Default)]
+struct Flags {
+    /// Set by the monitor, taken once by the event loop.
+    quit_requested: AtomicBool,
+    /// Whether a match is running, so the monitor leaves the menus to AppKit.
+    in_match: AtomicBool,
+}
+
+/// The Cmd+Q monitor (`PlatformState::quit_guard`). AppKit calls the
+/// monitor's block from its own event dispatch, where no owner can be
+/// reached, so the block holds its own handle to the flags it reads and
+/// writes: a callback on the OS's side, shared with this owner.
+pub(crate) struct QuitGuard {
+    flags: Arc<Flags>,
+}
 
 /// Is this the Cmd+Q shortcut?
 ///
@@ -27,48 +40,54 @@ fn is_quit_shortcut(text: Option<&str>, command: bool, control: bool, option: bo
     command && !control && !option && text.is_some_and(|text| text.eq_ignore_ascii_case("q"))
 }
 
-/// Takes the pending request, if any.
-pub(crate) fn take_quit_request() -> bool {
-    QUIT_REQUESTED.swap(false, Ordering::AcqRel)
-}
+impl QuitGuard {
+    /// Install the monitor. It lives for the process.
+    pub(crate) fn install() -> Self {
+        use block2::RcBlock;
+        use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags};
+        use std::ptr::NonNull;
 
-/// Lets the monitor know whether a match is running.
-pub(crate) fn set_in_match(in_match: bool) {
-    IN_MATCH.store(in_match, Ordering::Release);
-}
-
-pub(crate) fn install() {
-    use block2::RcBlock;
-    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags};
-    use std::ptr::NonNull;
-
-    let block = RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
-        // SAFETY: AppKit hands the monitor a live NSEvent.
-        let event = unsafe { event.as_ref() };
-        let flags = event.modifierFlags();
-        let text = event
-            .charactersIgnoringModifiers()
-            .map(|text| text.to_string());
-        let quit = IN_MATCH.load(Ordering::Acquire)
-            && is_quit_shortcut(
-                text.as_deref(),
-                flags.contains(NSEventModifierFlags::Command),
-                flags.contains(NSEventModifierFlags::Control),
-                flags.contains(NSEventModifierFlags::Option),
-            );
-        if quit {
-            QUIT_REQUESTED.store(true, Ordering::Release);
-            return std::ptr::null_mut();
+        let flags = Arc::new(Flags::default());
+        let monitor = Arc::clone(&flags);
+        let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+            // SAFETY: AppKit hands the monitor a live NSEvent.
+            let event = unsafe { event.as_ref() };
+            let modifiers = event.modifierFlags();
+            let text = event
+                .charactersIgnoringModifiers()
+                .map(|text| text.to_string());
+            let quit = monitor.in_match.load(Ordering::Acquire)
+                && is_quit_shortcut(
+                    text.as_deref(),
+                    modifiers.contains(NSEventModifierFlags::Command),
+                    modifiers.contains(NSEventModifierFlags::Control),
+                    modifiers.contains(NSEventModifierFlags::Option),
+                );
+            if quit {
+                monitor.quit_requested.store(true, Ordering::Release);
+                return std::ptr::null_mut();
+            }
+            // Not a match: let AppKit's menu quit as it always did.
+            event as *const NSEvent as *mut NSEvent
+        });
+        if let Some(token) = unsafe {
+            NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &block)
+        } {
+            // The monitor lives for the process; leaking the token keeps AppKit
+            // from uninstalling it when this function returns.
+            std::mem::forget(token);
         }
-        // Not a match: let AppKit's menu quit as it always did.
-        event as *const NSEvent as *mut NSEvent
-    });
-    if let Some(token) = unsafe {
-        NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &block)
-    } {
-        // The monitor lives for the process; leaking the token keeps AppKit
-        // from uninstalling it when this function returns.
-        std::mem::forget(token);
+        Self { flags }
+    }
+
+    /// Lets the monitor know whether a match is running.
+    pub(crate) fn set_in_match(&mut self, in_match: bool) {
+        self.flags.in_match.store(in_match, Ordering::Release);
+    }
+
+    /// Takes the pending request, if any.
+    pub(crate) fn take_quit_request(&mut self) -> bool {
+        self.flags.quit_requested.swap(false, Ordering::AcqRel)
     }
 }
 

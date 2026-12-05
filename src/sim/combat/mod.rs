@@ -83,7 +83,7 @@ pub(crate) mod receiver_fixture;
 
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod aegis_launch_tests;
-#[cfg(all(test, tests_sim_combat_a_c, feature = "phobos"))]
+#[cfg(all(test, tests_sim_combat_a_c))]
 mod airstrike_target_tests;
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod ares_armor_tests;
@@ -111,6 +111,8 @@ mod combat_turret_facing_tests;
 mod electric_bolt_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod fire_particles_tests;
+#[cfg(all(test, tests_sim_combat_d_z))]
+mod fire_plan_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod fireat_launch_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]

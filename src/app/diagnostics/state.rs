@@ -4,6 +4,7 @@
 //! Match-lifetime diagnostic replay lives in `app::match_diagnostics`; this
 //! owner is process-scoped tooling state.
 
+use crate::app::diagnostics::debug_overlays::DebugOverlays;
 use crate::app::presentation::render::RenderPhases;
 use crate::util::time::{Duration, Instant};
 use std::collections::VecDeque;
@@ -139,66 +140,57 @@ impl Default for FrameTimer {
     }
 }
 
+/// The frame stepper: a one-shot request (Period while paused, or the
+/// dashboard's frame step) to advance a single sim tick while the game is
+/// paused.
+#[derive(Default)]
+pub(crate) struct DebugFrameStep {
+    requested: bool,
+}
+
+impl DebugFrameStep {
+    /// Ask for one tick; the caller asks only while the game is paused.
+    #[cfg(feature = "dev-overlays")]
+    pub(crate) fn request(&mut self) {
+        self.requested = true;
+    }
+
+    /// Whether a step waits for its wall-clock pass. Online pacing and the
+    /// render continuation stand aside while one does.
+    pub(crate) fn requested(&self) -> bool {
+        self.requested
+    }
+
+    /// The wall-clock pass that runs the step spends the request.
+    pub(crate) fn consume(&mut self) {
+        self.requested = false;
+    }
+}
+
 pub(crate) struct DiagnosticsState {
     presentation_clock: PresentationClock,
-    /// One-shot: advance a single sim tick while paused (Period).
-    pub(crate) debug_frame_step_requested: bool,
-    /// PathGrid walkability overlay toggle (P / F9).
-    pub(crate) debug_show_pathgrid: bool,
-    /// Per-overlay SpeedType override for the terrain-cost overlay; `None`
-    /// derives it from the selected unit.
-    pub(crate) debug_terrain_cost_speed_type: Option<crate::rules::locomotor_type::SpeedType>,
-    /// Cell grid overlay toggle.
-    pub(crate) debug_show_cell_grid: bool,
-    /// Heightmap overlay toggle.
-    pub(crate) debug_show_heightmap: bool,
-    /// Foot-path step overlay toggle (Ctrl+Shift+O): draws the selected units'
-    /// remaining route as a numbered line, so the shape and the step order both
-    /// read at a glance. Independent of the PathGrid terrain-cost overlay.
-    pub(crate) debug_show_foot_path: bool,
+    /// The debug overlay switches the dev chord and the dashboard flip.
+    pub(crate) overlays: DebugOverlays,
+    pub(crate) frame_step: DebugFrameStep,
     /// Optional per-tick parity digest capture (diagnostics; never perturbs
     /// the run being measured).
-    pub(crate) parity_digest_sink: Option<crate::sim::parity_digest::ParityDigestSink>,
+    parity_digest_sink: Option<crate::sim::parity_digest::ParityDigestSink>,
     /// Rolling frame-time statistics for map observation metadata.
     pub(crate) frame_timer: FrameTimer,
     /// The perf build's per-frame CSV recorder. Compiled only with `perf`.
     #[cfg(feature = "perf")]
     pub(crate) perf_recorder: crate::app::diagnostics::perf_recorder::PerfRecorder,
-    /// The latest committed tick's SIM snapshot, written at the tick tail
-    /// (runtime home) and read at present time (runtime may be lent). Keeps
-    /// the perf CSV's SIM columns populated while a tick is on the SIM thread.
-    #[cfg(feature = "perf")]
-    pub(crate) perf_last_tick: Option<crate::app::diagnostics::perf_recorder::PerfTickSnapshot>,
-    #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) render_timing: RenderTimingMeter,
-    /// The last render breakdown with samples. A hidden window stops rendering,
-    /// and report samples close the live window, so the dashboard keeps the
-    /// last measured one instead of showing an empty report.
-    #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) render_report_cache: Option<crate::sim::telemetry::RenderTimingReport>,
     #[cfg(feature = "telemetry-dashboard")]
     pub(crate) process_stats: crate::app::process_stats::ProcessStatsSampler,
     #[cfg(feature = "telemetry-dashboard")]
     pub(crate) telemetry_server: Option<crate::app::telemetry_server::TelemetryServer>,
+    /// The dashboard feed's cadence, render window and backfill caches.
     #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) telemetry_last_publish: Option<Instant>,
-    /// The server attach count the last publish answered; a change means a new
-    /// client still needs the whole-match history.
-    #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) telemetry_history_generation: u64,
-    /// The encoded elevation grid for the loaded map, cached because the grid
-    /// is static per map (a 500x500 map is 250k cells) but must go out to each
-    /// client that attaches. Dropped on world replacement.
-    #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) telemetry_terrain: Option<crate::sim::telemetry::TerrainGrid>,
-    /// Set when a world replacement invalidates the cached terrain, so the next
-    /// publish resends it even while the same client stays attached.
-    #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) telemetry_terrain_dirty: bool,
+    pub(crate) telemetry_publisher: crate::app::telemetry_capture::TelemetryPublisher,
     #[cfg(feature = "telemetry-dashboard")]
     pub(crate) telemetry_observer: crate::app::match_runtime::telemetry::ObserverSession,
     #[cfg(feature = "debug-tools")]
-    pub(crate) debug_session_epoch: u64,
+    pub(crate) debug_session: crate::app::debug_tools::DebugSession,
 }
 
 /// A diagnostic input policy, never a second simulation clock. The map route
@@ -218,38 +210,22 @@ impl DiagnosticsState {
     ) -> Self {
         Self {
             presentation_clock: PresentationClock::Wall,
-            debug_frame_step_requested: false,
-            debug_show_pathgrid: false,
-            debug_terrain_cost_speed_type: None,
-            debug_show_cell_grid: false,
-            debug_show_heightmap: false,
-            debug_show_foot_path: false,
+            overlays: DebugOverlays::default(),
+            frame_step: DebugFrameStep::default(),
             parity_digest_sink,
             frame_timer: FrameTimer::new(),
             #[cfg(feature = "perf")]
             perf_recorder: crate::app::diagnostics::perf_recorder::PerfRecorder::new(),
-            #[cfg(feature = "perf")]
-            perf_last_tick: None,
-            #[cfg(feature = "telemetry-dashboard")]
-            render_timing: Default::default(),
-            #[cfg(feature = "telemetry-dashboard")]
-            render_report_cache: None,
             #[cfg(feature = "telemetry-dashboard")]
             process_stats: Default::default(),
             #[cfg(feature = "telemetry-dashboard")]
             telemetry_server: None,
             #[cfg(feature = "telemetry-dashboard")]
-            telemetry_last_publish: None,
-            #[cfg(feature = "telemetry-dashboard")]
-            telemetry_history_generation: 0,
-            #[cfg(feature = "telemetry-dashboard")]
-            telemetry_terrain: None,
-            #[cfg(feature = "telemetry-dashboard")]
-            telemetry_terrain_dirty: true,
+            telemetry_publisher: Default::default(),
             #[cfg(feature = "telemetry-dashboard")]
             telemetry_observer: Default::default(),
             #[cfg(feature = "debug-tools")]
-            debug_session_epoch: 1,
+            debug_session: Default::default(),
         }
     }
 
@@ -258,6 +234,22 @@ impl DiagnosticsState {
         self.telemetry_server
             .as_ref()
             .is_some_and(|server| server.has_clients())
+    }
+
+    /// Parity capture, if requested: write one committed frame's digest.
+    /// `digest` runs only while a sink is open. A failing diagnostic must never
+    /// take the game down with it, so a failed write closes the capture.
+    pub(crate) fn capture_parity_digest(
+        &mut self,
+        digest: impl FnOnce() -> crate::sim::parity_digest::ParityDigest,
+    ) {
+        let Some(sink) = self.parity_digest_sink.as_mut() else {
+            return;
+        };
+        if let Err(error) = sink.write(&digest()) {
+            log::error!("parity digest write failed, disabling capture: {error}");
+            self.parity_digest_sink = None;
+        }
     }
 
     pub(crate) fn use_map_presentation_clock(&mut self) -> anyhow::Result<()> {

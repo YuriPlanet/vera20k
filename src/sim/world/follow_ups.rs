@@ -16,14 +16,18 @@ use crate::sim::intern::InternedId;
 
 use super::{FrameEffects, Simulation};
 use crate::sim::anim_class::AnimStore;
+use crate::sim::ares_firestorm::ares_immolation;
+use crate::sim::ares_firestorm::ares_immolation_anim;
 use crate::sim::building_art::set_building_stuff_enabled;
 use crate::sim::combat::EntityDamageEvent;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::movement::DestinationTiming;
-use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::slave_manager::reset_live_slaves;
 use crate::sim::team_script_vm::team_remove_member;
+use crate::sim::world::fly_process::fly_flight_step_tail;
+use crate::sim::world::lifecycle::begin_particle_system_retirement;
+use crate::sim::world::lifecycle::finish_particle_system_retirement;
 use crate::sim::world::lifecycle::logic_objects::register_open_topped_passenger;
 use crate::sim::world::sim_combat_commit::receive_own_health_c4;
 use crate::sim::world::techno_ai::building_hit_retaliation;
@@ -32,8 +36,8 @@ use crate::sim::world::world_commands::techno_select_voice;
 /// What a new discovery leaves for the world when its caller is the sight
 /// walk's cell notification, a Foot's cell entry or a Foot's Place_Down
 /// ([`super::lifecycle::leave_techno_discovery`]); a caller holding the
-/// whole world runs it at once ([`Simulation::discover_techno`]). gamemd
-/// runs both inside DiscoveredBy (`TechnoClass 0x006F4960`, Building
+/// whole world runs it at once ([`super::lifecycle::discover_techno`]).
+/// gamemd runs both inside DiscoveredBy (`TechnoClass 0x006F4960`, Building
 /// `0x0044D5D0`).
 /// Sim-scale deviation: left, it runs after the turn, frame step, House,
 /// command dispatch or load step that made the discovery, never in a later
@@ -109,7 +113,7 @@ enum WorldFollowUp {
     Discovery(DiscoveryFollowUp),
 }
 
-/// Whether anything waits for [`Self::apply_world_follow_ups`].
+/// Whether anything waits for [`Simulation::apply_world_follow_ups`].
 #[inline]
 pub(crate) fn has_world_follow_ups(
     anims: &AnimStore,
@@ -248,7 +252,8 @@ pub(crate) enum CallFollowUp {
     /// The aircraft's class setter (vt+0x480,
     /// [`Simulation::assign_aircraft_destination`]) its callee made on `id`
     /// as its last act, for an owner still stored: Fly's re-target
-    /// (`0x004CD0F7`, `0x004CD124`), Paradrop's Approach.
+    /// (`0x004CD0F7`, `0x004CD124`), Paradrop's Approach, Mission_Retreat
+    /// (`0x00415A50`).
     AircraftDestination {
         id: u64,
         target: Option<NavTargetRef>,
@@ -279,10 +284,13 @@ pub(crate) enum CallFollowUp {
     /// base flag write (`0x0055A910`), after the re-target's Move_To, which
     /// refuses an unpowered owner.
     PowerOffTail { id: u64 },
-    /// Walk's pending deploy (Stop callback `0x00521B40`) while a Wasm
-    /// module decides `DeployAllowed`: the unforced Do_Action(Deploy) the
-    /// module is asked about first ([`Simulation::infantry_request_deploy`]),
-    /// for an owner still stored. The callback has dropped the pending byte.
+    /// An unforced deploy request
+    /// ([`crate::sim::deploy::infantry_request_deploy`]: Walk's pending
+    /// deploy, Stop callback `0x00521B40`, which has dropped the pending
+    /// byte; Guard's automatic deploy, `0x00521631`; the Approach deploy arm,
+    /// `0x00522472`) while a Wasm module decides `DeployAllowed`: the module
+    /// is asked, then Do_Action(Deploy) runs unless it refused, for an owner
+    /// still stored.
     PendingDeploy { id: u64 },
     /// `CellClass::PickupCrate` (`0x00481A00`) for Foot `id` at `cell`, which
     /// held a crate when a head commit took its step there
@@ -356,7 +364,8 @@ pub(crate) enum CallFollowUp {
     /// sets 3 after Enter_Idle_Mode, which can Commence a new mission.
     MissionState { id: u64, state: u32 },
     /// `Assign_Destination(NULL)` (vtable `+0x480`,
-    /// [`assign_null_destination`]) its callee made on `id` as its last act.
+    /// [`assign_null_destination`](crate::sim::movement::assign_null_destination))
+    /// its callee made on `id` as its last act.
     NullDestination { id: u64 },
     /// `Stun` (Foot `0x004D5660`, Techno vt+0x3A0, [`Simulation::stun`]) a
     /// sinking start made on `id` as its last act.
@@ -371,7 +380,9 @@ pub(crate) enum CallFollowUp {
     /// does not read.
     Limbo { id: u64 },
     /// `TechnoClass::Deactivate` ([`Simulation::techno_deactivate`]) its
-    /// callee made on `id` as its last act.
+    /// callee made on `id` as its last act, or LostPoweredCenter's walk
+    /// (`0x0050E104..0x0050E14C`) made on each object it gave, before its
+    /// line ([`CallFollowUp::HouseEva`]).
     Deactivate { id: u64 },
     /// `TechnoClass::Reactivate` ([`Simulation::techno_reactivate`]) its
     /// callee made on `id` as its last act, or before the tech recheck it
@@ -388,6 +399,68 @@ pub(crate) enum CallFollowUp {
         was_offline: bool,
         placement_depth: u32,
     },
+    /// The rest of Ares's DisableEMPEffect (`100627F0`) or PoweredBy's
+    /// DisableEMPEffect2 (`10062650`) after its Reactivate
+    /// ([`Simulation::finish_ares_emp_recovery`]) for `id`, behind the notes
+    /// Reactivate left (its Target(NULL) `0x0070F865`, stop notes and
+    /// [`CallFollowUp::ReactivateTail`]).
+    AresEmpRecovery {
+        id: u64,
+        focus: Option<Option<crate::sim::combat::TargetKind>>,
+        sparkle: bool,
+        ai_mission: crate::sim::mission::MissionType,
+    },
+    /// The rest of `CaptureManagerClass::DecideUnitFate` after the unit left
+    /// its team (`0x004723E4..0x0047263C`,
+    /// [`decide_unit_fate_tail`](crate::sim::capture_manager::decide_unit_fate_tail))
+    /// for `controller`'s `unit`,
+    /// behind the idle entry the leave left (`0x004723DF`), whose mission
+    /// and team the rest reads.
+    FateTail { controller: u64, unit: u64 },
+    /// The responder scan and dispatch of `TechnoClass__RespondToBaseAttack`
+    /// (`0x007081A9..`,
+    /// [`crate::sim::combat::base_defense_response::respond_to_base_attack_scan`])
+    /// for `victim` against `attacker` with the threat `budget`, behind the
+    /// idle entries the suspension of the house's teams left (`0x00708198`),
+    /// whose missions the scan reads.
+    BaseDefenseScan {
+        victim: u64,
+        attacker: u64,
+        budget: i32,
+    },
+    /// The rest of TAction109's walk around the waypoint cell `center`
+    /// ([`crate::sim::superweapon::iron_curtain::curtain_walk_at_waypoint`])
+    /// from cell-spread entry `spread`, at the live successor of `after`,
+    /// behind the notes `after`'s IronCurtain (vt+0x154, `0x006E37C9`) left,
+    /// which gamemd makes before it reads the successor (`+0x30`,
+    /// `0x006E37CF`).
+    CurtainWalk {
+        center: (i16, i16),
+        spread: u8,
+        after: u64,
+    },
+    /// The rest of `TeleportLocomotionClass::Update_Position`'s walk of the
+    /// destination cell, its tail and the calling state's use of the answer
+    /// ([`Simulation::chrono_walk_resume`]), behind the notes an object's
+    /// kill left (`ReceiveDamage` vt+0x16C at `0x0071836E`, `0x007183C8`,
+    /// `0x0071840F`), which gamemd makes before it reads on.
+    ChronoWalk(crate::sim::movement::ChronoWalk),
+    /// The rest of Walk's failed Find_Path tail for `id` from `stage`
+    /// ([`Simulation::finish_failed_walk_tail`]), behind the notes the part
+    /// before it left: the failed path receiver's (`+0x4F4`, `0x0075AFEE`),
+    /// whose destination the CloseEnough test reads, or a NULL
+    /// destination's or the exhausted retry's Target(NULL) (`0x0075B2B6`),
+    /// which come before the Stop (`0x0075B2D2`).
+    FailedWalkTail {
+        id: u64,
+        stage: crate::sim::movement::FailedWalkStage,
+    },
+    /// The rest of the Approach deploy arm for `id`
+    /// ([`crate::sim::movement::approach_deploy_tail`]: the pending-deploy
+    /// byte, `0x005224A1`, for an owner still stored, and the discarded
+    /// Scenario RandomRanged(0, 2)), behind the notes its stop
+    /// (ILocomotion+0x48) left, which gamemd makes inside the stop.
+    ApproachDeployTail { id: u64 },
     /// The tech-tree recheck (House `+0x1FC`,
     /// [`HouseState::request_tech_recheck`](crate::sim::house_state::HouseState::request_tech_recheck))
     /// Ares's EMP recovery (`1004B528..575`) requests from `house` after
@@ -418,10 +491,18 @@ pub(crate) enum CallFollowUp {
     /// (`0x00415DF6..0x00415EAA`).
     TeamRemove { team: u64, id: u64 },
     /// `TeamClass::Add_Member(id, 0)` ([`Simulation::team_add_member`], which
-    /// asks Can_Add) of `id` to `team` that its callee made as its last act:
+    /// asks Can_Add) of `id` to `team`: one its callee made as its last act,
     /// a released parasite's owner rejoining its team (`0x0062A759`,
-    /// `0x0062A3BC`).
+    /// `0x0062A3BC`), or Change Team's join of each member behind its
+    /// removal's idle entry (script action 18, `0x006E96BD..0x006E972B`),
+    /// before the old team's [`CallFollowUp::DestroyTeam`].
     TeamAdd { team: u64, id: u64 },
+    /// `TeamClass::~TeamClass @ 0x006E8DE0` (`vt+0x20(1)`,
+    /// [`Simulation::destroy_team`]) of `team`: Change Team's delete of the
+    /// old team after every member's join (script action 18,
+    /// `0x006E96BD..0x006E972B`), whose Tag test (`0x006E8E75..0x006E8EAB`)
+    /// reads the references the joins dropped.
+    DestroyTeam { team: u64 },
     /// The rest of `TeamClass::Add_Member @ 0x006EA500` after the old team's
     /// Remove_Member (`0x006EA53D..0x006EA603`,
     /// [`Simulation::team_join_member`]): `id` joins `team` for the TaskForce
@@ -502,9 +583,10 @@ pub(crate) enum CallFollowUp {
     /// Unit's destination setter (vt+0x480, `0x00741970`,
     /// [`Simulation::set_unit_destination`]) a Unit scatter made on `id` as
     /// its last act, a computer Unit's crush charge before the Move it
-    /// queues ([`CallFollowUp::QueueMission`]), or a computer Unit's factory
-    /// post before its Commence ([`CallFollowUp::Commence`]), whose answer
-    /// it did not read.
+    /// queues ([`CallFollowUp::QueueMission`]), a computer Unit's factory
+    /// post before its Commence ([`CallFollowUp::Commence`]), or
+    /// Mission_Harvest's FINDING_HOME staging cell (`0x0073EDB5`) before its
+    /// Rate epilogue, whose answer it did not read.
     UnitDestination {
         id: u64,
         target: NavTargetRef,
@@ -599,6 +681,198 @@ pub(crate) enum CallFollowUp {
     /// which a sensor walk found in its owner's cloak field; `registry` is
     /// whether the walk read the match's overlay types.
     CloakFieldEntry { id: u64, registry: bool },
+    /// Ares 3.0 CellChainReact (`10050DD0`,
+    /// [`Simulation::ares_cell_chain_react`]) on `cell`, which
+    /// DamageArea_ChainReaction (`10051000`, hook `0x48964F`) makes as its
+    /// last act in Apply_area_damage's spread walk, before the cell's
+    /// Reduce_Tiberium; its caller read the overlay types.
+    ChainReact { cell: (u16, u16) },
+    /// Break_Ice's occupant pass (`0x520b16..0x520cf3`,
+    /// [`Simulation::sink_ice_occupants`]) over the footprint cell `cell`,
+    /// which Break_Ice (`0x520870`) makes on each of its four cells as its
+    /// last act.
+    SinkIce { cell: (i16, i16) },
+    /// Apply_area_damage's four bridge admission blocks around `event`'s
+    /// cell (`0x00489B49..0x0048A479`, ApplyDamageToCell `0x00587180`,
+    /// DamageOrdinaryWoodBridge `0x0057BAA0`, DestroyBridge_High
+    /// `0x0057CCF0`), which the area call makes as its last act once the
+    /// outer gate read `strength` (BridgeStrength). A collapse tells the
+    /// frame's end, as the area call's answer did.
+    BridgeDamage {
+        event: crate::sim::bridge_state::BridgeDamageEvent,
+        strength: i32,
+    },
+    /// What DiscoveredBy (`TechnoClass 0x006F4960`, Building `0x0044D5D0`)
+    /// left after its bits as its last act ([`DiscoveryFollowUp`], applied
+    /// by [`Simulation::apply_discovery_follow_up`]): a due Tag event with
+    /// the rest of the discovery, or a Grand_Opening. It runs whoever died,
+    /// as at once.
+    Discovery(DiscoveryFollowUp),
+    /// A raised event offered to the module trigger `handle`, with `holder`
+    /// the instance, which its raiser left as its last act (RFC 0001
+    /// appendix 4, [`crate::sim::ext_modules::ModuleOffer`]).
+    ModuleOffer {
+        handle: u64,
+        holder: u64,
+        offer: crate::sim::ext_modules::ModuleOffer,
+    },
+    /// A House's EVA line its callee played as its last act, after the
+    /// notes it left before this one: LostPoweredCenter's RobotTanksOffline
+    /// (`0x0050E14E..0x0050E16F`).
+    HouseEva {
+        owner: InternedId,
+        event: &'static str,
+    },
+    /// The end of a Fly object's UpdateFlightMotion step (speed ramp, then
+    /// Mark(DOWN), [`Simulation::fly_flight_step_tail`]) after the idle
+    /// entry its landing left before this note (Begin_Landing
+    /// `0x004CFA70`, from `0x004CE43C`). `registry`: whether the step read
+    /// the overlay types.
+    FlyStepTail { id: u64, registry: bool },
+    /// `BuildingClass::Sell_Back @ 0x00447110` (vt+0x1A0,
+    /// [`crate::sim::production::sell_back`]) of the building `id` with
+    /// `order`, which its callee made as its last act once it answered it
+    /// ([`crate::sim::production::leave_sell_back`]): the player's undeploy,
+    /// or the computer's low-credit sale, after which UpdateRepairAndPower
+    /// falls into its repair step (`0x0045080D` -> `0x00450813`,
+    /// `then_repair`). `registry`: whether the caller read the overlay
+    /// types.
+    SellBack {
+        id: u64,
+        order: crate::sim::production::SellOrder,
+        registry: bool,
+        then_repair: bool,
+    },
+    /// The end of `FactoryClass::AbandonProduction @ 0x004C9FF0`
+    /// (`0x004CA0E3..0x004CA109`) for `holder`'s factory, which
+    /// [`crate::sim::production::settle_abandoned`] makes as its last act:
+    /// inside a ScenarioInit bracket, the held `entity`'s scalar destructor
+    /// (`vt+0x20(1)`, [`Simulation::discard_constructed_limbo`]) and the
+    /// factory's held=NULL (`0x004CA0FF`).
+    AbandonTail {
+        holder: crate::sim::production::FactoryHolder,
+        entity: Option<u64>,
+    },
+    /// `HouseClass::Begin_Production @ 0x004FA350` with force
+    /// ([`crate::sim::production::enqueue_selected`]) of the type
+    /// `FactoryClass::StartNext @ 0x004CA5A0` popped from `owner`'s queue,
+    /// its last act (`0x004CA60A`), whose answer it does not read.
+    BeginProduction {
+        owner: InternedId,
+        selection: crate::sim::production::ProductionSelection,
+    },
+    /// Ares SetFirestormState (`10022590`,
+    /// [`Simulation::ares_set_firestorm_state`]) of `house` to `active`,
+    /// the last act of trigger actions 92/93 (TActionExt::Execute
+    /// `100396C0`) and, with `house`'s tech-tree recheck (House+0x1FC)
+    /// behind it when `recheck`, of SW_Firewall's Activate (`0x100715C0`)
+    /// and Deactivate (`0x100715F0`). `registry`: whether the caller passed
+    /// the overlay types.
+    FirestormState {
+        house: InternedId,
+        active: bool,
+        registry: bool,
+        recheck: bool,
+    },
+    /// Ares ImmolateVictim (destroy true: [`ares_immolation`], the burn's
+    /// [`Simulation::commit_direct_damage_receiver`], then
+    /// [`ares_immolation_anim`]) of `victim` by `owner`'s wall,
+    /// the last act of FootClass_Update's firestorm arm (`10014BA0`, hook
+    /// `0x4DA53E`).
+    ImmolateVictim {
+        owner: InternedId,
+        victim: u64,
+        registry: bool,
+    },
+    /// The FootClass passes of Ares trigger action 147
+    /// ([`crate::sim::trigger_runtime::KillDriverPasses`]) for the live
+    /// trigger `live`, giving each driver-killed Foot to `owner`
+    /// ([`Simulation::ares_replace_driver`]): the action's last act, which it
+    /// answered at once.
+    KillDrivers {
+        live: usize,
+        owner: InternedId,
+        registry: bool,
+    },
+    /// `TechnoExt::KillDriver 100456D0` ([`Simulation::ares_replace_driver`])
+    /// of `target` for `invoker`, to `owner`, which applyKillDriver
+    /// (`10052B40`) makes as its last act, followed by the rest of the warhead
+    /// aftermath (`1004AB50`, `tail`).
+    KillDriver {
+        target: u64,
+        invoker: u64,
+        owner: InternedId,
+        remove_veterancy: bool,
+        registry: bool,
+        tail: crate::sim::vehicle_theft::AftermathTail,
+    },
+    /// A bare `DetonateAtCoord` of `detonation`
+    /// ([`Simulation::commit_logic_projectile_detonations`]) that its callee
+    /// made as its last act: `TechnoClass::Fire_Death_Weapon @ 0x0070D690`
+    /// at a crash's impact, Ares AnimClass_Update_DamageDelay's `Weapon=`
+    /// arm (`1000B116..1000B169`) and SW_EMPulse's `EMPulse.TargetSelf`
+    /// arm (`0x100712B4..0x1007134A`). A collapsed bridge tells the frame's
+    /// end. `registry`: whether the caller passed the overlay types.
+    LogicDetonation {
+        detonation: crate::sim::projectile::ProjectileDetonation,
+        registry: bool,
+    },
+    /// The planes `owner`'s Super of type `sw_type` sends at `target` as its
+    /// launch's last act ([`crate::sim::superweapon::paradrop::Flight`]):
+    /// SendParadropPlanes (`0x0065E660`), SendSpyPlanes (`0x0065EAB0`) or
+    /// Ares SendPDPlane (`100741A0`), each plane through
+    /// [`crate::sim::superweapon::paradrop::send_planes`].
+    SendPlanes {
+        owner: InternedId,
+        sw_type: InternedId,
+        target: (u16, u16),
+        flight: crate::sim::superweapon::paradrop::Flight,
+    },
+    /// `FootClass::KillPassengers @ 0x00707CB0` (`by_self`) or Ares
+    /// `TechnoExt::KillCargo @ 100455E0` of `transport`'s cargo by
+    /// `attacker` ([`Simulation::kill_cargo_passengers`]), its caller's last
+    /// act. `facing`: the caller's reveal direction, which its lifecycle
+    /// context carried.
+    KillPassengers {
+        transport: u64,
+        attacker: Option<u64>,
+        by_self: bool,
+        facing: Option<u8>,
+    },
+    /// Ares `BuildingClass_Destroy_RubbleYell @ 10017160` (hook
+    /// `0x00441F12`) of the dying `building`: its `Rubble.Destroyed*` switch
+    /// ([`Simulation::ares_switch_rubble`]), the caller's last act once it
+    /// found one. `registry`: whether the caller passed the overlay types.
+    RubbleSwitch { building: u64, registry: bool },
+    /// `DispatchPointerExpiredCleanup @ 0x007258D0` with control 0 for the
+    /// surviving `id` ([`Simulation::broadcast_pointer_expired`]): the last
+    /// act of `Detach_All(false)` and of `FootClass::Crash` (`0x004DED4F`).
+    /// `facing`: the caller's reveal direction, which its lifecycle context
+    /// carried.
+    DetachAllExpired { id: u64, facing: Option<u8> },
+    /// `HouseClass::UpdateOwnedSupers @ 0x0050AF10` for `owner`
+    /// ([`crate::sim::superweapon::update_owned_supers`]), its caller's last
+    /// act: `BuildingClass::PowerDown @ 0x00451690` once a removed upgrade
+    /// provided a Super, and the Building destructor's provider recheck
+    /// (`0x0043BE47..0x0043BEF0`).
+    OwnedSupers { owner: InternedId },
+    /// `UnitClass::Deploy` (`0x007393C0`, [`Simulation::deploy_mcv`]) of the
+    /// MCV `id` whose deploy is pending, the last act of the MCV receiver in
+    /// `UnitClass::Per_Cell_Process` (`0x00739EEC..0x00739EF8`). `registry`:
+    /// whether the caller passed the overlay types.
+    McvDeploy { id: u64, registry: bool },
+    /// A Building's Mission_Attack FireAt (`0x0044B6D0`) of `weapon` at
+    /// `target` ([`Simulation::commit_fire_visit`]), its callee's last act.
+    /// With no `target`, a shot of the upgrade loop (`0x0044B2BC..0x0044B2F7`),
+    /// which reloads the TarCom for each FireAt (`0x0044B2DD`, `0x0044B6C7`):
+    /// the note reads it when it applies and fires nothing without one.
+    /// `registry`: whether the caller passed the overlay types.
+    BuildingFireAt {
+        id: u64,
+        weapon: i32,
+        target: Option<crate::sim::combat::TargetKind>,
+        registry: bool,
+    },
 }
 
 /// A call that ends an object's life, which a callee leaves for its world
@@ -614,7 +888,9 @@ pub(crate) enum Teardown {
     /// to `0x0046B5C0`, [`Simulation::finalize_and_remove_common`]).
     DestroyBullet { id: u64 },
     /// The retirement of a done and empty particle system at the end of its
-    /// AI (`0x0062FDC7..0x0062FDE7`, [`Simulation::retire_particle_system`]).
+    /// AI (`0x0062FDC7..0x0062FDE7`:
+    /// [`begin_particle_system_retirement`], the expiry it asks
+    /// for, then [`finish_particle_system_retirement`]).
     RetireParticleSystem { id: u64 },
     /// The deletion of a Building's natural particle system at UpdateCloak's
     /// fade-out end (`0x00454E7F..0x00454E9E`, vtable `+0x20`,
@@ -624,6 +900,11 @@ pub(crate) enum Teardown {
     /// 0x004CD5E8`, [`Simulation::fly_retreat_teardown`]): its passengers'
     /// and its own teardown.
     FlyRetreat { id: u64 },
+    /// The UnInit of a Bullet or Wave its constructor or flight retires
+    /// ([`Simulation::retire_non_entity_object`]): an Inviso bullet an Ares
+    /// firestorm burns (`0x468A3F`), a Wave's short-distance abort or
+    /// terminal first update.
+    Retire { id: u64 },
 }
 
 impl Teardown {
@@ -635,7 +916,8 @@ impl Teardown {
             Self::UnInit { id, .. } | Self::FlyRetreat { id } => Some((id, None)),
             Self::DestroyBullet { .. }
             | Self::RetireParticleSystem { .. }
-            | Self::DeleteParticleSystem { .. } => None,
+            | Self::DeleteParticleSystem { .. }
+            | Self::Retire { .. } => None,
         }
     }
 }
@@ -657,6 +939,11 @@ pub(crate) enum DamageNote {
         affects_tiberium: bool,
         origin: (u64, Option<InternedId>, InternedId),
     },
+    /// One receiver of a non-combat area hit, checked live as the area's
+    /// record walk checks it ([`Simulation::commit_noncombat_aoe_receivers`]):
+    /// a dropped object's crush (`JumpjetLocomotionClass::State5_Crash`,
+    /// `0x0054CDB5`).
+    Receiver(crate::sim::combat::combat_aoe::AreaDamageReceiver),
 }
 
 /// What a stop's self-destruct writes on the owner's locomotor after the
@@ -749,7 +1036,8 @@ impl CallFollowUp {
     /// What the dead rule weighs: the object a note acts for or on, and the
     /// object it targets. `None` for a note that keeps books whoever lives
     /// (damage, light, a Tag, a refund, tech, a raid's end, a team's
-    /// removals and factory books) and for a bullet already fired; a Limbo,
+    /// removals and factory books) and for a bullet already fired or
+    /// detonating; a Limbo,
     /// owner change or team join acts on its object, and a [`Teardown`] as
     /// its own rule says.
     fn acted_on(&self) -> Option<(u64, Option<u64>)> {
@@ -789,7 +1077,10 @@ impl CallFollowUp {
             | Self::ChangeOwner { id, .. }
             | Self::TeamAdd { id, .. }
             | Self::TeamJoin { id, .. }
-            | Self::CloakFieldEntry { id, .. } => Some((id, None)),
+            | Self::CloakFieldEntry { id, .. }
+            | Self::SellBack { id, .. }
+            | Self::ImmolateVictim { victim: id, .. }
+            | Self::KillDriver { target: id, .. } => Some((id, None)),
             Self::Teardown(note) => note.acted_on(),
             Self::BuildingHitTail { id, source } => Some((id, Some(source))),
             Self::AircraftDestination { id, target } | Self::Destination { id, target, .. } => {
@@ -807,11 +1098,38 @@ impl CallFollowUp {
             | Self::TechRecheck { .. }
             | Self::RaidOver { .. }
             | Self::TeamRemove { .. }
+            | Self::AresEmpRecovery { .. }
+            | Self::FateTail { .. }
+            | Self::BaseDefenseScan { .. }
+            | Self::CurtainWalk { .. }
+            | Self::ChronoWalk(_)
+            | Self::FailedWalkTail { .. }
+            | Self::ApproachDeployTail { .. }
+            | Self::DestroyTeam { .. }
             | Self::FactoryQueues { .. }
             | Self::ExitBibNeighbours { .. }
             | Self::SettleAbandoned { .. }
             | Self::DeleteFactory { .. }
-            | Self::AdmitBullet { .. } => None,
+            | Self::AdmitBullet { .. }
+            | Self::ChainReact { .. }
+            | Self::SinkIce { .. }
+            | Self::BridgeDamage { .. }
+            | Self::Discovery(_)
+            | Self::ModuleOffer { .. }
+            | Self::HouseEva { .. }
+            | Self::FlyStepTail { .. }
+            | Self::AbandonTail { .. }
+            | Self::BeginProduction { .. }
+            | Self::FirestormState { .. }
+            | Self::KillDrivers { .. }
+            | Self::LogicDetonation { .. }
+            | Self::SendPlanes { .. }
+            | Self::KillPassengers { .. }
+            | Self::RubbleSwitch { .. }
+            | Self::DetachAllExpired { .. }
+            | Self::OwnedSupers { .. }
+            | Self::McvDeploy { .. }
+            | Self::BuildingFireAt { .. } => None,
         }
     }
 }
@@ -1064,7 +1382,14 @@ impl Simulation {
                 }
                 CallFollowUp::PendingDeploy { id } => {
                     if self.substrate.entities.contains(id)
-                        && let Err(cause) = self.infantry_request_deploy(id, false, rules)
+                        && !crate::sim::ext_modules::deploy_allowed_ask(&self.trigger_runtime, id)
+                            .is_some_and(|ask| self.decide(rules, ask).refuses())
+                        && let Err(cause) = self.infantry_do_action(
+                            id,
+                            crate::sim::movement::infantry_action::DO_DEPLOY,
+                            false,
+                            rules,
+                        )
                     {
                         log::debug!("infantry {id} pending deploy: {cause}");
                     }
@@ -1103,6 +1428,7 @@ impl Simulation {
                     building_hit_retaliation(
                         &self.substrate.occupancy,
                         &mut self.substrate.entities,
+                        &self.bombs,
                         &mut self.substrate.call_follow_ups,
                         &self.substrate.voxel_anims,
                         &self.interner,
@@ -1162,35 +1488,7 @@ impl Simulation {
                         entity.mission.set_handler_state(state);
                     }
                 }
-                CallFollowUp::NullDestination { id } => {
-                    assign_null_destination(
-                        self.playfield_bounds(),
-                        self.playfield_size_height(),
-                        self.object_placement_scope_depth(),
-                        &mut self.substrate,
-                        &mut self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.debug_tools,
-                        &mut self.scenario_rng,
-                        &self.fog,
-                        &self.house_alliances,
-                        &mut self.lifecycle_test_events,
-                        &mut self.sound_events,
-                        &self.team_script_vm,
-                        &self.houses,
-                        self.map.zone_grid.as_ref(),
-                        &self.map.path_grid,
-                        &self.map.resolved_terrain,
-                        &self.map.shared_cell_dummy,
-                        self.map.overlay_grid.as_ref(),
-                        &self.ares_firestorm,
-                        &self.ares_tunnels,
-                        &self.trigger_runtime,
-                        id,
-                        rules,
-                    );
-                }
+                CallFollowUp::NullDestination { id } => self.assign_null_destination(id, rules),
                 CallFollowUp::Stun { id } => {
                     self.stun(
                         id,
@@ -1213,6 +1511,38 @@ impl Simulation {
                     was_offline,
                     placement_depth,
                 } => self.techno_reactivate_tail(id, was_offline, placement_depth, rules),
+                CallFollowUp::AresEmpRecovery {
+                    id,
+                    focus,
+                    sparkle,
+                    ai_mission,
+                } => self.finish_ares_emp_recovery(id, focus, sparkle, ai_mission, rules),
+                CallFollowUp::FateTail { controller, unit } => {
+                    self.decide_unit_fate_tail(controller, unit, rules);
+                }
+                CallFollowUp::BaseDefenseScan {
+                    victim,
+                    attacker,
+                    budget,
+                } => self.respond_to_base_attack_scan(rules, victim, attacker, budget),
+                CallFollowUp::CurtainWalk {
+                    center,
+                    spread,
+                    after,
+                } => self.curtain_walk_at_waypoint(rules, center, spread, after),
+                CallFollowUp::ChronoWalk(walk) => self.chrono_walk_resume(walk, rules),
+                CallFollowUp::FailedWalkTail { id, stage } => {
+                    if let Err(cause) = self.finish_failed_walk_tail(id, stage, rules) {
+                        log::warn!("{id} failed Walk tail from {stage:?}: {cause}");
+                    }
+                }
+                CallFollowUp::ApproachDeployTail { id } => {
+                    crate::sim::movement::approach_deploy_tail(
+                        &mut self.substrate.entities,
+                        &mut self.scenario_rng,
+                        id,
+                    );
+                }
                 CallFollowUp::TechRecheck { house } => {
                     if let Some(house) = self.houses.get_mut(&house) {
                         house.request_tech_recheck();
@@ -1273,6 +1603,9 @@ impl Simulation {
                 CallFollowUp::TeamAdd { team, id } => {
                     let _ = self.team_add_member(team, id, false, rules);
                 }
+                CallFollowUp::DestroyTeam { team } => {
+                    self.destroy_team(team, rules);
+                }
                 CallFollowUp::TeamJoin {
                     team,
                     id,
@@ -1323,12 +1656,16 @@ impl Simulation {
                     abandoned,
                 } => {
                     crate::sim::production::settle_abandoned(
-                        self,
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &mut self.production,
+                        &self.session,
+                        &mut self.houses,
                         rules,
                         owner,
                         holder,
                         abandoned,
-                        frame_effects,
                     );
                 }
                 CallFollowUp::DeleteFactory { holder } => {
@@ -1463,6 +1800,350 @@ impl Simulation {
                     let registry = registry.then(|| rules.overlay_registry());
                     let _ = super::techno_ai_cloak::cloak_field_entry(self, id, rules, registry);
                 }
+                CallFollowUp::ChainReact { cell } => self.ares_cell_chain_react(
+                    cell,
+                    rules,
+                    Some(rules.overlay_registry()),
+                    frame_effects,
+                ),
+                CallFollowUp::SinkIce { cell } => {
+                    self.sink_ice_occupants(rules, frame_effects, cell);
+                }
+                CallFollowUp::ModuleOffer {
+                    handle,
+                    holder,
+                    offer,
+                } => self.apply_module_offer(rules, frame_effects, handle, holder, offer),
+                CallFollowUp::FlyStepTail { id, registry } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    fly_flight_step_tail(
+                        self.playfield_bounds(),
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &self.object_placement_scope,
+                        &self.fog,
+                        &mut self.lifecycle_test_events,
+                        &mut self.houses,
+                        &mut self.map,
+                        &mut self.power_states,
+                        &self.trigger_runtime,
+                        id,
+                        rules,
+                        registry,
+                    );
+                }
+                CallFollowUp::HouseEva { owner, event } => {
+                    self.sound_events
+                        .emit(super::SimSoundEvent::HouseEva { owner, event });
+                }
+                CallFollowUp::Discovery(follow_up) => {
+                    self.apply_discovery_follow_up(follow_up, rules, frame_effects);
+                }
+                CallFollowUp::BridgeDamage { event, strength } => {
+                    if super::bridge_orchestrator::dispatch_event(
+                        self,
+                        &event,
+                        strength,
+                        rules,
+                        frame_effects,
+                    ) {
+                        self.navigation_requests.bridge_changed();
+                    }
+                }
+                CallFollowUp::SellBack {
+                    id,
+                    order,
+                    registry,
+                    then_repair,
+                } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    let _ = crate::sim::production::sell_back(
+                        self,
+                        rules,
+                        id,
+                        order,
+                        registry,
+                        frame_effects,
+                    );
+                    if then_repair {
+                        crate::sim::production::repair_step(
+                            self.object_placement_scope_depth(),
+                            &mut self.substrate,
+                            &mut self.interner,
+                            &self.building_upgrade_art_names,
+                            &mut self.terrain_objects,
+                            &self.ore_growth_config,
+                            &mut self.ore_growth_state,
+                            &self.session,
+                            &mut self.scenario_rng,
+                            &mut self.native_unique_ids,
+                            &mut self.fog,
+                            &mut self.lifecycle_test_events,
+                            &mut self.sound_events,
+                            &mut self.projectiles,
+                            &mut self.waves,
+                            &mut self.houses,
+                            &mut self.expiry_listeners,
+                            &mut self.map.resolved_terrain,
+                            &self.map.shared_cell_dummy,
+                            &mut self.map.overlay_grid,
+                            &mut self.map.smudge_grid,
+                            &mut self.dirty_cells,
+                            &self.power_states,
+                            &mut self.alpha_shapes,
+                            rules,
+                            id,
+                        );
+                    }
+                }
+                CallFollowUp::AbandonTail { holder, entity } => {
+                    // 4CA0E3..4CA109 brackets the scalar destructor and the
+                    // final held=NULL. The factory stays registered and holding
+                    // through the nested CanBuild/expiry callbacks; nothing
+                    // rewinds a constructor or the RNG here.
+                    let bracket = self.object_placement_scope.open();
+                    if let Some(entity) = entity {
+                        let discarded =
+                            self.discard_constructed_limbo(entity, rules, frame_effects);
+                        debug_assert!(
+                            discarded,
+                            "AbandonProduction destroys the held limbo object"
+                        );
+                    }
+                    self.production.finish_abandon(holder);
+                    self.object_placement_scope.close(bracket);
+                }
+                CallFollowUp::BeginProduction { owner, selection } => {
+                    let _ = crate::sim::production::enqueue_selected(
+                        self,
+                        rules,
+                        owner,
+                        selection,
+                        frame_effects,
+                        true,
+                    );
+                }
+                CallFollowUp::FirestormState {
+                    house,
+                    active,
+                    registry,
+                    recheck,
+                } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    self.ares_set_firestorm_state(house, active, rules, registry, frame_effects);
+                    if recheck {
+                        self.houses.request_house_tech_tree_recheck(house);
+                    }
+                }
+                CallFollowUp::ImmolateVictim {
+                    owner,
+                    victim,
+                    registry,
+                } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    if let Some(immolation) = ares_immolation(
+                        &self.substrate.entities,
+                        &mut self.interner,
+                        self.map.resolved_terrain.as_ref(),
+                        owner,
+                        victim,
+                        rules,
+                    ) {
+                        if let Some(event) = immolation.event {
+                            self.commit_direct_damage_receiver(
+                                rules,
+                                registry,
+                                event,
+                                frame_effects,
+                            );
+                        }
+                        ares_immolation_anim(
+                            &mut self.substrate,
+                            &mut self.interner,
+                            &mut self.terrain_objects,
+                            &self.ore_growth_config,
+                            &mut self.ore_growth_state,
+                            &self.session,
+                            &self.object_placement_scope,
+                            &mut self.scenario_rng,
+                            &mut self.native_unique_ids,
+                            &mut self.lifecycle_test_events,
+                            &mut self.sound_events,
+                            &mut self.projectiles,
+                            &mut self.waves,
+                            &mut self.map,
+                            &mut self.dirty_cells,
+                            &mut self.alpha_shapes,
+                            immolation,
+                            rules,
+                        );
+                    }
+                }
+                CallFollowUp::KillDrivers {
+                    live,
+                    owner,
+                    registry,
+                } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    // TActionExt::Execute (`100396C0`): each Foot the passes
+                    // answer goes through KillDriver (`100456D0`).
+                    let mut passes = crate::sim::trigger_runtime::KillDriverPasses::new(live);
+                    while let Some(foot) = passes.next(
+                        &self.substrate.occupancy,
+                        &self.substrate.entities,
+                        &self.interner,
+                        self.map.resolved_terrain.as_ref(),
+                        &self.trigger_runtime,
+                        self.session.binary_frame(),
+                        rules,
+                    ) {
+                        let replaced = self.ares_replace_driver(
+                            foot,
+                            None,
+                            owner,
+                            false,
+                            rules,
+                            registry,
+                            frame_effects,
+                        );
+                        passes.replaced(replaced);
+                    }
+                }
+                CallFollowUp::KillDriver {
+                    target,
+                    invoker,
+                    owner,
+                    remove_veterancy,
+                    registry,
+                    tail,
+                } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    let _ = self.ares_replace_driver(
+                        target,
+                        Some(invoker),
+                        owner,
+                        remove_veterancy,
+                        rules,
+                        registry,
+                        frame_effects,
+                    );
+                    tail.apply(
+                        &self.interner,
+                        &self.session,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.substrate,
+                        target,
+                    );
+                }
+                CallFollowUp::LogicDetonation {
+                    detonation,
+                    registry,
+                } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    let _ = self.commit_logic_projectile_detonations(
+                        rules,
+                        registry,
+                        &[detonation],
+                        frame_effects,
+                    );
+                }
+                CallFollowUp::SendPlanes {
+                    owner,
+                    sw_type,
+                    target,
+                    flight,
+                } => {
+                    if let Some(plan) =
+                        flight.plan(&self.interner, &self.houses, rules, owner, sw_type)
+                    {
+                        for _ in 0..plan.planes {
+                            let took_off = crate::sim::superweapon::paradrop::send_planes(
+                                self,
+                                rules,
+                                owner,
+                                plan.plane,
+                                plan.mission,
+                                target,
+                                plan.payload(),
+                                frame_effects,
+                            );
+                            if !took_off && plan.stops_at_refusal {
+                                break;
+                            }
+                        }
+                    }
+                }
+                CallFollowUp::KillPassengers {
+                    transport,
+                    attacker,
+                    by_self,
+                    facing,
+                } => self.kill_cargo_passengers(
+                    transport,
+                    attacker,
+                    by_self,
+                    super::UninitContext::new(rules)
+                        .with_unlimbo_facing(facing)
+                        .with_effects(frame_effects),
+                ),
+                CallFollowUp::RubbleSwitch { building, registry } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    if let Some(switch) = crate::sim::ares_rubble::rubble_destroyed_switch(
+                        &self.substrate.entities,
+                        &self.interner,
+                        building,
+                        rules,
+                    ) {
+                        let _ = self.ares_switch_rubble(
+                            building,
+                            &switch,
+                            rules,
+                            registry,
+                            frame_effects,
+                        );
+                    }
+                }
+                CallFollowUp::DetachAllExpired { id, facing } => self.broadcast_pointer_expired(
+                    id,
+                    super::lifecycle::PointerExpiryControl::DetachAll,
+                    super::UninitContext::new(rules)
+                        .with_unlimbo_facing(facing)
+                        .with_effects(frame_effects),
+                ),
+                CallFollowUp::OwnedSupers { owner } => {
+                    crate::sim::superweapon::update_owned_supers(self, rules, owner, frame_effects);
+                }
+                CallFollowUp::McvDeploy { id, registry } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    let _ = self.deploy_mcv(id, rules, registry, frame_effects);
+                }
+                CallFollowUp::BuildingFireAt {
+                    id,
+                    weapon,
+                    target,
+                    registry,
+                } => {
+                    let target = target.or_else(|| {
+                        self.substrate
+                            .entities
+                            .get(id)
+                            .and_then(|entity| entity.attack_target.target())
+                    });
+                    if let Some(target) = target {
+                        let registry = registry.then(|| rules.overlay_registry());
+                        let _ = self.commit_fire_visit(
+                            crate::sim::combat::world_fire::FireVisit::Building {
+                                id,
+                                shot: crate::sim::combat::BuildingShot::Mission { weapon, target },
+                            },
+                            rules,
+                            registry,
+                            frame_effects,
+                        );
+                    }
+                }
             }
             self.substrate
                 .call_follow_ups
@@ -1496,15 +2177,40 @@ impl Simulation {
                 super::UninitContext::new(rules).with_effects(frame_effects),
                 1,
             ),
-            Teardown::RetireParticleSystem { id } => self.retire_particle_system(
-                id,
-                super::UninitContext::new(rules).with_effects(frame_effects),
-            ),
+            Teardown::RetireParticleSystem { id } => {
+                // SystemAI62FDC7..62FDE7: ObjectLimbo5F4D30's control1
+                // dispatch for a system not yet in limbo. The tests run this
+                // as `Simulation::retire_particle_system`.
+                if let Some(expire) =
+                    begin_particle_system_retirement(&mut self.substrate.particle_systems, id)
+                {
+                    if expire {
+                        self.notify_pointer_expired(
+                            id,
+                            super::UninitContext::new(rules).with_effects(frame_effects),
+                        );
+                    }
+                    finish_particle_system_retirement(
+                        &mut self.substrate,
+                        &mut self.terrain_objects,
+                        &mut self.lifecycle_test_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &self.map,
+                        id,
+                        expire,
+                    );
+                }
+            }
             Teardown::DeleteParticleSystem { id } => self.delete_particle_system_now(
                 id,
                 super::UninitContext::new(rules).with_effects(frame_effects),
             ),
             Teardown::FlyRetreat { id } => self.fly_retreat_teardown(id, rules, frame_effects),
+            Teardown::Retire { id } => {
+                let retired = self.retire_non_entity_object(id, super::UninitContext::new(rules));
+                debug_assert!(retired);
+            }
         }
     }
 
@@ -1542,6 +2248,14 @@ impl Simulation {
                         frame_effects,
                     );
                 }
+            }
+            DamageNote::Receiver(receiver) => {
+                let _ = self.commit_noncombat_aoe_receivers(
+                    rules,
+                    registry,
+                    &[receiver],
+                    frame_effects,
+                );
             }
         }
     }

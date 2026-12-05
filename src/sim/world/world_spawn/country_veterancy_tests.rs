@@ -104,18 +104,25 @@ fn country_starting_rank_reaches_held_construction_and_map_percent_overrides() {
         let rules = country_rules(kind, true, false, false);
         let mut held = Simulation::with_seed(0x51_7CC0);
         install_country_house(&mut held, false);
-        let id = held
-            .construct_object_limbo_at_height(
-                "TARGET",
-                "FIELD_HOUSE",
-                6,
-                5,
-                0,
-                0,
-                &rules,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .unwrap();
+        let id = construct_object_limbo_at_height(
+            &mut held.substrate,
+            &mut held.interner,
+            &held.session,
+            &held.object_placement_scope,
+            &mut held.scenario_rng,
+            &mut held.native_unique_ids,
+            &mut held.houses,
+            &mut held.planning,
+            "TARGET",
+            "FIELD_HOUSE",
+            6,
+            5,
+            0,
+            0,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
         assert_eq!(
             held.substrate
                 .entities

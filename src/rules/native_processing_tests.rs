@@ -298,6 +298,33 @@ fn langrule_country_resolves_color_from_the_earlier_cold_root() {
 }
 
 #[test]
+fn campaign_prepass_applies_phobos_art_image_swap_when_enabled() {
+    let named = IniFile::from_str(
+        "[General]\nArtImageSwap=yes\n[VehicleTypes]\n0=PROBE\n[PROBE]\nImage=ORIG\n",
+    );
+    let art = IniFile::from_str("[ORIG]\nImage=SWAP\n");
+    let process = |phobos_art_image_swap| {
+        process_native_campaign_rules_prepass(
+            NativeRulesRegistryState::default(),
+            Some(&named),
+            &art,
+            &EvaRegistry::default(),
+            &crate::rules::sound_ini::SoundRegistry::default(),
+            false,
+            phobos_art_image_swap,
+        )
+        .unwrap()
+    };
+    let swapped = process(true);
+    let probe = &swapped.registry_state().families[&RulesTypeFamily::Vehicle][0];
+    assert_eq!(probe.object_image.visual_image(), "SWAP");
+
+    let kept = process(false);
+    let probe = &kept.registry_state().families[&RulesTypeFamily::Vehicle][0];
+    assert_eq!(probe.object_image.visual_image(), "ORIG");
+}
+
+#[test]
 fn nominal_type_reader_matches_executed_physical_history() {
     use crate::rules::ruleset::RuleSet;
     let corpus = crate::test_fixture::json("tools/spatial_oracle/nominal_building_survivor.json");

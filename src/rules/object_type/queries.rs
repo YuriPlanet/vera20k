@@ -28,8 +28,8 @@ impl ObjectType {
 
     /// Phobos `AllowAirstrike` as the cursor and `CanFire` tests read it: an
     /// explicit value wins, a building otherwise follows `CanC4`, and every
-    /// other kind is targetable by default.
-    #[cfg(feature = "phobos")]
+    /// other kind is targetable by default. Callers also check
+    /// `RuleSet::phobos()`; the value is retained when Phobos is off.
     pub fn allows_airstrike(&self, is_building: bool) -> bool {
         self.allow_airstrike
             .unwrap_or(if is_building { self.can_c4 } else { true })
@@ -38,7 +38,7 @@ impl ObjectType {
     /// The weapon-choice reading of `AllowAirstrike`. Its vanilla default also
     /// refuses a building that is both a resource destination and a resource
     /// gatherer (`0x6F3477`), which the cursor test above does not apply.
-    #[cfg(feature = "phobos")]
+    /// Callers also check `RuleSet::phobos()`.
     pub fn allows_airstrike_weapon(&self, is_building: bool) -> bool {
         self.allow_airstrike.unwrap_or(if is_building {
             self.can_c4 && (!self.resource_destination || !self.resource_gatherer)
@@ -837,13 +837,11 @@ impl ObjectType {
     }
 
     /// Phobos `TechnoTypeExt::LaserTargetColor`, unset when the key is absent.
-    #[cfg(feature = "phobos")]
     pub(crate) const fn laser_target_color(&self) -> Option<i32> {
         self.laser_target_color
     }
 
     /// Phobos `TechnoTypeExt::AirstrikeLineColor`, unset when the key is absent.
-    #[cfg(feature = "phobos")]
     pub(crate) const fn airstrike_line_color(&self) -> Option<[u8; 3]> {
         self.airstrike_line_color
     }
@@ -1100,7 +1098,7 @@ impl ObjectType {
         // only loads a custom foundation's `Foundation.X` as that width and
         // resumes at 0x0045ECED. Stock buildings draw no Tiberium pips
         // (DrawPipScalePips 0x00709B61), so the Tiberium arm shows only with
-        // Ares' storage pips (docs/ares-tiberium.md).
+        // Ares' storage pips (docs/en/ares-tiberium.md).
         if self.category == ObjectCategory::Building {
             let cap = i32::from(self.foundation.dimensions().0) * 60 / 8;
             match self.pip_scale {
@@ -1638,6 +1636,15 @@ impl ObjectType {
     /// ([`Self::ra2_occupy_fire`]). `IsOccupied` and GetFireError's B1 read it.
     pub(crate) fn occupants_fire(&self) -> bool {
         self.can_occupy_fire || self.ra2_occupy_fire
+    }
+
+    /// An infantry garrison built as a base defense. The stock YR rules
+    /// give this combination to the Soviet Battle Bunker.
+    pub(crate) fn is_battle_bunker(&self) -> bool {
+        self.is_base_defense
+            && self.can_be_occupied
+            && self.can_occupy_fire
+            && !self.ra2_occupy_fire
     }
 
     /// Store the type's `SiloDamage=` resolved in `art`.

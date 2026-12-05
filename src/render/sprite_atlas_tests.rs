@@ -488,6 +488,56 @@ fn gate_structure_keys_cover_every_stage_and_damaged_stage_frame() {
     assert_eq!(frames, expected);
 }
 
+/// Ares BuildingClass_GetStaticImageFrame (100149E0, hook 0x43EFB3): a
+/// `Firestorm.Wall` body draws its connection frame (UpdateFirewall
+/// 10013280), so the atlas holds each one its SHP has, with its shadow. With
+/// only frames 0/1 a section joined to its neighbours drew nothing.
+#[test]
+fn an_ares_firestorm_wall_body_holds_every_connection_frame_its_shp_has() {
+    use crate::rules::ini_parser::IniFile;
+
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let art_ini = IniFile::from_str("[FSWALL]\nFoundation=1x1\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[BuildingTypes]\n0=FSWALL\n[FSWALL]\nStrength=300\nFirestorm.Wall=yes\n",
+        ),
+        &art_ini,
+    )
+    .expect("firestorm wall rules");
+    rules.install_art_data(ArtRegistry::from_ini(&art_ini));
+
+    // 32 physical frames: the 16 unpowered bodies, then their shadows.
+    let directory = StoredFrameTestDirectory::new();
+    let frames: Vec<_> = (0..32).map(|frame| ([2, 2], (frame + 1) as u8)).collect();
+    std::fs::write(directory.0.join("FSWALL.SHP"), raw_shp(&frames)).expect("write FSWALL.SHP");
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let (world, interner) = one_object_world("FSWALL", EntityCategory::Structure);
+    let color = HouseColorIndex(2);
+    let mut needed = HashSet::new();
+    insert_new_object_keys(
+        &mut needed,
+        &HashSet::from([("FSWALL".to_string(), color)]),
+        &world,
+        Some(&interner),
+        &assets,
+        "tem",
+        "TEMPERATE",
+        Some(&rules),
+        Some(rules.art()),
+        None,
+    );
+    let frames: HashSet<u16> = needed
+        .iter()
+        .filter(|key| key.type_id == "FSWALL" && key.house_color == color)
+        .map(|key| key.frame)
+        .collect();
+    // A section joined north and south draws frame 5, east and west 10; the
+    // powered frames 32..=47 lie past this SHP.
+    let expected: HashSet<u16> = (0..=15).flat_map(|frame| [frame, frame + 16]).collect();
+    assert_eq!(frames, expected);
+}
+
 #[test]
 fn raw_infantry_atlas_covers_saved_native_signed_remainders() {
     // The existing80-row receipt executes only signed native modulo, not
@@ -1270,7 +1320,7 @@ fn building_type_bounds_publish_with_color_growth_type_growth_and_abort() {
     assert_eq!(extended.building_type_bounds.len(), 2);
 }
 
-/// VERA-only, experimental (docs/zoom-one-pass.md, "picture streaming"): a
+/// VERA-only, experimental (docs/en/zoom-one-pass.md, "picture streaming"): a
 /// 4x picture's frames reach the atlas's pages at game pixels, one texel
 /// each, and its file is handed on to stream at 4x while zoomed in.
 #[test]

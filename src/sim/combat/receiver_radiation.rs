@@ -40,6 +40,16 @@ pub(crate) fn apply_foot_radiation(
         return None;
     }
     let entity = world.substrate.entities.get(stable_id)?;
+    // NPATCH (#2950, NPExt changelog item 38): an infantryman already at
+    // Health 0 is a corpse in his InfDeath=1/2 death sequence; native
+    // TechnoClass::ReceiveDamage reports Dead again (0x0070202E), so
+    // radiation re-ran the death ladder. The corpse takes no radiation.
+    if rules.npatch_fixes()
+        && entity.category() == EntityCategory::Infantry
+        && entity.health.current() <= 0
+    {
+        return None;
+    }
     // Ares 3.0 FootClass_Update_RadImmune (10049490, hook 0x4DA584): the
     // rank's RADIMMUNE skips the whole radiation block.
     let rad_immune = rules.ares()

@@ -109,6 +109,12 @@ impl BuildingBody {
     pub(crate) const fn state(&self) -> i32 {
         self.state
     }
+
+    /// Pin the construction state for tests (state 0 = constructing).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_state_for_test(&mut self, state: i32) {
+        self.state = state;
+    }
     pub(crate) const fn queued(&self) -> i32 {
         self.queued
     }
@@ -247,7 +253,7 @@ enum ConstructionEntry {
 }
 
 /// Test fixture: the state a placement route leaves a building in once its
-/// Unlimbo queued Construction (`Simulation::building_enter_idle_mode`) —
+/// Unlimbo queued Construction (`crate::sim::world::world_spawn::building_enter_idle_mode`) —
 /// still queued after a player's PLACE, commenced by a computer yard's exit
 /// (`0x00445329..0x0044533F`), or queued with the ready byte set by a deploy
 /// (`0x0073984E`) — composed from the production verbs.

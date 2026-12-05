@@ -1,9 +1,10 @@
-//! The room's Lobby visit (docs/lobby-protocol.md "Visiting the lobby"): a
+//! The room's Lobby visit (docs/en/lobby-protocol.md "Visiting the lobby"): a
 //! player in a game room also joins the public lobby to look round it, and
 //! Back to Room returns them. The visited lobby's joins, leaves and lines
 //! settle here.
 
 use crate::app::AppState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::shell_wol::WolPage;
 use crate::app::shell_wol::service::WolServiceRequest;
 use crate::ui::wol_lobby::*;
@@ -13,13 +14,17 @@ use super::{
     lobby, lobby_mut, message_line, quick_match_runner, refill_players, request, request_games,
     request_listed, sort_lobby, switching_room,
 };
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_wol::WolVisit;
+use crate::app::strings::Strings;
+use crate::ui::shell::controller::DialogController;
 
-/// VERA: the room's Lobby (docs/lobby-protocol.md "Visiting the lobby"):
+/// VERA: the room's Lobby (docs/en/lobby-protocol.md "Visiting the lobby"):
 /// this player also joins the public lobby to look round it. Their room
 /// goes on hidden, its events still reaching it, until Back to Room.
 pub(crate) fn visit_lobby(frontend: &mut FrontendState) {
@@ -69,8 +74,13 @@ pub(in crate::app::shell_wol) fn page_target<'a>(
 /// lobby again; one this game no longer waits for ends the visit.
 pub(super) fn visit_joined(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     joined: WolJoined,
 ) {
@@ -99,15 +109,36 @@ pub(super) fn visit_joined(
         lobby.ui.set_visiting(true);
     });
     request_listed(frontend, &listed);
-    show_visit(frontend, match_state, process_assets, renderer);
+    show_visit(
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        shell_rules,
+        process_assets,
+        strings,
+        renderer,
+    );
     if first {
         let room = current_channel(frontend.wol.as_ref())
             .map(|room| room.name)
             .unwrap_or_default();
+        // Read on the lobby page the visit just showed.
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
+            shell_rules,
+            &match_state.sim_runtime,
+        );
         message_line(
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules,
             process_assets,
+            strings,
             renderer,
             crate::i18n::tr_fill("VERA:VisitingLobby", &[("room", &room)]),
         );
@@ -117,16 +148,37 @@ pub(super) fn visit_joined(
 /// The lobby page over the visitor's hidden room.
 fn show_visit(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
 ) {
-    crate::app::shell_network_setup::hide_room(frontend, match_state);
+    crate::app::shell_network_setup::hide_room(frontend, dialogs, shell_layout, match_state);
     if let Some(visit) = frontend.wol.as_mut() {
         visit.page = WolPage::Lobby;
     }
-    frontend.shell_controller.reset_to(super::WOL_LOBBY_DIALOG);
-    let join = selected_admits(frontend, match_state, process_assets, renderer);
+    dialogs.reset_to(super::WOL_LOBBY_DIALOG);
+    // Read on the lobby page just shown.
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
+        shell_rules,
+        &match_state.sim_runtime,
+    );
+    let join = selected_admits(
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        rules,
+        process_assets,
+        strings,
+        renderer,
+    );
     if let Some(lobby) = lobby_mut(frontend.wol.as_mut()) {
         lobby.shown = true;
         lobby.covered = false;
@@ -139,8 +191,13 @@ fn show_visit(
 /// Whether the selected game row admits Join, as a player or a spectator.
 pub(super) fn selected_admits(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
 ) -> bool {
     lobby(frontend.wol.as_ref())
@@ -148,16 +205,26 @@ pub(super) fn selected_admits(
         .is_some_and(|row| {
             admit_row(
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                rules,
                 process_assets,
+                strings,
                 renderer,
                 row,
                 false,
                 false,
             ) || admit_row(
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                rules,
                 process_assets,
+                strings,
                 renderer,
                 row,
                 true,
@@ -169,13 +236,31 @@ pub(super) fn selected_admits(
 /// Back to Room: the visitor leaves the public lobby, and their room, which
 /// went on meanwhile, shows as it is now.
 pub(super) fn back_to_room(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
 ) {
-    if visit_ends(frontend, window, match_state, process_assets, renderer) {
+    if visit_ends(
+        shell_art,
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        window,
+        match_state,
+        shell_rules,
+        process_assets,
+        strings,
+        renderer,
+    ) {
         request(frontend.wol.as_mut(), WolServiceRequest::EndVisit);
     }
 }
@@ -183,10 +268,16 @@ pub(super) fn back_to_room(
 /// Ends a visit here, for Back to Room or the room's start (the lobby ends
 /// it for a start itself): the room shows again. False without a visit.
 pub(in crate::app::shell_wol) fn visit_ends(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
 ) -> bool {
     let Some(runner) = lobby_mut(frontend.wol.as_mut()) else {
@@ -209,9 +300,15 @@ pub(in crate::app::shell_wol) fn visit_ends(
     crate::app::shell_network_setup::show_room(
         window,
         renderer,
+        shell_art,
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        shell_rules,
         process_assets,
+        strings,
     );
     true
 }
@@ -219,8 +316,13 @@ pub(in crate::app::shell_wol) fn visit_ends(
 /// A refused or lost visit: the player stays in their room.
 pub(super) fn visit_failed(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
 ) {
     let Some(runner) = lobby_mut(frontend.wol.as_mut()) else {
@@ -229,8 +331,13 @@ pub(super) fn visit_failed(
     runner.step = Step::Ready;
     message_line(
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules,
         process_assets,
+        strings,
         renderer,
         crate::i18n::tr("VERA:VisitFailed"),
     );
@@ -240,14 +347,23 @@ pub(super) fn visit_failed(
 /// the hidden room is dropped through its owner. The lobby visited, if
 /// there was a visit.
 pub(super) fn take_visit(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
 ) -> Option<LobbyVisit> {
     let runner = lobby_mut(frontend.wol.as_mut())?;
     let visit = runner.visit.take()?;
     runner.ui.set_visiting(false);
     if frontend.network_setup_protocol.is_some() {
-        crate::app::shell_network_setup::abandon_for_wol_runner(frontend, match_state);
+        crate::app::shell_network_setup::abandon_for_wol_runner(
+            shell_art,
+            frontend,
+            shell_layout,
+            maps,
+            match_state,
+        );
     }
     Some(visit)
 }
@@ -258,7 +374,13 @@ pub(super) fn visit_room_left(state: &mut AppState) {
     if lobby(state.frontend.wol.as_ref())
         .is_some_and(|lobby| matches!(lobby.step, Step::Leaving { .. }))
     {
-        take_visit(&mut state.frontend, &mut state.match_state);
+        take_visit(
+            &mut state.shell_art,
+            &mut state.frontend,
+            &state.shell_layout,
+            &state.maps,
+            &mut state.match_state,
+        );
         leave_finished(state, true);
         return;
     }
@@ -272,10 +394,21 @@ pub(super) fn visit_room_left(state: &mut AppState) {
     } else {
         "VERA:VisitedRoomClosed"
     };
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     visit_settles(
+        &mut state.shell_art,
         &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
+        &state.maps,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
+        &state.strings,
         &state.renderer,
         crate::i18n::tr_fill(key, &[("room", &room)]),
     );
@@ -285,24 +418,52 @@ pub(super) fn visit_room_left(state: &mut AppState) {
 /// the public lobby they visit their channel, and its page stays, saying
 /// why with `line`.
 pub(super) fn visit_settles(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     line: String,
 ) {
-    let Some(visit) = take_visit(frontend, match_state) else {
+    let Some(visit) = take_visit(shell_art, frontend, shell_layout, maps, match_state) else {
         return;
     };
     frontend.wol_lobby_globals.lobby_number = visit.channel.joined_lobby_number();
-    let join = selected_admits(frontend, match_state, process_assets, renderer);
+    let join = selected_admits(
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        process_assets,
+        strings,
+        renderer,
+    );
     if let Some(lobby) = lobby_mut(frontend.wol.as_mut()) {
         lobby.current = Some(visit.channel);
         lobby.members = visit.members;
         lobby.ui.set_commands(true, join, false);
     }
     refill_players(frontend);
-    message_line(frontend, match_state, process_assets, renderer, line);
+    message_line(
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        process_assets,
+        strings,
+        renderer,
+        line,
+    );
 }
 
 /// Another user joined the lobby this player visits: its list takes them,

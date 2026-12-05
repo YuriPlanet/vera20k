@@ -11,14 +11,6 @@ use crate::audio::theme::{
 };
 use crate::sim::trigger_runtime::ThemeRequest;
 
-pub(crate) const fn derive_launcher_audio_available(
-    audio_requested: bool,
-    music_output_ready: bool,
-    sfx_output_ready: bool,
-) -> bool {
-    audio_requested && (music_output_ready || sfx_output_ready)
-}
-
 trait ThemeMusicOutput {
     fn fade_stream_out(&mut self, wall_ms: u64);
     fn stop(&mut self);
@@ -68,7 +60,7 @@ fn apply_theme_action_to_output(
 pub(crate) struct AppAudioRuntime {
     pub(crate) master_groups: AudioMasterGroups,
     /// `mute_for_restore`'s current state.
-    pub(crate) restore_muted: bool,
+    restore_muted: bool,
     /// Always-present device-independent Theme owner.
     pub(crate) theme: ThemeRuntime,
     /// One process cadence for Sound, Vox and Theme; device callbacks run
@@ -81,10 +73,10 @@ pub(crate) struct AppAudioRuntime {
     pub(crate) sfx_player: Option<SfxPlayer>,
     /// Rust-native substitute for native's one shared DirectSound-device gate.
     /// Frozen after both process-start output constructor attempts.
-    pub(crate) launcher_audio_available: bool,
+    launcher_audio_available: bool,
     /// `-X…Q` (`Parse_Command_Line` writes `0x00A8ED64` at `0x0052FB0A`):
     /// every Theme entry point and Vox's dequeue refuse to run.
-    pub(crate) theme_startup_suppressed: bool,
+    theme_startup_suppressed: bool,
 }
 
 /// The process volume groups that only lifecycle code writes, with the
@@ -138,6 +130,40 @@ impl Default for AudioMasterGroups {
 /// `FUN_00407000` (`DAT_0087E728 != 0`) alongside Theme initialization
 /// `DAT_00A8EC74 != 0` and startup suppression `DAT_00A8ED64 == 0`.
 impl AppAudioRuntime {
+    /// Process start, after both output constructor attempts: the device gate
+    /// opens when the player asked for audio and either output opened, and
+    /// `-X…Q` quiets Theme and EVA. Both stay as they start.
+    pub(crate) fn new(
+        theme: ThemeRuntime,
+        music_player: Option<MusicPlayer>,
+        sfx_player: Option<SfxPlayer>,
+        audio_requested: bool,
+        theme_and_eva_quiet: bool,
+    ) -> Self {
+        let launcher_audio_available =
+            audio_requested && (music_player.is_some() || sfx_player.is_some());
+        let mut runtime = Self {
+            master_groups: AudioMasterGroups::default(),
+            restore_muted: false,
+            theme,
+            service_clock: AudioServiceClock::default(),
+            music_player,
+            sfx_player,
+            launcher_audio_available,
+            theme_startup_suppressed: theme_and_eva_quiet,
+        };
+        if let Some(sfx) = runtime.sfx_player.as_mut() {
+            sfx.set_eva_quiet(theme_and_eva_quiet);
+        }
+        runtime
+    }
+
+    /// Whether the shared device gate opened at process start; the Options
+    /// audio controls and the Sound page work only behind it.
+    pub(crate) fn launcher_audio_available(&self) -> bool {
+        self.launcher_audio_available
+    }
+
     /// Replay-video-only: move both live players onto offline mixers and hand
     /// their pull sides to the frame recorder. The game keeps dispatching the
     /// very same sounds; only their destination changes. `None` means no
@@ -711,6 +737,16 @@ impl AppAudioRuntime {
             master_groups: Default::default(),
             restore_muted: false,
         })
+    }
+
+    /// A runtime with no output whose process-start gates are `gates`, so
+    /// Theme admission runs without an audio device.
+    pub(crate) fn without_outputs_for_test(theme: ThemeRuntime, gates: ThemeGates) -> Self {
+        Self {
+            launcher_audio_available: gates.launcher_audio_available,
+            theme_startup_suppressed: gates.startup_suppressed,
+            ..Self::new(theme, None, None, false, false)
+        }
     }
 }
 

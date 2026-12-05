@@ -8,7 +8,7 @@ use super::{
     ACTION_END_SCENARIO, ACTION_FORCE_TRIGGER, ACTION_JUMP_CAMERA, ACTION_PLAY_SOUND,
     ACTION_PLAY_SOUND_AT_WAYPOINT, ACTION_SET_ALTERNATE_BASE, ACTION_SET_GLOBAL, ACTION_SET_LOCAL,
     ACTION_SET_SUPER_CHARGE_PERCENTAGE, DefinitionReference, RuntimeAction, TagAttachment,
-    TagEventInput, ThemeRequest, TriggerActionContext, TriggerEffect, parse_visible_map_area,
+    ThemeRequest, TriggerActionContext, TriggerEffect, parse_visible_map_area,
 };
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -19,6 +19,7 @@ use crate::sim::anim_class::trigger_play_anim_at_waypoint;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::house_diplomacy::make_enemy;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -31,6 +32,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::chrono_screen::start_chrono_screen;
 use crate::sim::team_script_vm::trigger_create_team;
 use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::trigger_runtime::ares::ares_execute_action;
 use crate::sim::trigger_runtime::lifecycle::trigger_difficulty;
 use crate::sim::vision::FogState;
 use crate::sim::world::DiscoveryFollowUps;
@@ -44,6 +46,7 @@ use crate::sim::world::request_player_outcome;
 use crate::sim::world::reveal_talk_bubble_actor;
 use crate::sim::world::set_spotlight_behavior;
 use crate::sim::world::trigger_chemical_strike;
+use crate::sim::world::trigger_conceal_area;
 use crate::sim::world::trigger_explosion_at_waypoint;
 use crate::sim::world::trigger_nuke_strike;
 use crate::sim::world::trigger_play_sound_at_random_waypoint;
@@ -267,11 +270,11 @@ impl Simulation {
         );
         // Wasm module `Birth` (RFC 0001 appendix 4.3) after 6E4200's
         // Grand_Opening.
-        self.raise_module_birth(rules, frame_effects, created, None);
+        self.raise_module_event(rules, frame_effects, ModuleEvent::birth(created, None));
         true
     }
 
-    pub(super) fn apply_live_trigger_action(
+    pub(crate) fn apply_live_trigger_action(
         &mut self,
         action: &RuntimeAction,
         context: TriggerActionContext,
@@ -291,46 +294,41 @@ impl Simulation {
         // Force22 must stay outside Execute's large nonrecursive action frame.
         // Even a finite authored chain otherwise multiplies that frame until a
         // client with a smaller thread stack aborts before the depth guard.
-        // Execute6DF0E7..6DF134 (original instructions) iterates the live registry in order and ignores Spring's
-        // result. Re-read its live length after every synchronous callback.
-        // 6DF112..6DF119 passes Spring7265C0 a NULL object and the empty
-        // Cell [B0E680], never this Spring's own object or Cell.
         if action.entry.kind == ACTION_FORCE_TRIGGER {
             if let Some(DefinitionReference::Trigger(target)) = action.reference {
-                let mut ordinal = 0;
-                while ordinal < self.trigger_runtime.trigger_order.len() {
-                    let live = self.trigger_runtime.trigger_order[ordinal];
-                    if self
-                        .trigger_runtime
-                        .trigger(live)
-                        .is_some_and(|trigger| trigger.type_index == target)
-                    {
-                        self.spring_live_trigger(
-                            live,
-                            TagEventInput::default(),
-                            effects,
-                            rules,
-                            overlay_registry,
-                            frame_effects,
-                        );
-                    }
-                    ordinal += 1;
+                super::dispatch::TriggerDispatch {
+                    world: self,
+                    effects,
+                    rules,
+                    overlay_registry,
+                    frame_effects,
                 }
+                .run_forced_triggers(target, 0);
             }
             return true;
         }
-        self.execute_live_trigger_action(
+        let handled = self.execute_live_trigger_action(
             action,
             context,
             effects,
             rules,
             overlay_registry,
             frame_effects,
-        )
+        );
+        // Execute's arms leave the notes their calls leave (an explosion's
+        // area damage, a strike's bullets) for this drain, right after
+        // Execute returns, as each arm's own drain did before its return:
+        // Execute's large frame then stays off the recursion an area
+        // damage's Tag callbacks start (Execute42 -> AreaDamage ->
+        // ObjectHealth -> Tag -> Spring), as Force22's does above.
+        self.apply_call_follow_ups(rules, frame_effects);
+        handled
     }
 
     // Keep this frame out of the Force22 recursion path, also in optimized
-    // builds. The common dispatcher above owns tracing and forced dispatch.
+    // builds. The common dispatcher above owns tracing, forced dispatch and
+    // the drain of the notes an arm's calls leave; an arm drains only between
+    // two calls.
     #[inline(never)]
     fn execute_live_trigger_action(
         &mut self,
@@ -345,13 +343,21 @@ impl Simulation {
         // own kinds before the stock switch.
         let ares = rules.ares_form();
         if ares
-            && let Some(handled) = self.ares_execute_action(
+            && let Some(handled) = ares_execute_action(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.map,
+                &mut self.power_states,
+                &self.trigger_runtime,
                 action,
                 context,
                 effects,
                 rules,
                 overlay_registry,
-                frame_effects,
             )
         {
             return handled;
@@ -613,6 +619,12 @@ impl Simulation {
                 //with the existing input/display/audio service boundaries.
                 //Movie admission belongs to that shared app owner; Execute
                 //still returns AL1 even for an absent movie name.
+                if frame_effects.holds_for_trigger_movie()
+                    && self.session.can_suspend_for_campaign_movie()
+                    && self.trigger_runtime.spring_depth != 0
+                {
+                    self.trigger_runtime.movie.waiting = true;
+                }
                 effects.push(TriggerEffect::FullscreenMovie {
                     index: value.unwrap_or(0),
                 });
@@ -690,7 +702,6 @@ impl Simulation {
                     rules,
                     frame_effects,
                 );
-                self.apply_call_follow_ups(rules, frame_effects);
             }
             52 => {
                 //Execute6DEFBC..6DF04E: forward live Building array; no House filter.
@@ -1191,7 +1202,6 @@ impl Simulation {
                     frame_effects,
                     false,
                 );
-                self.apply_call_follow_ups(rules, frame_effects);
             }
             123 | 124 => {
                 // Actual active table entries6DFA0B/6DFA38 dispatch
@@ -1213,14 +1223,26 @@ impl Simulation {
                 ) else {
                     return false;
                 };
-                self.control_house_buildings(
+                // 50D290/50D2D0 walk the source House's buildings backwards:
+                // ChangeOwner, then the +2E0/+2CC writes, for each one.
+                let mut walk = crate::sim::capture_manager::HouseControlWalk::new(
+                    &self.houses,
                     owner,
                     selected,
                     action.kind == 124,
-                    rules,
-                    overlay_registry,
-                    frame_effects,
                 );
+                while let Some((id, destination)) =
+                    walk.next(&self.houses, &self.substrate.entities)
+                {
+                    self.change_owner_with_rules(
+                        id,
+                        destination,
+                        rules,
+                        overlay_registry,
+                        frame_effects,
+                    );
+                    walk.after_change_owner(&mut self.substrate.entities, id);
+                }
             }
             36 => {
                 let (Some(live), Some(owner), Some(value)) =
@@ -1310,7 +1332,6 @@ impl Simulation {
                     .interner
                     .intern(&self.trigger_runtime.definitions.team_types[team]);
                 self.destroy_teams_of_type(type_id, rules);
-                self.apply_call_follow_ups(rules, frame_effects);
             }
             104 => {
                 //6DF562 ->6F1F30 ->6EF5F0: signed+90 writes each member's
@@ -1474,10 +1495,30 @@ impl Simulation {
                 let Some(waypoint) = value else {
                     return false;
                 };
-                return self.trigger_conceal_at_waypoint(
+                // Execute1016DE8B7 ->6E1A70: Map567F70 conceals each
+                // represented map's circle, then Map578100 updates that map
+                // before the next one.
+                let mut conceal_context =
+                    crate::sim::world::UninitContext::new(rules).with_effects(frame_effects);
+                let mut area = match trigger_conceal_area(
+                    &self.session,
+                    &self.fog,
+                    &self.houses,
+                    &self.map,
                     waypoint,
-                    crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
-                );
+                    &conceal_context,
+                ) {
+                    std::ops::ControlFlow::Continue(area) => area,
+                    std::ops::ControlFlow::Break(handled) => return handled,
+                };
+                while let Some(viewer) = area.conceal_next_map(
+                    &mut self.fog,
+                    self.map.resolved_terrain.as_ref(),
+                    &conceal_context,
+                ) {
+                    self.update_shroud_edges(viewer, conceal_context.reborrow());
+                }
+                return true;
             }
             18 => {
                 let Some(waypoint) = value else {
@@ -1585,7 +1626,6 @@ impl Simulation {
                 };
                 let shifted =
                     self.chronoshift_house_to(owner, cell, rules, overlay_registry, frame_effects);
-                self.apply_call_follow_ups(rules, frame_effects);
                 return shifted.map_or_else(
                     |error| {
                         log::debug!("Action128: {error}");
@@ -1739,15 +1779,13 @@ impl Simulation {
                 let (Some(owner), Some(value)) = (context.incoming_house, value) else {
                     return false;
                 };
-                let started = self.trigger_auto_base_building(
+                return self.trigger_auto_base_building(
                     owner,
                     value,
                     rules,
                     overlay_registry,
                     frame_effects,
                 );
-                self.apply_call_follow_ups(rules, frame_effects);
-                return started;
             }
             35 => {
                 // Execute35 6DE1DC..6DE203 uses the incoming House, not
@@ -1945,7 +1983,6 @@ impl Simulation {
                 {
                     return false;
                 }
-                self.apply_call_follow_ups(rules, frame_effects);
             }
             94 => {
                 let Some(waypoint) = action.waypoint_index else {
@@ -1957,7 +1994,7 @@ impl Simulation {
                 let Some(waypoint) = action.waypoint_index else {
                     return false;
                 };
-                let fired = trigger_nuke_strike(
+                return trigger_nuke_strike(
                     self.object_placement_scope_depth(),
                     &mut self.substrate,
                     &mut self.interner,
@@ -1980,14 +2017,12 @@ impl Simulation {
                     rules,
                     waypoint as i32,
                 );
-                self.apply_call_follow_ups(rules, frame_effects);
-                return fired;
             }
             96 => {
                 let Some(waypoint) = action.waypoint_index else {
                     return false;
                 };
-                let fired = trigger_chemical_strike(
+                return trigger_chemical_strike(
                     self.playfield_bounds(),
                     &mut self.substrate,
                     &mut self.interner,
@@ -1999,19 +2034,12 @@ impl Simulation {
                     rules,
                     waypoint as i32,
                 );
-                self.apply_call_follow_ups(rules, frame_effects);
-                return fired;
             }
             109 => {
                 let Some(waypoint) = action.waypoint_index else {
                     return false;
                 };
-                return crate::sim::superweapon::iron_curtain::at_waypoint(
-                    self,
-                    rules,
-                    waypoint as i32,
-                    frame_effects,
-                );
+                return self.trigger_iron_curtain_at_waypoint(rules, waypoint as i32);
             }
             46 | 47 => {
                 let locked = action.kind == 46;
@@ -2583,5 +2611,46 @@ impl Simulation {
             _ => return false,
         }
         true
+    }
+}
+
+#[cfg(test)]
+use super::TagEventInput;
+
+#[cfg(test)]
+impl Simulation {
+    /// Action `kind` with `value` (`[Actions] A=1,kind,0,value,0,0,0,0,A`),
+    /// run by itself through [`Self::apply_live_trigger_action`] with no live
+    /// trigger, House or overlay registry: for tests outside
+    /// `trigger_runtime` that check an action's production path against its
+    /// native run.
+    pub(crate) fn run_trigger_action_for_test(
+        &mut self,
+        kind: i32,
+        value: &str,
+        rules: &crate::rules::ruleset::RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let ini = crate::rules::ini_parser::IniFile::from_str(&format!(
+            "[Actions]\nA=1,{kind},0,{value},0,0,0,0,A\n"
+        ));
+        let entry = crate::map::actions::parse_actions(&ini)
+            .remove("A")
+            .expect("the action line parses")
+            .entries()[0]
+            .clone();
+        let action = super::RuntimeDefinitions::default().resolve_action(entry, None, None, None);
+        self.apply_live_trigger_action(
+            &action,
+            TriggerActionContext {
+                live_index: None,
+                incoming_house: None,
+                input: TagEventInput::default(),
+            },
+            &mut Vec::new(),
+            rules,
+            None,
+            frame_effects,
+        )
     }
 }

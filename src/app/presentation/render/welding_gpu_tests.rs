@@ -371,7 +371,7 @@ fn ordinary_repair_children_reach_the_actual_effect_builder_and_gpu_without_muta
                     None,
                     batch.default_zshape_bind_group(),
                     None,
-                    Some(&lights),
+                    Some(&mut lights),
                 );
             }
             let reads = [
@@ -616,7 +616,7 @@ fn retained_welding_system_then_particles_matches_original_shared_destination() 
                     None,
                     batch.default_zshape_bind_group(),
                     None,
-                    Some(&lights),
+                    Some(&mut lights),
                 );
             }
             let reads = [
