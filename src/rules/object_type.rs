@@ -777,9 +777,9 @@ pub struct ObjectType {
     #[cfg(feature = "phobos")]
     pub(crate) fly_no_wobbles: Option<bool>,
     /// Phobos `TechnoTypeExt::LaserTargetColor` (`Nullable<int>`): the
-    /// `[ColorAdd]` index whose word tints a building this type's airstrike
+    /// `[ColorAdd]` index whose word tints a Techno this type's airstrike
     /// targets. Unset takes `[AudioVisual] LaserTargetColor`
-    /// (`Simulation::airstrike_laser_target_color`).
+    /// (`Simulation::airstrike_laser_target_color_for_owner`).
     pub(crate) laser_target_color: Option<i32>,
     /// Phobos `TechnoTypeExt::AirstrikeLineColor` (`Nullable<ColorStruct>`):
     /// the RGB this type's airstrike beam and target dot use. Unset takes

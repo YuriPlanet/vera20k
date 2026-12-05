@@ -499,6 +499,27 @@ fn a_dead_non_building_target_cancels_the_sortie() {
     assert!(m.busy && m.active);
     assert_eq!(m.target, Some(unit));
     assert_eq!(m.aircraft.len(), 2);
+    assert_eq!(
+        airstrike_target_owner(&f.sim.substrate.entities, unit),
+        Some(f.boris),
+        "a non-building target keeps the manager marker"
+    );
+    assert!(
+        f.sim
+            .airstrike_target_owners()
+            .any(|(target, owner)| target == unit && owner == f.boris),
+        "the presentation marker table carries the same manager target"
+    );
+    assert_ne!(
+        f.sim.substrate.entities.get(unit).unwrap().airstrike_tint,
+        Default::default(),
+        "Phobos StartAirstrikeTimer runs on the non-building target"
+    );
+    assert_eq!(
+        f.sim.substrate.entities.get(unit).unwrap().airstrike_link(),
+        None,
+        "the marker is not a Techno+294 aircraft/designator link"
+    );
 
     f.sim
         .substrate
@@ -528,6 +549,11 @@ fn a_dead_non_building_target_cancels_the_sortie() {
     assert_eq!(m.target, None);
     assert!(!m.active);
     assert!(m.busy, "the aircraft still have to retreat and be removed");
+    assert_eq!(
+        airstrike_target_owner(&f.sim.substrate.entities, unit),
+        None,
+        "clearing the manager removes the non-building marker"
+    );
     let house = f.sim.substrate.entities.get(f.boris).unwrap().owner();
     assert!(
         f.sim.sound_events.iter().any(|event| matches!(event,

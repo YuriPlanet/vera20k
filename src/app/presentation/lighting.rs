@@ -679,7 +679,7 @@ fn effect_light(
     };
     let curtained =
         crate::sim::superweapon::invulnerability::is_invulnerable(state.curtain, state.frame);
-    let tinted = if curtained || (state.building && state.airstrike_active) {
+    let tinted = if curtained || state.airstrike_active {
         let iron = state.curtain.map_or(flashed, |curtain| {
             curtain
                 .effect_tint_intensity(flashed, state.frame as i32)
@@ -750,7 +750,7 @@ pub(crate) fn unit_voxel_effect_light(
             } else {
                 0
             };
-            class | custom_tint(entity, sim, rules).0
+            class | custom_tint(entity, sim, rules).0 | airstrike_colour_word(entity, rules)
         });
         light = light.with_colour_word(light.colour_word() | word);
     }
@@ -826,7 +826,10 @@ fn with_intensity(
 /// ([`crate::render::tactical_draw_plan::BlitPolicy::ors_colour_word`]).
 ///
 /// Any nonnull Airstrike pointer (`+0x294`) ORs LaserTargetColor too,
-/// independently of its manager target and of the Force Shield colour.
+/// independently of its manager target and of the Force Shield colour. Phobos
+/// extends that word to every marked Techno through `GetTintColor`; a
+/// non-building target has no `+0x294` link, so its owner comes from the
+/// capture's manager-target table.
 pub(crate) fn shp_colour_word(
     entity: &crate::app::presentation::frame::ObjectRecord,
     sim: &Simulation,
@@ -837,17 +840,23 @@ pub(crate) fn shp_colour_word(
     // their class word, including for a shrouded draw (the hooks replace the
     // native shroud clear).
     let custom_word = custom_tint(entity, sim, rules).0;
+    let shrouded = shrouded();
+    let airstrike_word = if shrouded {
+        0
+    } else {
+        airstrike_colour_word(entity, rules)
+    };
     match entity.category() {
         crate::map::entities::EntityCategory::Infantry => {
-            let berserk = if entity.berserk.is_active() && !shrouded() {
+            let berserk = if entity.berserk.is_active() && !shrouded {
                 rules.color_add.rgb565_word(rules.general.berserk_color)
             } else {
                 0
             };
-            return berserk | custom_word;
+            return berserk | custom_word | airstrike_word;
         }
         crate::map::entities::EntityCategory::Structure => {}
-        _ => return custom_word,
+        _ => return custom_word | airstrike_word,
     }
     let shielded = entity.invulnerability.as_ref().is_some_and(|curtain| {
         curtain.kind() == crate::sim::superweapon::invulnerability::InvulnKind::ForceShield
@@ -856,8 +865,8 @@ pub(crate) fn shp_colour_word(
                 sim.session().binary_frame(),
             )
     });
-    let marked = entity.has_airstrike_marker();
-    if !(shielded || marked) || shrouded() {
+    let marked = entity.place.airstrike_tint_active;
+    if !(shielded || marked) || shrouded {
         return custom_word;
     }
     let shield = if shielded {
@@ -867,23 +876,28 @@ pub(crate) fn shp_colour_word(
     } else {
         0
     };
-    let laser = if marked {
-        // Phobos `BuildingClass_Draw_TintColor` (`0x0043D386`) ORs the strike
-        // owner type's `TintColorAirstrike`, Phobos's own conversion of its
-        // resolved `LaserTargetColor`.
-        if rules.phobos() {
-            rules
-                .color_add
-                .phobos_word(entity.place.airstrike_laser_target_color)
-        } else {
-            rules
-                .color_add
-                .rgb565_word(rules.general.laser_target_color)
-        }
+    shield | airstrike_word | custom_word
+}
+
+/// Phobos `TechnoExt::GetTintColor`'s airstrike colour word for a marked
+/// Techno. A Structure reads the native `+0x294` marker; a non-building target
+/// takes the same owner from [`ObjectRecord::place`]'s manager-target table.
+fn airstrike_colour_word(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    rules: &RuleSet,
+) -> u16 {
+    if !entity.place.airstrike_tint_active {
+        return 0;
+    }
+    if rules.phobos() {
+        rules
+            .color_add
+            .phobos_word(entity.place.airstrike_laser_target_color)
     } else {
-        0
-    };
-    shield | laser | custom_word
+        rules
+            .color_add
+            .rgb565_word(rules.general.laser_target_color)
+    }
 }
 
 use crate::sim::light_sources::{LightingEvent, PaletteUpdate};

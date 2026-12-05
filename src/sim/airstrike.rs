@@ -110,9 +110,6 @@ impl GameEntity {
     pub(crate) fn airstrike_link(&self) -> Option<u64> {
         self.seldom.airstrike.link
     }
-    pub fn has_airstrike_marker(&self) -> bool {
-        self.seldom.airstrike.link.is_some()
-    }
     /// The strike owner this marker borrows its `+0x294` pointer from; its
     /// type supplies the Phobos airstrike colours. `None` without a marker.
     pub fn airstrike_owner(&self) -> Option<u64> {
@@ -276,7 +273,7 @@ impl Simulation {
                 effects,
             );
         }
-        Self::airstrike_mark_target(&self.session, &mut self.substrate, owner, target);
+        Self::airstrike_mark_target(&self.session, &mut self.substrate, owner, target, rules);
     }
 
     fn airstrike_mark_target(
@@ -284,16 +281,23 @@ impl Simulation {
         substrate: &mut ObjectSubstrate,
         owner: u64,
         target: u64,
+        rules: &RuleSet,
     ) {
         let frame = session.binary_frame() as i32;
-        if let Some(e) = substrate
-            .entities
-            .get_mut(target)
-            .filter(|e| e.category() == EntityCategory::Structure)
-        {
-            e.seldom.airstrike.link = Some(owner);
-            e.airstrike_tint.start(frame, 100000);
+        let Some(e) = substrate.entities.get_mut(target) else {
+            return;
+        };
+        // Phobos `AirstrikeClass_Fire_SetAirstrike` starts the target's timer
+        // for every Techno. VERA's Techno+294 link stays a Structure-only
+        // designation; the presentation's target-owner table carries the
+        // non-building markers from the manager's target.
+        if !rules.phobos() && e.category() != EntityCategory::Structure {
+            return;
         }
+        if e.category() == EntityCategory::Structure {
+            e.seldom.airstrike.link = Some(owner);
+        }
+        e.airstrike_tint.start(frame, 100000);
     }
 }
 
@@ -340,15 +344,16 @@ fn airstrike_reset_target(
         );
         return;
     }
-    if let Some(old) = old_target
-        .and_then(|id| substrate.entities.get_mut(id))
-        .filter(|e| e.category() == EntityCategory::Structure)
-    {
-        old.seldom.airstrike.link = None;
-        old.airstrike_tint.stop(session.binary_frame() as i32);
+    if let Some(old) = old_target.and_then(|id| substrate.entities.get_mut(id)) {
+        if old.category() == EntityCategory::Structure {
+            old.seldom.airstrike.link = None;
+        }
+        if old.airstrike_tint != Default::default() {
+            old.airstrike_tint.stop(session.binary_frame() as i32);
+        }
     }
     substrate.airstrike_manager_mut(owner).unwrap().target = None;
-    Simulation::airstrike_mark_target(session, &mut *substrate, owner, target);
+    Simulation::airstrike_mark_target(session, &mut *substrate, owner, target, rules);
     substrate.airstrike_manager_mut(owner).unwrap().target = Some(target);
     for aircraft in aircraft.into_iter().take(remaining) {
         if substrate
@@ -473,11 +478,7 @@ pub(crate) fn airstrike_clear_target(
         );
     }
     substrate.airstrike_manager_mut(owner).unwrap().active = false;
-    if let Some(target) = target.filter(|&id| {
-        substrate.entities.get(id).is_some_and(|e| {
-            e.category() == EntityCategory::Structure && e.seldom.airstrike.link == Some(owner)
-        })
-    }) {
+    if let Some(target) = target {
         // Native registry order equals manager construction order. Each
         // owner creates its manager in its constructor, before Unlimbo.
         let replacement = substrate
@@ -493,13 +494,18 @@ pub(crate) fn airstrike_clear_target(
                 .then_some(id)
             })
             .next_back();
-        substrate
-            .entities
-            .get_mut(target)
-            .unwrap()
-            .seldom
-            .airstrike
-            .link = replacement;
+        if let Some(e) = substrate.entities.get_mut(target) {
+            // A Structure's Techno+294 marker moves to the last manager that
+            // still targets it. A non-building target has no Techno+294
+            // marker; its presentation marker is read from that same manager
+            // target set, so no link is written here.
+            if e.category() == EntityCategory::Structure {
+                e.seldom.airstrike.link = replacement;
+            }
+            if replacement.is_none() && e.airstrike_tint != Default::default() {
+                e.airstrike_tint.stop(session.binary_frame() as i32);
+            }
+        }
     }
     substrate.airstrike_manager_mut(owner).unwrap().target = None;
 }
@@ -848,6 +854,77 @@ impl Simulation {
     pub fn airstrike_laser_target_color(&self, target: u64, rules: &RuleSet) -> i32 {
         airstrike_laser_target_color(&self.substrate.entities, &self.interner, target, rules)
     }
+
+    /// The same colour for a manager owner captured by the presentation
+    /// frame, which already resolved the target-to-owner marker.
+    pub fn airstrike_laser_target_color_for_owner(&self, owner: u64, rules: &RuleSet) -> i32 {
+        airstrike_laser_target_color_for_owner(
+            &self.substrate.entities,
+            &self.interner,
+            owner,
+            rules,
+        )
+    }
+}
+
+impl Simulation {
+    /// The managers' designations, by target id. A target's last manager in
+    /// registry order is the pointer Phobos' `AirstrikeTargetingMe` keeps;
+    /// native `AirstrikeClass_Stop_ResetForTarget` (`0x41DBD4`) restores that
+    /// same last entry when a manager stops.
+    pub fn airstrike_target_owners(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.substrate.entities.iter_sorted().filter_map(|(id, e)| {
+            e.seldom
+                .airstrike
+                .manager
+                .as_ref()
+                .and_then(|m| m.target)
+                .map(|target| (target, id))
+        })
+    }
+
+    /// Phobos `AirstrikeLineColor.Get(RulesExt::AirstrikeLineColor)` for a
+    /// strike drawn by `owner` (`TechnoClass_DrawAirstrikeFlare_LineColor`,
+    /// `0x007058F6`): its type's own value, then `[AudioVisual]`.
+    pub fn airstrike_line_color(&self, owner: u64, rules: &RuleSet) -> [u8; 3] {
+        airstrike_line_color(&self.substrate.entities, &self.interner, owner, rules)
+    }
+}
+
+/// The manager whose target is `target`. A Structure's Techno+294 link is
+/// enough; a non-building target keeps no such link, so its marker comes from
+/// the manager target set (last registry entry, as native Stop restores).
+pub(crate) fn airstrike_target_owner(entities: &EntityStore, target: u64) -> Option<u64> {
+    entities
+        .get(target)
+        .and_then(GameEntity::airstrike_owner)
+        .or_else(|| {
+            entities
+                .iter_sorted()
+                .filter_map(|(id, e)| {
+                    e.seldom
+                        .airstrike
+                        .manager
+                        .as_ref()
+                        .and_then(|m| (m.target == Some(target)).then_some(id))
+                })
+                .next_back()
+        })
+}
+
+/// The strike owner type's `TintColorAirstrike`, resolved as its own
+/// `LaserTargetColor`, then `[AudioVisual] LaserTargetColor`.
+pub fn airstrike_laser_target_color_for_owner(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    owner: u64,
+    rules: &RuleSet,
+) -> i32 {
+    entities
+        .get(owner)
+        .and_then(|owner| interner.object_type(owner.type_ref(), rules))
+        .and_then(crate::rules::object_type::ObjectType::laser_target_color)
+        .unwrap_or(rules.general.laser_target_color)
 }
 
 /// Phobos `TechnoExt::GetTintColor`'s airstrike arm
@@ -863,22 +940,9 @@ pub fn airstrike_laser_target_color(
     if !rules.phobos() {
         return rules.general.laser_target_color;
     }
-    entities
-        .get(target)
-        .and_then(GameEntity::airstrike_owner)
-        .and_then(|owner| entities.get(owner))
-        .and_then(|owner| interner.object_type(owner.type_ref(), rules))
-        .and_then(crate::rules::object_type::ObjectType::laser_target_color)
-        .unwrap_or(rules.general.laser_target_color)
-}
-
-impl Simulation {
-    /// Phobos `AirstrikeLineColor.Get(RulesExt::AirstrikeLineColor)` for a
-    /// strike drawn by `owner` (`TechnoClass_DrawAirstrikeFlare_LineColor`,
-    /// `0x007058F6`): its type's own value, then `[AudioVisual]`.
-    pub fn airstrike_line_color(&self, owner: u64, rules: &RuleSet) -> [u8; 3] {
-        airstrike_line_color(&self.substrate.entities, &self.interner, owner, rules)
-    }
+    airstrike_target_owner(entities, target).map_or(rules.general.laser_target_color, |owner| {
+        airstrike_laser_target_color_for_owner(entities, interner, owner, rules)
+    })
 }
 
 /// Phobos `AirstrikeLineColor.Get(RulesExt::AirstrikeLineColor)` for a

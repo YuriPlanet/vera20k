@@ -58,6 +58,11 @@ Phobos.
   the target to its cell only for a building
   (`src/Ext/Techno/Hooks.Airstrike.cpp`). Every other target stays the object,
   so the sortie's aircraft chase a moving unit.
+- `AirstrikeClass_Fire_SetAirstrike` also marks the target with
+  `AirstrikeTargetingMe` and starts its `100000`-frame timer. Phobos'
+  `TechnoClass_DrawShape_GetTintColor` gives every marked Techno its strike
+  owner's `TintColorAirstrike`; only a building enters the native
+  `UpdateAirstrikeTint` phase stepper.
 - `TechnoClass::DrawAirstrikeFlare` draws its line only when the manager's
   target is a building. Phobos `DEFINE_JUMP(LJMP, 0x6D481D, 0x6D482D)`
   ("Allow airstrike flare draw to foot") skips that gate, so the line reaches
@@ -73,9 +78,13 @@ Phobos.
 - `sim/combat/combat_weapon.rs` — arm I of the weapon choice.
 - `sim/combat/fire_error.rs` — the `CanFire` gate.
 - `sim/world/airstrike_aircraft.rs` — the object-versus-cell target.
-- `sim/airstrike.rs` — the designation line's building gate.
+- `sim/airstrike.rs` — the designation line's building gate, the manager-target
+  marker table and its target-expiry clearing.
+- `app/presentation/frame.rs` — the frame copies that marker for every target.
+- `app/presentation/lighting.rs` — the target's airstrike colour word.
 - `app/input/context_order/infantry.rs` — the cursor answer.
 
 The strike itself already addressed a target id; only the aircraft's own
-attack target had to stop being a cell, and the designation line had to stop
-requiring a building.
+attack target had to stop being a cell, the designation line had to stop
+requiring a building, and a marked non-building target had to keep receiving
+the owner's colour word without entering the building-only tint stepper.

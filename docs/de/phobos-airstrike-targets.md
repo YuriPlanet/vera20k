@@ -32,6 +32,7 @@ Der Waffenwahlarm wendet eine weitere Original-Standardeinstellung an: Ein Gebä
 - `TechnoClass::What_Action` `0x0051EAE0` testet den `CanC4` des schwebenden Gebäudes. Phobos `TechnoClass_WhatAction_AllowAirstrike` liest `AllowAirstrike` für jede Art.
 - `TechnoClass::CanFire` verweigert einen Schuss auf eine Art, die der Sprengkopf ausschließt, oder auf eine Art, die den Schlag verweigert (`src/Ext/Techno/Hooks.Firing.cpp`), unabhängig vom Waffenplatz.
 - `AirstrikeClass::Fire @ 0x0041D97B` fährt mit dem Code fort, der das Ziel nur für ein Gebäude (`src/Ext/Techno/Hooks.Airstrike.cpp`) in seine Zelle umwandelt. Jedes andere Ziel bleibt das Objekt, sodass die Flugzeuge des Einsatzes eine sich bewegende Einheit verfolgen.
+- `AirstrikeClass_Fire_SetAirstrike` markiert das Ziel außerdem mit `AirstrikeTargetingMe` und startet seinen 100000-Frame-Timer. Phobos' `TechnoClass_DrawShape_GetTintColor` gibt jedem markierten Techno das `TintColorAirstrike` seines Einsatzbesitzers; nur ein Gebäude betritt den Phasen-Schrittschalter `UpdateAirstrikeTint`.
 - `TechnoClass::DrawAirstrikeFlare` zieht seine Grenze nur, wenn das Ziel des Managers ein Gebäude ist. Phobos `DEFINE_JUMP(LJMP, 0x6D481D, 0x6D482D)` („Airstrike Flare Draw to Foot erlauben“) überspringt dieses Tor, sodass die Linie auch ein Fußziel erreicht.
 
 ## Wo VERA20K es besitzt
@@ -42,7 +43,9 @@ Der Waffenwahlarm wendet eine weitere Original-Standardeinstellung an: Ein Gebä
 - `sim/combat/combat_weapon.rs` – Zweig I der Waffenwahl.
 - `sim/combat/fire_error.rs` – das `CanFire` Tor.
 - `sim/world/airstrike_aircraft.rs` – das Objekt-gegen-Zellen-Ziel.
-- `sim/airstrike.rs` – das Gebäudetor der Bezeichnungslinie.
+- `sim/airstrike.rs` – das Gebäudetor der Bezeichnungslinie, die Manager-Ziel-Markierungstabelle und ihre Bereinigung bei Zielablauf.
+- `app/presentation/frame.rs` – kopiert diese Markierung für jedes Ziel in den Frame.
+- `app/presentation/lighting.rs` – das Luftangriff-Farbwort des Ziels.
 - `app/input/context_order/infantry.rs` – die Cursor-Antwort.
 
-Der Angriff selbst hat bereits eine Ziel-ID angesprochen; Lediglich das eigene Angriffsziel des Flugzeugs musste aufhören, eine Zelle zu sein, und die Bestimmungslinie musste aufhören, ein Gebäude zu erfordern.
+Der Angriff selbst hat bereits eine Ziel-ID angesprochen; Lediglich das eigene Angriffsziel des Flugzeugs musste aufhören, eine Zelle zu sein, die Bestimmungslinie musste aufhören, ein Gebäude zu erfordern, und ein markiertes Nicht-Gebäudeziel musste weiterhin das Farbwort des Besitzers erhalten, ohne den nur für Gebäude geltenden Tint-Phasenschritt zu betreten.

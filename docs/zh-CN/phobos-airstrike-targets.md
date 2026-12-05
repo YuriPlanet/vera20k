@@ -32,6 +32,7 @@ AirstrikeTargets=buildings    ; none|infantry|units|buildings|all
 - `TechnoClass::What_Action` `0x0051EAE0` 检测悬停建筑的 `CanC4`。Phobos 的 `TechnoClass_WhatAction_AllowAirstrike` 对每个类别都读 `AllowAirstrike`。
 - `TechnoClass::CanFire` 会拒绝朝弹头排除的类别、或拒绝被空袭的类型开火（`src/Ext/Techno/Hooks.Firing.cpp`），与武器槽位无关。
 - `AirstrikeClass::Fire @ 0x0041D97B` 只有目标为建筑时，才继续走把目标换算成其所在格的代码（`src/Ext/Techno/Hooks.Airstrike.cpp`）。其他目标一律保持为对象，因此出击的飞机会追击移动中的单位。
+- `AirstrikeClass_Fire_SetAirstrike` 还会给目标写入 `AirstrikeTargetingMe`，并启动 100000 帧计时器。Phobos 的 `TechnoClass_DrawShape_GetTintColor` 让每个带标记的 Techno 获得出击拥有者的 `TintColorAirstrike`；只有建筑会进入原版 `UpdateAirstrikeTint` 的阶段更新。
 - `TechnoClass::DrawAirstrikeFlare` 只在管理者的目标是建筑时才画线。Phobos 的 `DEFINE_JUMP(LJMP, 0x6D481D, 0x6D482D)`（“Allow airstrike flare draw to foot”）跳过了这道门控，于是线也能画到 Foot 目标上。
 
 ## VERA20K 的归属
@@ -42,7 +43,9 @@ AirstrikeTargets=buildings    ; none|infantry|units|buildings|all
 - `sim/combat/combat_weapon.rs` — 选武器的 I 分支。
 - `sim/combat/fire_error.rs` — `CanFire` 门控。
 - `sim/world/airstrike_aircraft.rs` — 目标取对象还是取格。
-- `sim/airstrike.rs` — 指示线的建筑门控。
+- `sim/airstrike.rs` — 指示线的建筑门控、manager-target 标记表和目标过期清理。
+- `app/presentation/frame.rs` — 把该标记复制到每一帧。
+- `app/presentation/lighting.rs` — 目标的空袭颜色字。
 - `app/input/context_order/infantry.rs` — 光标的回答。
 
-打击本身早已按目标 ID 寻址；这次只需让飞机自己的攻击目标不再是格子，并让指示线不再要求目标必须是建筑。
+打击本身早已按目标 ID 寻址；这次只需让飞机自己的攻击目标不再是格子，让指示线不再要求目标必须是建筑，并让带标记的非建筑目标继续接收拥有者的颜色字，而不进入只属于建筑的 tint 阶段更新。
