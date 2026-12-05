@@ -2984,10 +2984,11 @@ impl ApplicationHandler for App {
                         let pressed = event.state.is_pressed();
                         // The modules' hotkeys read Shift/Ctrl/Alt from the
                         // key edges, as a player's keys do below.
-                        state.platform.modifiers.record_key(
+                        state.platform.modifiers.record_key_event(
                             &mut state.match_state.input.hotkey_modifiers,
-                            code,
-                            pressed,
+                            event.physical_key,
+                            &event.logical_key,
+                            event.state,
                             false,
                         );
                         let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -3362,13 +3363,12 @@ impl ApplicationHandler for App {
         // Key edges own the modifier views on every screen, including utility
         // cards that consume command input. A release there must not stay held
         // after returning to the shell or entering another match.
-        if let WindowEvent::KeyboardInput { event, .. } = &event
-            && let PhysicalKey::Code(code) = event.physical_key
-        {
-            state.platform.modifiers.record_key(
+        if let WindowEvent::KeyboardInput { event, .. } = &event {
+            state.platform.modifiers.record_key_event(
                 &mut state.match_state.input.hotkey_modifiers,
-                code,
-                event.state.is_pressed(),
+                event.physical_key,
+                &event.logical_key,
+                event.state,
                 paused,
             );
         }
