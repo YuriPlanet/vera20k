@@ -162,7 +162,7 @@ const COMMANDER_ORDERS_AND_NPATCH_SIDES: u32 = 0x9528_E5DF;
 const NPATCH_MANAGER_STORES: u32 = 0xA98C_3390;
 // The derelict branch used the same manager caches as the commander writer.
 const DERELICT_POWER_LATCH: u32 = 0xDF56_0DF7;
-const DERELICT_MANAGER_STORES: u32 = 0; // filled from the combined writer
+const DERELICT_MANAGER_STORES: u32 = 0xE4D8_B70C;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -1070,6 +1070,30 @@ fn validate_old_power_latches(snapshot: &GameSnapshot) -> Result<(), MigrationEr
     Ok(())
 }
 
+fn migrate_manager_store_latch(
+    bytes: &mut [u8],
+    preamble: GameSnapshotPreamble,
+    target: u32,
+) -> Result<(), MigrationError> {
+    GameSnapshot::read_compatible_header(bytes)?;
+    // This writer already used the envelope tables. Its power bool takes
+    // the same byte as the new latch, so only the layout id changes.
+    let (mut snapshot, remainder): (GameSnapshot, _) =
+        save_codec::deserialize_with_remainder(bytes)?;
+    if !remainder.is_empty() {
+        return Err(MigrationError::TrailingBytes);
+    }
+    validate_old_power_latches(&snapshot)?;
+    GameSnapshot::validate_admitted(&mut snapshot)?;
+    snapshot.require_player_resources()?;
+    let header = save_codec::serialize(&GameSnapshotPreamble {
+        layout: target,
+        ..preamble
+    })?;
+    bytes[..header.len()].copy_from_slice(&header);
+    Ok(())
+}
+
 /// Decode the entire historical world, then publish only the audited wire
 /// changes. Older AlphaShapes belonged to Technos and never listened for
 /// Anim expiry. Before alternate-theater art support, each retained image had
@@ -1091,23 +1115,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
         return Err(MigrationError::AlreadyCurrent);
     }
     if preamble.layout == NPATCH_MANAGER_STORES {
-        GameSnapshot::read_compatible_header(bytes)?;
-        // This writer already used the envelope tables. Its power bool takes
-        // the same byte as the new latch, so only the layout id changes.
-        let (mut snapshot, remainder): (GameSnapshot, _) =
-            save_codec::deserialize_with_remainder(bytes)?;
-        if !remainder.is_empty() {
-            return Err(MigrationError::TrailingBytes);
-        }
-        validate_old_power_latches(&snapshot)?;
-        GameSnapshot::validate_admitted(&mut snapshot)?;
-        snapshot.require_player_resources()?;
-        let header = save_codec::serialize(&GameSnapshotPreamble {
-            layout: target,
-            ..preamble
-        })?;
-        bytes[..header.len()].copy_from_slice(&header);
-        return Ok(());
+        return migrate_manager_store_latch(bytes, preamble, target);
     }
     let previous = previous_layout(preamble.layout)
         .ok_or(MigrationError::UnsupportedSource(preamble.layout))?;

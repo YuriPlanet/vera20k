@@ -63,6 +63,7 @@ released_saves! {
     brutal_queues_a4464d4c8: "brutal-queues-a4464d4c8", 0x9528_E5DF, Skirmish;
     derelicts_d544daedb: "derelicts-d544daedb", 0xDF56_0DF7, Skirmish;
     main_manager_stores: "main-manager-stores", 0xA98C_3390, Skirmish;
+    derelict_manager_stores: "derelict-manager-stores", 0xE4D8_B70C, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
