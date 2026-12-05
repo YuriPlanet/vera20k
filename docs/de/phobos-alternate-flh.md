@@ -35,6 +35,8 @@ Der Schlüssel gilt für den alternativen Waffenzweig, den ein negativer Feuerin
 
 Der Typ besteht den Turmraum-Test, wenn er ein Gebäude ist oder `Turret=yes` hat. Ein Gebäude bleibt daher beim Standard `yes` im Turmraum und wechselt bei `no` in den Rumpfraum. Ein Gebäude hat keinen Locomotor; sein Rumpfraum-Punkt ist deshalb der rohe FLH auf Welt-X und keine zusätzliche Drehung nach der im Art angegebenen Körperausrichtung.
 
+Unter Phobos ist `TurretOffset=` eine partielle dreiachsige Koordinate: `40` bedeutet `40,0,0`, während `100,20,30` X, Y und Z bewegt. Das ursprüngliche gamemd behält nur X. Feuerkoordinaten, Ziellinien und die Voxel-, SHP- und Gebäudeturm-Renderer verwenden alle drei Achsen, jeweils über ihre bestehende native Einheitenumrechnung.
+
 Mit eingeschaltetem Phobos verwendet auch eine reguläre Waffe (nicht negativer Index) den Rumpfraum, wenn ihr Typ weder ein Gebäude noch `Turret=yes` ist. Das folgt aus Phobos' `TechnoClass_GetFLH`-Hook, der `allowOnTurret=true` übergibt, während `GetFLHAbsoluteCoords` weiterhin `Turret || !isFoot` prüft; kein dritter Schlüssel steuert dies. Mit ausgeschaltetem Phobos behält VERA die ursprüngliche Transformation.
 
 ## `AlternateFLH5`, der sechste Port
@@ -55,7 +57,7 @@ turIdx = (b / BurstPerTurret) % (ExtraTurretCount + 1) - 1
 
 `turIdx < 0` ist der ursprüngliche Turm und verwendet `TurretOffset=`; `turIdx >= 0` verwendet stattdessen `ExtraTurretOffset[turIdx]`. Der Zyklus besucht daher den ursprünglichen Turm und jeden Extraturm je einmal, bevor er sich wiederholt. Der vollständige Burst-Index erreicht diese Berechnung; ein Aufrufer darf ihn nicht auf Gerade/Ungerade reduzieren, obwohl die ursprüngliche laterale Spiegelung weiterhin nur die Parität nutzt.
 
-VERA20K begrenzt `ExtraTurretCount` auf 32, damit externe Daten keine unbegrenzte Offset-Tabelle verlangen können. Das ist eine VERA-Sicherheitsgrenze, kein von Phobos vorgegebenes Limit; die ausgewählten Offsets und `BurstPerTurret` folgen innerhalb dieser Tabelle weiter der Formel.
+`ExtraTurretCount` ist nicht begrenzt. VERA speichert nur die nummerierten Offsets ungleich null, die Art tatsächlich liefert, nach Index sortiert; ein fehlender Slot liest sich als `0,0,0`, sodass eine große Anzahl keine große Tabelle reserviert. Die Anzahl selbst geht in den Simulations-Konfigurationshash ein, und die ausgewählten Offsets und `BurstPerTurret` folgen weiter der obigen Formel.
 
 ## `AlternateFLH.ApplyVehicle`
 
@@ -80,7 +82,7 @@ Mit eingeschaltetem Phobos überspringen der alternative Zweig und ein oben offe
 
 ## Zuständigkeit in VERA20K
 
-- `rules/weapon_offsets.rs` — die erhaltenen nullable Art-Felder, der optionale sechste Port, die begrenzte Extraturm-Tabelle und ihre Getter.
+- `rules/weapon_offsets.rs` — die erhaltenen nullable Art-Felder, der optionale sechste Port, die spärliche Extraturm-Tabelle und ihre Getter.
 - `rules/object_type/queries.rs` — die TechnoType-Abfragen, einschließlich `alternate_fire_flh_five()`, `extra_turret_count()`, `extra_turret_offset()` und `burst_per_turret()`.
 - `rules/native_processing/pass_techno.rs` — liest die Multiturm-Schlüssel nur für die Vehicle-Familie.
 - `rules/ruleset/general.rs` — die `[General]`-Standards und das Lesen.

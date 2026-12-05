@@ -37,6 +37,10 @@ Phobos。`[General] Phobos=no` 会保持本功能关闭，启动设置是最终�
 炮塔空间，键为 `no` 时进入车体空间。建筑没有 locomotor，其车体空间点就是
 世界 X 轴上的原始 FLH，而不是按作者设置的车身朝向旋转。
 
+Phobos 下 `TurretOffset=` 是部分三轴坐标：`40` 等于 `40,0,0`，而 `100,20,30`
+会移动 X、Y、Z。原版 gamemd 只保留 X。开火坐标、目标线和体素、SHP、建筑炮塔
+绘制都使用这三个轴，并各自沿用原有的原版单位换算。
+
 Phobos 开启时，普通（非负索引）武器在其类型既不是建筑也没有 `Turret=yes`
 时同样使用车体空间。这来自 Phobos 的 `TechnoClass_GetFLH` 钩子传入
 `allowOnTurret=true`，而 `GetFLHAbsoluteCoords` 仍然判断
@@ -70,9 +74,9 @@ turIdx = (b / BurstPerTurret) % (ExtraTurretCount + 1) - 1
 重复。完整 burst 索引必须进入该计算：调用方不能先把它压缩成奇偶性；原版横向
 镜像仍只使用奇偶性。
 
-VERA20K 把 `ExtraTurretCount` 限制在 32，防止外部数据要求无界的偏移表。这是
-VERA 的安全上限，不是 Phobos 作者定义的限制；在该表范围内，选中的偏移和
-`BurstPerTurret` 仍按上述公式工作。
+`ExtraTurretCount` 没有上限。VERA 只保存 ART 实际提供的非零编号偏移，并按索引排序；
+缺失槽读取为 `0,0,0`，所以很大的 count 也不会分配大表。count 本身会进入模拟
+配置哈希，选中的偏移和 `BurstPerTurret` 仍按上述公式工作。
 
 ## `AlternateFLH.ApplyVehicle`
 
@@ -120,7 +124,7 @@ Phobos 开启时，备用武器臂和开顶载具端口跳过原版的 burst 奇
 
 ## VERA20K 中的归属
 
-- `rules/weapon_offsets.rs` — 保留的可空 Art 字段、可选第六端口、有上限的
+- `rules/weapon_offsets.rs` — 保留的可空 Art 字段、可选第六端口、稀疏
   额外炮塔表及其访问器。
 - `rules/object_type/queries.rs` — TechnoType 查询，包括
   `alternate_fire_flh_five()`、`extra_turret_count()`、`extra_turret_offset()`

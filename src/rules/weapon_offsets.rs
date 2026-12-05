@@ -34,9 +34,11 @@ pub(crate) struct WeaponOffsets {
     /// Phobos UnitType ART `ExtraTurretCount=`; extra turrets past the first.
     #[serde(default)]
     extra_turret_count: i32,
-    /// Phobos UnitType ART `ExtraTurretOffset0..N-1=`; the extra pivots.
+    /// Phobos UnitType ART `ExtraTurretOffset0..N-1=`; only non-zero authored
+    /// slots are stored, sorted by index, so a huge `ExtraTurretCount` stays
+    /// sparse. An absent slot is the zero-filled entry Phobos keeps.
     #[serde(default)]
-    extra_turret_offsets: Vec<[i32; 3]>,
+    extra_turret_offsets: Vec<(usize, [i32; 3])>,
     /// Phobos UnitType ART `BurstPerTurret=`; zero leaves the first turret.
     #[serde(default)]
     burst_per_turret: i32,
@@ -159,26 +161,50 @@ impl WeaponOffsets {
         self.extra_turret_count = crate::rules::phobos_switch::phobos_read(|| {
             art.read_phobos_int("ExtraTurretCount", self.extra_turret_count)
         });
-        let count = usize::try_from(self.extra_turret_count)
-            .unwrap_or(0)
-            .min(Self::MAX_EXTRA_TURRETS);
-        self.extra_turret_count = count as i32;
+        self.extra_turret_count = self.extra_turret_count.max(0);
+        let count = self.extra_turret_count as usize;
         if count == 0 {
             self.extra_turret_offsets.clear();
             return;
         }
-        self.extra_turret_offsets.resize(count, [0; 3]);
-        for (index, offset) in self.extra_turret_offsets.iter_mut().enumerate() {
-            let key = format!("ExtraTurretOffset{index}");
-            *offset =
-                crate::rules::phobos_switch::phobos_read(|| art.read_phobos_coord3(&key, *offset));
+        // Read only numbered keys that are actually present. Phobos loops
+        // `0..ExtraTurretCount`; scanning the section gives the same values
+        // without allocating or parsing a huge count supplied by a map. The
+        // vector stays sparse: absent slots default to `[0; 3]` at lookup.
+        let mut offsets = Vec::new();
+        for key in art.keys() {
+            let Some(suffix) = key
+                .get(.."ExtraTurretOffset".len())
+                .filter(|prefix| prefix.eq_ignore_ascii_case("ExtraTurretOffset"))
+                .and_then(|_| key.get("ExtraTurretOffset".len()..))
+            else {
+                continue;
+            };
+            let Ok(index) = suffix.parse::<usize>() else {
+                continue;
+            };
+            // Phobos forms the key with `%d`, so `ExtraTurretOffset01` is a
+            // different key and stays unread.
+            if index.to_string() != suffix || index >= count {
+                continue;
+            }
+            let offset =
+                crate::rules::phobos_switch::phobos_read(|| art.read_phobos_coord3(key, [0; 3]));
+            // An authored zero equals the zero-filled slot Phobos keeps for
+            // every index; leaving it out keeps the digest semantic.
+            if offset == [0; 3] {
+                continue;
+            }
+            match offsets.binary_search_by_key(&index, |&(slot, _)| slot) {
+                Ok(slot) => offsets[slot].1 = offset,
+                Err(slot) => offsets.insert(slot, (index, offset)),
+            }
         }
+        self.extra_turret_offsets = offsets;
         self.burst_per_turret = crate::rules::phobos_switch::phobos_read(|| {
             art.read_phobos_int("BurstPerTurret", self.burst_per_turret)
         });
     }
-
-    const MAX_EXTRA_TURRETS: usize = 32;
 
     fn read_numbered(
         art: &IniSection,
@@ -306,7 +332,15 @@ impl WeaponOffsets {
 
     /// Phobos UnitType `ExtraTurretOffsetN=`.
     pub(crate) fn extra_turret_offset(&self, index: usize) -> Option<Flh> {
-        self.extra_turret_offsets.get(index).copied().map(Flh::from)
+        self.extra_turret_offsets
+            .binary_search_by_key(&index, |&(slot, _)| slot)
+            .ok()
+            .map(|slot| Flh::from(self.extra_turret_offsets[slot].1))
+    }
+
+    /// The numbered offsets actually read, for the simulation config digest.
+    pub(crate) fn extra_turret_offsets(&self) -> &[(usize, [i32; 3])] {
+        &self.extra_turret_offsets
     }
 
     /// Phobos UnitType `BurstPerTurret=`.

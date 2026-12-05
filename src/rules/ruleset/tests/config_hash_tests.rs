@@ -654,8 +654,9 @@ fn simulation_config_hash_covers_phobos_sixth_port_and_multi_turret() {
     let base = make("");
     let mut sixth = make("AlternateFLH5=100,20,30\n");
     let mut extra = make("ExtraTurretCount=2\nExtraTurretOffset0=0,40,0\n");
+    let mut uncapped = make("ExtraTurretCount=40\nExtraTurretOffset0=0,40,0\n");
     let mut burst = make("ExtraTurretCount=2\nExtraTurretOffset0=0,40,0\nBurstPerTurret=2\n");
-    for changed in [&mut sixth, &mut extra, &mut burst] {
+    for changed in [&mut sixth, &mut extra, &mut uncapped, &mut burst] {
         changed.source_ini_hash = base.source_ini_hash;
         assert_ne!(
             base.simulation_config_hash(),

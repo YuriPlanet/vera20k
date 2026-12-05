@@ -318,11 +318,7 @@ pub fn turret_pivot_coordinate(
         {
             flh_turret_offset(rules, obj, &base, true, entity.seldom.weapon_burst.index())
         } else {
-            Flh {
-                forward: base.art.map_or(0, |art| art.turret_offset),
-                lateral: 0,
-                height: 0,
-            }
+            turret_offset_flh(rules, base.art)
         };
         // Authored TurretOffset is not clamped by the ART reader; ftol keeps
         // the low dword of an out-of-range coordinate, as native does.
@@ -340,7 +336,8 @@ pub fn turret_pivot_coordinate(
             base.locomotor_basis,
         )?
     } else {
-        (base.art.map_or(0, |art| art.turret_offset), 0, 0)
+        let offset = turret_offset_flh(rules, base.art);
+        (offset.forward, offset.lateral, offset.height)
     };
     Some(ProjectileCoord::new(
         base.x.wrapping_add(delta.0).wrapping_add(voxel_x),
@@ -1010,6 +1007,19 @@ fn alternate_flh_burst_parity(rules: &RuleSet, burst_index: i32) -> u8 {
     }
 }
 
+/// `TurretOffset` in the same space the firing transform expects. Phobos
+/// reads the ART key as a partial three-axis coordinate; stock gamemd keeps
+/// its original X scalar, so Y and Z only participate with Phobos on.
+fn turret_offset_flh(rules: &RuleSet, art: Option<&ArtEntry>) -> Flh {
+    let [forward, lateral, height] =
+        art.map_or([0; 3], |art| art.effective_turret_offset(rules.phobos()));
+    Flh {
+        forward,
+        lateral,
+        height,
+    }
+}
+
 /// The `TurretOffset` and facings a GetFLH transform uses in either space.
 /// Hull space drops the pivot and uses [`hull_space_facings`]; turret space
 /// keeps the selected ART offset and the FIRER's facings.
@@ -1045,19 +1055,18 @@ fn flh_turret_offset(
         && obj.burst_per_turret() > 0
         && obj.extra_turret_count() > 0
     {
-        let cycle = obj.extra_turret_count() + 1;
-        let turret_index = (burst_index / obj.burst_per_turret()) % cycle - 1;
+        let cycle = i64::from(obj.extra_turret_count()) + 1;
+        let turret_index = (i64::from(burst_index) / i64::from(obj.burst_per_turret())) % cycle - 1;
         if turret_index >= 0
-            && let Some(offset) = obj.extra_turret_offset(turret_index as usize)
+            && let Ok(index) = usize::try_from(turret_index)
         {
-            return offset;
+            // Phobos sizes `ExtraTurretOffsets` to `ExtraTurretCount` and
+            // zero-initializes it; an unauthored slot is zero, not the main
+            // turret's `TurretOffset`.
+            return obj.extra_turret_offset(index).unwrap_or_default();
         }
     }
-    Flh {
-        forward: base.art.map_or(0, |art| art.turret_offset),
-        lateral: 0,
-        height: 0,
-    }
+    turret_offset_flh(rules, base.art)
 }
 
 /// `InfantryClass::GetFLH @ 0x00523250`: an infantryman riding an
@@ -1438,11 +1447,12 @@ mod tests {
     /// Rules and ART for the Phobos sixth port and multi-turret offsets.
     fn extended_flh_rules(general: &str) -> RuleSet {
         let ini = IniFile::from_str(&format!(
-            "{general}[InfantryTypes]\n[VehicleTypes]\n0=SHIP_SIX\n1=SHIP_MULTI\n2=SHIP_TWO\n\
+            "{general}[InfantryTypes]\n[VehicleTypes]\n0=SHIP_SIX\n1=SHIP_MULTI\n2=SHIP_TWO\n3=SHIP_FORTY\n\
              [AircraftTypes]\n[BuildingTypes]\n\
              [SHIP_SIX]\nStrength=300\nArmor=none\nTurret=yes\nPrimary=CANNON\n\
              [SHIP_MULTI]\nStrength=300\nArmor=none\nTurret=yes\nPrimary=CANNON\n\
              [SHIP_TWO]\nStrength=300\nArmor=none\nTurret=yes\nPrimary=CANNON\n\
+             [SHIP_FORTY]\nStrength=300\nArmor=none\nTurret=yes\nPrimary=CANNON\n\
              [CANNON]\nDamage=10\nROF=20\nRange=5\nWarhead=SA\n\
              [SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
         ));
@@ -1453,7 +1463,9 @@ mod tests {
              ExtraTurretOffset0=0,50,0\nBurstPerTurret=1\n\
              [SHIP_TWO]\nAlternateFLH0=100,0,0\nTurretOffset=50\n\
              ExtraTurretCount=2\nExtraTurretOffset0=0,40,0\n\
-             ExtraTurretOffset1=0,80,0\nBurstPerTurret=2\n",
+             ExtraTurretOffset1=0,80,0\nBurstPerTurret=2\n\
+             [SHIP_FORTY]\nAlternateFLH0=100,0,0\nTurretOffset=50\n\
+             ExtraTurretCount=40\nExtraTurretOffset39=0,390,0\nBurstPerTurret=1\n",
         );
         let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
         rules.replace_art_registry_for_test(ArtRegistry::from_ini(&art));
@@ -1463,13 +1475,14 @@ mod tests {
     fn alternate_flh_rules(general: &str) -> RuleSet {
         let ini = IniFile::from_str(&format!(
             "{general}[InfantryTypes]\n0=GI\n\
-             [VehicleTypes]\n0=SHIP_OFF\n1=SHIP_YES\n2=SHIP_NOTURRET\n3=SHIP_BURST\n\
+             [VehicleTypes]\n0=SHIP_OFF\n1=SHIP_YES\n2=SHIP_NOTURRET\n3=SHIP_BURST\n4=SHIP_TILT\n\
              [AircraftTypes]\n[BuildingTypes]\n\
              [GI]\nStrength=100\nArmor=none\n\
              [SHIP_OFF]\nStrength=300\nArmor=none\nTurret=yes\nPrimary=CANNON\n\
              [SHIP_YES]\nStrength=300\nArmor=none\nTurret=yes\nPrimary=CANNON\n\
              [SHIP_NOTURRET]\nStrength=300\nArmor=none\nTurret=no\nPrimary=CANNON\n\
              [SHIP_BURST]\nStrength=300\nArmor=none\nTurret=yes\nPrimary=CANNON\n\
+             [SHIP_TILT]\nStrength=300\nArmor=none\nTurret=yes\nPrimary=CANNON\n\
              [CANNON]\nDamage=10\nROF=20\nRange=5\nWarhead=SA\n\
              [SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
         ));
@@ -1477,7 +1490,8 @@ mod tests {
             "[SHIP_OFF]\nAlternateFLH0=100,0,0\nTurretOffset=50\n\
              [SHIP_YES]\nAlternateFLH0=100,0,0\nTurretOffset=50\nAlternateFLH.OnTurret=yes\n\
              [SHIP_NOTURRET]\nAlternateFLH0=100,0,0\nTurretOffset=50\nAlternateFLH.OnTurret=yes\n\
-             [SHIP_BURST]\nAlternateFLH0=100,20,0\nTurretOffset=50\nAlternateFLH.OnTurret=yes\n",
+             [SHIP_BURST]\nAlternateFLH0=100,20,0\nTurretOffset=50\nAlternateFLH.OnTurret=yes\n\
+             [SHIP_TILT]\nAlternateFLH0=0\nTurretOffset=100,20,30\nAlternateFLH.OnTurret=yes\n",
         );
         let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
         rules.replace_art_registry_for_test(ArtRegistry::from_ini(&art));
@@ -1490,11 +1504,22 @@ mod tests {
         weapon_index: i32,
         burst_index: i32,
     ) -> ProjectileCoord {
+        alternate_shot_at(rules, type_id, weapon_index, burst_index, 0x3FFF, 0xBE00)
+    }
+
+    fn alternate_shot_at(
+        rules: &RuleSet,
+        type_id: &str,
+        weapon_index: i32,
+        burst_index: i32,
+        hull_facing: u16,
+        barrel_facing: u16,
+    ) -> ProjectileCoord {
         let world = Simulation::new();
         let mut snap = source(EntityCategory::Unit);
         snap.exact_z_leptons = Some(0);
-        snap.hull_facing = crate::sim::movement::FacingClass::new(0x3FFF, 0);
-        snap.barrel_facing = Some(crate::sim::movement::FacingClass::new(0xBE00, 0));
+        snap.hull_facing = crate::sim::movement::FacingClass::new(hull_facing, 0);
+        snap.barrel_facing = Some(crate::sim::movement::FacingClass::new(barrel_facing, 0));
         fire_coordinate(
             &world.substrate.entities,
             &world.interner,
@@ -1627,6 +1652,28 @@ mod tests {
         );
     }
 
+    /// Phobos reads `TurretOffset` as a three-axis coordinate; stock gamemd
+    /// keeps only X, so authored Y and Z must not move a stock shot.
+    #[test]
+    fn alternate_flh_turret_offset_uses_all_three_axes_under_phobos() {
+        let phobos = alternate_flh_rules("[General]\nPhobos=yes\n");
+        let full = alternate_shot_at(&phobos, "SHIP_TILT", -1, 0, 0x3FFF, 0x3FFF);
+        assert_eq!(full.x, X + 100, "X translates the turret pivot");
+        assert_eq!(full.z, 30, "Z translates the turret pivot");
+
+        let stock = alternate_flh_rules("[General]\nPhobos=no\n");
+        let x_only = alternate_shot_at(&stock, "SHIP_TILT", -1, 0, 0x3FFF, 0x3FFF);
+        assert_eq!(
+            x_only,
+            ProjectileCoord::new(X + 100, Y, 0),
+            "stock keeps the original TurretOffset X scalar"
+        );
+        assert_ne!(
+            full.y, x_only.y,
+            "the authored Y also translates the pivot under Phobos"
+        );
+    }
+
     /// Phobos reads `AlternateFLH5` as the optional sixth port; the stock five
     /// remain zero beyond index 4, and the sixth only shifts a negative port.
     #[test]
@@ -1715,6 +1762,34 @@ mod tests {
             alternate_shot(&rules, "SHIP_TWO", -1, 260),
             first_extra,
             "the cycle keeps the full signed burst instead of truncating at 255"
+        );
+    }
+
+    /// Phobos does not cap `ExtraTurretCount` at 32; the offset list is
+    /// sparse because only present numbered keys are read.
+    #[test]
+    fn alternate_flh_extra_turret_count_is_not_capped_at_32() {
+        let rules = extended_flh_rules("[General]\n");
+        let object = rules.object("SHIP_FORTY").unwrap();
+        assert_eq!(object.extra_turret_count(), 40);
+        assert_eq!(
+            object.extra_turret_offset(39),
+            Some(Flh {
+                forward: 0,
+                lateral: 390,
+                height: 0,
+            })
+        );
+        assert_ne!(
+            alternate_shot(&rules, "SHIP_FORTY", -1, 40),
+            alternate_shot(&rules, "SHIP_FORTY", -1, 0),
+            "burst 40 selects ExtraTurretOffset39"
+        );
+        assert_eq!(object.extra_turret_offset(1), None);
+        assert_ne!(
+            alternate_shot(&rules, "SHIP_FORTY", -1, 2),
+            alternate_shot(&rules, "SHIP_FORTY", -1, 0),
+            "an unauthored extra-turret slot is zero, not main TurretOffset"
         );
     }
 

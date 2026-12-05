@@ -45,6 +45,11 @@ The type passes the turret-space test when it is a building or has
 locomotor, so its hull-space point is the raw FLH on world X rather than a
 rotation by its authored body heading.
 
+Under Phobos, `TurretOffset=` is a partial three-axis coordinate: `40` means
+`40,0,0`, while `100,20,30` moves X, Y and Z. Stock gamemd keeps only X. Fire
+coordinates, target lines and the voxel, SHP and building turret renderers all
+use the three axes, each through its existing native unit conversion.
+
 With Phobos on, a regular (non-negative-index) weapon also uses hull space
 when its type is neither a building nor `Turret=yes`. That is Phobos'
 `TechnoClass_GetFLH` hook passing `allowOnTurret=true` and its
@@ -84,10 +89,11 @@ turret once and every extra turret once before repeating. The full burst
 index reaches this calculation: a caller must not reduce it to odd/even
 parity, though the lateral stock mirror still uses only parity.
 
-VERA20K bounds `ExtraTurretCount` at 32 so external data cannot demand an
-unbounded offset table. This is a VERA safety bound, not a Phobos-authored
-limit; the selected offsets and `BurstPerTurret` still follow the formula
-above within that table.
+`ExtraTurretCount` is not capped. VERA stores only the non-zero numbered
+offsets that ART actually supplies, sorted by index; an absent slot reads as
+`0,0,0`, so a large count does not allocate a large table. The count itself
+enters the simulation config hash, and the selected offsets and
+`BurstPerTurret` still follow the formula above.
 
 ## `AlternateFLH.ApplyVehicle`
 
@@ -144,7 +150,7 @@ is retained for `BurstPerTurret`; only the mirror reduces it to parity.
 ## Where VERA20K owns it
 
 - `rules/weapon_offsets.rs` — the retained nullable ART fields, the optional
-  sixth port, the bounded extra-turret table and their getters.
+  sixth port, the sparse extra-turret table and their getters.
 - `rules/object_type/queries.rs` — the TechnoType queries, including
   `alternate_fire_flh_five()`, `extra_turret_count()`, `extra_turret_offset()`
   and `burst_per_turret()`.

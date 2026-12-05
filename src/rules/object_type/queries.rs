@@ -89,6 +89,11 @@ impl ObjectType {
         self.weapon_offsets.extra_turret_offset(index)
     }
 
+    /// The numbered offsets actually read, for the simulation config digest.
+    pub(crate) fn extra_turret_offsets(&self) -> &[(usize, [i32; 3])] {
+        self.weapon_offsets.extra_turret_offsets()
+    }
+
     /// Phobos UnitType `BurstPerTurret=`.
     pub(crate) fn burst_per_turret(&self) -> i32 {
         self.weapon_offsets.burst_per_turret()

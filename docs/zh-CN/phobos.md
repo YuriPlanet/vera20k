@@ -84,7 +84,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Selection flash](phobos-selection-flash.md)（`[AudioVisual] SelectionFlashDuration`在`[Phobos] ShowFlashOnSelecting`后面）
 - [Semantic locomotor aliases](phobos-locomotor-aliases.md)（`Locomotor=Drive` 和带括号的 CLSID 旁边的朋友）
 - [Airstrike target eligibility](phobos-airstrike-targets.md)（每个TechnoType`AllowAirstrike`，每个弹头`AirstrikeTargets`，以及非建筑物的物体目标）
-- [AlternateFLH 空间选择](phobos-alternate-flh.md)（`AlternateFLH.OnTurret` 与 `AlternateFLH.ApplyVehicle`，控制炮塔/车体空间和 Unit 乘客）
+- [AlternateFLH 空间选择](phobos-alternate-flh.md)（`AlternateFLH5` 第六端口、`AlternateFLH.OnTurret` 与 `AlternateFLH.ApplyVehicle`、Unit `ExtraTurretCount`/`ExtraTurretOffsetN`/`BurstPerTurret`，以及嵌套开顶运输递归）
 
 ## 原始项目和作者
 

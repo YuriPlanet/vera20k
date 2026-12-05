@@ -102,7 +102,7 @@ Supported extensions:
 - [Selection flash](phobos-selection-flash.md) (`[AudioVisual] SelectionFlashDuration` behind `[Phobos] ShowFlashOnSelecting`)
 - [Semantic locomotor aliases](phobos-locomotor-aliases.md) (`Locomotor=Drive` and friends beside the braced CLSIDs)
 - [Airstrike target eligibility](phobos-airstrike-targets.md) (`AllowAirstrike` per TechnoType, `AirstrikeTargets` per warhead, and object targets for non-buildings)
-- [Alternate fire FLH](phobos-alternate-flh.md) (`AlternateFLH.OnTurret` and `AlternateFLH.ApplyVehicle` for turret/hull space and Unit passengers)
+- [Alternate fire FLH](phobos-alternate-flh.md) (six ports including `AlternateFLH5`, `AlternateFLH.OnTurret`/`ApplyVehicle`, Unit `ExtraTurretCount`/`ExtraTurretOffsetN`/`BurstPerTurret`, and nested open-topped passengers)
 
 ## Original project and authors
 

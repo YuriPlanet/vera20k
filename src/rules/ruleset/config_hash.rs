@@ -1515,10 +1515,14 @@ impl RuleSet {
             }
             let multi_turret = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
                 (object.extra_turret_count() > 0).then(|| {
-                    let offsets = (0..object.extra_turret_count() as usize)
-                        .map(|index| object.extra_turret_offset(index))
-                        .collect::<Vec<_>>();
-                    (&object.id, (object.burst_per_turret(), offsets))
+                    (
+                        &object.id,
+                        (
+                            object.extra_turret_count(),
+                            object.burst_per_turret(),
+                            object.extra_turret_offsets(),
+                        ),
+                    )
                 })
             }));
             if !multi_turret.is_empty() {
@@ -1795,7 +1799,9 @@ impl RuleSet {
                         .map(|port| object.alternate_fire_flh(port))
                         .collect::<Vec<_>>()
                 });
-                let consumed = (art.map_or(0, |art| art.turret_offset), slots, ports);
+                let turret_offset =
+                    art.map_or([0; 3], |art| art.effective_turret_offset(self.phobos()));
+                let consumed = (turret_offset, slots, ports);
                 (object.id.to_ascii_uppercase(), consumed)
             })
             .collect::<BTreeMap<_, _>>()
