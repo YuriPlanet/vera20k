@@ -469,7 +469,7 @@ fn a_decision_inside_the_other_modules_call_asks_its_link() {
 }
 
 /// Runs the SDK's decision example when `VERA20K_TEST_DECIDE_WASM` names
-/// its build (`sdk/examples/decide-damage`): it binds a `TakeDamage`
+/// its build (`wasm-sdk/examples/rust/decide-damage`): it binds a `TakeDamage`
 /// decision trigger to every object and halves each hit.
 #[test]
 fn a_rust_built_decide_module_halves_damage() {
