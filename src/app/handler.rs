@@ -145,8 +145,13 @@ impl App {
         // Otherwise the launcher Options `0xD5` is up (A3 takes its own keys):
         // close an open dropdown first, while keeping `0xD5` itself open since
         // its proc ignores IDCANCEL=2 and emits no Apply, write or event.
-        if is_escape && Self::close_launcher_options_list(state) {
-            return true;
+        if is_escape && let Some(mut dialog) = state.frontend.options_dialog.take() {
+            if dialog.shell_list_open() {
+                dialog.shell_close_list();
+                Self::dispatch_launcher_options_output(state, dialog);
+                return true;
+            }
+            state.frontend.options_dialog = Some(dialog);
         }
         true
     }
@@ -2189,7 +2194,7 @@ impl App {
                 &state.shell_layout,
                 lines,
             ),
-ScreenPage::Replays => Self::handle_replays_wheel(
+            ScreenPage::Replays => Self::handle_replays_wheel(
                 &state.renderer,
                 &state.shell_layout,
                 &state.frontend,
@@ -2197,7 +2202,21 @@ ScreenPage::Replays => Self::handle_replays_wheel(
                 lines,
             ),
             ScreenPage::LauncherOptions => {
-                Self::handle_launcher_options_wheel(state, lines);
+                if let Some(mut dialog) = state.frontend.options_dialog.take() {
+                    let (x, y) = (
+                        state.match_state.input.cursor_x as i32,
+                        state.match_state.input.cursor_y as i32,
+                    );
+                    let layout = crate::app::frontend::shell_layout::launcher_options_layout(
+                        &state.platform,
+                        &state.renderer,
+                        &state.frontend.screen,
+                        &state.settings,
+                        dialog.category(),
+                    );
+                    dialog.shell_mouse_wheel(lines, x, y, &layout);
+                    Self::dispatch_launcher_options_output(state, dialog);
+                }
             }
             ScreenPage::Skirmish => {
                 let rules = crate::app::shell_rules::active_rules(
