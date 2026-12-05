@@ -55,9 +55,6 @@ pub(crate) struct Capture<'a> {
     /// The capture's isolated query of the live map: a miss stamps its own
     /// dummy, not the simulation's.
     pub(crate) cells: Option<crate::map::resolved_terrain::NativeCellQuery<'a>>,
-    /// Each manager target's last owner in registry order: Phobos'
-    /// `AirstrikeTargetingMe` marker for every Techno, not only a Structure.
-    airstrike_targets: std::collections::BTreeMap<u64, u64>,
     /// The current house's psychic detection sites
     /// (`Simulation::psychic_detection_sites`), when it has any.
     psychic: Option<(InternedId, Vec<(crate::sim::components::DriveCoord, i32)>)>,
@@ -587,16 +584,19 @@ impl Place {
         // Phobos `AirstrikeClass_Fire_SetAirstrike` keeps the marker on every
         // Techno; native execution only steps the tint stage for a Structure,
         // but `GetTintColor` applies the owner's LaserTargetColor to a
-        // non-building target too. A Structure keeps its native Techno+294
-        // link, so the manager-target table is only a non-building source:
-        // native ResetTarget clears that link even while another manager
-        // still points at the same target.
+        // non-building target too. The marker is authoritative when Phobos is
+        // on; a converted old Structure keeps its native Techno+294 link. A
+        // nonnull link itself is the native marker, not a manager-target query.
         let airstrike_owner = if entity.category() == EntityCategory::Structure {
-            entity
-                .airstrike_owner()
-                .filter(|_| sim.airstrike_tint_active(entity.stable_id()))
+            if at.rules().phobos() {
+                entity
+                    .airstrike_marker()
+                    .or_else(|| entity.airstrike_owner())
+            } else {
+                entity.airstrike_owner()
+            }
         } else if at.rules().phobos() {
-            at.airstrike_targets.get(&entity.stable_id()).copied()
+            entity.airstrike_marker()
         } else {
             None
         };
@@ -1547,7 +1547,6 @@ impl PresentationFrame {
             cells: sim
                 .resolved_terrain()
                 .map(crate::map::resolved_terrain::NativeCellQuery::isolated),
-            airstrike_targets: sim.airstrike_target_owners().collect(),
             psychic: sim.session().current_house().and_then(|viewer| {
                 let sites: Vec<_> = sim
                     .psychic_detection_sites(viewer, &runtime.resources.rules)

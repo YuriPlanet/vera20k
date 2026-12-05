@@ -605,7 +605,10 @@ fn techno_effect_light_at(
             curtain: entity.invulnerability.as_ref(),
             curtain_extra,
             airstrike: &entity.airstrike_tint,
-            airstrike_active,
+            // Native `UpdateAirstrikeTint` advances only a Structure; a marked
+            // non-building target keeps its colour word but no tint stage.
+            airstrike_active: airstrike_active
+                && entity.category() == crate::map::entities::EntityCategory::Structure,
             frame,
             custom_intensity,
         },
@@ -825,11 +828,11 @@ fn with_intensity(
 /// Which blits OR it into their pixels is the blitter's
 /// ([`crate::render::tactical_draw_plan::BlitPolicy::ors_colour_word`]).
 ///
-/// Any nonnull Airstrike pointer (`+0x294`) ORs LaserTargetColor too,
+/// Any nonnull Structure Airstrike pointer (`+0x294`) ORs LaserTargetColor too,
 /// independently of its manager target and of the Force Shield colour. Phobos
 /// extends that word to every marked Techno through `GetTintColor`; a
-/// non-building target has no `+0x294` link, so its owner comes from the
-/// capture's manager-target table.
+/// non-building target has no `+0x294` link, so the frame reads its serialized
+/// `AirstrikeTargetingMe` owner directly.
 pub(crate) fn shp_colour_word(
     entity: &crate::app::presentation::frame::ObjectRecord,
     sim: &Simulation,
@@ -881,7 +884,8 @@ pub(crate) fn shp_colour_word(
 
 /// Phobos `TechnoExt::GetTintColor`'s airstrike colour word for a marked
 /// Techno. A Structure reads the native `+0x294` marker; a non-building target
-/// takes the same owner from [`ObjectRecord::place`]'s manager-target table.
+/// takes its single stored `AirstrikeTargetingMe` owner from
+/// [`ObjectRecord::place`].
 fn airstrike_colour_word(
     entity: &crate::app::presentation::frame::ObjectRecord,
     rules: &RuleSet,
