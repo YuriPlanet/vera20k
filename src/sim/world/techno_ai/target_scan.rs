@@ -394,6 +394,7 @@ fn targeting_slot_when_due(entity: &crate::sim::game_entity::GameEntity) -> Targ
 pub(in crate::sim::world) fn passive_block_acts(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -419,6 +420,7 @@ pub(in crate::sim::world) fn passive_block_acts(
         TargetingSlot::PassiveAcquire => passive_acquire_gate(
             occupancy,
             entities,
+            bombs,
             voxel_anims,
             interner,
             terrain_objects,
@@ -463,6 +465,7 @@ pub(crate) fn passive_target_acquire(
     if !passive_acquire_gate(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
         &sim.terrain_objects,
@@ -519,6 +522,7 @@ pub(crate) fn passive_target_acquire(
 pub(super) fn passive_acquire_gate(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -575,6 +579,7 @@ pub(super) fn passive_acquire_gate(
     let area_fire = fire_subject(
         occupancy,
         entities,
+        bombs,
         voxel_anims,
         interner,
         terrain_objects,
@@ -729,6 +734,7 @@ pub(super) fn can_acquire_target(
 fn fire_subject<'a>(
     occupancy: &'a OccupancyGrid,
     entities: &'a EntityStore,
+    bombs: &'a crate::sim::bomb::BombList,
     voxel_anims: &'a VoxelAnimStore,
     interner: &'a StringInterner,
     terrain_objects: &'a TerrainObjectStore,
@@ -750,6 +756,7 @@ fn fire_subject<'a>(
     Some(FireSubject {
         occupancy,
         entities,
+        bombs,
         voxel_anims,
         interner,
         terrain_objects,
@@ -829,6 +836,7 @@ pub(super) fn select_weapon(
 pub(crate) fn can_fire_at(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -848,6 +856,7 @@ pub(crate) fn can_fire_at(
     fire_subject(
         occupancy,
         entities,
+        bombs,
         voxel_anims,
         interner,
         terrain_objects,
@@ -873,6 +882,7 @@ pub(crate) fn can_fire_at(
 pub(super) fn fire_error_at(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -893,6 +903,7 @@ pub(super) fn fire_error_at(
     fire_subject(
         occupancy,
         entities,
+        bombs,
         voxel_anims,
         interner,
         terrain_objects,
@@ -932,6 +943,7 @@ impl Simulation {
         selected_weapon_fire_error(
             &self.substrate.occupancy,
             &self.substrate.entities,
+            &self.bombs,
             &self.substrate.voxel_anims,
             &self.interner,
             &self.terrain_objects,
@@ -1035,6 +1047,7 @@ pub fn selected_warhead_type_immune(
 pub fn selected_weapon_fire_error(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -1066,6 +1079,7 @@ pub fn selected_weapon_fire_error(
     fire_error_at(
         occupancy,
         entities,
+        bombs,
         voxel_anims,
         interner,
         terrain_objects,
@@ -1094,6 +1108,7 @@ pub fn selected_weapon_fire_error(
 pub(crate) fn engage_check(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -1125,6 +1140,7 @@ pub(crate) fn engage_check(
     let error = fire_error_at(
         occupancy,
         entities,
+        bombs,
         voxel_anims,
         interner,
         terrain_objects,
@@ -1157,6 +1173,7 @@ pub(crate) fn engage_check(
         can_fire_at(
             occupancy,
             entities,
+            bombs,
             voxel_anims,
             interner,
             terrain_objects,
@@ -1183,6 +1200,7 @@ pub(crate) fn engage_check(
 pub(crate) fn target_check(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -1214,6 +1232,7 @@ pub(crate) fn target_check(
         can_fire_at(
             occupancy,
             entities,
+            bombs,
             voxel_anims,
             interner,
             terrain_objects,
@@ -1233,6 +1252,7 @@ pub(crate) fn target_check(
         fire_error_at(
             occupancy,
             entities,
+            bombs,
             voxel_anims,
             interner,
             terrain_objects,
@@ -1339,6 +1359,7 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
         fire_error_at(
             &self.sim.substrate.occupancy,
             &self.sim.substrate.entities,
+            &self.sim.bombs,
             &self.sim.substrate.voxel_anims,
             &self.sim.interner,
             &self.sim.terrain_objects,
@@ -1388,6 +1409,7 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
             self.sim.playfield_bounds(),
             self.sim.playfield_size_height(),
             &mut self.sim.substrate,
+            &self.sim.bombs,
             &self.sim.interner,
             &self.sim.type_tech_levels,
             &self.sim.terrain_objects,
@@ -1499,6 +1521,7 @@ impl Simulation {
             self.playfield_bounds(),
             self.playfield_size_height(),
             &mut self.substrate,
+            &self.bombs,
             &self.interner,
             &self.type_tech_levels,
             &self.terrain_objects,
@@ -1532,6 +1555,7 @@ pub(crate) fn greatest_threat_represented(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     substrate: &mut ObjectSubstrate,
+    bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
     terrain_objects: &TerrainObjectStore,
@@ -1560,6 +1584,7 @@ pub(crate) fn greatest_threat_represented(
         &substrate.occupancy,
         &substrate.raw_cell_occupation,
         &substrate.entities,
+        bombs,
         &substrate.voxel_anims,
         interner,
         type_tech_levels,
@@ -1592,6 +1617,7 @@ fn batched_greatest_threat(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     substrate: &mut ObjectSubstrate,
+    bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
     terrain_objects: &TerrainObjectStore,
@@ -1618,6 +1644,7 @@ fn batched_greatest_threat(
     let result = match take_batched_scan(
         &substrate.occupancy,
         &substrate.entities,
+        bombs,
         &substrate.voxel_anims,
         interner,
         terrain_objects,
@@ -1645,6 +1672,7 @@ fn batched_greatest_threat(
             &substrate.occupancy,
             &substrate.raw_cell_occupation,
             &substrate.entities,
+            bombs,
             &substrate.voxel_anims,
             interner,
             type_tech_levels,
@@ -1692,6 +1720,7 @@ pub(super) fn threat_scan(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
@@ -1741,6 +1770,7 @@ pub(super) fn threat_scan(
             occupancy,
             raw_occupation,
             entities,
+            bombs,
             voxel_anims,
             interner,
             type_tech_levels,
@@ -1807,6 +1837,7 @@ impl Simulation {
             self.playfield_bounds(),
             self.playfield_size_height(),
             &mut self.substrate,
+            &self.bombs,
             &self.interner,
             &self.type_tech_levels,
             &self.terrain_objects,
@@ -1843,6 +1874,7 @@ pub(crate) fn direct_greatest_threat(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     substrate: &mut ObjectSubstrate,
+    bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
     terrain_objects: &TerrainObjectStore,
@@ -1872,6 +1904,7 @@ pub(crate) fn direct_greatest_threat(
         playfield_bounds,
         playfield_size_height,
         substrate,
+        bombs,
         interner,
         type_tech_levels,
         terrain_objects,
@@ -1971,6 +2004,7 @@ mod tests {
             let subject = FireSubject {
                 occupancy: &sim.substrate.occupancy,
                 entities: &sim.substrate.entities,
+                bombs: &sim.bombs,
                 voxel_anims: &sim.substrate.voxel_anims,
                 interner: &sim.interner,
                 terrain_objects: &sim.terrain_objects,
@@ -2536,6 +2570,7 @@ mod tests {
                 passive_acquire_gate(
                     &sim.substrate.occupancy,
                     &sim.substrate.entities,
+                    &sim.bombs,
                     &sim.substrate.voxel_anims,
                     &sim.interner,
                     &sim.terrain_objects,

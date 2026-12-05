@@ -477,7 +477,9 @@ impl Transfers {
         if asset.resource == TransferResource::Rules {
             let session = &mut state.match_state.session;
             if session.verified_room_inis().is_none()
-                && let Ok(local) = state.process_assets.local_room_pack(session)
+                && let Ok(local) = state
+                    .process_assets
+                    .local_room_pack(session.room_ini_inputs())
                 && session.room_inis() == Some(&local.manifest)
             {
                 session.accept_room_inis(local)?;
@@ -487,11 +489,13 @@ impl Transfers {
                     self.host_bytes
                         .push((TransferResource::Rules, pack.bytes.to_vec()));
                 }
-                state.process_assets.sync_room_inis(session)?;
+                state
+                    .process_assets
+                    .sync_room_inis(session.room_ini_inputs())?;
                 return self.finish_resource(state);
             }
             ensure!(!host, "the host's room rules changed");
-            room_ini_notice(state, "VERA:SyncingHostInis");
+            crate::app::App::apply_step(state, ClientStep::RoomNotice("VERA:SyncingHostInis"));
             self.flow = Flow::Download(Download::new(asset));
             return Ok(());
         }
@@ -710,7 +714,9 @@ impl Transfers {
                     bytes: std::mem::take(bytes).into(),
                 },
             ))?;
-            state.process_assets.sync_room_inis(session)?;
+            state
+                .process_assets
+                .sync_room_inis(session.room_ini_inputs())?;
             self.finish_resource(state)?;
         }
         if matches!(self.flow, Flow::Inspect) {
@@ -1014,22 +1020,6 @@ pub(super) fn clear_campaign_transfer(
     );
 }
 
-fn room_ini_notice(state: &mut AppState, key: &str) {
-    setup::room_notice(
-        &state.renderer,
-        &mut state.frontend,
-        &mut state.dialogs,
-        &state.shell_layout,
-        &state.maps,
-        &state.match_state,
-        state.shell_rules.rules(),
-        &state.process_assets,
-        &state.strings,
-        &crate::i18n::tr(key),
-    );
-    state.platform.window.request_redraw();
-}
-
 pub(super) fn poll(state: &mut AppState) {
     if state.match_state.session.campaign_room().is_some() {
         return;
@@ -1110,7 +1100,7 @@ pub(super) fn poll(state: &mut AppState) {
             .and_then(|k| k.assets.get(maps.resource))
             .is_some_and(|a| a.resource == TransferResource::Rules)
         {
-            room_ini_notice(state, "VERA:RoomInisUnavailable");
+            crate::app::App::apply_step(state, ClientStep::RoomNotice("VERA:RoomInisUnavailable"));
         }
         let step = maps.fail(
             &mut state.frontend.network_setup_protocol,

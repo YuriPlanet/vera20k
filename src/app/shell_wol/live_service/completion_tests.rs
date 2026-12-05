@@ -35,7 +35,7 @@ fn a_watcher_follows_the_first_player_or_where_only_ai_play_an_observer() {
     assert_eq!(followed(false, false), Some("Host"));
 }
 
-fn control_service(
+pub(super) fn control_service(
     match_id: Option<&str>,
 ) -> (LiveService, Receiver<http::Request>, Sender<http::Response>) {
     let (requests, input) = mpsc::channel();
@@ -244,7 +244,11 @@ fn temporary_room_publication_failures_retry_the_same_seats_until_acknowledged()
     assert!(input.try_recv().is_err());
     service.poll_room_options(now + Duration::from_secs(6));
     assert_eq!(receive(), original);
-    service.complete_room_publication(original.0);
+    assert!(
+        service
+            .complete_room_publication(original.0, &MatchSession::default())
+            .is_none()
+    );
     service.poll_room_options(now + Duration::from_secs(90));
     assert!(input.try_recv().is_err());
 
@@ -256,7 +260,11 @@ fn temporary_room_publication_failures_retry_the_same_seats_until_acknowledged()
     service.publish_room_options(changed);
     let latest = receive();
     assert_ne!(superseded, latest);
-    service.complete_room_publication(superseded.0);
+    assert!(
+        service
+            .complete_room_publication(superseded.0, &MatchSession::default())
+            .is_none()
+    );
     assert!(service.is_room_publication(latest.0));
     service.poll_room_options(now + Duration::from_secs(90));
     assert!(input.try_recv().is_err());

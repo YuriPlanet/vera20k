@@ -239,7 +239,7 @@ pub(crate) fn load_replay_start(
     map: &str,
     startup: &crate::sim::replay::ReplayStartup,
 ) -> anyhow::Result<HeadlessScenario> {
-    let mode = startup.game_mode();
+    let mode = startup.recorded_game_mode();
     let descriptor;
     let launch = if let Some(start) = startup.authored_campaign() {
         HeadlessLaunch::Campaign {

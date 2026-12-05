@@ -22,7 +22,7 @@
 //!   2026-10-12), so it admits the house's own country only, as VERA does.
 
 use crate::map::entities::EntityCategory;
-use crate::rules::object_type::{FactoryType, ObjectCategory, ObjectType};
+use crate::rules::object_type::{FactoryType, ObjectCategory, ObjectType, TechnoTypeCategory};
 use crate::rules::prerequisite::{Prerequisite, PrerequisiteGroup};
 use crate::rules::rule_policy::DoubleOwnedPolicy;
 use crate::rules::ruleset::RuleSet;
@@ -34,7 +34,7 @@ use crate::sim::ext_modules::ExtModules;
 use crate::sim::ext_modules::ext_module_forbids;
 use crate::sim::ext_modules::module_refuses_production;
 use crate::sim::ext_modules::{ext_module_ignores_prerequisites, module_grants_production};
-use crate::sim::house_state::HouseState;
+use crate::sim::house_state::{HouseDifficulty, HouseState};
 use crate::sim::house_tracking::HouseTracking;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
@@ -64,6 +64,22 @@ pub enum CanBuild {
     Yes,
     /// -1: the house is at the type's build limit.
     AtLimit,
+}
+
+/// Brutal VERA leaves civilians out of its production roster, including
+/// when scenario rules or a Secret Lab unlock one for ordinary production.
+pub(super) fn brutal_vera_bans_civilian(
+    houses: &Houses,
+    owner: InternedId,
+    obj: &ObjectType,
+) -> bool {
+    obj.category != ObjectCategory::Building
+        && (obj.civilian || obj.techno_category == TechnoTypeCategory::Civilian)
+        && houses.get(&owner).is_some_and(|house| {
+            !house.is_human()
+                && house.ai_profile() == crate::rules::vera_ai::AiProfile::Vera
+                && house.difficulty() == HouseDifficulty::Hard
+        })
 }
 
 /// `HouseClass::CanBuild @ 0x004F7870` for house `owner` and type `obj`.
@@ -121,6 +137,9 @@ pub(crate) fn can_build(
     skip_tech: bool,
     count_in_production: bool,
 ) -> CanBuild {
+    if brutal_vera_bans_civilian(houses, owner, obj) {
+        return CanBuild::No;
+    }
     #[cfg(feature = "debug-tools")]
     let trainer = debug_flags_for(session, debug_tools, houses, owner);
     #[cfg(feature = "debug-tools")]
@@ -1179,6 +1198,22 @@ impl Simulation {
         )
     }
 
+    pub(crate) fn ready_product_factory(&self, rules: &RuleSet, held: u64) -> Option<Option<u64>> {
+        ready_product_factory(
+            &self.substrate.entities,
+            &self.interner,
+            &self.type_tech_levels,
+            &self.production,
+            &self.session,
+            &self.debug_tools,
+            &self.houses,
+            &self.trigger_runtime,
+            &self.ext_modules,
+            rules,
+            held,
+        )
+    }
+
     /// [`find_factory`] for the client, which holds the world.
     pub fn find_factory(
         &self,
@@ -1270,13 +1305,7 @@ pub enum AresObjectFactory {
 /// [`AresObjectFactory::Unpowered`], and the first powered one or the
 /// primary answers.
 pub fn ares_object_factory(sim: &Simulation, rules: &RuleSet, object_id: u64) -> AresObjectFactory {
-    let Some(object) = sim.entities().get(object_id) else {
-        return AresObjectFactory::Missing;
-    };
-    let Some(object_type) = entity_object_type(&sim.interner, object, rules) else {
-        return AresObjectFactory::Missing;
-    };
-    match query_factory(
+    ares_factory_for_product(
         &sim.substrate.entities,
         &sim.interner,
         &sim.type_tech_levels,
@@ -1286,6 +1315,50 @@ pub fn ares_object_factory(sim: &Simulation, rules: &RuleSet, object_id: u64) ->
         &sim.houses,
         &sim.trigger_runtime,
         &sim.ext_modules,
+        rules,
+        object_id,
+    )
+}
+
+/// The factory a ready cameo's click places `held` from: the product's
+/// `ObjectClass::FindFactory(0, 0)` (`0x005F5C20`, called at `0x006AB31A`),
+/// or with Ares `HouseExt::FindFactory(owner, type, 0, 1, 0, 1)`
+/// (SidebarClass_ProcessCameoClick_Power, Ares.dll `10025170`, hook
+/// `0x006AB312`). None where Ares ends the click because only factories
+/// without power fit (`0x006AB95A`): no abandon and no EVA follow.
+pub fn ready_cameo_factory(sim: &Simulation, rules: &RuleSet, held: u64) -> Option<Option<u64>> {
+    sim.ready_product_factory(rules, held)
+}
+
+fn ares_factory_for_product(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    object_id: u64,
+) -> AresObjectFactory {
+    let Some(object) = entities.get(object_id) else {
+        return AresObjectFactory::Missing;
+    };
+    let Some(object_type) = entity_object_type(interner, object, rules) else {
+        return AresObjectFactory::Missing;
+    };
+    match query_factory(
+        entities,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        houses,
+        triggers,
+        ext_modules,
         rules,
         object.owner(),
         object_type,
@@ -1300,17 +1373,49 @@ pub fn ares_object_factory(sim: &Simulation, rules: &RuleSet, object_id: u64) ->
     }
 }
 
-/// The factory a ready cameo's click places `held` from: the product's
-/// `ObjectClass::FindFactory(0, 0)` (`0x005F5C20`, called at `0x006AB31A`),
-/// or with Ares `HouseExt::FindFactory(owner, type, 0, 1, 0, 1)`
-/// (SidebarClass_ProcessCameoClick_Power, Ares.dll `10025170`, hook
-/// `0x006AB312`). None where Ares ends the click because only factories
-/// without power fit (`0x006AB95A`): no abandon and no EVA follow.
-pub fn ready_cameo_factory(sim: &Simulation, rules: &RuleSet, held: u64) -> Option<Option<u64>> {
+fn ready_product_factory(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    held: u64,
+) -> Option<Option<u64>> {
     if !rules.ares_form() {
-        return Some(sim.object_find_factory(rules, held, false, false));
+        return Some(object_find_factory(
+            entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            houses,
+            triggers,
+            ext_modules,
+            rules,
+            held,
+            false,
+            false,
+        ));
     }
-    match ares_object_factory(sim, rules, held) {
+    match ares_factory_for_product(
+        entities,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        houses,
+        triggers,
+        ext_modules,
+        rules,
+        held,
+    ) {
         AresObjectFactory::Unpowered => None,
         AresObjectFactory::Missing => Some(None),
         AresObjectFactory::Found(id) => Some(Some(id)),

@@ -1106,6 +1106,13 @@ fn route_wall_before_cell_objects(
     _result.wall_mutations.extend(_wall_result.mutations);
 }
 
+pub(super) fn warhead_damages_wall(
+    warhead: &WarheadType,
+    wall_flags: &crate::rules::overlay_types::OverlayTypeFlags,
+) -> bool {
+    warhead.wall || warhead.wall_absolute_destroyer || (warhead.wood && wall_flags.armor_is_wood)
+}
+
 fn select_object_damage_layer(
     terrain: &ResolvedTerrainGrid,
     impact_rx: u16,

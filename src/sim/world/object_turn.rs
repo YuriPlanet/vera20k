@@ -1574,6 +1574,7 @@ impl Simulation {
                         &world.substrate.occupancy,
                         &world.substrate.raw_cell_occupation,
                         &world.substrate.entities,
+                        &world.bombs,
                         &world.substrate.voxel_anims,
                         &world.interner,
                         &world.type_tech_levels,
@@ -1612,6 +1613,7 @@ impl Simulation {
                         &world.substrate.occupancy,
                         &world.substrate.raw_cell_occupation,
                         &world.substrate.entities,
+                        &world.bombs,
                         &world.substrate.voxel_anims,
                         &world.interner,
                         &world.type_tech_levels,
@@ -1716,6 +1718,7 @@ impl Simulation {
             &self.substrate.logic,
             &self.substrate.hidden_occupation,
             &mut self.substrate.entities,
+            &self.bombs,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -1777,6 +1780,7 @@ fn visit_live_object(
     sleep_after_turn(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+        &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
         &sim.terrain_objects,
@@ -1849,6 +1853,7 @@ impl Simulation {
         if entered_quiet {
             check_quiet(
                 &sim.substrate.entities,
+                &sim.bombs,
                 &sim.interner,
                 &sim.houses,
                 sim.session.binary_frame(),

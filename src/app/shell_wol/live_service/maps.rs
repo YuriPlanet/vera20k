@@ -41,8 +41,7 @@ impl Key {
     // the official rules transfer, so their map has no transfer length here.
     fn selection(session: &MatchSession) -> Result<Option<(&str, usize, &str)>> {
         if let Some(campaign) = session.campaign_room() {
-            let (digest, effective) =
-                crate::app::shell_network_setup::campaign_room::online_agreement(campaign);
+            let (digest, effective) = campaign.online_agreement();
             return Ok(Some((digest, 0, effective)));
         }
         let Some(map) = session.network_map_metadata() else {
@@ -86,6 +85,34 @@ struct Transfer {
     directory: PathBuf,
 }
 impl LiveService {
+    fn request_official_pack(
+        &self,
+        generation: u64,
+        active: &Arc<()>,
+        session: &MatchSession,
+        config: &crate::app::config::Config,
+        downloaded: Option<Vec<u8>>,
+    ) -> Result<()> {
+        let pin = session
+            .official_ruleset()
+            .ok_or_else(|| anyhow!("the lobby has no official ruleset"))?;
+        let setup = session
+            .network_setup()
+            .ok_or_else(|| anyhow!("no room setup"))?;
+        self.request_map(
+            generation,
+            active,
+            http::MapIo::OfficialRulesPack {
+                pin: Box::new(pin.clone()),
+                mode: setup.mode.override_file.clone(),
+                directory: config
+                    .game_config()
+                    .map(|game| game.paths.settings_dir().join("OfficialRules")),
+                downloaded,
+            },
+        )
+    }
+
     fn request_map(&self, transfer: u64, active: &Arc<()>, io: http::MapIo) -> Result<()> {
         self.requests.send(http::Request::Map {
             transfer,
@@ -251,6 +278,21 @@ pub(super) fn poll(
     service.maps = transfers;
 }
 impl Transfers {
+    pub(super) fn select_official_ruleset(
+        &mut self,
+        session: &mut MatchSession,
+        pin: crate::rules::room_inis::OfficialRuleset,
+    ) -> Result<()> {
+        let changed = session.official_ruleset() != Some(&pin);
+        session.select_official_ruleset(pin)?;
+        if changed {
+            // Even a return to the same map between polls must verify the newly selected rules.
+            self.key = None;
+            self.transfer = None;
+        }
+        Ok(())
+    }
+
     pub(super) fn current_verified(&self, session: &MatchSession, wol: Option<&WolVisit>) -> bool {
         self.complete && self.matches_selection(session, wol)
     }
@@ -294,10 +336,10 @@ impl Transfers {
         renderer: &RendererState,
     ) {
         let can_retry = !match_state.session.host()
-            && !crate::app::shell_network_setup::quick_match(
-                frontend.network_setup_protocol.as_ref(),
-            )
-            && !crate::app::shell_network_setup::external(frontend.network_setup_protocol.as_ref())
+            && frontend
+                .network_setup_protocol
+                .as_ref()
+                .is_none_or(|setup| setup.offers_map_retry())
             && self.matches_selection(&match_state.session, frontend.wol.as_ref());
         let map = match_state
             .session
@@ -392,9 +434,18 @@ impl Transfers {
         if !self.active {
             return Ok(());
         }
-        if match_state.session.network_setup().is_none() {
+        if match_state.session.network_setup().is_none()
+            || match_state.session.official_ruleset().is_none()
+        {
             self.key = None;
             self.transfer = None;
+            self.next_resource = None;
+            self.complete = false;
+            set_network_map_progress(
+                &mut frontend.network_setup_protocol,
+                &match_state.session,
+                None,
+            );
             return Ok(());
         }
         let Some((digest, total, effective)) = Key::selection(&match_state.session)? else {
@@ -435,7 +486,7 @@ impl Transfers {
             return Ok(());
         }
         if match_state.session.verified_room_inis().is_some() {
-            process_assets.sync_room_inis(&match_state.session)?;
+            process_assets.sync_room_inis(match_state.session.room_ini_inputs())?;
             if campaign {
                 self.complete = true;
                 self.transfer = None;
@@ -606,40 +657,21 @@ impl Transfers {
                 });
                 return Ok(());
             }
-            crate::app::shell_network_setup::room_notice(
-                renderer,
-                frontend,
-                dialogs,
-                shell_layout,
-                maps,
-                match_state,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    &match_state.sim_runtime,
-                ),
-                process_assets,
-                strings,
-                &crate::i18n::tr("VERA:SyncingOfficialInis"),
-            );
+            let active = Arc::new(());
+            service.request_official_pack(self.generation, &active, session, config, None)?;
             let now = Instant::now();
             self.transfer = Some(Transfer {
-                active: Arc::new(()),
+                active,
                 resource,
                 direction: Direction::Download,
                 bytes: Vec::new(),
                 offset: 0,
-                in_flight: false,
+                in_flight: true,
                 retry_at: now,
                 deadline: now + MAP_PROGRESS_TIMEOUT,
                 retries: 0,
                 directory: PathBuf::new(),
             });
-            set_network_map_progress(
-                &mut frontend.network_setup_protocol,
-                &match_state.session,
-                Some((0, total as u32)),
-            );
             return Ok(());
         }
         let game_config = config
@@ -1023,6 +1055,7 @@ impl Transfers {
     ) -> Result<()> {
         let generation = match &response {
             http::Response::MapChunk { transfer, .. }
+            | http::Response::OfficialRulesPack { transfer, .. }
             | http::Response::MapUploadPrepared { transfer, .. }
             | http::Response::MapUploaded { transfer, .. }
             | http::Response::CachedMap { transfer, .. }
@@ -1040,6 +1073,42 @@ impl Transfers {
         let key = self.key.as_ref().expect("current transfer key");
         let (digest, total) = key.asset(resource);
         match response {
+            http::Response::OfficialRulesPack {
+                pin, mode, pack, ..
+            } => {
+                let session = &mut match_state.session;
+                if session.official_ruleset() != Some(pin.as_ref())
+                    || session
+                        .network_setup()
+                        .is_none_or(|setup| !setup.mode.override_file.eq_ignore_ascii_case(&mode))
+                {
+                    self.transfer = None;
+                    self.next_resource = Some(TransferResource::Rules);
+                } else if let Some(pack) = pack? {
+                    session.accept_room_inis(Arc::new(pack))?;
+                    self.finish_resource(
+                        frontend,
+                        dialogs,
+                        shell_layout,
+                        maps,
+                        &platform.window,
+                        match_state,
+                        rules_source,
+                        shell_rules,
+                        process_assets,
+                        strings,
+                        renderer,
+                        resource,
+                    )?;
+                } else {
+                    self.transfer.as_mut().unwrap().in_flight = false;
+                    set_network_map_progress(
+                        &mut frontend.network_setup_protocol,
+                        session,
+                        Some((0, total as u32)),
+                    );
+                }
+            }
             http::Response::MapUploadPrepared { bytes, .. } => {
                 ensure!(bytes.len() == total, "prepared resource differs");
                 let transfer = self.transfer.as_mut().unwrap();
@@ -1070,11 +1139,10 @@ impl Transfers {
             http::Response::CachedMap { loaded: None, .. } => {
                 self.transfer.as_mut().unwrap().in_flight = false;
                 // Quick Match and launcher-started games show no room to ask in.
-                let dialog = !crate::app::shell_network_setup::quick_match(
-                    frontend.network_setup_protocol.as_ref(),
-                ) && !crate::app::shell_network_setup::external(
-                    frontend.network_setup_protocol.as_ref(),
-                );
+                let dialog = frontend
+                    .network_setup_protocol
+                    .as_ref()
+                    .is_none_or(|setup| setup.offers_map_retry());
                 if dialog
                     && !crate::app::shell_network_setup::missing_map_download_agreed(
                         frontend.multiplayer_setup.as_ref(),
@@ -1179,31 +1247,14 @@ impl Transfers {
                     Some((transfer.offset as u32, total as u32)),
                 );
                 if complete && resource == TransferResource::Rules {
-                    let bytes = std::mem::take(&mut transfer.bytes);
-                    let session = &mut match_state.session;
-                    let pin = session
-                        .official_ruleset()
-                        .ok_or_else(|| anyhow!("the official ruleset changed"))?;
-                    let mode = &session
-                        .network_setup()
-                        .ok_or_else(|| anyhow!("no room"))?
-                        .mode
-                        .override_file;
-                    session.accept_room_inis(Arc::new(pin.verify_download(&bytes, mode)?))?;
-                    self.finish_resource(
-                        frontend,
-                        dialogs,
-                        shell_layout,
-                        maps,
-                        &platform.window,
-                        match_state,
-                        rules_source,
-                        shell_rules,
-                        process_assets,
-                        strings,
-                        renderer,
-                        resource,
+                    service.request_official_pack(
+                        self.generation,
+                        &transfer.active,
+                        &match_state.session,
+                        config,
+                        Some(std::mem::take(&mut transfer.bytes)),
                     )?;
+                    transfer.in_flight = true;
                 } else if complete {
                     service.request_map(
                         self.generation,
@@ -1408,6 +1459,205 @@ impl Transfer {
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
+
+    fn battle_room(host: bool) -> (MatchSession, crate::rules::room_inis::OfficialRuleset) {
+        let fixture = crate::test_fixture::json("tools/map_observation.command-bar.example.json");
+        let mut launch: crate::skirmish_launch::SkirmishLaunchSession =
+            serde_json::from_value(fixture["launch"].clone()).unwrap();
+        launch.mode = crate::skirmish_launch::SkirmishLaunchMode::stock(1).unwrap();
+        let mut session = MatchSession::default();
+        session.enter_network(crate::app::match_runtime::session::NetworkReturnContext::Wol);
+        session
+            .accept_network_setup(launch, host, None, false)
+            .unwrap();
+        let pin: crate::rules::room_inis::OfficialRuleset = serde_json::from_value(
+            crate::test_fixture::json("tests/fixtures/lobby/official_ruleset.json")["pin"].clone(),
+        )
+        .unwrap();
+        session.select_official_ruleset(pin.clone()).unwrap();
+        (session, pin)
+    }
+
+    #[test]
+    fn a_guest_with_the_map_waits_to_accept_while_the_rules_cache_is_being_checked() {
+        let (mut session, pin) = battle_room(false);
+        let local = session.network_setup().unwrap().local_player_index;
+        let metadata = crate::app::match_runtime::session::NetworkMapMetadata {
+            display_name: "Test map".into(),
+            player_capacity: session.network_setup_capacity().unwrap(),
+            official: true,
+            byte_length: 1,
+            digest: "map".into(),
+            source_sha256: "11".repeat(32),
+            effective_digest: "22".repeat(32),
+        };
+        session
+            .accept_network_map_metadata(metadata.clone(), None, true)
+            .unwrap();
+        session
+            .accept_verified_network_map_source(
+                crate::map::source::LoadedMapSource::Loose {
+                    path: "test.map".into(),
+                    payload_len: 1,
+                    source_sha256: metadata.source_sha256,
+                    cache_lease: Default::default(),
+                },
+                metadata.effective_digest,
+            )
+            .unwrap();
+        session.set_network_map_status(local, 1).unwrap();
+        let (mut service, _, _) = super::super::completion_tests::control_service(None);
+        let accepted = serde_json::json!({"launch": session.network_setup().unwrap()});
+        assert!(super::super::requests::local_choices_match(
+            &session, &accepted
+        ));
+        service.room.accepted_event = Some(serde_json::json!({
+            "options": accepted, "revision": 1, "official_ruleset": pin
+        }));
+        service.maps.transfer = Some(Transfer {
+            in_flight: true,
+            ..download(TransferResource::Rules)
+        });
+        let mut visit = WolVisit::open(false);
+        visit.provider = crate::app::shell_wol::WolProvider::Online;
+        visit.live_service = Some(service);
+        assert_eq!(session.network_map_status(local), Some(1));
+        assert!(!super::super::requests::local_options_ready(
+            Some(&visit),
+            &session
+        ));
+    }
+
+    #[test]
+    fn changing_mode_on_the_same_map_retires_the_pending_or_loaded_rules() {
+        let (mut session, pin) = battle_room(true);
+        let file = session
+            .network_setup()
+            .unwrap()
+            .selected_map_file
+            .clone()
+            .unwrap();
+        let fixture = crate::test_fixture::json("tests/fixtures/lobby/official_ruleset.json");
+        let bytes = fixture["pack"].as_str().unwrap();
+        let battle = Arc::new(
+            pin.verify_download(bytes.as_bytes(), "MPBattleMD.ini")
+                .unwrap(),
+        );
+        session.accept_room_inis(battle.clone()).unwrap();
+        let ffa = crate::skirmish_launch::SkirmishLaunchMode::stock(2).unwrap();
+        session.select_network_map(ffa.clone(), file, 8).unwrap();
+        assert!(session.official_ruleset().is_none());
+        assert!(session.verified_room_inis().is_none());
+        assert!(session.accept_room_inis(battle.clone()).is_err());
+
+        let name = ffa.override_file.to_ascii_lowercase();
+        let replacement = bytes.replace("mpbattlemd.ini", &name);
+        let mut next = pin;
+        next.files[3].as_mut().unwrap().name = name;
+        next.byte_length = replacement.len();
+        next.source_sha256 = crate::util::sha256::sha256_hex(replacement.as_bytes());
+        session.select_official_ruleset(next.clone()).unwrap();
+        assert!(session.accept_room_inis(battle).is_err());
+        let pack = next
+            .verify_download(replacement.as_bytes(), &ffa.override_file)
+            .unwrap();
+        session.accept_room_inis(Arc::new(pack)).unwrap();
+    }
+
+    #[test]
+    fn returning_to_the_confirmed_mode_after_a_refused_change_recovers_without_an_options_event() {
+        let (mut session, pin) = battle_room(true);
+        let (mut service, input, _) = super::super::completion_tests::control_service(None);
+        let mut options: super::super::wire::Options = serde_json::from_value(
+            crate::test_fixture::json("tests/fixtures/lobby/options.json")["rooms"]["cooperative"]
+                .clone(),
+        )
+        .unwrap();
+        options.launch = session.network_setup().unwrap().clone();
+        options.cooperative_campaign = None;
+        let battle = options.launch.mode.clone();
+        let file = options.launch.selected_map_file.clone().unwrap();
+        let accepted = super::super::canonical_options(&options).unwrap();
+        let event =
+            serde_json::json!({"options": accepted, "revision": 4, "official_ruleset": pin});
+        service.room.accepted_event = Some(event.clone());
+        service.revision = 4;
+        let fixture = crate::test_fixture::json("tests/fixtures/lobby/official_ruleset.json");
+        let bytes = fixture["pack"].as_str().unwrap().as_bytes();
+        let pack = Arc::new(pin.verify_download(bytes, &battle.override_file).unwrap());
+        session.accept_room_inis(pack.clone()).unwrap();
+        let previous_key = || Key {
+            host: true,
+            rules: Some(pin.manifest()),
+            room: "room".into(),
+            digest: options.map_metadata.source_sha256.clone(),
+            total: shared_maps::transfer_length(&options.map_metadata).unwrap(),
+            effective_digest: options.map_metadata.effective_digest.clone(),
+            random: None,
+        };
+        service.maps.select_map(previous_key(), false);
+        service.maps.complete = true;
+        let publication = || match input.try_recv().unwrap() {
+            http::Request::Command {
+                id,
+                operation: "options",
+                ..
+            } => id,
+            _ => panic!("expected room options"),
+        };
+        let ffa = crate::skirmish_launch::SkirmishLaunchMode::stock(2).unwrap();
+        session
+            .select_network_map(ffa.clone(), file.clone(), 8)
+            .unwrap();
+        let mut other = options.clone();
+        other.launch.mode = ffa;
+        service.publish_room_options(other);
+        let refused = publication();
+        service.note_room_options_failure(refused, http::CommandFailure::Retryable, Instant::now());
+
+        // The lobby canonicalizes these flags before comparing settings.
+        let mut local_battle = battle.clone();
+        local_battle.allies_allowed = !battle.allies_allowed;
+        session
+            .select_network_map(local_battle.clone(), file, 8)
+            .unwrap();
+        let mut returned = options.clone();
+        returned.launch.mode = local_battle;
+        service.publish_room_options(returned);
+        let acknowledged = publication();
+        assert!(
+            service
+                .complete_room_publication(refused, &session)
+                .is_none()
+        );
+        assert!(session.official_ruleset().is_none());
+        let recovered = service
+            .complete_room_publication(acknowledged, &session)
+            .unwrap();
+        assert_eq!(recovered, event);
+        let confirmed: super::super::wire::OptionsEvent =
+            serde_json::from_value(recovered).unwrap();
+        session
+            .apply_published_mode(&confirmed.options.launch.mode)
+            .unwrap();
+        service
+            .maps
+            .select_official_ruleset(&mut session, confirmed.official_ruleset)
+            .unwrap();
+        assert_eq!(session.official_ruleset(), Some(&pin));
+        assert_eq!(session.network_setup().unwrap().mode, battle);
+        assert!(session.verified_room_inis().is_none());
+        assert!(service.maps.select_map(previous_key(), false));
+        assert_eq!(service.maps.next_resource, Some(TransferResource::Rules));
+        assert!(!service.maps.complete);
+        session.accept_room_inis(pack).unwrap();
+        service.publish_room_options(options);
+        assert!(
+            service
+                .complete_room_publication(publication(), &session)
+                .is_none()
+        );
+    }
 
     #[test]
     fn a_map_the_lobby_already_holds_spares_only_that_rooms_upload() {

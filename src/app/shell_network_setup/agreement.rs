@@ -31,7 +31,7 @@ pub(crate) fn local(
     session: &MatchSession,
     process_assets: &mut ProcessAssets,
 ) -> Result<MultiplayerAgreement> {
-    if !process_assets.sync_room_inis(session)? {
+    if !process_assets.sync_room_inis(session.room_ini_inputs())? {
         return Ok(MultiplayerAgreement {
             version: version(),
             rules_digest: "0".repeat(64),

@@ -140,6 +140,7 @@ impl Simulation {
             self.playfield_size_height(),
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &self.bombs,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
             &self.interner,
@@ -169,6 +170,7 @@ fn respond_to_base_attack(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &crate::sim::intern::StringInterner,
@@ -216,6 +218,7 @@ fn respond_to_base_attack(
         playfield_size_height,
         occupancy,
         entities,
+        bombs,
         call_follow_ups,
         voxel_anims,
         interner,
@@ -2139,6 +2142,7 @@ fn commit_entity(
                 let native = combat_targeting::should_retaliate(
                     &world.substrate.occupancy,
                     &world.substrate.entities,
+                    &world.bombs,
                     &world.substrate.voxel_anims,
                     &world.interner,
                     &world.terrain_objects,
@@ -2172,6 +2176,7 @@ fn commit_entity(
                 && retaliation_reaches(
                     &world.substrate.occupancy,
                     &world.substrate.entities,
+                    &world.bombs,
                     &world.substrate.voxel_anims,
                     &world.interner,
                     &world.terrain_objects,
@@ -3171,7 +3176,7 @@ pub(crate) fn area_routes_to_wall(
     };
     overlay_id
         .and_then(|id| registry.flags(id))
-        .is_some_and(|flags| flags.wall && warhead_damages_wall(warhead, flags))
+        .is_some_and(|flags| flags.wall && super::combat_aoe::warhead_damages_wall(warhead, flags))
 }
 
 /// Apply_area_damage489B49..48A479 (original gamemd.exe). After synchronous
@@ -4987,10 +4992,3 @@ mod building_hit_fire_tests;
 #[cfg(all(test, tests_sim_combat_d_z, feature = "phobos"))]
 #[path = "phobos_bullet_init_tests.rs"]
 mod phobos_bullet_init_tests;
-
-fn warhead_damages_wall(
-    warhead: &WarheadType,
-    wall_flags: &crate::rules::overlay_types::OverlayTypeFlags,
-) -> bool {
-    warhead.wall || warhead.wall_absolute_destroyer || (warhead.wood && wall_flags.armor_is_wood)
-}

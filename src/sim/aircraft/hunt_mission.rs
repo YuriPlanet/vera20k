@@ -170,6 +170,7 @@ impl HuntHost for WorldHunt<'_> {
             self.sim.playfield_bounds(),
             self.sim.playfield_size_height(),
             &mut self.sim.substrate,
+            &self.sim.bombs,
             &self.sim.interner,
             &self.sim.type_tech_levels,
             &self.sim.terrain_objects,

@@ -46,7 +46,7 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
         Some(
             state
                 .process_assets
-                .local_room_pack(&state.match_state.session)?,
+                .local_room_pack(state.match_state.session.room_ini_inputs())?,
         )
     } else {
         None

@@ -114,7 +114,7 @@ pub(super) fn accept_enabled(frontend: &FrontendState, session: &MatchSession) -
         && session
             .network_setup()
             .is_some_and(|launch| !session.network_player_ready(launch.local_player_index))
-        && crate::app::shell_wol::local_choices_agreed(frontend.wol.as_ref(), session)
+        && crate::app::shell_wol::local_options_ready(frontend.wol.as_ref(), session)
 }
 
 /// The room's map in the scenario catalog, when this player shows its own

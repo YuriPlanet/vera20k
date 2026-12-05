@@ -33,7 +33,9 @@
 //!    state four sells everything and sends everyone hunting.
 //! 5. In a nonzero game mode, a house outside state three with no live
 //!    building whose type has `Factory=` sells everything and sends everyone
-//!    hunting as well (`0x004FD879..0x004FD904`); then a house that must
+//!    hunting as well (`0x004FD879..0x004FD904`); in original RA2 only one
+//!    with a tracked building (game.exe `0x004E8C53..0x004E8CD4`, `+0x230`);
+//!    then a house that must
 //!    rebuild its economy (Check_Build_Need, asked first) runs
 //!    Manage_Build_Queue (`sim::ai_build_need`). Phobos
 //!    `[General] AIFireSale=`/`AIAllToHunt=` gate only these two last-legs
@@ -160,12 +162,14 @@ fn building_strategy(
     // `0x004FD848..0x004FD911`: urgency slot 0 is the missing factory (4),
     // slot 1 Check_Build_Need's answer (0 or 1), both asked before either
     // acts; from level 4 down, slot 0's sells off and hunts and slot 1's
-    // runs Manage_Build_Queue.
+    // runs Manage_Build_Queue. Original RA2 (game.exe `0x004E8C53..0x004E8CD4`)
+    // sets slot 0 only for a house with a tracked building (`+0x230`, the
+    // `+0x2F0` here), and asks the same again before it sells and hunts.
     let no_factory = policy.runs_ai_strategy()
-        && sim
-            .houses
-            .get(&owner)
-            .is_some_and(|house| house.strategy_emergency().mode() != 3)
+        && sim.houses.get(&owner).is_some_and(|house| {
+            house.strategy_emergency().mode() != 3
+                && (!rules.ra2() || house.tracking().buildings() >= 1)
+        })
         && !has_live_factory(
             &sim.substrate.entities,
             &sim.interner,

@@ -666,8 +666,10 @@ pub(crate) fn online_map_metadata(
     ))
 }
 
-pub(crate) fn online_agreement(room: &CampaignRoom) -> (&str, &str) {
-    (&room.map_sha256, &room.effective_map_digest)
+impl CampaignRoom {
+    pub(crate) fn online_agreement(&self) -> (&str, &str) {
+        (&self.map_sha256, &self.effective_map_digest)
+    }
 }
 
 pub(super) fn speed_and_options(session: &MatchSession) -> Result<i32> {

@@ -238,13 +238,12 @@ fn exit_finished_object(
     };
     let is_building = product_type.category == ObjectCategory::Building;
     if let FactoryHolder::House(_, _) = holder {
-        if sim.houses[&owner].tech_recheck_pending()
-            && !super::production_tech::strip_keeps(sim, rules, owner, product_type)
+        if sim.houses[&owner].tech_recheck_pending() && !sim.strip_keeps(rules, owner, product_type)
         {
             return;
         }
         let producer = if is_building {
-            super::ready_cameo_factory(sim, rules, product).flatten()
+            sim.ready_product_factory(rules, product).flatten()
         } else {
             sim.object_find_factory(rules, product, false, true)
                 .or_else(|| {
@@ -460,7 +459,21 @@ fn start_factory(
             } else if let Some(kind) =
                 UnitChoiceKind::of(object.category, object.naval, rules.npatch())
             {
-                crate::sim::ai_unit_choice::advance_refused_choice(sim, rules, owner, kind);
+                crate::sim::ai_unit_choice::advance_refused_choice(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.production,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &mut sim.houses,
+                    &sim.trigger_runtime,
+                    &sim.ext_modules,
+                    rules,
+                    owner,
+                    kind,
+                );
             } else {
                 let node = ai_base_building::find_node(
                     &sim.substrate,
@@ -482,7 +495,11 @@ fn start_factory(
         }
         return;
     }
-    if npatch_ai_limit_reached(&sim.interner, &sim.houses, rules, owner, object) {
+    // A legacy building-owned factory can start a retained choice without
+    // calling CanBuild again.
+    if super::can_build::brutal_vera_bans_civilian(&sim.houses, owner, object)
+        || npatch_ai_limit_reached(&sim.interner, &sim.houses, rules, owner, object)
+    {
         clear_rejected_choice(&mut sim.houses, owner, object, rules.npatch());
         return;
     }

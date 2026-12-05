@@ -890,12 +890,21 @@ impl MatchSession {
             // Authored online starts publish and freeze the stock Battle mode.
             *local = published.clone();
         } else if local.id == published.id {
-            local.allies_allowed = published.allies_allowed;
-            local.must_ally = published.must_ally;
-            local.map_filter.clone_from(&published.map_filter);
-            local.random_maps_allowed = published.random_maps_allowed;
+            local.apply_official_settings(published);
         }
         Ok(())
+    }
+
+    pub(crate) fn room_ini_inputs(&self) -> crate::app::process_assets::RoomIniInputs<'_> {
+        crate::app::process_assets::RoomIniInputs {
+            mode: self
+                .network_setup()
+                .map(|setup| setup.mode.override_file.as_str()),
+            manifest: self.room_inis(),
+            official: self.official_ruleset(),
+            verified: self.verified_room_inis().map(|pack| pack.as_ref()),
+            computers: self.network_seats_computers(),
+        }
     }
 
     pub(crate) fn official_ruleset(&self) -> Option<&crate::rules::room_inis::OfficialRuleset> {

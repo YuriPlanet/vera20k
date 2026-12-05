@@ -472,6 +472,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 self.playfield_size_height(),
                 &self.substrate.entities,
+                &self.bombs,
                 &self.interner,
                 &self.session,
                 &self.houses,
@@ -489,6 +490,7 @@ impl Simulation {
                 self.playfield_size_height(),
                 &self.substrate.occupancy,
                 &self.substrate.entities,
+                &self.bombs,
                 &self.interner,
                 &self.session,
                 &self.houses,
@@ -681,6 +683,7 @@ impl Simulation {
                     };
                     let armed = prepare_detonate_event(
                         &self.substrate.entities,
+                        &self.bombs,
                         &self.session,
                         &self.houses,
                         &mut self.planning,
@@ -2378,6 +2381,7 @@ fn set_rally_point_for_producers(
 /// bomb.
 fn prepare_detonate_event(
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     session: &ScenarioSession,
     houses: &Houses,
     planning: &mut PlanningState,
@@ -2387,7 +2391,7 @@ fn prepare_detonate_event(
     let Some(entity) = entities.get(carrier) else {
         return false;
     };
-    let armed = entity.bomb().is_some();
+    let armed = bombs.has_bomb(carrier);
     planning_detach_actor(entities, session, houses, planning, carrier);
     armed
 }

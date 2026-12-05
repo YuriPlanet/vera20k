@@ -140,6 +140,7 @@ fn original_object_cell_queries_keep_physical_aliases_and_dummy_fields() {
         let subject = FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
             terrain_objects: &sim.terrain_objects,
@@ -263,6 +264,7 @@ fn original_early_fire_error_retains_cell_between_temporal_and_lifted_gates() {
         let subject = FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
             terrain_objects: &sim.terrain_objects,
@@ -366,6 +368,7 @@ fn original_cell_center_query_reads_the_retained_receiver_coordinate() {
         let subject = FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
             terrain_objects: &sim.terrain_objects,

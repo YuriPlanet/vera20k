@@ -1444,10 +1444,24 @@ impl RuleSet {
             .read_int("AIBaseSpacing", 1)
             .clamp(-AI_BASE_SPACING_LIMIT, AI_BASE_SPACING_LIMIT);
         // Original-RA2 `[AI]` ore-scan radii (game.exe 0x0064D005/0x0064D025,
-        // ReadInt into RulesClass+0x13E0/+0x13E4; constructor default 0). YR
-        // has no such keys, so it reads the 0 default with no behavior change.
-        let tiberium_near_scan = ini.section_or_empty("AI").read_int("TiberiumNearScan", 0);
-        let tiberium_far_scan = ini.section_or_empty("AI").read_int("TiberiumFarScan", 0);
+        // ReadLepton 0x00469AE0 into RulesClass+0x13E0/+0x13E4 over the
+        // constructor's 0x600/0x2000). Only RA2 Mode reads them.
+        let tiberium_near_scan = ini
+            .section_or_empty("AI")
+            .read_range("TiberiumNearScan", 0x600);
+        let tiberium_far_scan = ini
+            .section_or_empty("AI")
+            .read_range("TiberiumFarScan", 0x2000);
+        // Original-RA2 `[General] HarvestersPerRefinery=`: game.exe's
+        // ReadGeneral reads one int (`0x0064B08D..0x0064B0A6`) into
+        // RulesClass+0x1414 (constructor 2), where gamemd reads a difficulty
+        // list. Read in RA2 Mode only.
+        let ra2_harvesters_per_refinery = if crate::util::ra2_launch::enabled() {
+            ini.section_or_empty("General")
+                .read_int("HarvestersPerRefinery", 2)
+        } else {
+            2
+        };
         // `DifficultyClass::ReadINI_IntVector @ 0x00475D70`, reached by
         // `RulesClass::ReadGeneral` for AISlaveMinerNumber
         // `0x00670585..0x006705B7`, AIExtraRefineries `0x006705F9..0x0067062A`
@@ -2030,6 +2044,7 @@ impl RuleSet {
             third_base_defense_counts,
             tiberium_near_scan,
             tiberium_far_scan,
+            ra2_harvesters_per_refinery,
             ai_naval_yard_adjacency,
             initial_veteran,
             infantry_ids,
@@ -2484,6 +2499,27 @@ mod tests {
         assert_eq!(rules.object_count(), 2);
         assert_eq!(vehicle.foundation, Foundation::default());
         assert_eq!(building.foundation, Foundation::from("2x2"));
+    }
+
+    /// game.exe reads `[AI] TiberiumNearScan=` and `TiberiumFarScan=` as
+    /// leptons (ReadLepton at `0x0064D00D`, `0x0064D02D`), the radii its
+    /// harvesters scan in place of the `[General]` keys, which retail RA2
+    /// does not set: 6 and 48 cells.
+    #[test]
+    fn ra2_reads_the_ai_sections_ore_radii_in_leptons() {
+        let Some(bytes) = crate::rules::retail_ini_fixture::retail_archive_bytes("rules.ini")
+        else {
+            return;
+        };
+        let ini = IniFile::from_bytes(&bytes).expect("RA2 rules.ini parses");
+        crate::util::ra2_launch::set_override(true);
+        let rules = RuleSet::from_ini(&ini);
+        crate::util::ra2_launch::clear_override();
+        let rules = rules.expect("the rules read");
+        assert_eq!(
+            (rules.tiberium_near_scan, rules.tiberium_far_scan),
+            (6 * 256, 48 * 256)
+        );
     }
 
     #[test]

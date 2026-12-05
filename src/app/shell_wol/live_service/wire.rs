@@ -167,6 +167,18 @@ pub(super) struct Options {
 }
 
 impl Options {
+    pub(super) fn matches_host_selection(
+        &self,
+        session: &crate::app::match_runtime::session::MatchSession,
+    ) -> bool {
+        let authored = session.campaign_room().is_some();
+        authored == self.campaign.is_some()
+            && (authored
+                || session
+                    .network_setup()
+                    .is_some_and(|setup| setup.mode.same_rules_entry(&self.launch.mode)))
+    }
+
     pub fn into_options(mut self, local: &str) -> anyhow::Result<HostOptions> {
         self.launch.local_player_index = self
             .launch

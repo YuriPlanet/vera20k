@@ -202,6 +202,16 @@ impl Simulation {
     pub fn observe(&mut self) -> bool {
         observe(&mut self.session, &self.frame_continuation)
     }
+
+    /// Set the replay's local observer view while keeping its recorded House
+    /// and command stream.
+    pub fn set_replay_observer(&mut self, shown: bool) {
+        if shown {
+            self.session.enter_replay_observer_view();
+        } else {
+            self.session.leave_replay_observer_view();
+        }
+    }
 }
 
 /// VERA watching: the watcher shows the observer's sidebar, Tab's stop

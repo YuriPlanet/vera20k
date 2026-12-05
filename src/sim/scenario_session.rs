@@ -1153,6 +1153,9 @@ pub(crate) struct LocalViewIdentity {
     /// while its world keeps the House it last followed. Local identity, like
     /// the current House, outside the shared hash.
     pub(crate) observer_sidebar: bool,
+    /// Full-map presentation of a replay opened by the game shell.
+    #[serde(skip)]
+    replay_observer: bool,
 }
 
 impl ScenarioSession {
@@ -1861,6 +1864,19 @@ impl ScenarioSession {
     /// The watcher's Tab moves between a player's sidebar and the observer's.
     pub(crate) fn show_observer_sidebar(&mut self, shown: bool) {
         self.view.observer_sidebar = shown;
+    }
+
+    /// Whether the app is showing this replay through its observer view.
+    pub fn replay_observer(&self) -> bool {
+        self.view.replay_observer
+    }
+
+    pub(crate) fn enter_replay_observer_view(&mut self) {
+        self.view.replay_observer = true;
+    }
+
+    pub(crate) fn leave_replay_observer_view(&mut self) {
+        self.view.replay_observer = false;
     }
 
     /// Retire the existing admitted timing row at a shared EXIT/REMOVEPLAYER

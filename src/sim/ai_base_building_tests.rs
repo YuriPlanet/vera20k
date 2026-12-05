@@ -740,3 +740,57 @@ fn a_vera_ai_house_s_extra_war_factory_without_a_site_waits_at_the_end_of_its_pl
         ]
     );
 }
+
+/// game.exe `AI_Choose_Building @ 0x004E9660` (`0x004E9985..0x004E9A95`):
+/// original RA2 splices a power plant during a blackout and beside a drained
+/// building, which gamemd's `0x004FE74D..0x004FE77C` refuse, and gives a
+/// side 2 house the Nod plant, where gamemd gives `ThirdPowerPlant=`.
+#[test]
+fn ra2_splices_power_without_the_blackout_and_drain_gates() {
+    let ini = "[BuildingTypes]\n0=GAPOWR\n1=NAPOWR\n2=YAPOWR\n3=RADAR\n\
+               [GAPOWR]\n[NAPOWR]\n[YAPOWR]\n[RADAR]\nPower=-50\n\
+               [General]\nGDIPowerPlant=GAPOWR\nNodRegularPower=NAPOWR\n\
+               ThirdPowerPlant=YAPOWR\n";
+    for ra2 in [false, true] {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(ini)).expect("power plant rules");
+        rules.set_ra2_for_test(ra2);
+        let radar = rules.object("RADAR").expect("consumer type");
+        for (side, gated, yr_plant, ra2_plant) in [
+            (0, false, Some("GAPOWR"), Some("GAPOWR")),
+            (0, true, None, Some("GAPOWR")),
+            (2, false, Some("YAPOWR"), Some("NAPOWR")),
+        ] {
+            let mut sim = Simulation::new();
+            let owner = sim.interner.intern("AI");
+            sim.houses
+                .register(HouseState::new(owner, side, None, false, 10_000, 10));
+            let mut power = PowerState::default();
+            if gated {
+                power.set_has_drained_power_source_for_test(true);
+                power.start_blackout(0, 100);
+            }
+            sim.power_states.map_mut_for_test().insert(owner, power);
+            let plant = if ra2 { ra2_plant } else { yr_plant };
+            assert_eq!(
+                super::power_plant_to_splice(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.production,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &sim.houses,
+                    &sim.power_states,
+                    &sim.trigger_runtime,
+                    &sim.ext_modules,
+                    &rules,
+                    owner,
+                    radar
+                ),
+                plant.and_then(|plant| rules.building_type_index(plant)),
+                "ra2 {ra2}, side {side}, gated {gated}"
+            );
+        }
+    }
+}

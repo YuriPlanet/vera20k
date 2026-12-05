@@ -441,17 +441,10 @@ impl Simulation {
     pub fn techno_limbo_with_context(
         &mut self,
         stable_id: u64,
-        context: UninitContext<'_>,
-    ) -> ConcealOutcome {
-        self.techno_limbo_in_game_state(stable_id, context, true)
-    }
-
-    pub(super) fn techno_limbo_in_game_state(
-        &mut self,
-        stable_id: u64,
         mut context: UninitContext<'_>,
-        game_active: bool,
     ) -> ConcealOutcome {
+        // Only this limbo visit inherits UnInit's GameActive argument.
+        let game_active = std::mem::replace(&mut context.limbo_game_active, true);
         if !self.substrate.entities.contains(stable_id) {
             return ConcealOutcome::MissingOrDead;
         }
