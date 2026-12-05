@@ -90,7 +90,7 @@ pub(crate) fn serialize_previous<T: Serialize + ?Sized>(
     value: &T,
     layout: &PreviousLayout,
 ) -> Result<Vec<u8>, Error> {
-    let _historical = HistoricalLayoutGuard::enter(!layout.removed_fields.is_empty());
+    let _historical = HistoricalLayoutGuard::enter(layout.uses_legacy_entity_manager_caches());
     let mut serializer = Serializer {
         output: Vec::new(),
         absent_fields: layout.absent_fields,
@@ -137,14 +137,24 @@ pub(crate) struct PreviousLayout {
     pub absent_variants: &'static [(&'static str, &'static str)],
 }
 
+impl PreviousLayout {
+    /// Whether this historical layout stored the six legacy manager caches on
+    /// `GameEntity` instead of the envelope `ManagerStores` block.
+    pub(crate) fn uses_legacy_entity_manager_caches(&self) -> bool {
+        lacks(self.removed_fields, "GameEntity", "bomb")
+    }
+}
+
 thread_local! {
-    /// The historical codec is reading or writing a layout older than this
-    /// build. Fields that only an old writer stored read and write their old
-    /// value while it is set.
+    /// The historical codec is reading or writing a pre-manager-store layout
+    /// whose six manager caches lived on `GameEntity` rather than in the
+    /// envelope `ManagerStores` block.
     static HISTORICAL_LAYOUT: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Whether [`serialize_previous`] or [`deserialize_previous`] is running.
+/// Whether [`serialize_previous`] or [`deserialize_previous_with_removals`] is
+/// running for a pre-manager-store layout whose manager caches lived on
+/// `GameEntity`.
 pub(crate) fn historical_layout() -> bool {
     HISTORICAL_LAYOUT.get()
 }
@@ -201,7 +211,7 @@ pub(crate) fn deserialize_previous_with_removals<'de, T: serde::Deserialize<'de>
     missing_fields: &mut Vec<(usize, usize)>,
     removed_fields: &mut Vec<(usize, usize)>,
 ) -> Result<(T, &'de [u8]), Error> {
-    let _historical = HistoricalLayoutGuard::enter(!layout.removed_fields.is_empty());
+    let _historical = HistoricalLayoutGuard::enter(layout.uses_legacy_entity_manager_caches());
     let mut decoder = Deserializer {
         input: bytes,
         previous: Some(PreviousInput {

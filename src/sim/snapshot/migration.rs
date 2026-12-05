@@ -1207,7 +1207,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
         snapshot = decoded;
     }
 
-    let manager_block = if previous.removed_fields.is_empty() {
+    let manager_block = if !previous.uses_legacy_entity_manager_caches() {
         Vec::new()
     } else {
         // The old entity caches are the only copies of the six manager records in
