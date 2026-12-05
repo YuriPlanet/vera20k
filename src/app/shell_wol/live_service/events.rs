@@ -317,7 +317,9 @@ pub(super) fn apply_event(
             if p.revision < service.revision {
                 return Ok(());
             }
-            let changed = p.revision != service.revision || service.room.accepted_options.is_none();
+            p.official_ruleset
+                .validate(&p.options.launch.mode.override_file)?;
+            let changed = p.revision != service.revision || service.room.accepted_event.is_none();
             let canonical = canonical_options(&p.options)?;
             if let Some(start) = service.start_preparation.as_mut()
                 && !start.accept_options(p.revision, &canonical)
@@ -335,7 +337,11 @@ pub(super) fn apply_event(
             {
                 service.room.pending_choices = None;
             }
-            service.room.accepted_options = Some(canonical);
+            service.room.accepted_event = Some(serde_json::json!({
+                "options": canonical,
+                "revision": p.revision,
+                "official_ruleset": p.official_ruleset,
+            }));
             if changed {
                 service.room.last_ready_request = None;
                 crate::app::shell_network_setup::invalidate_network_agreement(
@@ -346,15 +352,7 @@ pub(super) fn apply_event(
             let generated = p.options.random_map.clone();
             let official = p.official_ruleset;
             if state.match_state.session.host() {
-                let authored = state.match_state.session.campaign_room().is_some();
-                if authored != p.options.campaign.is_some()
-                    || (!authored
-                        && state
-                            .match_state
-                            .session
-                            .network_setup()
-                            .is_some_and(|setup| setup.mode.id != p.options.launch.mode.id))
-                {
+                if !p.options.matches_host_selection(&state.match_state.session) {
                     // A previous mode's acknowledgement arrived while the host is changing modes.
                     return Ok(());
                 }
@@ -393,10 +391,9 @@ pub(super) fn apply_event(
                     )?;
                 }
             }
-            state
-                .match_state
-                .session
-                .select_official_ruleset(official)?;
+            service
+                .maps
+                .select_official_ruleset(&mut state.match_state.session, official)?;
             maps::received_options(
                 &mut state.frontend,
                 &mut state.match_state.session,

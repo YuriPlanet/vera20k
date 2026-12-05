@@ -279,6 +279,21 @@ pub(super) fn poll(
     service.maps = transfers;
 }
 impl Transfers {
+    pub(super) fn select_official_ruleset(
+        &mut self,
+        session: &mut MatchSession,
+        pin: crate::rules::room_inis::OfficialRuleset,
+    ) -> Result<()> {
+        let changed = session.official_ruleset() != Some(&pin);
+        session.select_official_ruleset(pin)?;
+        if changed {
+            // Even a return to the same map between polls must verify the newly selected rules.
+            self.key = None;
+            self.transfer = None;
+        }
+        Ok(())
+    }
+
     pub(super) fn current_verified(&self, session: &MatchSession, wol: Option<&WolVisit>) -> bool {
         self.complete && self.matches_selection(session, wol)
     }
@@ -1467,7 +1482,7 @@ mod tests {
 
     #[test]
     fn a_guest_with_the_map_waits_to_accept_while_the_rules_cache_is_being_checked() {
-        let (mut session, _) = battle_room(false);
+        let (mut session, pin) = battle_room(false);
         let local = session.network_setup().unwrap().local_player_index;
         let metadata = crate::app::match_runtime::session::NetworkMapMetadata {
             display_name: "Test map".into(),
@@ -1498,7 +1513,9 @@ mod tests {
         assert!(super::super::requests::local_choices_match(
             &session, &accepted
         ));
-        service.room.accepted_options = Some(accepted);
+        service.room.accepted_event = Some(serde_json::json!({
+            "options": accepted, "revision": 1, "official_ruleset": pin
+        }));
         service.maps.transfer = Some(Transfer {
             in_flight: true,
             ..download(TransferResource::Rules)
@@ -1547,6 +1564,101 @@ mod tests {
             .verify_download(replacement.as_bytes(), &ffa.override_file)
             .unwrap();
         session.accept_room_inis(Arc::new(pack)).unwrap();
+    }
+
+    #[test]
+    fn returning_to_the_confirmed_mode_after_a_refused_change_recovers_without_an_options_event() {
+        let (mut session, pin) = battle_room(true);
+        let (mut service, input, _) = super::super::completion_tests::control_service(None);
+        let mut options: super::super::wire::Options = serde_json::from_value(
+            crate::test_fixture::json("tests/fixtures/lobby/options.json")["rooms"]["cooperative"]
+                .clone(),
+        )
+        .unwrap();
+        options.launch = session.network_setup().unwrap().clone();
+        options.cooperative_campaign = None;
+        let battle = options.launch.mode.clone();
+        let file = options.launch.selected_map_file.clone().unwrap();
+        let accepted = super::super::canonical_options(&options).unwrap();
+        let event =
+            serde_json::json!({"options": accepted, "revision": 4, "official_ruleset": pin});
+        service.room.accepted_event = Some(event.clone());
+        service.revision = 4;
+        let fixture = crate::test_fixture::json("tests/fixtures/lobby/official_ruleset.json");
+        let bytes = fixture["pack"].as_str().unwrap().as_bytes();
+        let pack = Arc::new(pin.verify_download(bytes, &battle.override_file).unwrap());
+        session.accept_room_inis(pack.clone()).unwrap();
+        let previous_key = || Key {
+            host: true,
+            rules: Some(pin.manifest()),
+            room: "room".into(),
+            digest: options.map_metadata.source_sha256.clone(),
+            total: shared_maps::transfer_length(&options.map_metadata).unwrap(),
+            effective_digest: options.map_metadata.effective_digest.clone(),
+            random: None,
+        };
+        service.maps.select_map(previous_key(), false);
+        service.maps.complete = true;
+        let publication = || match input.try_recv().unwrap() {
+            http::Request::Command {
+                id,
+                operation: "options",
+                ..
+            } => id,
+            _ => panic!("expected room options"),
+        };
+        let ffa = crate::skirmish_launch::SkirmishLaunchMode::stock(2).unwrap();
+        session
+            .select_network_map(ffa.clone(), file.clone(), 8)
+            .unwrap();
+        let mut other = options.clone();
+        other.launch.mode = ffa;
+        service.publish_room_options(other);
+        let refused = publication();
+        service.note_room_options_failure(refused, http::CommandFailure::Retryable, Instant::now());
+
+        // The lobby canonicalizes these flags before comparing settings.
+        let mut local_battle = battle.clone();
+        local_battle.allies_allowed = !battle.allies_allowed;
+        session
+            .select_network_map(local_battle.clone(), file, 8)
+            .unwrap();
+        let mut returned = options.clone();
+        returned.launch.mode = local_battle;
+        service.publish_room_options(returned);
+        let acknowledged = publication();
+        assert!(
+            service
+                .complete_room_publication(refused, &session)
+                .is_none()
+        );
+        assert!(session.official_ruleset().is_none());
+        let recovered = service
+            .complete_room_publication(acknowledged, &session)
+            .unwrap();
+        assert_eq!(recovered, event);
+        let confirmed: super::super::wire::OptionsEvent =
+            serde_json::from_value(recovered).unwrap();
+        session
+            .apply_published_mode(&confirmed.options.launch.mode)
+            .unwrap();
+        service
+            .maps
+            .select_official_ruleset(&mut session, confirmed.official_ruleset)
+            .unwrap();
+        assert_eq!(session.official_ruleset(), Some(&pin));
+        assert_eq!(session.network_setup().unwrap().mode, battle);
+        assert!(session.verified_room_inis().is_none());
+        assert!(service.maps.select_map(previous_key(), false));
+        assert_eq!(service.maps.next_resource, Some(TransferResource::Rules));
+        assert!(!service.maps.complete);
+        session.accept_room_inis(pack).unwrap();
+        service.publish_room_options(options);
+        assert!(
+            service
+                .complete_room_publication(publication(), &session)
+                .is_none()
+        );
     }
 
     #[test]

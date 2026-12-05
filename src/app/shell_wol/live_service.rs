@@ -528,8 +528,8 @@ impl RetryingCommand {
 /// each start it afresh.
 #[derive(Default)]
 struct RoomAgreement {
-    /// Canonical received options only; MatchSession remains the editable owner.
-    accepted_options: Option<Value>,
+    /// Latest lobby options event, including its revision and official rules pin.
+    accepted_event: Option<Value>,
     /// The latest ordinary host publication. A legacy refusal may only change
     /// the editable room while this exact snapshot is still current.
     published_options: Option<RetryingCommand>,
@@ -539,6 +539,10 @@ struct RoomAgreement {
 }
 
 impl RoomAgreement {
+    fn accepted_options(&self) -> Option<&Value> {
+        self.accepted_event.as_ref()?.get("options")
+    }
+
     /// This game is done with the room before its `channel_left`: its
     /// publication and choices wait for no answer. The accepted options
     /// stay, so a late options echo still compares with them.

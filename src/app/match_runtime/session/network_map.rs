@@ -273,13 +273,9 @@ impl MatchSession {
         // session as it was.
         let mut candidate = self.clone();
         if candidate.official_ruleset().is_some()
-            && candidate.network_setup().is_some_and(|setup| {
-                setup.mode.id != mode.id
-                    || !setup
-                        .mode
-                        .override_file
-                        .eq_ignore_ascii_case(&mode.override_file)
-            })
+            && candidate
+                .network_setup()
+                .is_some_and(|setup| !setup.mode.same_rules_entry(&mode))
         {
             // The lobby will pin the new mode when it echoes the host's options.
             candidate.replace_room_manifest(None)?;

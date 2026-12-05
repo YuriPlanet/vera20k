@@ -890,10 +890,7 @@ impl MatchSession {
             // Authored online starts publish and freeze the stock Battle mode.
             *local = published.clone();
         } else if local.id == published.id {
-            local.allies_allowed = published.allies_allowed;
-            local.must_ally = published.must_ally;
-            local.map_filter.clone_from(&published.map_filter);
-            local.random_maps_allowed = published.random_maps_allowed;
+            local.apply_official_settings(published);
         }
         Ok(())
     }
