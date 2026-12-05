@@ -63,6 +63,7 @@ internal class TouchHud(
     private var renderedPanel: Panel? = null
     private var renderedTab = -1
     private var drawerRequiredWidth = 0
+    private var flashing = false
     private var tabDesiredWidth = 0
     private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = 13f * resources.displayMetrics.scaledDensity
@@ -188,6 +189,8 @@ internal class TouchHud(
                 (panel == Panel.Build || panel == Panel.Powers)
             ) {
                 panel?.let(::renderPanel)
+            } else if (flashing) {
+                render()
             }
             main.postDelayed(
                 this,
@@ -608,6 +611,9 @@ internal class TouchHud(
         sell.show(!observer)
         repair.background = hudBackground(if (state.optBoolean("repair")) ActiveColor else PanelColor)
         sell.background = hudBackground(if (state.optBoolean("sell")) ActiveColor else PanelColor)
+        val factoryReady = state.optBoolean("factoryReady")
+        val superReady = state.optBoolean("superReady")
+        flashing = factoryReady || superReady
         build.show(!observer)
         orders.show(!observer)
         teams.show(!observer)
@@ -615,10 +621,29 @@ internal class TouchHud(
         powers.show(state.optJSONArray("supers").objects().isNotEmpty() && !observer)
         val displayed = panel?.takeIf { !observer && !aiming }
         drawer.show(displayed != null)
+        val lit = flashLit()
         listOf(build, orders, teams, units, powers).forEachIndexed { i, button ->
-            button.background = hudBackground(if (displayed?.ordinal == i) ActiveColor else PanelColor)
+            val selected = displayed?.ordinal == i
+            val flash = when (i) {
+                0 -> factoryReady && displayed != Panel.Build
+                4 -> superReady && displayed != Panel.Powers
+                else -> false
+            }
+            button.background = hudBackground(
+                if (selected || (flash && lit)) ActiveColor else PanelColor,
+            )
         }
         if (displayed != null) renderPanel(displayed)
+        if (displayed == Panel.Build) {
+            val readyTabs = readyBuildTabs()
+            val lit = flashLit()
+            for (i in 0..1) {
+                val tab = tabs.getChildAt(i) as? ImageView ?: continue
+                val active = i == activeTab
+                val blink = readyTabs[i] && !active
+                tab.background = hudBackground(if (active || (blink && lit)) ActiveColor else PanelColor)
+            }
+        }
         renderInfo(state.optJSONObject("info").takeUnless { aiming })
         placeControls()
         if (!isLayoutRequested) {
@@ -822,8 +847,10 @@ internal class TouchHud(
             renderedPanel = panel
             renderedTab = activeTab
         }
+        val lit = flashLit()
         data.zip(rowViews).forEach { (row, view) ->
             view.bind(row, row.picture?.let(::picture))
+            view.setReadyBlink(row.ready, lit)
         }
         rememberDrawerWidth(data)
     }
@@ -833,6 +860,21 @@ internal class TouchHud(
      * drawer grow to it, up to the soft cap. Monotonic so paging or unlocking a
      * building never makes the drawer jump narrower.
      */
+    private fun readyBuildTabs(): BooleanArray {
+        val ready = BooleanArray(4)
+        state.optJSONArray("items")?.objects()?.forEach { item ->
+            if (item.optBoolean("ready")) {
+                val tab = item.optInt("tab", -1)
+                if (tab in ready.indices) ready[tab] = true
+            }
+        }
+        return ready
+    }
+
+    /** Fixed 1.33 s full cycle (0.665 s lit, 0.665 s idle), independent of sim speed. */
+    private fun flashLit(): Boolean =
+        (android.os.SystemClock.uptimeMillis() / 665L) % 2L == 0L
+
     private fun rememberDrawerWidth(rows: List<Row>) {
         var required = minOf(tabDesiredWidth, dp(DRAWER_SOFT_MAX_DP))
         for (row in rows) {
@@ -879,7 +921,8 @@ internal class TouchHud(
                 picture = id, progress = if (busy || hold) progress(item) else null,
                 enabled = item.optBoolean("enabled") || ready || busy || hold || count > 0,
                 tap = { command("cameo", "id" to id) },
-                hold = { command("cameo", "id" to id, "right" to true) })
+                hold = { command("cameo", "id" to id, "right" to true) },
+                ready = ready)
         }
 
     private fun orderRows(): List<Row> {
@@ -960,7 +1003,7 @@ internal class TouchHud(
         }
         Row(section, power.optString("name", section), hudContext.getString(status),
             picture = section, enabled = online && ready, progress = progress(power),
-            tap = { command("super", "section" to section) })
+            tap = { command("super", "section" to section) }, ready = ready)
     }
 
     private fun renderInfo(objectInfo: JSONObject?) {
@@ -1196,6 +1239,7 @@ internal data class Row(
     val key: String, val title: String, val detail: String = "", val picture: String? = null,
     val enabled: Boolean = true, val progress: Int? = null,
     val tap: (() -> Unit)? = null, val hold: (() -> Unit)? = null,
+    val ready: Boolean = false,
 )
 
 /** Reused while the game updates a queue so progress never steals a pending long press. */
@@ -1239,6 +1283,14 @@ internal class HudRow(context: Context) : LinearLayout(context) {
             true
         }
         applyPalette()
+    }
+
+    fun setReadyBlink(ready: Boolean, lit: Boolean) {
+        background = if (ready) {
+            hudBackground(if (lit) ActiveColor else PanelColor)
+        } else {
+            null
+        }
     }
 
     fun bind(row: Row, bitmap: Bitmap?) {
