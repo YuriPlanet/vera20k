@@ -42,6 +42,15 @@ or shared and rely on the runner's
 Give shared state one owner and keep simulation deterministic. Handle invalid
 external data gracefully and switch optional gameplay features on at runtime.
 
+Match `gamemd.exe` on player-visible rules, mechanics, and feel — not its
+execution strategy or exact intra-tick object (`LogicVector`) order. Prefer
+data-oriented, system-by-system parallel phases with deterministic deferred
+commits over preserving single-tick object interleaving; intra-pass reordering
+and one-tick cross-object visibility shifts are acceptable when player-visible
+rules and lifecycle invariants hold. Determinism means identical state across
+peers, platforms, and thread counts on the same build, not an unchanged state
+hash across refactors.
+
 Finish one player-visible gameplay chain per PR. Maintain a concise
 [checkpoint](.agents/skills/_shared/handoff.md) for sustained work.
 
