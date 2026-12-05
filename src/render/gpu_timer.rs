@@ -11,7 +11,7 @@
 //! submitted outside a frame's encoders, such as loading repaints.
 //!
 //! Apple GPUs take timestamps only at pass boundaries, and Metal writes none
-//! for a pass with no work (wgpu-hal 30.0.1 `metal/command.rs`, `enter_blit`;
+//! for a pass with no work (wgpu-hal 31.0.1 `metal/command.rs`, `enter_blit`;
 //! <https://github.com/gpuweb/gpuweb/issues/2046#issuecomment-1205793680>).
 //! Each mark is therefore a compute pass of one invocation that stores a word,
 //! with the timestamp at its end. A frame's timestamps resolve and map back
