@@ -160,6 +160,9 @@ const COMMANDER_ORDERS_AND_NPATCH_SIDES: u32 = 0x9528_E5DF;
 // The next writer stores the six manager tables in the snapshot envelope
 // instead of the entity caches, on top of the NPatch side features.
 const NPATCH_MANAGER_STORES: u32 = 0xA98C_3390;
+// The derelict branch used the same manager caches as the commander writer.
+const DERELICT_POWER_LATCH: u32 = 0xDF56_0DF7;
+const DERELICT_MANAGER_STORES: u32 = 0xE4D8_B70C;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -179,6 +182,8 @@ pub enum MigrationError {
     TrailingBytes,
     #[error("the older factory record contains an invalid completion flag")]
     InvalidFactoryCompletion,
+    #[error("the older save contains an invalid building power latch")]
+    InvalidBuildingPower,
     #[error("converted save edits overlap or overflow")]
     OverlappingEdits,
     #[error("entity {0} has an invalid saved map tunnel or path cursor")]
@@ -194,10 +199,10 @@ pub enum MigrationError {
 pub fn supports(header: &GameSnapshotHeader) -> bool {
     header.product_magic == SNAPSHOT_PRODUCT_MAGIC
         && header.envelope_version == MIGRATION_ENVELOPE_VERSION
-        && previous_layout(header.layout).is_some()
+        && (header.layout == NPATCH_MANAGER_STORES || previous_layout(header.layout).is_some())
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == NPATCH_MANAGER_STORES
+        && snapshot_layout() == DERELICT_MANAGER_STORES
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -1017,7 +1022,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         PHOBOS_INPUTS | COMMANDER_FACTORY_ORDERS => {
             &[NPATCH_SIDE_FIELDS, NPATCH_SIDE_EXTENSION_FLAG]
         }
-        NPATCH_SIDE_FEATURES | COMMANDER_ORDERS_AND_NPATCH_SIDES => &[],
+        NPATCH_SIDE_FEATURES | COMMANDER_ORDERS_AND_NPATCH_SIDES | DERELICT_POWER_LATCH => &[],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -1045,10 +1050,48 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_INPUTS
             | COMMANDER_FACTORY_ORDERS
             | COMMANDER_ORDERS_AND_NPATCH_SIDES
+            | DERELICT_POWER_LATCH
             | NPATCH_SIDE_FEATURES => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
+}
+
+fn validate_old_power_latches(snapshot: &GameSnapshot) -> Result<(), MigrationError> {
+    if snapshot
+        .sim
+        .substrate
+        .entities
+        .iter_sorted()
+        .any(|(_, entity)| entity.building.building_online.is_derelict())
+    {
+        return Err(MigrationError::InvalidBuildingPower);
+    }
+    Ok(())
+}
+
+fn migrate_manager_store_latch(
+    bytes: &mut [u8],
+    preamble: GameSnapshotPreamble,
+    target: u32,
+) -> Result<(), MigrationError> {
+    GameSnapshot::read_compatible_header(bytes)?;
+    // This writer already used the envelope tables. Its power bool takes
+    // the same byte as the new latch, so only the layout id changes.
+    let (mut snapshot, remainder): (GameSnapshot, _) =
+        save_codec::deserialize_with_remainder(bytes)?;
+    if !remainder.is_empty() {
+        return Err(MigrationError::TrailingBytes);
+    }
+    validate_old_power_latches(&snapshot)?;
+    GameSnapshot::validate_admitted(&mut snapshot)?;
+    snapshot.require_player_resources()?;
+    let header = save_codec::serialize(&GameSnapshotPreamble {
+        layout: target,
+        ..preamble
+    })?;
+    bytes[..header.len()].copy_from_slice(&header);
+    Ok(())
 }
 
 /// Decode the entire historical world, then publish only the audited wire
@@ -1061,7 +1104,8 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     // from its own bytes, so drop that state before this decode can add to it.
     crate::sim::game_entity::clear_legacy_bomb_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != NPATCH_MANAGER_STORES {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != DERELICT_MANAGER_STORES
+    {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -1069,6 +1113,9 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     GameSnapshot::validate_version(preamble.envelope_version)?;
     if preamble.layout == target {
         return Err(MigrationError::AlreadyCurrent);
+    }
+    if preamble.layout == NPATCH_MANAGER_STORES {
+        return migrate_manager_store_latch(bytes, preamble, target);
     }
     let previous = previous_layout(preamble.layout)
         .ok_or(MigrationError::UnsupportedSource(preamble.layout))?;
@@ -1088,9 +1135,12 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
         if !remainder.is_empty() {
             return Err(MigrationError::TrailingBytes);
         }
+        if preamble.layout != DERELICT_POWER_LATCH {
+            validate_old_power_latches(&decoded)?;
+        }
         if !matches!(
             preamble.layout,
-            COMMANDER_FACTORY_ORDERS | COMMANDER_ORDERS_AND_NPATCH_SIDES
+            COMMANDER_FACTORY_ORDERS | COMMANDER_ORDERS_AND_NPATCH_SIDES | DERELICT_POWER_LATCH
         ) && decoded
             .sim
             .production
@@ -1242,7 +1292,24 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), NPATCH_MANAGER_STORES);
+        assert_eq!(snapshot_layout(), DERELICT_MANAGER_STORES);
+    }
+
+    #[test]
+    fn pre_derelict_manager_store_save_retains_the_original_world_bytes() {
+        crate::test_fixture::on_game_stack(|| {
+            let stored = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/main-manager-stores.sav",
+            );
+            let original = super::super::storage::decode(&stored).unwrap();
+            let preamble = GameSnapshot::read_preamble(&original).unwrap();
+            assert_eq!(preamble.layout, NPATCH_MANAGER_STORES);
+            let prefix = save_codec::serialize(&preamble).unwrap().len();
+            let mut converted = original.clone();
+            migrate(&mut converted).unwrap();
+            assert_eq!(&converted[prefix..], &original[prefix..]);
+            GameSnapshot::load_with_resources(&converted).unwrap();
+        });
     }
 
     #[test]
@@ -1256,7 +1323,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, NPATCH_MANAGER_STORES);
+            assert_eq!(migrated.layout, DERELICT_MANAGER_STORES);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -1319,7 +1386,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != NPATCH_MANAGER_STORES
+            || snapshot_layout() != DERELICT_MANAGER_STORES
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

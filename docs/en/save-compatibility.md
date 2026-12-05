@@ -148,6 +148,10 @@ control back. Layout `0x9528E5DF` also stores the NPatch side rules from
 layout `0xE1B26E8B`. Both earlier layouts can resume their original factory
 orders and progress.
 
+Layout `0xE4D8B70C` combines the random-map derelict marker from `0xDF560DF7`
+with the manager tables from `0xA98C3390`. Both layouts can be converted. Earlier saves keep their original online or offline setting when
+converted. Regenerating a map from its seed records its derelicts for capture.
+
 Run the menu and compatibility tests with this command.
 
 ```sh
