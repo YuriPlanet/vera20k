@@ -617,17 +617,56 @@ fn think(
     // With money to spare (or under `SmartMacro=` once economy and defense are
     // online), the radar, battle lab and economy multipliers go ahead of
     // refineries past the first ones. Under `SmartMacro=`, the first war
-    // factory always precedes a second refinery so vehicle and harvester
-    // production come online without delay.
+    // factory precedes a second refinery; once it is chosen or under
+    // construction, the second refinery immediately moves ahead of defenses.
+    let war_factory_in_production = tuning.smart_macro
+        && factories.war_factories == 0
+        && (sim
+            .production
+            .factories()
+            .iter_insertion_ordered()
+            .into_iter()
+            .filter(|factory| {
+                factory.owner() == owner
+                    && factory.category() == crate::sim::production::ProductionCategory::Building
+            })
+            .any(|factory| {
+                factory
+                    .object()
+                    .and_then(|object| sim.interner.object_type(object.type_id, rules))
+                    .is_some_and(|ty| {
+                        rules
+                            .build_weapons_types
+                            .iter()
+                            .any(|id| id.eq_ignore_ascii_case(&ty.id))
+                    })
+            })
+            || sim
+                .houses
+                .get(&owner)
+                .and_then(|house| rules.building_type_at(house.ai_production().building_choice()))
+                .is_some_and(|ty| {
+                    rules
+                        .build_weapons_types
+                        .iter()
+                        .any(|id| id.eq_ignore_ascii_case(&ty.id))
+                }));
     let first_war_factory = || {
-        if tuning.smart_macro && refineries >= 1 && factories.war_factories == 0 {
+        if tuning.smart_macro
+            && refineries >= 1
+            && factories.war_factories == 0
+            && !war_factory_in_production
+        {
             wanted_from(sim, rules, &view, &rules.build_weapons_types)
         } else {
             None
         }
     };
     let refinery = || {
-        let target = if tuning.smart_macro && factories.war_factories == 0 {
+        let target = if tuning.smart_macro
+            && factories.war_factories == 0
+            && !war_factory_in_production
+        {
             1
         } else {
             refinery_target

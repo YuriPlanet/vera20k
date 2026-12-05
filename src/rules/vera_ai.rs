@@ -261,7 +261,7 @@ impl Default for BrainTuning {
             base_radius: 13,
             attack_percent: 140,
             min_attack_value: 6000,
-            full_attack_value: 45000,
+            full_attack_value: 24000,
             full_attack_percent: 85,
             retreat_percent: 170,
             defend_percent: 150,

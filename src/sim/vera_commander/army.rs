@@ -2906,6 +2906,11 @@ fn gather(
                 && odds >= need(i64::from(tuning.attack_percent)))
                 || (force.value >= i64::from(tuning.full_attack_value)
                     && odds >= need(i64::from(tuning.full_attack_percent)))
+                || (tuning.group_forces
+                    && gathered >= gather_frames
+                    && force.value >= i64::from(tuning.full_attack_value)
+                    && force.value >= enemy_units.value * 2
+                    && raw_odds >= 50)
                 || (gathered >= gather_frames
                     && odds >= need(100)
                     && force.value >= i64::from(tuning.min_attack_value) / 2));
@@ -3995,7 +4000,25 @@ fn keep_guard(
         return Vec::new();
     }
     let most = force_of(group, profiles).value * GUARD_MOST_PERCENT / 100;
-    let want = (state.raid * i64::from(tuning.guard_percent) / 100).min(most);
+    let effective_raid = if tuning.group_forces {
+        let defense_radius = tuning.base_radius * 3;
+        let home_defenses: Vec<&Own> = view
+            .own
+            .iter()
+            .filter(|object| {
+                object.kind == Kind::Defense
+                    && distance_sq(object.cell, view.base_center)
+                        <= defense_radius * defense_radius
+            })
+            .collect();
+        (state.raid - force_of(&home_defenses, profiles).value / 2).max(0)
+    } else {
+        state.raid
+    };
+    let want = (effective_raid * i64::from(tuning.guard_percent) / 100).min(most);
+    if want <= 0 {
+        return Vec::new();
+    }
     let mut home: Vec<&Own> = group
         .iter()
         .copied()

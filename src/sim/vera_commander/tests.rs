@@ -1555,6 +1555,32 @@ fn smart_macro_prioritizes_first_war_factory_before_second_refinery() {
         "SmartMacro=yes should build the 1st War Factory before a 2nd Refinery"
     );
 
+    // Once NAWEAP is actively building, SmartMacro immediately stages the 2nd Refinery ahead of defenses.
+    let naweap_id = sim.interner.get("NAWEAP").unwrap();
+    sim.production.factories_mut().test_enqueue_kernel(
+        owner,
+        crate::sim::production::ProductionCategory::Building,
+        naweap_id,
+        1,
+        2000,
+    );
+    let mut staged_state = CommanderState::default();
+    think(
+        &sim,
+        &rules,
+        &profiles,
+        &smart_tuning,
+        owner,
+        &mut staged_state,
+        Dice::new(1),
+        true,
+    );
+    assert_eq!(
+        staged_state.wanted_building,
+        Some(narefn_idx),
+        "once War Factory #1 is building, SmartMacro should immediately stage Refinery #2"
+    );
+
     let mut legacy_state = CommanderState::default();
     let legacy_tuning = BrainTuning {
         smart_macro: false,

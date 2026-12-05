@@ -827,3 +827,73 @@ fn smart_macro_caps_hidden_enemy_and_avoids_late_game_phantom_army() {
         early_hidden.value
     );
 }
+
+#[test]
+fn group_forces_keep_guard_credits_standing_base_defenses() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [BuildingTypes]\n0=ATESLA\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [Warheads]\n0=AP\n\
+         [ATESLA]\nStrength=600\nCost=1500\nIsBaseDefense=yes\nPrimary=Prism\n\
+         [MTNK]\nStrength=300\nCost=700\nSpeed=6\nPrimary=Cannon\n\
+         [Prism]\nDamage=120\nROF=60\nRange=8\nWarhead=AP\nProjectile=SHELL\n\
+         [Cannon]\nDamage=65\nROF=60\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 5);
+    sim.intern_rule_type_ids(&rules);
+    let profiles = Profiles::new(&sim.interner, &rules);
+    let mtnk = sim.interner.get("MTNK").unwrap();
+    let atesla = sim.interner.get("ATESLA").unwrap();
+
+    let mut own: Vec<Own> = (1..=10u64)
+        .map(|id| Own {
+            type_id: mtnk,
+            kind: Kind::Vehicle,
+            hp: 300,
+            category: EntityCategory::Unit,
+            ..engineer_at(id, (10 + id as u16, 10))
+        })
+        .collect();
+    // 6 Prism Towers ($9,000) standing in base => half ($4,500) covers a $4,000 raid.
+    for i in 0..6u64 {
+        own.push(Own {
+            type_id: atesla,
+            kind: Kind::Defense,
+            hp: 600,
+            category: EntityCategory::Structure,
+            ..engineer_at(100 + i, (10 + i as u16, 12))
+        });
+    }
+    let group: Vec<&Own> = own.iter().filter(|u| u.kind == Kind::Vehicle).collect();
+    let view = huts_view(20_000, own.clone(), Vec::new());
+    let mut state = ArmyState::default();
+    state.raid = 4_000;
+    state.raid_frame = 19_500;
+
+    let legacy_tuning = BrainTuning {
+        group_forces: false,
+        ..BrainTuning::default()
+    };
+    let legacy_guard = keep_guard(&view, &profiles, &legacy_tuning, &state, &group);
+    assert!(
+        !legacy_guard.is_empty(),
+        "legacy keep_guard ignores standing base defenses and holds units back"
+    );
+
+    let grouped_tuning = BrainTuning {
+        group_forces: true,
+        ..BrainTuning::default()
+    };
+    let grouped_guard = keep_guard(&view, &profiles, &grouped_tuning, &state, &group);
+    assert!(
+        grouped_guard.is_empty(),
+        "GroupForces=yes should credit standing base defenses so fortified bases commit their full army, got {:?}",
+        grouped_guard
+    );
+}
