@@ -14,8 +14,8 @@
 //! switches the least expendable back on while the surplus covers them.
 //!
 //! Scenario draws: none. Each switch is `GoOffline @ 0x00452360` /
-//! `GoOnline @ 0x00452260` ([`Simulation::go_building_offline`],
-//! [`Simulation::go_building_online`]), which invalidate the House power.
+//! `GoOnline @ 0x00452260` ([`set_building_offline`],
+//! [`set_building_online`]), which invalidate the House power.
 
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;

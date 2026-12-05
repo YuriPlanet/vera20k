@@ -262,6 +262,8 @@ fn stock_airburst_reads_live_source_and_requires_a_represented_parent() {
             ..request
         },
     );
+    assert!(world.substrate.call_follow_ups.is_empty());
+    world.apply_call_follow_ups_for_test(&rules);
     assert_eq!(world.projectiles.iter().count(), before);
     assert_eq!(world.scenario_rng.native_state_hex(), rng);
 }

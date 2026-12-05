@@ -95,7 +95,6 @@ impl Simulation {
         match category {
             EntityCategory::Structure if all => {
                 // Shared BuildingDetach44EBF0 production prelude.
-                // Test composite: `production::detach_building_production`.
                 crate::sim::production::detach_building_factory(
                     &mut self.substrate.call_follow_ups,
                     &self.production,

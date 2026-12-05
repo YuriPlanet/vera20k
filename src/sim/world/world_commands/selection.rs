@@ -540,7 +540,7 @@ impl Simulation {
     /// or passive house's object while the selection-voice latch
     /// `0x00822CF2` is set (`0x006FBFE9..0x006FC018`), VoiceSelect (vt+0x360)
     /// through [`Self::selection_voice_request`]; last, the planning-node add
-    /// (`0x006FC020`, [`Self::planning_select_tail_node`]), which in the local
+    /// (`0x006FC020`, `PlanningState::begin_select_expansion`), which in the local
     /// player's Planning Mode Selects this object's tail-node partners
     /// through this same function. A passenger or parasite keeps its path
     /// through Limbo, so a reselected escapee or released parasite pulls in
@@ -576,7 +576,7 @@ impl Simulation {
 /// or passive house's object while the selection-voice latch
 /// `0x00822CF2` is set (`0x006FBFE9..0x006FC018`), VoiceSelect (vt+0x360)
 /// through [`Self::selection_voice_request`]; last, the planning-node add
-/// (`0x006FC020`, [`Self::planning_select_tail_node`]), which in the local
+/// (`0x006FC020`, `PlanningState::begin_select_expansion`), which in the local
 /// player's Planning Mode Selects this object's tail-node partners
 /// through this same function. A passenger or parasite keeps its path
 /// through Limbo, so a reselected escapee or released parasite pulls in

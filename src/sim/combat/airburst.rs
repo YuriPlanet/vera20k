@@ -15,7 +15,7 @@ use crate::sim::projectile::{ProjectileDetonation, ProjectilePayload, Projectile
 use crate::sim::rng::SimRng;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::ObjectSubstrate;
-#[cfg(all(test, tests_sim_combat_a_c))]
+#[cfg(all(test, tests_sim_combat_a_c, not(feature = "phobos")))]
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
 

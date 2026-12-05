@@ -878,7 +878,7 @@ pub(super) fn finish_ares_launch(
     houses.request_house_tech_tree_recheck(owner);
 }
 
-/// Step 2 of [`ares_launch`]: CreateBullet (`0x0046B050`) over the
+/// Step 2 of [`begin_ares_launch`]: CreateBullet (`0x0046B050`) over the
 /// payload's BulletType, then SetWeaponType, PsiWarn and MoveTo. MoveTo
 /// (the Fire) is its last act: it waits for the caller as a
 /// [`CallFollowUp::AdmitBullet`] note.

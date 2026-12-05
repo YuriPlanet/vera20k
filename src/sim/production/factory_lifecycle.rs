@@ -1232,7 +1232,7 @@ impl ReadyFactoryObject {
     /// HousePlace4FB2C7 abandons only AFTER radio C4FB2AD. A consumed upgrade
     /// or wall still follows this tail; its pending object stays resolvable.
     /// The owner and request its caller passes to
-    /// [`cancel_production_for_owner`]: HousePlace4FB2C7 retains its original
+    /// [`cancel_production_notes`]: HousePlace4FB2C7 retains its original
     /// nonnegative index, and HouseAbandon's shared BuildCat0/NULL-held
     /// admission decides retention, including a consumed wall whose entity
     /// has already expired.
@@ -1849,7 +1849,7 @@ pub(in crate::sim) fn step_factories(
 /// type's kind (`HouseClass::GetPrimaryFactory @ 0x00500510` with build
 /// category 0, so a defense asks the Buildings factory; `0x006AA809..`),
 /// through the existing typed native event dispatcher and
-/// [`cancel_production_for_owner`]. Every event is decided before any runs.
+/// [`cancel_production_notes`]. Every event is decided before any runs.
 ///
 /// Local MainTick55DC9E -> ProcessCommandQueues647260 (55DE40) executes
 /// these events in the same binary-frame tail, before increment55DE7E.

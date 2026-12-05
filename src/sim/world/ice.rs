@@ -891,7 +891,7 @@ impl Simulation {
 /// arrival after the mission promotion: cracks or breaks the ice tile at
 /// `id`'s cell and leaves Break_Ice's occupant passes as notes for the
 /// caller, which then drains, sinks `id` if broken, and finishes via
-/// [`Self::finish_explosion_ice`].
+/// [`Simulation::finish_explosion_ice`].
 pub(crate) fn unit_arrival_ice_start(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,

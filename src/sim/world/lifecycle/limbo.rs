@@ -211,7 +211,6 @@ impl Simulation {
             .get(stable_id)
             .is_some_and(|entity| entity.category() == EntityCategory::Structure)
         {
-            // Test composite: `production::detach_building_production`.
             crate::sim::production::detach_building_factory(
                 &mut self.substrate.call_follow_ups,
                 &self.production,

@@ -3283,7 +3283,7 @@ fn sync_building_charges(
     }
 }
 
-/// One instance's outcome in [`update_owned_supers`]'s hold pass.
+/// One instance's outcome in [`begin_owned_supers_walk`]'s hold pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SuperHold {
     Unchanged,
