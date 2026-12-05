@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-本页介绍 NPatch 的功能路径，并索引 NPExt 缺陷修复链。总开关、存档与联网行为、原始项目及跨扩展规则见 [NPatch 兼容性](npatch.md)。
+本页介绍 NPatch 的功能路径（含无 Ares 时的额外阵营），并索引 NPExt 缺陷修复链。总开关、存档与联网行为、原始项目及跨扩展规则见 [NPatch 兼容性](npatch.md)。
 
 ## 功能路径
 
@@ -25,6 +25,63 @@ NPSE 的海军载具选择沿用既有的机动选择所有者。House Update �
 `[General] DisableParallelAIQueues=` 默认为否；该键会开启 NPatch。NPatch Extended（ext173）把同一全局开关写作 `DisableAIParallelProduction=`（「是否应阻止 AI 工厂『克隆』单位」）。ext173 的 `ReadGeneral` 钩子到达 `0xC2BDDA..0xC2BDE7` 处的读取器，写入 `Rules+0x640`，紧挨着 `Rules+0x641` 处的 `EnableAIBuildLimitation`；`0xC2D482` 管控同样的五个计数器。VERA 先读 NPSE 名称，缺失或无法解析时回落到 ext173 名称。[PR #2877](https://github.com/YuriPlanet/vera20k/pull/2877) 讨论的 2022 年前后修订版按类型设置该名称；这里只查 `[General]`，因此类型节里的键会保持未读，而不会驱动这个全局开关。NPSE 原生读取器保留当前字节（`0xC30303..0xC3031A`）；Rules 构造函数把它清零（`0x66569B`）。为「是」时，Factory_AI 在兼容、分配与建造之前（`0xC2F07C`）预留五个房屋生产计数器之一：飞机、陆地载具、海军载具、步兵和建筑。只有载具会按 `Naval=` 拆分。既有的房屋 AI 生产所有者会保存并哈希这些计数器。
 
 机动出口在其原生类别准入前缀处释放，之后放置失败也不会留下残留；建筑在成功 Unlimbo 后释放（`0xC33940`、`0xC2F184`、`0xC2F1A3`）。放弃会在退款前释放被持有对象的房屋（`0xC2EFB4`）。失败的启动与 PointerExpired 保留其预留。释放与开关无关，并把有符号负数计数钳到零，与原始钩子一致。
+
+## 无 Ares 时的额外阵营
+
+`[Sides]` 已注册第四及之后的阵营；国家的 `Side=` 选择它。NPatch 开启而 Ares 关闭时，VERA 从 Side 3 开始读取同一个 Ares 每阵营节。节名就是 `[Sides]` 的键（`[Fourth]`、`[Fifth]`……），字段使用 Ares 原名：
+
+```ini
+[Sides]
+...
+Fourth=x
+Fifth=y
+
+[Fourth]
+Crew=PLA
+Engineer=PLAENG
+Technician=PLATECH
+DefaultDisguise=PLA
+SurvivorDivisor=100
+AI.BaseDefenses=FACAN,FASAM
+AI.BaseDefenseCounts=25,22,6
+ParaDrop.Types=PLA
+ParaDrop.Num=8
+EVA.Tag=...
+Sidebar.MixFileIndex=4
+CampaignScore.Background=...
+CampaignScore.Name=...
+CampaignScore.Transmission=...
+CampaignScore.Score=...
+MultiplayerScore.Background=...
+MultiplayerScore.Name=...
+MultiplayerScore.Sidebar=...
+MultiplayerScore.Palette=...
+ToolTipColor=...
+MessageTextColor=...
+
+[Fifth]
+Crew=...
+Sidebar.MixFileIndex=5
+```
+
+这些不是 NPatch 的别名：Ares 开启时按同样的键读取；两个扩展都关闭时一个也不读，保留原版路径。`Sidebar.MixFileIndex=4` 加载 `sidec04.mix`，`5` 加载 `sidec05.mix`，以此类推；未写时使用该阵营的初始化值（Side 3 及之后为尤里行）。不再有 NPatch 的 `Fourth*`、`FourthLoad`、`[Maximums] _StillUseYuriUI`、EVAMD `Fourth=`、S04/MP04 或 `sidec04` 默认回退；需要非原版文件或颜色时，在该阵营的 Ares 节里直接写对应键。
+
+`NPatch=yes`、启动设置 **On**，或任意一个 NPatch 专属键会开启额外阵营读取器。仅有 Ares SideExt 键不会开启 NPatch，因此 Ares mod 不会被误判为 NPatch。
+
+NPatch 只补 Ares 没有的选项：
+
+```ini
+[General]
+; 第三及之后的 Side 使用按索引的列表（Side 0/1 保留原版门）
+SideGateOne=,,YAGATE,FGATE,XGATE
+SideGateTwo=,,YAGATE,FGATE,XGATE
+OverlayWalls=2,26,243,250,6
+PlayableCountries=9
+```
+
+`OverlayWalls` 的第 N 项把 Side N 映射到它的墙覆盖物；缺项保留原版 GAWALL、NAWALL、尤里墙和第四墙回退。同一列表也回答普通墙体查询与火花碰撞。`SideGateOne/Two` 是按 Side 索引的门列表：空的逗号位保留索引，因此 `SideGateOne=,,YAGATE,FGATE,XGATE` 把 `YAGATE` 放在 Side 2、`FGATE` 放在 Side 3、`XGATE` 放在 Side 4。门的覆盖物等于该 Side 的 `OverlayWalls` 项时，门才能站在自己房屋的墙上；对应覆盖物的受损墙可以重建。`PlayableCountries` 是 Random 抽取可到达的最高 Country 索引；缺省保留原版 `9`。它同时限制原版抽取和 NPatch 开启时的 Ares 加权抽取。这些键只属于 NPatch，出现即开启 NPatch；上面的额外阵营 Ares 键不会。
+
+没有 Ares 时，AIMD 的 `AITriggerTypes` 阵营标记沿用同一套 Ares 映射：标记 `N` 只接纳阵营索引 `N-1`，因此第四个标记接纳阵营 3；原版仍把 1-3 之外的标记视为不受限。存档会保留每个房屋的阵营索引；把第四及之后阵营的存档载入到分配阵营更少的规则时，会在房屋恢复前被拒绝，而不是越过重建的注册表去索引。
 
 ## 缺陷修复链（NPExt 变更日志）
 

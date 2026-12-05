@@ -38,9 +38,10 @@ map or mode can change.
 Without the global key, `rules::npatch_switch` decides per game from any key only an NPatch
 reader found (`VehicleParachute`, `DisableParallelAIQueues` or its ext173 name
 `DisableAIParallelProduction`, `EnableAIBuildLimitation`, a TechnoType's `AIBuildLimit=`,
-a BuildingType's `AIPlanningCount=`). Retail data holds none of them, so a retail game plays
-as gamemd. There is no build feature: a plain `cargo run` carries the code, and a mod that
-ships `NPatch=yes` or NPatch keys plays NPatch.
+a BuildingType's `AIPlanningCount=`, `OverlayWalls`, `PlayableCountries`, and
+`SideGateOne/Two`). Retail data holds none of them, so a retail game plays as gamemd.
+There is no build feature: a plain `cargo run` carries the code, and a mod that ships
+`NPatch=yes` or NPatch keys plays NPatch.
 
 The older automatic example remains valid:
 
@@ -59,11 +60,13 @@ lists each layout).
 ## Features
 
 The feature paths are on [NPatch features and NPExt fixes](npatch-features.md),
-which also indexes the NPExt bug-fix chains by behavior.
+which also covers extra sides without Ares and indexes the NPExt bug-fix chains by behavior.
 
 - `VehicleParachute=` chooses the canopy for airdropped non-infantry.
 - `AIPlanningCount=`, `AIBuildLimit=`, `EnableAIBuildLimitation=` and
   `DisableParallelAIQueues=` cover AI planning, production limits and queues.
+- `[Sides]`, `SideGateOne/Two`, `OverlayWalls` and `PlayableCountries` cover
+  extra sides without Ares.
 - The NPExt bug-fix chains are indexed by behavior, from Rules reads to
   scenario lifetime.
 
@@ -106,6 +109,12 @@ capability already owns. When two extensions touch the same native site, one of 
 precedence and the other keeps its own owner — the Phobos radiation activation replacing the retail
 one, with the retail substitution kept for builds that lack the capability, is the pattern to
 follow.
+
+There is one vocabulary for extra sides: the Ares per-Side section (`[Fourth]`, `[Fifth]`,
+...). NPatch turns on that reader for sides 3 and later when Ares is off, but defines no
+parallel `[General] Fourth*`, `[AI] FourthBaseDefenses=`, EVAMD `Fourth=` or `FourthLoad`
+set. Ares and NPatch therefore cannot disagree field by field: both read the same key, and
+the stock initialized value is the only fallback.
 
 The build capability is recorded per combination: a save from one combination cannot load in
 another, so a mixed build never reads a save written by a single-extension build. NPatch left

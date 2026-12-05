@@ -32,7 +32,10 @@ PRODUCERS = tuple('tools.projectile_oracle.' + name for name in (
      'tools.spatial_oracle.squid_grapple_light',
      'tools.spatial_oracle.flaming_guy',
      'tools.procedural_drawing_oracle.airstrike_beam',
-     'tools.storage_oracle.ini_crc')
+     'tools.storage_oracle.ini_crc') + tuple(
+    'tools.ra2_ai_oracle.' + path.stem
+    for path in sorted((ROOT / 'tools' / 'ra2_ai_oracle').glob('*.py'))
+    if path.stem not in ('__init__', 'emu', 'retail'))
 HELPERS = ('tools.native_slope', 'tools.projectile_oracle.collision_fixture',
            'tools.spatial_oracle.building_anim_translucency_setup',
            'tools.spatial_oracle.building_anim_detail_setup',

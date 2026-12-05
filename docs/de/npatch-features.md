@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Diese Seite beschreibt die NPatch-Funktionspfade und indexiert die NPExt-Fehlerbehebungs-Ketten. Hauptschalter, Speicher- und Netzwerkverhalten, Originalprojekt und Regeln zwischen Erweiterungen stehen in [NPatch-Kompatibilität](npatch.md).
+Diese Seite beschreibt die NPatch-Funktionspfade, einschließlich zusätzlicher Seiten ohne Ares, und indexiert die NPExt-Fehlerbehebungs-Ketten. Hauptschalter, Speicher- und Netzwerkverhalten, Originalprojekt und Regeln zwischen Erweiterungen stehen in [NPatch-Kompatibilität](npatch.md).
 
 ## Funktionspfade
 
@@ -25,6 +25,63 @@ Der alte `[General] EnableAIBuildLimitation=yes`-Schalter wendet den gleichen Ve
 `[General] DisableParallelAIQueues=` ist standardmäßig „Nein"; sein Schlüssel schaltet NPatch ein. NPatch Extended (ext173) schreibt denselben globalen Schalter `DisableAIParallelProduction=` („ob wir verhindern sollten, dass KI-Fabriken Einheiten ‚klonen'"). Der `ReadGeneral`-Hook von ext173 erreicht den Leser bei `0xC2BDDA..0xC2BDE7`, der `Rules+0x640` schreibt, unmittelbar vor `EnableAIBuildLimitation` bei `Rules+0x641`; `0xC2D482` steuert dieselben fünf Zähler. VERA liest zuerst den NPSE-Namen und wechselt zum ext173-Namen, wenn dieser fehlt oder nicht analysierbar ist. Die Revision aus der Zeit um 2022, die [PR #2877](https://github.com/YuriPlanet/vera20k/pull/2877) diskutiert, legt den Namen pro Typ fest; hier wird nur `[General]` herangezogen, sodass ein Schlüssel in einem Typabschnitt ungelesen bleibt, anstatt diesen globalen Schalter anzusteuern. Der native NPSE-Leser behält das aktuelle Byte (`0xC30303..0xC3031A`); der Rules-Konstruktor setzt es auf Null (`0x66569B`). Mit „Ja" reserviert Factory_AI einen von fünf Hausproduktionszählern vor Kompatibilität, Zuteilung und Bau (`0xC2F07C`): Flugzeuge, Landfahrzeuge, Marinefahrzeuge, Infanterie und Gebäude. Nur Fahrzeuge werden durch `Naval=` geteilt. Der bestehende Eigentümer der Haus-KI-Produktion speichert und hasht diese Zähler.
 
 Mobile Exits werden mit ihrem nativen Klassen-Zulassungspräfix freigegeben, bevor eine spätere Platzierung fehlschlagen kann; Gebäude werden nach erfolgreichem Unlimbo freigegeben (`0xC33940`, `0xC2F184`, `0xC2F1A3`). Abbruch gibt das Haus des gehaltenen Objekts vor der Rückerstattung frei (`0xC2EFB4`). Fehlgeschlagene Starts und PointerExpired behalten ihre Reservierung. Freigaben laufen unabhängig vom Schalter und klemmen vorzeichenbehaftete negative Zählungen auf Null, passend zu den ursprünglichen Hooks.
+
+## Zusätzliche Seiten ohne Ares
+
+`[Sides]` registriert bereits eine vierte und weitere Seiten; `Side=` eines Country wählt sie. Wenn NPatch läuft und Ares aus ist, liest VERA für jede Seite ab Index 3 denselben Ares-Abschnitt pro Seite. Der Abschnittsname ist der Schlüssel aus `[Sides]` (`[Fourth]`, `[Fifth]`, ...), und die Felder tragen die Ares-Namen:
+
+```ini
+[Sides]
+...
+Fourth=x
+Fifth=y
+
+[Fourth]
+Crew=PLA
+Engineer=PLAENG
+Technician=PLATECH
+DefaultDisguise=PLA
+SurvivorDivisor=100
+AI.BaseDefenses=FACAN,FASAM
+AI.BaseDefenseCounts=25,22,6
+ParaDrop.Types=PLA
+ParaDrop.Num=8
+EVA.Tag=...
+Sidebar.MixFileIndex=4
+CampaignScore.Background=...
+CampaignScore.Name=...
+CampaignScore.Transmission=...
+CampaignScore.Score=...
+MultiplayerScore.Background=...
+MultiplayerScore.Name=...
+MultiplayerScore.Sidebar=...
+MultiplayerScore.Palette=...
+ToolTipColor=...
+MessageTextColor=...
+
+[Fifth]
+Crew=...
+Sidebar.MixFileIndex=5
+```
+
+Das sind keine NPatch-Aliase: Ein Spiel mit Ares liest sie genauso, ein Spiel ohne beide Erweiterungen liest keine und behält die Stock-Pfade. `Sidebar.MixFileIndex=4` lädt `sidec04.mix`, `5` lädt `sidec05.mix` und so weiter; ohne den Schlüssel gilt der initialisierte Wert der Seite. Es gibt keine NPatch-Vorgaben für `Fourth*`, `FourthLoad`, `[Maximums] _StillUseYuriUI`, EVAMD `Fourth=`, S04/MP04 oder `sidec04`. Für eine andere Datei oder Farbe wird der Ares-Schlüssel direkt in den Abschnitt dieser Seite geschrieben.
+
+`NPatch=yes`, die Starteinstellung **On** oder ein NPatch-eigener Schlüssel aktiviert den Leser für zusätzliche Seiten. Die Ares-SideExt-Schlüssel allein schalten NPatch nicht ein; eine Ares-Mod wird also nicht als NPatch missverstanden.
+
+NPatch ergänzt nur die Optionen, die Ares nicht hat:
+
+```ini
+[General]
+; seitindizierte Listen für die dritte und weitere Seiten (Seiten 0/1 behalten Stock-Tore)
+SideGateOne=,,YAGATE,FGATE,XGATE
+SideGateTwo=,,YAGATE,FGATE,XGATE
+OverlayWalls=2,26,243,250,6
+PlayableCountries=9
+```
+
+`OverlayWalls` ordnet der Seite am selben Index ihr Wand-Overlay zu; fehlende Einträge behalten die Stock-Fallbacks GAWALL, NAWALL, Yuri-Wand und vierte Wand. Dieselbe Liste beantwortet auch normale Wandabfragen und Funkenkollisionen. `SideGateOne/Two` sind seitindizierte Torlisten: Eine leere Kommaposition behält den Index, `SideGateOne=,,YAGATE,FGATE,XGATE` legt also `YAGATE` auf Seite 2, `FGATE` auf Seite 3 und `XGATE` auf Seite 4. Ein Tor steht auf der Wand seines eigenen Hauses, wenn das Overlay dem `OverlayWalls`-Eintrag dieser Seite entspricht; eine beschädigte Wand des passenden Overlays darf wieder aufgebaut werden. `PlayableCountries` ist der höchste Country-Index, den eine Random-Ziehung erreichen darf; ohne ihn bleibt es beim Stock-Wert `9`. Er begrenzt die Stock-Ziehung und, während NPatch läuft, auch die gewichtete Ares-Ziehung. Diese Schlüssel sind NPatch-eigen, ihr Vorhandensein schaltet NPatch also ein; die Ares-Schlüssel der zusätzlichen Seiten oben tun das nicht.
+
+Ohne Ares verwendet ein AIMD-`AITriggerTypes`-Seitentoken dieselbe Ares-Zuordnung: Token `N` lässt nur Seitenindex `N-1` zu, das vierte Token also Seite 3; Stock behandelt Token außerhalb 1-3 weiterhin als uneingeschränkt. Ein Spielstand behält den Seitenindex jedes Hauses, und das Laden eines Spielstands mit vierter oder späterer Seite in Regeln mit weniger zugewiesenen Seiten wird vor der Wiederherstellung der Häuser abgelehnt, statt über die neu aufgebaute Registry hinaus zu indizieren.
 
 ## Fehlerbehebungs-Ketten (NPExt-Änderungsprotokoll)
 

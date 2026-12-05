@@ -5,169 +5,169 @@
   "files": {
     "en/npatch.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
-      "hash": "f68ff1790938a0f5b8fb343d4519c0491f4faf0d68ab57a76b6615153be3ff2b",
-      "updated": "2026-12-05T04:18:28Z",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "be1e2e84c13db3a00eafca44d45fa46f1099a125d7ba77089ba2b4763e045786",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "en/npatch-features.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
-      "hash": "df21447a4fffba63d32563d4d521e83e8a7cb55545002d329477add055717a70",
-      "updated": "2026-12-05T04:18:28Z",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "489d8645a4bd71241bee19135e10d6dd3462e3c5fc5f8d2f3b25b13863e1cd86",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "en/npatch-fixes-buildings.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
+      "note": "AI review after NPatch split and main merge",
       "hash": "595bd2f96d7b7b7d839cef743b5d833b634c7580c86faa7ed6ec6f29650347e6",
-      "updated": "2026-12-05T04:18:28Z",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "en/npatch-fixes-combat.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
+      "note": "AI review after NPatch split and main merge",
       "hash": "ed53e1b856e9da0f251fbef98dc49827c9b8a77c4291ebe211e27ce5a9017480",
-      "updated": "2026-12-05T04:18:28Z",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "en/npatch-fixes-movement-control.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
+      "note": "AI review after NPatch split and main merge",
       "hash": "65ce19acae2b2d44a3fbd99e834edede072bb0f86ca47fabd3900e972c5d393c",
-      "updated": "2026-12-05T04:18:28Z",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "en/npatch-fixes-rules-ai.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
+      "note": "AI review after NPatch split and main merge",
       "hash": "7b55d2a7b8fe1bb94d9fe965927bfce802a43df4d3fb3f72874f48d40a9ebf02",
-      "updated": "2026-12-05T04:18:28Z",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "en/npatch-fixes-ui.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
+      "note": "AI review after NPatch split and main merge",
       "hash": "d6db9988831a316ed8df2e30b5aa31d27a4a676f8973b6311ed5ddcdc61fb7c6",
-      "updated": "2026-12-05T04:18:28Z",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "zh-CN/npatch.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
-      "hash": "68966e97f578c2195dbbc950599e5cdb1834bd90e5f07920e91e8fb69770126c",
-      "updated": "2026-12-05T04:18:28Z",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "f07dfa9ae94f4d4954da389594cbeaecabd4cdb856b718548f8d0ab9f0d9cf8b",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "zh-CN/npatch-features.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
-      "hash": "9f4d05015477ce851cbcd59c54aec49208a5229916a4a8a4dbb927f28a272124",
-      "updated": "2026-12-05T04:18:28Z",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "e77a495433f82fc337227df242487a5a014add08269d2a096b1f08c5b0555673",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "zh-CN/npatch-fixes-buildings.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
+      "note": "AI review after NPatch split and main merge",
       "hash": "1a7578d99c1e142dc45b20a4627e6857bd6a5e0a7e3e68087b688b3b4c393f48",
-      "updated": "2026-12-05T04:18:28Z",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "zh-CN/npatch-fixes-combat.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
+      "note": "AI review after NPatch split and main merge",
       "hash": "3451a200c2eccfbd6c2307f070bb0f992d28f52427a467f5b31725d4e42b6bad",
-      "updated": "2026-12-05T04:18:28Z",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "zh-CN/npatch-fixes-movement-control.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
+      "note": "AI review after NPatch split and main merge",
       "hash": "c22a6df759dcda0d91c683b847adf6f64e6ec44b812f8927665ab64ee1841ff6",
-      "updated": "2026-12-05T04:18:28Z",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "zh-CN/npatch-fixes-rules-ai.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
+      "note": "AI review after NPatch split and main merge",
       "hash": "dc00ead460c9a67d126ad5f24b9203cb455020b2058b2ef7edbbf20ea117a917",
-      "updated": "2026-12-05T04:18:28Z",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "zh-CN/npatch-fixes-ui.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
+      "note": "AI review after NPatch split and main merge",
       "hash": "408a6ab71d59af7a5f6c26080f38fd67534f19d589e9bde07f7caf56b1b024cf",
-      "updated": "2026-12-05T04:18:28Z",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "de/npatch.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
-      "hash": "73b29ddb233cfbcdb184cdcc9cd6ac40351150417e1af09b539fe3f22df04538",
-      "updated": "2026-12-05T04:18:28Z",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "23ea2b6b53f77455b8b686e5db20075bad8ff3753eb0b324132b9dc9bcb736df",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "de/npatch-features.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
-      "hash": "53cb17e3b7a6ff34661648b9e34a51771bbf67149ddbc94a848e61c44427acb0",
-      "updated": "2026-12-05T04:18:28Z",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "2db678b97dde81cf0d963fa4f15d6b70029ee6971bf7052cb1366d43d748c001",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "de/npatch-fixes-buildings.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
+      "note": "AI review after NPatch split and main merge",
       "hash": "8bac126172033907f825a29c5d8e1715dfcf2dd31d25c790151fe99fdbcdad1d",
-      "updated": "2026-12-05T04:18:28Z",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "de/npatch-fixes-combat.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
+      "note": "AI review after NPatch split and main merge",
       "hash": "446f4cd5202b81678549a41e34678c5a1fe58d58b3e20d66b53eda99424647d0",
-      "updated": "2026-12-05T04:18:28Z",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "de/npatch-fixes-movement-control.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
+      "note": "AI review after NPatch split and main merge",
       "hash": "554997001d774441a923aedbae58c7a3e48aa42ea8f03d16fb9257b495568465",
-      "updated": "2026-12-05T04:18:28Z",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "de/npatch-fixes-rules-ai.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
+      "note": "AI review after NPatch split and main merge",
       "hash": "1e7f736c83f3f0a5baf4878ac71e494ca312dadea24a5bed19d6555b384c7b38",
-      "updated": "2026-12-05T04:18:28Z",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     },
     "de/npatch-fixes-ui.md": {
       "status": "ok",
-      "note": "AI review after NPatch split",
+      "note": "AI review after NPatch split and main merge",
       "hash": "103f6aea9f5e422664159a0ab0ec911f8a2cf9a878a47a1a39b052482e04c423",
-      "updated": "2026-12-05T04:18:28Z",
+      "updated": "2026-12-05T04:31:39Z",
       "ai": true,
       "human": false
     }

@@ -131,6 +131,7 @@ pub mod insignia_type;
 pub mod kratos_crawling_flh;
 pub mod kratos_freeze;
 pub mod kratos_switch;
+pub(crate) mod npatch_side_features;
 pub mod npatch_switch;
 #[cfg(feature = "phobos")]
 pub mod invulnerability_rules;
@@ -254,6 +255,8 @@ mod kratos_crawling_flh_tests;
 #[cfg(all(test, tests_rules_a_n))]
 mod kratos_switch_tests;
 #[cfg(all(test, tests_rules_a_n))]
+mod npatch_side_features_tests;
+#[cfg(all(test, tests_rules_a_n))]
 mod npatch_switch_tests;
 pub mod locomotor_type;
 pub mod mind_control_rules;
@@ -279,6 +282,7 @@ mod radial_indicator_tests;
 pub mod recoil;
 pub mod secret_lab;
 pub mod retail_sources;
+pub mod room_inis;
 pub mod rule_policy;
 pub(crate) mod rules_type_references;
 pub mod ruleset;

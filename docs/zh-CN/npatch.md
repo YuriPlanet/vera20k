@@ -23,7 +23,7 @@ NPatch=yes
 
 玩家的启动设置 `[VERA] NPatch=Auto|On|Off`（选项 → 游戏选项 → 扩展）是更强的外层答案，并从一次启动保留到下一次。**On** 启用所有 NPatch 功能与 NPExt 修复，连 `[General] NPatch=no` 也一并覆盖；**Off** 忽略总开关和所有功能键；**Auto** 沿用上面的数据答案。处理后的规则携带该设置，因此存档、回放和每个对端都会得到同一答案，实际生效的开关也纳入联网约定（`settings.npatch` 与 `settings.npatch_fixes`）；载入对局开始时还会比对地图或模式可能改变的 NPatch 答案。
 
-没有总开关时，`rules::npatch_switch` 按对局、依据任何一个只有 NPatch 读取器才会读到的键来判断（`VehicleParachute`、`DisableParallelAIQueues` 或其 ext173 名称 `DisableAIParallelProduction`、`EnableAIBuildLimitation`、某个 TechnoType 的 `AIBuildLimit=`、某个 BuildingType 的 `AIPlanningCount=`）。原版数据一个都不含，因此原版对局按 gamemd 运行。这里没有构建特性：直接 `cargo run` 就带有这段代码，随包提供 `NPatch=yes` 或 NPatch 键的 mod 就会按 NPatch 运行。
+没有总开关时，`rules::npatch_switch` 按对局、依据任何一个只有 NPatch 读取器才会读到的键来判断（`VehicleParachute`、`DisableParallelAIQueues` 或其 ext173 名称 `DisableAIParallelProduction`、`EnableAIBuildLimitation`、某个 TechnoType 的 `AIBuildLimit=`、某个 BuildingType 的 `AIPlanningCount=`、`OverlayWalls`、`PlayableCountries`、`SideGateOne/Two`）。原版数据一个都不含，因此原版对局按 gamemd 运行。这里没有构建特性：直接 `cargo run` 就带有这段代码，随包提供 `NPatch=yes` 或 NPatch 键的 mod 就会按 NPatch 运行。
 
 较早的自动示例依然有效：
 
@@ -42,6 +42,7 @@ DisableParallelAIQueues=no
 - `VehicleParachute=` 为空投的非步兵选择伞盖。
 - `AIPlanningCount=`、`AIBuildLimit=`、`EnableAIBuildLimitation=` 与
   `DisableParallelAIQueues=` 覆盖 AI 规划、生产上限与生产队列。
+- `[Sides]`、`SideGateOne/Two`、`OverlayWalls` 与 `PlayableCountries` 覆盖无 Ares 时的额外阵营。
 - NPExt 缺陷修复链按行为索引，涵盖规则读取到场景生命周期。
 
 ## 原始项目与作者

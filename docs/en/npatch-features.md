@@ -1,6 +1,6 @@
 # NPatch features and NPExt fixes
 
-This page documents the NPatch feature paths and indexes the NPExt bug-fix chains.
+This page documents the NPatch feature paths, including extra sides without Ares, and indexes the NPExt bug-fix chains.
 The master switch, save and network behavior, original project and
 cross-extension rules are in [NPatch compatibility](npatch.md).
 
@@ -60,6 +60,88 @@ can fail; buildings release after successful Unlimbo (`0xC33940`, `0xC2F184`,
 `0xC2F1A3`). Abandonment releases the held object's House before refund (`0xC2EFB4`).
 Failed starts and PointerExpired retain their reservation. Releases run independently
 of the switch and clamp signed negative counts to zero, matching the original hooks.
+
+## Extra sides without Ares
+
+`[Sides]` already registers a fourth and later Side; a Country's `Side=` selects it. While
+NPatch plays and Ares is off, VERA reads the same Ares per-Side section for every Side from
+index 3 on. The section name is the `[Sides]` key (`[Fourth]`, `[Fifth]`, ...), and the
+fields are Ares' own names:
+
+```ini
+[Sides]
+...
+Fourth=x
+Fifth=y
+
+[Fourth]
+Crew=PLA
+Engineer=PLAENG
+Technician=PLATECH
+DefaultDisguise=PLA
+SurvivorDivisor=100
+AI.BaseDefenses=FACAN,FASAM
+AI.BaseDefenseCounts=25,22,6
+ParaDrop.Types=PLA
+ParaDrop.Num=8
+EVA.Tag=...
+Sidebar.MixFileIndex=4
+CampaignScore.Background=...
+CampaignScore.Name=...
+CampaignScore.Transmission=...
+CampaignScore.Score=...
+MultiplayerScore.Background=...
+MultiplayerScore.Name=...
+MultiplayerScore.Sidebar=...
+MultiplayerScore.Palette=...
+ToolTipColor=...
+MessageTextColor=...
+
+[Fifth]
+Crew=...
+Sidebar.MixFileIndex=5
+```
+
+These are not NPatch aliases: a game with Ares reads them the same way, and a game with
+neither extension reads none and keeps the stock paths. `Sidebar.MixFileIndex=4` loads
+`sidec04.mix`, `5` loads `sidec05.mix`, and so on; a Side without it uses its initialized
+value. There are no NPatch `Fourth*`, `FourthLoad`, `[Maximums] _StillUseYuriUI`, EVAMD
+`Fourth=`, S04/MP04 or `sidec04` defaults. When a key is unset, the Ares initialized value
+remains (the Yuri row for sides 3 and later). Set the Ares key on that Side when a
+non-stock file or color is wanted.
+
+`NPatch=yes`, the launch setting **On**, or one of NPatch's own keys enables the extra-Side
+reader. The Ares SideExt keys alone do not turn NPatch on, so an Ares mod is not mistaken
+for NPatch.
+
+NPatch supplies the options Ares does not:
+
+```ini
+[General]
+; side-indexed lists for the third and later Sides (sides 0/1 keep stock gates)
+SideGateOne=,,YAGATE,FGATE,XGATE
+SideGateTwo=,,YAGATE,FGATE,XGATE
+OverlayWalls=2,26,243,250,6
+PlayableCountries=9
+```
+
+`OverlayWalls` entries map the Side at the same index to its wall overlay; missing entries
+keep the stock GAWALL, NAWALL, Yuri-wall and fourth-wall fallbacks. The same list also
+answers ordinary wall queries and spark collision. `SideGateOne/Two` are side-indexed gate
+lists: an empty comma slot keeps the index, so `SideGateOne=,,YAGATE,FGATE,XGATE` puts
+`YAGATE` on side 2, `FGATE` on side 3 and `XGATE` on side 4. A gate stands on its own
+house's wall when the overlay is that Side's `OverlayWalls` entry, and a damaged wall of the
+matching overlay may be rebuilt. `PlayableCountries` is the highest Country index a Random
+draw may reach; absent keeps the stock `9`. It caps the stock draw and, while NPatch plays,
+the Ares weighted draw too. These keys are NPatch-only, so their presence turns NPatch on;
+the extra-Side Ares keys above do not.
+
+Without Ares, an AIMD `AITriggerTypes` side token uses the same Ares mapping: token `N`
+admits only side index `N-1`, so the fourth token admits side 3; stock still treats tokens
+outside 1-3 as unrestricted. A save keeps each House's Side index, and loading a
+fourth-or-later Side save into rules with fewer allocated Sides is refused before Houses
+restore, instead of indexing past the rebuilt registry.
+
 
 ## Bug-fix chains (NPExt changelog)
 

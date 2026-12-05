@@ -12,9 +12,7 @@ use super::can_build::{check_build_limit, find_factory};
 use super::factory::{
     AbandonedObject, EnqueueOutcome, FactoryHolder, held_time_to_build, object_time_to_build,
 };
-use super::production_tech::{
-    factory_category_for_building, production_category_for_object, strip_keeps,
-};
+use super::production_tech::{factory_category_for_building, production_category_for_object};
 use super::production_types::ProductionCategory;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectCategory;
@@ -26,7 +24,6 @@ use crate::sim::cheats::debug_flags_for;
 use crate::sim::cheats::trainer_owner;
 use crate::sim::command::CommandRefusal;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::ext_modules::ExtModules;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -35,12 +32,10 @@ use crate::sim::movement::ground_pose::Position;
 use crate::sim::power_system::PowerStates;
 use crate::sim::production::ProductionState;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::LifecycleOutput;
-use crate::sim::world::TypeTechLevels;
 use crate::sim::world::cost_of;
 use crate::sim::world::encode_selected_production_record;
 use crate::sim::world::entity_object_type;
@@ -1591,7 +1586,7 @@ pub(in crate::sim) fn step_factories(
 /// `StripClass::Recalculate @ 0x006AA600` over the current player's builds.
 /// HouseClass::Update004F8440 (4F9265..4F92E2) admits the sidebar only for
 /// PlayerPtr; remote Houses still run their superweapon recheck. A type it no
-/// longer keeps ([`strip_keeps`]) sends ABANDON (event `0x10`) when it is its
+/// longer keeps ([`Simulation::strip_keeps`]) sends ABANDON (event `0x10`) when it is its
 /// category's active build, whose cameo holds the factory (`0x006AA7B6`),
 /// and ABANDON_ALL (event `0x2E`) when the house has a factory for the
 /// type's kind (`HouseClass::GetPrimaryFactory @ 0x00500510` with build
@@ -1615,19 +1610,14 @@ pub(in crate::sim) fn step_factories(
 /// recheck, as every other native +1FC writer does. Unpowered-factory cameo
 /// admission remains a separate existing gap.
 pub(in crate::sim) fn recalculate_strips(
-    entities: &EntityStore,
-    interner: &StringInterner,
-    type_tech_levels: &TypeTechLevels,
-    production: &ProductionState,
-    session: &ScenarioSession,
-    debug_tools: &DebugTools,
-    houses: &Houses,
-    triggers: &TriggerRuntime,
-    ext_modules: &ExtModules,
+    sim: &Simulation,
     rules: &RuleSet,
     owner: InternedId,
 ) -> Vec<crate::sim::command::CommandEnvelope> {
     use crate::sim::command::{CommandEnvelope, ProductionEvent};
+    let houses = &sim.houses;
+    let production = &sim.production;
+    let session = &sim.session;
     if !houses.get(&owner).is_some_and(|house| house.is_human()) {
         return Vec::new();
     }
@@ -1644,22 +1634,10 @@ pub(in crate::sim) fn recalculate_strips(
         let kind_factory = production.factories().view(owner, kind).is_some();
         for type_id in types {
             let object =
-                interner.object_type_in_category(type_id, category.object_category(), rules);
+                sim.interner
+                    .object_type_in_category(type_id, category.object_category(), rules);
             if let Some(object) = object
-                && !strip_keeps(
-                    entities,
-                    interner,
-                    type_tech_levels,
-                    production,
-                    session,
-                    debug_tools,
-                    houses,
-                    triggers,
-                    ext_modules,
-                    rules,
-                    owner,
-                    object,
-                )
+                && !sim.strip_keeps(rules, owner, object)
                 && let Some(selection) = super::ProductionSelection::for_type(rules, object)
             {
                 abandons.push((type_id, selection, active == Some(type_id), kind_factory));
@@ -1684,6 +1662,57 @@ pub(in crate::sim) fn recalculate_strips(
         }
     }
     events
+}
+
+/// A commander has no local sidebar to publish abandon records. At the same
+/// tech-tree recheck, settle its own rejected purchases on every peer. A
+/// scripted head or a successor that was promoted stays with its controller.
+pub(in crate::sim) fn recheck_commander_orders(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    effects: &mut FrameEffects<'_>,
+) {
+    let rejected: Vec<_> = sim
+        .production
+        .factories()
+        .holders_insertion_ordered()
+        .filter_map(|(holder, factory)| {
+            let FactoryHolder::House(house, category) = holder else {
+                return None;
+            };
+            if house != owner {
+                return None;
+            }
+            let order = factory.object().filter(|order| order.commander_order)?;
+            let product = order.entity_id?;
+            let ty = sim.interner.object_type_in_category(
+                order.type_id,
+                category.object_category(),
+                rules,
+            )?;
+            (!sim.strip_keeps(rules, owner, ty)).then_some((category, product))
+        })
+        .collect();
+    for (category, product) in rejected {
+        if sim
+            .production
+            .factories()
+            .view(owner, category)
+            .and_then(|factory| factory.object)
+            .and_then(|order| order.entity_id)
+            == Some(product)
+        {
+            cancel_production_for_owner(
+                sim,
+                rules,
+                owner,
+                ProductionCancellation::Category(category),
+                false,
+                effects,
+            );
+        }
+    }
 }
 
 /// `HouseClass::RecalcFactoryRates @ 0x004CA6E0`, called by the

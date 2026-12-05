@@ -408,6 +408,7 @@ pub(super) fn finish_sleep_check(
 pub(super) fn sleep_after_turn(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -434,6 +435,7 @@ pub(super) fn sleep_after_turn(
     let sleep = match entities.category_of(id) {
         Some(EntityCategory::Structure) => building_sleep(
             &*entities,
+            bombs,
             interner,
             session,
             object_custom_sounds,
@@ -444,6 +446,7 @@ pub(super) fn sleep_after_turn(
         Some(EntityCategory::Infantry) => infantry_sleep(
             occupancy,
             &*entities,
+            bombs,
             voxel_anims,
             interner,
             terrain_objects,
@@ -501,6 +504,7 @@ pub(super) fn extension_steps_unsorted(rules: &RuleSet) -> bool {
 /// note, or `None` to stay awake.
 fn building_sleep(
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     session: &ScenarioSession,
     object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
@@ -581,7 +585,7 @@ fn building_sleep(
         && entity.emp_remaining() == 0
         && !entity.needs_warp_ai()
         && !entity.temporal.is_warping_someone()
-        && entity.bomb().is_none()
+        && !bombs.has_bomb(id)
         && !entity.constructing_or_selling()
         && entity.building.pending_c4_detonation.pending().is_none()
         && entity.building.pending_building_fire.pending().is_none()
@@ -671,6 +675,7 @@ fn infantry_disturbed(
 fn infantry_sleep(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -706,7 +711,7 @@ fn infantry_sleep(
     let infantry = entity.infantry.as_ref()?;
     let leaf = entity.mission_leaf.as_infantry()?;
     let health = entity.health.current();
-    let idle = infantry_rests(entity, object)
+    let idle = infantry_rests(entity, object, bombs.has_bomb(id))
         && matches!(
             entity.mission.current().known(),
             Some(MissionType::Guard | MissionType::AreaGuard)
@@ -752,6 +757,7 @@ fn infantry_sleep(
     if super::techno_ai::passive_block_acts(
         occupancy,
         entities,
+        bombs,
         voxel_anims,
         interner,
         terrain_objects,
@@ -787,7 +793,11 @@ fn infantry_sleep(
 /// What a sleeping infantryman's turn finds off in its own state and type,
 /// as [`super::quiet_units::rests`] does for a Unit: no target or order, no
 /// idle frames, at Strength, nothing attached, no clock running.
-fn infantry_rests(entity: &crate::sim::game_entity::GameEntity, object: &ObjectType) -> bool {
+fn infantry_rests(
+    entity: &crate::sim::game_entity::GameEntity,
+    object: &ObjectType,
+    bombed: bool,
+) -> bool {
     object.idle_rate == 0
         && entity.attack_target.target().is_none()
         && entity.navigation.nav_com().is_none()
@@ -806,7 +816,7 @@ fn infantry_rests(entity: &crate::sim::game_entity::GameEntity, object: &ObjectT
         && entity.behind_anim().is_none()
         && !entity.is_falling_down()
         && !entity.falling_edge_pending()
-        && entity.bomb().is_none()
+        && !bombed
         && entity.slave_manager().is_none()
         && entity.capture_manager().is_none()
         && entity.spawn_manager().is_none()

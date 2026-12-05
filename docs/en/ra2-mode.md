@@ -29,6 +29,11 @@ A new profile starts in Yuri's Revenge.
   heals without limit; the Cloning Vats recycle infantry, as a Grinder does;
   computer players get the difficulty values Red Alert 2 has built in; and the
   health bars, rank and ammo pips use Red Alert 2's frames.
+- **Computer players.** They choose and count base defenses from their
+  weapons and cost, and plan their bases, as Red Alert 2's AI does. By default
+  they play [VERA AI](vera-ai.md#in-ra2-mode) on top of it. Set `[General] VeraAI=no`
+  in the match rules, or select Original AI for an offline match, to use Red
+  Alert 2's original AI.
 
 ## Online
 

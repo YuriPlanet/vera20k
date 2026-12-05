@@ -154,6 +154,7 @@ fn lockstep_subject_gate_refuses_an_unrecognized_native_opcode() {
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &sim.substrate.entities,
+        &sim.bombs,
         &sim.interner,
         &sim.session,
         &sim.houses,

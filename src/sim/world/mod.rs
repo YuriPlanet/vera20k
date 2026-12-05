@@ -1263,8 +1263,8 @@ pub struct Simulation {
     #[serde(default)]
     pub(crate) radiation: Forked<crate::sim::radiation::RadiationState>,
     /// `BombListClass`: authoritative carrier→BombClass records and the
-    /// BombVisible countdown, owned by `bomb`. Entity bomb boxes are derived
-    /// read/save caches; a load rebuilds this table from them.
+    /// BombVisible countdown, owned by `bomb`. Entity bomb boxes are no longer
+    /// retained; a load rebuilds this table from the saved records.
     #[serde(skip)]
     pub(crate) bombs: Forked<crate::sim::bomb::BombList>,
     /// The kamikaze tracker (`0x00ABC5F8`): missiles out of their launcher's
@@ -1693,6 +1693,7 @@ pub(crate) fn repair_zone_after_recalc(
 /// Wall map callbacks over the installed presentation and navigation owners.
 /// Native Cell expiry7258D0 has no Techno listener broadcast.
 pub(crate) struct SimulationWallRuntimeHost<'a> {
+    pub(crate) buildings: crate::sim::cell_kernel::WallBuildings<'a>,
     pub(crate) dirty_cells: &'a mut crate::sim::dirty_cells::DirtyCells,
     pub(crate) zone_grid: &'a mut Option<ZoneGrid>,
     pub(crate) path_grid: &'a mut Option<Arc<PathGrid>>,
@@ -1701,6 +1702,10 @@ pub(crate) struct SimulationWallRuntimeHost<'a> {
 }
 
 impl WallDamageTransactionHost for SimulationWallRuntimeHost<'_> {
+    fn wall_buildings(&self) -> Option<crate::sim::cell_kernel::WallBuildings<'_>> {
+        Some(self.buildings)
+    }
+
     fn dirty_step(&mut self, step: WallDirtyStep, packed_coord: (u16, u16)) {
         match step {
             WallDirtyStep::Tactical => self.dirty_cells.mark_tactical(packed_coord),

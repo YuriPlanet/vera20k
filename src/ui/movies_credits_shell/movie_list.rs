@@ -61,8 +61,16 @@ pub struct MovieListLayout {
 }
 
 pub fn compute_movie_list_layout(screen_w: u32, screen_h: u32) -> MovieListLayout {
+    compute_list_layout(&MOVIE_LIST_PAGE, screen_w, screen_h)
+}
+
+pub(crate) fn compute_list_layout(
+    page: &MenuPageSpec,
+    screen_w: u32,
+    screen_h: u32,
+) -> MovieListLayout {
     MovieListLayout {
-        page: menu_page::compute_layout(&MOVIE_LIST_PAGE, screen_w, screen_h),
+        page: menu_page::compute_layout(page, screen_w, screen_h),
         list: dlu_rect(80, 79, 266, 187),
         prompt: dlu_rect(80, 45, 266, 24),
     }
@@ -73,8 +81,16 @@ pub fn compute_movie_list_layout(screen_w: u32, screen_h: u32) -> MovieListLayou
 /// whole authored pixels to the middle of the space left of it. None in a
 /// window no wider than 4:3.
 pub fn compute_wide_movie_list_layout(screen_w: u32, screen_h: u32) -> Option<MovieListLayout> {
-    let page = menu_page::compute_wide_layout(&MOVIE_LIST_PAGE, screen_w, screen_h)?;
-    let authored = compute_movie_list_layout(800, 600);
+    compute_wide_list_layout(&MOVIE_LIST_PAGE, screen_w, screen_h)
+}
+
+pub(crate) fn compute_wide_list_layout(
+    spec: &MenuPageSpec,
+    screen_w: u32,
+    screen_h: u32,
+) -> Option<MovieListLayout> {
+    let page = menu_page::compute_wide_layout(spec, screen_w, screen_h)?;
+    let authored = compute_list_layout(spec, 800, 600);
     Some(MovieListLayout {
         list: page.wide_content(authored.list),
         prompt: page.wide_content(authored.prompt),
@@ -97,11 +113,15 @@ impl MovieListLayout {
 /// `0x129`'s widgets but its list ([`build_family_list`]): the column's
 /// buttons and the prompt.
 pub fn movie_list_nodes() -> NodeSpec {
+    list_nodes(&MOVIE_LIST_PAGE, MOVIE_LIST_PROMPT_KEY)
+}
+
+pub(crate) fn list_nodes(page: &MenuPageSpec, prompt: &str) -> NodeSpec {
     let centred = Value::Int(ShellAlign::H_CENTER.0.into());
-    MOVIE_LIST_PAGE.nodes().child(
+    page.nodes().child(
         NodeSpec::new(NodeKind::Text)
             .id(MOVIE_LIST_PROMPT.into())
-            .label(MOVIE_LIST_PROMPT_KEY)
+            .label(prompt)
             .with(Prop::Align, centred),
     )
 }

@@ -23,7 +23,7 @@ Fehlerbehebungs-Ketten sind strenger: `RuleSet::npatch_fixes` ist nur mit `NPatc
 
 Die Starteinstellung des Spielers, `[VERA] NPatch=Auto|On|Off` (Optionen → Spieloptionen → Erweiterungen), ist die stärkere äußere Antwort und gilt von einem Start zum nächsten. **On** spielt jede NPatch-Funktion und jede NPExt-Korrektur, `[General] NPatch=no` eingeschlossen; **Off** ignoriert den globalen Schalter und jeden Funktionsschlüssel; **Auto** behält die Datenantwort oben. Die verarbeiteten Regeln tragen die Einstellung, sodass ein Spielstand, eine Wiedergabe und jeder Teilnehmer dieselbe Antwort erreichen, und die wirksamen Schalter sind Teil der Netzwerkvereinbarung (`settings.npatch` und `settings.npatch_fixes`); der Start der geladenen Partie vergleicht außerdem die NPatch-Antwort, die eine Karte oder ein Modus ändern kann.
 
-Ohne den globalen Schlüssel entscheidet `rules::npatch_switch` pro Spiel aus jedem Schlüssel, den nur ein NPatch-Leser findet (`VehicleParachute`, `DisableParallelAIQueues` oder dessen ext173-Name `DisableAIParallelProduction`, `EnableAIBuildLimitation`, ein `AIBuildLimit=` eines TechnoTyps, ein `AIPlanningCount=` eines BuildingTyps). Retail-Daten enthalten keinen davon, ein Retail-Spiel spielt also wie gamemd. Es gibt keine Build-Funktion: ein schlichtes `cargo run` trägt den Code, und ein Mod, der `NPatch=yes` oder NPatch-Schlüssel mitliefert, spielt NPatch.
+Ohne den globalen Schlüssel entscheidet `rules::npatch_switch` pro Spiel aus jedem Schlüssel, den nur ein NPatch-Leser findet (`VehicleParachute`, `DisableParallelAIQueues` oder dessen ext173-Name `DisableAIParallelProduction`, `EnableAIBuildLimitation`, ein `AIBuildLimit=` eines TechnoTyps, ein `AIPlanningCount=` eines BuildingTyps, `OverlayWalls`, `PlayableCountries`, `SideGateOne/Two`). Retail-Daten enthalten keinen davon, ein Retail-Spiel spielt also wie gamemd. Es gibt keine Build-Funktion: ein schlichtes `cargo run` trägt den Code, und ein Mod, der `NPatch=yes` oder NPatch-Schlüssel mitliefert, spielt NPatch.
 
 Das ältere automatische Beispiel bleibt gültig:
 
@@ -43,6 +43,7 @@ dieselbe Seite indexiert die NPExt-Fehlerbehebungs-Ketten nach Verhalten.
 - `VehicleParachute=` wählt die Kabinenhaube für aus der Luft abgeworfene Nicht-Infanterie.
 - `AIPlanningCount=`, `AIBuildLimit=`, `EnableAIBuildLimitation=` und
   `DisableParallelAIQueues=` decken KI-Planung, Produktionslimits und -warteschlangen ab.
+- `[Sides]`, `SideGateOne/Two`, `OverlayWalls` und `PlayableCountries` decken zusätzliche Seiten ohne Ares ab.
 - Die NPExt-Korrektur-Ketten sind nach Verhalten indexiert, von Rules-Lesevorgängen bis zur Szenariolebensdauer.
 
 ## Originalprojekt und Autoren

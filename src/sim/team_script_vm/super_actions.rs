@@ -226,6 +226,7 @@ impl Simulation {
                         self.playfield_bounds(),
                         self.playfield_size_height(),
                         &mut self.substrate,
+                        &self.bombs,
                         &self.interner,
                         &self.type_tech_levels,
                         &self.terrain_objects,

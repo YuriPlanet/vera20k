@@ -855,6 +855,8 @@ pub struct ReplayStartOptions {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReplayStartup {
     version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_inis: Option<crate::rules::room_inis::RecordedRoomRules>,
     #[serde(default)]
     native_id_prefix: Option<u32>,
     /// The raw computer slots that used the adaptive commander at frame zero.
@@ -891,6 +893,10 @@ impl ReplayStartup {
     }
 
     pub fn game_mode(&self) -> crate::sim::scenario_session::ScenarioGameMode {
+        self.recorded_game_mode()
+    }
+
+    pub fn recorded_game_mode(&self) -> crate::sim::scenario_session::ScenarioGameMode {
         self.session().game_mode()
     }
 
@@ -993,6 +999,7 @@ impl ReplayStartup {
         let blueprint = MatchStartBlueprint::capture(launch, sim.session(), options)?;
         Ok(Self {
             version: REPLAY_STARTUP_VERSION,
+            room_inis: None,
             vera_commander_slots: match launch {
                 ReplayLaunchInput::MapHouses(_) => Vec::new(),
                 ReplayLaunchInput::Slots(session) => session
@@ -1201,10 +1208,33 @@ impl ReplayLog {
 
     /// Decode and bind the exact immutable bytes used by a rendered capture.
     pub fn load_bound(path: &Path) -> Result<(Self, String)> {
-        let bytes = std::fs::read(path)
-            .with_context(|| format!("Failed to read diagnostic log: {}", path.display()))?;
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        replay_reader(path)?.read_to_end(&mut bytes)?;
         let replay = Self::decode_json(&bytes)?;
         Ok((replay, crate::util::sha256::sha256_hex(&bytes)))
+    }
+
+    /// Read the list entry without allocating the recorded frame journal.
+    pub fn inspect(
+        path: &Path,
+    ) -> Result<(String, crate::sim::scenario_session::ScenarioGameMode)> {
+        #[derive(Deserialize)]
+        struct Inspection {
+            header: ReplayHeader,
+            startup: Option<ReplayStartup>,
+            ending: Option<serde::de::IgnoredAny>,
+        }
+
+        let file: Inspection =
+            serde_json::from_reader(std::io::BufReader::new(replay_reader(path)?))?;
+        let startup = file
+            .startup
+            .context("diagnostic log has no standalone startup")?;
+        startup.validate_header(&file.header)?;
+        file.ending
+            .context("diagnostic replay has no completed endpoint")?;
+        Ok((file.header.map_name, startup.recorded_game_mode()))
     }
 
     pub(crate) fn decode_json(bytes: &[u8]) -> Result<Self> {
@@ -1227,6 +1257,16 @@ impl ReplayLog {
             check_replay_version(startup.version, REPLAY_STARTUP_VERSION, "replay startup")?;
         }
         serde_json::from_slice(bytes).context("Failed to parse deterministic diagnostic JSON")
+    }
+}
+
+fn replay_reader(path: &Path) -> Result<Box<dyn std::io::Read>> {
+    let file = std::fs::File::open(path)
+        .with_context(|| format!("Failed to open diagnostic log: {}", path.display()))?;
+    if path.extension().is_some_and(|ext| ext == "gz") {
+        Ok(Box::new(flate2::read::GzDecoder::new(file)))
+    } else {
+        Ok(Box::new(file))
     }
 }
 
@@ -1846,15 +1886,19 @@ mod tests {
     #[test]
     #[ignore = "slow; authored retail Battle load and standalone replay reconstruction"]
     fn authored_ai_match_reconstructs_and_checks_actual_command_hashes() {
-        authored_match_reconstructs(crate::skirmish_launch::AiDifficulty::Normal, false);
+        authored_match_reconstructs(crate::skirmish_launch::AiDifficulty::Normal, false, false);
     }
 
     #[test]
-    #[ignore = "slow; records and rebuilds both generations of Brutal VERA AI with retail assets"]
+    #[ignore = "slow; records and rebuilds each generation of Brutal VERA AI with retail assets"]
     fn current_and_pre_commander_brutal_replays_reconstruct_the_recorded_ai() {
         crate::test_fixture::on_game_stack(|| {
-            for previous in [false, true] {
-                authored_match_reconstructs(crate::skirmish_launch::AiDifficulty::Hard, previous);
+            for (previous, legacy_rules) in [(false, false), (false, true), (true, true)] {
+                authored_match_reconstructs(
+                    crate::skirmish_launch::AiDifficulty::Hard,
+                    previous,
+                    legacy_rules,
+                );
             }
         });
     }
@@ -1862,6 +1906,7 @@ mod tests {
     fn authored_match_reconstructs(
         difficulty: crate::skirmish_launch::AiDifficulty,
         previous: bool,
+        legacy_rules: bool,
     ) {
         use crate::sim::world::{FrameEffects, TickLane};
         let root = std::path::PathBuf::from(std::env::var_os("RA2_DIR").expect("retail RA2_DIR"));
@@ -1891,12 +1936,21 @@ mod tests {
             std::sync::Arc::clone(audio.eva()),
         )
         .unwrap();
+        let mode = crate::sim::scenario_session::ScenarioGameMode::Wol;
+        let mut descriptor =
+            crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(launch.clone())
+                .unwrap();
+        if legacy_rules {
+            descriptor = descriptor.with_rule_policy(
+                mode.stock_rule_policy(Some(launch.mode.class))
+                    .with_vera_commander_player_rules(false),
+            );
+        }
         let cold = crate::headless_scenario::load_with_launch_and_ini(
             &root,
             "XMP03T4.MAP",
             0x5eed_015,
-            crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(launch.clone())
-                .unwrap(),
+            descriptor.clone(),
             &Default::default(),
             crate::sim::scenario_session::ScenarioGameMode::Wol,
             None,
@@ -1914,8 +1968,7 @@ mod tests {
             &root,
             "XMP03T4.MAP",
             0x5eed_015,
-            crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(launch.clone())
-                .unwrap(),
+            descriptor,
             &Default::default(),
             crate::sim::scenario_session::ScenarioGameMode::Wol,
             Some(accepted_prefix),

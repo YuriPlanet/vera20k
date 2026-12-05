@@ -449,8 +449,8 @@
     },
     "de/npatch-features.md": {
       "source": "en/npatch-features.md",
-      "sourceHash": "df21447a4fffba63d32563d4d521e83e8a7cb55545002d329477add055717a70",
-      "translationHash": "53cb17e3b7a6ff34661648b9e34a51771bbf67149ddbc94a848e61c44427acb0"
+      "sourceHash": "489d8645a4bd71241bee19135e10d6dd3462e3c5fc5f8d2f3b25b13863e1cd86",
+      "translationHash": "2db678b97dde81cf0d963fa4f15d6b70029ee6971bf7052cb1366d43d748c001"
     },
     "de/npatch-fixes-buildings.md": {
       "source": "en/npatch-fixes-buildings.md",
@@ -479,8 +479,8 @@
     },
     "de/npatch.md": {
       "source": "en/npatch.md",
-      "sourceHash": "f68ff1790938a0f5b8fb343d4519c0491f4faf0d68ab57a76b6615153be3ff2b",
-      "translationHash": "73b29ddb233cfbcdb184cdcc9cd6ac40351150417e1af09b539fe3f22df04538"
+      "sourceHash": "be1e2e84c13db3a00eafca44d45fa46f1099a125d7ba77089ba2b4763e045786",
+      "translationHash": "23ea2b6b53f77455b8b686e5db20075bad8ff3753eb0b324132b9dc9bcb736df"
     },
     "de/personal-rules.md": {
       "source": "en/personal-rules.md",
@@ -1314,8 +1314,8 @@
     },
     "zh-CN/npatch-features.md": {
       "source": "en/npatch-features.md",
-      "sourceHash": "df21447a4fffba63d32563d4d521e83e8a7cb55545002d329477add055717a70",
-      "translationHash": "9f4d05015477ce851cbcd59c54aec49208a5229916a4a8a4dbb927f28a272124"
+      "sourceHash": "489d8645a4bd71241bee19135e10d6dd3462e3c5fc5f8d2f3b25b13863e1cd86",
+      "translationHash": "e77a495433f82fc337227df242487a5a014add08269d2a096b1f08c5b0555673"
     },
     "zh-CN/npatch-fixes-buildings.md": {
       "source": "en/npatch-fixes-buildings.md",
@@ -1344,8 +1344,8 @@
     },
     "zh-CN/npatch.md": {
       "source": "en/npatch.md",
-      "sourceHash": "f68ff1790938a0f5b8fb343d4519c0491f4faf0d68ab57a76b6615153be3ff2b",
-      "translationHash": "68966e97f578c2195dbbc950599e5cdb1834bd90e5f07920e91e8fb69770126c"
+      "sourceHash": "be1e2e84c13db3a00eafca44d45fa46f1099a125d7ba77089ba2b4763e045786",
+      "translationHash": "f07dfa9ae94f4d4954da389594cbeaecabd4cdb856b718548f8d0ab9f0d9cf8b"
     },
     "zh-CN/personal-rules.md": {
       "source": "en/personal-rules.md",

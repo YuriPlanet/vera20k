@@ -8,7 +8,9 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Ein Build mit `--features phobos` ist nötig, um die Ziellinie, den Punkt und den Farbton des Ziels pro TechnoType einzufärben. Die Linie erhält auch den Tiefenfix von Phobos.
+Diese Phobos-Erweiterung ist in jedem Build enthalten, auch im Release-Build, und spielt in einem Spiel, dessen Regeln, Modus oder Karte einen ihrer Schlüssel enthalten. Sie färbt die Ziellinie eines Luftangriffs, seinen Punkt und den Farbton des Ziels pro TechnoType ein. Die Linie erhält auch den Tiefenfix von Phobos.
+
+Phobos spielt, wenn `[General] Phobos=yes` gesetzt ist, die Option im Optionsbildschirm auf Ein steht oder einer dieser Schlüssel vorhanden ist und keine der beiden Antworten ihn abschaltet; `[General] Phobos=no` oder Option Aus hält die Erweiterung aus. Das Protokoll nennt wie bei den anderen Phobos-Teilen die entscheidende Eingabe ([Phobos](phobos.md), [Networking](Networking.md)). `[AudioVisual] LaserTargetColor` ist der Schlüssel des Originals und schaltet Phobos nicht allein ein.
 
 ```ini
 [AudioVisual]                 ; rulesmd.ini
@@ -21,6 +23,16 @@ AirstrikeLineColor=           ; R,G,B, defaults to [AudioVisual]
 ```
 
 Eine Farbe benötigt drei durch Kommas getrennte Kanäle von 0 bis 255; jeder andere Text behält den vorherigen Wert. Die TechnoType-Schlüssel sind Phobos `Nullable`s: Ein leerer Wert, `<default>` oder `none` belässt sie bei `[AudioVisual]`.
+
+## Testkarte
+
+Die eingecheckte Regressionskarte ist `tests/maps/airstrike.map`; Aufbau, Fehlerhistorie und Startbefehl stehen in `tests/maps/airstrike.md`. Schnellstart:
+
+```powershell
+python -m tools.run_test_map airstrike --interactive
+```
+
+`python -m tools.run_test_map list` listet sie neben den anderen Testkarten auf. Die Karte behält den kurzen Szenariennamen `airstrike`; `phobos-airstrike-flare` ist die URL dieser Seite, kein Testkarten-Handle.
 
 ## Native Websites
 
