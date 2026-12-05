@@ -1428,6 +1428,7 @@ impl Simulation {
                     building_hit_retaliation(
                         &self.substrate.occupancy,
                         &mut self.substrate.entities,
+                        &self.bombs,
                         &mut self.substrate.call_follow_ups,
                         &self.substrate.voxel_anims,
                         &self.interner,

@@ -1338,7 +1338,7 @@ impl Simulation {
         // unless the object is removed: a cloaking planter keeps its credit.
         let announce_to_bombs = !context.rules.ares() || control == PointerExpiryControl::Uninit;
         if announce_to_bombs {
-            Self::bomb_planter_expired(&mut self.substrate, &mut self.bombs, expired_id);
+            Self::bomb_planter_expired(&mut self.bombs, expired_id);
         }
         // The three listener families below compare the expired object with
         // what they hold and write only on a match. A team holds Technos and

@@ -1388,6 +1388,14 @@ pub(super) fn dispatch_draw_passes(
                 renderer.frame_scale(&frontend.screen),
                 (target_width, target_height),
                 area,
+                crate::app::presentation::sidebar_render::touch_hud_side(
+                    match_state,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
+                ),
             ),
             _ => surface.composite(
                 &mut pass,

@@ -14,6 +14,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
+mod manager_stores;
 pub mod migration;
 mod object_references;
 pub(super) mod retired_driver;
@@ -27,6 +28,8 @@ pub mod storage;
 
 use saved_local_view::SavedLocalView;
 use scenario_resources::{SavedScenarioResources, SavedScenarioResourcesRef};
+
+use self::manager_stores::{ManagerStores, ManagerStoresRef};
 
 use crate::map::resolved_terrain::SavedSharedCellDummy;
 use crate::rules::compatibility::RulesCompatibility;
@@ -47,6 +50,15 @@ use crate::sim::world::techno_ai_cloak::restart_cloak_progress_after_player_load
 use crate::util::save_codec;
 pub(crate) use simulation_restore::retains_snapshot_continuation;
 pub(crate) use simulation_restore::validate_ares_state_for_load;
+
+/// Test fixtures that insert an entity with an installed manager cache
+/// bypass the owner's construction import. Adopt those caches before a save
+/// so it still writes the stores, as production construction does.
+#[cfg(any(test, feature = "test-support"))]
+pub fn adopt_manager_caches_for_test(sim: &mut Simulation) {
+    let stores = ManagerStores::from_entity_caches(sim);
+    stores.install(sim);
+}
 
 /// The layout this build writes and accepts: a digest of the
 /// [`save_codec::layout`] description of [`GameSnapshot`], traced once per
@@ -343,6 +355,15 @@ pub struct GameSnapshot {
     local_view: Option<SavedLocalView>,
     scenario_resources: Option<SavedScenarioResources>,
     continuation: Option<SnapshotContinuation<[ZoneLevelGraph; ZONE_PRECHECK_LEVELS]>>,
+    /// World-owned Miner, Bomb, Capture, Spawn, Slave and Cloak records. A
+    /// current save writes these from the stores; an old save has none here,
+    /// so the converter builds them from the entity caches it decoded.
+    #[serde(
+        default,
+        skip_serializing_if = "manager_stores_absent",
+        deserialize_with = "deserialize_manager_stores"
+    )]
+    manager_stores: ManagerStores,
 }
 
 /// Custom matches resume state outside the native save body. Stock player
@@ -369,6 +390,21 @@ where
         *simulation.mapgen_rng = crate::sim::rng::SimRng::new(0);
     }
     Ok(simulation)
+}
+
+fn manager_stores_absent(_stores: &ManagerStores) -> bool {
+    save_codec::historical_layout()
+}
+
+fn deserialize_manager_stores<'de, D>(deserializer: D) -> Result<ManagerStores, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    if save_codec::historical_layout() {
+        Ok(ManagerStores::default())
+    } else {
+        ManagerStores::deserialize(deserializer)
+    }
 }
 
 /// Lightweight header extracted from a save file without deserializing the
@@ -423,6 +459,8 @@ pub enum SnapshotError {
     InvalidRandomCursor,
     #[error("snapshot map continuation does not match the saved scenario rules and authority")]
     InvalidContinuation,
+    #[error("snapshot names an unknown saved id: {0}")]
+    UnknownSavedId(#[from] saved_ids::SavedIdError),
     #[error("snapshot product identity {found:?} is not a VERA20k save")]
     ProductMismatch { found: [u8; 8] },
     #[error("snapshot format version {found} is incompatible with this build's version {expected}")]
@@ -765,6 +803,7 @@ struct GameSnapshotRef<'a> {
     local_view: Option<&'a SavedLocalView>,
     scenario_resources: Option<&'a SavedScenarioResourcesRef<'a>>,
     continuation: Option<SnapshotContinuation<&'a [ZoneLevelGraph; ZONE_PRECHECK_LEVELS]>>,
+    manager_stores: ManagerStoresRef<'a>,
 }
 
 impl GameSnapshot {
@@ -829,6 +868,7 @@ impl GameSnapshot {
                     kamikaze_timer: sim.kamikaze.saved_continuation_timer(),
                 }
             }),
+            manager_stores: ManagerStoresRef::capture(sim),
         };
         save_codec::serialize(&snapshot)
     }
@@ -914,13 +954,16 @@ impl GameSnapshot {
     /// Inspect an internal checkpoint or an intermediate player-load stage in a fixture.
     #[cfg(any(test, feature = "test-support"))]
     pub fn into_simulation_for_test(self) -> Simulation {
-        self.sim
+        let mut simulation = self.sim;
+        self.manager_stores.install(&mut simulation);
+        simulation
     }
 
     /// Restore the reference graph of a fixture without applying the player-file resets.
     #[cfg(any(test, feature = "test-support"))]
     pub fn restore_references_for_test(self) -> Result<Simulation, SnapshotRestoreError> {
         let mut simulation = self.sim;
+        self.manager_stores.install(&mut simulation);
         simulation.restore_after_snapshot_load()?;
         Ok(simulation)
     }
@@ -958,6 +1001,8 @@ impl GameSnapshot {
         let interned = simulation.interner.len();
         saved_ids::check_saved_interned_ids(&self.sidebar_order, interned)?;
         saved_ids::check_saved_interned_ids(&self.continuation, interned)?;
+        saved_ids::check_saved_interned_ids(&self.manager_stores, interned)?;
+        self.manager_stores.install(&mut simulation);
         retain_process_state_for_load(
             &mut simulation.substrate.raw_cell_occupation,
             &mut simulation.session,
@@ -1113,7 +1158,46 @@ impl GameSnapshot {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn load_unchecked(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
         let _ = Self::read_header(bytes)?;
-        Ok(save_codec::deserialize(bytes)?)
+        crate::sim::game_entity::clear_legacy_bomb_decode();
+        let mut snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
+        snapshot.install_manager_stores();
+        Ok(snapshot)
+    }
+
+    /// The byte length a current save appends for its manager tables. The
+    /// release-save tests peel that block off before comparing the historical
+    /// body byte for byte.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn manager_store_block_len(bytes: &[u8]) -> Result<usize, SnapshotError> {
+        let snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
+        Ok(save_codec::serialize(&snapshot.manager_stores)?.len())
+    }
+
+    /// The absolute spans a historical writer used for the six entity manager
+    /// caches, which the current layout no longer stores.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn removed_manager_cache_spans(
+        bytes: &[u8],
+        layout: u32,
+    ) -> Result<Vec<(usize, usize)>, SnapshotError> {
+        let Some(previous) = migration::previous_layout(layout) else {
+            return Ok(Vec::new());
+        };
+        let mut removed = Vec::new();
+        let _: (GameSnapshot, &[u8]) = save_codec::deserialize_previous_with_removals(
+            bytes,
+            previous,
+            &mut Vec::new(),
+            &mut removed,
+        )?;
+        Ok(removed)
+    }
+
+    /// Put the saved manager tables into the stores and rebuild every entity
+    /// cache from them. Repeated calls are idempotent.
+    fn install_manager_stores(&mut self) {
+        self.manager_stores.install(&mut self.sim);
+        ManagerStores::mirror_caches(&mut self.sim);
     }
 
     /// Compatibility alias for existing unit fixtures that intentionally use
@@ -1189,8 +1273,10 @@ impl GameSnapshot {
     }
 
     fn deserialize_admitted(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
+        crate::sim::game_entity::clear_legacy_bomb_decode();
         let mut snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
         Self::validate_admitted(&mut snapshot)?;
+        snapshot.install_manager_stores();
         Ok(snapshot)
     }
 
@@ -1221,6 +1307,10 @@ impl GameSnapshot {
         if retain_continuation != snapshot.continuation.is_some() {
             return Err(SnapshotError::InvalidContinuation);
         }
+        // The manager tables are installed into the simulation before
+        // `restore_player_world` sees it; validate their ids here so a
+        // diagnostic load cannot expose a store that the restore would refuse.
+        saved_ids::check_saved_interned_ids(&snapshot.manager_stores, snapshot.sim.interner.len())?;
         if retain_continuation {
             if !snapshot.sim.scenario_rng.valid_checkpoint()
                 || !snapshot.sim.mapgen_rng.valid_checkpoint()

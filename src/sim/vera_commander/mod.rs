@@ -97,6 +97,11 @@ pub struct CommanderState {
 }
 
 impl CommanderState {
+    #[cfg(test)]
+    pub(crate) fn plan_mut_for_test(&mut self) -> &mut Plan {
+        &mut self.plan
+    }
+
     /// What its factories build next.
     pub(crate) fn plan(&self) -> &Plan {
         &self.plan

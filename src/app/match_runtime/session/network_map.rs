@@ -272,6 +272,14 @@ impl MatchSession {
         // Validated on a copy, committed on success: a refused change leaves the
         // session as it was.
         let mut candidate = self.clone();
+        if candidate.official_ruleset().is_some()
+            && candidate
+                .network_setup()
+                .is_some_and(|setup| !setup.mode.same_rules_entry(&mode))
+        {
+            // The lobby will pin the new mode when it echoes the host's options.
+            candidate.replace_room_manifest(None)?;
+        }
         let several = self.network_several_observers();
         let (old_capacity, observer_row, host_extra, new_capacity) = {
             let Some(NetworkSession {

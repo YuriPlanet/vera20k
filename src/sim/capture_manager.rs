@@ -205,6 +205,14 @@ pub(crate) struct CaptureManagerStore {
 }
 
 impl CaptureManagerStore {
+    pub(crate) fn records(&self) -> &BTreeMap<u64, CaptureManagerState> {
+        &self.records
+    }
+
+    pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, CaptureManagerState>) {
+        self.records = records;
+    }
+
     /// The authoritative manager record for `controller`.
     pub(crate) fn get(&self, controller: u64) -> Option<&CaptureManagerState> {
         self.records.get(&controller)
@@ -243,18 +251,6 @@ impl CaptureManagerStore {
         }
     }
 
-    fn rebuild(&mut self, entities: &EntityStore) {
-        self.records = entities
-            .iter_sorted()
-            .filter_map(|(id, entity)| {
-                entity
-                    .capture_manager()
-                    .cloned()
-                    .map(|manager| (id, manager))
-            })
-            .collect();
-    }
-
     fn remove(&mut self, entities: &mut EntityStore, controller: u64) {
         self.records.remove(&controller);
         if let Some(entity) = entities.get_mut(controller) {
@@ -288,12 +284,6 @@ impl ObjectSubstrate {
         if let Some(entity) = self.entities.get(controller) {
             self.capture_managers.import_cache(entity, controller);
         }
-    }
-
-    pub(crate) fn rebuild_capture_managers(&mut self) {
-        self.capture_managers.rebuild(&self.entities);
-        #[cfg(debug_assertions)]
-        self.debug_assert_capture_managers();
     }
 
     pub(crate) fn remove_capture_manager(&mut self, controller: u64) {

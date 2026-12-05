@@ -136,7 +136,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                 &state.maps,
                 &mut state.match_state,
                 rules_source,
-                &state.shell_rules,
+                &mut state.shell_rules,
                 &mut state.process_assets,
                 &state.strings,
             )

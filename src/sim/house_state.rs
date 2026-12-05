@@ -1668,6 +1668,16 @@ impl HouseState {
         !self.is_human && self.vera_commander.is_some()
     }
 
+    pub(crate) fn commander_uses_player_rules(&self, policy: RulePolicy) -> bool {
+        policy.vera_commander_player_rules() && self.plays_commander()
+    }
+
+    /// Eligibility, prices and unit rules shared by a player and Brutal VERA.
+    /// The commander still owns its AI orders and never gains player control.
+    pub(crate) fn uses_player_rules(&self, policy: RulePolicy) -> bool {
+        self.is_controlled_by_human(policy) || self.commander_uses_player_rules(policy)
+    }
+
     /// Select the controller when a new game seats this house. Loading a
     /// save resumes the selection the writer persisted.
     fn select_vera_commander(&mut self, rules: &crate::rules::ruleset::RuleSet) {
@@ -1817,6 +1827,17 @@ impl HouseState {
 
     pub const fn base_center(&self) -> Option<(u16, u16)> {
         self.base_center
+    }
+
+    /// game.exe's house centre (`HouseClass+0x53BC..+0x53C4`, leptons): its
+    /// writers store a cell's centre at height 0 (`cell * 256 + 128`, e.g.
+    /// the projection `0x004E87E3..0x004E8804`) where gamemd stores the cell
+    /// (`+0x5490`, [`Self::base_center`]) and reads it with the ground's
+    /// height; none reads the empty coordinate (`0x00A40F48`, zero).
+    pub(crate) fn ra2_center_coord(&self) -> [i32; 3] {
+        self.base_center.map_or([0; 3], |(x, y)| {
+            [i32::from(x) * 256 + 128, i32::from(y) * 256 + 128, 0]
+        })
     }
 
     pub(crate) const fn base_projection(&self) -> &crate::sim::world::HouseBaseState {
@@ -2838,8 +2859,27 @@ impl HouseState {
         array_index: i32,
         frame: i32,
     ) {
-        use crate::util::native_x87::MaskedX87Chop53 as X;
         self.difficulty = difficulty;
+        let row = general.difficulty_rows[difficulty.table_index()];
+        self.set_difficulty_multipliers(difficulty, general, country, policy);
+        self.difficulty_biases.repair_delay = NativeF64Bits::from_bits(row.repair_delay.to_bits());
+        self.difficulty_biases.build_delay = NativeF64Bits::from_bits(row.build_delay.to_bits());
+        let team_delay = self
+            .difficulty_value(&general.team_delays)
+            .wrapping_add(Self::team_phase(general, array_index));
+        self.team_creation.restart(frame, team_delay);
+    }
+
+    /// The seven gameplay multipliers. AI decision timers use the selected
+    /// opponent difficulty independently of the row its units play with.
+    pub(crate) fn set_difficulty_multipliers(
+        &mut self,
+        difficulty: HouseDifficulty,
+        general: &crate::rules::ruleset::GeneralRules,
+        country: crate::rules::ruleset::CountryDifficultyBiases,
+        policy: RulePolicy,
+    ) {
+        use crate::util::native_x87::MaskedX87Chop53 as X;
         let row = general.difficulty_rows[difficulty.table_index()];
         let bits = |value: f64| NativeF64Bits::from_bits(value.to_bits());
         let bias = bits(general.game_speed_bias);
@@ -2861,13 +2901,8 @@ impl HouseState {
             rof: fold(row.rof, false, country.rof),
             cost: fold(row.cost, false, country.cost),
             build_time: fold(row.build_time, true, country.build_time),
-            repair_delay: bits(row.repair_delay),
-            build_delay: bits(row.build_delay),
+            ..self.difficulty_biases
         };
-        let team_delay = self
-            .difficulty_value(&general.team_delays)
-            .wrapping_add(Self::team_phase(general, array_index));
-        self.team_creation.restart(frame, team_delay);
     }
 
     /// `HouseClass::SetDifficulty`'s phase on the first team check: one

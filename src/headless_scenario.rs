@@ -120,6 +120,7 @@ impl HeadlessScenario {
             difficulty: crate::sim::house_state::HouseDifficulty::Normal,
             commander: None,
             original_ai: false,
+            previous_vera: false,
         };
         let runtime = &mut self.runtime;
         crate::sim::scenario_bootstrap::populate_launch_houses(
@@ -238,7 +239,7 @@ pub(crate) fn load_replay_start(
     map: &str,
     startup: &crate::sim::replay::ReplayStartup,
 ) -> anyhow::Result<HeadlessScenario> {
-    let mode = startup.game_mode();
+    let mode = startup.recorded_game_mode();
     let descriptor;
     let launch = if let Some(start) = startup.authored_campaign() {
         HeadlessLaunch::Campaign {
@@ -258,6 +259,9 @@ pub(crate) fn load_replay_start(
     let mut assets = AssetManager::new(retail_dir, MediaArchiveMode::STOCK_DIGITAL)?;
     if matches!(launch, HeadlessLaunch::Slots(_)) {
         assets = assets.with_ini_roots(&Default::default())?;
+    }
+    if let Some(recorded) = &startup.room_inis {
+        assets.room_inis = Some(std::sync::Arc::new(recorded.bind(&assets)?));
     }
     load_with_inputs(
         retail_dir,

@@ -45,6 +45,7 @@ fn a_guarding_boomer_takes_ships_but_not_land_targets() {
             sim.playfield_bounds(),
             sim.playfield_size_height(),
             &mut sim.substrate,
+            &sim.bombs,
             &sim.interner,
             &sim.type_tech_levels,
             &sim.terrain_objects,

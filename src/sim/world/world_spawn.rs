@@ -866,6 +866,11 @@ impl Simulation {
                         self.go_building_online(stable_id, rules, &mut FrameEffects::default());
                     } else {
                         self.go_building_offline(stable_id, rules, &mut FrameEffects::default());
+                        if map_ent.structure_columns.derelict
+                            && let Some(building) = self.substrate.entities.get_mut(stable_id)
+                        {
+                            building.building.building_online.mark_derelict_if_offline();
+                        }
                     }
                 }
                 finish_authored_building_enable(
@@ -4913,6 +4918,6 @@ mod techno_constructor_tests;
 #[path = "failed_yard_repack_tests.rs"]
 mod failed_yard_repack_tests;
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world_t_z))]
 #[path = "failed_undeploy_defeat_tests.rs"]
 mod failed_undeploy_defeat_tests;

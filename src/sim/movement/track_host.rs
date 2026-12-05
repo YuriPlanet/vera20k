@@ -489,6 +489,8 @@ impl Simulation {
                     &self.interner,
                     &self.terrain_objects,
                     self.map.resolved_terrain.as_ref(),
+                    &self.house_alliances,
+                    self.session.binary_frame(),
                     id,
                     family,
                     rules,
@@ -1528,6 +1530,8 @@ fn track_reached_destination(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     terrain: Option<&ResolvedTerrainGrid>,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    frame: u32,
     id: u64,
     family: TrackFamily,
     rules: &RuleSet,
@@ -1547,6 +1551,13 @@ fn track_reached_destination(
         terrain,
         Some((rules, interner)),
     )?;
+    let coord = if family == TrackFamily::Drive {
+        super::track_continuation::crush_pursuit_coordinate(
+            entities, interner, alliances, frame, entity, target, coord, rules,
+        )
+    } else {
+        coord
+    };
     let destination = entity
         .locomotor
         .as_ref()

@@ -473,15 +473,17 @@ fn catching_up(match_state: &MatchState) -> bool {
 }
 
 /// This player's view (RFC 10, "Client reads"). A watcher is a spectator
-/// that sees the whole map on the observer's view; an observer seat sees the
-/// whole map; a replay views as the player it follows (the session's current
-/// house). Read every frame, as a watcher's Tab and a replay's view change.
+/// that sees the whole map on the observer's view. Observer seats and shell
+/// replays see the whole map. Read every frame as a live watcher changes view.
 fn viewer(state: &AppState) -> Viewer {
     let spectator = |sees_whole_map| Viewer {
         house: 0,
         spectator: true,
         sees_whole_map,
     };
+    if state.frontend.replays.playing() {
+        return spectator(true);
+    }
     if crate::app::match_runtime::watching::active(&state.match_state) {
         return spectator(crate::app::match_runtime::watching::whole_map(
             &state.match_state,

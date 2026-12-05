@@ -1332,6 +1332,7 @@ pub(super) fn update_prism(
                 && fire_error_at(
                     &sim.substrate.occupancy,
                     &sim.substrate.entities,
+                    &sim.bombs,
                     &sim.substrate.voxel_anims,
                     &sim.interner,
                     &sim.terrain_objects,

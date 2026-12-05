@@ -25,8 +25,10 @@ pub(super) fn apply_response(
     service: &mut LiveService,
     response: http::Response,
 ) {
+    let mut lobby_event = None;
     match response {
         response @ (http::Response::MapChunk { .. }
+        | http::Response::OfficialRulesPack { .. }
         | http::Response::MapUploadPrepared { .. }
         | http::Response::MapUploaded { .. }
         | http::Response::CachedMap { .. }
@@ -94,6 +96,7 @@ pub(super) fn apply_response(
             sign_in_token,
             lobby_visits,
             campaign_rooms,
+            official_rulesets,
         } if attempt == service.auth_attempt
             && state.frontend.wol.as_ref().is_some_and(|visit| {
                 matches!(
@@ -131,6 +134,7 @@ pub(super) fn apply_response(
                     motd,
                     lobby_visits,
                     campaign_rooms,
+                    official_rulesets,
                 })),
             );
         }
@@ -408,38 +412,16 @@ pub(super) fn apply_response(
             }
         }
         http::Response::Event(event) => {
-            // The reason goes in the log: a guest who sees too little of the
-            // host's room can only tell from it which check refused it.
-            if let Err(error) = apply_event(state, service, &event.kind, event.payload) {
-                log::warn!(
-                    "Online lobby update rejected: kind={}: {error:#}",
-                    event.kind
-                );
-                let rules = crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
-                    ),
-                    &state.shell_rules,
-                    &state.match_state.sim_runtime,
-                );
-                notice(
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.maps,
-                    &state.platform.window,
-                    &state.match_state,
-                    rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &state.renderer,
-                    &tr("VERA:InvalidLobbyUpdate"),
-                );
-            }
+            lobby_event = Some((event.kind, event.payload));
         }
         http::Response::CommandCompleted { id, operation } => match operation {
-            "options" if service.is_room_publication(id) => service.room.published_options = None,
+            "options" => {
+                if let Some(payload) =
+                    service.complete_room_publication(id, &state.match_state.session)
+                {
+                    lobby_event = Some(("options".to_owned(), payload));
+                }
+            }
             "finish" => service.finish_completed(id),
             "leave" => service.leave_completed(id),
             "logout" => service.logout_completed(id),
@@ -558,6 +540,7 @@ pub(super) fn apply_response(
                 service.start_preparation = None;
                 fail_start(state, &tr("VERA:SettingsNotPublished"));
             }
+            "options" if service.note_room_options_failure(id, failure, Instant::now()) => {}
             "options"
                 if failure == http::CommandFailure::InvalidOptions
                     && service.is_room_publication(id)
@@ -1043,6 +1026,34 @@ pub(super) fn apply_response(
         | http::Response::LoginFailed { .. }
         | http::Response::UpgradeRequired { .. }
         | http::Response::SignInRefused { .. } => {}
+    }
+    if let Some((kind, payload)) = lobby_event {
+        // The reason goes in the log: a guest who sees too little of the
+        // host's room can only tell from it which check refused it.
+        if let Err(error) = apply_event(state, service, &kind, payload) {
+            log::warn!("Online lobby update rejected: kind={kind}: {error:#}");
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
+            notice(
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &state.platform.window,
+                &state.match_state,
+                rules,
+                &state.process_assets,
+                &state.strings,
+                &state.renderer,
+                &tr("VERA:InvalidLobbyUpdate"),
+            );
+        }
     }
 }
 

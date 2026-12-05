@@ -648,7 +648,8 @@ impl MultiplayerShellRuntime {
                     },
                     color_random: !self.lobby_colors.is_lobby_priority(persisted.colour),
                     start_position: LaunchStartPosition::Auto,
-                    team: if mode.allies_allowed {
+                    // RA2 Mode: no team, as `native_network_row_defaults` gives.
+                    team: if mode.allies_allowed && !crate::util::ra2_launch::enabled() {
                         LaunchTeam::Team(3)
                     } else {
                         LaunchTeam::None
@@ -1081,7 +1082,7 @@ impl MultiplayerShellRuntime {
         let last = self
             .last_setup
             .as_ref()
-            .and_then(|last| Some((local_map_index(records, &last.map)?, &last.setup)));
+            .and_then(|last| Some((local_map_index(records, &last.map)?, last)));
         if let Some((index, _)) = last {
             state.selected_map_idx = index;
         } else if records
@@ -1097,11 +1098,17 @@ impl MultiplayerShellRuntime {
         // `[Skirmish]`'s seven and every start and team. The player's side
         // and colour come from `[MultiPlayer]`, which the network rooms
         // share. A country absent from this game's choices is repaired below.
-        if let Some((_, setup)) = last {
+        if let Some((_, last)) = last {
             let shown = SkirmishSavedSetup::capture(state, maps).player;
-            let mut setup = setup.clone();
+            let mut setup = last.setup.clone();
             setup.player.country = shown.country;
             setup.player.color = shown.color;
+            // The editions seat computers differently (RA2 Mode on no team,
+            // Yuri's Revenge on Team D where the mode allows alliances), so
+            // a page left in the other one keeps this page's computer teams.
+            if last.ra2 != crate::util::ra2_launch::enabled() {
+                setup.keep_computer_teams_shown();
+            }
             setup.apply(state, maps);
         }
         state.repair_country_selections();
@@ -1645,6 +1652,7 @@ impl MultiplayerShellRuntime {
         if let Some(map) = maps.get(state.selected_map_idx) {
             self.last_setup = Some(saved_setups::LastSetup {
                 map: saved_setups::map_key(&map.file_name),
+                ra2: crate::util::ra2_launch::enabled(),
                 setup: SkirmishSavedSetup::capture(state, maps),
             });
         }
@@ -2613,6 +2621,105 @@ mod tests {
             .unwrap();
         assert!(observer.local_player().is_observer());
         assert!(observer.opponents.is_empty());
+    }
+
+    /// RA2 Mode's network rooms seat their computers on no team, as its
+    /// skirmish shell does (game.exe's lobbies have no Team lists), where
+    /// Yuri's Revenge's Battle puts them on Team D (`0x005D5DD0`): a
+    /// computer the LAN profile restores and one the host adds.
+    #[test]
+    fn ra2_mode_network_computers_start_on_no_team() {
+        use crate::app::match_runtime::session::{
+            MatchSession, NetworkReturnContext, NetworkRowKind,
+        };
+        use crate::map::skirmish_scenarios::{SkirmishScenarioRecord, SkirmishScenarioSource};
+        let catalog = crate::app::scenario_catalog::ScenarioCatalog::from_records(vec![
+            SkirmishScenarioRecord::concrete_from_ini(
+                0,
+                SkirmishScenarioSource::Synthetic,
+                "test.mmx",
+                &IniFile::from_str("[Basic]\nGameMode=standard\n"),
+            ),
+        ]);
+        for (ra2, team) in [(false, LaunchTeam::Team(3)), (true, LaunchTeam::None)] {
+            crate::util::ra2_launch::set_override(ra2);
+            let mut owner = runtime(
+                MultiplayerSetupSnapshot::from_global_defaults(defaults(), SetupProfile::Skirmish),
+                1,
+            );
+            owner.lan_snapshot =
+                read_setup_snapshot(b"[LAN]\nSlot01=4,-2,1\n", defaults(), SetupProfile::Lan)
+                    .unwrap();
+            let (launch, _) = owner
+                .new_network_setup(
+                    SetupProfile::Lan,
+                    false,
+                    &catalog,
+                    &[mode()],
+                    SkirmishLaunchOptions::default(),
+                    crate::ui::skirmish_shell::SkirmishTrackbarBounds::default(),
+                    false,
+                    Default::default(),
+                )
+                .unwrap();
+            let mut session = MatchSession::default();
+            session.enter_network(NetworkReturnContext::LanLobby);
+            session
+                .accept_network_setup(launch, true, None, false)
+                .unwrap();
+            session
+                .set_network_row_kind(2, NetworkRowKind::Ai(AiDifficulty::Easy))
+                .unwrap();
+            let opponents = session.network_setup().unwrap().opponents.clone();
+            crate::util::ra2_launch::clear_override();
+            let rows: Vec<_> = opponents
+                .iter()
+                .map(|ai| (ai.raw_slot_index, ai.team))
+                .collect();
+            assert_eq!(rows, [(1, team), (2, team)], "RA2 Mode {ra2}");
+        }
+    }
+
+    /// `[Last Setup]` keeps its computers' teams only in the edition that
+    /// left it: Yuri's Revenge's Team D does not follow a computer into RA2
+    /// Mode, whose lobbies seat computers on no team, nor RA2 Mode's no team
+    /// into Yuri's Revenge; the page's default stands instead.
+    #[test]
+    fn a_last_setup_from_the_other_edition_keeps_the_pages_computer_teams() {
+        use crate::map::skirmish_scenarios::SkirmishScenarioRecord;
+        let catalog =
+            ScenarioCatalog::from_records(vec![SkirmishScenarioRecord::from_map_menu_entry(
+                0,
+                &map(),
+            )]);
+        let team_shown = |left_in_ra2: bool, ra2: bool, saved_team: i32| {
+            crate::util::ra2_launch::set_override(ra2);
+            let mut runtime = runtime(
+                MultiplayerSetupSnapshot::from_global_defaults(defaults(), SetupProfile::Skirmish),
+                3,
+            );
+            let mut shell = SkirmishShellState::default();
+            runtime.open_skirmish_page(&mut shell, &catalog, &[mode()]);
+            let mut setup = SkirmishSavedSetup::capture(&shell, &[map()]);
+            setup.computers[0].seat.team = saved_team;
+            runtime.last_setup = Some(saved_setups::LastSetup {
+                map: saved_setups::map_key(&map().file_name),
+                ra2: left_in_ra2,
+                setup,
+            });
+            let mut shell = SkirmishShellState::default();
+            runtime.open_skirmish_page(&mut shell, &catalog, &[mode()]);
+            let team = SkirmishSavedSetup::capture(&shell, &[map()]).computers[0]
+                .seat
+                .team;
+            crate::util::ra2_launch::clear_override();
+            team
+        };
+        // Team B is neither edition's default: the same edition keeps it.
+        assert_eq!(team_shown(false, false, 1), 1);
+        assert_eq!(team_shown(true, true, 1), 1);
+        assert_eq!(team_shown(false, true, 3), -2, "Team D left in YR");
+        assert_eq!(team_shown(true, false, -2), 3, "no team left in RA2 Mode");
     }
 
     #[test]

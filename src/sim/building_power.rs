@@ -9,12 +9,41 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
+/// Saves historically stored the online latch as a one-byte bool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+#[repr(u8)]
+enum OnlineLatch {
+    Offline = 0,
+    Online = 1,
+    Derelict = 2,
+}
+
+impl From<OnlineLatch> for u8 {
+    fn from(value: OnlineLatch) -> Self {
+        value as u8
+    }
+}
+
+impl TryFrom<u8> for OnlineLatch {
+    type Error = &'static str;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::Offline),
+            1 => Ok(Self::Online),
+            2 => Ok(Self::Derelict),
+            _ => Err("invalid building online latch"),
+        }
+    }
+}
+
 /// Building43B882 initializes this latch to one. It is independent of
 /// Techno+270/278: GoOnline can set it while a Temporal chain still exists.
 /// Steam gamemd.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct BuildingOnline {
-    online: bool,
+    online: OnlineLatch,
     /// Ares BuildingExt `TogglePower_HasPower` (`+0x51`, constructor true):
     /// the state the last GoOnline/GoOffline left, which a Temporal release
     /// restores instead of forcing the latch on.
@@ -24,19 +53,37 @@ pub(crate) struct BuildingOnline {
 impl Default for BuildingOnline {
     fn default() -> Self {
         Self {
-            online: true,
+            online: OnlineLatch::Online,
             toggle_power_has_power: true,
         }
     }
 }
 
 impl BuildingOnline {
+    fn set_online(&mut self, online: bool) {
+        if online {
+            self.online = OnlineLatch::Online;
+        } else if !self.is_derelict() {
+            self.online = OnlineLatch::Offline;
+        }
+    }
+
+    pub(crate) fn is_derelict(&self) -> bool {
+        self.online == OnlineLatch::Derelict
+    }
+
+    pub(crate) fn mark_derelict_if_offline(&mut self) {
+        if self.online == OnlineLatch::Offline {
+            self.online = OnlineLatch::Derelict;
+        }
+    }
+
     /// GoOnline/GoOffline's admitted latch write (`0x00452287`,
     /// `0x00452393`). Ares 3.0 BuildingClass_GoOnline_TogglePower 10014090
     /// and _GoOffline_TogglePower 10014070 also record it when Ares plays
     /// (`ares`, the game's `RuleSet::ares_form`).
     fn toggle(&mut self, online: bool, ares: bool) {
-        self.online = online;
+        self.set_online(online);
         if ares {
             self.toggle_power_has_power = online;
         }
@@ -49,7 +96,7 @@ impl BuildingOnline {
         // Runs in every game: only `toggle` when Ares plays clears the
         // recorded toggle, so without Ares this stores `online` unchanged.
         let online = online && self.toggle_power_has_power;
-        self.online = online;
+        self.set_online(online);
     }
 
     /// Whether the last GoOffline is still in force (hashed with the latch).
@@ -61,7 +108,7 @@ impl BuildingOnline {
 impl GameEntity {
     /// Building+660, read by4555D0/44E88F/508EA3/50B020 and factory queries.
     pub fn building_online(&self) -> bool {
-        self.building.building_online.online
+        self.building.building_online.online == OnlineLatch::Online
     }
 
     /// Ares BuildingExt `TogglePower_HasPower` (`+0x51`) clear: the last
@@ -88,7 +135,7 @@ impl GameEntity {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_building_online_for_test(&mut self, online: bool) {
-        self.building.building_online.online = online;
+        self.building.building_online.set_online(online);
     }
 }
 
@@ -319,6 +366,27 @@ impl crate::sim::world::ObjectSubstrate {
 mod ares_tests {
     use crate::rules::ruleset::RuleSet;
     use crate::sim::world::{FrameEffects, Simulation};
+
+    #[test]
+    fn derelict_power_latch_round_trips_alongside_historical_online_and_offline_saves() {
+        use super::{BuildingOnline, OnlineLatch};
+        use crate::util::save_codec::{deserialize, serialize};
+
+        for (byte, state) in [
+            (0, OnlineLatch::Offline),
+            (1, OnlineLatch::Online),
+            (2, OnlineLatch::Derelict),
+        ] {
+            for toggle in [false, true] {
+                let bytes = [byte, u8::from(toggle)];
+                let restored: BuildingOnline = deserialize(&bytes).unwrap();
+                assert_eq!(restored.online, state);
+                assert_eq!(restored.toggle_power_has_power, toggle);
+                assert_eq!(serialize(&restored).unwrap(), bytes);
+            }
+        }
+        assert!(deserialize::<BuildingOnline>(&[3, 0]).is_err());
+    }
 
     /// Ares 10013FB0 (hook 0x452210): a building the player powered down
     /// stays offline when a Temporal erase lets it go; one left online

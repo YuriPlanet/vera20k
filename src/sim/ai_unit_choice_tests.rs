@@ -289,3 +289,86 @@ fn naval_choice_runs_the_shared_harvester_branch_without_a_shipyard() {
     assert_eq!(choices.get(UnitChoiceKind::Unit), -1);
     assert_eq!(choices.get(UnitChoiceKind::NavalUnit), 0);
 }
+
+/// Original RA2 rules (`-ra2`) for country `Comp`: harvester HARV, `[AI]
+/// BuildRefinery=REF,REF2` and a scalar `HarvestersPerRefinery=3`.
+fn ra2_harvester_rules() -> RuleSet {
+    use crate::rules::ini_parser::IniFile;
+
+    let ini = IniFile::from_str(
+        "[General]\nHarvesterUnit=HARV\nHarvestersPerRefinery=3\n\
+         [IQ]\nHarvester=0\n[Countries]\n0=Comp\n[Comp]\nSide=GDI\n\
+         [AI]\nBuildRefinery=REF,REF2\n\
+         [VehicleTypes]\n0=MCV\n1=HARV\n[HARV]\nOwner=Comp\nTechLevel=1\n\
+         [BuildingTypes]\n0=REF\n1=REF2\n[REF]\nOwner=Comp\n[REF2]\nOwner=Comp\n",
+    );
+    crate::util::ra2_launch::set_override(true);
+    let rules = RuleSet::from_ini(&ini);
+    crate::util::ra2_launch::clear_override();
+    rules.unwrap()
+}
+
+/// The Unit choice house `Comp`'s chooser block makes at `frame` with
+/// `harvesters` HARV and one REF2 on the map.
+fn chooser_block_unit_choice(rules: &RuleSet, frame: u32, harvesters: i32) -> i32 {
+    let mut sim = Simulation::with_seed(5);
+    let owner = sim.interner.intern("Comp");
+    let harvester = sim.interner.intern("HARV");
+    let refinery = sim.interner.intern("REF2");
+    sim.session.set_binary_frame_for_test(frame);
+    let house = sim
+        .houses
+        .register(HouseState::new(owner, 0, Some(owner), false, 1_000, 10));
+    let tracking = house.tracking_mut_for_test();
+    tracking.set_active_for_test(EntityCategory::Unit, harvester, harvesters);
+    tracking.set_active_for_test(EntityCategory::Structure, refinery, 1);
+    crate::sim::ai_base_building::update_production_choices(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.scenario_rng,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        rules,
+        owner,
+        None,
+    );
+    sim.houses[&owner]
+        .ai_unit_choices()
+        .get(UnitChoiceKind::Unit)
+}
+
+/// Original RA2's harvester branch (game.exe `0x004E9C90`): one
+/// `HarvestersPerRefinery=` for every difficulty (the house plays Normal)
+/// against its on-map HARV and its first two BuildRefinery= buildings.
+#[test]
+fn ra2_keeps_harvesters_per_refinery_on_the_map() {
+    let rules = ra2_harvester_rules();
+    assert_eq!(rules.ra2_harvesters_per_refinery, 3);
+    assert_eq!(chooser_block_unit_choice(&rules, 0, 2), 1, "2 < 3 * 1");
+    assert_eq!(chooser_block_unit_choice(&rules, 0, 3), -1, "3 = 3 * 1");
+}
+
+/// Original RA2's chooser block runs every frame (`HouseClass::AI @
+/// 0x004E4110`, `0x004E4C23..0x004E4DE9`); gamemd's every eighth.
+#[test]
+fn ra2_chooses_production_on_every_frame() {
+    let mut rules = ra2_harvester_rules();
+    assert_eq!(chooser_block_unit_choice(&rules, 1, 2), 1);
+    rules.set_ra2_for_test(false);
+    assert_eq!(chooser_block_unit_choice(&rules, 1, 2), -1);
+}

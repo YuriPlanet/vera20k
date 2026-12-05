@@ -400,6 +400,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             building_admits_target(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
+                &sim.bombs,
                 &sim.substrate.voxel_anims,
                 &sim.interner,
                 &sim.terrain_objects,

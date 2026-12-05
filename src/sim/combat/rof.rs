@@ -371,7 +371,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_combat_d_z))]
 mod npatch_tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;

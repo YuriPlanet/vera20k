@@ -582,6 +582,8 @@ pub(crate) fn install_house_alliances(
 
 /// `HouseClass::Computer_Paranoid @ 0x00501640`: each live computer house
 /// turns on every live human house and allies with every other live one.
+/// Original RA2's (game.exe `0x004EC5E0`) has the same body behind the
+/// same gate but for the team test: its lobby has no teams.
 pub(crate) fn computer_paranoid(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -608,6 +610,9 @@ pub(crate) fn computer_paranoid(
     // 0x00501640..0x00501662: the mode's vt+4, else Rules AlliesAllowed.
     // Only Cooperative's vt+4 (0x005C4EE0) answers true, so its
     // computers turn paranoid although MPCoopMD sets AlliesAllowed=no.
+    // Original RA2 asks the same (game.exe 0x004EC5E0..0x004EC602): of
+    // its six mode classes only Cooperative's vt+4 (0x005A6280) answers
+    // true, the others' (0x005A2380) false.
     if !session.rule_policy().paranoid_ignores_allies_allowed() && !rules.general.allies_allowed {
         return;
     }
@@ -616,7 +621,8 @@ pub(crate) fn computer_paranoid(
     if rules.general.ai_nearest_enemy {
         return;
     }
-    // 0x00501668..0x00501675.
+    // 0x00501668..0x00501675. game.exe has no such test, its lobby no
+    // teams; VERA's RA2 Mode lobby has them and keeps the test.
     if session.computer_slot_has_team() {
         return;
     }
@@ -1029,7 +1035,7 @@ fn make_ally_with(
         anger.wrapping_neg(),
         session.rule_policy(),
         rules.ares_form(),
-        rules.general.ai_nearest_enemy,
+        crate::sim::house_strategy::NearestEnemy::of(rules, map.resolved_terrain.as_ref()),
     );
     if let Some(house) = houses.get_mut(&owner)
         && house.enemy_house() == Some(other)
@@ -1320,7 +1326,7 @@ fn make_enemy_with(
         1,
         session.rule_policy(),
         rules.ares_form(),
-        rules.general.ai_nearest_enemy,
+        crate::sim::house_strategy::NearestEnemy::of(rules, resolved_terrain.as_ref()),
     );
     // 0x004F9FE7..0x004FA01A: only an alliance is broken.
     if is_ally_by_object(Some(&*alliances), interner, owner, other) {
@@ -1374,7 +1380,7 @@ fn make_enemy_with(
                 1,
                 session.rule_policy(),
                 rules.ares_form(),
-                rules.general.ai_nearest_enemy,
+                crate::sim::house_strategy::NearestEnemy::of(rules, resolved_terrain.as_ref()),
             );
         }
         if !object_placement_scope_active(object_placement_scope_depth) {

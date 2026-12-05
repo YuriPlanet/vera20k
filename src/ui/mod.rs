@@ -25,6 +25,7 @@ pub(crate) mod mods_shell;
 pub mod movies_credits_shell;
 pub(crate) mod multiplayer_setup;
 pub mod pause_menu;
+pub(crate) mod replays_shell;
 pub mod room_limits;
 pub mod score_shell;
 pub mod shell;

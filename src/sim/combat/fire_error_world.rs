@@ -23,7 +23,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
 #[cfg(feature = "phobos")]
 use crate::sim::attach_effect::weapon_attach_effects_allow;
-use crate::sim::bomb::bomb_detachable;
+use crate::sim::bomb::{BombList, bomb_detachable};
 use crate::sim::capture_manager::can_capture;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
@@ -51,6 +51,7 @@ use crate::sim::world::shared_owned_by_current_house;
 pub(crate) struct FireSubject<'a> {
     pub occupancy: &'a OccupancyGrid,
     pub entities: &'a EntityStore,
+    pub bombs: &'a BombList,
     pub voxel_anims: &'a VoxelAnimStore,
     pub interner: &'a StringInterner,
     pub terrain_objects: &'a TerrainObjectStore,
@@ -525,11 +526,11 @@ impl<'a> FireSubject<'a> {
                             EntityCategory::Aircraft => FireTargetKind::Aircraft,
                             EntityCategory::Structure => FireTargetKind::Building,
                         },
-                        bomb: entity.bomb().is_some(),
+                        bomb: self.bombs.has_bomb(entity.stable_id()),
                         bomb_fixed: self.rules.ares()
-                            && entity.bomb().is_some()
+                            && self.bombs.has_bomb(entity.stable_id())
                             && !bomb_detachable(
-                                self.entities,
+                                self.bombs,
                                 self.interner,
                                 entity.stable_id(),
                                 self.rules,
@@ -1259,6 +1260,7 @@ mod terrain_target_tests {
         let subject = FireSubject {
             occupancy: &world.substrate.occupancy,
             entities: &world.substrate.entities,
+            bombs: &world.bombs,
             voxel_anims: &world.substrate.voxel_anims,
             interner: &world.interner,
             terrain_objects: &world.terrain_objects,

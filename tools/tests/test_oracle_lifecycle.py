@@ -17,7 +17,7 @@ PRODUCERS = tuple('tools.projectile_oracle.' + name for name in (
      'tools.anim_oracle.boundary', 'tools.palette_oracle.oracle',
      'tools.ramp_height_oracle', 'tools.render_depth_oracle',
      'tools.ai_base_building_oracle', 'tools.ai_base_defense_oracle',
-     'tools.ai_strategy_oracle', 'tools.ai_team_oracle',
+     'tools.ai_strategy_oracle', 'tools.ai_team_oracle', 'tools.ai_nearest_enemy_oracle',
      'tools.control_group_text_oracle',
      'tools.spatial_oracle.rearm_timer', 'tools.spatial_oracle.distributed_fire',
      'tools.spatial_oracle.fly_landing_phase',

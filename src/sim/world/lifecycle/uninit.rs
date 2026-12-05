@@ -928,7 +928,9 @@ impl Simulation {
             // settled; it is not ported. After UnInit this call is itself
             // that repeat; a building destroyed while placed leaves its
             // cells here.
-            self.techno_limbo_with_context(stable_id, context.reborrow());
+            let mut limbo = context.reborrow();
+            limbo.limbo_game_active = game_state as u8 != 0;
+            self.techno_limbo_with_context(stable_id, limbo);
             // Building43BDC5 -> ClearAnimSlot451E40(-2) synchronously deletes
             // ordinary21slots, then43BDE0 destroys the distinct eight fire
             // Anims, before Techno tracking removal43BF34. Whole original

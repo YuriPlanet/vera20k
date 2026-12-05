@@ -293,18 +293,11 @@ impl Simulation {
                 // they must not publish their own copy of that player's strip.
                 // Source: original gamemd.exe instructions.
                 generated.extend(crate::sim::production::recalculate_strips(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.type_tech_levels,
-                    &self.production,
-                    &self.session,
-                    &self.debug_tools,
-                    &self.houses,
-                    &self.trigger_runtime,
-                    &self.ext_modules,
-                    rules,
-                    owner,
+                    self, rules, owner,
                 ));
+            }
+            if self.houses[&owner].commander_uses_player_rules(self.session.rule_policy()) {
+                crate::sim::production::recheck_commander_orders(self, rules, owner, effects);
             }
             crate::sim::superweapon::update_owned_supers(self, rules, owner, effects);
             crate::sim::superweapon::grant_provided_supers(
@@ -1752,6 +1745,22 @@ pub(crate) fn civilian_side_house(
         .order()
         .iter()
         .copied()
+        .find(|&owner| house_type_is_civilian(interner, houses, owner, rules))
+}
+
+/// The last house in HouseClass::Array order whose type is of the
+/// `Civilian` side: original RA2's AI trigger condition 7 walks the whole
+/// array and keeps the last match (game.exe `0x0041CF13..0x0041CF3A`).
+pub(crate) fn last_civilian_side_house(
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+) -> Option<InternedId> {
+    houses
+        .order()
+        .iter()
+        .copied()
+        .rev()
         .find(|&owner| house_type_is_civilian(interner, houses, owner, rules))
 }
 
