@@ -725,14 +725,12 @@ pub(crate) fn computer_paranoid(
 /// ally every other one in it, unannounced (`0x0069B41E..0x0069B4BE`),
 /// and FixedAlliance is set (`0x0069B4DB..0x0069B4E5`).
 /// GameMode 4 skips Make_Ally's initialization bypass
-/// (`0x004F9C1F..0x004F9C28`), so the live tail runs here as it does in
-/// VERA outside the placement scope.
+/// (`0x004F9C1F..0x004F9C28`), so the live tail runs here even while
+/// ScenarioInit is held; Can_Ally takes its initialization arm
+/// (`0x005015A1`).
 /// RESIDUAL: Session+0x688, set beside the flag (`0x0069B4D4`), has no
-/// traced reader. Native still holds ScenarioInit `[0xA8E7AC]` here
-/// (released at `0x00684B63`), so Can_Ally returns early (`0x005015A1`);
-/// VERA runs its defeated and remaining-enemy gates, which no valid clan
-/// start trips. Whether the live tail's alliance lines reach the message
-/// list at start is not checked.
+/// traced reader. Whether the live tail's alliance lines reach the
+/// message list at start is not checked.
 ///
 /// Make_Ally's notes wait for the caller, which applies them after the
 /// pass. Sim-scale deviation (native applies them inside each Make_Ally):
@@ -1043,12 +1041,11 @@ fn make_ally_with(
         house.forget_enemy();
     }
     'live: {
-        if object_placement_scope.active() {
+        if object_placement_scope.active() && !session.is_wol_game_mode() {
             // 0x004F9C06..0x004F9C31: ordinary initialization skips the
-            // live Paranoid, target and announcement tail. Native also
-            // keeps an initial Allies mask at +0x1D8 for WriteScenarioINI
-            // 0x0050131C; map-INI export and its GameMode 4 exception are
-            // outside this boolean-mode model.
+            // live Paranoid, target and announcement tail. GameMode 4
+            // skips this bypass (0x004F9C1F..0x004F9C28), so its live
+            // tail runs even while ScenarioInit is held.
             break 'live;
         }
         // 0x004F9C37..0x004F9C7A: a human house allying with a house type

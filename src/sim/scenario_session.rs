@@ -1525,6 +1525,11 @@ impl ScenarioSession {
     pub const fn game_mode(&self) -> ScenarioGameMode {
         self.game_mode
     }
+    /// GameMode 4's exact legacy gate for Make_Ally's live tail, kept at the
+    /// session boundary instead of a second raw-mode read in its caller.
+    pub(crate) const fn is_wol_game_mode(&self) -> bool {
+        matches!(self.game_mode, ScenarioGameMode::Wol)
+    }
     pub const fn execution_topology(&self) -> ExecutionTopology {
         self.game_mode.execution_topology()
     }

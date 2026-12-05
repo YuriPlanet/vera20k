@@ -6,9 +6,11 @@
 use std::collections::BTreeSet;
 
 use crate::map::houses::HouseAllianceMap;
+use crate::map::houses::HouseRoster;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::house_diplomacy::apply_squad_alliances;
 use crate::sim::house_diplomacy::computer_paranoid;
 use crate::sim::house_diplomacy::make_ally;
 use crate::sim::house_diplomacy::make_enemy;
@@ -844,4 +846,111 @@ fn a_large_sparse_graph_uses_by_name_alliances() {
         alliances.matrix(&names).is_none(),
         "a sparse graph needs no large bitmap"
     );
+}
+
+/// `Apply_Squad_Alliances` (0x0069B170) runs while Read_Scenario holds
+/// ScenarioInit, but its GameMode 4 pairs still take Make_Ally's live tail
+/// (`0x004F9C1F..0x004F9C28` skips the initialization bypass). The squad's
+/// humans ally, and the computer turns on them.
+#[test]
+fn wol_squad_alliances_run_make_ally_live_tail_inside_scenario_init() {
+    let rules = rules();
+    let (mut sim, ids) = sim_with(
+        &rules,
+        &[
+            ("A", "Americans", true),
+            ("B", "Americans", true),
+            ("C", "Russians", false),
+        ],
+    );
+    for (id, name) in ids.iter().zip(["Ann", "Bob", "Cid"]) {
+        sim.houses
+            .get_mut(id)
+            .unwrap()
+            .initialize_scenario_name(name);
+    }
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
+    sim.session
+        .install_wol_start(2, [vec!["Ann".into(), "Bob".into()], vec!["Cid".into()]]);
+    sim.with_object_placement_scope(|sim| {
+        apply_squad_alliances(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &mut sim.session,
+            &sim.object_placement_scope,
+            &mut sim.fog,
+            &mut sim.house_alliances,
+            &mut sim.sound_events,
+            &sim.projectiles,
+            &sim.team_script_vm,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+            None,
+        );
+    });
+
+    assert_eq!(allies(&sim, "A"), set(&["B"]));
+    assert_eq!(allies(&sim, "B"), set(&["A"]));
+    // Make_Ally's live tail reached Computer_Paranoid for both humans; each
+    // pair direction runs it once.
+    assert_eq!(sim.houses[&ids[2]].grudge_scores().get(&ids[0]), Some(&2));
+    assert_eq!(sim.houses[&ids[2]].grudge_scores().get(&ids[1]), Some(&2));
+}
+
+/// The production post-map call must hold ScenarioInit around the WOL squad
+/// pass. A defeated second squad member is refused by Can_Ally's live
+/// remaining-enemy gate, but admitted by its ScenarioInit arm.
+#[test]
+fn wol_squad_alliances_in_production_finalize_see_scenario_init() {
+    let rules = rules();
+    let (mut sim, ids) = sim_with(
+        &rules,
+        &[
+            ("A", "Americans", true),
+            ("B", "Americans", true),
+            ("C", "Neutral", false),
+        ],
+    );
+    for (id, name) in ids.iter().zip(["Ann", "Bob", "Cid"]) {
+        sim.houses
+            .get_mut(id)
+            .unwrap()
+            .initialize_scenario_name(name);
+    }
+    sim.houses
+        .get_mut(&ids[1])
+        .unwrap()
+        .set_is_defeated_for_test(true);
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
+    sim.session
+        .install_wol_start(2, [vec!["Ann".into(), "Bob".into()], vec!["Cid".into()]]);
+
+    let roster = HouseRoster::default();
+    let input = crate::sim::scenario_post_map::ScenarioPostMapInput {
+        map_width: 0,
+        map_height: 0,
+        fill_silos: false,
+        rules: &rules,
+        overlay_registry: rules.overlay_registry(),
+        house_roster: &roster,
+        construction_rules: sim.session.rule_policy(),
+        skirmish_session: None,
+        campaign_map: None,
+        stage_home_global: None,
+    };
+    sim.finalize_scenario_post_map(input)
+        .expect("post-map initialization");
+
+    assert_eq!(allies(&sim, "A"), set(&["B"]));
+    assert_eq!(allies(&sim, "B"), set(&["A"]));
 }
