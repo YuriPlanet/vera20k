@@ -145,6 +145,14 @@ impl App {
         );
         Self::return_to_main_menu(state);
         state.match_state.match_diagnostics.end_playback();
+        if let Some(runtime) = state
+            .match_state
+            .sim_runtime
+            .write_sim(super::match_runtime::sim_host::SimWrite::Presentation)
+        {
+            runtime.simulation.set_replay_observer(false);
+        }
+        state.match_state.sandbox_full_visibility = false;
         state
             .match_state
             .session

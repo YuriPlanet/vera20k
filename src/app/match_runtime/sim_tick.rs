@@ -2941,6 +2941,7 @@ fn advance_one_simulation_frame(
         };
         let has_radar = &mut state.match_state.match_presentation.has_radar;
         let radar_anim = &mut state.match_state.match_presentation.radar_anim;
+        let replay_observer = rt.simulation.session().replay_observer();
         let mut set_tactical_radar =
             |available: bool,
              sfx: Option<&mut crate::audio::sfx::SfxPlayer>,
@@ -2950,7 +2951,7 @@ fn advance_one_simulation_frame(
                     radar_anim.as_mut(),
                     sfx,
                     rules,
-                    available,
+                    available || replay_observer,
                 )
             };
         // Only Ares bounty or ProduceCashDisplay sums emit text, so this runs in every game.
