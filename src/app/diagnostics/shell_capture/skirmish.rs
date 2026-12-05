@@ -2260,9 +2260,35 @@ impl SkirmishCapture {
                     .context("replay world")?;
                 if let Some(verification) = diagnostics.playback_verification(runtime)? {
                     ensure!(verification.ticks > 0, "the scored match replayed no ticks");
-                    self.route.push(json!({"frame": frame, "action": "verified replay", "ticks": verification.ticks}));
+                    ensure!(
+                        runtime.simulation.session().replay_observer()
+                            && !runtime.simulation.session().watcher()
+                            && state.match_state.sandbox_full_visibility
+                            && state.match_state.match_presentation.has_radar,
+                        "replay did not show the full-map observer view and minimap"
+                    );
+                    let observer = state
+                        .match_state
+                        .match_presentation
+                        .sidebar_projection
+                        .view()
+                        .and_then(|view| view.observer.as_ref())
+                        .context("replay observer sidebar")?;
+                    ensure!(observer.len() >= 2, "replay observer sidebar omitted a player");
+                    self.route.push(json!({
+                        "frame": frame,
+                        "action": "verified replay",
+                        "ticks": verification.ticks,
+                        "checked_hashes": verification.checked_hashes,
+                        "mode": format!("{:?}", runtime.simulation.session().game_mode()),
+                        "observer_houses": observer.len(),
+                    }));
                     App::leave_shell_replay(state);
                     Self::set_pointer(&mut state.match_state.input, self.rest_point());
+                    ensure!(
+                        !state.match_state.sandbox_full_visibility,
+                        "observer visibility leaked after replay playback"
+                    );
                     ensure!(
                         !state.frontend.recent_replays.is_empty(),
                         "replayed match missing from history"

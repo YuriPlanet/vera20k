@@ -2935,9 +2935,10 @@ impl ApplicationHandler for App {
         // the next player, Escape leaves the match and its mouse moves the
         // view.
         let replay = state.match_state.match_diagnostics.is_replay_playback();
-        let watching = !replay
-            && state.frontend.screen == GameScreen::InGame
-            && crate::app::match_runtime::watching::active(&state.match_state);
+        let in_game = state.frontend.screen == GameScreen::InGame;
+        let watching =
+            !replay && in_game && crate::app::match_runtime::watching::active(&state.match_state);
+        let observer_mouse = watching || (replay && in_game && state.frontend.replay_from_shell);
         if replay || watching {
             match &event {
                 WindowEvent::CloseRequested if replay && !state.frontend.replay_from_shell => {
@@ -2955,7 +2956,6 @@ impl ApplicationHandler for App {
                             pressed,
                             false,
                         );
-                        let in_game = state.frontend.screen == GameScreen::InGame;
                         let rules_source = crate::app::shell_rules::RulesSource::of(
                             state.frontend.shell_route,
                             &state.frontend.screen,
@@ -3035,8 +3035,8 @@ impl ApplicationHandler for App {
                     }
                     return;
                 }
-                // Client module nodes take a viewer's buttons first; a
-                // replay's do nothing else.
+                // Client module nodes take a viewer's buttons first, then the
+                // observer's camera and minimap controls.
                 WindowEvent::MouseInput {
                     state: button_state,
                     button,
@@ -3046,7 +3046,7 @@ impl ApplicationHandler for App {
                         state,
                         *button,
                         button_state.is_pressed(),
-                    ) && watching
+                    ) && observer_mouse
                     {
                         let rules_source = crate::app::shell_rules::RulesSource::of(
                             state.frontend.shell_route,

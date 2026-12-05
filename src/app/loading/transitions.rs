@@ -1142,6 +1142,19 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             // Main_Game 0x0048CE7E: State_Machine's admission latch.
             state.match_state.match_presentation.modal_latch = true;
             state.frontend.screen = GameScreen::InGame;
+            if state.frontend.replay_from_shell {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                crate::app::match_runtime::watching::begin_replay_observer_view(
+                    &state.platform,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &mut state.audio.sfx_player,
+                );
+            }
             // The skirmish shell's chrome atlas draws nothing in a match until
             // the in-game menu or a network dialog opens: the menu's opening
             // (`App::enter_in_game_menu_state`) and the frame loop build it

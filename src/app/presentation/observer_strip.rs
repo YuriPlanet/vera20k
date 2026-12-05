@@ -39,30 +39,29 @@ pub(crate) struct ObserverHouse {
     pub(crate) defeated: bool,
 }
 
-/// Whether the local player, whose House is `local`, is shown the observer's
-/// sidebar: that House is an observer's, or this process watches on its
-/// observer step (`ScenarioSession::watcher_observes`). The rest of what a
-/// watcher sees and hears stays the followed player's.
+/// Show the observer's sidebar for an observer House, a live watcher in
+/// observer mode, or a replay opened by the game shell.
 pub(crate) fn shows_observer_sidebar(sim: &Simulation, local: InternedId) -> bool {
     let session = sim.session();
-    session.is_observer_house(local) || session.watcher_observes()
+    session.is_observer_house(local) || session.watcher_observes() || session.replay_observer()
 }
 
-/// The observer strip's Houses while the local player, whose House is
-/// `local`, is shown the observer's sidebar, `None` otherwise. `SidebarClass::Init @ 0x006A5310` lists, only in a LAN or
-/// online game, the human Houses in House-array order that are neither
-/// MultiplayPassive nor the observer, at most eight (`0x006A55B7..`). Init
-/// runs at every scenario start and load; nothing it reads changes during a
-/// match, so the list is read again each frame.
+/// The observer strip lists up to eight participating Houses in House order.
+/// Live games list human players in LAN or online play (`SidebarClass::Init`
+/// at `0x006A5310`, with the list at `0x006A55B7..`). Replay playback also
+/// includes computer players and works in skirmish.
 pub(crate) fn observer_houses(sim: &Simulation, local: InternedId) -> Option<Vec<ObserverHouse>> {
     let session = sim.session();
+    let replay = session.replay_observer();
     if !shows_observer_sidebar(sim, local) {
         return None;
     }
-    if !matches!(
-        session.game_mode(),
-        ScenarioGameMode::Lan | ScenarioGameMode::Wol
-    ) {
+    if !replay
+        && !matches!(
+            session.game_mode(),
+            ScenarioGameMode::Lan | ScenarioGameMode::Wol
+        )
+    {
         return Some(Vec::new());
     }
     Some(
@@ -71,7 +70,9 @@ pub(crate) fn observer_houses(sim: &Simulation, local: InternedId) -> Option<Vec
             .iter()
             .filter_map(|&id| {
                 let house = sim.houses().get(&id)?;
-                (house.is_human() && !house.multiplay_passive() && !session.is_observer_house(id))
+                ((replay || house.is_human())
+                    && !house.multiplay_passive()
+                    && !session.is_observer_house(id))
                     .then(|| ObserverHouse {
                         house: id,
                         kills: house.stats().kills() as i32,
