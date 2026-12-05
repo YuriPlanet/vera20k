@@ -55,6 +55,7 @@ and executes the saved command before it accepts the fixture.
 | `main-manager-stores.sav` | `b27dea44e8` (manager stores in the snapshot envelope and the Bomb cache removed) | `skirmish` |
 | `derelict-manager-stores.sav` | `f62cad1ae` (derelict power and manager stores) | `skirmish` |
 | `ra2-ai-4a3b3ab31.sav` | `4a3b3ab31` (RA2 Mode base defense values, derelict power and manager stores) | `skirmish` |
+| `main-4ffbf189b5.sav` | `4ffbf189b5` (Phobos airstrike marker owner, PR #5688) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -114,7 +115,10 @@ key and the setting Auto, which the conversion restores. The RA2 Mode AI
 writer `7f10b24a6` adds each BuildingType's base defense values, layout
 `0xB7E15F39`, and `4a3b3ab31` combines them with the derelict power latch and
 envelope manager stores, layout `0xAF527369`. Both are in PR #5673: fetch
-`pull/5673/head` before checking either out.
+`pull/5673/head` before checking either out. The airstrike marker-owner writer
+`4ffbf189b5` adds the marker owner to the saved airstrike state, layout
+`0xFA6F5E61`; it is the first writer after `4a3b3ab31` that changes the current
+snapshot layout.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
