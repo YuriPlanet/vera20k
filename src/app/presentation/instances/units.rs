@@ -1051,14 +1051,17 @@ pub(crate) fn unit_visitor<'a>(
                             body_pictures: hd_voxels
                                 .zip(voxel)
                                 .and_then(|(hd, voxel)| super::hd_units::body_pictures(hd, voxel)),
-                            gun_pictures: hd_voxels.zip(voxel).and_then(|(hd, voxel)| {
-                                let guns = object_draws_turret_parts(model_object, turret_index);
-                                let indexed = object_indexed_turret_count(model_object) > 0;
-                                let index = indexed.then_some(turret_index);
-                                guns.then(|| {
+                            gun_pictures: match hd_voxels.zip(voxel) {
+                                Some((hd, voxel))
+                                    if object_draws_turret_parts(model_object, turret_index) =>
+                                {
+                                    let indexed = object_indexed_turret_count(model_object) > 0;
+                                    let index = indexed.then_some(turret_index);
                                     super::hd_units::gun_pictures(hd, voxel, index, turret_offset)
-                                })?
-                            }),
+                                }
+                                Some(_) => super::hd_units::GunPictures::NoneNeeded,
+                                None => super::hd_units::GunPictures::Missing,
+                            },
                         }
                     });
                 let (anim_frame, turret_frame) = animation_frames_of(
@@ -1247,7 +1250,10 @@ pub(crate) fn unit_visitor<'a>(
                     };
                     // Turret unit: emit body, turret, and barrel as separate sprites.
                     let gun_step = crate::render::vxl_raster::voxel_facing_step_u16(turret_facing);
-                    let pictures = body_picture.zip(picture(model.gun_pictures, gun_step));
+                    let pictures =
+                        super::hd_units::turret_pictures(body_picture, model.gun_pictures, |gun| {
+                            picture(Some(gun), gun_step)
+                        });
                     emit_turret_unit_sprites(
                         pictures,
                         no_shadow,
@@ -1676,7 +1682,7 @@ struct ModelFacts {
     /// HD art's pictures of its body, and of its turret and barrel
     /// (`hd_units`).
     body_pictures: Option<usize>,
-    gun_pictures: Option<usize>,
+    gun_pictures: super::hd_units::GunPictures,
 }
 
 /// How an object's body is drawn this frame.
@@ -3214,7 +3220,7 @@ fn composite_draw_state(
 /// VERA-only: `pictures`, HD art's of the body and of the turret and barrel
 /// (`hd_units`), draw in place of the voxel images.
 fn emit_turret_unit_sprites(
-    pictures: Option<(ShpSpriteEntry, ShpSpriteEntry)>,
+    pictures: Option<(ShpSpriteEntry, Option<ShpSpriteEntry>)>,
     no_shadow: bool,
     geometry: &VehicleGeometry,
     atlas: &crate::render::unit_atlas::UnitAtlas,
@@ -3475,9 +3481,11 @@ fn emit_turret_unit_sprites(
         ..Default::default()
     };
     if let Some((body, gun)) = pictures {
-        let turret_center = [center_x + tur_ox, center_y + tur_oy];
         super::hd_units::push_picture(body, part, [center_x, center_y], pieces);
-        super::hd_units::push_picture(gun, part, turret_center, pieces);
+        if let Some(gun) = gun {
+            let turret_center = [center_x + tur_ox, center_y + tur_oy];
+            super::hd_units::push_picture(gun, part, turret_center, pieces);
+        }
     } else {
         let body = body_entry_opt.map(|(entry, source)| (entry, source, [0.0, 0.0]));
         for (entry, texture_source, [ox, oy]) in body.into_iter().chain(turret_layers()) {
