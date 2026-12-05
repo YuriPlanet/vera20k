@@ -46,10 +46,10 @@ pub(crate) fn shows_observer_sidebar(sim: &Simulation, local: InternedId) -> boo
     session.is_observer_house(local) || session.watcher_observes() || session.replay_observer()
 }
 
-/// The observer strip lists up to eight participating Houses in House order.
-/// Live games list human players in LAN or online play (`SidebarClass::Init`
-/// at `0x006A5310`, with the list at `0x006A55B7..`). Replay playback also
-/// includes computer players and works in skirmish.
+/// The observer strip lists participating Houses in House order. Live LAN
+/// and online matches list up to eight human players (`SidebarClass::Init`
+/// at `0x006A5310`, with the list at `0x006A55B7..`). Replay playback lists
+/// the full roster, including computer players in skirmish.
 pub(crate) fn observer_houses(sim: &Simulation, local: InternedId) -> Option<Vec<ObserverHouse>> {
     let session = sim.session();
     let replay = session.replay_observer();
@@ -64,6 +64,11 @@ pub(crate) fn observer_houses(sim: &Simulation, local: InternedId) -> Option<Vec
     {
         return Some(Vec::new());
     }
+    let limit = if replay {
+        sim.houses().order().len()
+    } else {
+        OBSERVER_HOUSES
+    };
     Some(
         sim.houses()
             .order()
@@ -85,7 +90,7 @@ pub(crate) fn observer_houses(sim: &Simulation, local: InternedId) -> Option<Vec
                         defeated: house.is_defeated(),
                     })
             })
-            .take(OBSERVER_HOUSES)
+            .take(limit)
             .collect(),
     )
 }
@@ -198,5 +203,26 @@ mod tests {
         assert_eq!(observer_houses(&sim, host), None);
         let (sim, observer) = room(ScenarioGameMode::Skirmish);
         assert_eq!(observer_houses(&sim, observer), Some(Vec::new()));
+    }
+
+    #[test]
+    fn replay_lists_the_full_roster_including_computer_players() {
+        let (mut sim, observer) = room(ScenarioGameMode::Skirmish);
+        let extra: Vec<_> = (0..OBSERVER_HOUSES)
+            .map(|index| {
+                let id = sim.intern(&format!("extra-{index}"));
+                sim.houses_mut_for_test()
+                    .register(crate::sim::house_state::HouseState::new(id, 0, None, false, 0, 10));
+                id
+            })
+            .collect();
+        sim.set_replay_observer(true);
+        let listed: Vec<_> = observer_houses(&sim, observer)
+            .unwrap()
+            .iter()
+            .map(|house| house.house)
+            .collect();
+        let initial = ["Host", "Guest", "Computer"].map(|name| sim.interner().get(name).unwrap());
+        assert_eq!(listed, [initial.as_slice(), extra.as_slice()].concat());
     }
 }

@@ -3036,7 +3036,7 @@ impl ApplicationHandler for App {
                     return;
                 }
                 // Client module nodes take a viewer's buttons first, then the
-                // observer's camera and minimap controls.
+                // observer's sidebar, camera and minimap controls.
                 WindowEvent::MouseInput {
                     state: button_state,
                     button,
@@ -3048,6 +3048,15 @@ impl ApplicationHandler for App {
                         button_state.is_pressed(),
                     ) && observer_mouse
                     {
+                        if state.frontend.replay_from_shell
+                            && crate::app::input::chrome_input::mouse_button(
+                                state,
+                                *button,
+                                button_state.is_pressed(),
+                            ) == crate::app::input::chrome_input::ChromeRoute::Consumed
+                        {
+                            return;
+                        }
                         let rules_source = crate::app::shell_rules::RulesSource::of(
                             state.frontend.shell_route,
                             &state.frontend.screen,

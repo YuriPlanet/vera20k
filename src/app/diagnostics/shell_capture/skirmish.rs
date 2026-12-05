@@ -418,8 +418,8 @@ fn guard(
 
 /// The match a Start Game route launches: the player America, or Russia or
 /// Yuri where the capture asks for their `side`, or its `country`, in colour 0
-/// at start 0, one Easy AI as Russia in colour 1 at start 1, no teams and
-/// no other computer row. A profile's Random country, colour or start would
+/// at start 0, and Easy opponents as Russia with their own colours and no
+/// teams. A profile's Random country, colour or start would
 /// otherwise draw anew each run and change the loading screen and every
 /// in-game dialog that lists the players. The map, name and game options
 /// stay the profile's; the manifest's selection records them.
@@ -427,6 +427,7 @@ fn pin_match_setup(
     skirmish_shell_state: &mut SkirmishShellState,
     side: i32,
     country: Option<LaunchCountry>,
+    opponents: usize,
 ) {
     use crate::skirmish_launch::{AiDifficulty, LaunchStartPosition};
     use crate::ui::skirmish_shell::SkirmishAiRowType;
@@ -442,15 +443,19 @@ fn pin_match_setup(
     shell.player_start_position = LaunchStartPosition::Position(0);
     shell.player_team = -2;
     for (index, row) in shell.opponents.iter_mut().enumerate() {
-        if index == 0 {
+        if index < opponents {
             row.enabled = true;
             row.row_type = SkirmishAiRowType::Easy;
             row.difficulty = AiDifficulty::Easy;
             row.country = LaunchCountry::Russia;
             row.country_random = false;
-            row.color_index = 1;
+            row.color_index = index + 1;
             row.color_claimed = true;
-            row.start_position = LaunchStartPosition::Position(1);
+            row.start_position = if index == 0 {
+                LaunchStartPosition::Position(1)
+            } else {
+                LaunchStartPosition::Auto
+            };
             row.team = -2;
         } else {
             // An inactive row, as a fresh profile's rows 2.. are.
@@ -735,6 +740,48 @@ impl SkirmishCapture {
                     | LoadingTarget::DefeatReplay
             )
         )
+    }
+
+    /// Once the replay has reached its final frame, click the sidebar's
+    /// actual arrows to reach every row and then return to the first one.
+    fn check_replay_scroll(state: &mut AppState) -> Result<usize> {
+        use crate::app::input::chrome_input::{self, ChromeRoute};
+        use crate::app::presentation::sidebar_render::current_sidebar_view;
+        let presentation = &state.match_state.match_presentation;
+        let view = current_sidebar_view(presentation).context("replay sidebar for scroll test")?;
+        let last = view.max_scroll_rows;
+        if last == 0 {
+            return Ok(0);
+        }
+        let sidebar_frame = crate::app::state::sidebar_frame(
+            &state.platform,
+            &state.settings,
+            &state.renderer,
+            &state.frontend.screen,
+            &presentation.sidebar_layout_spec,
+        );
+        for (down, rect) in [(true, view.scroll_down_button.rect), (false, view.scroll_up_button.rect)] {
+            let rect = sidebar_frame.rect_to_frame(rect);
+            state.match_state.input.cursor_x = rect.x + rect.w / 2.0;
+            state.match_state.input.cursor_y = rect.y + rect.h / 2.0;
+            for step in 1..=last {
+                for pressed in [true, false] {
+                    ensure!(
+                        chrome_input::mouse_button(state, winit::event::MouseButton::Left, pressed)
+                            == ChromeRoute::Consumed,
+                        "replay sidebar did not handle the scroll arrow"
+                    );
+                }
+                let view = current_sidebar_view(&state.match_state.match_presentation)
+                    .context("replay sidebar after scrolling")?;
+                let expected = if down { step } else { last - step };
+                ensure!(
+                    view.scroll_rows == expected,
+                    "replay scroll arrow skipped a player row"
+                );
+            }
+        }
+        Ok(last)
     }
 
     /// The local player's first entity (stable order) whose rules type
@@ -1605,10 +1652,18 @@ impl SkirmishCapture {
                 {
                     self.check_short_game(state, frame)?;
                 } else if self.selected_scene.is_some() && self.loading.is_some() {
+                    let opponents = if self.loading == Some(LoadingTarget::DefeatReplay) {
+                        let map = &state.maps.catalog().shell_maps()
+                            [state.frontend.skirmish_shell_state.selected_map_idx];
+                        map.player_capacity.clamp(2, 8) as usize - 1
+                    } else {
+                        1
+                    };
                     pin_match_setup(
                         &mut state.frontend.skirmish_shell_state,
                         self.side,
                         self.country,
+                        opponents,
                     );
                     self.selected_scene = Some(selected_scene(
                         &state.shell_art,
@@ -2275,13 +2330,17 @@ impl SkirmishCapture {
                         .and_then(|view| view.observer.as_ref())
                         .context("replay observer sidebar")?;
                     ensure!(observer.len() >= 2, "replay observer sidebar omitted a player");
+                    let mode = runtime.simulation.session().game_mode();
+                    let visible_houses = observer.len();
+                    let scrolled = Self::check_replay_scroll(state)?;
                     self.route.push(json!({
                         "frame": frame,
                         "action": "verified replay",
                         "ticks": verification.ticks,
                         "checked_hashes": verification.checked_hashes,
-                        "mode": format!("{:?}", runtime.simulation.session().game_mode()),
-                        "observer_houses": observer.len(),
+                        "mode": format!("{mode:?}"),
+                        "observer_houses": visible_houses,
+                        "observer_scroll_rows": scrolled,
                     }));
                     App::leave_shell_replay(state);
                     Self::set_pointer(&mut state.match_state.input, self.rest_point());
