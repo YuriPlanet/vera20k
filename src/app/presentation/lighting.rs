@@ -712,8 +712,12 @@ fn effect_light(
 /// deactivated DeactivateDimOperator without its operator, otherwise
 /// DeactivateDimPowered; the CRT ftol100772B0 truncates the product.
 ///
-/// The voxel builder also draws Aircraft through Techno::Draw70678D, which
-/// has no Unit colour arms. The Unit gate preserves that class boundary.
+/// Phobos replaces the Unit colour arm through UnitClass_DrawAsVoxel_Tint
+/// (73BF95 -> 73C141) with `GetTintColor(pThis, true, true, true)`. The voxel
+/// builder also draws Aircraft through Techno::Draw70678D; Phobos
+/// TechnoClass_DrawVoxel_TintColor (706786 -> 7067E4) gives that arm the
+/// curtain and airstrike words without berserk, while Units return to the
+/// earlier hook. Stock retains the Unit-only class arms.
 /// Original controls: superweapon_oracle.json::curtain_draw_arm and
 /// berserk_color.json::mtnk (physical stock Image-resolved GTNK/DarkRed).
 /// No simulation state, timer, RNG or detach is written here.
@@ -731,29 +735,42 @@ pub(crate) fn unit_voxel_effect_light(
         || category == crate::map::entities::EntityCategory::Aircraft
     {
         // Unit73BF95 and Aircraft706786 OR the custom shield tint into the
-        // class word after their curtain/berserk arms.
+        // class word after their curtain/berserk arms. Phobos turns those arms
+        // into `GetTintColor`: Unit admits berserk, Aircraft does not; the
+        // stock Unit arm keeps the native IronCurtainColor word.
         let word = rules.map_or(0, |rules| {
-            let class = if category == crate::map::entities::EntityCategory::Unit {
-                let curtain = if crate::sim::superweapon::invulnerability::is_invulnerable(
-                    entity.invulnerability.as_ref(),
+            let custom = custom_tint(entity, sim, rules).0;
+            if rules.phobos() {
+                phobos_techno_colour_word(
+                    entity,
+                    rules,
+                    category == crate::map::entities::EntityCategory::Unit,
+                    false,
                     frame,
-                ) {
-                    rules
-                        .color_add
-                        .rgb565_word(rules.general.iron_curtain_color)
-                } else {
-                    0
-                };
-                let berserk = if entity.berserk.is_active() {
-                    rules.color_add.rgb565_word(rules.general.berserk_color)
-                } else {
-                    0
-                };
-                curtain | berserk
+                ) | custom
             } else {
-                0
-            };
-            class | custom_tint(entity, sim, rules).0 | airstrike_colour_word(entity, rules)
+                let class = if category == crate::map::entities::EntityCategory::Unit {
+                    let curtain = if crate::sim::superweapon::invulnerability::is_invulnerable(
+                        entity.invulnerability.as_ref(),
+                        frame,
+                    ) {
+                        rules
+                            .color_add
+                            .rgb565_word(rules.general.iron_curtain_color)
+                    } else {
+                        0
+                    };
+                    let berserk = if entity.berserk.is_active() {
+                        rules.color_add.rgb565_word(rules.general.berserk_color)
+                    } else {
+                        0
+                    };
+                    curtain | berserk
+                } else {
+                    0
+                };
+                class | custom | airstrike_colour_word(entity, rules)
+            }
         });
         light = light.with_colour_word(light.colour_word() | word);
     }
@@ -810,12 +827,69 @@ fn with_intensity(
     )
 }
 
+/// The curtain state a draw reads at `frame`.
+fn active_curtain_at<'a>(
+    entity: &'a crate::app::presentation::frame::ObjectRecord,
+    frame: u32,
+) -> Option<&'a crate::sim::superweapon::invulnerability::InvulnerabilityState> {
+    entity.invulnerability.as_ref().filter(|curtain| {
+        crate::sim::superweapon::invulnerability::is_invulnerable(Some(curtain), frame)
+    })
+}
+
+/// The curtain state a draw reads at `sim`'s committed frame.
+fn active_curtain<'a>(
+    entity: &'a crate::app::presentation::frame::ObjectRecord,
+    sim: &Simulation,
+) -> Option<&'a crate::sim::superweapon::invulnerability::InvulnerabilityState> {
+    active_curtain_at(entity, sim.session().binary_frame())
+}
+
+/// Phobos `TechnoExt::GetTintColor` for a non-building Techno: the active
+/// Force Shield or Iron Curtain word selected by `ForceShielded`, then the
+/// strike owner's `TintColorAirstrike`, then the berserk word when the caller
+/// admits it. Infantry (`0x518FC8`) and SHP Unit draws (`0x706389`) admit
+/// berserk; SHP Aircraft (`0x706389`) does not. The voxel Unit hook
+/// (`0x73BF95`) admits it; the voxel Aircraft hook (`0x706786`) does not.
+fn phobos_techno_colour_word(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    rules: &RuleSet,
+    allow_berserk: bool,
+    shrouded: bool,
+    frame: u32,
+) -> u16 {
+    if shrouded {
+        return 0;
+    }
+    let use_8bit_rgb = rules.general.color_add_use_8bit_rgb;
+    let curtain_word = active_curtain_at(entity, frame).map_or(0, |curtain| {
+        use crate::sim::superweapon::invulnerability::InvulnKind;
+        let index = match curtain.kind() {
+            InvulnKind::ForceShield => rules.general.force_shield_color,
+            InvulnKind::IronCurtain => rules.general.iron_curtain_color,
+        };
+        rules.color_add.phobos_word(index, use_8bit_rgb)
+    });
+    let berserk_word = if allow_berserk && entity.berserk.is_active() {
+        rules
+            .color_add
+            .phobos_word(rules.general.berserk_color, use_8bit_rgb)
+    } else {
+        0
+    };
+    curtain_word | airstrike_colour_word(entity, rules) | berserk_word
+}
+
 /// The caller colour word for SHP bodies and a building's attached draws.
-/// InfantryClass::DrawIt (`0x00518FBC..0x005190DE`) selects BerserkColor while
-/// Techno+298 is active, packs the retained ColorAdd entry through
+/// Stock InfantryClass::DrawIt (`0x00518FBC..0x005190DE`) selects BerserkColor
+/// while Techno+298 is active, packs the retained ColorAdd entry through
 /// `0x00519008..0x0051907E`, and clears it when Cell487950 is shrouded.
 /// Original raw/RLE GI controls: procedural_drawing_oracle/infantry_berserk_body.json.
-/// SHP vehicles pass no word (`0x0073CE3E`, `0x0073CE7D`).
+/// Stock SHP vehicles pass no word (`0x0073CE3E`, `0x0073CE7D`).
+/// With Phobos on, `InfantryClass_Draw_TintColor` (`0x518FC8`) and
+/// `TechnoClass_DrawObject_TintColor` (`0x706389`) instead take
+/// [`phobos_techno_colour_word`]; Infantry and SHP Units admit berserk, SHP
+/// Aircraft do not.
 ///
 /// A building's draws hand their blits the word that
 /// BuildingClass_DrawBody (`0x0043D386..0x0043D544`), BuildingClass::Draw
@@ -857,22 +931,41 @@ pub(crate) fn shp_colour_word(
     };
     match entity.category() {
         crate::map::entities::EntityCategory::Infantry => {
-            let berserk = if entity.berserk.is_active() && !shrouded {
-                rules.color_add.rgb565_word(rules.general.berserk_color)
+            let class_word = if rules.phobos() {
+                phobos_techno_colour_word(
+                    entity,
+                    rules,
+                    true,
+                    shrouded,
+                    sim.session().binary_frame(),
+                )
             } else {
-                0
+                let berserk = if entity.berserk.is_active() && !shrouded {
+                    rules.color_add.rgb565_word(rules.general.berserk_color)
+                } else {
+                    0
+                };
+                berserk | airstrike_word
             };
-            return berserk | custom_word | airstrike_word;
+            return class_word | custom_word;
         }
         crate::map::entities::EntityCategory::Structure => {}
-        _ => return custom_word | airstrike_word,
+        _ => {
+            let class_word = if rules.phobos() {
+                phobos_techno_colour_word(
+                    entity,
+                    rules,
+                    entity.category() == crate::map::entities::EntityCategory::Unit,
+                    shrouded,
+                    sim.session().binary_frame(),
+                )
+            } else {
+                airstrike_word
+            };
+            return class_word | custom_word;
+        }
     }
-    let curtain = entity.invulnerability.as_ref().filter(|curtain| {
-        crate::sim::superweapon::invulnerability::is_invulnerable(
-            Some(curtain),
-            sim.session().binary_frame(),
-        )
-    });
+    let curtain = active_curtain(entity, sim);
     let force_shielded = curtain.is_some_and(|curtain| {
         curtain.kind() == crate::sim::superweapon::invulnerability::InvulnKind::ForceShield
     });

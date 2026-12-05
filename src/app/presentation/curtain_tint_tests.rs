@@ -356,6 +356,300 @@ fn phobos_building_colour_word_keeps_stock_for_an_absent_eight_bit_key() {
     );
 }
 
+/// Phobos `InfantryClass_Draw_TintColor` (`0x518FC8`) and
+/// `TechnoClass_DrawObject_TintColor` (`0x706389`) rebuild the non-building
+/// word: the active Force Shield or Iron Curtain word, the strike owner's
+/// word, then the berserk word for Infantry and SHP Units (not Aircraft).
+#[test]
+fn phobos_non_building_shp_colour_words_rebuild_the_curtain_and_berserk_parts() {
+    let make_rules = |phobos: bool| {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(
+            "[ColorAdd]\n0=0,0,0\n1=31,0,0\n2=0,0,31\n3=15,0,15\n4=0,15,0\n\
+             [AudioVisual]\nIronCurtainColor=1\nForceShieldColor=2\nLaserTargetColor=3\n\
+             BerserkColor=4\n",
+        ))
+        .unwrap();
+        rules.set_phobos_for_test(phobos);
+        rules
+    };
+    let rules = make_rules(true);
+    let mut sim = Simulation::new();
+    sim.session_mut_for_test().set_binary_frame_for_test(1050);
+    let word = |category, kind, berserk, shield, marked| {
+        let mut entity =
+            GameEntity::test_default_of_category(1, kind, "Americans", 10, 10, category);
+        entity.berserk.set_active_for_test(berserk);
+        entity.invulnerability = Some(InvulnerabilityState::new(
+            CdTimer::from_raw(1000, 100),
+            shield,
+        ));
+        if marked {
+            entity.seldom.airstrike.set_test_marker(Some(99));
+        }
+        shp_colour_word(
+            &ObjectRecord::of_test_in(&entity, None, &rules),
+            &sim,
+            &rules,
+            || false,
+        )
+    };
+    let ic = rules.color_add.phobos_word(1, false);
+    let fs = rules.color_add.phobos_word(2, false);
+    let laser = rules.color_add.phobos_word(3, false);
+    let berserk = rules.color_add.phobos_word(4, false);
+
+    assert_eq!(
+        word(
+            EntityCategory::Infantry,
+            "E1",
+            false,
+            InvulnKind::IronCurtain,
+            false
+        ),
+        ic
+    );
+    assert_eq!(
+        word(
+            EntityCategory::Infantry,
+            "E1",
+            true,
+            InvulnKind::IronCurtain,
+            false
+        ),
+        ic | berserk
+    );
+    assert_eq!(
+        word(
+            EntityCategory::Infantry,
+            "E1",
+            true,
+            InvulnKind::ForceShield,
+            false
+        ),
+        fs | berserk
+    );
+    assert_eq!(
+        word(
+            EntityCategory::Unit,
+            "MTNK",
+            true,
+            InvulnKind::IronCurtain,
+            false
+        ),
+        ic | berserk
+    );
+    assert_eq!(
+        word(
+            EntityCategory::Aircraft,
+            "BPLN",
+            true,
+            InvulnKind::IronCurtain,
+            false
+        ),
+        ic,
+        "SHP Aircraft takes no berserk part"
+    );
+    assert_eq!(
+        word(
+            EntityCategory::Unit,
+            "MTNK",
+            true,
+            InvulnKind::IronCurtain,
+            true
+        ),
+        ic | laser | berserk
+    );
+
+    let stock = make_rules(false);
+    let stock_word = |category, kind, shield| {
+        let mut entity =
+            GameEntity::test_default_of_category(1, kind, "Americans", 10, 10, category);
+        entity.berserk.set_active_for_test(true);
+        entity.invulnerability = Some(InvulnerabilityState::new(
+            CdTimer::from_raw(1000, 100),
+            shield,
+        ));
+        shp_colour_word(
+            &ObjectRecord::of_test_in(&entity, None, &stock),
+            &sim,
+            &stock,
+            || false,
+        )
+    };
+    assert_eq!(
+        stock_word(EntityCategory::Infantry, "E1", InvulnKind::IronCurtain),
+        stock.color_add.rgb565_word(4),
+        "stock Infantry keeps only its native berserk word"
+    );
+    assert_eq!(
+        stock_word(EntityCategory::Unit, "MTNK", InvulnKind::IronCurtain),
+        0,
+        "stock SHP vehicles pass no word"
+    );
+    assert_eq!(
+        stock_word(EntityCategory::Aircraft, "BPLN", InvulnKind::IronCurtain),
+        0,
+        "stock SHP aircraft pass no word"
+    );
+
+    let mut eight = RuleSet::from_ini(&IniFile::from_str(
+        "[ColorAdd]\n0=0,0,0\n1=248,4,8\n\
+         [AudioVisual]\nIronCurtainColor=1\nColorAddUse8BitRGB=yes\n",
+    ))
+    .unwrap();
+    eight.set_phobos_for_test(true);
+    let mut entity = GameEntity::test_default_of_category(
+        1,
+        "E1",
+        "Americans",
+        10,
+        10,
+        EntityCategory::Infantry,
+    );
+    entity.invulnerability = Some(InvulnerabilityState::new(
+        CdTimer::from_raw(1000, 100),
+        InvulnKind::IronCurtain,
+    ));
+    assert_eq!(
+        shp_colour_word(
+            &ObjectRecord::of_test_in(&entity, None, &eight),
+            &sim,
+            &eight,
+            || false,
+        ),
+        0xF821,
+        "the eight-bit reader reaches the non-building word"
+    );
+}
+
+/// Phobos `UnitClass_DrawAsVoxel_Tint` (`0x73BF95`) admits berserk, while
+/// `TechnoClass_DrawVoxel_TintColor` (`0x706786`) gives an Aircraft the
+/// curtain and airstrike words only. Stock Unit voxels keep the native
+/// IronCurtainColor and berserk words.
+#[test]
+fn phobos_voxel_colour_words_rebuild_unit_and_aircraft_arms() {
+    let make_rules = |phobos: bool| {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(
+            "[ColorAdd]\n0=0,0,0\n1=31,0,0\n2=0,0,31\n3=15,0,15\n4=0,15,0\n\
+             [AudioVisual]\nIronCurtainColor=1\nForceShieldColor=2\nLaserTargetColor=3\n\
+             BerserkColor=4\n",
+        ))
+        .unwrap();
+        rules.set_phobos_for_test(phobos);
+        rules
+    };
+    let rules = make_rules(true);
+    let mut sim = Simulation::new();
+    sim.session_mut_for_test().set_binary_frame_for_test(1050);
+    let word = |category, kind, berserk, shield, marked| {
+        let mut entity =
+            GameEntity::test_default_of_category(1, kind, "Americans", 10, 10, category);
+        entity.berserk.set_active_for_test(berserk);
+        entity.invulnerability = Some(InvulnerabilityState::new(
+            CdTimer::from_raw(1000, 100),
+            shield,
+        ));
+        if marked {
+            entity.seldom.airstrike.set_test_marker(Some(99));
+        }
+        let (_, light) = unit_voxel_effect_light(
+            &ObjectRecord::of_test_in(&entity, None, &rules),
+            [1.; 3],
+            PaletteLight::color_scheme([1000; 3], 1000),
+            Some(&rules),
+            &sim,
+            1050,
+        );
+        light.colour_word()
+    };
+    let ic = rules.color_add.phobos_word(1, false);
+    let fs = rules.color_add.phobos_word(2, false);
+    let laser = rules.color_add.phobos_word(3, false);
+    let berserk = rules.color_add.phobos_word(4, false);
+
+    assert_eq!(
+        word(
+            EntityCategory::Unit,
+            "MTNK",
+            true,
+            InvulnKind::IronCurtain,
+            false
+        ),
+        ic | berserk
+    );
+    assert_eq!(
+        word(
+            EntityCategory::Unit,
+            "MTNK",
+            true,
+            InvulnKind::ForceShield,
+            false
+        ),
+        fs | berserk
+    );
+    assert_eq!(
+        word(
+            EntityCategory::Aircraft,
+            "BPLN",
+            true,
+            InvulnKind::IronCurtain,
+            false
+        ),
+        ic,
+        "voxel Aircraft takes no berserk part"
+    );
+    assert_eq!(
+        word(
+            EntityCategory::Aircraft,
+            "BPLN",
+            true,
+            InvulnKind::ForceShield,
+            false
+        ),
+        fs
+    );
+    assert_eq!(
+        word(
+            EntityCategory::Unit,
+            "MTNK",
+            true,
+            InvulnKind::IronCurtain,
+            true
+        ),
+        ic | laser | berserk
+    );
+
+    let stock = make_rules(false);
+    let stock_word = |category, kind, shield| {
+        let mut entity =
+            GameEntity::test_default_of_category(1, kind, "Americans", 10, 10, category);
+        entity.berserk.set_active_for_test(true);
+        entity.invulnerability = Some(InvulnerabilityState::new(
+            CdTimer::from_raw(1000, 100),
+            shield,
+        ));
+        let (_, light) = unit_voxel_effect_light(
+            &ObjectRecord::of_test_in(&entity, None, &stock),
+            [1.; 3],
+            PaletteLight::color_scheme([1000; 3], 1000),
+            Some(&stock),
+            &sim,
+            1050,
+        );
+        light.colour_word()
+    };
+    assert_eq!(
+        stock_word(EntityCategory::Unit, "MTNK", InvulnKind::IronCurtain),
+        stock.color_add.rgb565_word(1) | stock.color_add.rgb565_word(4),
+        "stock Unit voxels keep the native IronCurtainColor and berserk words"
+    );
+    assert_eq!(
+        stock_word(EntityCategory::Aircraft, "BPLN", InvulnKind::IronCurtain),
+        0,
+        "stock voxel Aircraft pass no word"
+    );
+}
+
 /// Phobos `GetTintColor` applies the strike owner's colour word to every
 /// marked Techno. The non-building arm has no Techno+294 link, so the frame
 /// reads its serialized `AirstrikeTargetingMe` marker instead.

@@ -23,9 +23,19 @@ AirstrikeLineColor=           ; R,G,B, 默认取 [AudioVisual]
 
 颜色需要三段以逗号分隔的 0–255 通道值；其他任何文本都会保留原值。科技对象上的键是 Phobos 的 `Nullable`：空值、`<default>` 或 `none` 都回落到 `[AudioVisual]`。`ColorAddUse8BitRGB=yes` 会让 `[ColorAdd]` 的通道按 8 位 RGB 读取；默认 `no` 保留原版 RGB565 量级条目。
 
-## 建筑颜色字
+## 科技对象颜色字
+
+### 建筑与槽位动画
 
 Phobos `BuildingClass_Draw_TintColor`（`0x0043D386`，在 `0x0043D4EB` 续接）与 `BuildingClass_Draw2_TintColor`（`0x0043DC1C`，在 `0x0043DD8E` 续接）调用 `TechnoExt::GetTintColor(pThis, true, true, false)`，再或上 `TechnoExt::GetCustomTintColor`。`GetTintColor` 在 `ForceShielded` 时或上 `TintColorForceShield`，否则或上 `TintColorIronCurtain`；随后或上空袭发起者类型的 `TintColorAirstrike`。建筑不取狂暴字。`AnimClass_Draw_TintColor`（`0x00423420`，在 `0x004235D3` 续接）把同一个字用于建筑的槽位动画，同样不含狂暴部分。未开启 Phobos 时仍保留原版的字：力场护盾生效期间取 `ForceShieldColor`，没有铁幕部分。
+
+### 步兵与 SHP 科技对象
+
+`InfantryClass_Draw_TintColor`（`0x518FC8`，在 `0x519082` 续接）与 `TechnoClass_DrawObject_TintColor`（`0x706389`）调用同一个 `GetTintColor`。步兵与 SHP 载具取狂暴字（`GetTintColor(..., true)`）；SHP 飞机不取（`GetTintColor(..., false)`）。SHP 钩子还应用 `GetCustomTintValues`，其 custom 字在类字之后或入。未开启 Phobos 时，步兵保留原版 `BerserkColor` 字，SHP 载具与飞机不产生类字。
+
+### Voxel 科技对象
+
+`UnitClass_DrawAsVoxel_Tint`（`0x73BF95`，在 `0x73C141` 续接）给 voxel 载具同样的字并含狂暴；`TechnoClass_DrawVoxel_TintColor`（`0x706786`，在 `0x7067E4` 续接）给 voxel 飞机铁幕/力场与空袭字但不含狂暴，载具则回到前一个钩子。未开启 Phobos 时，voxel 载具保留原版 `IronCurtainColor` 与 `BerserkColor` 字；voxel 飞机不产生类字。四种情况都会加上 custom 颜色字。
 
 `RulesExt::InitializeAfterAllLoaded` 通过 `GeneralUtils::GetColorFromColorAdd` 缓存这三个 `TintColor*` 字。`[AudioVisual] ColorAddUse8BitRGB=yes` 时，该函数改用 `Drawing::RGB_To_Int`；在原版 RGB565 表面上 `[ColorAdd]` 通道为 0–255，字为 `R>>3<<11 | G>>2<<5 | B>>3`。默认 `no` 保留原版 RGB565 量级（`R<<11 | G<<5 | B`）。
 
@@ -53,7 +63,7 @@ python -m tools.run_test_map airstrike --interactive
 - `rules/ruleset/general.rs`：`ColorAddUse8BitRGB` 的 Phobos 读取与 `[AudioVisual]` 颜色索引。
 - `sim/airstrike.rs`：`Simulation::airstrike_line_color` 与 `Simulation::airstrike_laser_target_color`，负责从类型回落到 `[AudioVisual]`。
 - `app/presentation/airstrike_lines.rs`：目标线与目标点。
-- `app/presentation/lighting.rs`：目标的完整建筑颜色字与非建筑空袭颜色字。
+- `app/presentation/lighting.rs`：目标的完整建筑字，以及所有非建筑科技对象的字：步兵、SHP 载具/飞机、voxel 载具/飞机；只有钩子允许时才含狂暴部分。
 - `rules/color_add.rs`：`ColorAddTable::phobos_word`，包括 8 位 RGB 转换。
 
-建筑颜色字、铁幕/力场护盾选择以及 `ColorAddUse8BitRGB` 均已实现；本页不再为它们保留残留。
+建筑、步兵、SHP 与 voxel 的颜色字、铁幕/力场护盾选择以及 `ColorAddUse8BitRGB` 均已实现；本页不再为它们保留残留。

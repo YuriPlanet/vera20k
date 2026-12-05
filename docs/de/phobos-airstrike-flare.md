@@ -25,9 +25,19 @@ AirstrikeLineColor=           ; R,G,B, Standard aus [AudioVisual]
 
 Eine Farbe benötigt drei durch Kommas getrennte Kanäle von 0 bis 255; jeder andere Text behält den vorherigen Wert. Die TechnoType-Schlüssel sind Phobos `Nullable`s: Ein leerer Wert, `<default>` oder `none` belässt sie bei `[AudioVisual]`. `ColorAddUse8BitRGB=yes` liest die `[ColorAdd]`-Kanäle als 8-Bit-RGB; der Standard `no` behält die RGB565-Größenwerte von Retail.
 
-## Gebäude-Farbwort
+## Techno-Farbwort
+
+### Gebäude und Slot-Animationen
 
 Phobos `BuildingClass_Draw_TintColor` (`0x0043D386`, Fortsetzung bei `0x0043D4EB`) und `BuildingClass_Draw2_TintColor` (`0x0043DC1C`, Fortsetzung bei `0x0043DD8E`) rufen `TechnoExt::GetTintColor(pThis, true, true, false)` auf und ODERn danach `TechnoExt::GetCustomTintColor` ein. `GetTintColor` ODERt bei `ForceShielded` `TintColorForceShield`, sonst `TintColorIronCurtain`; danach folgt `TintColorAirstrike` des Angriffseigentümers. Ein Gebäude übernimmt das Berserk-Wort nicht. `AnimClass_Draw_TintColor` (`0x00423420`, Fortsetzung bei `0x004235D3`) wendet dasselbe Wort auf die Slot-Animation eines Gebäudes an, ebenfalls ohne Berserk-Teil. Ohne Phobos bleibt das Retail-Wort: `ForceShieldColor` bei aktivem Machtschild, ohne Teil für den Eisernen Vorhang.
+
+### Infanterie und SHP-Technos
+
+`InfantryClass_Draw_TintColor` (`0x518FC8`, Fortsetzung bei `0x519082`) und `TechnoClass_DrawObject_TintColor` (`0x706389`) rufen dasselbe `GetTintColor` auf. Infanterie und SHP-Einheiten übernehmen das Berserk-Wort (`GetTintColor(..., true)`); SHP-Flugzeuge nicht (`GetTintColor(..., false)`). Der SHP-Hook wendet außerdem `GetCustomTintValues` an; sein Custom-Wort wird nach dem Klassenwort ODERt. Ohne Phobos behält Infanterie das native `BerserkColor`-Wort; SHP-Einheiten und -Flugzeuge erhalten kein Klassenwort.
+
+### Voxel-Technos
+
+`UnitClass_DrawAsVoxel_Tint` (`0x73BF95`, Fortsetzung bei `0x73C141`) gibt Voxel-Einheiten dasselbe Wort mit Berserk. `TechnoClass_DrawVoxel_TintColor` (`0x706786`, Fortsetzung bei `0x7067E4`) gibt Voxel-Flugzeugen das Curtain- und Airstrike-Wort ohne Berserk; Einheiten kehren zum früheren Hook zurück. Ohne Phobos behalten Voxel-Einheiten das native `IronCurtainColor`- und `BerserkColor`-Wort; Voxel-Flugzeuge erhalten kein Klassenwort. Das Custom-Farbwort gilt in allen vier Fällen.
 
 `RulesExt::InitializeAfterAllLoaded` zwischenspeichert alle drei `TintColor*`-Wörter über `GeneralUtils::GetColorFromColorAdd`. Bei `[AudioVisual] ColorAddUse8BitRGB=yes` verwendet diese Funktion `Drawing::RGB_To_Int`; auf der RGB565-Oberfläche von Retail sind die `[ColorAdd]`-Kanäle 0–255 und das Wort ist `R>>3<<11 | G>>2<<5 | B>>3`. Der Standard `no` behält die RGB565-Größenwerte (`R<<11 | G<<5 | B`).
 
@@ -55,7 +65,7 @@ Quelle: `src/Ext/Techno/Hooks.Airstrike.cpp`, `src/Ext/Techno/Hooks.Tint.cpp`, `
 - `rules/ruleset/general.rs`: der Phobos-Leser für `ColorAddUse8BitRGB` und die `[AudioVisual]`-Farbindizes.
 - `sim/airstrike.rs`: `Simulation::airstrike_line_color` und `Simulation::airstrike_laser_target_color`, die vom Typ auf `[AudioVisual]` zurückfallen.
 - `app/presentation/airstrike_lines.rs`: die Linie und der Punkt.
-- `app/presentation/lighting.rs`: das vollständige Gebäude-Farbwort und das Luftangriffswort für Nicht-Gebäude.
+- `app/presentation/lighting.rs`: das vollständige Gebäude-Farbwort und jedes Nicht-Gebäude-Techno-Wort: Infanterie, SHP-Einheiten/-Flugzeuge und Voxel-Einheiten/-Flugzeuge, mit Berserk-Teil nur dort, wo der Hook ihn zulässt.
 - `rules/color_add.rs`: `ColorAddTable::phobos_word`, einschließlich der 8-Bit-RGB-Umwandlung.
 
-Das Gebäude-Farbwort, die Auswahl zwischen Eisernem Vorhang und Machtschild sowie `ColorAddUse8BitRGB` sind umgesetzt; diese Seite führt dafür keinen Rest mehr.
+Die Wörter für Gebäude, Infanterie, SHP und Voxel, ihre Auswahl zwischen Eisernem Vorhang und Machtschild sowie `ColorAddUse8BitRGB` sind umgesetzt; diese Seite führt dafür keinen Rest mehr.

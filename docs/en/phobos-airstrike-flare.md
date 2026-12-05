@@ -29,7 +29,9 @@ empty, `<default>` or `none` value leaves them to `[AudioVisual]`.
 `ColorAddUse8BitRGB=yes` reads `[ColorAdd]` channels as 8-bit RGB;
 the default `no` keeps retail's RGB565-magnitude entries.
 
-## Building tint word
+## Techno tint word
+
+### Buildings and slot animations
 
 Phobos `BuildingClass_Draw_TintColor` (`0x0043D386`, resuming at
 `0x0043D4EB`) and `BuildingClass_Draw2_TintColor` (`0x0043DC1C`, resuming at
@@ -42,6 +44,26 @@ then OR `TechnoExt::GetCustomTintColor`. `GetTintColor` ORs
 the same word to a building's slot animation, again with no berserk part.
 Stock keeps retail's word: `ForceShieldColor` while a Force Shield is active,
 with no Iron Curtain part.
+
+### Infantry and SHP Technos
+
+`InfantryClass_Draw_TintColor` (`0x518FC8`, resuming at `0x519082`) and
+`TechnoClass_DrawObject_TintColor` (`0x706389`) call the same `GetTintColor`.
+Infantry and SHP Units admit the berserk word (`GetTintColor(..., true)`);
+SHP Aircraft do not (`GetTintColor(..., false)`). The SHP hook also applies
+`GetCustomTintValues`; its custom word ORs after the class word. Stock keeps
+Infantry's native `BerserkColor` word and gives SHP Units and Aircraft no
+class word.
+
+### Voxel Technos
+
+`UnitClass_DrawAsVoxel_Tint` (`0x73BF95`, resuming at `0x73C141`) gives voxel
+Units the same word with berserk. `TechnoClass_DrawVoxel_TintColor`
+(`0x706786`, resuming at `0x7067E4`) gives voxel Aircraft the curtain and
+airstrike words without berserk; Units return to the earlier hook. Stock
+voxel Units keep the native `IronCurtainColor` and `BerserkColor` words;
+stock voxel Aircraft pass no class word. The custom tint word applies in all
+four cases.
 
 `RulesExt::InitializeAfterAllLoaded` caches all three `TintColor*` words
 through `GeneralUtils::GetColorFromColorAdd`. With
@@ -97,10 +119,12 @@ Source: `src/Ext/Techno/Hooks.Airstrike.cpp`, `src/Ext/Techno/Hooks.Tint.cpp`,
   `Simulation::airstrike_laser_target_color`, which fall back from the type to
   `[AudioVisual]`.
 - `app/presentation/airstrike_lines.rs`: the line and the dot.
-- `app/presentation/lighting.rs`: the target's full building word and the
-  non-building airstrike word.
+- `app/presentation/lighting.rs`: the target's full building word and every
+  non-building Techno word: Infantry, SHP Unit/Aircraft and voxel Unit/Aircraft,
+  with the berserk part only where the hook admits it.
 - `rules/color_add.rs`: `ColorAddTable::phobos_word`, including the 8-bit RGB
   conversion.
 
-The building word, its Iron Curtain/Force Shield selection and
-`ColorAddUse8BitRGB` are implemented; this page has no residual for them.
+The building, Infantry, SHP and voxel words, their Iron Curtain/Force Shield
+selection and `ColorAddUse8BitRGB` are implemented; this page has no residual
+for them.
