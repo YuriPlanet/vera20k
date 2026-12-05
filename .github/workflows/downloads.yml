@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   # The release's multiplayer build, which the lobby compares players' games
-  # with (docs/lobby-protocol.md): its Linux program logs it at start-up
+  # with (docs/en/lobby-protocol.md): its Linux program logs it at start-up
   # (src/entry.rs), which the release's own Linux test checks. Starting the
   # program happens here, in a job without the publisher's secrets. A release
   # from before that line logs none, and its manifest gets none; a program

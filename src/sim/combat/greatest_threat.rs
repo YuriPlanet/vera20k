@@ -90,9 +90,10 @@ use std::ops::ControlFlow;
 use super::combat_targeting::AttackerSnapshot;
 use super::combat_weapon::{
     AttackerFacts, SelectedWeapon, attacker_facts, controlled_transport_house, current_weapon,
-    get_weapon, is_ally_by_object, is_armed, is_occupied, occupied_reach_cells,
+    get_weapon, get_weapon_against, is_ally_by_object, is_armed, is_occupied, occupied_reach_cells,
     passive_scan_class_bits, primary_warhead_spares_medium_and_wood, resolve_selected_weapon,
-    resolve_weapon_index, techno_target_facts, weapon_damage_value, what_weapon_should_i_use,
+    resolve_weapon_index_against, techno_target_facts, weapon_damage_value,
+    what_weapon_should_i_use,
 };
 use super::threat_mask::{self, InfantryScanner};
 use super::threat_range::{ScanRange, scan_range};
@@ -795,6 +796,7 @@ pub(crate) struct ScanWorld<'a> {
     pub(crate) occupancy: &'a OccupancyGrid,
     pub(crate) raw_occupation: &'a RawCellOccupationGrid,
     pub(crate) entities: &'a EntityStore,
+    pub(crate) bombs: &'a crate::sim::bomb::BombList,
     pub(crate) voxel_anims: &'a VoxelAnimStore,
     pub(crate) interner: &'a StringInterner,
     pub(crate) type_tech_levels: &'a TypeTechLevels,
@@ -864,6 +866,7 @@ impl<'a> ScanWorld<'a> {
         ScannerStanding {
             house,
             human: house.is_none_or(|house| house.is_controlled_by_human(policy)),
+            player_disguise_rules: house.is_none_or(|house| house.uses_player_rules(policy)),
             requires_player_discovery: campaign_discovery
                 && !self.session.execution_topology().is_lockstep(),
             respects_passive_houses: !campaign_discovery,
@@ -971,6 +974,7 @@ impl<'a> ScanWorld<'a> {
             state,
             self.occupancy,
             self.entities,
+            self.bombs,
             self.voxel_anims,
             self.interner,
             self.terrain_objects,
@@ -1266,6 +1270,9 @@ impl ScanContext<'_> {
             && candidate.owner() != self.attacker.owner;
         capture
             || (self.attacker_obj.occupier
+                // This exception is for entry. Without the matching mission conversion,
+                // an attack-moving Conscript would fire on an empty farmhouse.
+                && self.standing.house.is_none_or(|house| house.garrisons_attack_targets(self.rules))
                 && self.fire_world.is_some_and(|world| {
                     let Some(scanner) = self.entities.get(self.attacker.stable_id) else {
                         return false;
@@ -1329,6 +1336,8 @@ struct ScannerStanding<'a> {
     house: Option<&'a crate::sim::house_state::HouseState>,
     /// `HouseClass::IsControlledByHuman @ 0x0050B730` of the owner.
     human: bool,
+    /// Whose units use the player's disguise detection, including Brutal VERA.
+    player_disguise_rules: bool,
     /// The local player's discovery bytes may filter acquisition.
     requires_player_discovery: bool,
     /// Native passive-owner restrictions and their building exception.
@@ -1346,6 +1355,7 @@ impl<'a> ScannerStanding<'a> {
             return Self {
                 house: None,
                 human: true,
+                player_disguise_rules: true,
                 requires_player_discovery: false,
                 respects_passive_houses: true,
                 team: None,
@@ -1370,8 +1380,9 @@ fn disguise_detection_roll(
     rules: &RuleSet,
 ) -> bool {
     let roll = rng.next_range_i32_inclusive(0, 99);
+    // VERA improvement: VERA AI's own chance (docs/en/vera-ai.md).
     roll <= house.map_or(0, |house| {
-        house.difficulty_value(&rules.general.disabled_disguise_detection_percent)
+        house.difficulty_value(house.ai_rules(rules).disabled_disguise_detection_percent())
     })
 }
 
@@ -1534,7 +1545,17 @@ pub(crate) fn greatest_threat(
         attacker,
         attacker_obj,
         facts,
-        |index| get_weapon(scanner, attacker_obj, index, entities, rules, interner),
+        |index| {
+            get_weapon_against(
+                scanner,
+                attacker_obj,
+                index,
+                entities,
+                rules,
+                interner,
+                None,
+            )
+        },
         standing.human,
         healer,
         scanner,
@@ -2585,13 +2606,14 @@ fn reaches_from_nearby_cell(
     // slot with none (a map type without a weapon) instead.
     let Some(weapon) = (weapon_index >= 0)
         .then(|| {
-            get_weapon(
+            get_weapon_against(
                 ctx.scanner,
                 ctx.attacker_obj,
                 weapon_index,
                 ctx.entities,
                 ctx.rules,
                 ctx.interner,
+                Some(super::TargetKind::Entity(candidate.stable_id())),
             )
         })
         .flatten()
@@ -2663,29 +2685,32 @@ fn evaluate_candidate(
     // path. Native tests a null WeaponType apart from its slot elsewhere (the
     // candidate's current weapon, `0x006F85D3..0x006F85DD`), so the pair can
     // diverge only on that data error.
+    let target = Some(super::TargetKind::Entity(candidate.stable_id()));
     let weapon_index = what_weapon_should_i_use(
         ctx.rules,
         ctx.attacker_obj,
         scanner_facts,
         Some(&candidate_facts),
         |index| {
-            get_weapon(
+            get_weapon_against(
                 ctx.scanner,
                 ctx.attacker_obj,
                 index,
                 ctx.entities,
                 ctx.rules,
                 ctx.interner,
+                target,
             )
         },
     );
-    let selected = resolve_weapon_index(
+    let selected = resolve_weapon_index_against(
         ctx.rules,
         ctx.scanner,
         ctx.attacker_obj,
         weapon_index,
         ctx.entities,
         ctx.interner,
+        target,
     );
     // G2b — GetFireError without range, immediately after SelectWeapon
     // (6F7CDB..6F7CF1). Its native cell getters can move the shared dummy even
@@ -2876,7 +2901,7 @@ fn evaluate_candidate(
     if ctx.harvester_immune && ctx.harvester_unit_ids.contains(&candidate.type_ref()) {
         return None;
     }
-    // VERA: No Harvester Auto-Attack (`docs/no-harvester-auto-attack.md`)
+    // VERA: No Harvester Auto-Attack (`docs/en/no-harvester-auto-attack.md`)
     // refuses its harvesters in the truce's slot, without the truce bit or
     // its area-damage skip (`0x00489710`), so they are left out of every scan
     // but still hurt.
@@ -3098,7 +3123,7 @@ fn evaluate_candidate(
         candidate_disguised_to_attacker,
         ctx.attacker_obj.detect_disguise,
         blink,
-        ctx.standing.human,
+        ctx.standing.player_disguise_rules,
     ) {
         crate::sim::cloak_disguise::DisguiseGateOutcome::Accept => {}
         crate::sim::cloak_disguise::DisguiseGateOutcome::Reject => {
@@ -3107,7 +3132,7 @@ fn evaluate_candidate(
             if candidate_disguised_to_attacker
                 && !ctx.attacker_obj.detect_disguise
                 && blink == 0
-                && !ctx.standing.human
+                && !ctx.standing.player_disguise_rules
             {
                 state.met_idle_disguise = true;
             }
@@ -3519,6 +3544,7 @@ fn probe_is_illegal(
     state: &mut ScanState,
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -3538,6 +3564,7 @@ fn probe_is_illegal(
     let subject = super::fire_error_world::FireSubject {
         occupancy,
         entities,
+        bombs,
         voxel_anims,
         interner,
         terrain_objects,
@@ -3898,6 +3925,7 @@ mod tests {
                 sim.playfield_bounds(),
                 sim.playfield_size_height(),
                 &mut sim.substrate,
+                &sim.bombs,
                 &sim.interner,
                 &sim.type_tech_levels,
                 &sim.terrain_objects,

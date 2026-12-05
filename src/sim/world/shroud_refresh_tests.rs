@@ -276,7 +276,10 @@ fn native_trigger_conceal_circle_and_immediate_two_pass_sweep_match_original() {
         }
         assert_eq!(rng_hashes(&sim), row["rng_before"], "{}", input["name"]);
         let ((returned, trace), draws) = crate::sim::rng::trace_draws(|| {
-            trace_reveal_calls(|| sim.trigger_conceal_at_waypoint(7, UninitContext::new(&rules)))
+            // Action 101 at waypoint 7, through the production action.
+            trace_reveal_calls(|| {
+                sim.run_trigger_action_for_test(101, "7", &rules, &mut FrameEffects::default())
+            })
         });
         assert_eq!(returned, row["result"] == 1, "{}", input["name"]);
         let expected_walk: Vec<_> = row["conceal_probes"]
@@ -576,7 +579,7 @@ fn native_trigger_reveal_nearest_resident_and_diagonal_height_consumers_match_or
         }
         assert_eq!(rng_hashes(&sim), row["rng_after"]);
         if input["fresh"] == 0 {
-            assert!(sim.dirty_cells.radar().is_empty());
+            assert!(!sim.dirty_cells.has_radar_visibility());
         }
     }
 }
@@ -1087,7 +1090,12 @@ fn reveal_entire_map_walks_the_size_diamond_and_notifies_each_cell() {
             .copied()
             .collect::<std::collections::BTreeSet<_>>()
     );
-    assert_eq!(sim.dirty_cells.radar(), walk);
+    let (_, marks) = sim
+        .dirty_cells
+        .take_radar_visibility()
+        .take_for(Some(player));
+    assert!(sim.fog.take_radar_refreshes().contains(&player));
+    assert_eq!(marks, walk.iter().copied().collect());
     assert_eq!(discovery(&sim, resident), json!([0, 1, 0]));
 }
 

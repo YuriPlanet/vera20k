@@ -1,4 +1,4 @@
-//! The online map library (docs/lobby-protocol.md): in an online room,
+//! The online map library (docs/en/lobby-protocol.md): in an online room,
 //! Choose Map lists the lobby's curated maps under its Online Maps row, and
 //! Use Map on one asks to download it. The download is saved in VERA's own
 //! Maps folder (never the game folder) as a loose `.map`, where it is an
@@ -12,8 +12,10 @@
 //! more during that visit, and again on the next. Each entry carries the map's own `[Basic]`, `[Preview]`,
 //! `[PreviewPack]`, `[Waypoints]`, `[Header]` and `[RandomMap]` sections, so
 //! its row is read by the same record reader as a local map's.
+//!
+//! The library is a part of [`crate::app::maps::Maps`], which changes it;
+//! Choose Map's side of it is [`crate::app::shell_maps`].
 
-use crate::app::shell_route::ShellRoute;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
@@ -22,12 +24,15 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use anyhow::{Context, Result};
 
+use crate::app::maps::{CatalogRemap, KeptRow, Maps};
+use crate::app::scenario_catalog::ScenarioCatalog;
+use crate::assets::asset_manager::AssetManager;
 use crate::map::skirmish_scenarios::{
     SkirmishScenarioKind, SkirmishScenarioRecord, SkirmishScenarioSource,
 };
 use crate::map::source::{KeptMap, KeptMapFiles};
+use crate::ui::skirmish_shell::ChooseMapPromptKind;
 use crate::ui::skirmish_shell::online_map_folders::OnlineMapFolders;
-use crate::ui::skirmish_shell::{ChooseMapPrompt, ChooseMapPromptKind, ChooseMapSelection};
 use crate::util::time::{Duration, Instant};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -140,6 +145,15 @@ pub(crate) struct MapLibrary {
     favorites: std::collections::BTreeSet<String>,
 }
 
+/// What a library poll brought.
+pub(crate) struct LibraryNews {
+    /// The catalog or its categories arrived: an open Choose Map lists them
+    /// again.
+    pub(crate) refresh: bool,
+    /// A star moved to a local row as the catalog's rows were added.
+    pub(crate) stars_moved: bool,
+}
+
 const FAVORITES_FILE: &str = "MapFavorites.txt";
 
 impl MapLibrary {
@@ -154,154 +168,262 @@ impl MapLibrary {
         };
         self.maps.iter().find(|map| &map.sha256 == sha256)
     }
-}
 
-/// Starts the catalog read once the player is online, then takes the
-/// catalog and a finished download.
-pub(crate) fn poll(
-    platform: &crate::app::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-) -> Option<Instant> {
-    let online = in_online_play(frontend) && !frontend.external_launch;
-    let catalog = frontend
-        .map_library
-        .phase
-        .poll(online, || start_catalog(platform));
-    let categories = frontend.map_library.categories.poll(online, || {
-        crate::app::worker::spawn(
-            "vera-map-categories",
-            Arc::new(AtomicBool::new(false)),
-            |_| fetch::categories(),
-        )
-    });
-    let refresh = catalog.is_some() || categories.is_some();
-    match catalog {
-        Some(Ok(maps)) => {
-            log::info!("The online map library lists {} maps", maps.len());
-            frontend.map_library.maps = maps;
-            append_online_records(platform, frontend, process_assets);
-        }
-        Some(Err(error)) => log::info!("The online map library is unavailable: {error:#}"),
-        None => {}
+    /// The library's map with these bytes.
+    pub(crate) fn map_by_sha256(&self, sha256: &str) -> Option<&OnlineMap> {
+        self.maps.iter().find(|map| map.sha256 == sha256)
     }
-    match categories {
-        Some(Ok(memberships)) => frontend.map_library.folders.set_memberships(memberships),
-        Some(Err(error)) => log::info!("The online map categories are unavailable: {error:#}"),
-        None => {}
-    }
-    if refresh {
-        refresh_choose_map(platform, renderer, frontend);
-    }
-    // A download belongs to Choose Map's box: it stops when the chooser
-    // goes, however it went.
-    if frontend.skirmish_shell_state.choose_map_modal.is_none() {
-        cancel_download(frontend);
-    }
-    let library = &mut frontend.map_library;
-    if let Some(download) = library.download.as_ref() {
-        match download.result.try_recv() {
-            Ok(result) => {
-                let sha256 = library.download.take().map(|done| done.sha256);
-                finish_download(
-                    platform,
-                    renderer,
-                    frontend,
-                    process_assets,
-                    sha256.unwrap_or_default(),
-                    result,
-                );
-            }
-            Err(TryRecvError::Empty) => {}
-            Err(TryRecvError::Disconnected) => {
-                let sha256 = library.download.take().map(|done| done.sha256);
-                finish_download(
-                    platform,
-                    renderer,
-                    frontend,
-                    process_assets,
-                    sha256.unwrap_or_default(),
-                    Err(anyhow::anyhow!("the download stopped")),
-                );
-            }
-        }
-    }
-    if frontend.map_library.download.is_some() {
-        // The download box's bar follows the bytes as they arrive.
-        platform.window.request_redraw();
-    }
-    let library = &frontend.map_library;
-    let next = Instant::now() + POLL_INTERVAL;
-    [
-        library.download.as_ref().map(|_| next),
-        library.phase.next(next, online),
-        library.categories.next(next, online),
-    ]
-    .into_iter()
-    .flatten()
-    .min()
-}
 
-/// What an empty Online Maps list says.
-pub(crate) fn empty_online_maps_text(
-    frontend: &crate::app::frontend::state::FrontendState,
-) -> String {
-    crate::i18n::tr(match frontend.map_library.phase {
-        Phase::NotStarted | Phase::Fetching { .. } => "VERA:OnlineMapsLoading",
-        Phase::Failed { .. } => "VERA:OnlineMapsUnavailable",
-        Phase::Ready => "VERA:OnlineMapsEmpty",
-    })
-}
-
-/// An open Choose Map shows the catalog's rows as they are now.
-fn refresh_choose_map(
-    platform: &crate::app::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-) {
-    let layout = crate::app::frontend::shell_layout::choose_map_layout(renderer, frontend);
-    if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
-        modal.set_online_categories(frontend.map_library.folders());
-        modal.refresh(
-            &frontend.skirmish_modes,
-            frontend.scenario_catalog.records(),
-            &layout,
-        );
+    /// The starred maps, by `favorite_key`.
+    pub(crate) fn favorites(&self) -> &BTreeSet<String> {
+        &self.favorites
     }
-    platform.window.request_redraw();
-}
 
-/// Adds missing library rows and presents maps already on disk under their
-/// playable local names. Also run when the scenario catalog is rebuilt.
-pub(crate) fn append_online_records(
-    platform: &crate::app::PlatformState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-) {
-    let Some(config) = platform.game_config.as_ref() else {
-        return;
-    };
-    if frontend.map_library.maps.is_empty() {
-        return;
+    /// Whether a map download runs.
+    pub(crate) fn downloading(&self) -> bool {
+        self.download.is_some()
     }
-    let ra2_dir = config.paths.ra2_dir.clone();
-    let maps_dir = config.paths.downloaded_maps_dir();
-    let folders: Vec<&Path> = crate::map::source::mod_dir()
+
+    /// The running download's bytes received and its length.
+    pub(crate) fn download_progress(&self) -> Option<(u64, u64)> {
+        self.download.as_ref().map(|download| {
+            let received = download.received.load(Ordering::Relaxed);
+            (received as u64, download.length as u64)
+        })
+    }
+
+    /// What an empty Online Maps list says.
+    pub(crate) fn empty_online_maps_text(&self) -> String {
+        crate::i18n::tr(match self.phase {
+            Phase::NotStarted | Phase::Fetching { .. } => "VERA:OnlineMapsLoading",
+            Phase::Failed { .. } => "VERA:OnlineMapsUnavailable",
+            Phase::Ready => "VERA:OnlineMapsEmpty",
+        })
+    }
+
+    /// When the library wants to be polled again: soon while a read or a
+    /// download runs, at a failed read's retry while `online`.
+    pub(crate) fn next_poll(&self, online: bool) -> Option<Instant> {
+        let next = Instant::now() + POLL_INTERVAL;
+        [
+            self.download.as_ref().map(|_| next),
+            self.phase.next(next, online),
+            self.categories.next(next, online),
+        ]
         .into_iter()
-        .chain([ra2_dir.as_path(), maps_dir.as_path()])
-        .collect();
-    read_favorites(platform, frontend);
-    let library = &mut frontend.map_library;
-    if append_rows(
-        &mut frontend.scenario_catalog.records_mut(),
-        &library.maps,
-        &folders,
-        &mut library.favorites,
-        &mut library.folders,
-        process_assets.manager(),
-    ) {
-        save_favorites(platform, frontend);
+        .flatten()
+        .min()
+    }
+
+    /// Starts the catalog read once the player is `online`, then takes the
+    /// catalog, whose rows join `catalog`, and its categories.
+    pub(crate) fn poll_reads(
+        &mut self,
+        catalog: &mut ScenarioCatalog,
+        config: &crate::app::config::Config,
+        assets: Option<&AssetManager>,
+        online: bool,
+    ) -> LibraryNews {
+        let fetched = self.phase.poll(online, || start_catalog(config));
+        let categories = self.categories.poll(online, || {
+            crate::app::worker::spawn(
+                "vera-map-categories",
+                Arc::new(AtomicBool::new(false)),
+                |_| fetch::categories(),
+            )
+        });
+        let mut news = LibraryNews {
+            refresh: fetched.is_some() || categories.is_some(),
+            stars_moved: false,
+        };
+        match fetched {
+            Some(Ok(maps)) => {
+                log::info!("The online map library lists {} maps", maps.len());
+                self.maps = maps;
+                news.stars_moved = self.append_online_records(catalog, config, assets);
+            }
+            Some(Err(error)) => log::info!("The online map library is unavailable: {error:#}"),
+            None => {}
+        }
+        match categories {
+            Some(Ok(memberships)) => self.folders.set_memberships(memberships),
+            Some(Err(error)) => log::info!("The online map categories are unavailable: {error:#}"),
+            None => {}
+        }
+        news
+    }
+
+    /// Adds missing library rows to `catalog` and presents maps already on
+    /// disk under their playable local names; true when a star moved to a
+    /// local row, which [`Self::save_favorites`] keeps. Also run when the
+    /// scenario catalog is rebuilt.
+    pub(crate) fn append_online_records(
+        &mut self,
+        catalog: &mut ScenarioCatalog,
+        config: &crate::app::config::Config,
+        assets: Option<&AssetManager>,
+    ) -> bool {
+        let Some(game_config) = config.game_config() else {
+            return false;
+        };
+        if self.maps.is_empty() {
+            return false;
+        }
+        let ra2_dir = game_config.paths.ra2_dir.clone();
+        let maps_dir = game_config.paths.downloaded_maps_dir();
+        let folders: Vec<&Path> = crate::map::source::mod_dir()
+            .into_iter()
+            .chain([ra2_dir.as_path(), maps_dir.as_path()])
+            .collect();
+        self.read_favorites(config);
+        append_rows(
+            &mut catalog.records_mut(),
+            &self.maps,
+            &folders,
+            &mut self.favorites,
+            &mut self.folders,
+            assets,
+        )
+    }
+
+    /// The running download, once it has ended: its map's SHA-256 and its
+    /// bytes, or why it failed.
+    pub(crate) fn take_finished_download(&mut self) -> Option<(String, Result<Vec<u8>>)> {
+        let result = match self.download.as_ref()?.result.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => Err(anyhow::anyhow!("the download stopped")),
+        };
+        let sha256 = self.download.take().map(|done| done.sha256);
+        Some((sha256.unwrap_or_default(), result))
+    }
+
+    /// Fetch `map` while Use Map's box waits; what the box says next.
+    pub(crate) fn start_download(&mut self, map: OnlineMap) -> ChooseMapPromptKind {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let received = Arc::new(AtomicUsize::new(0));
+        let sha256 = map.sha256.clone();
+        let length = map.byte_length;
+        let counter = Arc::clone(&received);
+        let Some(result) =
+            crate::app::worker::spawn("vera-map-download", Arc::clone(&cancel), move |cancel| {
+                fetch::map(&map.sha256, map.byte_length, cancel, &counter)
+            })
+        else {
+            return ChooseMapPromptKind::DownloadFailed;
+        };
+        self.cancel_download();
+        self.download = Some(Download {
+            sha256,
+            result,
+            cancel,
+            received,
+            length,
+        });
+        ChooseMapPromptKind::Downloading
+    }
+
+    /// Cancel in the box, or the box closing: drop a running download.
+    pub(crate) fn cancel_download(&mut self) {
+        if let Some(download) = self.download.take() {
+            download.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Star or unstar a map. The library owns the stars; an open Choose Map
+    /// gets a fresh copy.
+    pub(crate) fn set_favorite(&mut self, key: String, starred: bool) {
+        if starred {
+            self.favorites.insert(key);
+        } else {
+            self.favorites.remove(&key);
+        }
+    }
+
+    /// Keep the stars for later runs.
+    pub(crate) fn save_favorites(&self, config: &crate::app::config::Config) {
+        let Some(path) = favorites_path(config) else {
+            return;
+        };
+        let text: String = self
+            .favorites
+            .iter()
+            .map(|key| format!("{key}\n"))
+            .collect();
+        if let Err(error) = crate::util::file_system::create_dir_all(path.parent().unwrap_or(&path))
+            .and_then(|()| crate::util::file_system::write(&path, text))
+        {
+            log::warn!("Could not save the map favorites: {error}");
+        }
+    }
+
+    /// The stars from earlier runs, read as Choose Map opens; a missing or
+    /// unreadable file stars nothing. A line is an online map's SHA-256 or
+    /// another map's lower-case file name.
+    pub(crate) fn read_favorites(
+        &mut self,
+        config: &crate::app::config::Config,
+    ) -> std::collections::BTreeSet<String> {
+        let favorites: std::collections::BTreeSet<String> = favorites_path(config)
+            .and_then(|path| crate::util::file_system::read(path).ok())
+            .map(|bytes| {
+                String::from_utf8_lossy(&bytes)
+                    .lines()
+                    .map(str::trim)
+                    .filter(|key| valid_favorite_key(key))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.favorites = favorites.clone();
+        favorites
+    }
+
+    /// Keeps a downloaded or received map in VERA's Maps folder `maps_dir`
+    /// ([`crate::map::source::keep_received_map`]) and lists it in
+    /// `catalog`: the library row for these bytes becomes the kept file's
+    /// row, and a file that no row names yet gets one.
+    pub(crate) fn keep(
+        &mut self,
+        catalog: &mut ScenarioCatalog,
+        maps_dir: &Path,
+        ra2_dir: &Path,
+        assets: Option<&AssetManager>,
+        host_file: &str,
+        bytes: &[u8],
+    ) -> Result<KeptRow> {
+        let sha256 = crate::util::sha256::sha256_hex(bytes);
+        let records = catalog.records();
+        let online = records.iter().position(
+            |record| matches!(&record.source, SkirmishScenarioSource::Online(sha) if sha == &sha256),
+        );
+        let kept = crate::map::source::keep_received_map_with_names(
+            maps_dir,
+            ra2_dir,
+            host_file,
+            bytes,
+            |name| {
+                let key = name.to_lowercase();
+                records.iter().enumerate().any(|(index, record)| {
+                    Some(index) != online && record.file_name.to_lowercase() == key
+                })
+            },
+        )?;
+        let mut records = catalog.records_mut();
+        let (index, removed) = list_kept_file(&mut records, online, &kept, assets)?;
+        if self.maps.iter().any(|map| map.sha256 == sha256) {
+            self.folders
+                .record_installed(&records[index].file_name, &sha256);
+        }
+        let stars_moved = carry_favorite(&mut self.favorites, &sha256, &records[index]);
+        drop(records);
+        Ok(KeptRow {
+            path: kept.path,
+            index,
+            online,
+            remap: removed.map(|removed| CatalogRemap::new(removed, index)),
+            stars_moved,
+        })
     }
 }
 
@@ -390,25 +512,21 @@ fn carry_favorite(
 
 /// The catalog header of an online row (`record_index` into the scenario
 /// catalog).
-fn catalog_header(
-    frontend: &crate::app::frontend::state::FrontendState,
-    record_index: usize,
-) -> Option<&[u8]> {
-    let record = frontend.scenario_catalog.records().get(record_index)?;
+fn catalog_header(maps: &Maps, record_index: usize) -> Option<&[u8]> {
+    let record = maps.catalog().records().get(record_index)?;
     match record.source {
         SkirmishScenarioSource::Bundled => crate::map::source::bundled_map_bytes(&record.file_name),
-        _ => Some(&frontend.map_library.online_map(record)?.header),
+        _ => Some(&maps.library().online_map(record)?.header),
     }
 }
 
 /// A bundled or downloadable map supplies its own preview bytes to the chooser.
 pub(crate) fn catalog_preview(
-    frontend: &crate::app::frontend::state::FrontendState,
+    maps: &Maps,
     record_index: usize,
 ) -> Option<crate::map::preview::DecodedPreview> {
     let ini =
-        crate::rules::ini_parser::IniFile::from_bytes(catalog_header(frontend, record_index)?)
-            .ok()?;
+        crate::rules::ini_parser::IniFile::from_bytes(catalog_header(maps, record_index)?).ok()?;
     crate::map::preview::decode_preview_image_from_ini(&ini)
         .ok()
         .flatten()
@@ -419,131 +537,42 @@ pub(crate) fn catalog_preview(
 /// map's whole `[Basic]` section, a loose map's from its file and the active
 /// string table. The retail maps in mixfiles carry none.
 pub(crate) fn briefing(
-    platform: &crate::app::PlatformState,
-    frontend: &crate::app::frontend::state::FrontendState,
+    config: &crate::app::config::Config,
+    maps: &Maps,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     record_index: usize,
 ) -> Option<String> {
-    let record = frontend.scenario_catalog.records().get(record_index)?;
+    let record = maps.catalog().records().get(record_index)?;
     match record.source {
         SkirmishScenarioSource::Online(_) => {
-            crate::map::basic::briefing_text(catalog_header(frontend, record_index)?)
+            crate::map::basic::briefing_text(catalog_header(maps, record_index)?)
         }
         SkirmishScenarioSource::Bundled => crate::map::basic::briefing_text_with_csf(
-            catalog_header(frontend, record_index)?,
-            process_assets.csf.as_ref(),
+            catalog_header(maps, record_index)?,
+            strings.table(),
         ),
         SkirmishScenarioSource::ArchiveMap => crate::map::basic::briefing_text_with_csf(
             process_assets.manager()?.get_ref(&record.file_name)?,
-            process_assets.csf.as_ref(),
+            strings.table(),
         ),
         SkirmishScenarioSource::LooseMap(_) => {
             let path = crate::map::source::local_map_path(
-                crate::app::state::ra2_dir(platform, process_assets)?,
+                crate::app::state::ra2_dir(config, process_assets)?,
                 &record.file_name,
             )
             .ok()?;
             let bytes = crate::util::file_system::read(path).ok()?;
-            crate::map::basic::briefing_text_with_csf(&bytes, process_assets.csf.as_ref())
+            crate::map::basic::briefing_text_with_csf(&bytes, strings.table())
         }
         _ => None,
     }
 }
 
-/// The running download's bytes received and its length.
-pub(crate) fn download_progress(
-    frontend: &crate::app::frontend::state::FrontendState,
-) -> Option<(u64, u64)> {
-    frontend.map_library.download.as_ref().map(|download| {
-        let received = download.received.load(Ordering::Relaxed);
-        (received as u64, download.length as u64)
-    })
-}
-
-/// Whether this Choose Map shows the Online Maps row: online game rooms
-/// only, which are network setup routes of a Westwood Online session, in a
-/// build that can read the library.
-pub(crate) fn listed_in_choose_map(
-    frontend: &crate::app::frontend::state::FrontendState,
-    match_state: &crate::app::match_runtime::state::MatchState,
-) -> bool {
-    crate::app::worker::THREADS
-        && frontend.shell_route == ShellRoute::NetworkSetup
-        && match_state.session_mode() == crate::app::match_runtime::session::SessionMode::Wol
-}
-
-/// Whether the player is in VERA20k Online: its pages, lobby or a room.
-fn in_online_play(frontend: &crate::app::frontend::state::FrontendState) -> bool {
-    frontend.wol.is_some()
-}
-
-/// Star or unstar a map, and keep the stars for later runs. The library
-/// owns the stars; an open Choose Map gets a fresh copy.
-pub(crate) fn set_favorite(
-    platform: &crate::app::PlatformState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    key: String,
-    starred: bool,
-) {
-    let favorites = &mut frontend.map_library.favorites;
-    if starred {
-        favorites.insert(key);
-    } else {
-        favorites.remove(&key);
-    }
-    save_favorites(platform, frontend);
-}
-
-fn save_favorites(
-    platform: &crate::app::PlatformState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-) {
-    if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
-        modal.favorites = frontend.map_library.favorites.clone();
-    }
-    let Some(path) = favorites_path(platform) else {
-        return;
-    };
-    let text: String = frontend
-        .map_library
-        .favorites
-        .iter()
-        .map(|key| format!("{key}\n"))
-        .collect();
-    if let Err(error) = crate::util::file_system::create_dir_all(path.parent().unwrap_or(&path))
-        .and_then(|()| crate::util::file_system::write(&path, text))
-    {
-        log::warn!("Could not save the map favorites: {error}");
-    }
-}
-
-fn favorites_path(platform: &crate::app::PlatformState) -> Option<std::path::PathBuf> {
-    platform
-        .game_config
-        .as_ref()
+fn favorites_path(config: &crate::app::config::Config) -> Option<std::path::PathBuf> {
+    config
+        .game_config()
         .map(|config| config.paths.settings_dir().join(FAVORITES_FILE))
-}
-
-/// The stars from earlier runs, read as Choose Map opens; a missing or
-/// unreadable file stars nothing. A line is an online map's SHA-256 or
-/// another map's lower-case file name.
-pub(crate) fn read_favorites(
-    platform: &crate::app::PlatformState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-) -> std::collections::BTreeSet<String> {
-    let favorites: std::collections::BTreeSet<String> = favorites_path(platform)
-        .and_then(|path| crate::util::file_system::read(path).ok())
-        .map(|bytes| {
-            String::from_utf8_lossy(&bytes)
-                .lines()
-                .map(str::trim)
-                .filter(|key| valid_favorite_key(key))
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    frontend.map_library.favorites = favorites.clone();
-    favorites
 }
 
 /// A star's key as [`crate::ui::skirmish_shell::favorite_key`] writes it:
@@ -554,316 +583,6 @@ fn valid_favorite_key(key: &str) -> bool {
         && !key
             .chars()
             .any(|ch| ch.is_control() || ch.is_ascii_uppercase())
-}
-
-/// Use Map on an Online row: ask to download it first. False for a map
-/// already saved.
-pub(crate) fn prompt_download(
-    platform: &crate::app::PlatformState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    selection: ChooseMapSelection,
-) -> bool {
-    let online = selection
-        .record_index
-        .and_then(|index| frontend.scenario_catalog.records().get(index))
-        .is_some_and(|record| frontend.map_library.online_map(record).is_some());
-    if !online {
-        return false;
-    }
-    set_prompt(platform, frontend, selection, ChooseMapPromptKind::Download);
-    true
-}
-
-/// Download in the box: fetch the map while the box waits.
-pub(crate) fn start_download(
-    platform: &crate::app::PlatformState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    selection: ChooseMapSelection,
-) {
-    let Some(map) = selection
-        .record_index
-        .and_then(|index| frontend.scenario_catalog.records().get(index))
-        .and_then(|record| frontend.map_library.online_map(record))
-        .cloned()
-    else {
-        return;
-    };
-    let cancel = Arc::new(AtomicBool::new(false));
-    let received = Arc::new(AtomicUsize::new(0));
-    let sha256 = map.sha256.clone();
-    let length = map.byte_length;
-    let counter = Arc::clone(&received);
-    let Some(result) =
-        crate::app::worker::spawn("vera-map-download", Arc::clone(&cancel), move |cancel| {
-            fetch::map(&map.sha256, map.byte_length, cancel, &counter)
-        })
-    else {
-        set_prompt(
-            platform,
-            frontend,
-            selection,
-            ChooseMapPromptKind::DownloadFailed,
-        );
-        return;
-    };
-    cancel_download(frontend);
-    frontend.map_library.download = Some(Download {
-        sha256,
-        result,
-        cancel,
-        received,
-        length,
-    });
-    set_prompt(
-        platform,
-        frontend,
-        selection,
-        ChooseMapPromptKind::Downloading,
-    );
-}
-
-/// Cancel in the box, or the box closing: drop a running download.
-pub(crate) fn cancel_download(frontend: &mut crate::app::frontend::state::FrontendState) {
-    if let Some(download) = frontend.map_library.download.take() {
-        download.cancel.store(true, Ordering::Relaxed);
-    }
-}
-
-fn set_prompt(
-    platform: &crate::app::PlatformState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    selection: ChooseMapSelection,
-    kind: ChooseMapPromptKind,
-) {
-    if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
-        modal.message_box = Some(ChooseMapPrompt { selection, kind });
-    }
-    platform.window.request_redraw();
-}
-
-/// A download ended: keep the map and say so, or say it failed. The box
-/// stays until the player answers it.
-fn finish_download(
-    platform: &crate::app::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    sha256: String,
-    result: Result<Vec<u8>>,
-) {
-    // The box this download belongs to, unless the player closed it.
-    let Some(prompt) = frontend
-        .skirmish_shell_state
-        .choose_map_modal
-        .as_ref()
-        .and_then(|modal| modal.message_box)
-        .filter(|prompt| prompt.kind == ChooseMapPromptKind::Downloading)
-    else {
-        return;
-    };
-    // Only one download can own this box. The row may have changed while the
-    // bytes were in flight, for example after receiving the same map in a room.
-    let result = result
-        .map_err(|error| (ChooseMapPromptKind::DownloadFailed, error))
-        .and_then(|bytes| {
-            keep_download(
-                platform,
-                renderer,
-                frontend,
-                process_assets,
-                &sha256,
-                &bytes,
-            )
-            .map_err(|error| (ChooseMapPromptKind::SaveFailed, error))
-        });
-    let mut selection = prompt.selection;
-    let kind = match result {
-        Ok(index) => {
-            selection.record_index = Some(index);
-            ChooseMapPromptKind::Downloaded
-        }
-        Err((kind, error)) => {
-            log::warn!("Could not download the online map {sha256}: {error:#}");
-            kind
-        }
-    };
-    set_prompt(platform, frontend, selection, kind);
-}
-
-/// Select the actual kept file, including an existing copy with a different name.
-fn keep_download(
-    platform: &crate::app::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    sha256: &str,
-    bytes: &[u8],
-) -> Result<usize> {
-    let map = frontend
-        .map_library
-        .maps
-        .iter()
-        .find(|map| map.sha256 == sha256)
-        .context("the map left the library")?;
-    let file_name = map.file_name.clone();
-    let name = map.name.clone();
-    let (path, index) = keep_map_and_list(
-        platform,
-        renderer,
-        frontend,
-        process_assets,
-        &file_name,
-        bytes,
-    )?;
-    log::info!("Downloaded the online map {name} as {}", path.display());
-    Ok(index)
-}
-
-/// Keeps a downloaded or received map in VERA's Maps folder
-/// ([`crate::map::source::keep_received_map`]) and lists it in Choose Map:
-/// the library row for these bytes becomes the kept file's row, and a file
-/// that no row names yet gets one. Returns the kept file's path.
-pub(crate) fn keep_map(
-    platform: &crate::app::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    host_file: &str,
-    bytes: &[u8],
-) -> Result<std::path::PathBuf> {
-    keep_map_and_list(
-        platform,
-        renderer,
-        frontend,
-        process_assets,
-        host_file,
-        bytes,
-    )
-    .map(|(path, _)| path)
-}
-
-fn keep_map_and_list(
-    platform: &crate::app::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    host_file: &str,
-    bytes: &[u8],
-) -> Result<(std::path::PathBuf, usize)> {
-    let (ra2_dir, maps_dir) = platform
-        .game_config
-        .as_ref()
-        .map(|config| {
-            (
-                config.paths.ra2_dir.clone(),
-                config.paths.downloaded_maps_dir(),
-            )
-        })
-        .context("no game folder")?;
-    let sha256 = crate::util::sha256::sha256_hex(bytes);
-    let records = frontend.scenario_catalog.records();
-    let online = records.iter().position(
-        |record| matches!(&record.source, SkirmishScenarioSource::Online(sha) if sha == &sha256),
-    );
-    let prompted = online.is_some_and(|index| {
-        frontend
-            .skirmish_shell_state
-            .choose_map_modal
-            .as_ref()
-            .and_then(|modal| modal.message_box)
-            .is_some_and(|prompt| {
-                prompt.selection.record_index == Some(index)
-                    && matches!(
-                        prompt.kind,
-                        ChooseMapPromptKind::Download | ChooseMapPromptKind::Downloading
-                    )
-            })
-    });
-    let kept = crate::map::source::keep_received_map_with_names(
-        &maps_dir,
-        &ra2_dir,
-        host_file,
-        bytes,
-        |name| {
-            let key = name.to_lowercase();
-            records.iter().enumerate().any(|(index, record)| {
-                Some(index) != online && record.file_name.to_lowercase() == key
-            })
-        },
-    )?;
-    let mut records = frontend.scenario_catalog.records_mut();
-    let (index, removed) = list_kept_file(&mut records, online, &kept, process_assets.manager())?;
-    if frontend
-        .map_library
-        .maps
-        .iter()
-        .any(|map| map.sha256 == sha256)
-    {
-        frontend
-            .map_library
-            .folders
-            .record_installed(&records[index].file_name, &sha256);
-    }
-    let carried_star = carry_favorite(
-        &mut frontend.map_library.favorites,
-        &sha256,
-        &records[index],
-    );
-    drop(records);
-    if let Some(removed) = removed {
-        // An existing local row won. Point references to the old Online row
-        // at that local row and shift the indices after the removed row.
-        let remap = |old: usize| {
-            if old == removed {
-                index
-            } else {
-                old - usize::from(old > removed)
-            }
-        };
-        let runtime = &mut frontend.multiplayer_shell_runtime;
-        runtime.set_scenario_index(remap(runtime.scenario_index()));
-        if let Some(page) = frontend.coop_score_page.as_mut() {
-            page.model.map_index = page.model.map_index.map(remap);
-        }
-        let shell = &mut frontend.skirmish_shell_state;
-        shell.selected_map_idx = remap(shell.selected_map_idx);
-        if let Some(modal) = shell.choose_map_modal.as_mut() {
-            modal.saved_selection.record_index = modal.saved_selection.record_index.map(remap);
-            for row in &mut modal.filtered_record_indices {
-                *row = remap(*row);
-            }
-            if let Some(prompt) = modal.message_box.as_mut() {
-                prompt.selection.record_index = prompt.selection.record_index.map(remap);
-            }
-            // A Use Map waiting for the chooser's slide-out keeps its map.
-            if let Some(selection) = modal.use_selection.as_mut() {
-                selection.record_index = selection.record_index.map(remap);
-            }
-        }
-    }
-    if online.is_some() {
-        // The same slot now has local briefing/preview data, or subsequent
-        // slots shifted. The enlarged preview shares this index-keyed texture.
-        frontend.skirmish_preview_texture = None;
-    }
-    if carried_star {
-        save_favorites(platform, frontend);
-    }
-    // A room transfer can supply the bytes while the player is confirming
-    // the download or waiting for it. Both prompts can now use the local row.
-    if prompted
-        && let Some(prompt) = frontend
-            .skirmish_shell_state
-            .choose_map_modal
-            .as_mut()
-            .and_then(|modal| modal.message_box.as_mut())
-    {
-        prompt.kind = ChooseMapPromptKind::Downloaded;
-        prompt.selection.record_index = Some(index);
-        cancel_download(frontend);
-    }
-    refresh_choose_map(platform, renderer, frontend);
-    Ok((kept.path, index))
 }
 
 /// The local row after a keep, and any superseded Online row that was removed.
@@ -898,10 +617,9 @@ fn list_kept_file(
 }
 
 /// Reads the catalog in the background.
-fn start_catalog(platform: &crate::app::PlatformState) -> Option<Receiver<Result<Vec<OnlineMap>>>> {
-    let cache = platform
-        .game_config
-        .as_ref()
+fn start_catalog(config: &crate::app::config::Config) -> Option<Receiver<Result<Vec<OnlineMap>>>> {
+    let cache = config
+        .game_config()
         .map(|config| config.paths.settings_dir().to_path_buf())?;
     crate::app::worker::spawn(
         "vera-map-library",

@@ -503,14 +503,20 @@ impl Simulation {
     }
 
     /// Offers an object event to the triggers bound to its subject or the
-    /// subject's TechnoType. Call it only when
-    /// `trigger_runtime.module_listens(event.kind)`.
+    /// subject's TechnoType, and to client modules. It does nothing unless
+    /// `trigger_runtime.module_listens(event.kind)` when it is raised; this
+    /// checks that, so a caller raising several events checks each one after
+    /// the raise before it. A caller whose event takes reads to build checks
+    /// it first.
     pub(crate) fn raise_module_event(
         &mut self,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
         event: ModuleEvent,
     ) {
+        if !self.trigger_runtime.module_listens(event.kind) {
+            return;
+        }
         // Client modules' `SimEvent` ([`super::client_outbox`]).
         self.forward_client_event(rules, &event);
         let triggers = self.trigger_runtime.module_triggers();

@@ -37,7 +37,6 @@ use crate::map::basic::BasicSection;
 use crate::map::houses::HouseRoster;
 use crate::render::bit_font::BitFont;
 use crate::render::gpu::GpuContext;
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::sidebar::{SidebarChromeLayoutSpec, SidebarTab};
 use crate::ui::skirmish_shell::{SavedSeedBrowserState, SavedSeedMode};
@@ -57,17 +56,20 @@ mod browser_lifecycle;
 ))]
 pub(crate) mod mobile_hud;
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) use cncnet::SpawnAction;
+pub(crate) use external_launch::SpawnAction;
 pub(crate) mod commander_feedback;
+mod config;
 mod cooperative_round;
 #[cfg(feature = "debug-tools")]
 pub(crate) mod debug_tools;
+mod device_loss;
 pub(crate) mod diagnostics;
 #[cfg(target_os = "macos")]
 pub(crate) mod quit_guard;
 /// Which screen the game opens on: the Display list's own translation between
 /// VERA's profile value and the window system's monitors.
 pub(crate) mod display_target;
+mod external_launch;
 mod frame;
 pub mod frontend;
 mod game_data_check;
@@ -99,6 +101,7 @@ pub(crate) mod loading;
 mod mac_title_bar;
 pub(crate) mod map_library;
 pub mod map_picture;
+pub(crate) mod maps;
 pub(crate) mod match_audio;
 pub mod match_bootstrap;
 pub(crate) mod match_diagnostics;
@@ -119,6 +122,9 @@ pub(crate) mod os_clipboard;
 pub(crate) mod phobos_version;
 pub(crate) mod presentation;
 pub(crate) mod process_assets;
+mod process_exit;
+mod process_random;
+mod recent_replays;
 #[cfg(any(feature = "telemetry-dashboard", feature = "perf"))]
 pub(crate) mod process_stats;
 pub(crate) mod radar_movie;
@@ -128,11 +134,13 @@ mod random_map_lifecycle_tests;
 pub(crate) mod renderer_state;
 pub(crate) mod restart;
 pub(crate) mod rules_parts;
+mod saved_games_page;
 pub(crate) mod scenario_catalog;
 mod shell_campaign;
 pub(crate) mod shell_lan;
 mod shell_load_saved_game;
 mod shell_main_menu;
+pub(crate) mod shell_maps;
 mod shell_menu;
 #[cfg(any(windows, target_os = "macos", target_os = "linux", target_os = "android"))]
 mod shell_mod_import;
@@ -141,6 +149,7 @@ mod shell_movies_credits;
 pub(crate) mod shell_network_setup;
 mod shell_random_map;
 pub(crate) mod shell_route;
+pub(crate) mod shell_rules;
 mod shell_saved_games;
 mod shell_saved_seeds;
 mod shell_skirmish;
@@ -152,7 +161,9 @@ pub(crate) mod sidebar_projection;
 mod sidebar_projection_tests;
 pub(crate) mod spawn_frame_cost;
 pub(crate) mod spawn_probe;
+mod startup;
 mod state;
+pub(crate) mod strings;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod system_dialog;
 #[cfg(feature = "telemetry-dashboard")]
@@ -163,6 +174,7 @@ pub(crate) mod telemetry_capture;
 pub(crate) mod telemetry_server;
 pub(crate) mod types;
 pub(crate) mod ui_modules;
+pub(crate) mod ui_sound;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) mod updater;
 pub(crate) mod web_link;
@@ -200,7 +212,7 @@ pub struct App {
     /// use the command-line screen fields as its current-value defaults.
     startup_options: crate::app::frontend::startup_options::RetailStartupOptions,
     spawn_request: Option<crate::app::frontend::cncnet_spawn::SpawnRequest>,
-    /// `-SPAWN`: where the launch result is written (docs/spawn.md).
+    /// `-SPAWN`: where the launch result is written (docs/en/spawn.md).
     spawn_result_path: Option<std::path::PathBuf>,
     /// `-SPAWN` refused for its `ExpectedRulesDigest`: this game's rules
     /// parts, which the launch result names.
@@ -218,7 +230,7 @@ pub struct App {
     dispatching_touch: bool,
     #[cfg(target_os = "android")]
     android_pointer: input::android_mouse::PointerTracker,
-    /// docs/sim-thread.md: window events that came while a tick was on the
+    /// docs/en/sim-thread.md: window events that came while a tick was on the
     /// simulation thread, in order, for the pass that finds it back
     /// ([`Self::release_held_events`]).
     held_window_events: Vec<(winit::window::WindowId, winit::event::WindowEvent)>,
@@ -390,7 +402,7 @@ impl App {
     }
 
     /// The event loop's proxy, which a tick on the simulation thread wakes
-    /// when it ends (docs/sim-thread.md).
+    /// when it ends (docs/en/sim-thread.md).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn set_sim_wake(&mut self, proxy: winit::event_loop::EventLoopProxy<()>) {
         self.sim_wake = Some(proxy);
@@ -444,20 +456,27 @@ impl App {
         app
     }
 
-    pub fn finish_capture(&mut self) -> Result<()> {
-        if let Some(error) = self.startup_failure.as_ref().or_else(|| {
+    /// The run's end, once the event loop has ended: the error of a launch
+    /// or capture that failed, else the fresh start the run asked for
+    /// (`app::restart`), which `entry::finish` starts once this copy is gone.
+    pub fn finish_run(&mut self) -> Result<Option<crate::app::restart::Restart>> {
+        if let Some(error) = self.startup_failure.as_deref().or_else(|| {
             self.state
                 .as_ref()
-                .and_then(|state| state.frontend.external_launch_error.as_ref())
+                .and_then(|state| state.external_launch.error())
         }) {
             anyhow::bail!("{error}");
         }
         match (self.shell_capture.as_mut(), self.hidden_run.as_mut()) {
-            (Some(session), None) => session.take_outcome(),
-            (None, Some(session)) => session.take_outcome(),
-            (None, None) => Ok(()),
+            (Some(session), None) => session.take_outcome()?,
+            (None, Some(session)) => session.take_outcome()?,
+            (None, None) => {}
             (Some(_), Some(_)) => anyhow::bail!("multiple capture modes were active"),
         }
+        Ok(self
+            .state
+            .as_mut()
+            .and_then(|state| state.exit.take_restart()))
     }
 
     /// Save the running match's diagnostic replay once a panic has ended the

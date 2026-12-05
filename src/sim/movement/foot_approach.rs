@@ -454,6 +454,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 self.playfield_size_height(),
                 &mut self.substrate,
+                &self.bombs,
                 &mut self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -506,6 +507,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 self.playfield_size_height(),
                 &mut self.substrate,
+                &self.bombs,
                 &mut self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -610,6 +612,7 @@ fn approach_infantry_deploy_arm(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     substrate: &mut ObjectSubstrate,
+    bombs: &crate::sim::bomb::BombList,
     interner: &mut StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -650,6 +653,7 @@ fn approach_infantry_deploy_arm(
         crate::sim::world::can_fire_at(
             &substrate.occupancy,
             &substrate.entities,
+            bombs,
             &substrate.voxel_anims,
             &*interner,
             terrain_objects,
@@ -1447,7 +1451,20 @@ impl Simulation {
         if let Some(cell) = chosen {
             // A Wasm module's `ApproachPoint` (`ext_modules::paths`), after
             // the search and its draws, before the destination is set.
-            let cell = self.module_approach_point(rules, id, target, cell);
+            let answer = crate::sim::ext_modules::approach_point_ask(
+                &self.trigger_runtime,
+                &self.substrate.entities,
+                id,
+                target,
+                cell,
+            )
+            .and_then(|ask| self.decide(rules, ask).answer);
+            let cell = crate::sim::ext_modules::approach_point_answer(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                cell,
+                answer,
+            );
             self.assign_destination_represented(
                 id,
                 Some(NavTargetRef::cell(cell.0 as u16, cell.1 as u16)),

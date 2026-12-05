@@ -32,7 +32,7 @@ fn physical_destroyer_pose_uses_loaded_hull_and_omits_unregistered_guns() {
         barrel_pitch: 0,
     };
     let (body, body_bounds) = model
-        .render_pose(&key, Some(&vpl), PoseTilt::Ground(pose), false, None)
+        .render_pose(&key, Some(&vpl), PoseTilt::Ground(pose), false, None, false)
         .unwrap();
     assert!(body.palette_indices.iter().any(|&index| index != 0));
     assert!(body_bounds.is_some());
@@ -57,7 +57,7 @@ fn physical_destroyer_pose_uses_loaded_hull_and_omits_unregistered_guns() {
         };
         assert!(
             model
-                .render_pose(&key, Some(&vpl), PoseTilt::Ground(pose), false, None)
+                .render_pose(&key, Some(&vpl), PoseTilt::Ground(pose), false, None, false)
                 .is_none(),
             "no invented stock DEST gun assets"
         );
@@ -72,7 +72,14 @@ fn physical_destroyer_pose_uses_loaded_hull_and_omits_unregistered_guns() {
         ..pose
     };
     let (unposed, _) = model
-        .render_pose(&key, Some(&vpl), PoseTilt::Ground(level), false, None)
+        .render_pose(
+            &key,
+            Some(&vpl),
+            PoseTilt::Ground(level),
+            false,
+            None,
+            false,
+        )
         .unwrap();
     assert_ne!(
         (body.width, body.height, body.palette_indices),
@@ -308,7 +315,7 @@ fn assert_native_ground_matrices_and_parts(
             };
             let (pose, key) = native_ground_part(type_id, row, layer);
             let (sprite, bounds) = model
-                .render_pose(&key, Some(&vpl), PoseTilt::Ground(pose), false, None)
+                .render_pose(&key, Some(&vpl), PoseTilt::Ground(pose), false, None, false)
                 .unwrap();
             let rect: [i32; 6] =
                 std::array::from_fn(|i| raster["rect"][i].as_i64().unwrap() as i32);

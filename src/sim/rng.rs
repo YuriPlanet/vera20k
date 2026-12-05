@@ -184,6 +184,7 @@ struct TurnStreams {
 #[derive(Debug, Clone, Copy)]
 struct TurnStream {
     /// The stable id of the object whose slot this is.
+    #[cfg(any(debug_assertions, test, feature = "test-support"))]
     object: u64,
     state: u64,
     /// Debug builds: the table and cursors as the turn began, which only
@@ -242,7 +243,7 @@ mod table {
 /// retained [`MainRngDraws`]. A scenario's simulation owns its Main as a plain
 /// [`SimRng`] drawn through `&mut`, seeded from this cell at install
 /// ([`crate::sim::world::Simulation::install_fresh_process_main`]), so the
-/// simulation thread and the app share no RNG (docs/sim-thread.md). Main
+/// simulation thread and the app share no RNG (docs/en/sim-thread.md). Main
 /// remains outside Scenario saves and the deterministic world hash. A clone
 /// shares this one cell.
 #[derive(Debug, Clone)]
@@ -473,6 +474,7 @@ impl SimRng {
             return;
         };
         self.turns.turn = Some(TurnStream {
+            #[cfg(any(debug_assertions, test, feature = "test-support"))]
             object,
             state: key ^ object,
             #[cfg(debug_assertions)]

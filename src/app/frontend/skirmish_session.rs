@@ -249,6 +249,13 @@ pub(crate) struct MultiplayerShellRuntime {
     /// launch the roster above was last built from: its rows then carry
     /// Ares' random weights and a Random country takes Ares' weighted draw.
     country_roster_ares: bool,
+    /// NPatch `[General] PlayableCountries=`: the highest Country index a
+    /// shell Random country may draw, from the launch the roster was built
+    /// from. Absent data keeps the stock `9`.
+    country_roster_playable_countries: u32,
+    /// Whether the roster's launch plays NPatch, so its random-country keys
+    /// also cap the Ares weighted draw.
+    country_roster_npatch: bool,
     /// Process A8EB68, initialized0; independent of COOPMD AIDifficulty.
     cooperative_difficulty: i32,
     /// `[0xA8B254]`, the multiplayer scenario index (catalog order, BSS 0).
@@ -292,19 +299,24 @@ impl MultiplayerShellRuntime {
         // Ares.dll's rows when it is loaded (the game is read the Ares way).
         let ares = process_assets.reads_ares_way();
         self.country_roster_ares = ares;
+        self.country_roster_playable_countries = process_assets.playable_countries();
+        self.country_roster_npatch = process_assets.npatch_plays();
         self.cooperative_country_roster = if ares {
             process_assets
                 .country_random_rows()
                 .into_iter()
-                .map(|(id, name, multiplay, random_weight, ai_random_weight)| {
-                    CooperativeCountryRosterEntry::new_with_random(
-                        id,
-                        name,
-                        multiplay,
-                        random_weight,
-                        ai_random_weight,
-                    )
-                })
+                .map(
+                    |(country_index, id, name, multiplay, random_weight, ai_random_weight)| {
+                        CooperativeCountryRosterEntry::new_with_random(
+                            id,
+                            name,
+                            multiplay,
+                            random_weight,
+                            ai_random_weight,
+                        )
+                        .with_country_index(country_index)
+                    },
+                )
                 .collect()
         } else {
             process_assets
@@ -636,7 +648,8 @@ impl MultiplayerShellRuntime {
                     },
                     color_random: !self.lobby_colors.is_lobby_priority(persisted.colour),
                     start_position: LaunchStartPosition::Auto,
-                    team: if mode.allies_allowed {
+                    // RA2 Mode: no team, as `native_network_row_defaults` gives.
+                    team: if mode.allies_allowed && !crate::util::ra2_launch::enabled() {
                         LaunchTeam::Team(3)
                     } else {
                         LaunchTeam::None
@@ -942,8 +955,20 @@ impl MultiplayerShellRuntime {
         let registry = &self.cooperative_registry;
         let roster = &self.cooperative_country_roster;
         let ares = self.country_roster_ares;
+        let playable_countries = self.country_roster_playable_countries;
+        let npatch = self.country_roster_npatch;
         let mut draw_country = |role, rng: &mut SimRng| {
-            draw_shell_country(registry, progress.as_ref(), roster, ares, role, rng, banned)
+            draw_shell_country(
+                registry,
+                progress.as_ref(),
+                roster,
+                ares,
+                playable_countries,
+                npatch,
+                role,
+                rng,
+                banned,
+            )
         };
         let mut assignments = ShellRandomAssignmentState::new(session, self.lobby_colors);
         assignments.resolve_humans(&mut self.scenario_rng, &mut draw_country)?;
@@ -1016,6 +1041,8 @@ impl MultiplayerShellRuntime {
             cooperative_progress,
             cooperative_country_roster,
             country_roster_ares,
+            country_roster_playable_countries: process_assets.playable_countries(),
+            country_roster_npatch: process_assets.npatch_plays(),
             cooperative_difficulty: 0,
             scenario_index: 0,
             scenario_start_header: crate::map::preview::ScenarioStartHeader::default(),
@@ -1055,7 +1082,7 @@ impl MultiplayerShellRuntime {
         let last = self
             .last_setup
             .as_ref()
-            .and_then(|last| Some((local_map_index(records, &last.map)?, &last.setup)));
+            .and_then(|last| Some((local_map_index(records, &last.map)?, last)));
         if let Some((index, _)) = last {
             state.selected_map_idx = index;
         } else if records
@@ -1071,11 +1098,17 @@ impl MultiplayerShellRuntime {
         // `[Skirmish]`'s seven and every start and team. The player's side
         // and colour come from `[MultiPlayer]`, which the network rooms
         // share. A country absent from this game's choices is repaired below.
-        if let Some((_, setup)) = last {
+        if let Some((_, last)) = last {
             let shown = SkirmishSavedSetup::capture(state, maps).player;
-            let mut setup = setup.clone();
+            let mut setup = last.setup.clone();
             setup.player.country = shown.country;
             setup.player.color = shown.color;
+            // The editions seat computers differently (RA2 Mode on no team,
+            // Yuri's Revenge on Team D where the mode allows alliances), so
+            // a page left in the other one keeps this page's computer teams.
+            if last.ra2 != crate::util::ra2_launch::enabled() {
+                setup.keep_computer_teams_shown();
+            }
             setup.apply(state, maps);
         }
         state.repair_country_selections();
@@ -1294,9 +1327,21 @@ impl MultiplayerShellRuntime {
         let registry = &self.cooperative_registry;
         let roster = &self.cooperative_country_roster;
         let ares = self.country_roster_ares;
+        let playable_countries = self.country_roster_playable_countries;
+        let npatch = self.country_roster_npatch;
         let mut assignments = ShellRandomAssignmentState::new(&staged_session, self.lobby_colors);
         let mut draw_country = |role, rng: &mut SimRng| {
-            draw_shell_country(registry, None, roster, ares, role, rng, &[])
+            draw_shell_country(
+                registry,
+                None,
+                roster,
+                ares,
+                playable_countries,
+                npatch,
+                role,
+                rng,
+                &[],
+            )
         };
 
         assignments.resolve_local_country(&mut self.scenario_rng, &mut draw_country)?;
@@ -1607,6 +1652,7 @@ impl MultiplayerShellRuntime {
         if let Some(map) = maps.get(state.selected_map_idx) {
             self.last_setup = Some(saved_setups::LastSetup {
                 map: saved_setups::map_key(&map.file_name),
+                ra2: crate::util::ra2_launch::enabled(),
                 setup: SkirmishSavedSetup::capture(state, maps),
             });
         }
@@ -1879,17 +1925,37 @@ fn draw_shell_country(
     progress: Option<&CooperativeProgressRecord>,
     roster: &[CooperativeCountryRosterEntry],
     ares: bool,
+    playable_countries: u32,
+    npatch: bool,
     role: RandomCountryRole,
     rng: &mut SimRng,
     banned: &[LaunchCountry],
 ) -> Result<LaunchCountry, CooperativeError> {
     if progress.is_some() {
-        return draw_native_shell_country(registry, progress, roster, ares, role, rng);
+        return draw_native_shell_country(
+            registry,
+            progress,
+            roster,
+            ares,
+            playable_countries,
+            npatch,
+            role,
+            rng,
+        );
     }
     // Retail bans at most two of the countries a draw reaches; a mod
     // that bans every one of them fails here instead of drawing forever.
     for _ in 0..64 {
-        let country = draw_native_shell_country(registry, progress, roster, ares, role, rng)?;
+        let country = draw_native_shell_country(
+            registry,
+            progress,
+            roster,
+            ares,
+            playable_countries,
+            npatch,
+            role,
+            rng,
+        )?;
         if !banned.contains(&country) {
             return Ok(country);
         }
@@ -1902,10 +1968,15 @@ fn draw_native_shell_country(
     progress: Option<&CooperativeProgressRecord>,
     roster: &[CooperativeCountryRosterEntry],
     ares: bool,
+    playable_countries: u32,
+    npatch: bool,
     role: RandomCountryRole,
     rng: &mut SimRng,
 ) -> Result<LaunchCountry, CooperativeError> {
     if let Some(progress) = progress {
+        // Cooperative stages author their own player/enemy country lists, so
+        // they draw over the full roster; PlayableCountries caps the general
+        // random skirmish draw, not an authored campaign list.
         let cooperative_role = match role {
             RandomCountryRole::Human => CooperativeCountryRole::Player,
             RandomCountryRole::Ai { .. } => CooperativeCountryRole::Enemy,
@@ -1924,9 +1995,17 @@ fn draw_native_shell_country(
                 entry.random_weight
             }
         };
+        let eligible = |entry: &CooperativeCountryRosterEntry| {
+            entry.multiplay
+                && weight(entry) > 0
+                && (!npatch
+                    || entry
+                        .country_index
+                        .is_some_and(|country_index| country_index <= playable_countries))
+        };
         let total: u64 = roster
             .iter()
-            .filter(|entry| entry.multiplay && weight(entry) > 0)
+            .filter(|entry| eligible(entry))
             .map(|entry| u64::try_from(weight(entry)).unwrap_or(0))
             .sum();
         if total == 0 {
@@ -1937,17 +2016,34 @@ fn draw_native_shell_country(
         );
         let mut cumulative = 0u64;
         for (index, entry) in roster.iter().enumerate() {
-            if !entry.multiplay || weight(entry) <= 0 {
+            if !eligible(entry) {
                 continue;
             }
             cumulative += u64::try_from(weight(entry)).unwrap_or(0);
             if draw < cumulative {
-                return Ok(LaunchCountry::from_country_index(index as u32));
+                let country_index = entry
+                    .country_index
+                    .unwrap_or(u32::try_from(index).unwrap_or(u32::MAX));
+                return Ok(LaunchCountry::from_country_index(country_index));
             }
         }
         Err(CooperativeError::NoEligibleRandomCountries)
     } else {
-        Ok(LaunchCountry::draw_stock(rng))
+        // NPatch widens the draw to `PlayableCountries`; its default 9 keeps
+        // the stock draw, including RA2's 0..=8 upper bound. A mod that
+        // reaches past Yuri keeps its own limit.
+        if !npatch || playable_countries == u32::from(LaunchCountry::Yuri.raw_index()) {
+            return Ok(LaunchCountry::draw_stock(rng));
+        }
+        let limit = if roster.is_empty() {
+            playable_countries
+        } else {
+            playable_countries.min(u32::try_from(roster.len() - 1).unwrap_or(u32::MAX))
+        }
+        .min(u32::from(u16::MAX));
+        Ok(LaunchCountry::from_country_index(
+            rng.next_range_u32_inclusive(0, limit),
+        ))
     }
 }
 
@@ -2210,7 +2306,8 @@ fn cooperative_country_roster_from_rules(
 ) -> Vec<CooperativeCountryRosterEntry> {
     rules
         .cooperative_country_candidates()
-        .map(|(id, name)| {
+        .enumerate()
+        .map(|(index, (id, name))| {
             CooperativeCountryRosterEntry::new_with_random(
                 id,
                 name,
@@ -2218,6 +2315,7 @@ fn cooperative_country_roster_from_rules(
                 rules.country_random_weight(id),
                 rules.country_ai_random_weight(id),
             )
+            .with_country_index(u32::try_from(index).unwrap_or(u32::MAX))
         })
         .collect()
 }
@@ -2239,7 +2337,11 @@ fn controlled_ten_country_roster() -> Vec<CooperativeCountryRosterEntry> {
         "YuriCountry",
     ]
     .into_iter()
-    .map(|id| CooperativeCountryRosterEntry::new_with_random(id, None, true, 1, 1))
+    .enumerate()
+    .map(|(index, id)| {
+        CooperativeCountryRosterEntry::new_with_random(id, None, true, 1, 1)
+            .with_country_index(u32::try_from(index).unwrap_or(u32::MAX))
+    })
     .collect()
 }
 
@@ -2344,6 +2446,8 @@ mod tests {
             cooperative_progress: CooperativeProgressState::default(),
             cooperative_country_roster: controlled_ten_country_roster(),
             country_roster_ares: false,
+            country_roster_playable_countries: 9,
+            country_roster_npatch: false,
             cooperative_difficulty: 0,
             scenario_index: 0,
             scenario_start_header: crate::map::preview::ScenarioStartHeader::default(),
@@ -2517,6 +2621,105 @@ mod tests {
             .unwrap();
         assert!(observer.local_player().is_observer());
         assert!(observer.opponents.is_empty());
+    }
+
+    /// RA2 Mode's network rooms seat their computers on no team, as its
+    /// skirmish shell does (game.exe's lobbies have no Team lists), where
+    /// Yuri's Revenge's Battle puts them on Team D (`0x005D5DD0`): a
+    /// computer the LAN profile restores and one the host adds.
+    #[test]
+    fn ra2_mode_network_computers_start_on_no_team() {
+        use crate::app::match_runtime::session::{
+            MatchSession, NetworkReturnContext, NetworkRowKind,
+        };
+        use crate::map::skirmish_scenarios::{SkirmishScenarioRecord, SkirmishScenarioSource};
+        let catalog = crate::app::scenario_catalog::ScenarioCatalog::from_records(vec![
+            SkirmishScenarioRecord::concrete_from_ini(
+                0,
+                SkirmishScenarioSource::Synthetic,
+                "test.mmx",
+                &IniFile::from_str("[Basic]\nGameMode=standard\n"),
+            ),
+        ]);
+        for (ra2, team) in [(false, LaunchTeam::Team(3)), (true, LaunchTeam::None)] {
+            crate::util::ra2_launch::set_override(ra2);
+            let mut owner = runtime(
+                MultiplayerSetupSnapshot::from_global_defaults(defaults(), SetupProfile::Skirmish),
+                1,
+            );
+            owner.lan_snapshot =
+                read_setup_snapshot(b"[LAN]\nSlot01=4,-2,1\n", defaults(), SetupProfile::Lan)
+                    .unwrap();
+            let (launch, _) = owner
+                .new_network_setup(
+                    SetupProfile::Lan,
+                    false,
+                    &catalog,
+                    &[mode()],
+                    SkirmishLaunchOptions::default(),
+                    crate::ui::skirmish_shell::SkirmishTrackbarBounds::default(),
+                    false,
+                    Default::default(),
+                )
+                .unwrap();
+            let mut session = MatchSession::default();
+            session.enter_network(NetworkReturnContext::LanLobby);
+            session
+                .accept_network_setup(launch, true, None, false)
+                .unwrap();
+            session
+                .set_network_row_kind(2, NetworkRowKind::Ai(AiDifficulty::Easy))
+                .unwrap();
+            let opponents = session.network_setup().unwrap().opponents.clone();
+            crate::util::ra2_launch::clear_override();
+            let rows: Vec<_> = opponents
+                .iter()
+                .map(|ai| (ai.raw_slot_index, ai.team))
+                .collect();
+            assert_eq!(rows, [(1, team), (2, team)], "RA2 Mode {ra2}");
+        }
+    }
+
+    /// `[Last Setup]` keeps its computers' teams only in the edition that
+    /// left it: Yuri's Revenge's Team D does not follow a computer into RA2
+    /// Mode, whose lobbies seat computers on no team, nor RA2 Mode's no team
+    /// into Yuri's Revenge; the page's default stands instead.
+    #[test]
+    fn a_last_setup_from_the_other_edition_keeps_the_pages_computer_teams() {
+        use crate::map::skirmish_scenarios::SkirmishScenarioRecord;
+        let catalog =
+            ScenarioCatalog::from_records(vec![SkirmishScenarioRecord::from_map_menu_entry(
+                0,
+                &map(),
+            )]);
+        let team_shown = |left_in_ra2: bool, ra2: bool, saved_team: i32| {
+            crate::util::ra2_launch::set_override(ra2);
+            let mut runtime = runtime(
+                MultiplayerSetupSnapshot::from_global_defaults(defaults(), SetupProfile::Skirmish),
+                3,
+            );
+            let mut shell = SkirmishShellState::default();
+            runtime.open_skirmish_page(&mut shell, &catalog, &[mode()]);
+            let mut setup = SkirmishSavedSetup::capture(&shell, &[map()]);
+            setup.computers[0].seat.team = saved_team;
+            runtime.last_setup = Some(saved_setups::LastSetup {
+                map: saved_setups::map_key(&map().file_name),
+                ra2: left_in_ra2,
+                setup,
+            });
+            let mut shell = SkirmishShellState::default();
+            runtime.open_skirmish_page(&mut shell, &catalog, &[mode()]);
+            let team = SkirmishSavedSetup::capture(&shell, &[map()]).computers[0]
+                .seat
+                .team;
+            crate::util::ra2_launch::clear_override();
+            team
+        };
+        // Team B is neither edition's default: the same edition keeps it.
+        assert_eq!(team_shown(false, false, 1), 1);
+        assert_eq!(team_shown(true, true, 1), 1);
+        assert_eq!(team_shown(false, true, 3), -2, "Team D left in YR");
+        assert_eq!(team_shown(true, false, -2), 3, "no team left in RA2 Mode");
     }
 
     #[test]
@@ -3030,6 +3233,91 @@ WOLTaunts=junk
     }
 
     #[test]
+    fn playable_countries_caps_the_native_random_draw() {
+        use crate::skirmish_launch::RandomCountryRole;
+        let registry = CooperativeRegistry::default();
+        let mut rng = SimRng::new(1);
+        let country = draw_native_shell_country(
+            &registry,
+            None,
+            &[],
+            false,
+            3,
+            true,
+            RandomCountryRole::Human,
+            &mut rng,
+        )
+        .unwrap();
+        assert!(country.raw_index() <= 3);
+    }
+
+    #[test]
+    fn a_stock_random_draw_keeps_ra2s_upper_bound() {
+        use crate::skirmish_launch::RandomCountryRole;
+        let registry = CooperativeRegistry::default();
+        let mut rng = SimRng::new(5);
+        crate::util::ra2_launch::set_override(true);
+        let country = draw_native_shell_country(
+            &registry,
+            None,
+            &[],
+            false,
+            9,
+            false,
+            RandomCountryRole::Human,
+            &mut rng,
+        );
+        crate::util::ra2_launch::clear_override();
+        assert!(country.unwrap().raw_index() <= 8);
+    }
+
+    #[test]
+    fn playable_countries_caps_the_ares_weighted_random_draw() {
+        use crate::skirmish_launch::RandomCountryRole;
+        let registry = CooperativeRegistry::default();
+        let roster = controlled_ten_country_roster();
+        let mut rng = SimRng::new(1);
+        let country = draw_native_shell_country(
+            &registry,
+            None,
+            &roster,
+            true,
+            2,
+            true,
+            RandomCountryRole::Human,
+            &mut rng,
+        )
+        .unwrap();
+        assert!(country.raw_index() <= 2);
+    }
+
+    #[test]
+    fn playable_countries_uses_the_country_sequence_not_the_roster_position() {
+        use crate::skirmish_launch::RandomCountryRole;
+        let registry = CooperativeRegistry::default();
+        let roster = vec![
+            CooperativeCountryRosterEntry::new_with_random("Americans", None, true, 1, 1)
+                .with_country_index(8),
+            CooperativeCountryRosterEntry::new_with_random("YuriCountry", None, true, 1, 1)
+                .with_country_index(9),
+        ];
+        let mut rng = SimRng::new(1);
+        assert!(matches!(
+            draw_native_shell_country(
+                &registry,
+                None,
+                &roster,
+                true,
+                7,
+                true,
+                RandomCountryRole::Human,
+                &mut rng,
+            ),
+            Err(CooperativeError::NoEligibleRandomCountries)
+        ));
+    }
+
+    #[test]
     fn ares_random_country_uses_multiplay_weights_and_ai_weights() {
         use crate::skirmish_launch::RandomCountryRole;
         let roster = vec![
@@ -3046,6 +3334,8 @@ WOLTaunts=junk
                 None,
                 &roster,
                 true,
+                9,
+                false,
                 RandomCountryRole::Human,
                 &mut rng,
                 &[]
@@ -3061,6 +3351,8 @@ WOLTaunts=junk
                 None,
                 &roster,
                 true,
+                9,
+                false,
                 RandomCountryRole::Ai { index: 0 },
                 &mut rng,
                 &[]
@@ -3079,6 +3371,8 @@ WOLTaunts=junk
                 None,
                 &none,
                 true,
+                9,
+                false,
                 RandomCountryRole::Human,
                 &mut rng,
                 &[]

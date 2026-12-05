@@ -82,7 +82,7 @@ pub(crate) fn install_online_transport(
 }
 
 /// The admission every participant of a direct spawn derives from the same
-/// launch (docs/spawn.md), in place of discovery and join/confirm: a shared
+/// launch (docs/en/spawn.md), in place of discovery and join/confirm: a shared
 /// setup scope, one join/admission nonce pair per source, and the bound
 /// remote sources. Only the local index differs between participants.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,7 +223,7 @@ impl LanService {
     }
 }
 
-/// Enter a direct multiplayer spawn (docs/spawn.md): the launcher's session
+/// Enter a direct multiplayer spawn (docs/en/spawn.md): the launcher's session
 /// as a LAN setup without a dialog, every endpoint bound from the launch
 /// file, then the ordinary LAN GO handshake (host source 0), loading and
 /// gameplay. Desktop only.
@@ -231,6 +231,7 @@ impl LanService {
 pub(crate) fn begin_direct_spawn(
     game_config: Option<&crate::util::config::GameConfig>,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &mut crate::app::process_assets::ProcessAssets,
     launch: crate::skirmish_launch::SkirmishLaunchSession,
@@ -256,6 +257,7 @@ pub(crate) fn begin_direct_spawn(
     super::shell_network_setup::install_external_setup(
         game_config,
         frontend,
+        shell_layout,
         match_state,
         process_assets,
         launch,
@@ -283,16 +285,18 @@ pub(crate) fn begin_direct_spawn(
 }
 
 /// The direct spawn host starts the ordinary LAN GO once every guest is up.
-/// A failed launch never does: the participant that ended it is retired, so
-/// the rest may all have answered. A GO that cannot start returns the step
-/// that fails the launch.
+/// A failed launch (`launch_failed`) never does: the participant that ended
+/// it is retired, so the rest may all have answered. A GO that cannot start
+/// returns the step that fails the launch.
 #[must_use]
 pub(super) fn poll_direct_start(
     frontend: &mut crate::app::frontend::state::FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+    launch_failed: bool,
     match_state: &mut crate::app::match_runtime::state::MatchState,
 ) -> Option<ClientStep> {
     if !match_state.session.host()
-        || frontend.external_launch_error.is_some()
+        || launch_failed
         || !super::shell_network_setup::external(frontend.network_setup_protocol.as_ref())
         || !frontend
             .network_setup_protocol
@@ -305,7 +309,9 @@ pub(super) fn poll_direct_start(
     {
         return None;
     }
-    if let Err(error) = super::shell_network_setup::begin_external_lan_go(frontend, match_state) {
+    if let Err(error) =
+        super::shell_network_setup::begin_external_lan_go(frontend, shell_layout, match_state)
+    {
         log::warn!("Direct LAN start failed: {error:#}");
         return Some(ClientStep::Now(Box::new(|state: &mut AppState| {
             super::App::fail_external_launch(state, &crate::i18n::tr("VERA:StartRefusedSetup"))

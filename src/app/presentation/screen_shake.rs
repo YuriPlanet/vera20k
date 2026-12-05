@@ -156,7 +156,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test))]
+#[cfg(all(test, tests_app_presentation))]
 mod npatch_reset_tests {
     use super::ScreenShakeState;
     use crate::sim::combat::ScreenShakeUpdate;

@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 mod damage_dispatch;
 pub(crate) use damage_dispatch::BridgeDamageDrivers;
 pub(super) use damage_dispatch::PendingBridgeCells;
+pub(super) use damage_dispatch::dispatch_event;
 use damage_dispatch::{LiveCells, PendingBridgeCell};
 
 #[path = "bridge_moving_collapse.rs"]
@@ -50,6 +51,7 @@ use crate::sim::bridge_state::{Axis, BridgeDamageEvent, DispatchPath};
 use crate::sim::bridge_state::{ordinary, rim};
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
+#[cfg(test)]
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -68,13 +70,15 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::drop_as_bomb;
-use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::sim::world::trigger_camera::trigger_waypoint_location;
 use crate::sim::{intern::InternedId, rng::SimRng};
 use crate::util::lepton::{BRIDGE_DECK_HEIGHT_LEPTONS, LEPTONS_PER_LEVEL};
@@ -110,28 +114,43 @@ pub fn apply_bridge_damage_events(
     rules: &RuleSet,
     events: &[BridgeDamageEvent],
 ) -> bool {
-    apply_bridge_damage_events_with_overlay_registry(
-        sim,
-        rules,
-        events,
-        &mut crate::sim::world::FrameEffects::default(),
-    )
-}
-
-pub(crate) fn apply_bridge_damage_events_with_overlay_registry(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    events: &[BridgeDamageEvent],
-    frame_effects: &mut FrameEffects<'_>,
-) -> bool {
+    let mut frame_effects = crate::sim::world::FrameEffects::default();
     let mut collapsed = false;
-    // Finish each event's existing callbacks before another event can enter
-    // the live body driver. Otherwise its immediate fallout would overtake an
-    // earlier event's still-pending direct/head fallout.
     for event in events {
-        collapsed |= apply_one_bridge_damage_event(sim, rules, event, frame_effects);
+        if let Some(strength) = destroyable_bridge_strength(sim.map.bridge_state.as_ref()) {
+            collapsed |=
+                damage_dispatch::dispatch_event(sim, event, strength, rules, &mut frame_effects);
+        }
     }
     collapsed
+}
+
+/// Apply_area_damage's bridge blocks for `events`. Each event's dispatch is
+/// the call's last act, so it waits for the caller as a
+/// [`CallFollowUp::BridgeDamage`] note; the caller applies them before the
+/// rest of Apply_area_damage reads the cells. The notes apply in order, so
+/// each event's callbacks finish before another event can enter the live
+/// body driver: otherwise its immediate fallout would overtake an earlier
+/// event's still-pending direct/head fallout. A collapse ([`dispatch_event`]
+/// answers it) tells the frame's end.
+///
+/// [`CallFollowUp::BridgeDamage`]: crate::sim::world::CallFollowUp::BridgeDamage
+pub(crate) fn apply_bridge_damage_events_with_overlay_registry(
+    call_follow_ups: &mut CallFollowUps,
+    map: &WorldMap,
+    events: &[BridgeDamageEvent],
+) {
+    for event in events {
+        apply_one_bridge_damage_event(call_follow_ups, map, event);
+    }
+}
+
+/// The outer gate's BridgeStrength: `None` while `DestroyableBridges` is
+/// clear. Both are fixed when the map loads.
+fn destroyable_bridge_strength(bridge_state: Option<&BridgeRuntimeState>) -> Option<i32> {
+    bridge_state
+        .filter(|state| state.is_destroyable())
+        .map(BridgeRuntimeState::bridge_strength)
 }
 
 /// `TActionClass::Execute`63 (`0x006DDDC9`) -> DamageAtWaypoint6E0490.
@@ -189,47 +208,23 @@ pub(crate) fn damage_at_waypoint(
 }
 
 fn apply_one_bridge_damage_event(
-    sim: &mut Simulation,
-    rules: &RuleSet,
+    call_follow_ups: &mut CallFollowUps,
+    map: &WorldMap,
     event: &BridgeDamageEvent,
-    frame_effects: &mut FrameEffects<'_>,
-) -> bool {
-    let events = std::slice::from_ref(event);
-
-    // Outer gate + read bridge_strength up front (immutable borrow scope).
-    let bridge_strength = match sim.map.bridge_state.as_ref() {
-        Some(bs) if bs.is_destroyable() => bs.bridge_strength(),
-        _ => return false,
+) {
+    // Outer gate + read bridge_strength up front.
+    let Some(strength) = destroyable_bridge_strength(map.bridge_state.as_ref()) else {
+        return;
     };
-
-    // Every driver publishes its cascade synchronously.
-    damage_dispatch::run(sim, events, bridge_strength, rules, frame_effects)
+    // Every driver publishes its cascade synchronously when the note applies.
+    call_follow_ups.push(crate::sim::world::CallFollowUp::BridgeDamage {
+        event: *event,
+        strength,
+    });
 }
 
-/// Bridge-collapse dispatch from a `BridgeRepairHut` death event (C4 timer
-/// expired, demo-truck explosion). Chooses low/high from hut-local evidence;
-/// a 5x5 overlay seed runs the bounded collapse walker, and without one the
-/// fallback walk ([`run_hut_fallback`]) damages the bridge through
-/// ApplyDamageToCell. Both ordinary overlay families publish Recalc and
-/// occupant callbacks synchronously.
-///
-/// Returns `true` if a bridge cell collapsed or the fallback found an anchor,
-/// after which native always rebuilds zones (caller ORs into
-/// `bridge_state_changed` so the app rebuilds the PathGrid).
-///
-/// Caller ensures the hut itself is not damaged — the hut survives the
-/// collapse, mirroring the original game's `BridgeRepairHut` death branch.
-#[cfg(any(test, feature = "test-support"))]
-/// `MapClass::DestroyBridge_High_OnHutDeath` 0x00574000 and
-/// `DestroyBridge_Low_OnHutDeath` 0x00574C20 — the CABHUT death entry.
-/// Concrete callers are `BombClass::Detonate` 0x00438720 (0x00438982)
-/// and `BuildingClass::Update` 0x0043FB20 (0x0044031B). The wooden alternatives
-/// call574C20 at43896A/440301. The 5x5
-/// overlay scan hands its first hit to
-/// `MapClass::DestroyBridgeFromCell_Low` 0x00574780 /
-/// `_High` 0x005749C0, which classify the anchor overlay into the NS or EW
-/// band, walk back up to two cells to the canonical edge anchor, and call
-/// the matching `CollapseBridge_*`.
+/// For a test: [`dispatch_bridge_collapse_from_hut_with_overlay_registry`]
+/// outside a frame's effects.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn dispatch_bridge_collapse_from_hut(
     sim: &mut Simulation,
@@ -244,6 +239,31 @@ pub(crate) fn dispatch_bridge_collapse_from_hut(
     )
 }
 
+/// Bridge-collapse dispatch from a `BridgeRepairHut`: a bomb's blast on it or
+/// its C4 running out. Chooses low/high from hut-local evidence; a 5x5
+/// overlay seed runs the bounded collapse walker, and without one the
+/// fallback walk ([`run_hut_fallback`]) damages the bridge through
+/// ApplyDamageToCell. Both ordinary overlay families publish Recalc and
+/// occupant callbacks synchronously.
+///
+/// A bridge cell that collapsed, or a fallback that found an anchor (after
+/// which native always rebuilds zones), tells the frame's end to rebuild
+/// the bridge projection, as an area damage collapse ([`dispatch_event`])
+/// does: the native callers read no result. Returns whether it did.
+///
+/// Caller ensures the hut itself is not damaged — the hut survives the
+/// collapse, mirroring the original game's `BridgeRepairHut` death branch.
+///
+/// `MapClass::DestroyBridge_High_OnHutDeath` 0x00574000 and
+/// `DestroyBridge_Low_OnHutDeath` 0x00574C20 — the CABHUT death entry.
+/// Concrete callers are `BombClass::Detonate` 0x00438720 (0x00438982)
+/// and `BuildingClass::Update` 0x0043FB20 (0x0044031B). The wooden alternatives
+/// call574C20 at43896A/440301. The 5x5
+/// overlay scan hands its first hit to
+/// `MapClass::DestroyBridgeFromCell_Low` 0x00574780 /
+/// `_High` 0x005749C0, which classify the anchor overlay into the NS or EW
+/// band, walk back up to two cells to the canonical edge anchor, and call
+/// the matching `CollapseBridge_*`.
 pub(crate) fn dispatch_bridge_collapse_from_hut_with_overlay_registry(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -279,7 +299,11 @@ pub(crate) fn dispatch_bridge_collapse_from_hut_with_overlay_registry(
         run_hut_fallback(&mut host, family, hut_center)
     };
     let collapsed = host.collapsed;
-    finish_hut_fallback(sim, rules, fallback, frame_effects) || collapsed
+    let changed = host.publication().finish_hut_fallback(fallback) || collapsed;
+    if changed {
+        sim.navigation_requests.bridge_changed();
+    }
+    changed
 }
 
 /// Engineer WhatAction's complete Map587410 admission. Each ordinary input
@@ -370,41 +394,6 @@ fn canonicalize_hut_destroy_seed(
     }
 }
 
-/// The CABHUT fallback's own cascade after its damage retries: the ramp's
-/// rim refresh through the concrete 576770 (0x005745B4, 0x005751D0) and the
-/// unconditional 56C510 (0x005745CC). Returns whether it asked for either.
-fn finish_hut_fallback(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    extra: HutFallbackExecution,
-    frame_effects: &mut FrameEffects<'_>,
-) -> bool {
-    let rim_collapsed = extra.rim_cell.is_some_and(|ramp| {
-        live_publication::update_adjacent_bridges(
-            sim,
-            rules,
-            ramp,
-            HutBridgeFamily::High,
-            frame_effects,
-        )
-    });
-    if extra.zones_dirty {
-        publish_bridge_navigation(
-            sim.playfield_bounds(),
-            &sim.substrate.entities,
-            &sim.interner,
-            &mut sim.map.zone_grid,
-            &mut sim.map.path_grid,
-            &mut sim.map.structure_navigation_cells,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.bridge_state.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            rules,
-        );
-    }
-    extra.zones_dirty || rim_collapsed
-}
-
 // Hard cap of the bounded walker: gamemd's `CollapseBridge_*_*` uses
 // `local_2c = 4`. See `BRIDGE_COLLAPSE_CHAIN_MECHANISM_GHIDRA_REPORT.md` §4.
 const MAX_HUT_SWEEP_STEPS: usize = 4;
@@ -490,7 +479,8 @@ fn bridge_overlay_at(
 ///    tile base (0x00574551), call ApplyDamageToCell up to three times on the
 ///    cell one step back toward the ramp. Leaving the rectangle skips this.
 /// 4. UpdateAdjacentBridges_High (576770) at the ramp (0x005745B4), then the
-///    zone rebuild (0x005745CC), both in [`finish_bridge_damage`].
+///    zone rebuild (0x005745CC): the caller runs both after this returns, the
+///    rim refresh and base connectivity run in [`live_publication::finish_hut_fallback`].
 fn run_hut_fallback(
     host: &mut BridgeDamageDrivers<'_>,
     family: HutBridgeFamily,
@@ -864,7 +854,9 @@ fn step_axis_by(pos: (u16, u16), axis: Axis, delta: i32) -> Option<(u16, u16)> {
     }
 }
 
-/// Test entry for an already-cleared cell using the ordinary probe.
+/// Test entry for an already-cleared cell using the ordinary probe: the
+/// ground receivers, then the rest of the fallout, as
+/// `LivePublication::fallout` runs them.
 #[cfg(test)]
 pub(super) fn blow_up_bridge_cell_fallout(
     sim: &mut Simulation,
@@ -874,44 +866,88 @@ pub(super) fn blow_up_bridge_cell_fallout(
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
 ) {
+    kill_ground_occupants_at(sim, rules, rx, ry, overlay_registry, frame_effects);
     publish_bridge_cell_fallout(
-        sim,
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.houses,
+        &mut sim.map,
+        &sim.bridge_explosions,
+        &sim.metallic_debris,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &mut sim.alpha_shapes,
+        &sim.trigger_runtime,
         rules,
         PendingBridgeCell {
             point: (rx as i16, ry as i16),
             corrected_deck_level: None,
         },
-        overlay_registry,
         frame_effects,
     );
 }
 
-/// Complete ground receivers before the deck pass and debris RNG.
+/// The deck pass and debris RNG of a collapsed cell's fallout, after its
+/// ground receivers: the caller runs [`kill_ground_occupants_at`] at the
+/// same cell right before this.
 fn publish_bridge_cell_fallout(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    map: &mut WorldMap,
+    bridge_explosions: &Vec<crate::sim::intern::InternedId>,
+    metallic_debris: &Vec<crate::sim::intern::InternedId>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    triggers: &TriggerRuntime,
     rules: &RuleSet,
     collapse: PendingBridgeCell,
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
 ) {
     let (rx, ry) = (collapse.point.0 as u16, collapse.point.1 as u16);
-    kill_ground_occupants_at(sim, rules, rx, ry, overlay_registry, frame_effects);
     drop_in_bridge_deck_entities(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.houses,
-        &mut sim.map.zone_grid,
-        &mut sim.map.path_grid,
-        &sim.map.structure_navigation_cells,
-        &mut sim.map.resolved_terrain,
-        &mut sim.map.overlay_grid,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
+        playfield_bounds,
+        object_placement_scope.depth(),
+        substrate,
+        interner,
+        session,
+        fog,
+        lifecycle_test_events,
+        houses,
+        &mut map.zone_grid,
+        &mut map.path_grid,
+        &map.structure_navigation_cells,
+        &mut map.resolved_terrain,
+        &mut map.overlay_grid,
+        power_states,
+        triggers,
         rx,
         ry,
         super::UninitContext::new(rules).with_effects(frame_effects),
@@ -919,31 +955,31 @@ fn publish_bridge_cell_fallout(
     //47DDD5..47DE2B publishes after ground/deck receivers, before debris
     //draws/constructors. Direct callers also leave pending entries for save;
     //only Map587180 owns the clear/consume bracket.
-    sim.map.pending_bridge_collapses.append(collapse);
+    map.pending_bridge_collapses.append(collapse);
     let mut one_cell = BTreeSet::new();
     one_cell.insert((rx, ry));
     spawn_bridge_debris(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.map.overlay_grid,
-        &mut sim.map.smudge_grid,
-        &sim.bridge_explosions,
-        &sim.metallic_debris,
-        &mut sim.dirty_cells,
-        &mut sim.alpha_shapes,
+        object_placement_scope.depth(),
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        &mut map.resolved_terrain,
+        &map.shared_cell_dummy,
+        &mut map.overlay_grid,
+        &mut map.smudge_grid,
+        bridge_explosions,
+        metallic_debris,
+        dirty_cells,
+        alpha_shapes,
         rules,
         &one_cell,
         collapse.corrected_deck_level,
@@ -962,59 +998,6 @@ pub(super) fn kill_ground_occupants_at(
     frame_effects: &mut FrameEffects<'_>,
 ) {
     ground_fallout::apply(sim, rules, overlay_registry, rx, ry, frame_effects);
-}
-
-/// MapClass::InvalidateBridgeZones (`0x0056DAE0`) on the live record owner.
-/// Returns whether a record deactivated (the native RebuildZoneConnectivity
-/// `0x0056C510` request).
-pub(crate) fn invalidate_bridge_zones(
-    resolved_terrain: &Option<ResolvedTerrainGrid>,
-    bridge_state: &mut Option<BridgeRuntimeState>,
-    query: (i16, i16),
-) -> bool {
-    let (Some(bridges), Some(terrain)) = (bridge_state.as_mut(), resolved_terrain.as_ref()) else {
-        return false;
-    };
-    bridges.invalidate_bridge_zones(terrain, query)
-}
-
-/// Zone graph refresh after a collapse or CABHUT fallback. The endpoint
-/// records' active bytes are already current: collapses cleared theirs through
-/// [`invalidate_bridge_zones`], repairs set theirs through56DB70.
-///
-/// VERA-internal projection ownership, gamemd equivalent UNCHECKED. It stands
-/// in for the native per-cell Recalc, RemoveBridgeZoneEdges (`0x00584E50`) and
-/// RebuildZoneConnectivity (`0x0056C510`), and runs even when no record
-/// changed. It publishes the canonical path as well as zones through the
-/// shared structure/terrain projection, so unrelated foundations survive
-/// bridge changes before the next reader. Native zone-tail ordering:
-/// BRIDGE_COLLAPSE_FALLOUT_ORDERING_GHIDRA_REPORT.md in
-/// docs/research/bridges/05-damage-collapse-repair-cabhut/, section
-/// "Zone/path invalidation".
-pub(crate) fn publish_bridge_navigation(
-    playfield_bounds: Option<PlayfieldBounds>,
-    entities: &EntityStore,
-    interner: &StringInterner,
-    zone_grid_slot: &mut Option<ZoneGrid>,
-    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
-    structure_navigation_cells: &mut crate::sim::world::StructureNavigationCells,
-    terrain: Option<&ResolvedTerrainGrid>,
-    bridge_state: Option<&BridgeRuntimeState>,
-    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
-    rules: &RuleSet,
-) {
-    let _ = rebuild_dynamic_navigation(
-        playfield_bounds,
-        entities,
-        interner,
-        zone_grid_slot,
-        path_grid_slot,
-        structure_navigation_cells,
-        terrain,
-        bridge_state,
-        overlays,
-        rules,
-    );
 }
 
 /// CellClass::BlowUpBridge47DD70 after its ground/deck receiver passes.
@@ -1708,7 +1691,7 @@ mod tests {
     /// block (block D). With the inter-block early-out removed, the dispatcher
     /// consumes exactly TWO `RandomRanged(1,BridgeStrength)` draws for the one
     /// cell. Before BR-01/02 it consumed one; the missing draw desynced
-    /// lockstep on every multi-match cell. `damage_dispatch::run` is used directly
+    /// lockstep on every multi-match cell. `damage_dispatch::dispatch_event` is used directly
     /// so only the per-block gate draws are measured (the debris/explosion
     /// draws happen later in the cascade).
     #[test]
@@ -1757,9 +1740,9 @@ mod tests {
             impact_z_leptons: 0,
         };
         let rules = bridge_explosion_rules();
-        let _ = damage_dispatch::run(
+        let _ = damage_dispatch::dispatch_event(
             &mut sim,
-            &[event],
+            &event,
             bridge_strength,
             &rules,
             &mut crate::sim::world::FrameEffects::default(),

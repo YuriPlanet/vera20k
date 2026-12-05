@@ -1,4 +1,4 @@
-// VERA-only, experimental (docs/picture-model-art.md): a picture page entry
+// VERA-only, experimental (docs/en/picture-model-art.md): a picture page entry
 // whose house-colour pixels take their owner's colour as they draw
 // (`picture_atlas::PICTURE_HOUSE`). Its `source_palette` is that bit and the
 // house colour index, a house-colour texel's index is 16 plus its ramp step

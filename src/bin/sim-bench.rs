@@ -37,7 +37,7 @@
 //! launch's local house sits the match out, as in the match scenario, and no
 //! command is issued. `--ticks` defaults to 9000, ten minutes of game time.
 //!
-//! `--scenario battle` is the scale benchmark's battle (docs/scale-benchmark.md):
+//! `--scenario battle` is the scale benchmark's battle (docs/en/scale-benchmark.md):
 //! the map itself makes the armies. It loads as a skirmish does, and the
 //! launch's local house plays too, so every start fights. `tools.scale_map
 //! --battle` writes its map, whose triggers give every start's house an army
@@ -60,6 +60,26 @@
 //! the watchers' Houses are observers. The run reports each House's defeat
 //! as it happens and stops once the match is decided.
 //!
+//! `--original-ai 2,4` (skirmish only) has those computer houses, counted from
+//! 1 as their `Computer<n>` names are, play Original AI while the others play
+//! VERA AI (docs/en/vera-ai.md); `--difficulty hard|normal|easy` gives every
+//! computer house that difficulty, and `--country Russia` that country, in
+//! place of the roster's rotation. With
+//! `--watchers 1`, `--computers 2 --difficulty hard --original-ai 2` pits VERA
+//! AI against Original AI: the defeat and decision lines name each house's AI,
+//! and the run ends with one `computer` line per computer house giving what it
+//! has and lost, so a match `--ticks` did not decide still shows who led. Swap
+//! the seat (`--original-ai 1`) on the same seed for the other side of a pair.
+//!
+//! Two test-only handicaps (skirmish only) serve VERA AI's head-to-head runs:
+//! `--previous-vera 2` has computer house 2 play VERA AI without its
+//! commander, as VERA AI played before the commander came (`Brain=0`), and
+//! `--income-cut 1:10` takes 10 percent from computer house 1's starting
+//! credits and from every load its harvesters bring in. A third,
+//! `--seat-vera-ai-ini 2:old.ini`, has computer house 2 read VERA AI's
+//! values from that file (a whole `vera_ai.ini`) while the others read the
+//! built-in ones, so two settings of VERA AI play each other in one build.
+//!
 //! The run is deterministic for a given map, seed and arguments: the final
 //! `Simulation::state_hash` (and the optional periodic hashes, taken outside
 //! the timed region) identify the simulation result, so two builds can be
@@ -76,7 +96,7 @@
 //! values. Use the same map, seed, `--isolation-mode lan|wol`,
 //! `--isolation-humans 1|2`, computers and tick count. This exercises Rules,
 //! world construction and ordinary frames; app input and transport need the
-//! live LAN capture described in docs/Networking.md.
+//! live LAN capture described in docs/en/Networking.md.
 //! A frame that fails ends the run with its error, after the CSV, summary and
 //! periodic hashes of the frames before it; `final_hash` is then left out.
 //!
@@ -98,7 +118,7 @@
 //!
 //! `--presentation-frame` brings the copy of the world without its objects
 //! up to date after every frame, as the client's simulation host does for
-//! drawing (docs/sim-thread.md), and counts it in the frame's time. The
+//! drawing (docs/en/sim-thread.md), and counts it in the frame's time. The
 //! `presentation_copy_mean_ms` line reports the copy's own mean over the
 //! measured window, so two builds' copies compare in one run.
 //!
@@ -161,15 +181,22 @@ use std::time::{Duration, Instant};
 
 use vera20k_core::assets::asset_manager::{AssetManager, MediaArchiveMode};
 use vera20k_core::headless_scenario::{self, HeadlessScenario, SIM_TICK_MS, battle_session};
+use vera20k_core::map::entities::EntityCategory;
 use vera20k_core::map::source::load_map_ini_by_name_or_path_with_assets;
 use vera20k_core::map::waypoints::skirmish_player_capacity;
+use vera20k_core::rules::vera_ai::AiProfile;
 use vera20k_core::sim::command::{Command, CommandEnvelope};
+use vera20k_core::sim::house_state::{BenchHandicap, HouseState};
 use vera20k_core::sim::intern::InternedId;
 use vera20k_core::sim::movement::PathBatchStats;
 use vera20k_core::sim::runtime::SimRuntime;
 use vera20k_core::sim::scenario_bootstrap::MatchLaunchDescriptor;
 use vera20k_core::sim::scenario_session::ScenarioGameMode;
-use vera20k_core::skirmish_launch::{NETWORK_PLAYER_SLOT_COUNT, SkirmishLaunchSession};
+use vera20k_core::sim::world::Simulation;
+use vera20k_core::skirmish_launch::{
+    AiDifficulty, LaunchCountry, NETWORK_PLAYER_SLOT_COUNT, SkirmishLaunchSession,
+    computer_house_name,
+};
 
 use sim_bench_match::MatchScenario;
 
@@ -220,6 +247,24 @@ struct Args {
     frame_profile: bool,
     lan: bool,
     watchers: usize,
+    /// `--original-ai`: the computer houses, from 1, that play Original AI.
+    original_ai: Vec<usize>,
+    /// `--previous-vera`: the computer houses, from 1, that play VERA AI
+    /// without its commander.
+    previous_vera: Vec<usize>,
+    /// `--income-cut SEAT:PERCENT`: what each listed computer house loses of
+    /// its starting credits and harvests.
+    income_cut: Vec<(usize, u8)>,
+    /// `--seat-vera-ai-ini SEAT:PATH`: the computer houses that read VERA AI
+    /// values of their own, each with the file's text.
+    seat_vera: Vec<(usize, String)>,
+    vera_tuning: Option<String>,
+    /// `--difficulty`: every computer house's difficulty.
+    difficulty: Option<AiDifficulty>,
+    /// `--country`: every computer house's country.
+    country: Option<LaunchCountry>,
+    /// `--countries`: each computer house's country, in seat order.
+    countries: Vec<LaunchCountry>,
     frame_hashes: Option<PathBuf>,
     client_timing: bool,
     presentation_frame: bool,
@@ -273,6 +318,14 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         frame_profile: false,
         lan: false,
         watchers: 0,
+        original_ai: Vec::new(),
+        previous_vera: Vec::new(),
+        seat_vera: Vec::new(),
+        vera_tuning: None,
+        income_cut: Vec::new(),
+        difficulty: None,
+        countries: Vec::new(),
+        country: None,
         frame_hashes: None,
         client_timing: false,
         presentation_frame: false,
@@ -336,6 +389,83 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
             "--frame-profile" => args.frame_profile = true,
             "--lan" => args.lan = true,
             "--watchers" => args.watchers = number(value()?)? as usize,
+            "--original-ai" => {
+                for seat in value()?.split(',') {
+                    match number(seat.to_string())? as usize {
+                        0 => return Err("--original-ai counts computer houses from 1".into()),
+                        seat => args.original_ai.push(seat),
+                    }
+                }
+            }
+            "--previous-vera" => {
+                for seat in value()?.split(',') {
+                    match number(seat.to_string())? as usize {
+                        0 => return Err("--previous-vera counts computer houses from 1".into()),
+                        seat => args.previous_vera.push(seat),
+                    }
+                }
+            }
+            "--income-cut" => {
+                for pair in value()?.split(',') {
+                    let (seat, percent) = pair
+                        .split_once(':')
+                        .ok_or("--income-cut needs SEAT:PERCENT, as 1:10")?;
+                    let seat = number(seat.to_string())? as usize;
+                    let percent = number(percent.to_string())?;
+                    if seat == 0 || percent > 100 {
+                        return Err("--income-cut counts seats from 1 and percents to 100".into());
+                    }
+                    args.income_cut.push((seat, percent as u8));
+                }
+            }
+            // `--seat-vera-ai-ini SEAT:PATH`: that computer house reads VERA
+            // AI's values from the file (a whole `vera_ai.ini`), the others
+            // the built-in ones, or `--vera-ai-ini`'s.
+            "--seat-vera-ai-ini" => {
+                let pair = value()?;
+                let (seat, path) = pair
+                    .split_once(':')
+                    .ok_or("--seat-vera-ai-ini needs SEAT:PATH, as 2:old.ini")?;
+                let seat = number(seat.to_string())? as usize;
+                if seat == 0 || args.seat_vera.iter().any(|(listed, _)| *listed == seat) {
+                    return Err("--seat-vera-ai-ini counts seats from 1, each once".into());
+                }
+                let text = std::fs::read_to_string(path)
+                    .map_err(|error| format!("--seat-vera-ai-ini {path}: {error}"))?;
+                args.seat_vera.push((seat, text));
+            }
+            "--difficulty" => {
+                args.difficulty = Some(match value()?.as_str() {
+                    "hard" => AiDifficulty::Hard,
+                    "normal" => AiDifficulty::Normal,
+                    "easy" => AiDifficulty::Easy,
+                    _ => return Err("--difficulty needs hard, normal or easy".into()),
+                })
+            }
+            // A launch names its stock countries as a profile does.
+            "--country" => {
+                args.country = Some(
+                    serde_json::from_value(serde_json::Value::String(value()?))
+                        .map_err(|error| format!("--country: {error}"))?,
+                )
+            }
+            // `--countries Russia,America`: one country per computer seat.
+            "--countries" => {
+                for name in value()?.split(',') {
+                    args.countries.push(
+                        serde_json::from_value(serde_json::Value::String(name.to_string()))
+                            .map_err(|error| format!("--countries: {error}"))?,
+                    );
+                }
+            }
+            // `--vera-ai-ini <path>`: VERA AI's values for this run, in place
+            // of the built-in `vera_ai.ini` (tuning only).
+            "--vera-ai-ini" => {
+                let path = value()?;
+                let text = std::fs::read_to_string(&path)
+                    .map_err(|error| format!("--vera-ai-ini {path}: {error}"))?;
+                args.vera_tuning = Some(text);
+            }
             "--record-skirmish-replay" => args.skirmish_replay = Some(PathBuf::from(value()?)),
             "--frame-hashes" => args.frame_hashes = Some(PathBuf::from(value()?)),
             "--client-timing" => args.client_timing = true,
@@ -382,6 +512,20 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         // Observers exist only in a network game.
         args.lan = true;
     }
+    let seats_ai = !args.original_ai.is_empty()
+        || !args.previous_vera.is_empty()
+        || !args.income_cut.is_empty()
+        || args.vera_tuning.is_some()
+        || !args.seat_vera.is_empty()
+        || args.difficulty.is_some()
+        || args.country.is_some()
+        || !args.countries.is_empty();
+    if seats_ai && args.scenario != ScenarioKind::Skirmish {
+        return Err(
+            "--original-ai, --previous-vera, --income-cut, --seat-vera-ai-ini, --difficulty and --country are skirmish options"
+                .to_string(),
+        );
+    }
     let marched = args.scenario == ScenarioKind::March;
     if marched && args.computers.is_some() && args.isolation_report.is_none() {
         return Err("--computers is a match, skirmish and battle option".to_string());
@@ -409,6 +553,10 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
             "--record-skirmish-replay needs --scenario skirmish and --ticks, offline".into(),
         );
     }
+    // A replay records the roster's seats, not which of them play Original AI.
+    if args.skirmish_replay.is_some() && seats_ai {
+        return Err("--record-skirmish-replay records the roster's own computer seats".into());
+    }
     Ok(args)
 }
 
@@ -432,7 +580,10 @@ fn seated_computers(args: &Args) -> Result<usize, String> {
     } else {
         sim_bench_match::COMPUTERS
     };
-    let most = usize::try_from(skirmish_player_capacity(&map.ini) - 1)
+    // A watcher shares a player's start (`native_assign_launch_starts`), so
+    // with watchers every start seats a computer.
+    let local_start = i32::from(args.watchers == 0);
+    let most = usize::try_from(skirmish_player_capacity(&map.ini) - local_start)
         .unwrap_or(0)
         .min(cap);
     match args.computers {
@@ -786,12 +937,11 @@ impl Watch {
             };
             if house.is_defeated() && !self.defeated.contains(&owner) {
                 self.defeated.push(owner);
-                let kind = if house.is_human() {
-                    "watcher"
-                } else {
-                    "computer"
-                };
-                println!("tick={tick} defeated {} ({kind})", sim.resolve(owner));
+                println!(
+                    "tick={tick} defeated {} ({})",
+                    sim.resolve(owner),
+                    house_kind(house)
+                );
             }
         }
         if !self.decided && sim.network_match_winners().is_some() {
@@ -805,7 +955,10 @@ impl Watch {
                         .get(owner)
                         .is_some_and(|house| !house.is_defeated() && !house.multiplay_passive())
                 })
-                .map(|owner| sim.resolve(*owner))
+                .filter_map(|owner| {
+                    let house = sim.houses().get(owner)?;
+                    Some(format!("{} ({})", sim.resolve(*owner), house_kind(house)))
+                })
                 .collect();
             println!("tick={tick} match decided, left: {}", left.join(", "));
         }
@@ -840,6 +993,163 @@ fn watched_session(
         computer.raw_slot_index += watchers as u8 - 1;
     }
     Ok(session)
+}
+
+/// A House in the watch lines: a watcher, or a computer and the AI it plays.
+fn house_kind(house: &HouseState) -> &'static str {
+    match (house.is_human(), house.ai_profile()) {
+        (true, _) => "watcher",
+        (false, AiProfile::Vera) if house.bench_handicap().no_commander => {
+            "computer, previous VERA AI"
+        }
+        (false, AiProfile::Vera) if house.bench_handicap().vera_seat > 0 => {
+            "computer, seat VERA AI"
+        }
+        (false, AiProfile::Vera) => "computer, VERA AI",
+        (false, AiProfile::Original) => "computer, Original AI",
+    }
+}
+
+/// `--previous-vera`, `--income-cut` and `--seat-vera-ai-ini` put on the
+/// computer houses, counted from 1 in `Computer<n>` order.
+fn handicap_computers(
+    simulation: &mut Simulation,
+    args: &Args,
+    rules: &vera20k_core::rules::ruleset::RuleSet,
+) -> Result<(), String> {
+    let texts: Vec<String> = args
+        .seat_vera
+        .iter()
+        .map(|(_, text)| text.clone())
+        .collect();
+    vera20k_core::rules::vera_ai::set_seat_overrides(&texts);
+    let seats = args
+        .previous_vera
+        .iter()
+        .chain(args.income_cut.iter().map(|(seat, _)| seat))
+        .chain(args.seat_vera.iter().map(|(seat, _)| seat))
+        .copied()
+        .collect::<std::collections::BTreeSet<usize>>();
+    for seat in seats {
+        let name = computer_house_name(seat - 1);
+        let owner = simulation
+            .houses()
+            .order()
+            .iter()
+            .copied()
+            .find(|&owner| simulation.resolve(owner) == name)
+            .ok_or(format!("seat {seat}: the match seats no {name}"))?;
+        let handicap = BenchHandicap {
+            no_commander: args.previous_vera.contains(&seat),
+            income_cut: args
+                .income_cut
+                .iter()
+                .find(|(cut_seat, _)| *cut_seat == seat)
+                .map_or(0, |(_, percent)| *percent),
+            // The seat's place in the installed list, counted from 1.
+            vera_seat: args
+                .seat_vera
+                .iter()
+                .position(|(vera_seat, _)| *vera_seat == seat)
+                .map_or(0, |index| index as u8 + 1),
+        };
+        simulation.handicap_house_for_bench(owner, handicap, rules);
+    }
+    Ok(())
+}
+
+/// `--original-ai`, `--difficulty` and `--country` applied to the launch's
+/// computer seats, in `Computer<n>` order.
+fn seat_computers(
+    mut session: SkirmishLaunchSession,
+    args: &Args,
+) -> Result<SkirmishLaunchSession, String> {
+    for &seat in &args.original_ai {
+        let computer = session.opponents.get(seat - 1).ok_or(format!(
+            "--original-ai {seat}: the match seats {} computer houses",
+            session.opponents.len()
+        ))?;
+        session.original_ai_slots.push(computer.raw_slot_index);
+    }
+    for &seat in &args.previous_vera {
+        let computer = session
+            .opponents
+            .get(seat - 1)
+            .ok_or_else(|| format!("--previous-vera: no computer seat {seat}"))?;
+        session.previous_vera_slots.push(computer.raw_slot_index);
+    }
+    for (seat, computer) in session.opponents.iter_mut().enumerate() {
+        if let Some(difficulty) = args.difficulty {
+            computer.difficulty = difficulty;
+        }
+        if let Some(country) = args.countries.get(seat).copied().or(args.country) {
+            computer.country = country;
+            computer.country_random = false;
+        }
+    }
+    Ok(session)
+}
+
+/// One line per computer house at the end of a skirmish: its AI, whether it
+/// was defeated, what it has on the map and what it built and lost.
+fn print_computer_houses(runtime: &SimRuntime, computers: usize) {
+    let sim = &runtime.simulation;
+    let names: Vec<String> = (0..computers).map(computer_house_name).collect();
+    let houses: Vec<InternedId> = sim
+        .houses()
+        .order()
+        .iter()
+        .copied()
+        .filter(|&owner| names.iter().any(|name| name == sim.resolve(owner)))
+        .collect();
+    // Buildings, then other objects, on the map for each house, and where
+    // its buildings stand.
+    let mut counts = vec![(0usize, 0usize); houses.len()];
+    let mut standing: Vec<Vec<String>> = vec![Vec::new(); houses.len()];
+    for entity in sim.entities().values() {
+        let Some(index) = houses.iter().position(|&owner| owner == entity.owner()) else {
+            continue;
+        };
+        if entity.is_alive() && !entity.in_limbo() {
+            match entity.category() {
+                EntityCategory::Structure => {
+                    counts[index].0 += 1;
+                    standing[index].push(format!(
+                        "{}@{},{}",
+                        sim.resolve(entity.type_ref()),
+                        entity.position.rx(),
+                        entity.position.ry()
+                    ));
+                }
+                _ => counts[index].1 += 1,
+            }
+        }
+    }
+    for ((&owner, (buildings, objects)), standing) in houses.iter().zip(counts).zip(standing) {
+        let Some(house) = sim.houses().get(&owner) else {
+            continue;
+        };
+        let stats = house.stats();
+        println!(
+            "computer {} ({}) defeated={} buildings={buildings} objects={objects} credits={} spent={} built={} units_lost={} buildings_lost={}",
+            sim.resolve(owner),
+            house_kind(house),
+            house.is_defeated(),
+            house.economy().credits(),
+            house.economy().spent_credits(),
+            stats.built(),
+            stats.units_lost(),
+            stats.buildings_lost(),
+        );
+        // The last few buildings, for a match that is not decided.
+        if (1..=6).contains(&buildings) {
+            println!(
+                "computer {} buildings left: {}",
+                sim.resolve(owner),
+                standing.join(" ")
+            );
+        }
+    }
 }
 
 /// The path batch's passes summed over the completed frames; no passes while
@@ -1100,7 +1410,11 @@ fn report(out: &mut impl Write, measured: &Measured, warmup: u64) -> std::io::Re
 }
 
 fn main() -> Result<(), String> {
-    let args = match parse_args() {
+    // `RUST_LOG=vera_ai=info` prints VERA AI's decisions, among others.
+    if std::env::var_os("RUST_LOG").is_some() {
+        let _ = vera20k_core::util::logging::init_stderr_logger("warn");
+    }
+    let mut args = match parse_args() {
         Ok(args) => args,
         Err(error) => {
             eprintln!("{error}");
@@ -1111,7 +1425,12 @@ fn main() -> Result<(), String> {
                  [--ticks 300 (match: 1800, skirmish: 9000, battle: 3000)] \
                  [--types E1,E2,MTNK,HTNK] [--order-spread 30] [--return-at T] (march) \
                  [--hash-every N] [--frame-hash-every 15] [--csv <path>] [--serial-paths] [--serial-scans] \
-                 [--shared-stream] [--frame-profile] [--lan] [--watchers N (skirmish)] [--frame-hashes <path>] \
+                 [--shared-stream] [--frame-profile] [--lan] [--watchers N (skirmish)] \
+                 [--original-ai 1,2 (skirmish)] [--previous-vera 2 (skirmish)] \
+                 [--income-cut 1:10 (skirmish)] [--seat-vera-ai-ini 2:<path> (skirmish)] \
+                 [--difficulty hard|normal|easy (skirmish)] \
+                 [--country Russia (skirmish)] [--countries Russia,America (skirmish)] \
+                 [--vera-ai-ini <path>] [--frame-hashes <path>] \
                  [--client-timing] [--threads N] [--battle-units 20000 (battle)] \
                  [--record-skirmish-replay <new.json> (skirmish, --ticks)] \
                  [--state-isolation-report <new.json> --prior-map <map> \
@@ -1136,6 +1455,9 @@ fn main() -> Result<(), String> {
             seated_computers(&args)?
         }
     };
+    if let Some(text) = args.vera_tuning.take() {
+        vera20k_core::rules::vera_ai::set_tuning_override(text);
+    }
     if let Some(output) = &args.skirmish_replay {
         // The verifier reconstructs the ordinary frame-zero world. Record before
         // the benchmark changes the local House or any simulation settings.
@@ -1175,10 +1497,9 @@ fn main() -> Result<(), String> {
             &args.ra2_dir,
             &args.map,
             args.seed,
-            MatchLaunchDescriptor::from_resolved(watched_session(
-                &args.map,
-                computers,
-                args.watchers,
+            MatchLaunchDescriptor::from_resolved(seat_computers(
+                watched_session(&args.map, computers, args.watchers)?,
+                &args,
             )?)
             .map_err(|error| format!("resolve Battle launch: {error}"))?,
             &Default::default(),
@@ -1190,7 +1511,10 @@ fn main() -> Result<(), String> {
             &args.ra2_dir,
             &args.map,
             args.seed,
-            battle_session(&args.map, &sim_bench_match::COMPUTER_ROSTER[..computers]),
+            seat_computers(
+                battle_session(&args.map, &sim_bench_match::COMPUTER_ROSTER[..computers]),
+                &args,
+            )?,
         )?,
     };
     if !args.serial_paths {
@@ -1238,6 +1562,7 @@ fn main() -> Result<(), String> {
             {
                 simulation.make_house_multiplay_passive(local);
             }
+            handicap_computers(simulation, &args, &scenario.runtime.resources.rules)?;
             let ticks = args.ticks.map_or(SKIRMISH_TICKS, NonZeroU64::get);
             (simulation.houses().order().len(), 0, Plan::Skirmish, ticks)
         }
@@ -1370,6 +1695,9 @@ fn main() -> Result<(), String> {
     println!(
         "idle_sleep asleep_now={asleep} visits_counted={counted} steady_ai_visits={steady} locomotor_rests={locomotor_rests}"
     );
+    if matches!(plan, Plan::Skirmish) {
+        print_computer_houses(runtime, computers);
+    }
     if let Plan::Battle(battle) = &plan {
         println!(
             "battle fewest_mobile={} lost={} objects_made={}",

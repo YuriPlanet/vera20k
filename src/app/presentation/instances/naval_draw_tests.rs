@@ -274,7 +274,9 @@ fn retail_aegis_raster_and_parent_waterline_match_original_ship_draw() {
             slope_type: 0,
             barrel_pitch: 0,
         };
-        let (sprite, native_draw_bounds) = model.render(&key, Some(&vpl), None, &mut None).unwrap();
+        let (sprite, native_draw_bounds) = model
+            .render(&key, Some(&vpl), None, &mut None, false)
+            .unwrap();
         let rect: [i32; 6] =
             std::array::from_fn(|i| row["native_rect"][i].as_i64().unwrap() as i32);
         assert_eq!(

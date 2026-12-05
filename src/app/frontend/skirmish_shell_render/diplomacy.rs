@@ -9,25 +9,41 @@
 //! ([`super::gui_paint`]), made current first every frame.
 
 use super::gui_paint::{ButtonArt, GuiStyle};
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::diplomacy::DIALOG;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::diplomacy::{
     DIPLOMACY_ROWS, DiplomacyControl, DiplomacyHeader, TAUNTS_LABEL,
 };
 use crate::ui::shell::paging;
 
-pub(crate) fn render_diplomacy_shell(
+pub(crate) fn render_diplomacy_shell<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
@@ -35,18 +51,25 @@ pub(crate) fn render_diplomacy_shell(
         platform,
         renderer,
         frontend,
+        maps,
         match_state,
-        process_assets,
-        persistence,
+        rules_source,
+        shell_rules,
+        strings,
+        settings,
     )
     .expect("active 0x73 geometry");
     let frame = super::in_game_shell::paint_dialog(
         platform,
         renderer,
+        shell_art,
         frontend,
+        dialogs,
+        shell_layout,
         match_state,
-        process_assets,
-        persistence,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        strings,
+        settings,
         &DIALOG,
         |paint, ui| {
             let (ime, bit_font) = (&platform.ime, &renderer.bit_font);
@@ -63,7 +86,7 @@ pub(crate) fn render_diplomacy_shell(
                         .find(|header| DiplomacyControl::Header(*header).id() == id)?
                         .label()
                 };
-                Some(process_assets.csf_label(key, fallback))
+                Some(strings.label(key, fallback))
             };
             let style = GuiStyle {
                 buttons: ButtonArt::Side,
@@ -77,9 +100,14 @@ pub(crate) fn render_diplomacy_shell(
             paint.nodes(
                 ime,
                 bit_font,
-                frontend,
-                match_state,
-                process_assets,
+                shell_art,
+                dialogs,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                strings,
                 ui,
                 &[paging::PREVIOUS, paging::NEXT, paging::COUNTER],
                 style,
@@ -89,9 +117,14 @@ pub(crate) fn render_diplomacy_shell(
             paint.nodes(
                 ime,
                 bit_font,
-                frontend,
-                match_state,
-                process_assets,
+                shell_art,
+                dialogs,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                strings,
                 ui,
                 &headers,
                 style,
@@ -108,9 +141,14 @@ pub(crate) fn render_diplomacy_shell(
                 paint.nodes(
                     ime,
                     bit_font,
-                    frontend,
-                    match_state,
-                    process_assets,
+                    shell_art,
+                    dialogs,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
+                    strings,
                     ui,
                     &ids,
                     style,
@@ -127,9 +165,14 @@ pub(crate) fn render_diplomacy_shell(
             paint.nodes(
                 ime,
                 bit_font,
-                frontend,
-                match_state,
-                process_assets,
+                shell_art,
+                dialogs,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                strings,
                 ui,
                 &tail,
                 style,
@@ -139,9 +182,16 @@ pub(crate) fn render_diplomacy_shell(
     super::in_game_shell::render_in_game_shell_frame(
         platform,
         renderer,
+        shell_art,
         frontend,
+        movie_player,
+        movies,
+        shell_layout,
         match_state,
-        persistence,
+        rules_source,
+        shell_rules,
+        settings,
+        saved_games,
         encoder,
         destination,
         frame,

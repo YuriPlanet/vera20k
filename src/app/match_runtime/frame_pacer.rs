@@ -635,7 +635,7 @@ impl LocalFramePacer {
     /// The catch-up service's budget before the next picture: 8 frames or
     /// 8 ms. VERA watching: a watcher catching up plays minutes of a match,
     /// so it runs 50 ms of them a picture, about 20 pictures a second
-    /// (docs/Networking.md "Watching").
+    /// (docs/en/Networking.md "Watching").
     pub(crate) fn permits_catch_up(
         attempts: usize,
         elapsed: std::time::Duration,
@@ -709,7 +709,7 @@ impl LocalFramePacer {
     /// Ask after recording the frame's admission.
     ///
     /// Only one tick can run beside a draw, so only a service's last frame
-    /// goes to the simulation thread (docs/sim-thread.md). The frame's time
+    /// goes to the simulation thread (docs/en/sim-thread.md). The frame's time
     /// is [`Self::expected_frame_cost`]: a frame that only fills the budget
     /// because it was lent would otherwise keep every later one lent, one
     /// frame per service.
@@ -944,7 +944,7 @@ impl LocalFramePacer {
     }
 
     /// Frames a service completed without a draw judging them, such as the
-    /// one a simulation-thread tick's end wakes (docs/sim-thread.md).
+    /// one a simulation-thread tick's end wakes (docs/en/sim-thread.md).
     pub(crate) fn count_frames_without_present(&mut self, completed_frames: u32) {
         self.frames_since_present = self.frames_since_present.saturating_add(completed_frames);
     }

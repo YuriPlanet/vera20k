@@ -22,6 +22,7 @@ use crate::sim::power_system::{self, PowerState};
 use crate::sim::rng::SimRng;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::world_spawn::construct_object_limbo_at_height;
 use crate::util::save_codec;
 use serde_json::{Value, json};
 
@@ -1193,19 +1194,25 @@ impl Fixture {
         assert_eq!(xyz.z, 0, "selected normal-PUT fixture is flat level zero");
         // The constructor itself has no coordinate argument; the shared held
         // owner resets Location to its native zero prior before this Unlimbo.
-        let id = self
-            .sim
-            .construct_object_limbo_at_height(
-                type_name,
-                &owner,
-                rx,
-                ry,
-                facing,
-                0,
-                &self.rules,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .unwrap();
+        let id = construct_object_limbo_at_height(
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &self.sim.session,
+            &self.sim.object_placement_scope,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.native_unique_ids,
+            &mut self.sim.houses,
+            &mut self.sim.planning,
+            type_name,
+            &owner,
+            rx,
+            ry,
+            facing,
+            0,
+            &self.rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
         assert_eq!(self.native_id(id), int(&native["constructor"]["native_id"]));
         assert_eq!(
             self.sim.substrate.entities.get(id).unwrap().owner(),

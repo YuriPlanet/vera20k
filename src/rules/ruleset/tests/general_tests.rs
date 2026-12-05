@@ -4,6 +4,15 @@
 use super::*;
 
 #[test]
+fn phobos_airstrike_colors_read_from_audio_visual() {
+    let ini =
+        IniFile::from_str("[AudioVisual]\nAirstrikeLineColor=0,64,0\nAirstrikeLineZAdjust=-5\n");
+    let rules = GeneralRules::from_ini(&ini);
+    assert_eq!(rules.airstrike_line_color, [0, 64, 0]);
+    assert_eq!(rules.airstrike_line_z_adjust, -5);
+}
+
+#[test]
 fn retail_battle_hills_retains_empulse_warhead_from_rulesmd() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("Hills.mmx")
     else {

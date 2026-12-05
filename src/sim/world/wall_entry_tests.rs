@@ -1154,6 +1154,7 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
                     sim.apply_wall_damage(
                         crate::sim::overlay_grid::WallPointerTarget::Real(at.0, at.1),
                         -1,
+                        rules,
                         registry,
                     );
                 } else {

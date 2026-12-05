@@ -1,5 +1,5 @@
 //! VERA's Superweapon Limit (`SuperWeaponPerBuilding=`,
-//! `docs/superweapon-limit.md`): each such building charges its own shot.
+//! `docs/en/superweapon-limit.md`): each such building charges its own shot.
 
 use super::*;
 use crate::rules::ini_parser::IniFile;

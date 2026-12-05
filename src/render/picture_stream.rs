@@ -1,4 +1,4 @@
-//! VERA-only, experimental (`docs/zoom-one-pass.md`, "picture streaming"):
+//! VERA-only, experimental (`docs/en/zoom-one-pass.md`, "picture streaming"):
 //! the sprite atlas's pictures at their own resolution, streamed in while
 //! the camera zooms in, as a 3D game streams its textures.
 //!

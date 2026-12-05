@@ -309,8 +309,11 @@ fn idle_saved_view_replaces_outgoing_building_placement_and_preview() {
         }],
         wall_autofill_cells: vec![],
     });
-    outgoing
-        .submit_building_placement(&mut crate::app::sidebar_projection::SidebarModel::default());
+    let pending_preview = outgoing.building_placement_preview.clone();
+    outgoing.submit_building_placement(
+        &mut crate::app::sidebar_projection::SidebarModel::default(),
+        pending_preview,
+    );
     assert!(outgoing.begin_building_placement("UNIT", 3, owner));
 
     commit(
@@ -320,6 +323,7 @@ fn idle_saved_view_replaces_outgoing_building_placement_and_preview() {
 
     assert_eq!(outgoing.targeting_mode, None);
     assert!(outgoing.building_placement_preview.is_none());
+    assert!(outgoing.pending_building_placement_preview().is_none());
     assert!(outgoing.building_placement_view().saved_retry.is_none());
 }
 

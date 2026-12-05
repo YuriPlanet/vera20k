@@ -881,7 +881,7 @@ mod tests {
             sim.anim(anim).unwrap().runtime().paused,
             "4467D0 initial pause"
         );
-        sim.visit_building_operational(
+        sim.visit_building_operational_for_test(
             id,
             &rules,
             None,
@@ -906,7 +906,7 @@ mod tests {
             .or_default()
             .set_total_drain_for_test(100);
         sim.session.set_binary_frame_for_test(20);
-        sim.visit_building_operational(
+        sim.visit_building_operational_for_test(
             id,
             &rules,
             None,
@@ -928,7 +928,7 @@ mod tests {
             .get_mut(&owner)
             .unwrap()
             .set_total_output_for_test(100);
-        sim.visit_building_operational(
+        sim.visit_building_operational_for_test(
             id,
             &rules,
             None,
@@ -1289,7 +1289,7 @@ mod tests {
                 sim.session.binary_frame(),
                 i["outage"].as_u64().unwrap() as i32,
             );
-            sim.visit_building_operational(
+            sim.visit_building_operational_for_test(
                 id,
                 &rules,
                 None,

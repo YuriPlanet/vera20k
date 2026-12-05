@@ -540,7 +540,8 @@ impl LauncherOptionsLayout {
     /// `0xBBB` init decides, and `keyboard` whether it holds the Keyboard
     /// button, for a sidebar with no row for one. `window` is the
     /// one the match shares, which the zoom list depends on. `internet` (FF)
-    /// leaves out Commander Clips, which only a skirmish plays, and
+    /// leaves out Commander Clips, which only a skirmish plays, and Original
+    /// AI, which only offline games read, and
     /// `ff_group` leaves room for FF's own group above the Game Options rows,
     /// which a relay match's menu has none of.
     pub(crate) fn in_game(
@@ -579,8 +580,11 @@ impl LauncherOptionsLayout {
             .filter(|setting| match setting {
                 Setting::Slider(LauncherTrackbarId::GameSpeed) => game_speed,
                 // The clips play in a skirmish only (`app::commander_feedback`),
-                // and under FF's group a 640x480 page has no row left for the box.
-                Setting::Checkbox(LauncherCheckboxId::CommanderFeedback) => !internet,
+                // and Original AI changes only offline games (docs/en/vera-ai.md);
+                // under FF's group a 640x480 page has no row left for either box.
+                Setting::Checkbox(
+                    LauncherCheckboxId::CommanderFeedback | LauncherCheckboxId::OriginalAi,
+                ) => !internet,
                 _ => true,
             })
             .collect();
@@ -1049,6 +1053,12 @@ impl OptionsDialogState {
                 &v.npatch,
                 |s| super::npatch_label(*s),
                 E::NpatchSelected,
+            ),
+            LauncherComboId::Phobos => LauncherList::new(
+                super::phobos_choices(),
+                &v.phobos,
+                |s| super::phobos_label(*s),
+                E::PhobosSelected,
             ),
             LauncherComboId::GraphicsApi => LauncherList::new(
                 super::GraphicsApi::choices(),
@@ -1658,29 +1668,37 @@ mod tests {
 
     #[test]
     fn launcher_extensions_align_each_group_and_keep_dropdowns_clear() {
-        use LauncherComboId::{Ares, HdLook, Kratos, Npatch};
+        use LauncherComboId::{Ares, HdLook, Kratos, Npatch, Phobos};
 
         for (w, h) in [(800, 600), (1920, 1080)] {
             let layout = LauncherOptionsLayout::responsive(w, h, Category::Extensions);
-            let [ares, kratos, npatch, hd] =
-                [Ares, Kratos, Npatch, HdLook].map(|id| layout.combo_rect(id).unwrap());
+            let [ares, kratos, npatch, phobos, hd] = [Ares, Kratos, Npatch, Phobos, HdLook]
+                .map(|id| layout.combo_rect(id).unwrap());
             assert_eq!((ares.x, ares.w), (npatch.x, npatch.w));
+            assert_eq!((npatch.x, npatch.w), (phobos.x, phobos.w));
             assert_eq!((kratos.x, kratos.w), (hd.x, hd.w));
             assert_eq!((ares.y, ares.w), (kratos.y, kratos.w));
             assert!(ares.x + ares.w < kratos.x && ares.y + ares.h < npatch.y);
+            assert!(npatch.y + npatch.h < phobos.y);
             let checks: Vec<_> = layout
                 .settings()
                 .filter_map(|(setting, rect)| {
                     matches!(setting, Setting::Checkbox(_)).then_some(rect)
                 })
                 .collect();
-            assert_eq!(checks.len(), 4 + usize::from(cfg!(target_os = "android")));
+            assert_eq!(checks.len(), 5 + usize::from(cfg!(target_os = "android")));
             for rect in checks {
                 assert_eq!((rect.x, rect.w), (hd.x, hd.w));
                 assert!(npatch.y <= rect.y && rect.y + rect.h < hd.y);
             }
 
-            for (id, face) in [(Ares, ares), (Kratos, kratos), (Npatch, npatch), (HdLook, hd)] {
+            for (id, face) in [
+                (Ares, ares),
+                (Kratos, kratos),
+                (Npatch, npatch),
+                (Phobos, phobos),
+                (HdLook, hd),
+            ] {
                 let mut dialog = state();
                 dialog.select_category(Category::Extensions);
                 dialog.values.hd_look_available = true;
@@ -1690,7 +1708,10 @@ mod tests {
                 assert!(popup.rect.y + popup.rect.h <= layout.status_help.y);
                 for (other, rect) in layout.settings() {
                     if other != Setting::List(id) {
-                        assert!(disjoint(popup.rect, rect), "{id:?} dropdown overlaps {other:?}");
+                        assert!(
+                            disjoint(popup.rect, rect),
+                            "{id:?} dropdown overlaps {other:?}"
+                        );
                     }
                 }
                 let first = popup.row_rect(0);
@@ -1801,17 +1822,23 @@ mod tests {
         )
     }
 
-    /// A skirmish's Game Options page keeps the Commander Clips box; an
-    /// Internet match's leaves it out, as no clip plays there.
+    /// A skirmish's Game Options page keeps the Commander Clips and Original
+    /// AI boxes; an Internet match's leaves them out, as no clip plays there
+    /// and its computers play VERA AI whatever the box says.
     #[test]
-    fn commander_clips_stay_off_an_internet_match_page() {
-        let has_box = |internet| {
-            in_game((800, 600), Category::Gameplay, internet)
-                .checkbox_rect(LauncherCheckboxId::CommanderFeedback)
-                .is_some()
-        };
-        assert!(has_box(false));
-        assert!(!has_box(true));
+    fn offline_boxes_stay_off_an_internet_match_page() {
+        for id in [
+            LauncherCheckboxId::CommanderFeedback,
+            LauncherCheckboxId::OriginalAi,
+        ] {
+            let has_box = |internet| {
+                in_game((800, 600), Category::Gameplay, internet)
+                    .checkbox_rect(id)
+                    .is_some()
+            };
+            assert!(has_box(false), "{id:?}");
+            assert!(!has_box(true), "{id:?}");
+        }
     }
 
     /// Every in-game page fits left of the sidebar and above the status line

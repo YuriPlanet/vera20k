@@ -1,0 +1,140 @@
+---
+layout: default
+title: "Optionale Phobos-Kompatibilität"
+lang: de
+---
+
+# Phobos-Kompatibilität
+
+*Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
+
+VERA20K kann teilweise Rust-native Unterstützung für einige Phobos-Erweiterungen einbauen. Es lädt nicht die Phobos-DLL und bietet keine allgemeine Mod-Unterstützung.
+
+<a id="the-phobos-switch"></a>
+## Der Phobos-Schalter
+
+Sechs dieser Erweiterungen sind in jedem Build enthalten, auch im Release-Build, und spielen in einem Spiel, dessen Regeln, Modus oder Karte einen ihrer Schlüssel enthalten. Ein solcher Schlüssel schaltet Phobos für dieses Spiel ein, wie das Laden von Phobos.dll es täte, und das Protokoll des Spiels benennt ihn, z. B. `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`. `AllowParallelAIQueues`, das auch Ares liest, schaltet keine der beiden Erweiterungen ein. Retail-Daten enthalten keinen solchen Schlüssel, daher spielt ein Retail-Spiel wie das Original. Ein Speicherstand, eine Wiedergabe und jeder Spieler in einem Online-Spiel erreichen dieselbe Antwort aus denselben Regeln, demselben Modus und derselben Karte ([Networking](Networking.md)). Die sechs sind:
+
+- [Parallel AI queue limits](phobos-parallel-ai-queues.md)
+- [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
+- [AI spare power](phobos-power-surplus.md)
+- [Target zone scan](phobos-target-zone.md)
+- Der Bildtausch (`[General] ArtImageSwap`)
+- [Airstrike flare](phobos-airstrike-flare.md)
+
+Der Rest ist noch nicht portiert, daher hat ihn kein Build. Sein Code liegt weiterhin hinter `cfg(feature = "phobos")`, was keine Cargo-Funktion mehr ist; jedes Stück wandert beim Portieren in jeden Build hinter den Phobos-Schalter. Dieser Schalter hat die drei Ebenen von NPatch: die Schlüssel oben, den Datenhauptschalter des Spiels und die Starteinstellung.
+
+```ini
+[General]
+Phobos=yes
+```
+
+`[General] Phobos=` ist der Datenhauptschalter. `yes` spielt die Phobos-Stücke, die jeder Build enthält, einschließlich ihrer Standardwerte, auch wenn kein Phobos-Schlüssel vorhanden ist; `no` hält sie ausgeschaltet, auch wenn einer vorhanden ist; fehlt er, entscheiden die Schlüssel. Der Schlüssel wird nur gelesen; sein bloßes Vorhandensein schaltet Phobos nie ein, und das Protokoll benennt die entscheidende Eingabe.
+
+**Optionen → Spieloptionen → Erweiterungen → Phobos** (`[VERA] Phobos=` in VERA.INI) ist die stärkere äußere Antwort für einen ganzen Start: **Ein** spielt jedes solche Stück, seine Standardwerte eingeschlossen, **Aus** spielt keines, sodass ein Phobos-Mod wie das Originalspiel gelesen wird, und **Auto**, der Standard, überlässt die Antwort den Daten. Die verarbeiteten Regeln tragen die Einstellung und die Passlesung, sodass ein Speicherstand, eine Wiedergabe und jeder Peer dieselbe Antwort entscheiden, und der effektive Schalter ist Teil der Netzwerkvereinbarung (`settings.phobos`, `[VERA] Phobos=` in der vereinbarten INI). **Ein** erreicht nur die Stücke, die jeder Build kompiliert: Code, der noch hinter der Build-Funktion liegt, läuft ohne den Schalter zu fragen.
+
+Phobos ist unabhängig von Ares und NPatch und braucht keines von beiden, da beide in jedem Build enthalten sind und die Spieldaten sie einschalten ([Ares](ares.md), [NPatch](npatch.md)). Jede implementierte Phobos-Kette muss weiterhin funktionieren, wenn Ares oder NPatch spielt oder die anderen Funktionen einkompiliert sind – die Kompatibilitätsregel und das Muster für zwei Erweiterungen, die eine native Site berühren, stehen in [NPatch](npatch.md#cross-extension-compatibility).
+
+Phobos-Builds identifizieren sich im Fenstertitel, im Startprotokoll und in der Build-Beschreibung oben rechts in der taktischen Ansicht während eines Spiels. Diese Beschreibung ist der eigene Text von Phobos: Der Produktname, die Version und die Build-Typ-Warnung werden genau so abgeleitet, wie `Phobos.version.h` sie ableitet, sodass ein Phobos-Build gedruckt wird
+
+```
+Phobos v0.5.0.0-alpha1. Please test the build before shipping.
+```
+
+in Rot auf Schwarz, zehn Pixel vom rechten Rand der Ansicht entfernt – dieselbe Zeichenfolge, dieselbe Stelle und dieselben Farben wie der `GScreenClass::DrawText`-Hook von Phobos. Speicherungen behalten die Build-Fähigkeit und können nicht im anderen Modus geladen werden, selbst mit identischen Retail-INIs.
+
+Unterstützte Erweiterungen:
+
+- [Custom radiation types](phobos-custom-radiation.md)
+- [Shields](phobos-shields.md) (Schadensabsorption, Schildleiste, Schildtönung, Bruch, Respawn und Selbstheilung)
+- [Custom ore spawners](phobos-ore-spawners.md)
+- [Custom gather animations](phobos-harvester-gather-animations.md)
+- [Ore-stage animation hiding](phobos-hide-if-no-ore-threshold.md)
+- [Superweapon techno gates](phobos-superweapon-technos.md)
+- [Digital display](phobos-digital-display.md) (numerische Werte für Gesundheit/Munition/Ladung/Timer in der Nähe der Gesundheitsleiste)
+- [Placement preview](phobos-placement-preview.md) (Aufbau von Kunstwerken und Rastertransluzenz beim Platzieren)
+- [Sidebar positions](phobos-sidebar-gdi.md) (GDI/NOD-Seitenleistenkoordinaten pro Seite)
+- [Infantry auto deploy](phobos-infantry-auto-deploy.md) (`InfantryAutoDeploy` für KI-GI-ähnliche Infanterie)
+- [Fly wobble switch](phobos-fly-no-wobbles.md) (`FlyNoWobbles` für `Locomotor=Fly`, pro Typ und global)
+- [Centred pause-menu background](phobos-center-pause-menu.md) (`uimd.ini [Sidebar] CenterPauseMenuBackground`)
+- [Building production queue](phobos-building-queue.md) (Gebäude in die Warteschlange stellen und nach der Platzierung mit dem nächsten beginnen)
+- [Skirmish AI dehardcoding](phobos-ai-dehardcode.md) (Sale/Hunt-Wechsel der letzten Legislative und MCV-Deployment-Neugruppierung)
+- [Parallel AI queue limits](phobos-parallel-ai-queues.md) (KI-Klon pro Kategorie und pro Typ verbietet)
+- [AI spare power](phobos-power-surplus.md) (`[AI] EnablePowerSurplus` hält `PowerSurplus` Stromreserve in der KI-Basisplanung)
+- [Target zone scan](phobos-target-zone.md) (`TargetZoneScanType` lässt Jagdeinheiten Ziele außerhalb ihrer Bewegungszone auswählen)
+- [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md) (Spawner-Farbindizes adressieren jeden `[Colors]`-Eintrag)
+- [Superweapon sidebar](phobos-superweapon-sidebar.md) (Superwaffen-Cameos am linken Rand, Umschalt- und Positions-Hotkeys)
+- [Prone movement speed](phobos-prone-speed.md) (`ProneSpeed` für kriechende und nicht kriechende Infanterie)
+- [Type select for buildings](phobos-building-type-selectable.md) (`BuildingTypeSelectable` für jeden Gebäudetyp)
+- [Timer blink colour](phobos-timer-blink-color.md) (`[AudioVisual] TimerBlinkColorScheme=` benennt einen `[Colors]` Eintrag)
+- [Missing cameo](phobos-missing-cameo.md) (`[AudioVisual] MissingCameo=` für Typen ohne Cameo-Grafik)
+- [Power plant enhancers](phobos-power-plant-enhancer.md) (`PowerPlantEnhancer.*` Ausgangsverstärkungen, `PowerPlant.DamageFactor` und Platzierungsbereichsringe)
+- [Warhead self-damage](phobos-allow-damage-on-self.md) (`AllowDamageOnSelf` pro Gefechtskopf und global, und die luftgestützte `DamageSelf` Lösung)
+- [Projectile gravity](phobos-projectile-gravity.md) (`[Projectile] Gravity=` pro Projektiltyp)
+- [Warhead decloaking](phobos-decloak-damaged-targets.md) (`DecloakDamagedTargets` pro Sprengkopf und weltweit)
+- [Airstrike flare](phobos-airstrike-flare.md) (`LaserTargetColor` und `AirstrikeLineColor` pro TechnoType und die Zeilentiefenkorrektur)
+- [AttachEffect](phobos-attach-effect.md) (`[AttachEffectTypes]` Katalog, Sprengkopf- und TechnoType-Anhängelisten, Stat-Multiplikatoren, Tönung, Ablegebedingungen, Waffen ablaufen/vergelten/reflektieren und die waffenseitigen Tore)
+- [Critical hits](phobos-critical-hit.md) (pro Sprengkopf `Crit.*` Chance, zusätzlicher Schaden, zweiter Sprengkopf und Animationen, `ImmuneToCrit`, Rangfähigkeiten)
+- [Selection flash](phobos-selection-flash.md) (`[AudioVisual] SelectionFlashDuration` hinter `[Phobos] ShowFlashOnSelecting`)
+- [Semantic locomotor aliases](phobos-locomotor-aliases.md) (`Locomotor=Drive` und Freunde neben den verklammerten CLSIDs)
+- [Airstrike target eligibility](phobos-airstrike-targets.md) (`AllowAirstrike` pro TechnoType, `AirstrikeTargets` pro Sprengkopf und Objektziele für Nicht-Gebäude)
+
+## Originalprojekt und Autoren
+
+VERA20K implementiert das Verhalten in Rust. Es lädt weder `Phobos.dll` noch importiert es den Phobos C++-Quellcode und verteilt keine Phobos-Binärdateien weiter. Die auf diesen Seiten zitierten nativen Identitäten sind die auf jeder Seite genannten Phobos-Quellen.
+
+Dieses Produkt enthält von den Phobos-Entwicklern entwickelte Software.
+
+Phobos wurde 2020 von **Belonit** (Gluk-v48) und **Kerbiter** (Metadorius) gegründet und wird von [Phobos Developers](https://github.com/Phobos-developers/Phobos#credits) entwickelt:
+
+- Betreuer: **Kerbiter** (Leitung), **Starkku** (Co-Leitung), **CrimRecya**, **ZivDero**, **Ollerus**, **NetsuNegi**, **TaranDahl** und **Noble_Fish** (auch Dokumentation und Triage).
+- Triage: **FlyStar** und **Fryone**.
+- Inaktive Betreuer: **Belonit** (ehemaliger Leiter), **Uranusian** (auch chinesischer Community-Botschafter), **secsome**, **Otamaa**, **FS-21**, **Morton** und **Trsdy**.
+
+Die hier portierten Funktionen stammen aus:
+
+- Benutzerdefinierte Strahlungstypen – **Otamaa**, der den unvollendeten RadTypes-Code der **Ares-Entwickler** portiert und korrigiert hat.
+- Schilde – **Uranusian**, **secsome**, **Belonit**; Schildgefechtskopfmodifikationen **Starkku**; Absorption/Passthrough **Morton**; Respawn-Animation und Waffe **Ollerus**.
+- Benutzerdefinierte Erz-Spawner – **Kerbiter**.
+- Benutzerdefinierte Sammelanimationen – **secsome**, **Uranusian**.
+- Animation im Erzstadium versteckt (`HideIfNoOre` Schwelle) – **Otamaa**.
+- Superwaffen-Techno-Tore (`SW.AuxTechnos`, `SW.NegTechnos`, `SW.TechLevel`) – **NetsuNegi**; ihre Gebäude-Upgrade-Zähler – **NetsuNegi**, **Ollerus**.
+- Digitalanzeige – **ststl**, **FlyStar**, **NaotoYuuki**, **Saigyouji**, **JunJacobYoung**, **CrimRecya**.
+- Platzierungsvorschau – **Otamaa**, **Belonit**.
+- GDI/NOD-Positionen in der Seitenleiste – **Belonit**.
+- Automatischer Einsatz der Infanterie – **TaranDahl**.
+- Fliegen-Wobble-Schalter (`FlyNoWobbles`) – **Noble_Fish**.
+- Zentrierter Pausenmenü-Hintergrund – **Starkku**.
+- Nicht fest codiertes Timer-Blinkfarbschema – **Starkku**.
+- Semantische Aliase für den Locomotor (`Locomotor=Drive` und dergleichen) – **Belonit**.
+- Fehlender Cameo – **Uranusian**.
+- Kraftwerksverstärker – **secsome**, **NetsuNegi** (Reihe), **Ollerus** (`MaxCount`), **Trsdy** (EMP).
+- Kraftwerksschadensfaktor – **Otamaa**, **Ollerus**.
+- Produktionswarteschlange erstellen – **CrimRecya**.
+- INI `$Include` / `$Inherits` - **Morton**.
+- Scharmützel-KI-Dehardcodierung (Verkauf/Jagd der letzten Beine, Neugruppierung des MCV-Einsatzes) – **TaranDahl**.
+- Parallele KI-Warteschlange verbietet – **Trsdy**, **NetsuNegi** (nach Kategorie), **Starkku** (nach TechnoType).
+- Zielbewertungskartenzonenprüfung (`TargetZoneScanType`) – **Starkku**.
+- Unbegrenzte Gefechtsfarben – **Morton**.
+- Superwaffen-Seitenleiste – **NetsuNegi**, **CrimRecya**.
+- Anpassung der Liegegeschwindigkeit – **TaranDahl**.
+- Typauswahl für Gebäude: **TaranDahl** (Code), **Ollerus** (Dokument).
+- Blinkende Technos bei Auswahl – **Fryone**.
+- Selbstschädigender Sprengkopf-Schalter (`AllowDamageOnSelf`) – **Starkku**; es ist und `DamageSelf`s Luft-Fix – **NetsuNegi**.
+- Benutzerdefinierte Schwerkraft für Projektile – **secsome**.
+- Sprengkopf-Enttarnungsschalter (`DecloakDamagedTargets`) – **Starkku**.
+- Visuelle Anpassungen und Korrekturen für Luftangriffsfackeln – **Starkku**.
+- AttachEffect – **Starkku**, mit Zielfilterung **Flactine** und Attach-Event 606 **FS-21**.
+- Kritische Treffer – **Starkku** (Logik), **AutoGavy** (Kritischer Sprengkopf) und **Trsdy** (Schild `ImmuneToCrit`).
+
+## VERA20K-Portierungsguthaben
+
+Bei den Rust-Ports handelt es sich um einzelne VERA20K-Beiträge; GitHub-Benutzernamen benennen die zusammengeführten Pull-Anfragen, die jede Kette trugen:
+
+- **1372704087** – die hier genannten Phobos-Ketten: Schilde, benutzerdefinierte Strahlungstypen, die drei Erzketten, Superwaffen-Techno-Tore, digitale Anzeige, Platzierungsvorschau, GDI/NOD-Positionen in der Seitenleiste, automatische Infanteriebereitstellung, `FlyNoWobbles` und der Hintergrund des zentrierten Pausenmenüs. Dazu Gebäudeproduktionswarteschlange, Dehardcodierung der Gefechts-KI, Verbote der parallelen KI-Warteschlange, unbegrenzte Gefechtsfarben, Superwaffen-Seitenleiste, Liegendgeschwindigkeit, Typauswahl für Gebäude, Timer-Blinkfarbe, fehlender Cameo, Kraftwerksverstärker, semantische Aliase für den Locomotor und Auswahlblitz. Schließlich `AllowDamageOnSelf`, `DecloakDamagedTargets`, Projektilschwerkraft, die Luftangriffs-Fackelfarben, AttachEffect mit der Kette für kritische Treffer und die nativen `$Include`/`$Inherits`-Hooks.
+- **Krisztiaan** – der Fix für die Hakenreihenfolge bei Schildschaden/Wiederherstellung.
+- **CCDawn** – die Beschreibung des Phobos-Builds oben rechts in der taktischen Ansicht.
+
+Die vollständige Mitwirkendenliste des Projekts finden Sie unter [Phobos CREDITS.md](https://github.com/Phobos-developers/Phobos/blob/develop/CREDITS.md). VERAs Include- und Vererbungsdurchlauf passt auch `IniFile` von ra2-mono an; siehe [INI directives](ini-directives.md#source-mapping).
+
+简体中文:[Erweiterungsunterstützung und ursprüngliche Autoren](../zh-CN/credits.md).

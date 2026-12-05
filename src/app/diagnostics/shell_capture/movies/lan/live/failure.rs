@@ -5,6 +5,8 @@
 use super::*;
 use crate::app::match_runtime::network_match;
 use crate::app::match_runtime::sim_host::SimWrite;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::net::live_commands::{LiveWaitInfo, LiveWaitKind};
 use crate::sim::command::{Command, CommandRecord, EXIT_OPCODE, REMOVE_PLAYER_OPCODE};
 use crate::sim::rng::SimRngLogicalState;
@@ -100,9 +102,9 @@ impl FailureCapture {
 
     pub(super) fn arm(
         &mut self,
-        frontend: &FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+        strings: &Strings,
     ) -> Result<()> {
         let live = match_state
             .live_network
@@ -118,13 +120,9 @@ impl FailureCapture {
         let source = network_match::house_source(&match_state.session, sim, house)
             .context("failure peer source")?;
         let owner = sim.houses().order()[house as usize];
-        self.peer_name = crate::app::presentation::house_ui::house_ui_name(
-            frontend,
-            match_state,
-            process_assets,
-            owner,
-        )
-        .context("failure peer UI name")?;
+        self.peer_name =
+            crate::app::presentation::house_ui::house_ui_name(match_state, rules, strings, owner)
+                .context("failure peer UI name")?;
         self.peer_house = Some(house);
         self.peer_source = Some(source);
         self.sent_before = live.sent_commands();
@@ -153,20 +151,43 @@ impl FailureCapture {
         route: &mut Vec<Value>,
     ) -> Result<bool> {
         if self.mode == Mode::Desync {
-            return self.observe_checksum(
+            let mut sounds = UiSounds::default();
+            let observed = self.observe_checksum(
                 &state.platform,
                 &state.renderer,
-                &mut state.frontend,
+                &state.frontend,
+                &mut state.dialogs,
+                &state.loading,
                 &mut state.match_state,
-                &state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 render,
                 route,
             );
+            play_ui_sounds(
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
+                &mut state.audio.sfx_player,
+                sounds,
+            );
+            return observed;
         }
         let now = (crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32) >> 4;
         if self.quit.is_some() {
-            return self.observe_return(&state.frontend, &state.match_state, render, route);
+            return self.observe_return(
+                &state.frontend,
+                &state.shell_layout,
+                &state.loading,
+                &state.match_state,
+                render,
+                route,
+            );
         }
         self.observe_commands(&mut state.match_state)?;
         let sim = &state
@@ -195,7 +216,7 @@ impl FailureCapture {
             return self.observe_recovery(
                 &state.frontend,
                 &state.match_state,
-                &state.process_assets,
+                &state.strings,
                 render,
                 now,
                 route,
@@ -277,7 +298,15 @@ impl FailureCapture {
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
-                        &state.persistence,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        &state.settings,
                     )
                     .map(|shell| {
                         crate::ui::shell::connection::connection_layout(
@@ -393,7 +422,7 @@ impl FailureCapture {
         &mut self,
         frontend: &FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         render: u32,
         now: u32,
         route: &mut Vec<Value>,
@@ -429,7 +458,7 @@ impl FailureCapture {
             "removed peer retains private connection"
         );
         let lost_line = crate::assets::csf_file::format_csf(
-            &process_assets.csf_label("TXT_CONNECTION_LOST", "TXT_CONNECTION_LOST"),
+            &strings.label("TXT_CONNECTION_LOST", "TXT_CONNECTION_LOST"),
             &[crate::assets::csf_file::CsfArg::Str(&self.peer_name)],
         );
         let lost_count = match_state
@@ -507,10 +536,11 @@ impl FailureCapture {
         &mut self,
         platform: &PlatformState,
         renderer: &RendererState,
-        frontend: &mut FrontendState,
+        frontend: &FrontendState,
+        dialogs: &mut crate::ui::shell::controller::DialogController,
+        loading: &LoadingScreen,
         match_state: &mut MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         render: u32,
         route: &mut Vec<Value>,
     ) -> Result<bool> {
@@ -541,7 +571,7 @@ impl FailureCapture {
             );
             ensure!(
                 match_state.network_failure.is_some()
-                    && frontend.shell_controller.top_id() == Some(network_failure::DIALOG),
+                    && dialogs.top_id() == Some(network_failure::DIALOG),
                 "real checksum CE dialog is absent"
             );
             let labels = network_failure::labels(&match_state.sim_runtime);
@@ -584,18 +614,18 @@ impl FailureCapture {
                 platform,
                 renderer,
                 frontend,
+                dialogs,
                 match_state,
-                process_assets,
-                sfx_player,
+                sounds,
             );
             if held.pressed_render.is_none() {
                 network_failure::mouse(
                     platform,
                     renderer,
                     frontend,
+                    dialogs,
                     match_state,
-                    process_assets,
-                    sfx_player,
+                    sounds,
                     MouseButton::Left,
                     true,
                 );
@@ -606,9 +636,9 @@ impl FailureCapture {
                     platform,
                     renderer,
                     frontend,
+                    dialogs,
                     match_state,
-                    process_assets,
-                    sfx_player,
+                    sounds,
                     MouseButton::Left,
                     false,
                 );
@@ -637,9 +667,9 @@ impl FailureCapture {
                 && match_state.lan_service.is_some()
                 && !match_state.network_wait.waiting()
                 && match_state.network_failure.is_none()
-                && frontend.shell_controller.top_id() != Some(network_failure::DIALOG)
+                && dialogs.top_id() != Some(network_failure::DIALOG)
                 && match_state.session.network_setup().is_none()
-                && frontend.loading_session.is_none()
+                && !loading.is_loading()
                 && match_state.scenario_exit.is_none()
                 && !match_state
                     .sim_runtime
@@ -661,6 +691,8 @@ impl FailureCapture {
     fn observe_return(
         &mut self,
         frontend: &FrontendState,
+        shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+        loading: &LoadingScreen,
         match_state: &MatchState,
         render: u32,
         route: &mut Vec<Value>,
@@ -677,11 +709,11 @@ impl FailureCapture {
             == crate::net::live_commands::LiveCommandMode::Wol;
         // This host's VERA room comes back right after the match
         // (`return_after_match`), alone; the original-style room returns to BB.
-        let room = !online && !frontend.native_shell_ui;
+        let room = !online && !shell_layout.native_controls();
         let settled = if online {
             super::online::online_lobby_settled(frontend)
         } else if room {
-            setup_settled(frontend, true)
+            setup_settled(frontend, shell_layout, true)
                 && match_state
                     .session
                     .network_setup()
@@ -715,8 +747,7 @@ impl FailureCapture {
             "EA Quit dropped the portable LAN service"
         );
         ensure!(
-            (room || match_state.session.network_setup().is_none())
-                && frontend.loading_session.is_none(),
+            (room || match_state.session.network_setup().is_none()) && !loading.is_loading(),
             "EA Quit retained setup/loading"
         );
         self.returned = Some(

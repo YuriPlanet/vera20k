@@ -105,8 +105,16 @@ CAPABILITIES: tuple[Capability, ...] = (
         "video",
         ("video",),
         "Replay to MP4: the hidden --replay-video run, its ffmpeg encoder, "
-        "watermark and audio capture (docs/replay-video.md).",
+        "watermark and audio capture (docs/en/replay-video.md).",
         focus=("replay_video",),
+    ),
+    Capability(
+        "ui-fonts",
+        ("ui-fonts",),
+        "The embedded Noto/Unifont fallback fonts on Android, where the app "
+        "library turns them on (docs/en/android.md#hd-map-previews); every other "
+        "build has them whatever its features, so desktop compiles it unchanged.",
+        test=False,
     ),
     Capability(
         "wasm",

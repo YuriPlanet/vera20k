@@ -75,6 +75,7 @@ fn infantry_embedded_shadow_matches_original_positive_and_no_shadow_controls() {
                 native_visual_state: 0,
             },
             BlitPolicy::z_read(SpriteEncoding::Plain),
+            crate::render::locomotor_visual::HighTerrainLift::Native,
         );
         let expected = row["draws"].as_array().unwrap().get(1);
         assert_eq!(piece.is_some(), expected.is_some(), "{}", row["name"]);
@@ -158,6 +159,7 @@ fn unit_shadow_matches_original_type_gate_point_and_read_only_policy() {
                 native_visual_state: 0,
             },
             BlitPolicy::z_read(SpriteEncoding::Plain),
+            crate::render::locomotor_visual::HighTerrainLift::Native,
         );
         assert_eq!(piece.is_some(), draws.len() == 2, "{}", row["name"]);
         if let Some(piece) = piece {

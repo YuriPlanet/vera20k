@@ -720,7 +720,7 @@ impl HeldModifierKeys {
         let physical = Self::physical(code);
         let named = logical.and_then(Self::logical);
         match (physical, named) {
-            (Some((kind, bit)), Some(named)) if kind != named => Some(named.any_bit()),
+            (Some((kind, _)), Some(named)) if kind != named => Some(named.any_bit()),
             (Some((_, bit)), _) => Some(bit),
             (None, Some(named)) => Some(named.any_bit()),
             (None, None) => None,

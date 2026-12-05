@@ -5,9 +5,11 @@
 //! Match-scoped visuals (atlases, shroud buffer, minimap) stay outside this
 //! owner — they are rebuilt per map and belong to match presentation.
 
-use crate::render::batch::BatchRenderer;
+use crate::render::batch::{BatchRenderer, BatchTexture};
 use crate::render::bit_font::BitFont;
 use crate::render::gpu::GpuContext;
+use crate::render::model_draw::ModelFrame;
+use crate::render::unit_pose_cache::VxlPoseFrameCache;
 use crate::ui::game_screen::GameScreen;
 
 pub(crate) struct RendererState {
@@ -24,8 +26,8 @@ pub(crate) struct RendererState {
     pub(crate) screen_presentation: crate::render::screen_presentation::ScreenPresentationPass,
     /// Reusable GPU instance buffers — avoids per-frame GPU buffer allocation.
     pub(crate) instance_pool: crate::render::batch::InstanceBufferPool,
-    /// GPU depth texture for back-to-front depth ordering. Recreated on window resize.
-    pub(crate) depth_view: wgpu::TextureView,
+    /// GPU depth texture for back-to-front depth ordering.
+    pub(crate) depth_target: DepthTarget,
     /// Encoded-byte RGB565 presentation boundary for stock shell/loading surfaces.
     pub(crate) shell_surface_presenter: crate::render::shell_surface_present::ShellSurfacePresenter,
     /// The match zoom pass, present only while the match frame is not the
@@ -40,9 +42,9 @@ pub(crate) struct RendererState {
     /// following the frame (`in_game_shell::render_shell_frame`).
     pub(crate) in_game_shell_surface: Option<crate::render::scaled_copy::ScaledSurface>,
     /// Immutable one-pixel fill shared by the asset-independent status cards.
-    pub(super) status_screen_fill: crate::render::batch::BatchTexture,
+    status_screen_fill: BatchTexture,
     /// The status cards' button glow: #CE0000 core fading to black.
-    pub(crate) status_card_glow: crate::render::batch::BatchTexture,
+    status_card_glow: BatchTexture,
     /// Every interface text's font: GAME.FNT, with the letters it lacks drawn
     /// in its style and the bundled fonts behind them, drawn in whole pixels.
     pub(crate) bit_font: BitFont,
@@ -51,14 +53,8 @@ pub(crate) struct RendererState {
     /// InitGame52C1EF..52C302's immutable GRFXTXT.SHP/PAL result surface.
     pub(crate) outcome_banner_art:
         Option<crate::app::presentation::outcome_banner::OutcomeBannerArt>,
-    /// This frame's posed bodies: crash tilts and pitched rockets
-    /// (`render::unit_pose_cache`). A `RefCell`: the unit and building
-    /// visitors, alive at once over the shared renderer, pose bodies through it.
-    pub(crate) vxl_pose_frame_cache:
-        std::cell::RefCell<crate::render::unit_pose_cache::VxlPoseFrameCache>,
-    /// VERA-only, experimental: this frame's declared models
-    /// (`render::model_draw`), untouched while no type declares one.
-    pub(crate) model_frame: std::cell::RefCell<crate::render::model_draw::ModelFrame>,
+    /// This frame's posed bodies and declared models.
+    pub(crate) unit_frame: UnitFrameCaches,
     /// Previous presented pre-cursor composition, retained for input-time
     /// screenshot parity.
     pub(crate) retail_screenshot_frame_cache: crate::render::screenshot::PresentedFrameCache,
@@ -67,26 +63,193 @@ pub(crate) struct RendererState {
     /// gamemd's Z-buffer row seed, which lives as long as its Z buffer: one
     /// per process, until the view's size changes.
     pub(crate) native_z_seed: crate::render::native_z::ZSeed,
+    /// What the camera's zoom has done for HD art this run.
+    pub(crate) hd_art_zoom: HdArtZoom,
+    /// Replay-video-only presentation gates and clock.
+    #[cfg(feature = "video")]
+    pub(crate) video: VideoCapture,
+}
+
+/// The depth target the frame's draws test against: the window's, or while
+/// a zoomed match frame draws, the zoom pass's own.
+pub(crate) struct DepthTarget {
+    /// The window-sized target. Recreated on window resize
+    /// ([`RendererState::resize_surface`]).
+    window: wgpu::TextureView,
+    /// The zoom pass's target, while a zoomed match frame draws.
+    zoomed: Option<wgpu::TextureView>,
+}
+
+impl DepthTarget {
+    /// The target draws test against now.
+    pub(crate) fn view(&self) -> &wgpu::TextureView {
+        self.zoomed.as_ref().unwrap_or(&self.window)
+    }
+
+    /// Draw against the zoom pass's `depth` until [`Self::end_zoomed_frame`]:
+    /// the game draws its composition at the window's pixels with the depth
+    /// of the frame's rect in the window (`docs/en/zoom-one-pass.md`).
+    pub(crate) fn begin_zoomed_frame(&mut self, depth: wgpu::TextureView) {
+        self.zoomed = Some(depth);
+    }
+
+    /// Draw against the window's target again.
+    pub(crate) fn end_zoomed_frame(&mut self) {
+        self.zoomed = None;
+    }
+}
+
+/// This frame's unit pictures, made while the unit and building visitors
+/// draw. Both are `RefCell`s: the visitors, alive at once over the shared
+/// renderer, pose bodies and request models through them.
+#[derive(Default)]
+pub(crate) struct UnitFrameCaches {
+    /// This frame's posed bodies: crash tilts and pitched rockets
+    /// (`render::unit_pose_cache`).
+    poses: std::cell::RefCell<VxlPoseFrameCache>,
+    /// VERA-only, experimental: this frame's declared models
+    /// (`render::model_draw`), untouched while no type declares one.
+    models: std::cell::RefCell<ModelFrame>,
+}
+
+impl UnitFrameCaches {
+    /// This frame's posed bodies, which the visitors pose through.
+    pub(crate) fn poses(&self) -> &std::cell::RefCell<VxlPoseFrameCache> {
+        &self.poses
+    }
+
+    /// This frame's declared models, which the visitors request.
+    pub(crate) fn models(&self) -> &std::cell::RefCell<ModelFrame> {
+        &self.models
+    }
+
+    /// This frame's HD voxel switches for its posed bodies:
+    /// [`VxlPoseFrameCache::set_hd_switches`].
+    pub(crate) fn set_hd_switches(&mut self, hd: crate::render::unit_pose_cache::HdSwitches) {
+        self.poses.get_mut().set_hd_switches(hd);
+    }
+
+    /// Start the frame's models: [`ModelFrame::begin_frame`].
+    pub(crate) fn begin_models(
+        &mut self,
+        device: &wgpu::Device,
+        batch: &BatchRenderer,
+        atlas: &mut crate::render::sprite_atlas::SpriteAtlas,
+        camera_zoom: f32,
+    ) {
+        self.models
+            .get_mut()
+            .begin_frame(device, batch, atlas, camera_zoom);
+    }
+
+    /// Draw the images this frame posed, then the models it drew, before
+    /// the world's draws sample them.
+    pub(crate) fn encode(
+        &mut self,
+        gpu: &GpuContext,
+        batch: &BatchRenderer,
+        assets: Option<&crate::assets::asset_manager::AssetManager>,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        self.poses
+            .get_mut()
+            .encode(gpu.device(), gpu.queue(), batch, encoder);
+        // VERA-only, experimental: the declared models this frame drew
+        // (`render::model_draw`); nothing when it drew none.
+        self.models
+            .get_mut()
+            .encode(gpu.device(), gpu.queue(), assets, encoder);
+    }
+
+    /// How this frame's posed bodies were drawn.
+    pub(crate) fn buffered_draws(&self) -> crate::render::unit_pose_cache::BufferedDraws {
+        self.poses.borrow().buffered_draws
+    }
+
+    /// Forget both: their images resolve through the RuleSet a new world
+    /// replaces.
+    pub(crate) fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// What the camera's zoom has done for HD art (`render::hd_switch`) this run.
+pub(crate) struct HdArtZoom {
     /// Whether the camera has zoomed in during this run: voxels then keep
-    /// making their 2x pictures (`vxl_raster::set_hd_voxels`), so zooming in
-    /// again shows them at once.
-    pub(crate) hd_voxels_seen: bool,
+    /// making their 2x pictures (`UnitAtlas::set_hd_voxels`,
+    /// `VxlPoseFrameCache::set_hd_switches`), so zooming in again shows them
+    /// at once.
+    voxels_seen: bool,
     /// Set when a match is still to show its first frame: with HD art on, that
     /// frame eases the wheel zoom to `render::hd_switch::DEFAULT_ZOOM`. A loaded
     /// game keeps its saved zoom.
-    pub(crate) hd_art_zoom_pending: bool,
-    /// Replay-video-only presentation gates. They stay false for every game
-    /// launch: a hidden video run may ask for a picture without the HUD or
-    /// the software cursor while leaving the production renderer unchanged.
-    #[cfg(feature = "video")]
-    pub(crate) video_hide_ui: bool,
-    #[cfg(feature = "video")]
-    pub(crate) video_hide_cursor: bool,
+    first_frame_ease: bool,
+}
+
+impl HdArtZoom {
+    /// Note whether the camera zooms in this frame; whether voxels make
+    /// their 2x pictures: once it has zoomed in during this run.
+    pub(crate) fn note_camera_zoom(&mut self, zooms_in: bool) -> bool {
+        self.voxels_seen |= zooms_in;
+        self.voxels_seen
+    }
+
+    /// Whether this is a match's first frame, still to ease the wheel zoom
+    /// for HD art; asking takes the ease.
+    pub(crate) fn take_first_frame_ease(&mut self) -> bool {
+        std::mem::take(&mut self.first_frame_ease)
+    }
+
+    /// The next match's first frame eases the zoom again.
+    pub(crate) fn ease_next_match(&mut self) {
+        self.first_frame_ease = true;
+    }
+
+    /// This match keeps the zoom it has.
+    pub(crate) fn keep_match_zoom(&mut self) {
+        self.first_frame_ease = false;
+    }
+}
+
+/// Replay-video-only presentation gates. They stay off for every game
+/// launch: a hidden video run may ask for a picture without the HUD or the
+/// software cursor while leaving the production renderer unchanged.
+#[cfg(feature = "video")]
+#[derive(Default)]
+pub(crate) struct VideoCapture {
+    hide_ui: bool,
+    hide_cursor: bool,
     /// Replay video's virtual tick clock, in milliseconds. When present the
     /// audio service uses it instead of the wall clock so sound events land
     /// on the same timeline as the pictures being encoded.
-    #[cfg(feature = "video")]
-    pub(crate) video_audio_clock_ms: Option<u64>,
+    audio_clock_ms: Option<u64>,
+}
+
+#[cfg(feature = "video")]
+impl VideoCapture {
+    /// Leave the HUD (`ui`) and the software cursor (`cursor`) out of the
+    /// pictures, or put them back.
+    pub(crate) fn hide(&mut self, ui: bool, cursor: bool) {
+        (self.hide_ui, self.hide_cursor) = (ui, cursor);
+    }
+
+    pub(crate) fn hides_ui(&self) -> bool {
+        self.hide_ui
+    }
+
+    pub(crate) fn hides_cursor(&self) -> bool {
+        self.hide_cursor
+    }
+
+    /// Run the audio service on the replay's tick clock, now at `clock_ms`.
+    pub(crate) fn run_audio_at(&mut self, clock_ms: u64) {
+        self.audio_clock_ms = Some(clock_ms);
+    }
+
+    /// The replay's tick clock, once [`Self::run_audio_at`] set it.
+    pub(crate) fn audio_clock_ms(&self) -> Option<u64> {
+        self.audio_clock_ms
+    }
 }
 
 /// The renderers a graphics device starts with, before any art is read: built
@@ -94,8 +257,8 @@ pub(crate) struct RendererState {
 /// device that replaces a lost WebGL context (`App::recover_graphics`).
 pub(crate) struct RendererParts {
     pub(crate) batch_renderer: BatchRenderer,
-    pub(crate) status_screen_fill: crate::render::batch::BatchTexture,
-    pub(crate) status_card_glow: crate::render::batch::BatchTexture,
+    pub(crate) status_screen_fill: BatchTexture,
+    pub(crate) status_card_glow: BatchTexture,
     pub(crate) terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
     pub(crate) combat_light_renderer: crate::render::combat_light::CombatLightRenderer,
     pub(crate) performance_overlay:
@@ -112,13 +275,13 @@ impl RendererParts {
         let status_card_glow =
             crate::app::frontend::status_screen::build_button_glow(gpu, &batch_renderer);
         let mut terrain_draw_renderer = crate::render::terrain_draw::TerrainDrawRenderer::new(
-            &gpu.device,
-            &gpu.queue,
-            gpu.surface_format,
+            gpu.device(),
+            gpu.queue(),
+            gpu.surface_format(),
             &batch_renderer,
         );
-        terrain_draw_renderer.generate_ion_blast_frames(&gpu.device, &gpu.queue);
-        terrain_draw_renderer.set_gpu_timer(gpu.timer.clone());
+        terrain_draw_renderer.generate_ion_blast_frames(gpu.device(), gpu.queue());
+        terrain_draw_renderer.set_gpu_timer(gpu.timer().clone());
         if gpu.shared_memory_graphics() {
             terrain_draw_renderer.set_passes_per_submission(
                 crate::render::terrain_draw::SHARED_MEMORY_PASSES_PER_SUBMISSION,
@@ -131,7 +294,7 @@ impl RendererParts {
                 &batch_renderer,
             );
         let window_ui =
-            crate::app::presentation::window_ui::WindowUi::new(&gpu.device, &batch_renderer);
+            crate::app::presentation::window_ui::WindowUi::new(gpu.device(), &batch_renderer);
         let depth_view: wgpu::TextureView = gpu.create_depth_texture();
         let shell_surface_presenter =
             crate::render::shell_surface_present::ShellSurfacePresenter::new(gpu)?;
@@ -177,7 +340,10 @@ impl RendererState {
             terrain_draw_renderer,
             pass_log: Default::default(),
             instance_pool: crate::render::batch::InstanceBufferPool::new(),
-            depth_view,
+            depth_target: DepthTarget {
+                window: depth_view,
+                zoomed: None,
+            },
             shell_surface_presenter,
             upscale_pass: None,
             sidebar_surface: None,
@@ -187,20 +353,50 @@ impl RendererState {
             bit_font,
             window_ui,
             outcome_banner_art,
-            vxl_pose_frame_cache: std::cell::RefCell::new(Default::default()),
-            model_frame: Default::default(),
+            unit_frame: Default::default(),
             retail_screenshot_frame_cache: Default::default(),
             terrain_picture: Default::default(),
             native_z_seed: Default::default(),
-            hd_voxels_seen: false,
-            hd_art_zoom_pending: true,
+            hd_art_zoom: HdArtZoom {
+                voxels_seen: false,
+                first_frame_ease: true,
+            },
             #[cfg(feature = "video")]
-            video_hide_ui: false,
-            #[cfg(feature = "video")]
-            video_hide_cursor: false,
-            #[cfg(feature = "video")]
-            video_audio_clock_ms: None,
+            video: Default::default(),
         }
+    }
+
+    /// Give the surface the window's new size, with the targets that follow
+    /// it: the depth target and the shell presenter's.
+    pub(crate) fn resize_surface(&mut self, width: u32, height: u32) {
+        self.gpu.resize(width, height);
+        self.depth_target.window = self.gpu.create_depth_texture();
+        self.shell_surface_presenter.resize(&self.gpu);
+    }
+
+    /// Draw every interface text in `fnt` from now on, unless this font was
+    /// built from `fnt`'s exact bytes: then it keeps the text it has laid
+    /// out and drawn, where a new one would build GAME.FNT's outline faces
+    /// again (`FntFont::build`) and draw every glyph into an empty atlas.
+    pub(crate) fn use_game_font(&mut self, fnt: &crate::assets::fnt_file::FntFile) {
+        if !self.bit_font.is_built_from(fnt) {
+            self.bit_font = BitFont::from_fnt(
+                self.gpu.device(),
+                self.gpu.queue(),
+                &self.batch_renderer,
+                fnt,
+            );
+        }
+    }
+
+    /// The status cards' one-pixel fill.
+    pub(crate) fn status_screen_fill(&self) -> &BatchTexture {
+        &self.status_screen_fill
+    }
+
+    /// The status cards' button glow.
+    pub(crate) fn status_card_glow(&self) -> &BatchTexture {
+        &self.status_card_glow
     }
 
     /// Current projection on `screen`: frontend/result use physical window
@@ -210,7 +406,7 @@ impl RendererState {
     pub(crate) fn render_size(&self, screen: &GameScreen) -> (u32, u32) {
         render_dimensions(
             screen,
-            (self.gpu.config.width, self.gpu.config.height),
+            (self.gpu.config().width, self.gpu.config().height),
             self.upscale_pass
                 .as_ref()
                 .map(|up| (up.src_width(), up.src_height())),
@@ -254,7 +450,7 @@ impl RendererState {
 
     /// The match composition's size: the frame's rect in the window, which
     /// the battlefield and the frame's interface are drawn at
-    /// (`docs/zoom-one-pass.md`); the frame itself without a zoom.
+    /// (`docs/en/zoom-one-pass.md`); the frame itself without a zoom.
     pub(crate) fn composition_size(&self, screen: &GameScreen) -> (u32, u32) {
         self.tactical_zoom(screen)
             .map_or_else(|| self.render_size(screen), |zoom| zoom.frame_size())

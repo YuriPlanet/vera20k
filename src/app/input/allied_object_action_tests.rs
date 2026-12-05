@@ -75,8 +75,10 @@ fn object_pair(rules: &RuleSet, actor_kind: &str, relation: &str) -> (Simulation
 }
 
 fn picked_target(sim: &Simulation, target: u64) -> HoverTargetKindWithId {
-    let (x, y) =
-        crate::render::locomotor_visual::screen_position(sim.entities().get(target).unwrap());
+    let (x, y) = crate::render::locomotor_visual::screen_position(
+        sim.entities().get(target).unwrap(),
+        crate::render::locomotor_visual::HighTerrainLift::Native,
+    );
     let hover =
         crate::app::input::entity_pick::hover_target_at_point(sim, x, y, "Americans", false)
             .expect("revealed ordinary tank is picked");
@@ -248,7 +250,8 @@ fn allied_object_ivan_bomb_refusal_matches_native_consumer() {
         assert_eq!(
             ivan_bomb_refused(
                 entity,
-                sim.interner().object_type(entity.type_ref(), &battle.rules)
+                sim.interner().object_type(entity.type_ref(), &battle.rules),
+                sim.has_bomb(target)
             ),
             row["output"]["action"] == 54,
             "{}",
@@ -504,4 +507,47 @@ fn npatch_a_warping_in_legionnaire_takes_no_attack_cursor_over_a_friendly() {
         AttackAction::Attack,
         "a warping-in actor takes the warp rung over an entity"
     );
+}
+/// NPATCH (NPExt bug-fix item 92, issue #2952): an unforced attack on a
+/// target the selected warhead cannot affect through ReceiveDamage's vanilla
+/// receiver-side immunity gets no Attack action; stock keeps the cursor, a
+/// forced order stays the player override. The Infiltrate/C4 arm keeps its
+/// building order through [`shot_is_illegal`]'s infiltrate test.
+#[test]
+fn npatch_the_attack_cursor_refuses_a_type_immune_target() {
+    for (warhead, target_flag) in [
+        ("Radiation=yes", "ImmuneToRadiation=yes"),
+        ("PsychicDamage=yes", "ImmuneToPsionicWeapons=yes"),
+        ("Poison=yes", "ImmuneToPoison=yes"),
+    ] {
+        let rules = RuleSet::from_ini(
+            &crate::rules::ini_parser::IniFile::from_str(&format!(
+                "[InfantryTypes]\n0=DESO\n[DESO]\nStrength=200\nArmor=none\nPrimary=TestWeapon\n\
+                 [VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nArmor=heavy\n{target_flag}\n\
+                 [TestWeapon]\nDamage=100\nROF=100\nRange=8\nProjectile=Inviso\nWarhead=TestWarhead\nReport=NONE\n\
+                 [Inviso]\nInviso=yes\nAG=yes\nAA=no\n\
+                 [TestWarhead]\n{warhead}\nVerses.heavy=100%\n"
+            )),
+        )
+        .unwrap();
+        let (sim, actor, target) = object_pair(&rules, "DESO", "enemy");
+        let target = TargetKind::Entity(target);
+        assert_eq!(
+            attack_action(&sim, &rules, actor, &target, false, None),
+            AttackAction::Attack,
+            "stock keeps the attack cursor for {warhead}"
+        );
+        let mut rules = rules;
+        rules.set_npatch_fixes_for_test(true);
+        assert_ne!(
+            attack_action(&sim, &rules, actor, &target, false, None),
+            AttackAction::Attack,
+            "an immune target takes no attack cursor for {warhead}"
+        );
+        assert_eq!(
+            attack_action(&sim, &rules, actor, &target, true, None),
+            AttackAction::Attack,
+            "a forced order stays the override for {warhead}"
+        );
+    }
 }

@@ -7,12 +7,12 @@ use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::types::CategoryNavigationKind;
+use crate::app::ui_sound::UiSounds;
 use crate::assets::csf_file::{CsfArg, format_csf};
-use crate::audio::sfx::SfxPlayer;
 use crate::map::entities::EntityCategory;
 use crate::sim::combat::health_category;
 
@@ -96,9 +96,11 @@ pub(super) fn execute_object_navigation(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
     direction: ObjectDirection,
 ) {
     // Next/Previous Object (0x00536610/0x00536A80) first call
@@ -115,13 +117,13 @@ pub(super) fn execute_object_navigation(
     };
     let current = super::selected_stable_ids_in_order(
         Some(sim),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
     let Some(id) = next_object(
         sim,
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         current.first().copied(),
         direction,
     ) else {
@@ -135,9 +137,11 @@ pub(super) fn execute_object_navigation(
         diag,
         frontend,
         match_state,
-        process_assets,
-        sfx_player,
-        persistence,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
         SelectionMutation {
             clear: true,
             select: vec![id],
@@ -150,7 +154,9 @@ pub(super) fn execute_object_navigation(
         renderer,
         frontend,
         match_state,
-        persistence,
+        rules_source,
+        shell_rules,
+        settings,
     );
     platform.window.request_redraw();
     // No selected-action-line timer start, Scenario draw or Detach in this path.
@@ -253,9 +259,11 @@ pub(super) fn execute_combatant_selection(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
 ) {
     if match_state
         .sim_runtime
@@ -269,7 +277,11 @@ pub(super) fn execute_combatant_selection(
         let Some(sim) = match_state.sim_runtime.runtime().map(|rt| &rt.simulation) else {
             return;
         };
-        let Some(rules) = crate::app::state::active_rules(frontend, match_state) else {
+        let Some(rules) = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            &match_state.sim_runtime,
+        ) else {
             return;
         };
         let selected = super::selected_stable_ids_in_order(
@@ -286,7 +298,7 @@ pub(super) fn execute_combatant_selection(
                 renderer,
                 &frontend.screen,
                 match_state,
-                persistence,
+                settings,
             ),
             &super::map_entity_creation_order(sim.entities()),
             &selected,
@@ -300,15 +312,17 @@ pub(super) fn execute_combatant_selection(
         diag,
         frontend,
         match_state,
-        process_assets,
-        sfx_player,
-        persistence,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
         result.mutation,
         super::SelectionVoicePolicy::EveryAdded,
     );
     let selected = super::selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -329,8 +343,10 @@ pub(super) fn execute_combatant_selection(
         diag,
         frontend,
         match_state,
-        process_assets,
-        persistence,
+        rules_source,
+        shell_rules,
+        strings,
+        settings,
         outcome.csf_key(),
     );
     super::apply_selection_action_line_policy(
@@ -526,9 +542,11 @@ pub(super) fn execute_category_navigation(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
     kind: CategoryNavigationKind,
 ) {
     // Reject before asking the presentation owner for its tactical array.
@@ -544,7 +562,7 @@ pub(super) fn execute_category_navigation(
             .sim_runtime
             .runtime()
             .map(|runtime| &runtime.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -559,7 +577,7 @@ pub(super) fn execute_category_navigation(
             renderer,
             &frontend.screen,
             match_state,
-            persistence,
+            settings,
         )
     } else {
         Vec::new()
@@ -588,9 +606,11 @@ pub(super) fn execute_category_navigation(
         diag,
         frontend,
         match_state,
-        process_assets,
-        sfx_player,
-        persistence,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
         result.mutation,
         super::SelectionVoicePolicy::EveryAdded,
     );
@@ -601,17 +621,19 @@ pub(super) fn execute_category_navigation(
     );
     let selected = super::selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
     let sim = &match_state.sim_runtime.runtime().unwrap().simulation;
-    let rules = crate::app::state::active_rules(frontend, match_state).unwrap();
+    let rules =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+            .unwrap();
     let mixed = selected.iter().any(|id| {
         entity_navigation_category(sim, rules, *id, kind)
             .is_some_and(|category| category != result.category)
     });
-    let label = process_assets.csf_text(if mixed {
+    let label = strings.text(if mixed {
         "MSG:Mixed"
     } else {
         category_key(kind, result.category)
@@ -622,7 +644,11 @@ pub(super) fn execute_category_navigation(
         .iter()
         .filter_map(|id| sim.entities().get(*id))
         .filter_map(|entity| {
-            let rules = crate::app::state::active_rules(frontend, match_state)?;
+            let rules = crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            )?;
             let object = sim.interner().object_type(entity.type_ref(), rules)?;
             Some(sim.cost_of(entity.owner(), object, rules))
         })
@@ -632,9 +658,9 @@ pub(super) fn execute_category_navigation(
         selected.len(),
         worth,
         &label,
-        &process_assets.csf_text("MSG:NavEmpty"),
-        &process_assets.csf_text("MSG:NoUnitsSel"),
-        &process_assets.csf_text("MSG:UnitsWorth"),
+        &strings.text("MSG:NavEmpty"),
+        &strings.text("MSG:NoUnitsSel"),
+        &strings.text("MSG:UnitsWorth"),
     );
     crate::app::input::messages::post_selection_navigation_text(
         platform,
@@ -642,7 +668,9 @@ pub(super) fn execute_category_navigation(
         diag,
         frontend,
         match_state,
-        persistence,
+        rules_source,
+        shell_rules,
+        settings,
         &text,
     );
     let input = &mut match_state.input;

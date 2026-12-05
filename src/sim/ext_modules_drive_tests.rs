@@ -322,6 +322,7 @@ fn a_gi_reads_its_nearby_enemies_and_its_target() {
         selected_weapon_fire_error(
             &runtime.simulation.substrate.occupancy,
             &runtime.simulation.substrate.entities,
+            &runtime.simulation.bombs,
             &runtime.simulation.substrate.voxel_anims,
             &runtime.simulation.interner,
             &runtime.simulation.terrain_objects,

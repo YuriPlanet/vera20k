@@ -10,10 +10,22 @@ use std::io;
 use std::path::Path;
 
 use crate::app::frontend::startup_options::{RetailStartupOptions, ScreenSize};
+use crate::app::state::CapturePresentation;
 use crate::rules::ini_parser::{IniFile, IniSection};
+use crate::ui::chat_translation::ChatTranslation;
+use crate::ui::main_menu_dialogs::options::{
+    ColorVisionMode, DisplayTarget, HealthBarMode, LauncherCheckboxId, SidebarColumns, SidebarSize,
+    Zoom,
+};
+use crate::ui::main_menu_shell::MainMenuTypedCode;
 use crate::ui::movies_credits_shell::{MovieCatalog, MovieEntry, MovieProgress};
+use crate::ui::wol_options::WolPreferences;
+use crate::util::ares_launch::AresSetting;
 use crate::util::ini_writer::set_ini_values;
+use crate::util::kratos_launch::KratosSetting;
+use crate::util::npatch_launch::NpatchSetting;
 
+use super::options::audio::AudioVolume;
 use super::profile_file;
 
 /// How many builds one Shift-click queues when `[VERA] ShiftQueueCount=` is
@@ -88,217 +100,219 @@ pub(crate) fn player_launch_window_size(startup_shell_screen: ScreenSize) -> Scr
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RetailOptionsProfile {
     // [Options]
-    pub(crate) game_speed: i32,
-    pub(crate) difficulty: i32,
-    pub(crate) camp_difficulty: i32,
-    pub(crate) scroll_method: i32,
-    pub(crate) scroll_rate: i32,
-    pub(crate) auto_scroll: bool,
-    pub(crate) detail_level: i32,
-    pub(crate) sidebar_cameo_text: bool,
-    pub(crate) unit_action_lines: bool,
-    pub(crate) show_hidden: bool,
-    pub(crate) tooltips: bool,
+    game_speed: i32,
+    difficulty: i32,
+    camp_difficulty: i32,
+    scroll_method: i32,
+    scroll_rate: i32,
+    auto_scroll: bool,
+    detail_level: i32,
+    sidebar_cameo_text: bool,
+    unit_action_lines: bool,
+    show_hidden: bool,
+    tooltips: bool,
 
     // [Video]
-    pub(crate) screen_width: i32,
-    pub(crate) screen_height: i32,
-    pub(crate) stretch_movies: bool,
+    screen_width: i32,
+    screen_height: i32,
+    stretch_movies: bool,
     /// Read and retained, but deliberately omitted by the native writer. The
     /// main-menu code HIRES toggles it.
-    pub(crate) allow_hi_res_modes: bool,
+    allow_hi_res_modes: bool,
     /// Native stores this outside the contiguous Options object. The main-menu
     /// code TOGGLE toggles it; it is never serialized.
-    pub(crate) allow_mode_toggle: bool,
+    allow_mode_toggle: bool,
     /// Read and retained, but deliberately omitted by the native writer.
-    pub(crate) allow_vram_sidebar: bool,
+    allow_vram_sidebar: bool,
 
     // [Audio]
-    pub(crate) sound_volume: f32,
-    pub(crate) voice_volume: f32,
-    pub(crate) score_volume: f32,
-    pub(crate) is_score_repeat: bool,
-    pub(crate) is_score_shuffle: bool,
-    pub(crate) sound_latency: u16,
-    pub(crate) in_game_music: bool,
+    sound_volume: f32,
+    voice_volume: f32,
+    score_volume: f32,
+    is_score_repeat: bool,
+    is_score_shuffle: bool,
+    sound_latency: u16,
+    in_game_music: bool,
 
     // Indexed by MovieCatalog. YR keeps [Network] NetID (OptionsClass__ReadFromINI
     // 0x005FABA6, WriteToINI 0x005FAF9E). The two games have separate native
     // profiles, so VERA.INI keeps the RA2 campaign in [VERA] RA2MovieProgress.
-    pub(crate) movie_progress: [MovieProgress; 2],
+    movie_progress: [MovieProgress; 2],
 
     // OptionsClass +0x4A/+0x54/+0x58; ReadFromINI 5FAC88..5FACDE.
-    pub(crate) network_socket: u16,
-    pub(crate) network_card: i32,
-    pub(crate) network_destination: String,
+    network_socket: u16,
+    network_card: i32,
+    network_destination: String,
 
     // [WOnline]'s nine WOL preferences, outside OptionsClass: the same
     // profile object (RA2MD.INI in native) `WOL_Main`'s reader `0x0077DED0` reads at every WOL
     // entry and WOL Options' writer `0x0077DFD0` writes.
-    pub(crate) wol_preferences: crate::ui::wol_options::WolPreferences,
+    wol_preferences: crate::ui::wol_options::WolPreferences,
 
     // [VERA]: VERA's display preferences, not part of OptionsClass.
     /// Whether the window opens full screen. While the game runs the window
     /// itself owns this; `App::follow_window_full_screen` copies its state
     /// back every event-loop pass, so each write saves what the player sees.
-    pub(crate) full_screen: bool,
+    full_screen: bool,
     /// The Options page's battle zoom.
-    pub(crate) zoom: crate::ui::main_menu_dialogs::options::Zoom,
+    zoom: crate::ui::main_menu_dialogs::options::Zoom,
     /// Whether battles keep gamemd's 4:3 screen shape, with bars on a window
     /// of any other shape, instead of filling the window.
-    pub(crate) original_shape: bool,
+    original_shape: bool,
     /// The Options page's battle sidebar size.
-    pub(crate) sidebar: crate::ui::main_menu_dialogs::options::SidebarSize,
+    sidebar: crate::ui::main_menu_dialogs::options::SidebarSize,
     /// `[VERA] SidebarColumns=`: the cameo columns the sidebar lays inside its
     /// own width, 2 to 5. Presentation only.
-    pub(crate) sidebar_columns: crate::ui::main_menu_dialogs::options::SidebarColumns,
+    sidebar_columns: crate::ui::main_menu_dialogs::options::SidebarColumns,
     /// `[VERA] YROriginalStyle=`: whether the startup splash, the menu movie,
     /// the offline Skirmish background and the LAN/WOL lobby backgrounds use
     /// Yuri's Revenge's art. Off by default, so new profiles show Red Alert
     /// 2's. Only those surfaces read it; see
     /// [`LauncherCheckboxId::YrOriginalStyle`](crate::ui::main_menu_dialogs::options::LauncherCheckboxId::YrOriginalStyle).
-    pub(crate) yr_original_style: bool,
+    yr_original_style: bool,
     /// `[VERA] SkipIntro=`: start straight at the main menu, without the logo
     /// movie, the splash and the first-run intro that `Init_Game` plays before
     /// it. Off by default, so new profiles start like gamemd. A profile from
     /// before the rename keeps its `SkipStartupLogo=` choice.
-    pub(crate) skip_intro: bool,
+    skip_intro: bool,
     /// `[VERA] ShowStringKeys=`: the Developer page's String Keys box. On, it
     /// arms Ctrl+Alt+K, which switches every label between its text and its
     /// own string-table key. Off by default; a start with it on shows the
     /// texts until the hotkey asks for keys.
-    pub(crate) show_string_keys: bool,
+    show_string_keys: bool,
     /// `[VERA] MouseWheelZoom=`: let the mouse wheel zoom the battle's
     /// camera, continuously (`app::input::camera::wheel_zoom`). Off by
     /// default; this is a local camera preference.
-    pub(crate) mouse_wheel_zoom: bool,
+    mouse_wheel_zoom: bool,
     /// `[VERA] TouchControls=`: Android's battles play with the touch
     /// overlay (`app::mobile_hud`) in place of the sidebar and the command
     /// bar. Read as each battle begins (`touch_hud::set_enabled`), so a change
     /// applies from the next battle. On by default; no other build attaches
     /// that overlay, so elsewhere it does nothing.
-    pub(crate) touch_controls: bool,
+    touch_controls: bool,
     /// `[VERA] RightClickOrders=`: left selects, right issues context orders,
     /// and a double-click on an object selects its type on screen (the T key's
     /// screen pass, done without the key). VERA-only input preference; off by
     /// default.
-    pub(crate) right_click_orders: bool,
+    right_click_orders: bool,
     /// `[VERA] LockCursor=`: keep the pointer inside the game window. Off
     /// unless the player turns it on, so a new install leaves the pointer free.
-    pub(crate) lock_cursor: bool,
+    lock_cursor: bool,
     /// `[VERA] VeraIcon=`: the window, taskbar and Dock show VERA's artwork
-    /// instead of Red Alert 2's red star. Off by default; the installed
-    /// program's own icon stays the red star either way.
-    pub(crate) vera_icon: bool,
+    /// instead of Red Alert 2's red star. Off by default on the desktop, where
+    /// the installed program's own icon stays the red star either way. On
+    /// Android it picks the launcher icon and is on by default, matching the
+    /// manifest's enabled alias: the VERA emblem on a radar (`docs/en/android.md`).
+    vera_icon: bool,
     /// `[VERA] GraphicsAPI=`: see [`GraphicsApi`]. `auto` by default.
-    pub(crate) graphics_api: GraphicsApi,
+    graphics_api: GraphicsApi,
     /// `[VERA] HdRadar=`: when the sidebar draws at a whole multiple of its
     /// pixels, the radar draws at that multiple too (`render::radar::hd`).
     /// Off by default; presentation only.
-    pub(crate) hd_radar: bool,
+    hd_radar: bool,
     /// `[VERA] SmoothSidebar=`: when the sidebar draws at a whole multiple of
     /// its pixels, its cameos and frame pieces draw from lightly smoothed xBR
     /// copies at that multiple (`render::sidebar_smoothing`). Off by default;
     /// presentation only.
-    pub(crate) smooth_sidebar: bool,
+    smooth_sidebar: bool,
     /// `[VERA] SmoothOnlineMenus=`: VERA's online client draws its enlarged
     /// art through the smooth shader (`BatchRenderer::draw_chrome`). Off by
     /// default; presentation only.
-    pub(crate) smooth_online_menus: bool,
+    smooth_online_menus: bool,
     /// `[VERA] WideMainMenu=`: the main menu, Single Player, Movies & Credits, the offline
     /// Skirmish page and Options fill a window wide enough for each (their
     /// `wide` layouts).
     /// Named for the first of them. Off by default; presentation only.
-    pub(crate) wide_main_menu: bool,
+    wide_main_menu: bool,
     /// `[VERA] SkirmishPanelMap=`: the wide Skirmish page has its map preview
     /// in the right panel, not large under the player rows. Its Switch Layout
     /// button sets it. Off by default; presentation only.
-    pub(crate) skirmish_panel_map: bool,
+    skirmish_panel_map: bool,
     /// `[VERA] VSync=`: the window presents in step with the display
     /// (`GpuContext::set_vsync`). On by default; untick it for lower input
     /// latency, with tearing. Presentation only.
-    pub(crate) vsync: bool,
+    vsync: bool,
     /// `[VERA] RenderInterpolation=`: draw moving units between logic frames.
-    pub(crate) render_interpolation: bool,
+    render_interpolation: bool,
     /// `[VERA] HighRefreshRateInBattle=`: allow battlefield draws at the monitor's refresh rate.
-    pub(crate) high_refresh_rate_in_battle: bool,
+    high_refresh_rate_in_battle: bool,
     /// `[VERA] HdMapPreviews=`: the setup screens' map preview shows VERA's
     /// own drawing of the whole map (`app::map_picture`) in place of
     /// the map's `[PreviewPack]` picture. On by default; presentation only.
-    pub(crate) hd_map_previews: bool,
+    hd_map_previews: bool,
     /// `[VERA] HouseColorStrength=`: how strongly VERA boosts the `[Colors]`
     /// team-color bands, 1 (gamemd's own ramps) through 10. Presentation only:
     /// it never reaches simulation state, and a battle reads it when its
     /// colours are built. Clamped by `STRENGTH_MIN..=STRENGTH_MAX`.
-    pub(crate) house_color_strength: u8,
+    house_color_strength: u8,
     /// `[VERA] ShiftQueue=`: whether a Shift-click on a mobile strip queues
     /// [`Self::shift_queue_count`] builds: the Options page's Shift-Click
     /// Batch Queue. Off by default, so Shift + left click queues one copy as
     /// in gamemd, whose left-click ignores Shift (`0x006AAD66` reads the
     /// modifier for the right button only).
-    pub(crate) shift_queue: bool,
+    shift_queue: bool,
     /// `[VERA] ShiftQueueCount=`: how many builds one Shift-click queues on a
     /// mobile strip while [`Self::shift_queue`] is on. VERA's own convenience;
     /// gamemd never reads this section. Clamped by [`SHIFT_QUEUE_COUNT_RANGE`].
-    pub(crate) shift_queue_count: u32,
+    shift_queue_count: u32,
     /// `[VERA] AutoRepair=`: the Options page's Auto Repair box. On, the
     /// player's own game sends the ordinary Repair order for each of their
-    /// damaged buildings (`app::input::auto_repair`, `docs/auto-repair.md`).
+    /// damaged buildings (`app::input::auto_repair`, `docs/en/auto-repair.md`).
     /// A local input preference: nothing in the rules or on the network
     /// changes. Off by default, so buildings wait for the wrench as in gamemd.
-    pub(crate) auto_repair: bool,
+    auto_repair: bool,
     /// `[VERA] MinimapBeacons=`: the Options page's Minimap Beacons box. On,
     /// a left click on the radar in Place Beacon mode, with nothing selected,
     /// places the beacon at that cell (`app::input::radar`,
-    /// `docs/minimap-beacons.md`); gamemd's radar answers that click with no
+    /// `docs/en/minimap-beacons.md`); gamemd's radar answers that click with no
     /// action and only recentres the view. A local input preference: the
     /// beacon travels as the ordinary beacon record. Off by default.
-    pub(crate) minimap_beacons: bool,
+    minimap_beacons: bool,
     /// `[VERA] TerrainDeformation=`: the skirmish Game Options' Terrain Deformation
     /// box. Explosions dent open ground as in Tiberian Sun and a nuke leaves a
-    /// crater (`docs/terrain-deformation.md`). Unlike the presentation boxes it
+    /// crater (`docs/en/terrain-deformation.md`). Unlike the presentation boxes it
     /// changes the rules each new game reads, so online peers must agree on it
     /// ([`crate::rules::personal_rules::PersonalRules::set_terrain_deformation`]).
     /// Off by default.
-    pub(crate) terrain_deformation: bool,
+    terrain_deformation: bool,
     /// `[VERA] SkirmishCheats=` enables the command line in offline skirmish.
-    pub(crate) skirmish_cheats: bool,
+    skirmish_cheats: bool,
     /// `[VERA] SuperweaponLimit=`: the skirmish Game Options' Superweapon Limit.
     /// Each superweapon may be built that many times and each building
-    /// charges its own shot (`docs/superweapon-limit.md`). Like Terrain
+    /// charges its own shot (`docs/en/superweapon-limit.md`). Like Terrain
     /// Deformation it changes the rules each new game reads
     /// ([`crate::rules::personal_rules::PersonalRules::set_superweapon_limit`]).
     /// 0, off, by default; read as
     /// [`crate::rules::personal_rules::admitted_superweapon_limit`] admits it.
-    pub(crate) superweapon_limit: u8,
+    superweapon_limit: u8,
     /// `[VERA] WasmBudget=`: the Wasm mod module's operations per frame in
     /// place of the mod's own (RFC 0001 15.4); 0, the mod's, by default.
-    pub(crate) wasm_budget: u32,
+    wasm_budget: u32,
     /// `[VERA] AutosaveMinutes=`: an offline match is saved every this many
     /// minutes of play (`persistence::autosave`), 0 never. 0 by default;
     /// read clamped to 0..=60.
-    pub(crate) autosave_minutes: u8,
+    autosave_minutes: u8,
     /// `[VERA] SaveCompression=`: compress the body of newly written saves
     /// (`sim::snapshot::storage`), keeping their header clear for the Load page.
     /// Off by default, so existing saves stay byte-for-byte as gamemd wrote
     /// them; older and plain saves are still read either way.
-    pub(crate) save_compression: bool,
+    save_compression: bool,
     /// `[VERA] SoloSkirmish=`: Start accepts a skirmish that has fewer than two
     /// sides for an undisturbed test match — either no AI row enabled, or every
     /// enabled AI on the local player's own explicit team. Off by default, so
     /// retail's "at least two players" and "more than one team" gates stay.
-    pub(crate) solo_skirmish: bool,
+    solo_skirmish: bool,
     /// `[VERA] MovieSubtitleOutline=`: draw a one-movie-pixel dark stroke under
     /// movie subtitles, so dark cue colours and pale text over bright frames
     /// stay legible. Off by default: retail draws subtitles in one flat colour
-    /// and this option changes that look (`docs/movie-subtitles.md`).
-    pub(crate) movie_subtitle_outline: bool,
+    /// and this option changes that look (`docs/en/movie-subtitles.md`).
+    movie_subtitle_outline: bool,
     /// `[VERA] CommanderFeedback=`: draw the computer opponents' skirmish
     /// talking-head clips and their subtitles. On by default so a stock
     /// profile shows them; it is a presentation switch only — the house keeps
     /// its personality and its trigger weights either way, and the simulation
     /// never reads it.
-    pub(crate) commander_feedback: bool,
+    commander_feedback: bool,
     /// `[VERA] CustomEndGameBanner=`: the match's own verdict, shown where the
     /// match is decided — the country's `VictoryArt=`/`DefeatArt=` picture
     /// drawn over the tactical view where the retail `GRFXTXT` banner sits,
@@ -306,129 +320,141 @@ pub(crate) struct RetailOptionsProfile {
     /// default like every VERA box, so the retail banner shows and the battle
     /// theme runs on until the player ticks it in Options. Presentation only: the simulation never reads
     /// it, and the score page has its own switch below.
-    pub(crate) custom_end_game_banner: bool,
+    custom_end_game_banner: bool,
     /// `[VERA] CustomEndGameScore=`: the score page's own picture and theme —
     /// `VictoryArt=`/`DefeatArt=` as its background instead of the side's, and
     /// `VictoryMusic=`/`DefeatMusic=` as its theme instead of the side's
     /// `WinTheme`/`LoseTheme`. Separate from the verdict switch so a player can
     /// keep one and drop the other. Presentation only.
-    pub(crate) custom_end_game_score: bool,
+    custom_end_game_score: bool,
     /// `[VERA] CustomEndGameMovie=`: let a destroyed computer commander's
     /// losing clip finish before the card and the score page. The simulation
     /// still publishes the result on its own frame; only the exit waits. Off
     /// restores gamemd's immediate handoff, which cuts the clip. Presentation
     /// only, and skirmish only: the clip layer's own `CommanderFeedback=`
     /// switch still decides whether clips exist at all.
-    pub(crate) custom_end_game_movie: bool,
+    custom_end_game_movie: bool,
     /// `[VERA] HealthBars=`: which objects draw the health strip besides
     /// gamemd's selected/hovered pair, as a
     /// [`HealthBarMode`](crate::ui::main_menu_dialogs::options::HealthBarMode)
     /// value. Defaults to the native rule. Client presentation only: the
     /// simulation never reads it, and the profile writer round-trips the value.
-    pub(crate) health_bars: crate::ui::main_menu_dialogs::options::HealthBarMode,
+    health_bars: crate::ui::main_menu_dialogs::options::HealthBarMode,
     /// `[VERA] Ares=Auto|On|Off`: the Ares extension setting
     /// (`util::ares_launch::AresSetting`). Read at start, like the mod: a
     /// change applies from the next start. Auto keeps the game's data in
     /// charge; an unknown value reads as Auto.
-    pub(crate) ares: crate::util::ares_launch::AresSetting,
+    ares: crate::util::ares_launch::AresSetting,
     /// `[VERA] Kratos=Auto|On|Off`: the Kratos extension setting
     /// (`util::kratos_launch::KratosSetting`). Read at start, like the mod: a
     /// change applies from the next start. Auto keeps the game's data in
     /// charge; an unknown value reads as Auto.
-    pub(crate) kratos: crate::util::kratos_launch::KratosSetting,
+    kratos: crate::util::kratos_launch::KratosSetting,
     /// `[VERA] NPatch=Auto|On|Off`: the NPatch extension setting
     /// (`util::npatch_launch::NpatchSetting`). Read at start, like the other
     /// extension settings: a change applies from the next start. Auto keeps
     /// the game's data in charge, including `[General] NPatch=`; an unknown
     /// value reads as Auto.
-    pub(crate) npatch: crate::util::npatch_launch::NpatchSetting,
-    /// `[VERA] RA2Mode=`: the player's saved edition (docs/ra2-mode.md).
+    npatch: crate::util::npatch_launch::NpatchSetting,
+    /// `[VERA] Phobos=Auto|On|Off`: the Phobos extension setting
+    /// (`util::phobos_launch::PhobosSetting`). Read at start, like the other
+    /// extension settings: a change applies from the next start. Auto keeps
+    /// the game's data in charge, including `[General] Phobos=`; an unknown
+    /// value reads as Auto.
+    phobos: crate::util::phobos_launch::PhobosSetting,
+    /// `[VERA] RA2Mode=`: the player's saved edition (docs/en/ra2-mode.md).
     /// On, the game plays original Red Alert 2 from the installation's
     /// non-md files (`util::ra2_launch`). Read at start, like the Ares
     /// setting: a change applies from the next start. Off by default.
-    pub(crate) ra2_mode: bool,
+    ra2_mode: bool,
     /// `[VERA] ColorVisionMode=`: the whole-viewport colour-vision filter, as
     /// a [`ColorVisionMode`](crate::ui::main_menu_dialogs::options::ColorVisionMode)
     /// value. `Off` keeps the retail image. Client presentation only: the
     /// final frame pass reads it live, and the simulation never sees it.
-    pub(crate) color_vision: crate::ui::main_menu_dialogs::options::ColorVisionMode,
+    color_vision: crate::ui::main_menu_dialogs::options::ColorVisionMode,
     /// `[VERA] HdArt=`: HD art (`render::hd_switch`), the HD art over the
     /// wheel-zoomed world, off by default; the Options list and the HD art key
     /// (Page Up) set it. Client presentation only: the frame reads it live,
     /// and the simulation never sees it.
-    pub(crate) hd_art_on: bool,
+    hd_art_on: bool,
     /// `[VERA] TranslateChat=` and `TranslateMatches=`: the language other
     /// players' online chat is translated into (off by default) and whether
     /// a match's chat is too (on by default). Only the online lobby's Options
     /// page changes them, and writes them alone
     /// ([`Self::commit_chat_translation`]).
-    pub(crate) chat_translation: crate::ui::chat_translation::ChatTranslation,
+    chat_translation: crate::ui::chat_translation::ChatTranslation,
     /// `[VERA] Language=`: the tag of the interface language the player chose
     /// ([`crate::i18n`]); `None`, the default, follows the system's languages.
     /// Only the Language list changes it; Options' accept writes it out.
-    pub(crate) language: Option<String>,
+    language: Option<String>,
     /// `[VERA] SkipUpdate=`: the release the player chose to skip when the
     /// updater offered it; empty, the default, offers every newer release.
     /// Only the updater changes it ([`Self::commit_skipped_update`]).
-    pub(crate) skipped_update: String,
+    skipped_update: String,
     /// `[VERA] OnlineName=`: the name of the last successful online sign-in,
     /// as a guest or an account; empty, the default, until one succeeds.
     /// A successful sign-in sets it and deleting that account clears it.
-    pub(crate) online_name: String,
+    online_name: String,
     /// `[VERA] OnlineLocale=`: the country (`WOL:Locale%02d`) the player chose
     /// on their player card, which every online sign-in sends; 0, the
     /// default, sends none. Only that card changes it
     /// ([`Self::commit_online_locale`]).
-    pub(crate) online_locale: i32,
+    online_locale: i32,
     /// `[VERA] Display=`: the screen the game opens on, by the window system's
     /// own name (`\\.\DISPLAY1`). Absent or empty means the system's choice,
     /// which is how every earlier build behaved. A name no longer attached
     /// stays here and opens on the system's choice, like [`Self::zoom`]'s
     /// unknown steps.
-    pub(crate) display: crate::ui::main_menu_dialogs::options::DisplayTarget,
+    display: crate::ui::main_menu_dialogs::options::DisplayTarget,
     /// `[VERA] AudioOutput=`: the output device the player picked in Options,
     /// as cpal names it; empty follows the system default. A device unplugged
     /// now stays here and plays on the default until it is back
     /// (`audio::output_health`).
-    pub(crate) audio_output: String,
+    audio_output: String,
     /// `[VERA] DetailedEvaText=`: VERA-only accessibility text. When on, the
     /// app posts a line naming the unit or building behind EVA lines whose
     /// voice never names it. Client presentation only: no sim, audio, state
     /// hash or network protocol reads it. Off by default.
-    pub(crate) detailed_eva_text: bool,
+    detailed_eva_text: bool,
     /// `[VERA] ConvenienceHelp=`: VERA's umbrella switch for the quick status
     /// rows drawn as extra world tags — building repair and ammo reload today,
     /// more convenience lines later. Client presentation only: no sim, audio,
     /// state hash or network protocol reads it. Off by default.
-    pub(crate) convenience_help: bool,
+    convenience_help: bool,
     /// `[VERA] BuildingProductionQueue=`: a BuildingType PRODUCE queues
     /// behind a running or completed building instead of being dropped or
     /// abandoning the held product. The next building starts only after the
     /// held one is placed. A rule switch (`rules::personal_rules`): offline
     /// scenarios read it as `[General] BuildingProductionQueue=yes`; network
     /// rooms play without it. Off by default, so gamemd play is unchanged.
-    pub(crate) building_production_queue: bool,
+    building_production_queue: bool,
+    /// `[VERA] OriginalAI=`: computer houses play the original game's AI in
+    /// place of VERA AI (docs/en/vera-ai.md). A rule switch
+    /// (`rules::personal_rules`): offline scenarios read it as `[General]
+    /// VeraAI=no`; network rooms and a launcher's network matches play VERA
+    /// AI. Off by default, so computers play VERA AI.
+    original_ai: bool,
     /// `[VERA] CompactSuperTimers=`: the battlefield's super weapon timer
     /// list shows at most six lines, the player's own first, with an arrow
     /// that opens and scrolls the rest
     /// (`app::presentation::super_timers::TimerDock`). Off by default, so the
     /// list stacks every line as gamemd does (`TacticalClass::Draw`
     /// `0x006D4941..0x006D4B25`). Client presentation only.
-    pub(crate) compact_super_timers: bool,
+    compact_super_timers: bool,
     /// `[VERA] GroupedSuperTimers=`: the timer list shows one line per
     /// team and super weapon type, with how many are ready and the nearest
     /// countdown, in place of one line per Super
     /// (`app::presentation::super_timer_groups`). Takes precedence over
     /// `CompactSuperTimers`. Off by default, so the list stacks every line
     /// as gamemd does. Client presentation only.
-    pub(crate) grouped_super_timers: bool,
+    grouped_super_timers: bool,
     /// `[VERA] SuperweaponBuildingTimers=`: every building that provides one
     /// of the player's super weapons draws its countdown above itself
     /// (`app::presentation::ui_overlays`). A scenario starts from this value
     /// and the match's hotkey command flips it, writing the choice back here;
     /// the Options page keeps no box for it. Off by default, so the
     /// battlefield shows only gamemd's labels. Client presentation only.
-    pub(crate) superweapon_building_timers: bool,
+    superweapon_building_timers: bool,
 }
 
 /// The two process-start products obtained from one physical `VERA.INI`
@@ -491,7 +517,7 @@ impl Default for RetailOptionsProfile {
             touch_controls: true,
             right_click_orders: false,
             lock_cursor: false,
-            vera_icon: false,
+            vera_icon: cfg!(target_os = "android"),
             graphics_api: GraphicsApi::Auto,
             hd_radar: false,
             smooth_sidebar: false,
@@ -524,6 +550,7 @@ impl Default for RetailOptionsProfile {
             ares: crate::util::ares_launch::AresSetting::Auto,
             kratos: crate::util::kratos_launch::KratosSetting::Auto,
             npatch: crate::util::npatch_launch::NpatchSetting::Auto,
+            phobos: crate::util::phobos_launch::PhobosSetting::Auto,
             color_vision: crate::ui::main_menu_dialogs::options::ColorVisionMode::Off,
             hd_art_on: false,
             chat_translation: Default::default(),
@@ -536,6 +563,7 @@ impl Default for RetailOptionsProfile {
             detailed_eva_text: false,
             convenience_help: false,
             building_production_queue: false,
+            original_ai: false,
             compact_super_timers: false,
             grouped_super_timers: false,
             superweapon_building_timers: false,
@@ -555,7 +583,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 57],
+    pub(crate) vera: [(&'static str, String); 59],
 }
 
 impl RetailOptionsLoad {
@@ -675,7 +703,7 @@ impl RetailOptionsProfile {
     /// `OptionsClass::Set_Score_Volume` at `0x005FA4A0` stores an upper-only
     /// clamped f32. Reuse the INI reader's normalization so live setters retain
     /// negative and unordered inputs instead of copying the output clamp.
-    pub(crate) fn set_score_volume(&mut self, value: f64) {
+    fn set_score_volume(&mut self, value: f64) {
         self.score_volume = upper_only_volume(value);
     }
 
@@ -847,6 +875,7 @@ impl RetailOptionsProfile {
             self.convenience_help = vera.read_bool("ConvenienceHelp", self.convenience_help);
             self.building_production_queue =
                 vera.read_bool("BuildingProductionQueue", self.building_production_queue);
+            self.original_ai = vera.read_bool("OriginalAI", self.original_ai);
             self.compact_super_timers =
                 vera.read_bool("CompactSuperTimers", self.compact_super_timers);
             self.grouped_super_timers =
@@ -873,6 +902,10 @@ impl RetailOptionsProfile {
             // Absent keeps the current value; an unknown one reads as Auto.
             self.npatch = crate::util::npatch_launch::NpatchSetting::from_ini_text(
                 &vera.read_string("NPatch", self.npatch.ini_value(), 16),
+            );
+            // Absent keeps the current value; an unknown one reads as Auto.
+            self.phobos = crate::util::phobos_launch::PhobosSetting::from_ini_text(
+                &vera.read_string("Phobos", self.phobos.ini_value(), 16),
             );
             // Absent keeps the current value; a value this build does not know
             // reads as Off instead of enabling a filter with no matrix.
@@ -1056,6 +1089,7 @@ impl RetailOptionsProfile {
                 ("Ares", self.ares.ini_value().to_string()),
                 ("Kratos", self.kratos.ini_value().to_string()),
                 ("NPatch", self.npatch.ini_value().to_string()),
+                ("Phobos", self.phobos.ini_value().to_string()),
                 ("HdRadar", format_bool(self.hd_radar).to_string()),
                 (
                     "SmoothSidebar",
@@ -1096,6 +1130,7 @@ impl RetailOptionsProfile {
                     "BuildingProductionQueue",
                     format_bool(self.building_production_queue).to_string(),
                 ),
+                ("OriginalAI", format_bool(self.original_ai).to_string()),
                 (
                     "CompactSuperTimers",
                     format_bool(self.compact_super_timers).to_string(),
@@ -1306,6 +1341,678 @@ impl RetailOptionsProfile {
         Write: FnOnce(&Path, &[u8]) -> io::Result<()>,
     {
         profile_file::update_with(ra2_dir, read, write, |input| self.transform_settings(input))
+    }
+}
+
+/// What the profile answers. Each value's meaning is on its field; the
+/// profile changes only through the operations below it.
+impl RetailOptionsProfile {
+    // [Options]
+    pub(crate) fn game_speed(&self) -> i32 {
+        self.game_speed
+    }
+    pub(crate) fn difficulty(&self) -> i32 {
+        self.difficulty
+    }
+    pub(crate) fn scroll_rate(&self) -> i32 {
+        self.scroll_rate
+    }
+    pub(crate) fn detail_level(&self) -> i32 {
+        self.detail_level
+    }
+    pub(crate) fn unit_action_lines(&self) -> bool {
+        self.unit_action_lines
+    }
+    pub(crate) fn show_hidden(&self) -> bool {
+        self.show_hidden
+    }
+    pub(crate) fn tooltips(&self) -> bool {
+        self.tooltips
+    }
+
+    // [Video]
+    /// `ScreenWidth` and `ScreenHeight`, the game's screen size.
+    pub(crate) fn screen_size(&self) -> (i32, i32) {
+        (self.screen_width, self.screen_height)
+    }
+
+    // [Audio]
+    pub(crate) fn sound_volume(&self) -> f32 {
+        self.sound_volume
+    }
+    pub(crate) fn voice_volume(&self) -> f32 {
+        self.voice_volume
+    }
+    pub(crate) fn score_volume(&self) -> f32 {
+        self.score_volume
+    }
+    pub(crate) fn is_score_repeat(&self) -> bool {
+        self.is_score_repeat
+    }
+    pub(crate) fn is_score_shuffle(&self) -> bool {
+        self.is_score_shuffle
+    }
+    pub(crate) fn in_game_music(&self) -> bool {
+        self.in_game_music
+    }
+
+    // [WOnline]
+    pub(crate) fn wol_preferences(&self) -> WolPreferences {
+        self.wol_preferences
+    }
+
+    // [VERA]
+    pub(crate) fn full_screen(&self) -> bool {
+        self.full_screen
+    }
+    pub(crate) fn zoom(&self) -> Zoom {
+        self.zoom
+    }
+    pub(crate) fn original_shape(&self) -> bool {
+        self.original_shape
+    }
+    pub(crate) fn sidebar(&self) -> SidebarSize {
+        self.sidebar
+    }
+    pub(crate) fn sidebar_columns(&self) -> SidebarColumns {
+        self.sidebar_columns
+    }
+    pub(crate) fn skip_intro(&self) -> bool {
+        self.skip_intro
+    }
+    pub(crate) fn show_string_keys(&self) -> bool {
+        self.show_string_keys
+    }
+    pub(crate) fn mouse_wheel_zoom(&self) -> bool {
+        self.mouse_wheel_zoom
+    }
+    #[cfg(target_os = "android")]
+    pub(crate) fn touch_controls(&self) -> bool {
+        self.touch_controls
+    }
+    pub(crate) fn right_click_orders(&self) -> bool {
+        self.right_click_orders
+    }
+    pub(crate) fn lock_cursor(&self) -> bool {
+        self.lock_cursor
+    }
+    pub(crate) fn vera_icon(&self) -> bool {
+        self.vera_icon
+    }
+    pub(crate) fn graphics_api(&self) -> GraphicsApi {
+        self.graphics_api
+    }
+    pub(crate) fn wide_main_menu(&self) -> bool {
+        self.wide_main_menu
+    }
+    pub(crate) fn skirmish_panel_map(&self) -> bool {
+        self.skirmish_panel_map
+    }
+    pub(crate) fn vsync(&self) -> bool {
+        self.vsync
+    }
+    pub(crate) fn render_interpolation(&self) -> bool {
+        self.render_interpolation
+    }
+    pub(crate) fn high_refresh_rate_in_battle(&self) -> bool {
+        self.high_refresh_rate_in_battle
+    }
+    pub(crate) fn house_color_strength(&self) -> u8 {
+        self.house_color_strength
+    }
+    pub(crate) fn shift_queue(&self) -> bool {
+        self.shift_queue
+    }
+    pub(crate) fn shift_queue_count(&self) -> u32 {
+        self.shift_queue_count
+    }
+    pub(crate) fn auto_repair(&self) -> bool {
+        self.auto_repair
+    }
+    pub(crate) fn minimap_beacons(&self) -> bool {
+        self.minimap_beacons
+    }
+    pub(crate) fn terrain_deformation(&self) -> bool {
+        self.terrain_deformation
+    }
+    pub(crate) fn skirmish_cheats(&self) -> bool {
+        self.skirmish_cheats
+    }
+    pub(crate) fn superweapon_limit(&self) -> u8 {
+        self.superweapon_limit
+    }
+    pub(crate) fn wasm_budget(&self) -> u32 {
+        self.wasm_budget
+    }
+    pub(crate) fn autosave_minutes(&self) -> u8 {
+        self.autosave_minutes
+    }
+    pub(crate) fn save_compression(&self) -> bool {
+        self.save_compression
+    }
+    pub(crate) fn solo_skirmish(&self) -> bool {
+        self.solo_skirmish
+    }
+    pub(crate) fn movie_subtitle_outline(&self) -> bool {
+        self.movie_subtitle_outline
+    }
+    pub(crate) fn commander_feedback(&self) -> bool {
+        self.commander_feedback
+    }
+    pub(crate) fn custom_end_game_banner(&self) -> bool {
+        self.custom_end_game_banner
+    }
+    pub(crate) fn custom_end_game_score(&self) -> bool {
+        self.custom_end_game_score
+    }
+    pub(crate) fn custom_end_game_movie(&self) -> bool {
+        self.custom_end_game_movie
+    }
+    pub(crate) fn health_bars(&self) -> HealthBarMode {
+        self.health_bars
+    }
+    pub(crate) fn ares(&self) -> AresSetting {
+        self.ares
+    }
+    pub(crate) fn kratos(&self) -> KratosSetting {
+        self.kratos
+    }
+    pub(crate) fn npatch(&self) -> NpatchSetting {
+        self.npatch
+    }
+    pub(crate) fn phobos(&self) -> crate::util::phobos_launch::PhobosSetting {
+        self.phobos
+    }
+    pub(crate) fn ra2_mode(&self) -> bool {
+        self.ra2_mode
+    }
+    pub(crate) fn color_vision(&self) -> ColorVisionMode {
+        self.color_vision
+    }
+    pub(crate) fn hd_art_on(&self) -> bool {
+        self.hd_art_on
+    }
+    pub(crate) fn chat_translation(&self) -> ChatTranslation {
+        self.chat_translation
+    }
+    pub(crate) fn language(&self) -> Option<&str> {
+        self.language.as_deref()
+    }
+    pub(crate) fn skipped_update(&self) -> &str {
+        &self.skipped_update
+    }
+    pub(crate) fn online_name(&self) -> &str {
+        &self.online_name
+    }
+    pub(crate) fn online_locale(&self) -> i32 {
+        self.online_locale
+    }
+    pub(crate) fn display(&self) -> &DisplayTarget {
+        &self.display
+    }
+    pub(crate) fn audio_output(&self) -> &str {
+        &self.audio_output
+    }
+    pub(crate) fn detailed_eva_text(&self) -> bool {
+        self.detailed_eva_text
+    }
+    pub(crate) fn convenience_help(&self) -> bool {
+        self.convenience_help
+    }
+    pub(crate) fn building_production_queue(&self) -> bool {
+        self.building_production_queue
+    }
+    pub(crate) fn original_ai(&self) -> bool {
+        self.original_ai
+    }
+    pub(crate) fn compact_super_timers(&self) -> bool {
+        self.compact_super_timers
+    }
+    pub(crate) fn grouped_super_timers(&self) -> bool {
+        self.grouped_super_timers
+    }
+    pub(crate) fn superweapon_building_timers(&self) -> bool {
+        self.superweapon_building_timers
+    }
+
+    /// Whether an Options page box shows ticked from the profile: false for
+    /// Full Screen and the FPS readout, which it does not store.
+    pub(crate) fn box_ticked(&self, id: LauncherCheckboxId) -> bool {
+        self.stored_box(id).is_some_and(|on| *on)
+    }
+
+    /// This frame's matrix for the shared frame-output filter
+    /// (`[VERA] ColorVisionMode=`), or `None` for `Off`. Presentation only;
+    /// the simulation never reads it, and the frame reads it live. Startup
+    /// publishes it before an `AppState` exists: `render/` only ever sees a
+    /// plain matrix.
+    pub(crate) fn color_vision_matrix(&self) -> Option<crate::render::color_vision::Mat3> {
+        use crate::render::color_vision as cv;
+        use crate::ui::main_menu_dialogs::options::ColorVisionMode as Mode;
+        match self.color_vision {
+            Mode::Off => None,
+            Mode::Generic | Mode::Deuteranopia => Some(cv::CORRECT_DEUTERANOPIA),
+            Mode::Protanopia => Some(cv::CORRECT_PROTANOPIA),
+            Mode::Tritanopia => Some(cv::CORRECT_TRITANOPIA),
+        }
+    }
+
+    /// Whether VERA's HD radar draws (`[VERA] HdRadar=`); a capture takes its
+    /// profile's choice (`CaptureRun::choices`).
+    pub(crate) fn draws_hd_radar(&self, capture: Option<&CapturePresentation>) -> bool {
+        capture.map_or(self.hd_radar, |capture| capture.hd_radar)
+    }
+
+    /// Whether VERA's smooth sidebar draws (`[VERA] SmoothSidebar=`); a
+    /// capture takes its profile's choice.
+    pub(crate) fn draws_smooth_sidebar(&self, capture: Option<&CapturePresentation>) -> bool {
+        capture.map_or(self.smooth_sidebar, |capture| capture.smooth_sidebar)
+    }
+
+    /// The Sidebar size the match frame uses; a capture takes its own,
+    /// Normal unless its profile says.
+    pub(crate) fn sidebar_size(&self, capture: Option<&CapturePresentation>) -> SidebarSize {
+        capture.map_or(self.sidebar, |capture| capture.sidebar)
+    }
+
+    /// Whether the setup screens show VERA's own map pictures
+    /// (`[VERA] HdMapPreviews=`, `app::map_picture`). Captures keep the map's
+    /// `[PreviewPack]` picture, which retail comparisons check, and the
+    /// browser build cannot start the hidden run that draws one.
+    pub(crate) fn shows_hd_map_previews(&self, capture: Option<&CapturePresentation>) -> bool {
+        crate::ui::main_menu_dialogs::options::HAS_HD_MAP_PREVIEWS
+            && capture.is_none()
+            && self.hd_map_previews
+    }
+
+    /// Whether VERA's online client draws its enlarged art smoothed
+    /// (`[VERA] SmoothOnlineMenus=`). The native-UI diagnostics, the only
+    /// sessions without that client, keep their art's own pixels.
+    pub(crate) fn draws_smooth_online_menus(&self, native_shell_ui: bool) -> bool {
+        self.smooth_online_menus && !native_shell_ui
+    }
+}
+
+/// The profile value behind an Options page box, borrowed with `$borrow`
+/// (`&` or `&mut`). Full Screen and the FPS readout are the window's and the
+/// renderer's live state, which no profile stores.
+macro_rules! stored_box {
+    ($profile:expr, $id:expr, $($borrow:tt)+) => {{
+        use LauncherCheckboxId as C;
+        Some(match $id {
+            C::FullScreen | C::PerformanceStats => return None,
+            C::Tooltips => $($borrow)+ $profile.tooltips,
+            C::TargetLines => $($borrow)+ $profile.unit_action_lines,
+            C::ShowHidden => $($borrow)+ $profile.show_hidden,
+            C::OriginalShape => $($borrow)+ $profile.original_shape,
+            C::YrOriginalStyle => $($borrow)+ $profile.yr_original_style,
+            C::ShiftQueue => $($borrow)+ $profile.shift_queue,
+            C::AutoRepair => $($borrow)+ $profile.auto_repair,
+            #[cfg(target_os = "android")]
+            C::Ra2Mode => $($borrow)+ $profile.ra2_mode,
+            C::MouseWheelZoom => $($borrow)+ $profile.mouse_wheel_zoom,
+            #[cfg(target_os = "android")]
+            C::TouchControls => $($borrow)+ $profile.touch_controls,
+            C::RightClickOrders => $($borrow)+ $profile.right_click_orders,
+            C::MinimapBeacons => $($borrow)+ $profile.minimap_beacons,
+            C::LockCursor => $($borrow)+ $profile.lock_cursor,
+            C::VeraIcon => $($borrow)+ $profile.vera_icon,
+            C::HdRadar => $($borrow)+ $profile.hd_radar,
+            C::SmoothSidebar => $($borrow)+ $profile.smooth_sidebar,
+            C::SmoothOnlineMenus => $($borrow)+ $profile.smooth_online_menus,
+            C::WideMainMenu => $($borrow)+ $profile.wide_main_menu,
+            C::VSync => $($borrow)+ $profile.vsync,
+            C::RenderInterpolation => $($borrow)+ $profile.render_interpolation,
+            C::HighRefreshRateInBattle => $($borrow)+ $profile.high_refresh_rate_in_battle,
+            C::HdMapPreviews => $($borrow)+ $profile.hd_map_previews,
+            C::SkipIntro => $($borrow)+ $profile.skip_intro,
+            C::ShowStringKeys => $($borrow)+ $profile.show_string_keys,
+            C::CustomEndGameBanner => $($borrow)+ $profile.custom_end_game_banner,
+            C::CustomEndGameScore => $($borrow)+ $profile.custom_end_game_score,
+            C::CustomEndGameMovie => $($borrow)+ $profile.custom_end_game_movie,
+            C::CommanderFeedback => $($borrow)+ $profile.commander_feedback,
+            C::DetailedEvaText => $($borrow)+ $profile.detailed_eva_text,
+            C::ConvenienceHelp => $($borrow)+ $profile.convenience_help,
+            C::BuildingProductionQueue => $($borrow)+ $profile.building_production_queue,
+            C::OriginalAi => $($borrow)+ $profile.original_ai,
+            C::CompactSuperTimers => $($borrow)+ $profile.compact_super_timers,
+            C::GroupedSuperTimers => $($borrow)+ $profile.grouped_super_timers,
+        })
+    }};
+}
+
+/// How the profile changes, named for what the player or the game does. The
+/// caller that changes it saves it where it did before.
+impl RetailOptionsProfile {
+    fn stored_box(&self, id: LauncherCheckboxId) -> Option<&bool> {
+        stored_box!(self, id, &)
+    }
+
+    fn stored_box_mut(&mut self, id: LauncherCheckboxId) -> Option<&mut bool> {
+        stored_box!(self, id, &mut)
+    }
+
+    /// An Options page box ticked or unticked, which the profile keeps at
+    /// once; Full Screen and the FPS readout keep nothing here.
+    pub(crate) fn tick_box(&mut self, id: LauncherCheckboxId, on: bool) {
+        if let Some(stored) = self.stored_box_mut(id) {
+            *stored = on;
+        }
+    }
+
+    /// The Options page's Zoom list.
+    pub(crate) fn choose_zoom(&mut self, zoom: Zoom) {
+        self.zoom = zoom;
+    }
+
+    /// The Options page's Sidebar list.
+    pub(crate) fn choose_sidebar(&mut self, sidebar: SidebarSize) {
+        self.sidebar = sidebar;
+    }
+
+    /// The Options page's Sidebar Columns list.
+    pub(crate) fn choose_sidebar_columns(&mut self, columns: SidebarColumns) {
+        self.sidebar_columns = columns;
+    }
+
+    /// The Options page's Health Bars list.
+    pub(crate) fn choose_health_bars(&mut self, mode: HealthBarMode) {
+        self.health_bars = mode;
+    }
+
+    /// The Options page's Ares list, read at the next start.
+    pub(crate) fn choose_ares(&mut self, setting: AresSetting) {
+        self.ares = setting;
+    }
+
+    /// The Options page's Kratos list, read at the next start.
+    pub(crate) fn choose_kratos(&mut self, setting: KratosSetting) {
+        self.kratos = setting;
+    }
+
+    /// The Options page's NPatch list, read at the next start.
+    pub(crate) fn choose_npatch(&mut self, setting: NpatchSetting) {
+        self.npatch = setting;
+    }
+
+    /// The Options page's Phobos list, read at the next start.
+    pub(crate) fn choose_phobos(&mut self, setting: crate::util::phobos_launch::PhobosSetting) {
+        self.phobos = setting;
+    }
+
+    /// The Options page's Graphics API list, read at the next start.
+    pub(crate) fn choose_graphics_api(&mut self, api: GraphicsApi) {
+        self.graphics_api = api;
+    }
+
+    /// The Options page's Colour Vision list.
+    pub(crate) fn choose_color_vision(&mut self, mode: ColorVisionMode) {
+        self.color_vision = mode;
+    }
+
+    /// HD art on or off: the Options page's HD Look list and the HD art key.
+    pub(crate) fn show_hd_art(&mut self, on: bool) {
+        self.hd_art_on = on;
+    }
+
+    /// The Options page's Display list.
+    pub(crate) fn choose_display(&mut self, display: DisplayTarget) {
+        self.display = display;
+    }
+
+    /// The Options page's Audio Output list, by cpal's name for the device.
+    pub(crate) fn choose_audio_output(&mut self, id: String) {
+        self.audio_output = id;
+    }
+
+    /// The Options page's House Color Strength slider.
+    pub(crate) fn choose_house_color_strength(&mut self, strength: u8) {
+        self.house_color_strength = strength;
+    }
+
+    /// The Options page's Language list, once the language is in use.
+    pub(crate) fn choose_language(&mut self, tag: String) {
+        self.language = Some(tag);
+    }
+
+    /// The accepted Detail of `OptionsClass__ApplyFromLauncherDialog`
+    /// `0x0055FAA0`. Answers whether it changed: the lighting resamples
+    /// only then.
+    pub(crate) fn choose_detail_level(&mut self, detail: i32) -> bool {
+        let changed = self.detail_level != detail;
+        self.detail_level = detail;
+        changed
+    }
+
+    /// The difficulty the Options page, the campaign's difficulty choice or a
+    /// spawned campaign chose.
+    pub(crate) fn choose_difficulty(&mut self, difficulty: i32) {
+        self.difficulty = difficulty;
+    }
+
+    /// The Options page's accepted Scroll Rate.
+    pub(crate) fn choose_scroll_rate(&mut self, rate: i32) {
+        self.scroll_rate = rate;
+    }
+
+    /// The game speed the in-game Game Controls page or a spawned match chose.
+    pub(crate) fn choose_game_speed(&mut self, speed: i32) {
+        self.game_speed = speed;
+    }
+
+    /// One channel's volume through its setter, `0x005FA4A0` (Score, with
+    /// [`Self::set_score_volume`]'s upper-only clamp), `0x005FA510` (Sound) or
+    /// `0x005FA590` (Voice). Answers the value stored, which the channel's
+    /// output then takes.
+    pub(crate) fn store_volume(&mut self, channel: AudioVolume, volume: f32) -> f32 {
+        match channel {
+            AudioVolume::Score => {
+                self.set_score_volume(f64::from(volume));
+                self.score_volume
+            }
+            AudioVolume::Sound => {
+                self.sound_volume = volume;
+                volume
+            }
+            AudioVolume::Voice => {
+                self.voice_volume = volume;
+                volume
+            }
+        }
+    }
+
+    /// The Sound page's Play (on) and Stop (off).
+    pub(crate) fn choose_in_game_music(&mut self, on: bool) {
+        self.in_game_music = on;
+    }
+
+    /// The Sound page's Shuffle (`shuffle`) or Repeat box: the two exclude
+    /// each other (`0x006B6300`). Answers `(repeat, shuffle)`, which the theme
+    /// player takes.
+    pub(crate) fn toggle_score_option(&mut self, shuffle: bool) -> (bool, bool) {
+        if shuffle {
+            self.is_score_shuffle = !self.is_score_shuffle;
+            if self.is_score_shuffle {
+                self.is_score_repeat = false;
+            }
+        } else {
+            self.is_score_repeat = !self.is_score_repeat;
+            if self.is_score_repeat {
+                self.is_score_shuffle = false;
+            }
+        }
+        (self.is_score_repeat, self.is_score_shuffle)
+    }
+
+    /// A match's hotkey shows or hides the super weapon building timers; the
+    /// next scenario starts from the choice.
+    pub(crate) fn show_superweapon_building_timers(&mut self, on: bool) {
+        self.superweapon_building_timers = on;
+    }
+
+    /// A match's hotkey shows or hides the convenience help rows, the same
+    /// switch as the Options page's box.
+    pub(crate) fn show_convenience_help(&mut self, on: bool) {
+        self.convenience_help = on;
+    }
+
+    /// A main-menu typed code (`0x00531EB9..0x00531EC8`): `HIRES` and `TOGGLE`
+    /// toggle the `[Video]` bytes behind them, which the native writer never
+    /// saves; the other codes' flags are the typed-code buffer's own. VERA's
+    /// Options page has no resolution list to read AllowHiResModes
+    /// (`0x0056017A..0x005601FA`), and AllowModeToggle is read only at
+    /// startup, so neither code changes anything else this session.
+    pub(crate) fn toggle_typed_code(&mut self, code: MainMenuTypedCode) {
+        let flag = match code {
+            MainMenuTypedCode::HiRes => &mut self.allow_hi_res_modes,
+            MainMenuTypedCode::Toggle => &mut self.allow_mode_toggle,
+            MainMenuTypedCode::Pengo | MainMenuTypedCode::TheTeam => return,
+        };
+        *flag = !*flag;
+    }
+
+    /// `Main__PrepareSession` before a LAN or WOL session clears `HIRES`'s
+    /// byte; `TOGGLE`'s row keeps its own.
+    pub(crate) fn prepare_network_session(&mut self) {
+        self.allow_hi_res_modes = false;
+    }
+
+    /// The main menu's edition switch (docs/en/ra2-mode.md), read at the next
+    /// start. The profile with the new edition is written to `settings_dir`
+    /// first and keeps it only once the file holds it, so a failed write
+    /// leaves the edition this run saved before.
+    pub(crate) fn save_edition(
+        &mut self,
+        ra2_mode: bool,
+        settings_dir: Option<&Path>,
+    ) -> io::Result<()> {
+        let saved = std::mem::replace(&mut self.ra2_mode, ra2_mode);
+        let written = settings_dir
+            .ok_or_else(|| io::Error::other("no game configuration"))
+            .and_then(|dir| self.commit_settings(dir));
+        if written.is_err() {
+            self.ra2_mode = saved;
+        }
+        written
+    }
+
+    /// VERA's Switch Layout on the wide Skirmish page: its map preview moves
+    /// between the right panel and large under the player rows.
+    pub(crate) fn switch_skirmish_layout(&mut self) {
+        self.skirmish_panel_map = !self.skirmish_panel_map;
+    }
+
+    /// The skirmish Game Options box's OK: the rules the next game reads.
+    pub(crate) fn keep_skirmish_rules(
+        &mut self,
+        superweapon_limit: u8,
+        terrain_deformation: bool,
+        skirmish_cheats: bool,
+    ) {
+        self.superweapon_limit = superweapon_limit;
+        self.terrain_deformation = terrain_deformation;
+        self.skirmish_cheats = skirmish_cheats;
+    }
+
+    /// WOL Options' OK: the nine `[WOnline]` preferences and the page's chat
+    /// translation. Answers whether the translation changed, which decides
+    /// its own write.
+    pub(crate) fn accept_wol_options(
+        &mut self,
+        preferences: WolPreferences,
+        translation: ChatTranslation,
+    ) -> bool {
+        self.wol_preferences = preferences;
+        let changed = self.chat_translation != translation;
+        self.chat_translation = translation;
+        changed
+    }
+
+    /// WOL Options' Lobby Music box.
+    pub(crate) fn choose_lobby_music(&mut self, lobby_music: i32) {
+        self.wol_preferences.lobby_music = lobby_music;
+    }
+
+    /// The online lobby Options page's translation list. Answers whether the
+    /// pick changed the translation.
+    pub(crate) fn choose_chat_translation(&mut self, translation: ChatTranslation) -> bool {
+        let changed = self.chat_translation != translation;
+        self.chat_translation = translation;
+        changed
+    }
+
+    /// The name of a successful online sign-in, or none once that account is
+    /// deleted. Answers whether it changed.
+    pub(crate) fn remember_online_name(&mut self, name: &str) -> bool {
+        if self.online_name == name {
+            return false;
+        }
+        self.online_name = name.to_owned();
+        true
+    }
+
+    /// The player card's country. Answers whether it changed.
+    pub(crate) fn choose_online_locale(&mut self, locale: i32) -> bool {
+        let changed = self.online_locale != locale;
+        self.online_locale = locale;
+        changed
+    }
+
+    /// The `WOL:ResolutionLimited*` box's Yes: the channel's limited screen
+    /// size.
+    pub(crate) fn accept_resolution_limit(&mut self, width: i32, height: i32) {
+        self.screen_width = width;
+        self.screen_height = height;
+    }
+
+    /// The updater's Skip This Version.
+    pub(crate) fn skip_update(&mut self, version: String) {
+        self.skipped_update = version;
+    }
+
+    /// The window's own full-screen state, which the profile follows every
+    /// event-loop pass. Answers whether it changed.
+    pub(crate) fn follow_full_screen(&mut self, full_screen: bool) -> bool {
+        let changed = self.full_screen != full_screen;
+        self.full_screen = full_screen;
+        changed
+    }
+
+    /// A shell capture's request: its wide menus and the wide Skirmish page's
+    /// map placement.
+    pub(crate) fn apply_capture_layout(&mut self, wide_main_menu: bool, skirmish_panel_map: bool) {
+        self.wide_main_menu = wide_main_menu;
+        self.skirmish_panel_map = skirmish_panel_map;
+    }
+
+    /// The movies capture's diagnostic override: every movie of `catalog`
+    /// unlocked.
+    pub(crate) fn unlock_every_movie(&mut self, catalog: MovieCatalog) {
+        self.movie_progress[catalog as usize] = catalog.full_progress();
+    }
+}
+
+#[cfg(test)]
+impl RetailOptionsProfile {
+    /// Test hook: the profile a `VERA.INI` holding `text` loads, through the
+    /// production reader.
+    pub(crate) fn from_ini_text(text: &str) -> Self {
+        let ini = IniFile::from_bytes(text.as_bytes()).expect("test VERA.INI parses");
+        let mut profile = Self::default();
+        profile.apply_ini(&ini);
+        profile
+    }
+
+    /// Test hook: a profile whose three volumes hold `volume` as stored, past
+    /// the clamps of the reader and of [`Self::store_volume`], for the edges
+    /// of the controls' own projections.
+    pub(crate) fn with_raw_volumes(volume: f32) -> Self {
+        Self {
+            score_volume: volume,
+            sound_volume: volume,
+            voice_volume: volume,
+            ..Self::default()
+        }
     }
 }
 

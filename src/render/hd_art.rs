@@ -3,7 +3,7 @@
 //!
 //! VERA-only presentation extension (HD art, `[VERA] HdArt=`,
 //! `render::hd_switch`, off by default), experimental
-//! (`docs/zoom-one-pass.md`, phase 2). The battlefield draws once, at the
+//! (`docs/en/zoom-one-pass.md`, phase 2). The battlefield draws once, at the
 //! window's resolution, through a camera whose zoom may be above 1; while it
 //! is and HD art is on ([`bind_hd_twins`]), the atlases bind HD twins of
 //! their pages in place of the 1x ones, and the same instances read them:
@@ -78,7 +78,7 @@ pub(crate) fn frame_hash(width: u32, height: u32, indices: &[u8]) -> u64 {
 }
 
 /// The pack folder: `VERA20K_HD_ART_PACK`, else the selected mod's
-/// `hd_art/pack` (`Mods/<mod>/hd_art/pack`, docs/hd-art.md): an HD pack
+/// `hd_art/pack` (`Mods/<mod>/hd_art/pack`, docs/en/hd-art.md): an HD pack
 /// installs like any mod. None without either.
 pub(crate) fn pack_dir() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("VERA20K_HD_ART_PACK") {
@@ -107,18 +107,6 @@ pub(crate) fn pack_available() -> bool {
 /// A folder of the pack (`terrain`, `sidebar`).
 pub(crate) fn pack_subdir(name: &str) -> Option<PathBuf> {
     Some(pack_dir()?.join(name))
-}
-
-static ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// HD art's state (`render::hd_switch`), set at the start of each frame.
-pub(crate) fn set_active(on: bool) {
-    ACTIVE.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Whether HD art is on this frame: the sidebar then draws its HD pictures.
-pub(crate) fn sidebar_active() -> bool {
-    ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 fn load_reference_palette(dir: &Path) -> Option<Vec<u8>> {
@@ -155,7 +143,7 @@ pub(crate) fn twins_on(device: &wgpu::Device, camera_zoom: f32, hd_art_on: bool)
     camera_zoom > 1.0 && hd_art_on && !super::gpu::webgl_fallback(device)
 }
 
-/// VERA-only, experimental (`docs/zoom-one-pass.md`): the frame's one HD art
+/// VERA-only, experimental (`docs/en/zoom-one-pass.md`): the frame's one HD art
 /// hook, called once per frame before the world's instances are built and
 /// drawn (and after the unit atlas uploads). While the camera zooms in
 /// (`camera_zoom`, the world camera's zoom) with HD art on (`hd_art_on`,
@@ -384,7 +372,7 @@ pub(crate) fn compose_rgba_twin(
     texels
 }
 
-/// VERA-only, experimental (`docs/zoom-one-pass.md`): a page's 1x bind group
+/// VERA-only, experimental (`docs/en/zoom-one-pass.md`): a page's 1x bind group
 /// while its HD binding stands in for it, to put back.
 #[derive(Default)]
 pub(crate) struct TwinSwap {
@@ -422,7 +410,7 @@ struct ShpHdPage {
     twin: wgpu::TextureView,
 }
 
-/// VERA-only, experimental (`docs/zoom-one-pass.md`): the pack's art of the
+/// VERA-only, experimental (`docs/en/zoom-one-pass.md`): the pack's art of the
 /// SHP frames the zoomed-in world has drawn, on HD pages of the sprite
 /// atlas. An HD page is an indexed page like the atlas's own: the frame's
 /// 1x indices at the same place, resolved through the same palette rows; its

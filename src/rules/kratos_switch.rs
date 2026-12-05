@@ -7,7 +7,10 @@
 //! from Kratos.dll: adding Kratos keys to an INI is all it takes. Kratos plays
 //! in a game when a key only a Kratos reader found is present: in the Rules
 //! layers or map the projection reads, or in the final eligible infantry ART. Retail data holds none of
-//! these keys, so a retail game plays as gamemd.
+//! these keys, so a retail game plays as gamemd. The game's own
+//! `[General] Kratos=` is the data master switch: `yes` plays Kratos with its
+//! default values whatever the keys say, `no` keeps them off, and an absent key
+//! leaves the answer to them.
 //!
 //! The player's Kratos setting (`util::kratos_launch::KratosSetting`,
 //! `[VERA] Kratos=` and the Options screen) can replace that answer for a
@@ -22,7 +25,7 @@
 //! Kratos has no build feature: every build carries the switch.
 //!
 //! The port is at its first piece, the prone firing offset
-//! (`rules::weapon_offsets`, docs/kratos.md). Keys no reader asks for yet do
+//! (`rules::weapon_offsets`, docs/en/kratos.md). Keys no reader asks for yet do
 //! not turn Kratos on until their piece lands.
 
 use std::collections::BTreeSet;
@@ -66,10 +69,10 @@ impl KratosInputs {
     }
 
     /// Whether Kratos plays in the game whose passes and projection made these
-    /// reads: the launch's setting when it says, else a key only Kratos readers
-    /// found in either. The deciding input goes to the log, so a modder can see
-    /// why.
-    pub(crate) fn decide(&self, projection: &KeyReads) -> bool {
+    /// reads: the launch's setting when it says, else `[General] Kratos=`,
+    /// else a key only Kratos readers found in either. The deciding input goes
+    /// to the log, so a modder can see why.
+    pub(crate) fn decide(&self, global: Option<bool>, projection: &KeyReads) -> bool {
         let key = || {
             self.keys
                 .iter()
@@ -91,12 +94,27 @@ impl KratosInputs {
                 }
                 false
             }
-            KratosSetting::Auto => match key() {
-                Some((section, key)) => {
-                    log::info!("Kratos plays in this game: [{section}] {key} is a Kratos key");
+            KratosSetting::Auto => match global {
+                Some(true) => {
+                    log::info!("Kratos plays in this game: [General] Kratos=yes");
                     true
                 }
-                None => false,
+                Some(false) => {
+                    if let Some((section, key)) = key() {
+                        log::info!(
+                            "Kratos stays off in this game, as [General] Kratos=no says: \
+                             [{section}] {key} is a Kratos key"
+                        );
+                    }
+                    false
+                }
+                None => match key() {
+                    Some((section, key)) => {
+                        log::info!("Kratos plays in this game: [{section}] {key} is a Kratos key");
+                        true
+                    }
+                    None => false,
+                },
             },
         }
     }

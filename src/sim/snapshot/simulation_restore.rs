@@ -76,6 +76,35 @@ pub(crate) fn validate_ares_state_for_load(
 }
 
 impl Simulation {
+    /// NPatch's extra Side is a dynamically sized registry, so a save made
+    /// with it must not be admitted into a smaller one: the native load would
+    /// index a House's saved Side past the rebuilt array. Stock three-Side
+    /// games keep their old admission path; a save or rules set that reaches
+    /// side index 3 checks every saved non-negative Side index before Houses
+    /// restore.
+    pub(crate) fn validate_side_registry_for_load(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Result<(), SnapshotRestoreError> {
+        let side_count = rules.allocated_sides().count();
+        let reaches_fourth =
+            side_count > 3 || self.houses.iter().any(|(_, house)| house.side_index() >= 3);
+        if !reaches_fourth {
+            return Ok(());
+        }
+        for (&owner, house) in &*self.houses {
+            let side = house.side_index();
+            if side >= 0 && usize::try_from(side).unwrap_or(usize::MAX) >= side_count {
+                return Err(SnapshotRestoreError::InvalidHouseSide {
+                    owner,
+                    side,
+                    side_count,
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Every interned id the saved Simulation holds must name an entry of the
     /// saved interner: both come from the file, and `StringInterner::resolve`
     /// panics on an id it never produced. A save that fails this is refused
@@ -198,6 +227,13 @@ impl Simulation {
         }
         self.validate_frame_continuation_for_restore()
             .map_err(|reason| SnapshotRestoreError::InvalidFrameContinuation { reason })?;
+        // The save holds the match's speed. Animation delays, building
+        // construction and EVA timing read it as a SpeedNormalize column
+        // (`GameOptions::speed_normalize`), which panics on any other value.
+        let speed = self.session.game_options().game_speed;
+        if !crate::sim::game_options::is_stored_game_speed(speed) {
+            return Err(SnapshotRestoreError::InvalidGameSpeed { speed });
+        }
         if self
             .session
             .observer_houses()
@@ -453,12 +489,7 @@ impl Simulation {
             self.map.smudge_grid.as_ref(),
         );
         self.substrate.rebuild_building_anim_slot_indices();
-        Self::rebuild_bomb_carriers(&self.substrate, &mut self.bombs);
-        self.substrate.rebuild_capture_managers();
-        self.substrate.rebuild_spawn_managers();
-        self.substrate.rebuild_slave_managers();
-        self.substrate.rebuild_cloaks();
-        self.substrate.rebuild_miners();
+        self.substrate.mirror_manager_caches();
         if !retain_continuation {
             // The kamikaze tracker's Load (`0x0054E7B0`) follows its Clear.
             self.kamikaze.restart_after_load(frame);

@@ -73,7 +73,7 @@ struct Cells<V> {
     /// Dense cells per side: [`RETAIL_SIDE`], or [`SIDE`] once grown.
     side: usize,
     /// One column each; the presentation copy takes only the cells written
-    /// since its last sync ([`CellMap::sync_into`], docs/sim-thread.md).
+    /// since its last sync ([`CellMap::sync_into`], docs/en/sim-thread.md).
     strips: Vec<Option<Box<[Option<V>]>>>,
     /// One bit per slot, set while the slot holds a value.
     filled: Vec<u64>,

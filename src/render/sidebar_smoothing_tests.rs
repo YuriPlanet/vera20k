@@ -33,7 +33,7 @@ fn each_piece_scales_alone_with_its_edges_continued() {
         _ => [0; 4],
     });
     let source = SmoothSource::new(rgba, [5, 3], vec![[0, 0, 2, 2], [3, 0, 2, 3]]);
-    let scaled = source.upscale(3).unwrap();
+    let scaled = source.upscale(3, false).unwrap();
     assert_eq!(scaled.len(), 15 * 9 * 4);
     for y in 0..9 {
         for x in 0..15 {
@@ -52,8 +52,8 @@ fn each_piece_scales_alone_with_its_edges_continued() {
 fn scales_past_xbr_add_blocks() {
     let rgba = image(3, 3, |x, y| if x == y { RED } else { BLUE });
     let source = SmoothSource::new(rgba, [3, 3], vec![[0, 0, 3, 3]]);
-    let four = source.upscale(4).unwrap();
-    let eight = source.upscale(8).unwrap();
+    let four = source.upscale(4, false).unwrap();
+    let eight = source.upscale(8, false).unwrap();
     for y in 0..24 {
         for x in 0..24 {
             assert_eq!(
@@ -63,7 +63,7 @@ fn scales_past_xbr_add_blocks() {
             );
         }
     }
-    assert!(source.upscale(5).is_none());
+    assert!(source.upscale(5, false).is_none());
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn smooths_at_four_tenths_strength() {
     // toward xBR's.
     let rgba = image(3, 3, |x, y| if x == y { RED } else { BLUE });
     let copy = SmoothSource::new(rgba.clone(), [3, 3], vec![[0, 0, 3, 3]])
-        .upscale(2)
+        .upscale(2, false)
         .unwrap();
     let full = xbr::scale(&rgba, 3, 3, 2);
     let mut blended = 0;
@@ -128,10 +128,10 @@ fn draws_sharp_pixels_as_blocks() {
         .map(|index| (1..=3).contains(&(index / 9)) && (2..=7).contains(&(index % 9)))
         .collect();
     let source = || SmoothSource::new(rgba.clone(), [9, 5], vec![[0, 0, 9, 5]]);
-    let smooth = source().upscale(2).unwrap();
+    let smooth = source().upscale(2, false).unwrap();
     let kept = source()
         .with_sharp_pixels(sharp.clone())
-        .upscale(2)
+        .upscale(2, false)
         .unwrap();
     // xBR alone would round the stroke.
     assert_ne!(kept, smooth);

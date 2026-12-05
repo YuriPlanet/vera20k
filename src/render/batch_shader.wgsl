@@ -67,7 +67,7 @@ fn vertex_impl(
     // and misaligning neighboring terrain texels. Nearest sampling needs no
     // extra coverage; shared world boundaries project to the same screen edge.
     // Corners snap to whole world pixels, then scale by the zoom, so each
-    // world pixel is one zoom-sized block (docs/zoom-one-pass.md); at zoom 1
+    // world pixel is one zoom-sized block (docs/en/zoom-one-pass.md); at zoom 1
     // this is the plain rounding to target pixels.
     let world_rel: vec2f = instance.position + local * instance.size - camera.camera_pos;
     let pixel_pos: vec2f = select(

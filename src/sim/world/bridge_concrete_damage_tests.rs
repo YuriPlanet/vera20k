@@ -138,12 +138,15 @@ fn retail_concrete_hut_damage_matches_native_both_huts_and_three_states() {
         for _ in 0..stages {
             // The native witness produces these prerequisites with the same
             // already-admitted primitive, before the measured hut call.
-            damage_ordinary(
+            crate::sim::world::bridge_orchestrator::BridgeDamageDrivers::new(
                 &mut runtime.simulation,
                 &runtime.resources.rules,
+                crate::sim::world::FrameEffects::default(),
+            )
+            .publication()
+            .damage_ordinary(
                 (87, 54),
                 crate::sim::bridge_state::ramp_repair::Family::High,
-                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         }
@@ -268,12 +271,7 @@ fn retail_concrete_collapse_rechecks_an_incoming_drive_head() {
         is_ion_cannon: false,
     };
     assert!(
-        !crate::sim::world::bridge_orchestrator::apply_bridge_damage_events_with_overlay_registry(
-            sim,
-            rules,
-            &[event],
-            &mut crate::sim::world::FrameEffects::default(),
-        )
+        !crate::sim::world::bridge_orchestrator::apply_bridge_damage_events(sim, rules, &[event])
     );
     assert_eq!(
         sim.substrate.entities.get(tank).unwrap().health.current(),
@@ -289,12 +287,7 @@ fn retail_concrete_collapse_rechecks_an_incoming_drive_head() {
         Some(220)
     );
     assert!(
-        crate::sim::world::bridge_orchestrator::apply_bridge_damage_events_with_overlay_registry(
-            sim,
-            rules,
-            &[event],
-            &mut crate::sim::world::FrameEffects::default(),
-        )
+        crate::sim::world::bridge_orchestrator::apply_bridge_damage_events(sim, rules, &[event])
     );
     assert_eq!(
         sim.map

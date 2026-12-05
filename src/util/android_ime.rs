@@ -62,6 +62,27 @@ pub fn split_composition(
     (committed, Some((preedit, caret)))
 }
 
+/// Turn the platform's buffer into `(committed, preedit)`.
+///
+/// ASCII-only (`byte_only`) fields such as WOL usernames/emails never accept
+/// CJK composition, and Android keyboards automatically apply
+/// `setComposingRegion` to existing ASCII words on focus for spellcheck.
+/// Keeping the full buffer committed for `byte_only` fields prevents that
+/// focus-time composing span from backspacing out the existing text.
+pub fn committed_and_preedit(
+    text: &str,
+    compose: Option<(usize, usize)>,
+    cursor: usize,
+    byte_only: bool,
+) -> (String, Option<(Vec<u16>, usize)>) {
+    if byte_only {
+        return (text.to_owned(), None);
+    }
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let (committed, preedit) = split_composition(&units, compose, cursor);
+    (String::from_utf16_lossy(&committed), preedit)
+}
+
 /// What the Android crate does for this module.
 pub struct Hooks {
     /// Show the soft keyboard.
@@ -271,5 +292,15 @@ mod composition_tests {
     fn an_empty_composition_reads_as_none() {
         let buffer = units("hi");
         assert_eq!(split_composition(&buffer, Some((2, 2)), 2), (buffer, None));
+    }
+
+    #[test]
+    fn byte_only_edit_ignores_spellcheck_composing_region() {
+        // Focusing an existing ASCII username lets Gboard wrap it in
+        // setComposingRegion(0, 4). A byte-only edit must keep it committed
+        // rather than backspacing it out into an unrendered preedit.
+        let (committed, preedit) = super::committed_and_preedit("cxch", Some((0, 4)), 4, true);
+        assert_eq!(committed, "cxch");
+        assert_eq!(preedit, None);
     }
 }

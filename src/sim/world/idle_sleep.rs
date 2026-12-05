@@ -58,6 +58,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::radiation::RadiationState;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -65,6 +66,7 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::gap_generator::building_operational_state;
 use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::object_turn::ground_building_in_cell;
@@ -96,7 +98,7 @@ pub(super) enum SleepVisit {
     Awake,
     /// The visit was counted; no turn.
     Counted,
-    /// Run the turn and compare ([`Simulation::finish_sleep_check`]).
+    /// Run the turn and compare ([`finish_sleep_check`]).
     Check(Box<SleepCheck>),
 }
 
@@ -113,6 +115,14 @@ pub(super) struct SleepCheck {
     main_rng: u64,
     logic_len: usize,
     entities: usize,
+}
+
+impl SleepCheck {
+    /// Whether the check compares the state hash's parts: its world caller
+    /// folds them after the turn for [`finish_sleep_check`].
+    pub(super) fn hashes(&self) -> bool {
+        self.hash.is_some()
+    }
 }
 
 impl IdleSleep {
@@ -318,71 +328,78 @@ impl Simulation {
             entities: self.substrate.entities.len(),
         }
     }
+}
 
-    /// `id`'s checked turn or visit is over: it must have been the one
-    /// counting would have stood for.
-    pub(super) fn finish_sleep_check(&self, id: u64, check: SleepCheck) {
-        let what = check.what;
-        let after = self.substrate.entities.get(id).map(|entity| {
-            let mut entity = entity.clone();
-            entity.settle_sleep(self.substrate.entities.owed_visits(id));
-            entity
-        });
-        let name = self
-            .substrate
-            .entities
-            .get(id)
-            .map(|entity| self.interner.resolve(entity.type_ref()).to_string());
-        let frame = self.session.binary_frame();
-        assert_eq!(
-            self.scenario_rng.state(),
-            check.scenario_rng,
-            "{what}: {name:?} {id} drew from the Scenario stream on frame {frame}"
-        );
-        assert_eq!(
-            self.main_rng.state(),
-            check.main_rng,
-            "{what}: {name:?} {id} drew from the Main stream on frame {frame}"
-        );
-        assert_eq!(
-            (self.substrate.logic.len(), self.substrate.entities.len()),
-            (check.logic_len, check.entities),
-            "{what}: {name:?} {id} changed the object lists on frame {frame}"
-        );
-        let saved = |entity: &GameEntity| serde_json::to_vec(entity).expect("an entity serializes");
-        // The bytes answer most checks; a map in the record may serialize in
-        // another order, so a difference is settled by value.
-        let value =
-            |entity: &GameEntity| serde_json::to_value(entity).expect("an entity serializes");
-        let same = after.as_ref().is_some_and(|after| {
-            saved(after) == saved(&check.expected) || value(after) == value(&check.expected)
-        });
-        if !same {
-            let differing: Vec<String> = match (after.as_ref().map(value), value(&check.expected)) {
-                (Some(serde_json::Value::Object(after)), serde_json::Value::Object(before)) => {
-                    before
-                        .iter()
-                        .filter(|(key, value)| after.get(*key) != Some(value))
-                        .map(|(key, value)| format!("{key}: {value} -> {:?}", after.get(key)))
-                        .collect()
-                }
-                _ => vec!["the object is gone".to_string()],
-            };
-            panic!("{what}: {name:?} {id} changed on frame {frame}: {differing:#?}");
-        }
-        if let Some(before) = &check.hash {
-            let hash = self.state_hash_owners();
-            let changed: Vec<&str> = hash
+/// `id`'s checked turn or visit is over: it must have been the one
+/// counting would have stood for. `hash_after`: the state hash's parts
+/// now, which the world caller folds when the check [`SleepCheck::hashes`].
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish_sleep_check(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    scenario_rng: &SimRng,
+    main_rng: &SimRng,
+    id: u64,
+    check: SleepCheck,
+    hash_after: Option<super::world_hash::StateHashOwners>,
+) {
+    let what = check.what;
+    let after = substrate.entities.get(id).map(|entity| {
+        let mut entity = entity.clone();
+        entity.settle_sleep(substrate.entities.owed_visits(id));
+        entity
+    });
+    let name = substrate
+        .entities
+        .get(id)
+        .map(|entity| interner.resolve(entity.type_ref()).to_string());
+    let frame = session.binary_frame();
+    assert_eq!(
+        scenario_rng.state(),
+        check.scenario_rng,
+        "{what}: {name:?} {id} drew from the Scenario stream on frame {frame}"
+    );
+    assert_eq!(
+        main_rng.state(),
+        check.main_rng,
+        "{what}: {name:?} {id} drew from the Main stream on frame {frame}"
+    );
+    assert_eq!(
+        (substrate.logic.len(), substrate.entities.len()),
+        (check.logic_len, check.entities),
+        "{what}: {name:?} {id} changed the object lists on frame {frame}"
+    );
+    let saved = |entity: &GameEntity| serde_json::to_vec(entity).expect("an entity serializes");
+    // The bytes answer most checks; a map in the record may serialize in
+    // another order, so a difference is settled by value.
+    let value = |entity: &GameEntity| serde_json::to_value(entity).expect("an entity serializes");
+    let same = after.as_ref().is_some_and(|after| {
+        saved(after) == saved(&check.expected) || value(after) == value(&check.expected)
+    });
+    if !same {
+        let differing: Vec<String> = match (after.as_ref().map(value), value(&check.expected)) {
+            (Some(serde_json::Value::Object(after)), serde_json::Value::Object(before)) => before
                 .iter()
-                .zip(before)
-                .filter(|(after, before)| after != before)
-                .map(|((owner, _), _)| *owner)
-                .collect();
-            assert!(
-                changed.is_empty(),
-                "{what}: {name:?} {id} changed the state hash's {changed:?} on frame {frame}"
-            );
-        }
+                .filter(|(key, value)| after.get(*key) != Some(value))
+                .map(|(key, value)| format!("{key}: {value} -> {:?}", after.get(key)))
+                .collect(),
+            _ => vec!["the object is gone".to_string()],
+        };
+        panic!("{what}: {name:?} {id} changed on frame {frame}: {differing:#?}");
+    }
+    if let Some(before) = &check.hash {
+        let hash = hash_after.expect("the world caller folds the hash a check compares");
+        let changed: Vec<&str> = hash
+            .iter()
+            .zip(before)
+            .filter(|(after, before)| after != before)
+            .map(|((owner, _), _)| *owner)
+            .collect();
+        assert!(
+            changed.is_empty(),
+            "{what}: {name:?} {id} changed the state hash's {changed:?} on frame {frame}"
+        );
     }
 }
 
@@ -391,6 +408,7 @@ impl Simulation {
 pub(super) fn sleep_after_turn(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -417,6 +435,7 @@ pub(super) fn sleep_after_turn(
     let sleep = match entities.category_of(id) {
         Some(EntityCategory::Structure) => building_sleep(
             &*entities,
+            bombs,
             interner,
             session,
             object_custom_sounds,
@@ -427,6 +446,7 @@ pub(super) fn sleep_after_turn(
         Some(EntityCategory::Infantry) => infantry_sleep(
             occupancy,
             &*entities,
+            bombs,
             voxel_anims,
             interner,
             terrain_objects,
@@ -484,6 +504,7 @@ pub(super) fn extension_steps_unsorted(rules: &RuleSet) -> bool {
 /// note, or `None` to stay awake.
 fn building_sleep(
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     session: &ScenarioSession,
     object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
@@ -564,7 +585,7 @@ fn building_sleep(
         && entity.emp_remaining() == 0
         && !entity.needs_warp_ai()
         && !entity.temporal.is_warping_someone()
-        && entity.bomb().is_none()
+        && !bombs.has_bomb(id)
         && !entity.constructing_or_selling()
         && entity.building.pending_c4_detonation.pending().is_none()
         && entity.building.pending_building_fire.pending().is_none()
@@ -654,6 +675,7 @@ fn infantry_disturbed(
 fn infantry_sleep(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -689,7 +711,7 @@ fn infantry_sleep(
     let infantry = entity.infantry.as_ref()?;
     let leaf = entity.mission_leaf.as_infantry()?;
     let health = entity.health.current();
-    let idle = infantry_rests(entity, object)
+    let idle = infantry_rests(entity, object, bombs.has_bomb(id))
         && matches!(
             entity.mission.current().known(),
             Some(MissionType::Guard | MissionType::AreaGuard)
@@ -735,6 +757,7 @@ fn infantry_sleep(
     if super::techno_ai::passive_block_acts(
         occupancy,
         entities,
+        bombs,
         voxel_anims,
         interner,
         terrain_objects,
@@ -770,7 +793,11 @@ fn infantry_sleep(
 /// What a sleeping infantryman's turn finds off in its own state and type,
 /// as [`super::quiet_units::rests`] does for a Unit: no target or order, no
 /// idle frames, at Strength, nothing attached, no clock running.
-fn infantry_rests(entity: &crate::sim::game_entity::GameEntity, object: &ObjectType) -> bool {
+fn infantry_rests(
+    entity: &crate::sim::game_entity::GameEntity,
+    object: &ObjectType,
+    bombed: bool,
+) -> bool {
     object.idle_rate == 0
         && entity.attack_target.target().is_none()
         && entity.navigation.nav_com().is_none()
@@ -789,7 +816,7 @@ fn infantry_rests(entity: &crate::sim::game_entity::GameEntity, object: &ObjectT
         && entity.behind_anim().is_none()
         && !entity.is_falling_down()
         && !entity.falling_edge_pending()
-        && entity.bomb().is_none()
+        && !bombed
         && entity.slave_manager().is_none()
         && entity.capture_manager().is_none()
         && entity.spawn_manager().is_none()

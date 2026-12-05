@@ -64,32 +64,32 @@ pub(crate) struct ShellSurfacePresenter {
 impl ShellSurfacePresenter {
     /// Build the byte-domain presenter for the configured swapchain format.
     pub(crate) fn new(gpu: &GpuContext) -> Result<Self> {
-        if gpu.config.width == 0 || gpu.config.height == 0 {
+        if gpu.config().width == 0 || gpu.config().height == 0 {
             bail!(
                 "exact stock-shell presentation requires a non-zero surface, \
                  configured {}x{}",
-                gpu.config.width,
-                gpu.config.height
+                gpu.config().width,
+                gpu.config().height
             );
         }
-        let surface_format = gpu.surface_format;
+        let surface_format = gpu.surface_format();
         encoded_surface_format(surface_format)?;
         // The WebGL2 fallback presents through sRGB views and textures, and
         // reads the codebook from a data texture (see `render::webgl`).
-        let encoded_format = super::webgl::encoded_format(&gpu.device, surface_format);
-        let bind_group_layout = create_bind_group_layout(&gpu.device);
+        let encoded_format = super::webgl::encoded_format(gpu.device(), surface_format);
+        let bind_group_layout = create_bind_group_layout(gpu.device());
         let profile_words = ACTIVE_RETAIL_RGB565_PRESENTATION.shader_words();
-        let profile_buffer = if super::gpu::webgl_fallback(&gpu.device) {
+        let profile_buffer = if super::gpu::webgl_fallback(gpu.device()) {
             Profile::Table(super::webgl::table_texture(
-                &gpu.device,
-                &gpu.queue,
+                gpu.device(),
+                gpu.queue(),
                 "Active retail RGB565 presentation profile",
                 wgpu::TextureFormat::R32Uint,
                 bytemuck::cast_slice(&profile_words),
             ))
         } else {
             Profile::Buffer(
-                gpu.device
+                gpu.device()
                     .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("Active retail RGB565 presentation profile"),
                         contents: bytemuck::cast_slice(&profile_words),
@@ -98,28 +98,28 @@ impl ShellSurfacePresenter {
             )
         };
         let effects_usage = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;
-        let no_effects_buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        let no_effects_buffer = gpu.device().create_buffer(&wgpu::BufferDescriptor {
             label: Some("Shell presentation: no surface effects"),
             size: EFFECTS_BUFFER_SIZE,
             usage: effects_usage,
             mapped_at_creation: false,
         });
-        let effects_buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        let effects_buffer = gpu.device().create_buffer(&wgpu::BufferDescriptor {
             label: Some("Shell presentation: surface effects"),
             size: EFFECTS_BUFFER_SIZE,
             usage: effects_usage,
             mapped_at_creation: false,
         });
-        let pipeline = create_pipeline(&gpu.device, &bind_group_layout, encoded_format);
+        let pipeline = create_pipeline(gpu.device(), &bind_group_layout, encoded_format);
         let targets = create_targets(
-            &gpu.device,
+            gpu.device(),
             &bind_group_layout,
             &profile_buffer,
             [&no_effects_buffer, &effects_buffer],
             surface_format,
             encoded_format,
-            gpu.config.width,
-            gpu.config.height,
+            gpu.config().width,
+            gpu.config().height,
         );
 
         Ok(Self {
@@ -137,8 +137,8 @@ impl ShellSurfacePresenter {
             pipeline,
             surface_format,
             encoded_format,
-            width: gpu.config.width,
-            height: gpu.config.height,
+            width: gpu.config().width,
+            height: gpu.config().height,
         })
     }
 
@@ -186,24 +186,24 @@ impl ShellSurfacePresenter {
 
     /// Recreate only surface-sized resources after a swapchain resize.
     pub(crate) fn resize(&mut self, gpu: &GpuContext) {
-        if self.width == gpu.config.width && self.height == gpu.config.height {
+        if self.width == gpu.config().width && self.height == gpu.config().height {
             return;
         }
-        debug_assert_eq!(self.surface_format, gpu.surface_format);
+        debug_assert_eq!(self.surface_format, gpu.surface_format());
         debug_assert_eq!(
             self.encoded_format,
-            super::webgl::encoded_format(&gpu.device, gpu.surface_format)
+            super::webgl::encoded_format(gpu.device(), gpu.surface_format())
         );
 
         let targets = create_targets(
-            &gpu.device,
+            gpu.device(),
             &self.bind_group_layout,
             &self._profile_buffer,
             [&self.no_effects_buffer, &self.effects_buffer],
             self.surface_format,
             self.encoded_format,
-            gpu.config.width,
-            gpu.config.height,
+            gpu.config().width,
+            gpu.config().height,
         );
         self.source_texture = targets.source_texture;
         self.source_render_view = targets.source_render_view;
@@ -212,8 +212,8 @@ impl ShellSurfacePresenter {
         self.presented_view = targets.presented_view;
         self.bind_group = targets.bind_group;
         self.effects_bind_group = targets.effects_bind_group;
-        self.width = gpu.config.width;
-        self.height = gpu.config.height;
+        self.width = gpu.config().width;
+        self.height = gpu.config().height;
     }
 
     /// Quantize the completed shell and copy its encoded bytes to the surface,

@@ -27,6 +27,7 @@ use crate::rules::superweapon_type::SuperWeaponType;
 use crate::sim::hunter_seeker::AttachedSuper;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionType;
+use crate::sim::world::emp_cannon_detonate_self;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// SW_EMPulse::Activate (`0x100711C0`) for `owner`'s Super of `sw` at
@@ -39,7 +40,7 @@ use crate::sim::world::{FrameEffects, Simulation};
 ///   grid), takes the type's index as its firing type, queues Missile and
 ///   commences it; or, under `EMPulse.TargetSelf`,
 /// - detonates its weapon 0's bullet at its own coordinates
-///   ([`Simulation::emp_cannon_detonate_self`]; nothing without a weapon).
+///   ([`emp_cannon_detonate_self`]; nothing without a weapon).
 ///
 /// Always activates.
 pub(super) fn launch(
@@ -111,7 +112,17 @@ pub(super) fn launch(
         }
         fired += 1;
         if emp.target_self {
-            sim.emp_cannon_detonate_self(id, rules, overlays, effects);
+            // Each blast lands before the walk asks the next building.
+            emp_cannon_detonate_self(
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &mut sim.interner,
+                &sim.map,
+                id,
+                rules,
+                overlays.is_some(),
+            );
+            sim.apply_call_follow_ups(rules, effects);
             continue;
         }
         if let Some(building) = sim.substrate.entities.get_mut(id) {

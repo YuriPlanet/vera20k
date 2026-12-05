@@ -8,19 +8,24 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_bootstrap::PreparedCampaignStart;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_network_setup::NetworkSetupProtocol;
+use crate::app::strings::Strings;
 use crate::map::campaign_manifest::{CampaignManifest, CampaignStage};
 use crate::map::houses::HouseRoster;
 use crate::map::source::{LoadedMapIni, LoadedMapSource, is_logical_name, valid_source_sha256};
 use crate::sim::campaign_carry_over::StageCarryOver;
 use crate::sim::scenario_bootstrap::AuthoredCampaignStart;
 use crate::skirmish_launch::{NETWORK_PLAYER_SLOT_COUNT, SkirmishHumanSlot};
+use crate::ui::shell::controller::DialogController;
 use crate::util::config::GameConfig;
 use crate::util::file_system;
 
@@ -586,8 +591,14 @@ pub(crate) fn local_map_verified(
 pub(crate) fn report_local_files(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     verified: bool,
 ) -> Result<()> {
     let session = &mut match_state.session;
@@ -600,20 +611,24 @@ pub(crate) fn report_local_files(
     if let Some(protocol) = &mut frontend.network_setup_protocol {
         protocol.accept_eligible = verified;
         if !session.host() && !protocol.external {
-            protocol
-                .requests
-                .retain(|request| !matches!(request, super::NetworkSetupRequest::MapStatus(_)));
-            protocol
-                .requests
-                .push(super::NetworkSetupRequest::MapStatus(status));
+            protocol.report_map_status(status);
         }
     }
     if !verified {
         super::chat_notice(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             process_assets,
+            strings,
             "VERA:CampaignRoomUnavailable",
             &[],
         );
@@ -651,8 +666,10 @@ pub(crate) fn online_map_metadata(
     ))
 }
 
-pub(crate) fn online_agreement(room: &CampaignRoom) -> (&str, &str) {
-    (&room.map_sha256, &room.effective_map_digest)
+impl CampaignRoom {
+    pub(crate) fn online_agreement(&self) -> (&str, &str) {
+        (&self.map_sha256, &self.effective_map_digest)
+    }
 }
 
 pub(super) fn speed_and_options(session: &MatchSession) -> Result<i32> {
@@ -665,8 +682,14 @@ pub(super) fn speed_and_options(session: &MatchSession) -> Result<i32> {
 fn committed_room(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     room: Option<CampaignRoom>,
 ) -> Result<()> {
     let speed = speed_and_options(&match_state.session)?;
@@ -677,7 +700,19 @@ fn committed_room(
         &mut match_state.session,
     )?;
     if campaign {
-        report_local_files(renderer, frontend, match_state, process_assets, true)?;
+        report_local_files(
+            renderer,
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            match_state,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            true,
+        )?;
     }
     super::actions::queue(
         &mut frontend.network_setup_protocol,
@@ -689,8 +724,14 @@ fn committed_room(
 pub(super) fn set_difficulty(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     difficulty: i32,
 ) -> Result<()> {
     let mut room = match_state
@@ -700,7 +741,19 @@ pub(super) fn set_difficulty(
         .clone();
     if room.difficulty != difficulty {
         room.difficulty = difficulty;
-        committed_room(renderer, frontend, match_state, process_assets, Some(room))?;
+        committed_room(
+            renderer,
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            match_state,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            Some(room),
+        )?;
     }
     Ok(())
 }
@@ -708,9 +761,16 @@ pub(super) fn set_difficulty(
 pub(crate) fn resume_after_wol_result<'a>(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     room: CampaignRoom,
     reopened_players: impl ExactSizeIterator<Item = &'a str> + Clone,
 ) -> Result<()> {
@@ -721,14 +781,33 @@ pub(crate) fn resume_after_wol_result<'a>(
         });
     // Keep the selected stage and carry-over in the reopened room even
     // when a missing player means the host must start it again manually.
-    committed_room(renderer, frontend, match_state, process_assets, Some(room))?;
+    committed_room(
+        renderer,
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        rules_source,
+        shell_rules,
+        process_assets,
+        strings,
+        Some(room),
+    )?;
     if auto_start {
         super::actions::request_campaign_start(
             game_config,
             renderer,
+            shell_art,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
         )?;
     }
     Ok(())
@@ -932,8 +1011,14 @@ pub(super) fn select(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     control: u16,
     row: u8,
     value: i32,
@@ -945,16 +1030,37 @@ pub(super) fn select(
         "only the host assigns campaign roles"
     );
     if control == CAMPAIGN_SERIES && value == 0 {
-        return committed_room(renderer, frontend, match_state, process_assets, None);
+        return committed_room(
+            renderer,
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            match_state,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            None,
+        );
     }
-    if super::dialog(frontend, match_state).wol()
+    if super::dialog(frontend, shell_layout, match_state).wol()
         && !crate::app::shell_wol::lobby_campaign_rooms(frontend.wol.as_ref())
     {
         super::chat_notice(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             process_assets,
+            strings,
             "VERA:CampaignRoomOnlineUnsupported",
             &[],
         );
@@ -1037,14 +1143,35 @@ pub(super) fn select(
         Ok(Some(room))
     })();
     match next {
-        Ok(room) => committed_room(renderer, frontend, match_state, process_assets, room),
+        Ok(room) => committed_room(
+            renderer,
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            match_state,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            room,
+        ),
         Err(error) => {
             log::warn!("Campaign setup edit refused: {error:#}");
             super::chat_notice(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 process_assets,
+                strings,
                 "VERA:CampaignRoomUnavailable",
                 &[],
             );
@@ -1147,9 +1274,7 @@ mod tests {
 
     #[test]
     fn continuation_checks_minimum_against_the_surviving_roster() {
-        use crate::app::match_runtime::session::{
-            CampaignResult, MatchSession, NetworkReturnContext,
-        };
+        use crate::app::match_runtime::session::{CampaignResult, MatchSession, NetworkReturnContext};
         use crate::sim::house_state::HouseOutcomeKind;
         use crate::sim::world::Simulation;
 

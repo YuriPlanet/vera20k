@@ -286,7 +286,7 @@ impl RuleSet {
     /// (`HouseTypeClass+0xBC`): Allied for side 0, Soviet for 1, Third for any
     /// other (`0x00507BCA..0x00507BFA`).
     pub(crate) fn base_defense_types(&self, side_index: i32) -> &[String] {
-        if self.ares
+        if (self.ares || side_index >= 3)
             && let Some(types) = self.side_base_defenses(side_index)
         {
             return types;
@@ -443,7 +443,16 @@ impl RuleSet {
     /// `0x00711F00` over the type's virtual `+0xAC` cost ([`Self::type_cost`]).
     fn adjusted_cost(&self, object: &ObjectType, house: Option<&HouseCostFactors>) -> i32 {
         let cost = self.type_cost(object);
-        if self.ares {
+        // NPATCH (#2960): dolphins and squids are Organic VehicleTypes, and
+        // an industrial plant no longer discounts them. Keep the country's
+        // own Cost*Mult.
+        let organic_vehicle =
+            self.npatch_fixes() && object.category == ObjectCategory::Vehicle && object.organic;
+        if organic_vehicle {
+            house.map_or(cost, |house| {
+                house.country_adjust(cost, object.factor_slot())
+            })
+        } else if self.ares {
             house.map_or(cost, |house| {
                 house.ares_adjust(
                     cost,
@@ -926,13 +935,35 @@ impl RuleSet {
         self.npatch_fixes = fixes;
     }
 
-    /// VERA: whether this game plays RA2 Mode (docs/ra2-mode.md): original
+    /// VERA: whether this game plays RA2 Mode (docs/en/ra2-mode.md): original
     /// Red Alert 2's rules where they differ from Yuri's Revenge. Sim and
     /// rules read this one answer; app, asset and INI-root code read the
     /// launch's choice (`util::ra2_launch`) it comes from.
     #[inline]
     pub fn ra2(&self) -> bool {
         self.ra2
+    }
+
+    /// The harvester's short ore-scan ring in leptons: `[General]
+    /// TiberiumShortScan=`, or in RA2 Mode `[AI] TiberiumNearScan=`, which
+    /// game.exe's Mission_Harvest reads in its place (`0x00702988..`).
+    pub fn tiberium_short_scan(&self) -> i32 {
+        if self.ra2 {
+            self.tiberium_near_scan
+        } else {
+            self.general.tiberium_short_scan
+        }
+    }
+
+    /// The harvester's long ore-scan ring in leptons: `[General]
+    /// TiberiumLongScan=`, or in RA2 Mode `[AI] TiberiumFarScan=`
+    /// (`0x0070270C`, `0x007027E9`).
+    pub fn tiberium_long_scan(&self) -> i32 {
+        if self.ra2 {
+            self.tiberium_far_scan
+        } else {
+            self.general.tiberium_long_scan
+        }
     }
 
     /// Whether this game's Rules were read the Ares way

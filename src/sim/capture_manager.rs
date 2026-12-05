@@ -205,6 +205,14 @@ pub(crate) struct CaptureManagerStore {
 }
 
 impl CaptureManagerStore {
+    pub(crate) fn records(&self) -> &BTreeMap<u64, CaptureManagerState> {
+        &self.records
+    }
+
+    pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, CaptureManagerState>) {
+        self.records = records;
+    }
+
     /// The authoritative manager record for `controller`.
     pub(crate) fn get(&self, controller: u64) -> Option<&CaptureManagerState> {
         self.records.get(&controller)
@@ -243,18 +251,6 @@ impl CaptureManagerStore {
         }
     }
 
-    fn rebuild(&mut self, entities: &EntityStore) {
-        self.records = entities
-            .iter_sorted()
-            .filter_map(|(id, entity)| {
-                entity
-                    .capture_manager()
-                    .cloned()
-                    .map(|manager| (id, manager))
-            })
-            .collect();
-    }
-
     fn remove(&mut self, entities: &mut EntityStore, controller: u64) {
         self.records.remove(&controller);
         if let Some(entity) = entities.get_mut(controller) {
@@ -288,12 +284,6 @@ impl ObjectSubstrate {
         if let Some(entity) = self.entities.get(controller) {
             self.capture_managers.import_cache(entity, controller);
         }
-    }
-
-    pub(crate) fn rebuild_capture_managers(&mut self) {
-        self.capture_managers.rebuild(&self.entities);
-        #[cfg(debug_assertions)]
-        self.debug_assert_capture_managers();
     }
 
     pub(crate) fn remove_capture_manager(&mut self, controller: u64) {
@@ -1003,50 +993,107 @@ pub(crate) fn init_capture_manager(
     })
 }
 
-impl Simulation {
-    /// House50D290 /50D2D0, reached by active TAction123/124 through
-    /// 6E0CA0/6E0D00 (Steam gamemd). Walk the current House
-    /// building list backwards; ChangeOwner callbacks mutate that same list.
-    /// No health/limbo/type filter and no independent ownership copy.
-    pub(crate) fn control_house_buildings(
-        &mut self,
+/// House50D290 /50D2D0, reached by active TAction123/124 through
+/// 6E0CA0/6E0D00 (Steam gamemd): the walk of the source House's building
+/// list backwards. ChangeOwner callbacks mutate that same list, so each step
+/// reads it again at the next lower index. No health/limbo/type filter and
+/// no independent ownership copy.
+///
+/// Action123/124's world caller (`execute_live_trigger_action`) runs the
+/// walk: [`Self::next`] answers a building and its new House, the caller
+/// changes the building's owner (`change_owner_with_rules`), then
+/// [`Self::after_change_owner`] writes its `+0x2E0` and `+0x2CC`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HouseControlWalk {
+    /// The action's incoming House, which takes `selected`'s buildings
+    /// (50D290) or gives back those it took from `selected` (50D2D0).
+    incoming: InternedId,
+    /// The House the action's value selects.
+    selected: InternedId,
+    /// 50D2D0's give-back rather than 50D290's take.
+    restore: bool,
+    /// The walk's place in the source House's list: it reads the entry
+    /// below this index next.
+    index: usize,
+}
+
+impl HouseControlWalk {
+    /// The walk from the end of the source House's building list:
+    /// `selected`'s, whose buildings `incoming` takes (50D290), or with
+    /// `restore` `incoming`'s, whose buildings taken from `selected` go back
+    /// to it (50D2D0).
+    #[must_use = "walk it: next, change_owner_with_rules, then after_change_owner"]
+    pub(crate) fn new(
+        houses: &Houses,
         incoming: InternedId,
         selected: InternedId,
         restore: bool,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let source = if restore { incoming } else { selected };
-        let destination = if restore { selected } else { incoming };
-        let mut count = self
-            .houses
-            .get(&source)
-            .map_or(0, |house| house.base_projection().buildings().len());
-        while count != 0 {
-            count -= 1;
-            let Some(id) = self
-                .houses
+    ) -> Self {
+        let walk = Self {
+            incoming,
+            selected,
+            restore,
+            index: 0,
+        };
+        let (source, _) = walk.transfer();
+        Self {
+            index: houses
                 .get(&source)
-                .and_then(|house| house.base_projection().buildings().get(count))
+                .map_or(0, |house| house.base_projection().buildings().len()),
+            ..walk
+        }
+    }
+
+    /// The House whose buildings change owner, and the House they go to.
+    fn transfer(&self) -> (InternedId, InternedId) {
+        if self.restore {
+            (self.incoming, self.selected)
+        } else {
+            (self.selected, self.incoming)
+        }
+    }
+
+    /// The next building down the source House's current list and the House
+    /// it goes to; with `restore`, only one whose original owner (`+0x2E0`)
+    /// is `selected`. `None` at the list's start.
+    #[must_use = "change_owner_with_rules the building to the House, then after_change_owner"]
+    pub(crate) fn next(
+        &mut self,
+        houses: &Houses,
+        entities: &EntityStore,
+    ) -> Option<(u64, InternedId)> {
+        let (source, destination) = self.transfer();
+        while self.index != 0 {
+            self.index -= 1;
+            let Some(id) = houses
+                .get(&source)
+                .and_then(|house| house.base_projection().buildings().get(self.index))
                 .copied()
             else {
                 continue;
             };
-            if restore
-                && self.substrate.entities.get(id).is_none_or(|entity| {
-                    entity.seldom.mind_control.house_original_owner != Some(selected)
+            if self.restore
+                && entities.get(id).is_none_or(|entity| {
+                    entity.seldom.mind_control.house_original_owner != Some(self.selected)
                 })
             {
                 continue;
             }
-            self.change_owner_with_rules(id, destination, rules, registry, frame_effects);
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                // Native writes AFTER the entire virtual ChangeOwner. The
-                // shared Techno half has already cleared its old +2E0.
-                entity.seldom.mind_control.house_original_owner = (!restore).then_some(selected);
-                entity.seldom.mind_control.house_controller = (!restore).then_some(incoming);
-            }
+            return Some((id, destination));
+        }
+        None
+    }
+
+    /// The writes to `id` after its ChangeOwner: `+0x2E0` (original owner)
+    /// and `+0x2CC` (controlling House) after a take, both cleared after a
+    /// give-back.
+    pub(crate) fn after_change_owner(&self, entities: &mut EntityStore, id: u64) {
+        if let Some(entity) = entities.get_mut(id) {
+            // Native writes AFTER the entire virtual ChangeOwner. The
+            // shared Techno half has already cleared its old +2E0.
+            entity.seldom.mind_control.house_original_owner =
+                (!self.restore).then_some(self.selected);
+            entity.seldom.mind_control.house_controller = (!self.restore).then_some(self.incoming);
         }
     }
 }
@@ -1204,6 +1251,26 @@ impl Simulation {
     }
 }
 
+/// game.exe `CaptureManagerClass::CanCapture @ 0x00467F80` / `Capture @
+/// 0x00467FF0` victim gates (RA2 Mode): different house, not
+/// `ImmuneToPsionics=`, not already controlled and not Iron-Curtained
+/// (`vt+0x32C`), with none of gamemd's `Construction`/`Selling`, bunker or
+/// `house_controller` gates.
+fn ra2_can_capture_victim(
+    controller_owner: InternedId,
+    target: &GameEntity,
+    target_obj: &ObjectType,
+    binary_frame: u32,
+) -> bool {
+    target.owner() != controller_owner
+        && !target.module_immune(MindControl, target_obj.immune_to_psionics)
+        && !target.seldom.mind_control.is_mind_controlled()
+        && !crate::sim::superweapon::invulnerability::is_invulnerable(
+            target.invulnerability.as_ref(),
+            binary_frame,
+        )
+}
+
 /// CanCapture for the live pair.
 pub(crate) fn can_capture(
     entities: &EntityStore,
@@ -1216,13 +1283,17 @@ pub(crate) fn can_capture(
     let Some(controller) = entities.get(controller_id) else {
         return false;
     };
-    let Some(controller) = CaptureControllerFacts::of(entities, interner, controller, rules) else {
-        return false;
-    };
     let Some(target) = entities.get(target_id) else {
         return false;
     };
     let Some(target_obj) = interner.object_type(target.type_ref(), rules) else {
+        return false;
+    };
+    if rules.ra2() {
+        return controller.capture_manager().is_some()
+            && ra2_can_capture_victim(controller.owner(), target, target_obj, binary_frame);
+    }
+    let Some(controller) = CaptureControllerFacts::of(entities, interner, controller, rules) else {
         return false;
     };
     can_capture_facts(
@@ -1360,6 +1431,9 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
+        if rules.ra2() {
+            return self.ra2_capture_unit(controller_id, target_id, rules, registry, frame_effects);
+        }
         if !can_capture(
             &self.substrate.entities,
             &self.interner,
@@ -2187,8 +2261,122 @@ pub(crate) fn update_disguise_ring_visibility(
 }
 
 impl Simulation {
+    /// game.exe's `CaptureManagerClass::Capture @ 0x00467FF0` (RA2 Mode):
+    /// the slot's victim goes back first, whatever follows. A Techno of
+    /// another house, not `ImmuneToPsionics=`, not controlled and not
+    /// Iron-Curtained (`vt+0x32C`) changes to the controller's house
+    /// (announce 1); a Foot leaves its team (`0x006B8FB0`), every captured
+    /// Techno takes [`Self::queue_guard_orders`] (mission 5), and a Temporal
+    /// it holds lets go. No
+    /// DecideUnitFate (no draw, no AICapture), no ring, none of gamemd's
+    /// Selling, Construction or bunker gates.
+    fn ra2_capture_unit(
+        &mut self,
+        controller_id: u64,
+        target_id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let Some(manager) = self.substrate.capture_manager(controller_id) else {
+            return false;
+        };
+        let released: Vec<_> = manager.victims().rev().collect();
+        for victim in released {
+            self.free_unit(controller_id, victim, rules, registry, frame_effects);
+        }
+        let Some(controller_owner) = self
+            .substrate
+            .entities
+            .get(controller_id)
+            .map(GameEntity::owner)
+        else {
+            return false;
+        };
+        let Some(target) = self.substrate.entities.get(target_id) else {
+            return false;
+        };
+        let Some(target_obj) = self.object_type(target.type_ref(), rules) else {
+            return false;
+        };
+        let original_owner = target.owner();
+        if !ra2_can_capture_victim(
+            controller_owner,
+            target,
+            target_obj,
+            self.session.binary_frame(),
+        ) {
+            return false;
+        }
+        let foot = target.category() != EntityCategory::Structure;
+        announce_controlled_building(
+            &self.substrate.entities,
+            &mut self.interner,
+            &self.session,
+            &mut self.sound_events,
+            &self.houses,
+            target_id,
+            controller_owner,
+            rules,
+        );
+        self.change_owner_by_mind_control(
+            target_id,
+            controller_owner,
+            rules,
+            registry,
+            frame_effects,
+        );
+        if let Some(controller) = self.substrate.entities.get_mut(controller_id) {
+            // A node's victim is a name the pointer-expiry index reads.
+            let _ = controller.note_names();
+        }
+        let node = ControlNode {
+            victim: target_id,
+            original_owner,
+            line_timer: crate::sim::timer::CdTimer::started(
+                self.session.binary_frame() as i32,
+                rules.mind_control.attack_line_frames,
+            ),
+        };
+        if self
+            .substrate
+            .update_capture_manager(controller_id, |manager| manager.nodes.push(node))
+            .is_some()
+            && let Some(target) = self.substrate.entities.get_mut(target_id)
+        {
+            target.seldom.mind_control.controller = Some(controller_id);
+        }
+        if foot {
+            leave_team(
+                self.object_placement_scope.depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                target_id,
+                false,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
+        }
+        self.queue_guard_orders(target_id, rules, frame_effects);
+        self.apply_call_follow_ups(rules, frame_effects);
+        Self::temporal_release_if_warping(
+            &mut self.substrate,
+            &mut self.houses,
+            &mut self.power_states,
+            target_id,
+            rules.ares_form(),
+        );
+        true
+    }
+
     /// `CaptureManagerClass::FreeUnit @ 0x00471FF0`: every node of `victim`,
     /// newest first. Returns false for a missing controller or manager.
+    /// game.exe's release (`0x004681E0`, RA2 Mode) only clears the victim's
+    /// controller and gives it back to its house (announce 1): no ring, no
+    /// MindClearedSound, no DecideUnitFate.
     pub(crate) fn free_unit(
         &mut self,
         controller_id: u64,
@@ -2219,6 +2407,39 @@ impl Simulation {
             .get(controller_id)
             .map(|controller| controller.owner());
         for (index, original_owner) in matches {
+            if rules.ra2() {
+                if let Some(victim) = self.substrate.entities.get_mut(victim_id) {
+                    victim.seldom.mind_control.controller = None;
+                }
+                announce_controlled_building(
+                    &self.substrate.entities,
+                    &mut self.interner,
+                    &self.session,
+                    &mut self.sound_events,
+                    &self.houses,
+                    victim_id,
+                    original_owner,
+                    rules,
+                );
+                self.change_owner_by_mind_control(
+                    victim_id,
+                    original_owner,
+                    rules,
+                    registry,
+                    frame_effects,
+                );
+                self.substrate
+                    .update_capture_manager(controller_id, |manager| {
+                        if manager
+                            .nodes
+                            .get(index)
+                            .is_some_and(|node| node.victim == victim_id)
+                        {
+                            manager.nodes.remove(index);
+                        }
+                    });
+                continue;
+            }
             // The ring goes (`vt+0xF8` UnInit), then MindClearedSound: the
             // type's own, else the global.
             if let Some(ring) = self
@@ -2764,14 +2985,222 @@ fn capture_reason(
     }
 }
 
+/// What `CaptureManagerClass::Update @ 0x00471A50` decided before its
+/// overload hit on the controller (`0x00471B04`), for
+/// [`capture_overload_aftermath`] after the hit.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OverloadHit {
+    /// The `C4Warhead=` hit, which the world caller commits
+    /// (`commit_direct_damage_receiver`).
+    pub(crate) event: crate::sim::combat::EntityDamageEvent,
+    /// The overload voice has played in this episode.
+    sound_played: bool,
+    /// The `Overload*=` row.
+    index: usize,
+    /// The controller's Location, read before the hit.
+    position: crate::sim::components::Position,
+}
+
+/// `CaptureManagerClass::Update @ 0x00471A50`, the Mastermind overload, up to
+/// its hit on the controller (`0x00471B04`), from `TechnoClass::AI_Update`
+/// (`0x006FA730`, after mission, targeting, the bomb fuse and SlaveManager,
+/// and before the IsAlive gate at `0x006FA735`). Only an infinite manager
+/// overloads. The captive count picks the `Overload*=` row; a damaging row
+/// answers its `C4Warhead=` hit on the controller. Its world caller
+/// (`update_attached_managers`) commits the hit
+/// (`commit_direct_damage_receiver`), then
+/// [`capture_overload_aftermath`] plays the overload voice once
+/// per episode and throws five spark systems.
+#[must_use = "commit_direct_damage_receiver the event, then capture_overload_aftermath"]
+pub(crate) fn capture_overload_hit(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    controller_id: u64,
+    rules: &RuleSet,
+) -> Option<OverloadHit> {
+    let table = &rules.mind_control;
+    // Only an infinite manager overloads; checking it before the
+    // effective-count lookup keeps finite managers off the size scan.
+    let infinite = substrate
+        .entities
+        .get(controller_id)
+        .and_then(|controller| controller.capture_manager())
+        .map(|manager| manager.infinite)?;
+    if !infinite {
+        return None;
+    }
+    // Phobos `GetControlledCount`: size-aware when IgnoreSize=false.
+    let effective_count =
+        capture_effective_count(&substrate.entities, interner, controller_id, rules);
+    let position = substrate
+        .entities
+        .get(controller_id)
+        .map(|entity| entity.position)?;
+    let (damage, sound_played, index) = substrate
+        .update_capture_manager(controller_id, |manager| {
+            // `0x00471A64..0x00471A6C`: this precedes the overload-check
+            // countdown's early return, so the pip also expires on quiet visits.
+            if manager.overload_pip_countdown > 0 {
+                manager.overload_pip_countdown -= 1;
+            }
+            if manager.overload_countdown > 0 {
+                manager.overload_countdown -= 1;
+                return None;
+            }
+            // `0x00471A82..0x00471AB1` reads `OverloadCount[0]` unguarded; stock
+            // authors the table.
+            let Some(&first) = table.overload_count.first() else {
+                return None;
+            };
+            let count = effective_count.unwrap_or_else(|| manager.count());
+            let mut index = 0;
+            if count > first {
+                while index + 1 < table.overload_count.len() {
+                    index += 1;
+                    if count <= table.overload_count[index] {
+                        break;
+                    }
+                }
+            }
+            manager.overload_countdown = table.overload_frames.get(index).copied().unwrap_or(0);
+            let damage = table.overload_damage.get(index).copied().unwrap_or(0);
+            if damage <= 0 {
+                // `0x00471C83`: leaving overload re-arms the voice.
+                manager.overload_sound_played = false;
+                return None;
+            }
+            // `0x00471ADF`: store ten before ReceiveDamage, including a fatal
+            // receiver. Non-damaging rows leave the earlier decrement intact.
+            manager.overload_pip_countdown = 10;
+            Some((damage, manager.overload_sound_played, index))
+        })
+        .flatten()?;
+    // 0x00471B04: `ReceiveDamage(&damage, 0, C4Warhead, NULL, 0, 0, NULL)`.
+    let warhead = interner.intern(&rules.bridge_warheads.c4_name);
+    let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
+        controller_id,
+        damage,
+        0,
+        crate::sim::combat::RAD_NO_ATTACKER,
+        None,
+        warhead,
+        crate::sim::combat::ReceiverCallFlags {
+            ignore_defenses: false,
+            arg6: false,
+        },
+    );
+    Some(OverloadHit {
+        event,
+        sound_played,
+        index,
+        position,
+    })
+}
+
+/// `CaptureManagerClass::Update @ 0x00471A50` after its overload hit on
+/// the controller (`0x00471B04`), which the world caller
+/// (`update_attached_managers`) commits between [`capture_overload_hit`]
+/// and this: the overload voice once per episode, five spark systems and
+/// a surviving controller's sideways rock, at the Location read before
+/// the hit.
+pub(crate) fn capture_overload_aftermath(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    map: &WorldMap,
+    alpha_shapes: &mut AlphaShapes,
+    controller_id: u64,
+    hit: OverloadHit,
+    rules: &RuleSet,
+) {
+    let OverloadHit {
+        sound_played,
+        index,
+        position,
+        ..
+    } = hit;
+    let location = crate::sim::movement::ground_pose::position_world_coord(&position);
+    if !sound_played {
+        if let Some(sound) = rules.mind_control.overload_sound.as_deref() {
+            sounds.emit(SimSoundEvent::voc_at(rules.sound_name(sound), &position));
+        }
+        substrate.update_capture_manager(controller_id, |manager| {
+            manager.overload_sound_played = true;
+        });
+    }
+    // 0x00471B48..0x00471C23: five `DefaultSparkSystem=` systems, each at
+    // the controller's Location offset by (second draw, first draw, +100).
+    let spark_type = rules
+        .combat_damage
+        .default_spark_system
+        .as_deref()
+        .and_then(|name| rules.ps_type_id_by_name(name));
+    for _ in 0..5 {
+        let dy = rng.next_range_i32_inclusive(-200, 200);
+        let dx = rng.next_range_i32_inclusive(-200, 200);
+        if let Some(system_type) = spark_type {
+            spawn_particle_system(
+                substrate,
+                interner,
+                terrain_objects,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                projectiles,
+                waves,
+                map.resolved_terrain.as_ref(),
+                map.smudge_grid.as_ref(),
+                alpha_shapes,
+                system_type,
+                glam::IVec3::new(
+                    location.x.wrapping_add(dx),
+                    location.y.wrapping_add(dy),
+                    location.z.wrapping_add(100),
+                ),
+                None,
+                None,
+                glam::IVec3::ZERO,
+                None,
+                rules,
+            );
+        }
+    }
+    // 0x00471C29..0x00471C78: after the receiver and all five full Spark
+    // constructors, a surviving controller above row zero replaces its
+    // sideways angular rate. These are original MOV binary32 literals,
+    // with FCHS for draws below 50, not an ApplyRocker impulse. The common
+    // Techno rocking slot already ran, so integration waits for its next
+    // visit; preserve both angles and the forward rate here.
+    let alive = substrate
+        .entities
+        .get(controller_id)
+        .is_some_and(|controller| controller.lifecycle.object_alive());
+    if index > 0 && alive {
+        let lean_left = rng.next_range_i32_inclusive(0, 100) < 50;
+        let magnitude = if index == 1 { 0x3c75_c28f } else { 0x3cf5_c28f };
+        let velocity = crate::util::native_x87::NativeF32Bits::from_bits(
+            magnitude | if lean_left { 0x8000_0000 } else { 0 },
+        );
+        substrate
+            .entities
+            .get_mut(controller_id)
+            .expect("live overload controller remains represented")
+            .rocking_mut()
+            .set_vel_sideways_native(velocity);
+    }
+}
+
+/// `CaptureManagerClass::Update @ 0x00471A50` whole, as its production world
+/// caller (`update_attached_managers`, `world::techno_ai::common_body`) runs
+/// it: [`capture_overload_hit`], the hit's commit, then
+/// [`capture_overload_aftermath`].
+#[cfg(test)]
 impl Simulation {
-    /// `CaptureManagerClass::Update @ 0x00471A50`, the Mastermind overload,
-    /// from `TechnoClass::AI_Update` (`0x006FA730`, after mission, targeting,
-    /// the bomb fuse and SlaveManager, and
-    /// before the IsAlive gate at `0x006FA735`). Only an infinite manager
-    /// overloads. The captive count picks the `Overload*=` row; a damaging row
-    /// hits the controller with `C4Warhead=`, plays the overload voice once
-    /// per episode and throws five spark systems.
     pub(crate) fn capture_manager_update(
         &mut self,
         controller_id: u64,
@@ -2779,164 +3208,29 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        let table = &rules.mind_control;
-        // Only an infinite manager overloads; checking it before the
-        // effective-count lookup keeps finite managers off the size scan.
-        let Some(infinite) = self
-            .substrate
-            .entities
-            .get(controller_id)
-            .and_then(|controller| controller.capture_manager())
-            .map(|manager| manager.infinite)
-        else {
-            return;
-        };
-        if !infinite {
-            return;
-        }
-        // Phobos `GetControlledCount`: size-aware when IgnoreSize=false.
-        let effective_count = capture_effective_count(
-            &self.substrate.entities,
-            &self.interner,
+        if let Some(hit) = capture_overload_hit(
+            &mut self.substrate,
+            &mut self.interner,
             controller_id,
             rules,
-        );
-        let Some(position) = self
-            .substrate
-            .entities
-            .get(controller_id)
-            .map(|entity| entity.position)
-        else {
-            return;
-        };
-        let Some((damage, sound_played, index)) = self
-            .substrate
-            .update_capture_manager(controller_id, |manager| {
-                // `0x00471A64..0x00471A6C`: this precedes the overload-check
-                // countdown's early return, so the pip also expires on quiet visits.
-                if manager.overload_pip_countdown > 0 {
-                    manager.overload_pip_countdown -= 1;
-                }
-                if manager.overload_countdown > 0 {
-                    manager.overload_countdown -= 1;
-                    return None;
-                }
-                // `0x00471A82..0x00471AB1` reads `OverloadCount[0]` unguarded; stock
-                // authors the table.
-                let Some(&first) = table.overload_count.first() else {
-                    return None;
-                };
-                let count = effective_count.unwrap_or_else(|| manager.count());
-                let mut index = 0;
-                if count > first {
-                    while index + 1 < table.overload_count.len() {
-                        index += 1;
-                        if count <= table.overload_count[index] {
-                            break;
-                        }
-                    }
-                }
-                manager.overload_countdown = table.overload_frames.get(index).copied().unwrap_or(0);
-                let damage = table.overload_damage.get(index).copied().unwrap_or(0);
-                if damage <= 0 {
-                    // `0x00471C83`: leaving overload re-arms the voice.
-                    manager.overload_sound_played = false;
-                    return None;
-                }
-                // `0x00471ADF`: store ten before ReceiveDamage, including a fatal
-                // receiver. Non-damaging rows leave the earlier decrement intact.
-                manager.overload_pip_countdown = 10;
-                Some((damage, manager.overload_sound_played, index))
-            })
-            .flatten()
-        else {
-            return;
-        };
-        let location = crate::sim::movement::ground_pose::position_world_coord(&position);
-        // 0x00471B04: `ReceiveDamage(&damage, 0, C4Warhead, NULL, 0, 0, NULL)`.
-        let warhead = self.interner.intern(&rules.bridge_warheads.c4_name);
-        let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
-            controller_id,
-            damage,
-            0,
-            crate::sim::combat::RAD_NO_ATTACKER,
-            None,
-            warhead,
-            crate::sim::combat::ReceiverCallFlags {
-                ignore_defenses: false,
-                arg6: false,
-            },
-        );
-        self.commit_direct_damage_receiver(rules, overlay_registry, event, frame_effects);
-        if !sound_played {
-            if let Some(sound) = rules.mind_control.overload_sound.as_deref() {
-                self.sound_events
-                    .emit(SimSoundEvent::voc_at(rules.sound_name(sound), &position));
-            }
-            self.substrate
-                .update_capture_manager(controller_id, |manager| {
-                    manager.overload_sound_played = true;
-                });
-        }
-        // 0x00471B48..0x00471C23: five `DefaultSparkSystem=` systems, each at
-        // the controller's Location offset by (second draw, first draw, +100).
-        let spark_type = rules
-            .combat_damage
-            .default_spark_system
-            .as_deref()
-            .and_then(|name| rules.ps_type_id_by_name(name));
-        for _ in 0..5 {
-            let dy = self.scenario_rng.next_range_i32_inclusive(-200, 200);
-            let dx = self.scenario_rng.next_range_i32_inclusive(-200, 200);
-            if let Some(system_type) = spark_type {
-                spawn_particle_system(
-                    &mut self.substrate,
-                    &self.interner,
-                    &mut self.terrain_objects,
-                    &mut self.native_unique_ids,
-                    &mut self.lifecycle_test_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    self.map.resolved_terrain.as_ref(),
-                    self.map.smudge_grid.as_ref(),
-                    &mut self.alpha_shapes,
-                    system_type,
-                    glam::IVec3::new(
-                        location.x.wrapping_add(dx),
-                        location.y.wrapping_add(dy),
-                        location.z.wrapping_add(100),
-                    ),
-                    None,
-                    None,
-                    glam::IVec3::ZERO,
-                    None,
-                    rules,
-                );
-            }
-        }
-        // 0x00471C29..0x00471C78: after the receiver and all five full Spark
-        // constructors, a surviving controller above row zero replaces its
-        // sideways angular rate. These are original MOV binary32 literals,
-        // with FCHS for draws below 50, not an ApplyRocker impulse. The common
-        // Techno rocking slot already ran, so integration waits for its next
-        // visit; preserve both angles and the forward rate here.
-        let alive = self
-            .substrate
-            .entities
-            .get(controller_id)
-            .is_some_and(|controller| controller.lifecycle.object_alive());
-        if index > 0 && alive {
-            let lean_left = self.scenario_rng.next_range_i32_inclusive(0, 100) < 50;
-            let magnitude = if index == 1 { 0x3c75_c28f } else { 0x3cf5_c28f };
-            let velocity = crate::util::native_x87::NativeF32Bits::from_bits(
-                magnitude | if lean_left { 0x8000_0000 } else { 0 },
+        ) {
+            self.commit_direct_damage_receiver(rules, overlay_registry, hit.event, frame_effects);
+            capture_overload_aftermath(
+                &mut self.substrate,
+                &self.interner,
+                &mut self.terrain_objects,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &self.map,
+                &mut self.alpha_shapes,
+                controller_id,
+                hit,
+                rules,
             );
-            self.substrate
-                .entities
-                .get_mut(controller_id)
-                .expect("live overload controller remains represented")
-                .rocking_mut()
-                .set_vel_sideways_native(velocity);
         }
     }
 }

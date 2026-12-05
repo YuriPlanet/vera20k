@@ -308,11 +308,10 @@ fn campaign_preparation_failure_retires_the_lease_with_shell_retry_policy() {
     );
     assets.return_from_loading(AssetManager::from_loose_root_for_test(&std::env::temp_dir()));
     let mut audio = test_audio();
-    let mut slot = None;
+    let mut loading = LoadingScreen::default();
     let mut startup = crate::app::match_runtime::startup::MatchStartup::default();
     for consume_during_preparation in [false, true] {
-        replace_loading_attempt(
-            &mut slot,
+        loading.begin(
             &mut startup,
             &mut assets,
             &mut audio,
@@ -321,7 +320,7 @@ fn campaign_preparation_failure_retires_the_lease_with_shell_retry_policy() {
         );
         // Capture disposition while the immutable campaign request is still
         // present: preparation can consume the slot before reporting failure.
-        let policy = slot.as_ref().unwrap().failure_policy();
+        let policy = loading.attempt().unwrap().failure_policy();
         assert_eq!(policy, LoadingFailurePolicy::RetryCampaignShell);
         if consume_during_preparation {
             let err = prepare_loading_session(
@@ -329,7 +328,7 @@ fn campaign_preparation_failure_retires_the_lease_with_shell_retry_policy() {
                 &mut test_audio(),
                 &mut Default::default(),
                 None,
-                slot.take().unwrap(),
+                loading.take_attempt().unwrap(),
                 true,
                 None,
                 None,
@@ -339,10 +338,10 @@ fn campaign_preparation_failure_retires_the_lease_with_shell_retry_policy() {
             assert!(err.to_string().contains("missing game config"));
         }
         assert_eq!(
-            retire_failed_loading_attempt(&mut slot, &mut startup, &mut assets, policy),
+            loading.retire_failed(&mut startup, &mut assets, policy),
             LoadingFailurePolicy::RetryCampaignShell,
         );
-        assert!(slot.is_none() && assets.is_available() && !assets.is_leased());
+        assert!(!loading.is_loading() && assets.is_available() && !assets.is_leased());
         assert!(startup.accepted().is_none());
     }
 }
@@ -392,16 +391,13 @@ fn accepted_random_map_with_starts(
 }
 
 pub(super) fn test_audio() -> crate::app::audio_runtime::AppAudioRuntime {
-    crate::app::audio_runtime::AppAudioRuntime {
-        theme: crate::audio::theme::ThemeRuntime::default(),
-        service_clock: crate::audio::arbiter::AudioServiceClock::default(),
-        music_player: None,
-        sfx_player: None,
-        launcher_audio_available: true,
-        theme_startup_suppressed: false,
-        master_groups: Default::default(),
-        restore_muted: false,
-    }
+    crate::app::audio_runtime::AppAudioRuntime::without_outputs_for_test(
+        crate::audio::theme::ThemeRuntime::default(),
+        crate::audio::theme::ThemeGates {
+            launcher_audio_available: true,
+            startup_suppressed: false,
+        },
+    )
 }
 
 #[test]

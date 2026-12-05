@@ -118,7 +118,9 @@ pub fn candidate_allowed(
     let Some(primary) = candidate.super_weapon.as_deref() else {
         return true;
     };
-    if rules.is_build_tech(&candidate.id) {
+    // game.exe's FirstBuildableFromArray (`0x004EF698..0x004EF6C1`) has no
+    // `[AI] BuildTech=` exception.
+    if !rules.ra2() && rules.is_build_tech(&candidate.id) {
         return true;
     }
     rules

@@ -597,6 +597,11 @@ impl OwnerVisibility {
         }
     }
 
+    /// Borrow the published row-major flags for presentation.
+    pub fn cell_flags(&self) -> &[u8] {
+        &self.cells
+    }
+
     /// The raw cell flags in row-major order.
     pub fn cells_raw(&self) -> Vec<u8> {
         self.cells.to_vec()
@@ -833,6 +838,13 @@ pub struct FogState {
     /// hashed, so it restarts at 0 after a load.
     #[serde(skip)]
     view_generation: u64,
+    /// A native regrowth writer ran during this scenario. The radar now
+    /// needs its retained pixel visibility instead of the current plane.
+    #[serde(skip)]
+    radar_regrowth: bool,
+    /// Full RefreshRadar requests issued by map and gap visibility writers.
+    #[serde(skip)]
+    radar_refreshes: std::collections::BTreeSet<InternedId>,
     /// Native CellClass::FoggedObjects vectors, keyed by viewer and cell. IDs
     /// may be shared across every cell in one building footprint.
     #[serde(default)]
@@ -859,6 +871,12 @@ pub struct FogState {
     /// the presentation copy leaves it empty.
     #[serde(default)]
     unit_sensor_centers: BTreeMap<u64, (u16, u16)>,
+    /// NPATCH (#2972): the sensor and disguise-detect circle each building's
+    /// opening actually stamped, keyed by its stable id. Limbo removes
+    /// exactly this owner/centre/radius pair instead of re-reading the live
+    /// owner and `CloakRadiusInCells=`. Owned by `sim::sensor_lifecycle`.
+    #[serde(default)]
+    npatch_sensor_deposits: BTreeMap<u64, crate::sim::sensor_lifecycle::BuildingSensorDeposit>,
     /// Native `CellClass+0xAC[house]` signed-word disguise-detect counters,
     /// row-major per house. Only `BuildingClass::AddDetectDisguiseAt @
     /// 0x00455A80` / `RemoveDetectDisguiseAt @ 0x00455980` write them, and
@@ -947,7 +965,7 @@ impl FogState {
             by_owner: old,
             sensors_by_house: mut old_sensors,
             disguise_detect_by_house: mut old_disguise,
-            cloaked_by_houses: mut cloaked_by_houses,
+            mut cloaked_by_houses,
             ..
         } = reuse;
         // The previous copy's whole-map arrays take the new values in place
@@ -995,6 +1013,8 @@ impl FogState {
                 .filter(mine)
                 .collect(),
             view_generation: self.view_generation,
+            radar_regrowth: self.radar_regrowth,
+            radar_refreshes: Default::default(),
             fogged_object_cells: self
                 .fogged_object_cells
                 .iter()
@@ -1111,6 +1131,26 @@ impl FogState {
         self.unit_sensor_centers.remove(&id);
     }
 
+    /// NPATCH (#2972): the circle a building's opening stamped, if any.
+    pub(crate) fn npatch_sensor_deposit(
+        &self,
+        id: u64,
+    ) -> Option<crate::sim::sensor_lifecycle::BuildingSensorDeposit> {
+        self.npatch_sensor_deposits.get(&id).copied()
+    }
+
+    pub(crate) fn set_npatch_sensor_deposit(
+        &mut self,
+        id: u64,
+        deposit: crate::sim::sensor_lifecycle::BuildingSensorDeposit,
+    ) {
+        self.npatch_sensor_deposits.insert(id, deposit);
+    }
+
+    pub(crate) fn clear_npatch_sensor_deposit(&mut self, id: u64) {
+        self.npatch_sensor_deposits.remove(&id);
+    }
+
     /// Native `CellClass+0xAC[house]` disguise-detect counters.
     pub fn disguise_detect_by_house(&self) -> &BTreeMap<InternedId, Vec<i16>> {
         &self.disguise_detect_by_house
@@ -1163,6 +1203,10 @@ impl FogState {
             self.fogged_live_objects.hash(hasher);
         }
         self.sensors_by_house.hash(hasher);
+        if !self.npatch_sensor_deposits.is_empty() {
+            b"npatch-building-sensor-deposits-v1".hash(hasher);
+            self.npatch_sensor_deposits.hash(hasher);
+        }
         // `CellClass+0xAC[house]` disguise-detect counters.
         // Behaviour-affecting like their `SensorsOfHouses` sibling above:
         // `FUN_004870F0` reads them inside `IsDisguisedTo`, which decides
@@ -1655,6 +1699,7 @@ impl FogState {
         self.note_shared_write();
         self.sensors_by_house.clear();
         self.unit_sensor_centers.clear();
+        self.npatch_sensor_deposits.clear();
         self.disguise_detect_by_house.clear();
     }
 
@@ -1985,6 +2030,22 @@ impl FogState {
     /// on every load.
     pub fn view_generation(&self) -> u64 {
         self.view_generation
+    }
+
+    pub fn radar_regrowth(&self) -> bool {
+        self.radar_regrowth
+    }
+
+    pub(crate) fn refresh_radar(&mut self, viewer: InternedId) {
+        self.radar_refreshes.insert(viewer);
+    }
+
+    pub(crate) fn has_radar_refreshes(&self) -> bool {
+        !self.radar_refreshes.is_empty()
+    }
+
+    pub(crate) fn take_radar_refreshes(&mut self) -> std::collections::BTreeSet<InternedId> {
+        std::mem::take(&mut self.radar_refreshes)
     }
 
     /// Store a recorded native `Cell+0x12C` ground byte for `owner`: its
@@ -3504,6 +3565,15 @@ pub(crate) fn apply_gap_generator_sources_with_spy_sat(
     }
 }
 
+impl GapGeneratorSource {
+    pub(crate) fn covers(self, x: i32, y: i32) -> bool {
+        let dx = i64::from(x) - i64::from(self.rx as i16);
+        let dy = i64::from(y) - i64::from(self.ry as i16);
+        let edge = i64::from(self.radius) + 1;
+        self.radius > 0 && dx * dx + dy * dy < edge * edge
+    }
+}
+
 fn gap_footprint(generator: GapGeneratorSource, width: usize, height: usize) -> Vec<usize> {
     let (cx, cy, radius) = (
         i32::from(generator.rx as i16),
@@ -3513,11 +3583,10 @@ fn gap_footprint(generator: GapGeneratorSource, width: usize, height: usize) -> 
     if radius <= 0 {
         return Vec::new();
     }
-    let threshold = (radius + 1) * (radius + 1);
     let mut cells = Vec::new();
-    for y in (cy - radius).max(0)..=(cy + radius).min(height as i32 - 1) {
-        for x in (cx - radius).max(0)..=(cx + radius).min(width as i32 - 1) {
-            if (x - cx) * (x - cx) + (y - cy) * (y - cy) < threshold {
+    for y in cy.saturating_sub(radius).max(0)..=cy.saturating_add(radius).min(height as i32 - 1) {
+        for x in cx.saturating_sub(radius).max(0)..=cx.saturating_add(radius).min(width as i32 - 1) {
+            if generator.covers(x, y) {
                 cells.push(y as usize * width + x as usize);
             }
         }
@@ -3564,6 +3633,8 @@ pub(crate) fn publish_gap_generator_event(
     // admitted269 transition, including friendly events with no hostile cells.
     fog.note_map(viewer);
     fog.whole_map_revealed_owners.remove(&viewer);
+    // Both tails issue the full RefreshRadar (6FB44B/6FB728).
+    fog.refresh_radar(viewer);
     let width = usize::from(fog.width);
     let height = usize::from(fog.height);
     if let Some(vis) = fog.by_owner.get_mut(&viewer) {

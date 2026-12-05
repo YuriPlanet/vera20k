@@ -1,5 +1,5 @@
 //! Firestorm 2.0's web burst, the Webby branch of `BulletClass::Detonate`
-//! (docs/ts-webs.md), which a detonation runs instead of area damage.
+//! (docs/en/ts-webs.md), which a detonation runs instead of area damage.
 
 use super::*;
 use crate::sim::particles::spawn::spawn_particle_in_system;

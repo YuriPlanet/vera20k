@@ -1,5 +1,5 @@
 //! LoadingCallback69AE90's borrowed service while the synchronous loader holds
-//! its LoadingSession outside Frontend. Session, UDP and progress rows retain
+//! its LoadingSession out of `LoadingScreen`. Session, UDP and progress rows retain
 //! their original owners; this view owns no transport, inbox or progress copy.
 
 use super::*;
@@ -119,7 +119,7 @@ impl<'a> LoadingNetworkService<'a> {
         //Progress may pass an unrelated queued control, but that control keeps
         //its original FIFO slot for the ordinary app reducer after this phase.
         //Do not pop it into another inbox or run UI reducers on a missing
-        //frontend.loading_session while the loader holds that same session.
+        //loading attempt while the loader holds that same session.
         for index in 0..global.queued_receive_count() {
             let Some(incoming) = global.peek_received(index) else {
                 continue;

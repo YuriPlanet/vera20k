@@ -26,24 +26,24 @@ use crate::util::time::Duration;
 const FLUSH_EVERY: u64 = 120;
 
 /// The SIM-side part of one perf row, captured at the tick's tail where the
-/// live runtime is guaranteed home. Stored on [`DiagnosticsState`](crate::app::diagnostics::state::DiagnosticsState)
-/// so the present — which may run beside a lent tick, when `home_runtime()`
-/// is `None` — can read the most recently committed tick instead of seeing
-/// an empty snapshot. This is what keeps the CSV from being ~99% blank under
+/// live runtime is guaranteed home. Kept by the [`PerfRecorder`] so the
+/// present — which may run beside a lent tick, when `home_runtime()` is
+/// `None` — can read the most recently committed tick instead of seeing an
+/// empty snapshot. This is what keeps the CSV from being ~99% blank under
 /// load.
 #[derive(Clone, Copy)]
-pub(crate) struct PerfTickSnapshot {
-    pub tick: u64,
-    pub binary_frame: u32,
-    pub objects: usize,
-    pub houses: usize,
-    pub sim: Option<(FramePhases, Duration)>,
-    pub path: Option<PathBatchStats>,
+struct PerfTickSnapshot {
+    tick: u64,
+    binary_frame: u32,
+    objects: usize,
+    houses: usize,
+    sim: Option<(FramePhases, Duration)>,
+    path: Option<PathBatchStats>,
 }
 
-/// One frame's worth of recorded values. The app gathers these (reading only
-/// snapshots and derived ledgers) and hands them to [`PerfRecorder::record`].
-pub(crate) struct PerfRow {
+/// One frame's worth of recorded values, gathered by
+/// [`PerfRecorder::record_frame`] from snapshots and derived ledgers only.
+struct PerfRow {
     pub tick: u64,
     pub binary_frame: u32,
     pub wall_ms: f64,
@@ -59,9 +59,17 @@ pub(crate) struct PerfRow {
 
 pub(crate) struct PerfRecorder {
     writer: Option<BufWriter<File>>,
+    /// The CSV is created at the first recorded frame, not at construction, so
+    /// a state that never presents a match frame (a unit test, a menu-only
+    /// session) leaves no empty file behind.
+    opened: bool,
     frames: u64,
     /// Own sampler so recording never competes with the dashboard's sampler.
     process: ProcessStatsSampler,
+    /// The latest committed tick's SIM snapshot, written at the tick tail
+    /// (runtime home) and read at present time (runtime may be lent). Keeps
+    /// the CSV's SIM columns populated while a tick is on the SIM thread.
+    last_tick: Option<PerfTickSnapshot>,
 }
 
 impl Default for PerfRecorder {
@@ -72,12 +80,61 @@ impl Default for PerfRecorder {
 
 impl PerfRecorder {
     pub(crate) fn new() -> Self {
-        let writer = Self::open().map(BufWriter::new);
         Self {
-            writer,
+            writer: None,
+            opened: false,
             frames: 0,
             process: ProcessStatsSampler::default(),
+            last_tick: None,
         }
+    }
+
+    /// Capture the committed tick's SIM snapshot. Called at the tick's tail,
+    /// where the runtime is home; the rows of the draws that follow read it.
+    pub(crate) fn note_committed_tick(&mut self, simulation: &crate::sim::world::Simulation) {
+        self.last_tick = Some(PerfTickSnapshot {
+            tick: simulation.session().tick(),
+            binary_frame: simulation.session().binary_frame(),
+            objects: simulation.entities().len(),
+            houses: simulation.houses().len(),
+            sim: simulation.frame_profile().last_frame(),
+            path: simulation.path_batch_stats(),
+        });
+    }
+
+    /// Record one presented in-game frame: its wall time, render phases and
+    /// GPU mean (from the destructive, windowed readback).
+    ///
+    /// The SIM fields come from the snapshot captured at the last committed
+    /// tick's tail, not from `home_runtime()` — while a tick is lent to the
+    /// SIM thread the runtime is away, and reading it here left ~99% of rows
+    /// blank under load. The snapshot persists across all draws of that tick
+    /// instead. It is the most recent tick, not a sum of the ticks this
+    /// picture spans: a "where the frame went" diagnostic, not a billing
+    /// ledger.
+    pub(crate) fn record_frame(&mut self, wall_ms: f64, render: RenderPhases, gpu_ms: Option<f32>) {
+        let (tick, binary_frame, objects, houses, sim, path) = match self.last_tick {
+            Some(snap) => (
+                snap.tick,
+                snap.binary_frame,
+                snap.objects,
+                snap.houses,
+                snap.sim,
+                snap.path,
+            ),
+            None => (0, 0, 0, 0, None, None),
+        };
+        self.record(PerfRow {
+            tick,
+            binary_frame,
+            wall_ms,
+            objects,
+            houses,
+            sim,
+            render: Some(render),
+            path,
+            gpu_ms,
+        });
     }
 
     fn open() -> Option<File> {
@@ -210,10 +267,14 @@ impl PerfRecorder {
         format!("{}\n", values.join(","))
     }
 
-    pub(crate) fn record(&mut self, sample: PerfRow) {
+    fn record(&mut self, sample: PerfRow) {
         // Build the row first: it mutably borrows self (process sampler). Only
         // then take the writer, so the two mutable borrows do not overlap.
         let row = self.row(sample);
+        if !self.opened {
+            self.opened = true;
+            self.writer = Self::open().map(BufWriter::new);
+        }
         let failed = match self.writer.as_mut() {
             Some(writer) => writer.write_all(row.as_bytes()).is_err(),
             None => return,
@@ -277,6 +338,13 @@ mod tests {
         assert_eq!(columns.last().copied(), Some("gpu_ms"));
     }
 
+    #[test]
+    fn a_new_recorder_creates_no_file_until_a_frame_is_recorded() {
+        let recorder = PerfRecorder::new();
+        assert!(!recorder.opened);
+        assert!(recorder.writer.is_none());
+    }
+
     fn perf_row(with_sim: bool) -> PerfRow {
         let sim = if with_sim {
             let mut phases = FramePhases::default();
@@ -302,8 +370,10 @@ mod tests {
     fn a_snapshot_row_has_populated_sim_cells_and_one_without_does_not() {
         let mut recorder = PerfRecorder {
             writer: None,
+            opened: true,
             frames: 0,
             process: ProcessStatsSampler::default(),
+            last_tick: None,
         };
         let with = recorder.row(perf_row(true));
         let cells: Vec<&str> = with.trim_end().split(',').collect();

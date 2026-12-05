@@ -5,6 +5,7 @@ use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::ares_firestorm::ares_fire_at_firestorm;
+use crate::sim::ares_firestorm::ares_inviso_firestorm;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::OccupancyGrid;
@@ -474,7 +475,26 @@ fn admit_bullet(
     // Wasm module `Launch` (RFC 0001 section 9): a flying bullet, once
     // launched; an `Inviso=` one does not fly.
     if !delivery.inviso && world.projectiles.get(bullet_id).is_some() {
-        world.module_projectile_launched(rules, bullet_id);
+        let now = world.session.binary_frame();
+        if let Some(ask) = crate::sim::ext_modules::projectiles::projectile_launch_ask(
+            &world.trigger_runtime,
+            &mut world.ext_modules,
+            &world.projectiles,
+            &world.substrate.entities,
+            &world.interner,
+            now,
+            rules,
+            bullet_id,
+        ) {
+            let decided = world.decide(rules, ask);
+            crate::sim::ext_modules::projectiles::projectile_launched(
+                &mut world.ext_modules,
+                &world.projectiles,
+                now,
+                bullet_id,
+                decided,
+            );
+        }
     }
     if delivery.inviso {
         let on_bridge = bullet.target_on_bridge;
@@ -489,7 +509,29 @@ fn admit_bullet(
         // Ares 1001A940 (hook 0x4688BD): a firestorm wall on the way burns
         // the bullet before the obstacle walk.
         let placement = if rules.ares() {
-            if world.ares_inviso_firestorm(bullet_id, placement, rules) {
+            if ares_inviso_firestorm(
+                &mut world.substrate,
+                &mut world.interner,
+                &mut world.terrain_objects,
+                &world.ore_growth_config,
+                &mut world.ore_growth_state,
+                &world.session,
+                &world.object_placement_scope,
+                &mut world.scenario_rng,
+                &mut world.native_unique_ids,
+                &mut world.lifecycle_test_events,
+                &mut world.sound_events,
+                &mut world.projectiles,
+                &mut world.waves,
+                &mut world.map,
+                &mut world.dirty_cells,
+                &world.ares_firestorm,
+                &mut world.alpha_shapes,
+                bullet_id,
+                placement,
+                rules,
+            ) {
+                world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
                 return false;
             }
             ares_inviso_obstacle(
@@ -554,7 +596,7 @@ pub(crate) fn ares_shrapnel_flak_placement(
 /// on `placement` even through a wall.
 ///
 /// Its firestorm arm, which runs first, is
-/// [`Simulation::ares_inviso_firestorm`].
+/// [`crate::sim::ares_firestorm::ares_inviso_firestorm`].
 pub(crate) fn ares_inviso_obstacle(
     occupancy: &OccupancyGrid,
     entities: &crate::sim::entity_store::EntityStore,

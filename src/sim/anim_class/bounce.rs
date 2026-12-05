@@ -14,6 +14,7 @@ use crate::sim::bounce::{BounceOutcome, BounceState};
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::houses::Houses;
+use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::LightingSources;
 use crate::sim::movement::ground_pose::deck_surface_z;
@@ -37,6 +38,7 @@ use crate::sim::world::dig_meteor_craters;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS;
 use crate::util::native_x87::{NativeF64Bits, NativeX87Error, X87Chop53};
@@ -233,14 +235,36 @@ impl Simulation {
         }
         let mut bridge_state_changed = false;
         if outcome == BounceOutcome::Bounced {
-            bridge_state_changed |= self.anim_bounce_contact(
+            if let Some((damage, warhead_ref)) = anim_bounce_contact(
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
                 id,
                 config,
                 rules,
-                overlay_registry,
-                position,
-                frame_effects,
-            );
+            ) {
+                bridge_state_changed |= self.apply_bounce_contact_damage(
+                    position,
+                    config.damage_radius,
+                    crate::sim::world::BounceContactDamage::Anim(damage),
+                    warhead_ref,
+                    rules,
+                    frame_effects,
+                );
+            }
         } else {
             // Stopped (`0x00423976`).
             destroy_anim(
@@ -305,89 +329,97 @@ impl Simulation {
         );
         Ok(Some(bridge_state_changed))
     }
+}
 
-    /// The Bounced arm of `AnimClass::ProcessBounceResult` (`0x00423981..
-    /// 0x00423A88`): `BounceAnim=` at GetCoords, then a direct
-    /// `ReceiveDamage(ftol(Damage=), AdjustForZ(distance), Warhead=)` on each
-    /// object of the landing cell's FirstObject list within `DamageRadius=`,
-    /// measured `|dx| + |dy|` from the body to the object's GetCoords.
-    pub(super) fn anim_bounce_contact(
-        &mut self,
-        id: AnimId,
-        config: &AnimTypeRuntimeConfig,
-        rules: &RuleSet,
-        _overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        position: glam::IVec3,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let coord = anim_absolute_coord(
-            &self.substrate.entities,
-            &self.substrate.anims,
-            self.map.resolved_terrain.as_ref(),
-            id,
-        );
-        if let (Some(bounce_anim), Some(coord)) = (config.bounce_anim.as_deref(), coord) {
-            spawn_named_anim(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.alpha_shapes,
-                rules,
-                bounce_anim,
-                coord,
-                0,
-                BOUNCE_CONTACT_DRAW_FLAGS,
-                0,
-            );
-        }
-        // Tiberian Sun's BounceSound= at the same coordinates, with or without
-        // a BounceAnim=, before the contact damage: Firestorm 2.0's bounce
-        // step 0x00414CE8..0x00414D0C (Sound_Effect 0x00664AE0). gamemd has
-        // no such sound.
-        if let (Some(sound), Some(coord)) = (config.bounce_sound.as_deref(), coord) {
-            self.sound_events.emit(SimSoundEvent::voc_at_world_coord(
-                rules.sound_name(sound),
-                coord,
-            ));
-        }
-        let damage = match X87Chop53::load_f64(config.damage).and_then(X87Chop53::ftol_i64) {
-            Ok(damage) => damage as i32,
-            Err(_) => return false,
-        };
-        // Ares 3.0 AnimClass_UpdateBounce_Damage (1005C410, hook 0x4239F0):
-        // a negative DamageRadius or a Damage of zero damages nothing.
-        if rules.ares() && (config.damage_radius < 0 || damage == 0 || config.warhead.is_none()) {
-            return false;
-        }
-        let warhead_ref = config
-            .warhead
-            .as_deref()
-            .map(|name| self.interner.intern(name));
-        self.apply_bounce_contact_damage(
-            position,
-            config.damage_radius,
-            crate::sim::world::BounceContactDamage::Anim(damage),
-            warhead_ref,
+/// The Bounced arm of `AnimClass::ProcessBounceResult` (`0x00423981..
+/// 0x00423A88`): `BounceAnim=` at GetCoords, then a direct
+/// `ReceiveDamage(ftol(Damage=), AdjustForZ(distance), Warhead=)` on each
+/// object of the landing cell's FirstObject list within `DamageRadius=`,
+/// measured `|dx| + |dy|` from the body to the object's GetCoords. Makes
+/// the anim (and the sound below) and answers `ftol(Damage=)` and the
+/// `Warhead=` of that damage, which the caller deals next
+/// ([`Simulation::apply_bounce_contact_damage`]); `None` damages nothing.
+#[must_use = "deal the contact damage (apply_bounce_contact_damage)"]
+pub(super) fn anim_bounce_contact(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    id: AnimId,
+    config: &AnimTypeRuntimeConfig,
+    rules: &RuleSet,
+) -> Option<(i32, Option<InternedId>)> {
+    let coord = anim_absolute_coord(
+        &substrate.entities,
+        &substrate.anims,
+        map.resolved_terrain.as_ref(),
+        id,
+    );
+    if let (Some(bounce_anim), Some(coord)) = (config.bounce_anim.as_deref(), coord) {
+        spawn_named_anim(
+            object_placement_scope.depth(),
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            &mut map.resolved_terrain,
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            dirty_cells,
+            alpha_shapes,
             rules,
-            frame_effects,
-        )
+            bounce_anim,
+            coord,
+            0,
+            BOUNCE_CONTACT_DRAW_FLAGS,
+            0,
+        );
     }
+    // Tiberian Sun's BounceSound= at the same coordinates, with or without
+    // a BounceAnim=, before the contact damage: Firestorm 2.0's bounce
+    // step 0x00414CE8..0x00414D0C (Sound_Effect 0x00664AE0). gamemd has
+    // no such sound.
+    if let (Some(sound), Some(coord)) = (config.bounce_sound.as_deref(), coord) {
+        sounds.emit(SimSoundEvent::voc_at_world_coord(
+            rules.sound_name(sound),
+            coord,
+        ));
+    }
+    let damage = match X87Chop53::load_f64(config.damage).and_then(X87Chop53::ftol_i64) {
+        Ok(damage) => damage as i32,
+        Err(_) => return None,
+    };
+    // Ares 3.0 AnimClass_UpdateBounce_Damage (1005C410, hook 0x4239F0):
+    // a negative DamageRadius or a Damage of zero damages nothing.
+    if rules.ares() && (config.damage_radius < 0 || damage == 0 || config.warhead.is_none()) {
+        return None;
+    }
+    let warhead_ref = config.warhead.as_deref().map(|name| interner.intern(name));
+    Some((damage, warhead_ref))
+}
 
+impl Simulation {
     /// The landing arm proper (`0x00423C4A..0x00423EF8`); see
     /// [`Self::anim_bounce_step`].
     pub(super) fn anim_bounce_landing(

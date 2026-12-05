@@ -1,7 +1,7 @@
 //! Locks and once-cells that two threads can both reach: the app's Main RNG
 //! cell, and caches inside state the presentation frame shares with the live
 //! world. In the threaded browser build a tick runs on a Web Worker beside
-//! the draw (docs/sim-thread.md, "The browser"), and the browser's main
+//! the draw (docs/en/sim-thread.md, "The browser"), and the browser's main
 //! thread traps when it waits on another thread. There the mutex spins on the
 //! main thread (`wasm_sync`) and the once-cell never waits
 //! ([`NeverWaitingOnceLock`]); everywhere else they are the standard

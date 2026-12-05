@@ -84,8 +84,8 @@ oracles, scripts) until steps 1 and 2 are clean.
    Report each claim as native-established, Rust-tested or unverified, with the
    addresses you read.
 5. **Integrate, but only with the user's merge authority for this author.**
-   - Steps 2 to 4 are the review; integration only proves the merge compiles.
-     Run no tests. `main` has no automatic CI, so a merge that breaks the build
+   - Steps 2 to 4 review the submitted change. Limit the integration check to
+     compilation. `main` has no automatic CI, so a merge that breaks the build
      reaches every session.
      - Read only, no build: PRs that change no Rust (docs, Python, skills, data)
        and tiny Rust changes (a few lines inside function bodies, no signature,
@@ -99,11 +99,18 @@ oracles, scripts) until steps 1 and 2 are clean.
      behind. `python <this skill>/scripts/integration_slot.py claim pr<N>` prints
      the slot's path (`<main checkout>-wt/integration-<n>`, created on first
      use). When every slot is held it exits 1 and names the holders; rerun it with
-     `--wait 3600` in the background rather than creating a worktree.
+     `--wait 3600` in the background rather than creating a worktree. A claim
+     older than 12 hours is taken over only on a clean slot whose commit a
+     branch, remote-tracking branch or tag holds; otherwise `claim` names the
+     commit and skips the slot. Leave that slot alone and show the user the
+     commit. Release the old claim (`integration_slot.py release <its owner>`)
+     only once they have saved the commit or called it abandoned.
    - In the slot, `git fetch origin main pull/<N>/head`,
      `git checkout --detach <PR head SHA>`, then merge `origin/main`.
    - Push a slot merge to the contributor's branch, and confirm the PR head
      equals the SHA you pushed.
+   - Complete the [critic review](../../../AGENTS.md#critic-review) for the
+     proposed change. Confirm the PR head after pushing any fixes.
    - Squash-merge as [Contributor attribution](#contributor-attribution) says:
      `gh pr merge <N> --squash` with an explicit `--subject`, `--body-file` and
      `--match-head-commit <actual head SHA>`. Write "Part of #N" unless the PR

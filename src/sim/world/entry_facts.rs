@@ -74,7 +74,7 @@ pub(crate) struct EntryFacts {
 }
 
 /// A copy starts empty. The facts belong to the batch in flight, and the one
-/// copy of a world, the presentation frame (docs/sim-thread.md), never
+/// copy of a world, the presentation frame (docs/en/sim-thread.md), never
 /// searches; a batch rebuilds them from its first ask.
 impl Clone for EntryFacts {
     fn clone(&self) -> Self {

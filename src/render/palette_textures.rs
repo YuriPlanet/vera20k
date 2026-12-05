@@ -73,8 +73,8 @@ impl PaletteSet {
         houses: &[HouseColorIndex],
     ) -> Self {
         Self::new_on_device(
-            &gpu.device,
-            &gpu.queue,
+            gpu.device(),
+            gpu.queue(),
             palette,
             global_palette,
             ramps,

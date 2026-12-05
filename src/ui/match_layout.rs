@@ -4,7 +4,7 @@
 //! side. Each `[Layout.Part]` section is one part of the interface and its
 //! keys the part's properties; the original interface is the built-in
 //! `veraui_default.ini`, which the mod's file and the player's own write over
-//! (`ui::match_layout_tree`). `docs/interface-layout.md` is the modder's
+//! (`ui::match_layout_tree`). `docs/en/interface-layout.md` is the modder's
 //! reference.
 //!
 //! The file is the player's own display. It never reaches the simulation and

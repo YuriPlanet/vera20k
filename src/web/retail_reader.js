@@ -1,4 +1,4 @@
-// The retail files' reader (src/web/retail_reader.rs, docs/wasm.md "Game files").
+// The retail files' reader (src/web/retail_reader.rs, docs/en/wasm.md "Game files").
 //
 // The game reads its archives synchronously, a range at a time, as the desktop
 // reads its memory maps. The page keeps the files in its origin private file

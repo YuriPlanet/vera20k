@@ -1,5 +1,5 @@
 //! Ares firestorm walls through their production owners
-//! (`docs/ares-firestorm.md`): the House firestorm's wall updates, the
+//! (`docs/en/ares-firestorm.md`): the House firestorm's wall updates, the
 //! passability and sale gates, the burns of Feet and bullets, and the line
 //! building of a placed section.
 
@@ -94,5 +94,25 @@ fn a_placed_trench_fills_the_gap_only_to_its_own_kind() {
         count(&sim),
         5,
         "another trench kind and a firestorm section"
+    );
+}
+
+/// GetImageFrameIndex (`10011DB0`, under GetCurrentFrame's hook `0x43EFB3`):
+/// an `IsTrench` building off Construction draws frame 0 at any health, not
+/// the damaged frame the ordinary frames would give it.
+#[test]
+fn a_damaged_trench_draws_its_first_frame() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let (mut sim, rules) = arena();
+    let trench = sim
+        .spawn_object("TRENCHA", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let object = rules.object("TRENCHA").unwrap();
+    let tech_level = sim.object_tech_level(object);
+    let entity = sim.substrate.entities.get_mut(trench).unwrap();
+    entity.health.set_for_test(1);
+    assert_eq!(
+        crate::sim::building_art::current_body_frame(entity, object, &rules, tech_level),
+        0
     );
 }

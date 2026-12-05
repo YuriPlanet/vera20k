@@ -861,7 +861,17 @@ fn slave_miner_kick_matches_the_original_guard_and_area_guard() {
             Some(registry()),
         )
         .unwrap()
-        .decide(|native| sim.module_harvest_cell(rules, s.master, native))
+        .decide(|native| {
+            let answer =
+                crate::sim::ext_modules::harvest_cell_ask(&sim.trigger_runtime, s.master, native)
+                    .and_then(|ask| sim.decide(rules, ask).answer);
+            crate::sim::ext_modules::harvest_cell_answer(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                native,
+                answer,
+            )
+        })
         .then(|| {
             crate::sim::slave_manager::slave_master_kick(
                 &mut sim.substrate,

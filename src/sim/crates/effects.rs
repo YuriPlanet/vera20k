@@ -21,6 +21,7 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::veterancy;
 use crate::sim::components::DriveCoord;
 use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
@@ -281,49 +282,69 @@ pub(super) fn apply_veteran_crate(
 /// same-house Techno receives `Health - Type.Strength` through
 /// `ReceiveDamage(&amount, 0, C4Warhead=, NULL, 1, 1, NULL)`. Each receiver
 /// finishes before the next live slot, collector owner, type and health read.
-pub(super) fn apply_heal_base_crate(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    collector: u64,
-    frame_effects: &mut FrameEffects<'_>,
-) {
-    let warhead = sim.interner.intern(&rules.bridge_warheads.c4_name);
-    let mut index = 0;
-    while let Some(&id) = sim.logic_order().get(index) {
-        index += 1;
-        // Non-Techno Logic members have their own stores. The native loop
-        // tests the collector's Techno bit, not the recipient's category.
-        let Some(entity) = sim.substrate.entities.get(id) else {
-            continue;
-        };
-        let Some(collector) = sim.substrate.entities.get(collector) else {
-            break;
-        };
-        if entity.owner() != collector.owner() {
-            continue;
+///
+/// The arm's world caller (`pickup_crate`) walks it: each receiver
+/// [`Self::next`] answers goes through `commit_direct_damage_receiver`
+/// before the next read.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct HealBaseWalk {
+    /// The Logic slot the walk reads next.
+    index: usize,
+    /// `[CombatDamage] C4Warhead=`.
+    warhead: InternedId,
+}
+
+impl HealBaseWalk {
+    /// The walk from the first Logic slot, with `C4Warhead=` interned.
+    #[must_use = "walk it: next, then commit_direct_damage_receiver each receiver"]
+    pub(super) fn new(interner: &mut StringInterner, rules: &RuleSet) -> Self {
+        Self {
+            index: 0,
+            warhead: interner.intern(&rules.bridge_warheads.c4_name),
         }
-        let Some(object_type) = sim.object_type(entity.type_ref(), rules) else {
-            continue;
-        };
-        let amount = entity.health.current().wrapping_sub(object_type.strength);
-        sim.commit_direct_damage_receiver(
-            rules,
-            registry,
-            crate::sim::combat::EntityDamageEvent::direct_receiver(
+    }
+
+    /// The next same-house Techno's healing receiver, read from the live
+    /// Logic vector and the world as the last receiver left them. `None` at
+    /// the vector's end or once `collector` is gone (the native loop breaks).
+    #[must_use = "commit_direct_damage_receiver the receiver"]
+    pub(super) fn next(
+        &mut self,
+        logic: &[u64],
+        entities: &EntityStore,
+        interner: &StringInterner,
+        rules: &RuleSet,
+        collector: u64,
+    ) -> Option<crate::sim::combat::EntityDamageEvent> {
+        while let Some(&id) = logic.get(self.index) {
+            self.index += 1;
+            // Non-Techno Logic members have their own stores. The native loop
+            // tests the collector's Techno bit, not the recipient's category.
+            let Some(entity) = entities.get(id) else {
+                continue;
+            };
+            let collector = entities.get(collector)?;
+            if entity.owner() != collector.owner() {
+                continue;
+            }
+            let Some(object_type) = interner.object_type(entity.type_ref(), rules) else {
+                continue;
+            };
+            let amount = entity.health.current().wrapping_sub(object_type.strength);
+            return Some(crate::sim::combat::EntityDamageEvent::direct_receiver(
                 id,
                 amount,
                 0,
                 crate::sim::combat::RAD_NO_ATTACKER,
                 None,
-                warhead,
+                self.warhead,
                 crate::sim::combat::ReceiverCallFlags {
                     ignore_defenses: true,
                     arg6: true,
                 },
-            ),
-            frame_effects,
-        );
+            ));
+        }
+        None
     }
 }
 
@@ -969,7 +990,7 @@ pub(super) fn choose_unit_crate_type<'r>(
     if chosen.is_some() {
         return chosen;
     }
-    let human = house.is_controlled_by_human(session.rule_policy());
+    let player_rules = house.uses_player_rules(session.rule_policy());
     let bases = session.game_options().bases;
     let ids = rules.type_array_ids(ObjectCategory::Vehicle);
     let eligible = |candidate: &crate::rules::object_type::ObjectType| {
@@ -978,7 +999,7 @@ pub(super) fn choose_unit_crate_type<'r>(
             .base_unit_types
             .iter()
             .any(|base| base.eq_ignore_ascii_case(&candidate.id));
-        candidate.crate_goodie && (!is_base_unit || (bases && (human || preempted)))
+        candidate.crate_goodie && (!is_base_unit || (bases && (player_rules || preempted)))
     };
     let any_eligible = ids.iter().any(|id| {
         rules

@@ -13,6 +13,83 @@ use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::retain_process_state_for_load;
 use crate::sim::world::rng_state;
 
+fn rules_with_four_sides() -> crate::rules::ruleset::RuleSet {
+    let ini = "\
+[Sides]\n\
+GDI=x\nNod=x\nThirdSide=x\nFourth=x\n";
+    let processed = crate::rules::native_processing::RulesLayerStack::new(
+        crate::rules::ini_parser::IniFile::from_str(ini),
+    )
+    .process()
+    .expect("four-Side rules parse");
+    crate::rules::ruleset::RuleSet::from_processed_rules(&processed)
+        .expect("four-Side rules projection")
+}
+
+fn rules_with_three_sides() -> crate::rules::ruleset::RuleSet {
+    let ini = "\
+[Sides]\n\
+GDI=x\nNod=x\nThirdSide=x\n";
+    let processed = crate::rules::native_processing::RulesLayerStack::new(
+        crate::rules::ini_parser::IniFile::from_str(ini),
+    )
+    .process()
+    .expect("three-Side rules parse");
+    crate::rules::ruleset::RuleSet::from_processed_rules(&processed)
+        .expect("three-Side rules projection")
+}
+
+#[test]
+fn fourth_side_save_refuses_a_house_outside_the_loaded_side_registry() {
+    use crate::sim::house_state::HouseState;
+
+    let rules = rules_with_four_sides();
+    assert_eq!(rules.allocated_sides().count(), 4);
+
+    let mut fourth = Simulation::new();
+    let owner = fourth.intern("FourthHouse");
+    fourth
+        .houses
+        .register(HouseState::new(owner, 3, None, true, 0, 1));
+    assert!(fourth.validate_side_registry_for_load(&rules).is_ok());
+
+    let stock = rules_with_three_sides();
+    assert_eq!(stock.allocated_sides().count(), 3);
+    assert!(matches!(
+        fourth.validate_side_registry_for_load(&stock),
+        Err(SnapshotRestoreError::InvalidHouseSide {
+            owner: bad_owner,
+            side: 3,
+            side_count: 3,
+        }) if bad_owner == owner
+    ));
+
+    let bytes = GameSnapshot::save(&fourth, 0, 0, "fourth-side", 0);
+    let loaded = GameSnapshot::load(&bytes).expect("fourth-side save loads");
+    let loaded_house = loaded
+        .sim
+        .houses
+        .iter()
+        .next()
+        .expect("the fourth-side house round-trips")
+        .1;
+    assert_eq!(loaded_house.side_index(), 3);
+
+    let mut broken = Simulation::new();
+    let owner = broken.intern("BrokenHouse");
+    broken
+        .houses
+        .register(HouseState::new(owner, 4, None, true, 0, 1));
+    assert!(matches!(
+        broken.validate_side_registry_for_load(&rules),
+        Err(SnapshotRestoreError::InvalidHouseSide {
+            owner: bad_owner,
+            side: 4,
+            side_count: 4,
+        }) if bad_owner == owner
+    ));
+}
+
 #[test]
 fn custom_snapshot_refuses_a_malformed_retained_rng_cursor() {
     use crate::sim::scenario_session::ScenarioGameMode;
@@ -706,6 +783,24 @@ fn current_house_is_saved_client_input_with_validated_reference() {
         sim.restore_after_snapshot_load(),
         Err(SnapshotRestoreError::InvalidCurrentHouse { owner: missing })
     );
+}
+
+/// A save holds its match's speed, which SpeedNormalize reads as a table
+/// column. A speed with no column refuses the load before anything reads it;
+/// column 7 and the 90-tick preset still load.
+#[test]
+fn a_saved_game_speed_without_a_speed_normalize_column_refuses_the_load() {
+    for (speed, refused) in [(7, false), (8, false), (9, true), (-1, true)] {
+        let mut sim = Simulation::new();
+        sim.session.game_options_mut_for_test().game_speed = speed;
+        let bytes = GameSnapshot::save(&sim, 0, 0, "game-speed", 0);
+        let mut restored = GameSnapshot::load(&bytes).expect("current schema").sim;
+        assert_eq!(
+            restored.restore_after_snapshot_load().err(),
+            refused.then_some(SnapshotRestoreError::InvalidGameSpeed { speed }),
+            "GameSpeed {speed}"
+        );
+    }
 }
 
 #[test]

@@ -209,6 +209,28 @@ impl ShpFile {
         Ok(ShpHeaders::parse(data)?.canvas)
     }
 
+    /// RA2 game.exe 42558D..42560A picks the first frame with the largest
+    /// signed rectangle area, starting with frame zero. No pixels are decoded.
+    pub(crate) fn largest_frame_from_bytes(data: &[u8]) -> i32 {
+        let Ok(headers) = ShpHeaders::parse(data) else {
+            return 0;
+        };
+        let mut largest = 0;
+        let mut largest_area = 0;
+        if (headers.frame_count as i16) < 0 {
+            return 0;
+        }
+        for (index, header) in headers.frames.iter().enumerate() {
+            let [_, _, width, height] = frame_rectangle(header);
+            let area = i32::from(width as i16) * i32::from(height as i16);
+            if area > largest_area {
+                largest_area = area;
+                largest = index as i32;
+            }
+        }
+        largest
+    }
+
     /// `SHPStruct::GetFrameBounds @ 69E7E0` sign-extends the frame header's
     /// four rectangle words. An invalid index returns the default rectangle:
     /// CRT initializer `69E070` (table slot `814A40`) zeros `B077A0..B077AC`,

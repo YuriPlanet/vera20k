@@ -31,9 +31,7 @@
 //! - The stock residuals of the parent module (stale cloud anims, missing
 //!   SHPs) apply here too.
 
-use super::{
-    APPROACHING_INTERVAL, DEBRIS_LANDS, EMPTY_CELL, StormCell, StrikeCell, cloud, has_deferment,
-};
+use super::{APPROACHING_INTERVAL, DEBRIS_LANDS, EMPTY_CELL, StormCell, StrikeCell, cloud};
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -85,14 +83,36 @@ pub(super) type AresStorm<'r> = (
     &'r crate::rules::superweapon_type::AresSuperWeaponLaunch,
 );
 
+/// The Ares Super of the instance at `slot`, while it is current.
+pub(super) fn storm_at<'r>(
+    interner: &StringInterner,
+    lightning_storm: &LightningStorm,
+    rules: &'r RuleSet,
+    slot: usize,
+) -> Option<AresStorm<'r>> {
+    let (owner, sw_type) = lightning_storm.instance(slot).ares_super?;
+    let metadata = rules.super_weapon_metadata(interner.resolve(sw_type))?;
+    Some((owner, sw_type, metadata.launch()))
+}
+
+/// The first instance whose Ares Super is current, retail globals first
+/// (VERA `LightningStormMaxConcurrent=`; natively the one storm).
+pub(super) fn current_instance<'r>(
+    interner: &StringInterner,
+    lightning_storm: &LightningStorm,
+    rules: &'r RuleSet,
+) -> Option<(usize, AresStorm<'r>)> {
+    (0..lightning_storm.instance_count()).find_map(|slot| {
+        storm_at(interner, lightning_storm, rules, slot).map(|storm| (slot, storm))
+    })
+}
+
 pub(super) fn current<'r>(
     interner: &StringInterner,
     lightning_storm: &LightningStorm,
     rules: &'r RuleSet,
 ) -> Option<AresStorm<'r>> {
-    let (owner, sw_type) = lightning_storm.ares_super?;
-    let metadata = rules.super_weapon_metadata(interner.resolve(sw_type))?;
-    Some((owner, sw_type, metadata.launch()))
+    current_instance(interner, lightning_storm, rules).map(|(_, storm)| storm)
 }
 
 /// `MapClass::CellExists` (Ares 3.0 `100363D0`), as the storm hooks look a
@@ -172,7 +192,17 @@ pub(in crate::sim::superweapon) fn ares_launch(
     else {
         return false;
     };
-    let storm = &mut *lightning_storm;
+    let cap = rules.general.lightning_storm_max_concurrent;
+    let slot = if cap <= 1 {
+        0
+    } else {
+        // The new storm's own instance; a full set refuses it before any write.
+        let Some(slot) = lightning_storm.reserve_slot(cap) else {
+            return false;
+        };
+        slot
+    };
+    let storm = lightning_storm.instance_mut(slot);
     storm.ares_super = Some((owner, sw_type));
     storm.ares_light = Some(launch.lighting());
     let general = &rules.general;
@@ -181,7 +211,7 @@ pub(in crate::sim::superweapon) fn ares_launch(
         .duration
         .unwrap_or(general.lightning_storm_duration);
     let deferment = launch.deferment().unwrap_or(general.lightning_deferment);
-    super::start(
+    super::start_on(
         playfield_bounds,
         playfield_size_height,
         interner,
@@ -196,6 +226,7 @@ pub(in crate::sim::superweapon) fn ares_launch(
         &mut *lightning_storm,
         psychic_dominator,
         rules,
+        slot,
         duration,
         deferment,
         (rx as i16, ry as i16),
@@ -206,14 +237,16 @@ pub(in crate::sim::superweapon) fn ares_launch(
 
 /// SW_LightningStorm::AbortFire (Ares 3.0 `10072AB0`), from ClickFire
 /// (10035130): a storm that rages or counts down (`0x0053A0E0`) refuses
-/// the launch; the owner's client prints `Message.Abort`.
+/// the launch; the owner's client prints `Message.Abort`. With VERA's
+/// `LightningStormMaxConcurrent=` (`cap`), once that many do.
 pub(in crate::sim::superweapon) fn ares_abort_fire(
     sounds: &mut FrameChannel<SimSoundEvent>,
     lightning_storm: &LightningStorm,
     owner: InternedId,
     sw_type: InternedId,
+    cap: i32,
 ) -> bool {
-    if !has_deferment(lightning_storm) {
+    if lightning_storm.count_occupied() < cap {
         return false;
     }
     sounds.emit(SimSoundEvent::AresSuperWeaponAborted { owner, sw_type });
@@ -251,6 +284,7 @@ pub(super) fn start(
     lightning_storm: &mut LightningStorm,
     psychic_dominator: &PsychicDominatorState,
     rules: &RuleSet,
+    slot: usize,
     (super_owner, sw_type, launch): AresStorm<'_>,
     duration: i32,
     deferment: i32,
@@ -267,7 +301,7 @@ pub(super) fn start(
             cell = (x as i16, y as i16);
         }
     }
-    let storm = &mut *lightning_storm;
+    let storm = lightning_storm.instance_mut(slot);
     storm.cell = cell;
     storm.owner = owner;
     if storm.active {
@@ -281,7 +315,7 @@ pub(super) fn start(
         return;
     }
     let frame = session.binary_frame();
-    let storm = &mut *lightning_storm;
+    let storm = lightning_storm.instance_mut(slot);
     storm.start_frame = frame as i32;
     storm.active = true;
 
@@ -354,11 +388,13 @@ pub(super) fn start(
 pub(super) fn process_lists(
     sim: &mut Simulation,
     rules: &RuleSet,
+    slot: usize,
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
     let mut bridge_changed = false;
-    let manifesting = std::mem::take(&mut sim.lightning_storm.clouds_manifesting);
+    let manifesting =
+        std::mem::take(&mut sim.lightning_storm.instance_mut(slot).clouds_manifesting);
     let mut kept = Vec::with_capacity(manifesting.len());
     for anim in manifesting {
         match cloud(
@@ -371,16 +407,16 @@ pub(super) fn process_lists(
         ) {
             Some((stage, frames, coords)) if stage >= frames / 2 => {
                 bridge_changed |=
-                    super::ground_strike(sim, rules, overlay_registry, coords, frame_effects);
+                    super::ground_strike(sim, rules, slot, overlay_registry, coords, frame_effects);
             }
             Some(_) => kept.push(anim),
             None => {}
         }
     }
-    sim.lightning_storm.clouds_manifesting = kept;
+    sim.lightning_storm.instance_mut(slot).clouds_manifesting = kept;
 
-    if sim.lightning_storm.clouds_present.is_empty() {
-        let storm = &mut sim.lightning_storm;
+    if sim.lightning_storm.instance(slot).clouds_present.is_empty() {
+        let storm = sim.lightning_storm.instance_mut(slot);
         if storm.time_to_end {
             if storm.active {
                 storm.active = false;
@@ -395,10 +431,10 @@ pub(super) fn process_lists(
                     &sim.psychic_dominator,
                 );
             }
-            sim.lightning_storm.time_to_end = false;
+            sim.lightning_storm.instance_mut(slot).time_to_end = false;
         }
     } else {
-        let present = std::mem::take(&mut sim.lightning_storm.clouds_present);
+        let present = std::mem::take(&mut sim.lightning_storm.instance_mut(slot).clouds_present);
         let present = present
             .into_iter()
             .filter(|&anim| {
@@ -413,7 +449,7 @@ pub(super) fn process_lists(
                 .is_some_and(|(stage, frames, _)| stage < frames.wrapping_sub(1))
             })
             .collect();
-        sim.lightning_storm.clouds_present = present;
+        sim.lightning_storm.instance_mut(slot).clouds_present = present;
     }
     bridge_changed
 }
@@ -456,20 +492,22 @@ pub(super) fn process(
     psychic_dominator: &PsychicDominatorState,
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
+    slot: usize,
     storm: AresStorm<'_>,
 ) {
     let (super_owner, sw_type, launch) = storm;
     let lightning = launch.lightning();
     let general = &rules.general;
-    let cell = lightning_storm.cell;
+    let cell = lightning_storm.instance(slot).cell;
     let frame = session.binary_frame() as i32;
-    let state = &mut *lightning_storm;
+    let state = lightning_storm.instance_mut(slot);
     if !state.active || state.time_to_end {
         if state.deferment > 0 {
             state.deferment -= 1;
             if state.deferment == 0 {
                 let (duration, owner) = (state.duration, state.owner);
-                super::start(
+                // A countdown resumes on its own instance.
+                super::start_on(
                     playfield_bounds,
                     playfield_size_height,
                     &*interner,
@@ -484,6 +522,7 @@ pub(super) fn process(
                     &mut *lightning_storm,
                     psychic_dominator,
                     rules,
+                    slot,
                     duration,
                     0,
                     cell,
@@ -506,7 +545,7 @@ pub(super) fn process(
     }
     let hit_delay = lightning.hit_delay.unwrap_or(general.lightning_hit_delay);
     if hit_delay > 0 && frame % hit_delay == 0 {
-        super::create_cloud_bolt(
+        super::create_cloud_bolt_on(
             object_placement_scope_depth,
             &mut *substrate,
             &mut *interner,
@@ -528,6 +567,7 @@ pub(super) fn process(
             &mut *lightning_storm,
             &mut *alpha_shapes,
             rules,
+            slot,
             cell,
         );
     }
@@ -557,6 +597,7 @@ pub(super) fn process(
             &mut *lightning_storm,
             &mut *alpha_shapes,
             rules,
+            slot,
             launch,
             cell,
         );
@@ -592,6 +633,7 @@ fn scatter(
     lightning_storm: &mut LightningStorm,
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
+    slot: usize,
     launch: &crate::rules::superweapon_type::AresSuperWeaponLaunch,
     centre: (i16, i16),
 ) {
@@ -616,7 +658,7 @@ fn scatter(
             &*interner,
             &mut *rng,
             resolved_terrain.as_ref(),
-            &*lightning_storm,
+            lightning_storm.instance(slot),
             rules,
             launch.lightning(),
             centre,
@@ -624,7 +666,7 @@ fn scatter(
             circle.then_some(range),
         );
         if cell != EMPTY_CELL {
-            super::create_cloud_bolt(
+            super::create_cloud_bolt_on(
                 object_placement_scope_depth,
                 substrate,
                 interner,
@@ -646,6 +688,7 @@ fn scatter(
                 lightning_storm,
                 alpha_shapes,
                 rules,
+                slot,
                 cell,
             );
             return;
@@ -760,6 +803,7 @@ pub(super) fn create_cloud_bolt(
     lightning_storm: &mut LightningStorm,
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
+    slot: usize,
     (_, _, launch): AresStorm<'_>,
     cell: (i16, i16),
 ) {
@@ -819,7 +863,7 @@ pub(super) fn create_cloud_bolt(
         name,
         coords,
     ) {
-        let storm = &mut *lightning_storm;
+        let storm = lightning_storm.instance_mut(slot);
         storm.clouds_manifesting.push(anim);
         storm.clouds_present.push(anim);
     }

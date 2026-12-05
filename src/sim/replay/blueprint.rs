@@ -239,7 +239,11 @@ impl MatchStartBlueprint {
         Ok(())
     }
 
-    pub(super) fn launch_descriptor(&self, map_file: &str) -> Result<MatchLaunchDescriptor> {
+    pub(super) fn launch_descriptor(
+        &self,
+        map_file: &str,
+        vera_commander_slots: &[u8],
+    ) -> Result<MatchLaunchDescriptor> {
         self.validate()?;
         let facts = self
             .slot_facts()
@@ -266,14 +270,18 @@ impl MatchStartBlueprint {
             options,
         );
         session.ai_player_count = facts.options.ai_players;
+        session.previous_vera_slots = session
+            .opponents
+            .iter()
+            .map(|opponent| opponent.raw_slot_index)
+            .filter(|slot| !vera_commander_slots.contains(slot))
+            .collect();
         session.retain_recorded_house_roster(facts.constructor_roster.clone());
         let mut launch = MatchLaunchDescriptor::from_resolved(session)
             .map_err(anyhow::Error::msg)
             .context("invalid replay launch")?
+            .with_rule_policy(self.admitted.rule_policy())
             .with_control_grants(self.admitted.control_grants().to_vec());
-        if !self.admitted.has_stock_rule_policy() {
-            launch = launch.with_rule_policy(self.admitted.rule_policy());
-        }
         if facts.quick_coop_starts {
             launch = launch.with_quick_coop_starts();
         }

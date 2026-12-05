@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::map::lighting::CellLightGrid;
@@ -463,10 +463,13 @@ pub(crate) fn build_bridge_shadow_instances_inner(
 
 pub(crate) fn build_bridge_shadow_instances(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    settings: &RetailOptionsProfile,
     out: &mut Vec<SpriteInstance>,
 ) {
     let Some(sim) = match_state
@@ -496,20 +499,20 @@ pub(crate) fn build_bridge_shadow_instances(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let zoom = match_state.input.zoom_level.max(f32::EPSILON);
     let (sw, sh) = (width as f32 / zoom, height as f32 / zoom);
     let window = bridge_shadow_window(terrain, atlas.shadow_extent(), cam_x, cam_y, sw, sh);
     // Translucent fog: the shadow sweep is a second overlay pass, so it needs
     // the same wall-cell concealment as the body sweep.
-    let concealment = (platform.translucent_fog_enabled() && !match_state.sandbox_full_visibility)
+    let concealment = (config.translucent_fog_enabled() && !match_state.sandbox_full_visibility)
         .then(|| {
             (
                 crate::app::input::commands::preferred_local_owner_name(match_state)
                     .as_deref()
                     .and_then(|name| sim.interner().get(name)),
-                crate::app::state::active_overlay_registry(frontend, match_state),
+                overlay_registry,
                 sim.session().game_options().fog_of_war,
             )
         });
@@ -545,9 +548,8 @@ pub(crate) fn build_bridge_shadow_instances(
             &match_state.match_presentation.overlay_names,
             entries,
             sim.overlay_grid(),
-            crate::app::state::active_overlay_registry(frontend, match_state),
-            crate::app::state::active_rules(frontend, match_state)
-                .map(|rules| (rules, sim.interner())),
+            overlay_registry,
+            rules.map(|rules| (rules, sim.interner())),
             origin_y,
             world_height,
             cam_x,

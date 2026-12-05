@@ -1,5 +1,5 @@
 //! Tiberian Sun's Ion Cannon superweapon, `Type=IonCannon`
-//! (docs/ts-ion-cannon.md), a VERA feature ported from Firestorm 2.0
+//! (docs/en/ts-ion-cannon.md), a VERA feature ported from Firestorm 2.0
 //! GAME.EXE. gamemd kept the blast (IonBlastClass, `sim::world::ion_blast`)
 //! and dropped the superweapon, so only a rules or map INI that lists a type
 //! of it in `[SuperWeaponTypes]` switches it on; retail RULESMD.INI's

@@ -1,7 +1,7 @@
 # Ares building SuperAnim selection
 
 This mechanism adds the installed Ares building-animation path, which every
-build takes in a game that ships `ares.mix` ([Ares](../../docs/ares.md)).
+build takes in a game that ships `ares.mix` ([Ares](../../docs/en/ares.md)).
 The original retail path still compares the Super Type enum with the building's
 primary definition index. Ares replaces that loop; changing the retail comparison
 would be an incorrect stock fix.

@@ -4,14 +4,15 @@
 use serde_json::json;
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 
-use super::cncnet::{ExternalLaunchReport, ExternalMatchResult};
+use super::cncnet::ExternalLaunchReport;
+use super::external_launch::{ExternalLaunch, ExternalMatchResult};
 use super::{App, AppState, Instant};
 
 impl App {
     /// Snapshot before the existing teardown clears clocks, map identity and
     /// network membership. Reading the score snapshot spends no Scenario RNG.
     pub(super) fn browser_match_ended(
-        frontend: &crate::app::frontend::state::FrontendState,
+        external_launch: &ExternalLaunch,
         match_state: &crate::app::match_runtime::state::MatchState,
         fallback: ExternalMatchResult,
     ) {
@@ -25,7 +26,8 @@ impl App {
                 .and_then(|owner| sim.interner().get(owner))
                 .and_then(|owner| sim.ready_outcome_for_owner(owner))
         });
-        let result = Self::match_result(frontend)
+        let result = external_launch
+            .result()
             .or_else(|| {
                 outcome.map(|outcome| match outcome.kind {
                     crate::sim::house_state::HouseOutcomeKind::Victory => ExternalMatchResult::Won,
@@ -33,9 +35,9 @@ impl App {
                 })
             })
             .unwrap_or(fallback);
-        let mut report = if frontend.external_launch {
+        let mut report = if external_launch.is_external() {
             Self::external_launch_report(
-                Some(frontend),
+                Some(external_launch),
                 Some(&match_state.network_quality),
                 None,
                 None,
@@ -45,7 +47,7 @@ impl App {
             report.network_quality = match_state.network_quality.report();
             report
         };
-        if !frontend.external_launch {
+        if !external_launch.is_external() {
             report.frames = sim.map_or(0, |sim| sim.session().binary_frame());
             report.duration_seconds = f64::from(
                 match_state
@@ -79,7 +81,7 @@ impl App {
     /// Stop accepting game input while the established online cleanup owners
     /// finish. Only then deliver the report and immediately exit winit.
     pub(super) fn poll_browser_exit(state: &mut AppState, event_loop: &ActiveEventLoop) -> bool {
-        if !state.frontend.browser_exit_pending {
+        if !state.exit.browser_exit_pending() {
             return false;
         }
         let deadline = crate::app::shell_wol::poll(state);
@@ -92,7 +94,7 @@ impl App {
             return true;
         }
         let report = Self::external_launch_report(
-            Some(&state.frontend),
+            Some(&state.external_launch),
             Some(&state.match_state.network_quality),
             None,
             None,
@@ -111,9 +113,8 @@ impl App {
             .or_else(|| {
                 self.state.as_ref().and_then(|state| {
                     state
-                        .frontend
-                        .external_launch_error
-                        .as_deref()
+                        .external_launch
+                        .error()
                         .or(state.frontend.main_menu_shell_error.as_deref())
                 })
             })
@@ -121,15 +122,15 @@ impl App {
         crate::web::request_exit(error.as_deref());
         if let Some(state) = self.state.as_mut() {
             Self::browser_match_ended(
-                &state.frontend,
+                &state.external_launch,
                 &state.match_state,
                 ExternalMatchResult::Quit,
             );
             // A direct window/error exit may bypass external-launch cleanup.
             // Deliver any retained report before the terminal notification.
-            if state.frontend.external_launch {
+            if state.external_launch.is_external() {
                 let report = Self::external_launch_report(
-                    Some(&state.frontend),
+                    Some(&state.external_launch),
                     Some(&state.match_state.network_quality),
                     error.as_deref(),
                     None,

@@ -559,14 +559,15 @@ enum TubeTurn {
     Inactive,
     /// The object moved along its tube.
     Moved,
-    /// A Unit at its tube's end found the exit Cell taken
-    /// ([`Simulation::tube_exit_blocked`]).
+    /// A Unit at its tube's end found the exit Cell taken: the blocked exit
+    /// [`Simulation::tube_object_turn`] runs.
     Blocked,
     /// A Unit stands at its tube's end with the exit Cell free
     /// ([`Simulation::unit_tube_exit`]).
     UnitExit,
-    /// An infantryman stands at its tube's end
-    /// ([`Simulation::infantry_tube_exit`]).
+    /// An infantryman stands at its tube's end: admitted
+    /// ([`infantry_tube_exit_admission`]), its exit is
+    /// [`Simulation::infantry_tube_exit`], otherwise the blocked one.
     InfantryExit,
 }
 
@@ -647,10 +648,11 @@ fn tick_active_tube_object(
 }
 
 /// The tube's end (Unit `0x00735E36`, Infantry `0x0051B798`). An
-/// infantryman's exit is [`Simulation::infantry_tube_exit`]. A Unit's is
-/// [`Simulation::unit_tube_exit`] unless any object on the ground list
-/// (`+0xE4`) of the Cell holding the Location blocks it
-/// (`0x00735E5F..0x00735E6E`, [`Simulation::tube_exit_blocked`]).
+/// infantryman's exit asks its Cell first ([`infantry_tube_exit_admission`]).
+/// A Unit's is [`Simulation::unit_tube_exit`] unless any object on the ground
+/// list (`+0xE4`) of the Cell holding the Location blocks it
+/// (`0x00735E5F..0x00735E6E`): then it takes the blocked exit
+/// [`Simulation::tube_object_turn`] runs.
 fn tube_end(entity: &GameEntity, occupancy: &OccupancyGrid) -> TubeTurn {
     if entity.category() == EntityCategory::Infantry {
         return TubeTurn::InfantryExit;
@@ -663,6 +665,83 @@ fn tube_end(entity: &GameEntity, occupancy: &OccupancyGrid) -> TubeTurn {
     } else {
         TubeTurn::UnitExit
     }
+}
+
+/// An infantryman's tube exit its Cell admits
+/// ([`infantry_tube_exit_admission`]): the Location and the Cell holding it,
+/// as the admission read them.
+#[derive(Debug, Clone, Copy)]
+struct AdmittedTubeExit {
+    location: DriveCoord,
+    at: (u16, u16),
+}
+
+/// The admission of `InfantryClass` TubeMovement's exit
+/// (`0x0051B798..0x0051BAA8`), once the last step put the infantryman at its
+/// target: it asks its own `Can_Enter_Cell` (`+0x1AC`) at the Cell holding
+/// its Location (`0x0051B7BE`), with direction -1, height 0, no previous cell
+/// and mode 1 (`0x0051B7C3..0x0051B7D8`).
+///
+/// Answers the admitted exit, which [`Simulation::infantry_tube_exit`]
+/// takes. Refused (`None`), [`Simulation::tube_object_turn`] runs the blocked
+/// exit: it scatters the stationary Units and Infantry there, sets the
+/// infantryman's speed to 0 and it stays in the tube. It draws no RNG and
+/// takes every owner shared; its canonical cell queries stamp the shared
+/// off-map Dummy on a miss, as every `Get_CellClass` port does.
+fn infantry_tube_exit_admission(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    id: u64,
+    rules: &RuleSet,
+) -> Result<Option<AdmittedTubeExit>, String> {
+    let terrain = resolved_terrain.ok_or("Infantry tube exit requires map cells")?;
+    let actor = substrate.entities.get(id).ok_or("retired tube mover")?;
+    let location = ground_pose::position_world_coord(&actor.position);
+    let at = (actor.position.rx(), actor.position.ry());
+    let cell = NativeCellQuery::canonical(terrain).lookup_world(location.x, location.y);
+    let args = InfantryEntryArgs {
+        direction: -1,
+        height: 0,
+        previous_cell: None,
+    };
+    if foot_can_enter(
+        playfield_bounds,
+        object_placement_scope_depth,
+        &substrate.occupancy,
+        &substrate.raw_cell_occupation,
+        &substrate.entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        cell,
+        args,
+        rules,
+    )? != 0
+    {
+        return Ok(None);
+    }
+    Ok(Some(AdmittedTubeExit { location, at }))
 }
 
 /// What one active tube object turn did ([`Simulation::tube_object_turn`]).
@@ -683,6 +762,11 @@ impl Simulation {
     /// facing; Infantry `0x0051BA9B`, last). No locomotor Process runs: one
     /// the exit calls (the Infantry self-Scatter's, `0x0051D478`) is the
     /// locomotor's alone and reads no tube.
+    ///
+    /// An infantryman's exit asks its Cell first
+    /// ([`infantry_tube_exit_admission`]). One its Cell refuses, and a Unit's
+    /// whose Cell is taken ([`tube_end`]), is the blocked exit, whose
+    /// Scatters this function makes.
     ///
     /// The owed destination setter ([`crate::sim::movement::track_path::complete_pending_order`])
     /// runs first, as at a Process entry.
@@ -721,12 +805,80 @@ impl Simulation {
             rules,
             &self.interner,
         );
-        let exit = match step {
-            TubeTurn::Inactive => return Ok(turn),
-            TubeTurn::Moved => Ok(false),
-            TubeTurn::Blocked => self.tube_exit_blocked(id, rules, registry, effects),
-            TubeTurn::UnitExit => self.unit_tube_exit(id, rules, registry, effects),
-            TubeTurn::InfantryExit => self.infantry_tube_exit(id, rules, registry, effects),
+        let exit = 'exit: {
+            let admitted = match step {
+                TubeTurn::Inactive => return Ok(turn),
+                TubeTurn::Moved => break 'exit Ok(false),
+                TubeTurn::UnitExit => {
+                    break 'exit self.unit_tube_exit(id, rules, registry, effects);
+                }
+                TubeTurn::Blocked => None,
+                TubeTurn::InfantryExit => match infantry_tube_exit_admission(
+                    self.playfield_bounds(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.fog,
+                    &self.house_alliances,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    id,
+                    rules,
+                ) {
+                    Ok(admitted) => admitted,
+                    Err(cause) => break 'exit Err(cause),
+                },
+            };
+            if let Some(admitted) = admitted {
+                break 'exit self.infantry_tube_exit(id, admitted, rules, registry, effects);
+            }
+            // A tube exit its Cell refuses. Each Unit or Infantry on the ground list (`+0xE4`)
+            // of the Cell holding the Location whose locomotor is not moving
+            // ([`tube_exit_scatters`]) takes `Scatter(null, 1, 1)`: the list is copied first
+            // and each copy tested as the loop reaches it (Unit `0x00735E74..0x00735F62`,
+            // Infantry `0x0051B7E6..0x0051B8F4`). A Scatter error ends the exit there. Then the
+            // object's speed becomes 0 (Unit `0x00735F6A`, Infantry `0x0051B8FC`) and it stays
+            // in the tube, to try again on its next turn. The exit answers whether an Infantry
+            // Scatter's immediate Process changed bridge state.
+            let occupants = self
+                .substrate
+                .entities
+                .get(id)
+                .and_then(|actor| {
+                    self.substrate
+                        .occupancy
+                        .get(actor.position.rx(), actor.position.ry())
+                })
+                .map_or_else(Vec::new, |cell| cell.snapshot_layer(MovementLayer::Ground));
+            let mut bridge_state_changed = false;
+            for blocker in occupants {
+                if self
+                    .substrate
+                    .entities
+                    .get(blocker)
+                    .is_some_and(tube_exit_scatters)
+                {
+                    match self.scatter(
+                        blocker,
+                        None,
+                        ScatterFlags::new(true, true),
+                        rules,
+                        registry,
+                        effects,
+                    ) {
+                        Ok(changed) => bridge_state_changed |= changed,
+                        Err(cause) => break 'exit Err(cause),
+                    }
+                }
+            }
+            stop_blocked_mover(&mut self.substrate.entities, id);
+            Ok(bridge_state_changed)
         };
         turn.movement.movers_total = 1;
         turn.bridge_state_changed = exit.map_err(|cause| {
@@ -749,55 +901,6 @@ impl Simulation {
             id,
         );
         Ok(turn)
-    }
-
-    /// A tube exit its Cell refuses. Each Unit or Infantry on the ground
-    /// list (`+0xE4`) of the Cell holding the Location whose locomotor is not
-    /// moving ([`tube_exit_scatters`]) takes `Scatter(null, 1, 1)`: the list
-    /// is copied first and each copy tested as the loop reaches it (Unit
-    /// `0x00735E74..0x00735F62`, Infantry `0x0051B7E6..0x0051B8F4`). Then the
-    /// object's speed becomes 0 (Unit `0x00735F6A`, Infantry `0x0051B8FC`)
-    /// and it stays in the tube, to try again on its next turn.
-    ///
-    /// Answers whether an Infantry Scatter's immediate Process changed bridge
-    /// state.
-    fn tube_exit_blocked(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, String> {
-        let occupants = self
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|actor| {
-                self.substrate
-                    .occupancy
-                    .get(actor.position.rx(), actor.position.ry())
-            })
-            .map_or_else(Vec::new, |cell| cell.snapshot_layer(MovementLayer::Ground));
-        let mut bridge_state_changed = false;
-        for blocker in occupants {
-            if self
-                .substrate
-                .entities
-                .get(blocker)
-                .is_some_and(tube_exit_scatters)
-            {
-                bridge_state_changed |= self.scatter(
-                    blocker,
-                    None,
-                    ScatterFlags::new(true, true),
-                    rules,
-                    registry,
-                    effects,
-                )?;
-            }
-        }
-        stop_blocked_mover(&mut self.substrate.entities, id);
-        Ok(bridge_state_changed)
     }
 
     /// `UnitClass` TubeMovement's exit (`0x00735FA1..0x007360AA`), once the
@@ -927,25 +1030,18 @@ impl Simulation {
     }
 
     /// `InfantryClass` TubeMovement's exit (`0x0051B798..0x0051BAA8`), once
-    /// the last step put the infantryman at its target. It asks its own
-    /// `Can_Enter_Cell` (`+0x1AC`) at the Cell holding its Location
-    /// (`0x0051B7BE`), with direction -1, height 0, no previous cell and
-    /// mode 1 (`0x0051B7C3..0x0051B7D8`).
-    ///
-    /// - Refused, it scatters the stationary Units and Infantry there, sets
-    ///   its own speed to 0 and stays in the tube
-    ///   ([`Self::tube_exit_blocked`]).
-    /// - Admitted, PlaceInfantryInCell (`0x00481180`, `0x0051B967`) picks a
-    ///   spot on the Cell's ground plane, and SetLocation (`0x0051B99C`)
-    ///   puts it there at the floor (`0x00578080`, `0x0051B98A`). Then come
-    ///   the locomotor's Force_Immediate_Destination(null) (`0x0051B9F4`)
-    ///   and Stop_Movement_Animation (`0x0051BA16`), Mark(DOWN)
-    ///   (`0x0051BA22`) and the raw receiver (vt+0xF0, `0x0051BA45`). A
-    ///   NavCom naming the Cell scatters the infantryman itself
-    ///   (`0x0051BA4B..0x0051BA6F`); otherwise its speed becomes 1
-    ///   (`0x0051BA81`). Last, it leaves the tube (`+0x684 = -1`,
-    ///   `0x0051BA8D`), latches `+0x68B` (`0x0051BA94`) and runs
-    ///   Per_Cell_Process(2) (`0x0051BA9B`).
+    /// the last step put the infantryman at its target and the Cell holding
+    /// its Location admitted it ([`infantry_tube_exit_admission`]).
+    /// PlaceInfantryInCell (`0x00481180`, `0x0051B967`) picks a spot on the
+    /// Cell's ground plane, and SetLocation (`0x0051B99C`) puts it there at
+    /// the floor (`0x00578080`, `0x0051B98A`). Then come the locomotor's
+    /// Force_Immediate_Destination(null) (`0x0051B9F4`) and
+    /// Stop_Movement_Animation (`0x0051BA16`), Mark(DOWN) (`0x0051BA22`) and
+    /// the raw receiver (vt+0xF0, `0x0051BA45`). A NavCom naming the Cell
+    /// scatters the infantryman itself (`0x0051BA4B..0x0051BA6F`); otherwise
+    /// its speed becomes 1 (`0x0051BA81`). Last, it leaves the tube
+    /// (`+0x684 = -1`, `0x0051BA8D`), latches `+0x68B` (`0x0051BA94`) and
+    /// runs Per_Cell_Process(2) (`0x0051BA9B`).
     ///
     /// The exit does not test PlaceInfantryInCell's answer. Without a spot
     /// it answers the zeroed coordinate at `0x0089E778` (`0x004812EC`,
@@ -962,54 +1058,12 @@ impl Simulation {
     fn infantry_tube_exit(
         &mut self,
         id: u64,
+        admitted: AdmittedTubeExit,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
-        let terrain = self
-            .map
-            .resolved_terrain
-            .as_ref()
-            .ok_or("Infantry tube exit requires map cells")?;
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("retired tube mover")?;
-        let location = ground_pose::position_world_coord(&actor.position);
-        let at = (actor.position.rx(), actor.position.ry());
-        let cell = NativeCellQuery::canonical(terrain).lookup_world(location.x, location.y);
-        let args = InfantryEntryArgs {
-            direction: -1,
-            height: 0,
-            previous_cell: None,
-        };
-        if foot_can_enter(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.fog,
-            &self.house_alliances,
-            &self.team_script_vm,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            id,
-            cell,
-            args,
-            rules,
-        )? != 0
-        {
-            return self.tube_exit_blocked(id, rules, registry, effects);
-        }
-
+        let AdmittedTubeExit { location, at } = admitted;
         let out = Self::place_infantry_in_ground_cell(
             &self.interner,
             &mut self.scenario_rng,

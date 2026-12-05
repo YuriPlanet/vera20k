@@ -374,8 +374,11 @@ mod tests {
         // This is the corpus's supplied font prior, not a retail raster
         // claim: its original GetTextWidth433ED0 measures fifteen W glyphs,
         // each width8 with spacing1, and the declared cell height17.
-        let mut font = crate::render::bit_font::tests::make_test_font(&[(b'W' as u16, 8)], 4);
-        font.cell_height = 17;
+        let font = crate::render::bit_font::tests::make_test_font_with_cells(
+            &[(b'W' as u16, 8)],
+            4,
+            [17, crate::render::bit_font::BITMAP_ROWS, 1],
+        );
         for row in rows {
             let pair = |name: &str| {
                 [

@@ -36,6 +36,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::{SuperWeaponKind, SuperWeaponType};
+use crate::sim::ext_modules::raise_module_super_weapon_launched;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
@@ -366,6 +367,7 @@ impl Simulation {
                 sw_type_id,
                 sw,
                 ares,
+                rules.general.lightning_storm_max_concurrent,
             ) || !super::money::admit(
                 &mut self.sound_events,
                 &self.houses,
@@ -548,13 +550,17 @@ fn click_fire(
             );
             // Wasm module `SuperWeaponLaunched` (RFC 0001 appendix 4.3).
             if launched_by.is_some() {
-                sim.raise_module_super_weapon_launched(
+                raise_module_super_weapon_launched(
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.interner,
+                    &sim.houses,
+                    &sim.trigger_runtime,
                     rules,
-                    frame_effects,
                     owner,
                     sw_type_id,
                     cell,
                 );
+                sim.apply_call_follow_ups(rules, frame_effects);
             }
             // Launch reaches the common SWTypeExt::Launch10032ED0 for a new
             // type here too. Its money step never settles: Fire_SW refuses a
@@ -611,6 +617,7 @@ fn click_fire(
             sw_type_id,
             sw,
             ares,
+            rules.general.lightning_storm_max_concurrent,
         )
     {
         return false;
@@ -650,7 +657,17 @@ fn click_fire(
     // Wasm module `SuperWeaponLaunched` (RFC 0001 appendix 4.3), after
     // SuperClass::Launch (`0x006CC390`).
     if launched_by.is_some() {
-        sim.raise_module_super_weapon_launched(rules, frame_effects, owner, sw_type_id, cell);
+        raise_module_super_weapon_launched(
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.houses,
+            &sim.trigger_runtime,
+            rules,
+            owner,
+            sw_type_id,
+            cell,
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     // Installed Ares SWTypeExt::Launch10032ED0 calls Activate first and only
     // reaches money10032FDF after success. In particular a HunterSeeker with
@@ -747,6 +764,7 @@ fn click_fire_admission(
     sw_type_id: InternedId,
     sw: &SuperWeaponType,
     ares: bool,
+    lightning_capacity: i32,
 ) -> bool {
     if sw.use_charge_drain {
         return false;
@@ -764,10 +782,14 @@ fn click_fire_admission(
             lightning_storm,
             owner,
             sw_type_id,
+            lightning_capacity,
         );
     }
+    // `LightningStorm::HasDeferment @ 0x0053A0E0`: refused while a storm
+    // rages or counts down; under VERA's `LightningStormMaxConcurrent=`, once
+    // that many do.
     if sw.kind == SuperWeaponKind::LightningStorm
-        && super::lightning_storm::has_deferment(lightning_storm)
+        && lightning_storm.count_occupied() >= lightning_capacity
     {
         sounds.emit(SimSoundEvent::LightningStormRefused { owner });
         return false;
@@ -868,7 +890,7 @@ fn launch(
                 frame_effects,
             ),
             SuperWeaponKind::MultiMissile => {
-                super::nuke::ares_launch(sim, rules, owner, sw_type_id, sw, (rx, ry))
+                super::nuke::ares_launch(sim, rules, owner, sw_type_id, sw, (rx, ry), frame_effects)
             }
             SuperWeaponKind::PsychicReveal => {
                 super::psychic_reveal::ares_launch(
@@ -915,14 +937,15 @@ fn launch(
             }
             SuperWeaponKind::SpyPlane => {
                 super::spy_plane::ares_launch(
-                    sim,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.super_weapons,
                     rules,
                     owner,
                     sw_type_id,
                     sw,
                     (rx, ry),
-                    frame_effects,
                 );
+                sim.apply_call_follow_ups(rules, frame_effects);
                 true
             }
             SuperWeaponKind::LightningStorm => super::lightning_storm::ares_launch(
@@ -947,15 +970,27 @@ fn launch(
                 (rx, ry),
             ),
             SuperWeaponKind::ParaDrop | SuperWeaponKind::AmerParaDrop => {
-                super::paradrop::ares_launch(
-                    sim,
+                let activated = super::paradrop::ares_launch(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.houses,
+                    &sim.map,
+                    &sim.super_weapons,
+                    sim.session.binary_frame(),
                     rules,
                     owner,
                     sw_type_id,
                     sw,
                     (rx, ry),
-                    frame_effects,
-                )
+                );
+                sim.apply_call_follow_ups(rules, frame_effects);
+                activated
             }
             SuperWeaponKind::GeneticConverter => {
                 super::genetic_converter::ares_launch(
@@ -1229,27 +1264,49 @@ fn launch(
         }
         SuperWeaponKind::ParaDrop => {
             super::paradrop::launch(
-                sim,
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.terrain_objects,
+                &mut sim.sound_events,
+                &sim.houses,
+                &sim.map,
+                &sim.super_weapons,
+                sim.session.binary_frame(),
                 rules,
                 owner,
                 rx,
                 ry,
                 ParaDropKind::Generic,
                 sw_type_id,
-                frame_effects,
             );
+            sim.apply_call_follow_ups(rules, frame_effects);
         }
         SuperWeaponKind::AmerParaDrop => {
             super::paradrop::launch(
-                sim,
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.terrain_objects,
+                &mut sim.sound_events,
+                &sim.houses,
+                &sim.map,
+                &sim.super_weapons,
+                sim.session.binary_frame(),
                 rules,
                 owner,
                 rx,
                 ry,
                 ParaDropKind::American,
                 sw_type_id,
-                frame_effects,
             );
+            sim.apply_call_follow_ups(rules, frame_effects);
         }
         SuperWeaponKind::ChronoSphere => {
             super::chronosphere::launch_source(
@@ -1322,7 +1379,16 @@ fn launch(
             );
         }
         SuperWeaponKind::SpyPlane => {
-            super::spy_plane::launch(sim, rules, owner, sw_type_id, (rx, ry), frame_effects);
+            super::spy_plane::launch(
+                &mut sim.substrate.call_follow_ups,
+                &mut sim.sound_events,
+                &sim.map,
+                rules,
+                owner,
+                sw_type_id,
+                (rx, ry),
+            );
+            sim.apply_call_follow_ups(rules, frame_effects);
         }
         // VERA's Tiberian Sun type: Firestorm 2.0 SuperClass::Place case 3
         // (0x60BE21), in every game, Ares or not.
@@ -1338,30 +1404,72 @@ fn launch(
             );
         }
         SuperWeaponKind::GenericWarhead => {
-            let activated = super::generic_warhead::launch(
-                sim,
+            // GenericWarhead.cpp::Activate: the aim, its DamageArea, then the
+            // detonation; a refused aim reports no Ares activation.
+            let Some(blast) = super::generic_warhead::aim(
+                &sim.substrate.entities,
+                &mut sim.interner,
+                &sim.session,
+                &sim.houses,
+                &sim.map,
+                &sim.power_states,
+                &sim.super_weapons,
                 rules,
                 owner,
                 sw,
                 (rx, ry),
+            ) else {
+                return None;
+            };
+            let receipt = crate::sim::combat::world_receiver::apply_area_damage(
+                sim,
+                rules,
                 overlay_registry,
+                blast.impact,
+                blast.damage,
+                blast.warhead,
+                true,
+                (blast.source, Some(owner), blast.warhead_ref),
                 frame_effects,
             );
-            if activated {
-                super::finish_ares_launch(
-                    &sim.interner,
-                    &mut sim.sound_events,
-                    &mut sim.houses,
-                    sim.map.resolved_terrain.as_ref(),
-                    &mut sim.super_weapons,
-                    sim.session.binary_frame(),
-                    rules,
-                    owner,
-                    sw_type_id,
-                    (rx, ry),
-                );
-            }
-            return activated.then_some(LaunchRoute::Ares);
+            super::generic_warhead::detonate(
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.combat_light_requests,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.houses,
+                &sim.effect_anims,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &sim.lightning_storm,
+                &mut sim.alpha_shapes,
+                rules,
+                &blast,
+                receipt.crit_active,
+            );
+            super::finish_ares_launch(
+                &sim.interner,
+                &mut sim.sound_events,
+                &mut sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                &mut sim.super_weapons,
+                sim.session.binary_frame(),
+                rules,
+                owner,
+                sw_type_id,
+                (rx, ry),
+            );
+            return Some(LaunchRoute::Ares);
         }
         SuperWeaponKind::Protect => {
             super::protect::launch(sim, rules, owner, sw_type_id, sw, (rx, ry), frame_effects);
@@ -1431,13 +1539,12 @@ fn launch(
                 .get(&owner)
                 .is_some_and(|house| house.is_controlled_by_human(sim.session.rule_policy()));
             super::firewall::activate(
-                sim,
-                rules,
+                &mut sim.substrate.call_follow_ups,
                 owner,
                 is_player,
-                overlay_registry,
-                frame_effects,
+                overlay_registry.is_some(),
             );
+            sim.apply_call_follow_ups(rules, frame_effects);
             super::finish_ares_launch(
                 &sim.interner,
                 &mut sim.sound_events,
@@ -1525,7 +1632,8 @@ fn alert_super_weapon_defense(
         return;
     }
     let base = house.base_origin();
-    let probability = house.difficulty_value(&rules.general.ai_super_defense_probability);
+    // VERA improvement: VERA AI's own chance (docs/en/vera-ai.md).
+    let probability = house.difficulty_value(house.ai_rules(rules).ai_super_defense_probability());
     let first_yard = house.build_const_order().first().copied();
     let terrain = resolved_terrain.as_ref();
     let cell_coords = |(x, y): (u16, u16)| {

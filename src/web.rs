@@ -163,7 +163,7 @@ fn wake() {
     });
 }
 
-/// docs/spawn.md "Scripted leave and resign": leave the running multiplayer
+/// docs/en/spawn.md "Scripted leave and resign": leave the running multiplayer
 /// launch as the abort box's Leave does (on the score screen: Continue).
 /// The request waits while the match loads or an outcome is being shown.
 #[wasm_bindgen]
@@ -171,7 +171,7 @@ pub fn spawn_leave() -> Result<(), JsValue> {
     request_spawn_action(crate::app::SpawnAction::Leave)
 }
 
-/// docs/spawn.md "Scripted leave and resign": resign the running multiplayer
+/// docs/en/spawn.md "Scripted leave and resign": resign the running multiplayer
 /// launch as the abort box's Observe does (the local House is destroyed and
 /// the player keeps watching); ignored when the box offers no Observe.
 #[wasm_bindgen]
@@ -301,7 +301,7 @@ pub fn mount_retail(files: js_sys::Array) -> js_sys::Promise {
 }
 
 /// Directory standing in for the desktop launcher's cwd: spawn.ini and the
-/// client map beside it (docs/spawn.md).
+/// client map beside it (docs/en/spawn.md).
 const SPAWN_DIRECTORY: &str = "/spawn";
 
 /// Import a file an external launch references, such as its client map.
@@ -674,7 +674,7 @@ fn read_spawn(
         .map_err(|error| JsValue::from_str(&format!("{error:#}")))
 }
 
-/// docs/spawn.md "Version": the same JSON line as desktop `vera20k --version`
+/// docs/en/spawn.md "Version": the same JSON line as desktop `vera20k --version`
 /// (the build's `version` and `build_identity`). It needs no retail files and
 /// no running engine.
 #[wasm_bindgen]
@@ -683,7 +683,7 @@ pub fn version() -> String {
         .expect("a version report serializes")
 }
 
-/// docs/spawn.md "Probe": the same report as desktop `vera20k --probe`, as a
+/// docs/en/spawn.md "Probe": the same report as desktop `vera20k --probe`, as a
 /// JSON string, from the retail files mounted with `mount_retail` and, when
 /// `map_name` is given, the launch file imported with `import_spawn_file`.
 /// It needs no running engine: call it before `start_game`/`start_spawn` or
@@ -715,14 +715,14 @@ pub fn probe(map_name: Option<String>) -> Result<String, JsValue> {
         crate::app::mods::launch_mod(&config.paths, None)
             .map_err(|message| JsValue::from_str(&message))?,
         // The Ares setting the browser's VERA.INI holds, as its start reads it.
-        profile.ares,
-        profile.kratos,
+        profile.ares(),
+        profile.kratos(),
     )
     .map_err(error)?;
     serde_json::to_string(&report).map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
-/// docs/spawn.md "Random maps": the random map a share code (`VR1-…`) or
+/// docs/en/spawn.md "Random maps": the random map a share code (`VR1-…`) or
 /// `.SED` text describes, made from the retail files mounted with
 /// `mount_retail` (never a mod), as `{ report, bytes }`: `report` is the JSON
 /// line desktop `vera20k --generate-map` prints, `bytes` the map file. It

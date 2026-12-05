@@ -130,6 +130,7 @@ fn a_primary_airstrike_warhead_refuses_an_ineligible_target() {
     let error = FireSubject {
         occupancy: &sim.substrate.occupancy,
         entities: &sim.substrate.entities,
+        bombs: &sim.bombs,
         voxel_anims: &sim.substrate.voxel_anims,
         interner: &sim.interner,
         terrain_objects: &sim.terrain_objects,

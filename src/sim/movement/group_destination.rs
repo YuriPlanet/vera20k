@@ -3,8 +3,10 @@
 //! Active `gamemd.exe` does not spread a selected group in radial rings.  For
 //! each consecutive equal-action/equal-target run, `0x0064CDA0` resolves the
 //! FootClass members, chooses the member nearest the group's 3D centroid as an
-//! anchor, sorts by 3D distance from that anchor, and probes six cells along
-//! each member's anchor-relative direction.
+//! anchor, sorts by 3D distance from that anchor, gives the first the clicked
+//! cell, and probes six cells along each other member's anchor-relative
+//! direction. Members in an assigned member's source cell, the first's
+//! included, take its destination unprobed.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -112,9 +114,18 @@ where
     let mut assigned = vec![false; members.len()];
     let mut reserved_cells = BTreeSet::new();
 
+    // The first member keeps the clicked cell unprobed and reserves it
+    // (`0x0064D229` falls through for n == 0), then jumps (`0x0064D251`) into
+    // the same-cell scan every member's assignment ends with.
     let first_index = sorted_indices[0];
     assigned[first_index] = true;
     reserved_cells.insert(clicked_target);
+    assign_cell_mates(
+        &source_members[&members[first_index].source_cell],
+        clicked_target,
+        &mut destinations,
+        &mut assigned,
+    );
 
     for sorted_position in 1..sorted_indices.len() {
         let member_index = sorted_indices[sorted_position];
@@ -180,16 +191,12 @@ where
         destinations[member_index] = chosen;
         assigned[member_index] = true;
         reserved_cells.insert(chosen);
-
-        // Members whose source-cell virtual returns the same cell receive the
-        // same destination. This is the native reason grouped infantry can
-        // share a cell; there is no category-based "three infantry" rule here.
-        for &later_index in &source_members[&member.source_cell] {
-            if !assigned[later_index] {
-                destinations[later_index] = chosen;
-                assigned[later_index] = true;
-            }
-        }
+        assign_cell_mates(
+            &source_members[&member.source_cell],
+            chosen,
+            &mut destinations,
+            &mut assigned,
+        );
     }
 
     members
@@ -200,6 +207,26 @@ where
             destination: destinations[index],
         })
         .collect()
+}
+
+/// The same-cell scan that ends every member's assignment, the first's
+/// included (`0x0064D76B..0x0064D889`, comparing the source-cell virtual
+/// `vt+0x1B8` at `0x0064D7B9..0x0064D7CA`): each member not yet assigned
+/// whose source cell is this member's takes the same destination unprobed.
+/// This is the native reason grouped infantry can share a cell; there is no
+/// category-based "three infantry" rule here.
+fn assign_cell_mates(
+    cell_mates: &[usize],
+    destination: (i16, i16),
+    destinations: &mut [(i16, i16)],
+    assigned: &mut [bool],
+) {
+    for &index in cell_mates {
+        if !assigned[index] {
+            destinations[index] = destination;
+            assigned[index] = true;
+        }
+    }
 }
 
 fn centroid_3d(members: &[GroupDestinationMember]) -> [i32; 3] {
@@ -294,13 +321,18 @@ mod tests {
             .map(|index| GroupDestinationMember {
                 command_index: index,
                 entity_id: index as u64,
-                coord: [115_329, 115_329, 0],
+                coord: [115_200, 115_200, 0],
                 source_cell: (450, 450),
                 navigation_cell: (450, 450),
             })
             .collect::<Vec<_>>();
-        members.last_mut().unwrap().coord = [115_328, 115_328, 0];
-        assert_eq!(centroid_3d(&members), [115_328, 115_328, 0]);
+        // The anchor stands alone in its cell, so the next member in distance
+        // order probes rather than sharing the anchor's clicked cell.
+        let anchor = members.last_mut().unwrap();
+        anchor.coord = [115_199, 115_199, 0];
+        anchor.source_cell = (449, 449);
+        anchor.navigation_cell = (449, 449);
+        assert_eq!(centroid_3d(&members), [115_199, 115_199, 0]);
         let mut first_probe = None;
         let assigned = distribute_group_destinations((460, 460), &members, |member, _| {
             first_probe.get_or_insert(member.command_index);
@@ -310,7 +342,12 @@ mod tests {
         // smaller distance, as a distance*1000+index key would allow.
         assert_eq!(first_probe, Some(0));
         assert_eq!(assigned.len(), members.len());
-        assert!(assigned.iter().all(|entry| entry.destination == (460, 460)));
+        assert_eq!(assigned[19_999].destination, (460, 460));
+        assert!(
+            assigned[..19_999]
+                .iter()
+                .all(|entry| entry.destination == (461, 461))
+        );
     }
 
     #[test]
@@ -404,5 +441,31 @@ mod tests {
         assert_eq!(assignments[1].destination, (21, 20));
         assert_eq!(assignments[2].destination, (21, 20));
         assert!(!evaluated_ids.contains(&12));
+    }
+
+    /// The first sorted member takes the clicked cell and jumps (`0x0064D251`)
+    /// into the same-cell scan every member runs (`0x0064D76B..0x0064D889`):
+    /// a cell-mate already heading east shares that cell without probing, so
+    /// the next member's ray is not pushed a cell further out.
+    #[test]
+    fn the_first_members_cell_mates_take_the_clicked_cell_unprobed() {
+        let mut heading_east = member(1, 11, (10, 10));
+        heading_east.coord[0] -= 64;
+        heading_east.navigation_cell = (11, 10);
+        let members = [
+            member(0, 10, (10, 10)),
+            heading_east,
+            member(2, 12, (12, 10)),
+        ];
+        let mut evaluated_ids = Vec::new();
+
+        let assignments = distribute_group_destinations((20, 20), &members, |member, _| {
+            evaluated_ids.push(member.entity_id);
+            CLEAR
+        });
+
+        assert_eq!(assignments[1].destination, (20, 20));
+        assert_eq!(assignments[2].destination, (21, 20));
+        assert_eq!(evaluated_ids, [12]);
     }
 }

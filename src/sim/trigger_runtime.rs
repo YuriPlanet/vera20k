@@ -116,8 +116,7 @@ pub enum TriggerEffect {
         index: i32,
         pause_simulation: bool,
     },
-    /// Execute10's5BF260 full-screen movie. The app's existing movie owner
-    /// suspends its scenario visit and resumes that same session afterwards.
+    /// Full-screen movie in the running scenario, resolved and serviced by the client.
     FullscreenMovie {
         index: i32,
     },
@@ -175,7 +174,7 @@ enum DefinitionReference {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-struct RuntimeAction {
+pub(crate) struct RuntimeAction {
     entry: ActionEntry,
     reference: Option<DefinitionReference>,
     /// Original Read6DD5B0 materializes +90 once, including Vox753250.
@@ -348,6 +347,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::world::house_by_country_index;
 pub(crate) use actions::talk_bubble_set_object_and_frame;
+pub(crate) use ares::KillDriverPasses;
 pub(crate) use ares::raise_ares_super_event;
 #[cfg(test)]
 use definitions::event_classification;
@@ -472,6 +472,8 @@ pub struct TriggerRuntime {
     spring_depth: usize,
     #[serde(skip)]
     spring_actions_left: usize,
+    #[serde(skip)]
+    movie: dispatch::MovieDispatch,
     #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
     fixture_difficulty: Option<i32>,
@@ -913,7 +915,7 @@ pub(crate) enum TeamTagOrder {
 /// actor and packed Cell alongside the live Trigger. Direct TAction controls
 /// may deliberately supply no live instance.
 #[derive(Clone, Copy)]
-struct TriggerActionContext {
+pub(crate) struct TriggerActionContext {
     live_index: Option<usize>,
     incoming_house: Option<crate::sim::intern::InternedId>,
     input: TagEventInput,

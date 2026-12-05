@@ -30,6 +30,7 @@ impl Simulation {
         &self.building_upgrade_art_names
     }
 
+    #[cfg(test)]
     pub(crate) fn set_building_upgrade_art_name(
         &mut self,
         type_id: InternedId,

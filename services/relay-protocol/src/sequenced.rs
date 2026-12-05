@@ -235,7 +235,7 @@ pub struct OrderingCertificate {
     pub pacing: CertificatePacing,
     /// `VO2C` only: the relay orders this match although it has one source,
     /// a person who watches AI play, so that others can watch it too
-    /// (docs/Networking.md, Watching). See [`Self::relay_orders`].
+    /// (docs/en/Networking.md, Watching). See [`Self::relay_orders`].
     pub ordered_alone: bool,
 }
 
@@ -2658,9 +2658,10 @@ impl OrderingRoom {
         (0..MAX_PEERS)
             .filter(|&source| {
                 self.active & self.local & (1 << source) != 0
-                    && self.sources[usize::from(source)]
-                        .pace
-                        .is_some_and(|report| report.named_behind)
+                    && self
+                        .sources
+                        .get(usize::from(source))
+                        .is_some_and(|state| state.pace.is_some_and(|report| report.named_behind))
             })
             .fold(0, |mask, source| mask | 1 << source)
     }

@@ -606,6 +606,16 @@ pub(crate) struct CloakStore {
     records: BTreeMap<u64, CloakRuntime>,
 }
 
+impl CloakStore {
+    pub(crate) fn records(&self) -> &BTreeMap<u64, CloakRuntime> {
+        &self.records
+    }
+
+    pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, CloakRuntime>) {
+        self.records = records;
+    }
+}
+
 impl ObjectSubstrate {
     pub(crate) fn cloak(&self, id: u64) -> Option<&CloakRuntime> {
         self.cloaks
@@ -676,16 +686,6 @@ impl ObjectSubstrate {
         {
             self.cloaks.records.insert(id, cloak);
         }
-    }
-
-    pub(crate) fn rebuild_cloaks(&mut self) {
-        self.cloaks.records = self
-            .entities
-            .iter_sorted()
-            .filter_map(|(id, entity)| entity.cloak().copied().map(|cloak| (id, cloak)))
-            .collect();
-        #[cfg(debug_assertions)]
-        self.debug_assert_cloaks();
     }
 
     pub(crate) fn remove_cloak(&mut self, id: u64) {
@@ -1424,6 +1424,48 @@ pub(in crate::sim) mod mirage_tests;
 #[cfg(all(test, tests_sim_c_g))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloak_table_owns_writes_and_clears_the_entity_cache() {
+        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
+        let id = sim
+            .construct_object_limbo_at_height(
+                "ENGINEER",
+                "Americans",
+                15,
+                15,
+                0,
+                0,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .unwrap();
+        sim.substrate
+            .install_cloak_record(id, CloakRuntime::new(10));
+        sim.substrate.update_cloak(id, |cloak| {
+            cloak.set_state_for_test(2);
+            cloak.set_depth_for_test(7);
+        });
+        let cached = sim
+            .substrate
+            .entities
+            .get(id)
+            .and_then(|entity| entity.cloak())
+            .expect("derived cache");
+        assert_eq!(cached.state(), 2);
+        assert_eq!(cached.depth(), 7);
+        assert_eq!(sim.substrate.cloak(id), Some(cached));
+
+        sim.substrate.remove_cloak(id);
+        assert!(sim.substrate.cloak(id).is_none());
+        assert!(
+            sim.substrate
+                .entities
+                .get(id)
+                .and_then(|entity| entity.cloak())
+                .is_none()
+        );
+    }
 
     #[test]
     fn install_cloak_state_applies_fully_cloaked_to_a_new_runtime() {

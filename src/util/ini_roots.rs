@@ -104,6 +104,21 @@ impl Default for IniRoots {
 }
 
 impl IniRoots {
+    pub fn with_gameplay_files(&self, rules: &str, art: &str, ai: &str) -> Self {
+        Self {
+            rules: rules.into(),
+            art: art.into(),
+            ai: ai.into(),
+            ..self.clone()
+        }
+    }
+
+    /// Rebind only the three gameplay roots supplied by an official YR release.
+    pub fn with_official_gameplay_files(&self) -> Self {
+        let retail = Self::default();
+        self.with_gameplay_files(retail.rules(), retail.art(), retail.ai())
+    }
+
     /// The original Red Alert 2 roots, all read from `ra2.mix -> local.mix`.
     /// RA2 predates the `MD` suffix: its theater control files are bare
     /// `SNOW.INI`/`URBAN.INI`, hence the empty theater suffix. The map catalog

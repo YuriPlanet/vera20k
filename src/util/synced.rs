@@ -1,5 +1,5 @@
 //! Large state the presentation copy of the world keeps in step with the live
-//! world by copying only what changed (docs/sim-thread.md).
+//! world by copying only what changed (docs/en/sim-thread.md).
 //!
 //! Drawing reads its own copy of the world, never the live one: the live
 //! world and the copy share no storage. A copy of the whole terrain each tick

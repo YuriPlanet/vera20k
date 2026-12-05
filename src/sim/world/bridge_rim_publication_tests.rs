@@ -179,12 +179,7 @@ fn bridge_rim_stock_damage_events_match_original_body_perpendicular_and_cleanup(
                             .level,
                     );
             sim.dirty_cells.clear_radar_for_test();
-            let collapsed = apply_bridge_damage_events_with_overlay_registry(
-                &mut sim,
-                &rules,
-                &[damage],
-                &mut crate::sim::world::FrameEffects::default(),
-            );
+            let collapsed = apply_bridge_damage_events(&mut sim, &rules, &[damage]);
             let calls = hit["calls"].as_array().unwrap();
             assert_eq!(
                 collapsed,
@@ -310,12 +305,7 @@ fn bridge_rim_middle_section_fallout_and_restored_navigation() {
                         .unwrap()
                         .level,
                 );
-        apply_bridge_damage_events_with_overlay_registry(
-            &mut sim,
-            &rules,
-            &[damage],
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        apply_bridge_damage_events(&mut sim, &rules, &[damage]);
         let alive = sim
             .substrate
             .entities
@@ -465,12 +455,7 @@ fn rim_hit_raises(sim: &mut Simulation, rules: &RuleSet, coord: (u16, u16)) -> V
                     .level,
             );
     clear_tag_dispatch_trace_for_test(&mut sim.trigger_runtime);
-    apply_bridge_damage_events_with_overlay_registry(
-        sim,
-        rules,
-        &[damage],
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    apply_bridge_damage_events(sim, rules, &[damage]);
     tag_dispatch_trace_for_test(&sim.trigger_runtime)
         .iter()
         .filter(|(_, kind)| *kind == 31)

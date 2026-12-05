@@ -81,7 +81,7 @@ pub enum SuperWeaponKind {
     /// `DropPod.Types` units around the cell in drop pods
     /// (`sim::superweapon::drop_pod`).
     DropPod,
-    /// Tiberian Sun `Type=IonCannon` (docs/ts-ion-cannon.md), a VERA feature:
+    /// Tiberian Sun `Type=IonCannon` (docs/en/ts-ion-cannon.md), a VERA feature:
     /// Firestorm 2.0's name list (0x70FED4, index 3) holds it and gamemd's
     /// does not. Retail RULESMD.INI keeps Tiberian Sun's `[IonCannonSpecial]`
     /// with this Type but lists it in no `[SuperWeaponTypes]`, so only a mod

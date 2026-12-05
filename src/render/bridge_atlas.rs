@@ -146,7 +146,7 @@ pub fn build_bridge_atlas(
             .flags_by_name(name)
             .cloned()
             .unwrap_or_default();
-        // VERA-only (docs/picture-model-art.md): a type whose art declares
+        // VERA-only (docs/en/picture-model-art.md): a type whose art declares
         // `Picture=` takes its bridge body and shadow frames from the
         // picture, by the SHP's frame rules; its SHP is never opened.
         if let Some((section, decl)) = any_picture
@@ -226,7 +226,7 @@ pub fn build_bridge_atlas(
     // Cell47F64B uses its recorded BuildingType's image, independently of
     // the overlay image whose rectangle admits the outer Tactical sweep.
     let mut loaded_rubble = HashSet::new();
-    // VERA-only (docs/picture-model-art.md): the declared body pictures,
+    // VERA-only (docs/en/picture-model-art.md): the declared body pictures,
     // decoded side by side.
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let mut rubble_pictures =
@@ -262,7 +262,7 @@ pub fn build_bridge_atlas(
         if !loaded_rubble.insert(key.clone()) {
             continue;
         }
-        // VERA-only (docs/picture-model-art.md): a declared body picture's
+        // VERA-only (docs/en/picture-model-art.md): a declared body picture's
         // physical shadow frame (0x0045F1D0's count/2 + 3) is the stencil;
         // its SHP is never opened.
         if art.picture.is_some() {
@@ -327,7 +327,7 @@ fn shadow_stencil_to_rgba(stencil: &[u8]) -> Vec<u8> {
     rgba
 }
 
-/// VERA-only (docs/picture-model-art.md): a picture shadow stencil's RGBA
+/// VERA-only (docs/en/picture-model-art.md): a picture shadow stencil's RGBA
 /// preview, [`shadow_stencil_to_rgba`]'s.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn picture_stencil_to_rgba(stencil: &[u8]) -> Vec<u8> {
@@ -405,7 +405,7 @@ fn render_bridge_sprite(
     })
 }
 
-/// VERA-only (docs/picture-model-art.md): [`render_bridge_sprite`]'s body
+/// VERA-only (docs/en/picture-model-art.md): [`render_bridge_sprite`]'s body
 /// and shadow frames of overlay `name` from a declared picture: every frame
 /// as a whole-canvas body for a high bridge, and the shadow stencils of the
 /// raw states, frame `count/2 + state` (crate data 0 only).
@@ -659,7 +659,7 @@ impl BridgeSprites {
         self.packed.push(sprite);
     }
 
-    /// Picture sprites (docs/picture-model-art.md), each drawn from a packed
+    /// Picture sprites (docs/en/picture-model-art.md), each drawn from a packed
     /// picture sprite of the same texels when there is one.
     fn extend(&mut self, sprites: impl IntoIterator<Item = RenderedBridge>) {
         for sprite in sprites {

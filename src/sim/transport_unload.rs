@@ -19,6 +19,7 @@ use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::is_carryall;
 use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_tunnel::ares_tunnel_type;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -47,7 +48,7 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::passenger::{
     DepartureFailure, DepartureRoute, depart_cargo_head, exit_cell_position,
-    reveal_unloaded_passenger,
+    release_unloading_passenger,
 };
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::passability::LandType;
@@ -62,7 +63,9 @@ use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::terrain_cell_level;
 use crate::sim::world::unlimbo_class_entry;
-use crate::sim::world::{FrameEffects, PlacementEvidence, SimSoundEvent, Simulation};
+use crate::sim::world::{
+    FrameEffects, PlacementEvidence, SimSoundEvent, Simulation, UninitContext,
+};
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::direction_tables::{dir_from_facing16, round_facing16_to_8};
 
@@ -110,7 +113,7 @@ const WAIT_MOVING_FRAMES: i32 = 10;
 /// `ftol([Unload] Rate × 900) + RandomRanged(0, 2)` on the Scenario stream
 /// (`Random__RandomRanged` at `0x0073E2B0` on `*(0x00A8B230)+0x218`). The
 /// base is computed FIRST and consumes no RNG; the draw follows.
-fn unload_epilogue(
+pub(crate) fn unload_epilogue(
     scenario_rng: &mut SimRng,
     substrate: &ObjectSubstrate,
     rules: &RuleSet,
@@ -654,16 +657,22 @@ fn eject_head_passenger(
                 place_cell.1,
                 z,
             );
-            reveal_unloaded_passenger(
-                sim,
-                rules,
+            // Tests make this release and Reveal through `reveal_unloaded_passenger`.
+            let request = release_unloading_passenger(
+                &mut sim.substrate.entities,
                 transport_id,
                 pax_id,
                 position,
                 PlacementEvidence::MarkSucceeded,
-                Some((octant as u8) << 5),
-                effects,
-            )?;
+            );
+            let outcome = sim.try_reveal_entity_with_context(
+                pax_id,
+                request,
+                UninitContext::new(rules)
+                    .with_effects(effects)
+                    .with_unlimbo_facing(Some((octant as u8) << 5)),
+            );
+            DepartureFailure::from_ground_reveal(outcome)?;
 
             // OpenTopped: `TechnoClass::ClearInOpenTransport` (`0x007104A0`) drops the
             // passenger's in-transport firing membership; VERA's open-topped registry
@@ -1037,16 +1046,22 @@ pub(crate) fn building_mission_unload_absorber(
                 adjacent.1,
                 z,
             );
-            reveal_unloaded_passenger(
-                sim,
-                rules,
+            // Tests make this release and Reveal through `reveal_unloaded_passenger`.
+            let request = release_unloading_passenger(
+                &mut sim.substrate.entities,
                 id,
                 passenger_id,
                 position,
                 PlacementEvidence::MarkSucceeded,
-                Some((octant as u8) << 5),
-                effects,
-            )?;
+            );
+            let outcome = sim.try_reveal_entity_with_context(
+                passenger_id,
+                request,
+                UninitContext::new(rules)
+                    .with_effects(effects)
+                    .with_unlimbo_facing(Some((octant as u8) << 5)),
+            );
+            DepartureFailure::from_ground_reveal(outcome)?;
 
             if let Some(sound) = rules.general.leave_bio_reactor_sound.as_ref() {
                 let coordinate = sim.substrate.entities.get(id).map(|building| {
@@ -1116,25 +1131,22 @@ pub(crate) fn building_mission_unload_absorber(
 
 /// Ares 3.0 `BuildingClass_Mi_Unload_Tunnel` (`100174A0`, hook
 /// `0x0044D8A7`, ahead of the absorber scan): a `Tunnel=` building whose
-/// owner's network of its type holds a Foot unloads one
-/// ([`ares_tunnel_unload_one`]) and returns the Unload epilogue
-/// (`0x0044DC84`), whatever the unload did. `None` takes the stock arms.
-pub(crate) fn ares_tunnel_mission_unload(
-    sim: &mut Simulation,
+/// owner's network of its type holds a Foot unloads one, which the caller
+/// does ([`ares_tunnel_unload_one`]), and returns the Unload epilogue
+/// (`0x0044DC84`, [`unload_epilogue`]), whatever the unload did. Answers the
+/// owner, the network and its last member; `None` takes the stock arms.
+#[must_use = "unload the member and return the Unload epilogue"]
+pub(crate) fn ares_tunnel_unload_member(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    ares_tunnels: &AresTunnels,
     rules: &RuleSet,
     id: u64,
-    effects: &mut FrameEffects<'_>,
-) -> Option<i32> {
-    let tunnel = ares_tunnel_type(&sim.substrate.entities, &sim.interner, id, rules)?;
-    let owner = sim.substrate.entities.get(id)?.owner();
-    let member = *sim.ares_tunnels.members(owner, tunnel).last()?;
-    ares_tunnel_unload_one(sim, rules, id, owner, tunnel, member, effects);
-    Some(unload_epilogue(
-        &mut sim.scenario_rng,
-        &sim.substrate,
-        rules,
-        id,
-    ))
+) -> Option<(crate::sim::intern::InternedId, usize, u64)> {
+    let tunnel = ares_tunnel_type(entities, interner, id, rules)?;
+    let owner = entities.get(id)?.owner();
+    let member = *ares_tunnels.members(owner, tunnel).last()?;
+    Some((owner, tunnel, member))
 }
 
 /// `TunnelData::UnloadOne @ 100098A0` for the network's last `member`:
@@ -1156,7 +1168,7 @@ pub(crate) fn ares_tunnel_mission_unload(
 /// search fails, and drops a member whose Put fails; VERA keeps that
 /// member in the network. Trigger: no free cell for its SpeedType, or a
 /// refused Unlimbo. Frequency: rare.
-fn ares_tunnel_unload_one(
+pub(crate) fn ares_tunnel_unload_one(
     sim: &mut Simulation,
     rules: &RuleSet,
     id: u64,
@@ -1960,16 +1972,22 @@ fn eject_from_aircraft(
             {
                 loco.store_ground_layer(false);
             }
-            reveal_unloaded_passenger(
-                sim,
-                rules,
+            // Tests make this release and Reveal through `reveal_unloaded_passenger`.
+            let request = release_unloading_passenger(
+                &mut sim.substrate.entities,
                 aircraft_id,
                 pax_id,
                 position,
                 placement,
-                Some(facing),
-                effects,
-            )?;
+            );
+            let outcome = sim.try_reveal_entity_with_context(
+                pax_id,
+                request,
+                UninitContext::new(rules)
+                    .with_effects(effects)
+                    .with_unlimbo_facing(Some(facing)),
+            );
+            DepartureFailure::from_ground_reveal(outcome)?;
             // KickOutUnit leaves the passenger's target alone
             // (`0x00415BF9..0x00415C21`).
             // Aircraft415C05 queues Move directly before destination415C21,

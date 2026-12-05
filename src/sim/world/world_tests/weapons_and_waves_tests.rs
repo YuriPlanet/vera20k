@@ -49,6 +49,7 @@ fn admit_test_wave(sim: &mut Simulation, rules: &RuleSet, event: &SimFireEvent) 
         rules,
         event,
         0,
+        0,
     )
     .expect("wave prepared");
     sim.admit_fired_wave(event.attacker_id, wave, rules);
@@ -170,6 +171,7 @@ fn target_coord_offset_moves_initial_wave_endpoint_but_not_tracking() {
         &rules,
         &event,
         0,
+        0,
     )
     .unwrap();
     // Ares CreateWave passes the launch source first instead.
@@ -185,6 +187,7 @@ fn target_coord_offset_moves_initial_wave_endpoint_but_not_tracking() {
         wave_update_context(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,
@@ -399,6 +402,7 @@ fn sonic_cell_target_uses_persistent_dummy_gettargetcoords_on_create_and_refresh
     let context = wave_update_context(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
         &sim.terrain_objects,

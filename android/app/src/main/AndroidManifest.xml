@@ -1,28 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- The lobby is HTTPS and LAN discovery is UDP broadcast;
-         ACCESS_NETWORK_STATE lets VeraActivity.bindLanNetwork find the Wi-Fi network. -->
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-
-    <!-- OPPO/OnePlus Pencil double-click (side-key) broadcast. -->
-    <uses-permission android:name="com.oplus.ipemanager.permission.receiver.DOUBLE_CLICK" />
-
-    <!-- Vulkan is the shipping renderer baseline, so a device without it cannot
-         run the game. GLES-only devices are not supported yet (P4 decision). -->
-    <uses-feature
-        android:name="android.hardware.vulkan.level"
-        android:version="0"
-        android:required="true" />
-    <uses-feature
-        android:glEsVersion="0x00030000"
-        android:required="false" />
-
+    <!-- Everything else (permissions, VeraActivity, the map-picture service, the
+         file provider) comes from the :vera-activity library's manifest. -->
     <application
         android:label="VERA20K"
-        android:icon="@mipmap/ic_launcher_retail"
-        android:roundIcon="@mipmap/ic_launcher_retail"
+        android:icon="@mipmap/ic_launcher_vera"
+        android:roundIcon="@mipmap/ic_launcher_vera"
         android:hasCode="true"
         android:largeHeap="true"
         android:extractNativeLibs="false"
@@ -30,50 +14,18 @@
         android:allowBackup="false"
         android:theme="@style/Theme.Vera20k">
 
-        <!-- The ZIP export builds a cache file and hands it to the system share
-             panel; FileProvider is the only way another app can read it. -->
-        <provider
-            android:name="org.vera20k.ModZipFileProvider"
-            android:authorities="${applicationId}.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
-
-        <!-- GameActivity calls android_main in libvera20k_android.so through
-             `initializeNativeCode`: VeraActivity's companion loads that library
-             before onCreate (android/lib_main/src/lib.rs). configChanges lists
-             everything winit handles, so a rotation or split-screen resize
-             reaches Rust as a resize instead of destroying the activity. -->
-        <activity
-            android:name="org.vera20k.VeraActivity"
-            android:exported="true"
-            android:launchMode="singleTask"
-            android:screenOrientation="sensorLandscape"
-            android:resizeableActivity="true"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode|fontScale|locale|layoutDirection">
-        </activity>
-
-        <!-- The map-picture helper: its own process (`:mappic`), its own
-             library without the app's shell (`libvera20k_mappic.so`). A service
-             rather than an activity, so starting it never pauses the game. -->
-        <service
-            android:name="org.vera20k.MapPictureService"
-            android:exported="false"
-            android:process=":mappic" />
-
         <!-- Two launcher entries, one enabled at a time. A launcher icon is a
              resource compiled into the package, so the VERA Icon box cannot
              change it directly: `VeraActivity.applyAppIcon` enables the chosen
-             alias and disables the other through PackageManager. The activity
-             itself carries no LAUNCHER filter, or the app would show twice. -->
+             alias and disables the other through PackageManager. VERA's is
+             enabled here because `[VERA] VeraIcon` is on by default on Android.
+             The activity itself carries no LAUNCHER filter, or the app would
+             show twice. -->
         <activity-alias
             android:name="org.vera20k.LauncherRetail"
             android:targetActivity="org.vera20k.VeraActivity"
             android:exported="true"
-            android:enabled="true"
+            android:enabled="false"
             android:icon="@mipmap/ic_launcher_retail"
             android:roundIcon="@mipmap/ic_launcher_retail"
             android:theme="@style/Theme.Vera20k.RetailSplash"
@@ -88,7 +40,7 @@
             android:name="org.vera20k.LauncherVera"
             android:targetActivity="org.vera20k.VeraActivity"
             android:exported="true"
-            android:enabled="false"
+            android:enabled="true"
             android:icon="@mipmap/ic_launcher_vera"
             android:roundIcon="@mipmap/ic_launcher_vera"
             android:theme="@style/Theme.Vera20k.VeraSplash"

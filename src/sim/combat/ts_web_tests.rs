@@ -1,4 +1,4 @@
-//! Firestorm 2.0's webs (docs/ts-webs.md) through the production detonation,
+//! Firestorm 2.0's webs (docs/en/ts-webs.md) through the production detonation,
 //! receiver, Doing and weapon-choice owners: `BulletClass::Detonate`'s
 //! Webby branch (0x004465B0), `InfantryClass::Take_Damage`'s web arm
 //! (0x004D2380), `Doing_AI` (0x004D8A20) and `What_Weapon_Should_I_Use`

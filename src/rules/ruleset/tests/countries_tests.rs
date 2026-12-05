@@ -374,3 +374,34 @@ fn ordered_country_side_failed_binding_keeps_the_live_vector_until_reset() {
     assert_eq!(rules.side_index("Broken"), None);
     assert_eq!(rules.side_index("Probe"), None);
 }
+
+/// NPATCH #2960 (NPExt changelog item 71): an organic VehicleType (dolphin,
+/// squid) keeps the country's Cost*Mult but loses the FactoryPlant discount.
+/// Native `TechnoTypeClass::Cost_Of` (0x00711F00) selects the slot by RTTI
+/// only and has no organic arm.
+#[test]
+fn npatch_an_industrial_plant_does_not_discount_organic_vehicles() {
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=DOLPHIN\n1=TANK\n\
+         [InfantryTypes]\n[BuildingTypes]\n[AircraftTypes]\n\
+         [DOLPHIN]\nCost=500\nOrganic=yes\n\
+         [TANK]\nCost=500\n\
+         [PLANT]\nFactoryPlant=yes\nUnitsCostBonus=0.75\n",
+    ))
+    .expect("organic cost fixture rules");
+    let factors = HouseCostFactors {
+        country: [NativeF32Bits::ONE; 5],
+        factory_plant: [NativeF32Bits::from_bits(0.75_f32.to_bits()); 5],
+    };
+    let cost =
+        |rules: &RuleSet, name: &str| rules.cost_of(rules.object(name).unwrap(), Some(&factors));
+    assert_eq!(cost(&rules, "DOLPHIN"), 375, "stock discounts the dolphin");
+    assert_eq!(cost(&rules, "TANK"), 375, "stock discounts the tank");
+    rules.set_npatch_fixes_for_test(true);
+    assert_eq!(
+        cost(&rules, "DOLPHIN"),
+        500,
+        "the plant skips an organic unit"
+    );
+    assert_eq!(cost(&rules, "TANK"), 375, "the tank keeps its discount");
+}

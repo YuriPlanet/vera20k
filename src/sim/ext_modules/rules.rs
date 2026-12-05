@@ -30,6 +30,7 @@
 //! - The mod's `Api=` and `MapUI=` are read and kept; nothing checks `Api=`
 //!   against a module's import version yet, and `MapUI` waits for phase 2.
 
+use vera20k_wasm_ext::client::{CLIENT_FRAME_BUDGET, CLIENT_MAP_FRAME_BUDGET, Source};
 use vera20k_wasm_ext::{
     ActionParams, Export, FindPage, Invalid, NAME_MODULE_EVENT, NAME_STRING, NAME_VARIABLE, Query,
     SimHost, SimModule, Status, property_name,
@@ -91,6 +92,13 @@ pub struct WasmPolicy {
     /// `SeatBudget=`: what each claimed seat adds to the mod module's
     /// budget (RFC 0001 6i).
     pub seat_budget: u64,
+    /// `UIBudget=`: the mod's `ui.wasm` operations per render frame. The
+    /// client reads it when it installs its modules
+    /// (`app::ui_modules::install`); a value below [`MIN_BUDGET`] refuses
+    /// the match here, as the simulation's budgets do.
+    pub ui_budget: u64,
+    /// `MapUIBudget=`: the map's `ui.wasm` operations per render frame.
+    pub map_ui_budget: u64,
     /// `MapWasm=`: whether maps with modules may start under this mod.
     pub map_wasm: bool,
     /// `Controller=`: the lobby offers "mod AI" for computer seats, and
@@ -111,6 +119,8 @@ impl Default for WasmPolicy {
             budget: FRAME_BUDGET,
             map_budget: MAP_FRAME_BUDGET,
             seat_budget: SEAT_BUDGET,
+            ui_budget: CLIENT_FRAME_BUDGET,
+            map_ui_budget: CLIENT_MAP_FRAME_BUDGET,
             map_wasm: true,
             controller: false,
             automation_allowed: false,
@@ -138,6 +148,8 @@ impl WasmPolicy {
             budget: mod_budget,
             map_budget: budget("MapBudget", MAP_FRAME_BUDGET, FRAME_BUDGET)?,
             seat_budget: budget("SeatBudget", SEAT_BUDGET, SEAT_BUDGET)?,
+            ui_budget: budget("UIBudget", CLIENT_FRAME_BUDGET, CLIENT_FRAME_BUDGET)?,
+            map_ui_budget: budget("MapUIBudget", CLIENT_MAP_FRAME_BUDGET, CLIENT_FRAME_BUDGET)?,
             map_wasm: section.read_bool("MapWasm", true),
             controller: section.read_bool("Controller", false),
             automation_allowed: false,
@@ -148,6 +160,14 @@ impl WasmPolicy {
         match source {
             ModuleSource::Mod => self.budget,
             ModuleSource::Map => self.map_budget,
+        }
+    }
+
+    /// The render-frame budget of the `ui.wasm` from `source`.
+    pub const fn ui_budget_of(&self, source: Source) -> u64 {
+        match source {
+            Source::Mod => self.ui_budget,
+            Source::Map => self.map_ui_budget,
         }
     }
 }
@@ -559,5 +579,28 @@ impl SimHost for RulesHost<'_> {
 
     fn order(&mut self, _house: i64, _order: &vera20k_wasm_ext::Order) -> Result<Status, Invalid> {
         Ok(Status::Unsupported)
+    }
+}
+
+#[cfg(all(test, tests_sim_c_g))]
+mod tests {
+    use super::*;
+
+    fn policy(text: &str) -> Result<WasmPolicy, String> {
+        WasmPolicy::read(&IniFile::from_str(text), 0)
+    }
+
+    #[test]
+    fn ui_budgets_default_clamp_and_refuse_like_the_simulation_budgets() {
+        let stock = policy("").expect("no keys reads");
+        assert_eq!(stock.ui_budget_of(Source::Mod), CLIENT_FRAME_BUDGET);
+        assert_eq!(stock.ui_budget_of(Source::Map), CLIENT_MAP_FRAME_BUDGET);
+        let set = policy("[VeraWasm]\nUIBudget=300000\nMapUIBudget=900000\n").expect("reads");
+        assert_eq!(
+            (set.ui_budget, set.map_ui_budget),
+            (300_000, CLIENT_FRAME_BUDGET)
+        );
+        let low = policy("[VeraWasm]\nMapUIBudget=19999\n").expect_err("refused");
+        assert!(low.contains("MapUIBudget=19999"), "{low}");
     }
 }

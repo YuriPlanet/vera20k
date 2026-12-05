@@ -327,7 +327,7 @@ impl App {
                     (Some(scenario), Some(counter)) => campaign.next_mission(
                         scenario,
                         counter + 1,
-                        profile.difficulty,
+                        profile.difficulty(),
                         sim.session().game_options().game_speed,
                         sim.save_campaign_carry_over(),
                         &mut crate::app::match_bootstrap::OrdinaryMatchSeedClock,
@@ -356,15 +356,13 @@ impl App {
             Self::start_fullscreen_movie(
                 state,
                 &movie,
-                crate::app::frontend::fullscreen_movie::MovieReturn::CampaignVictory(Box::new(
-                    victory,
-                )),
+                crate::app::shell_movies_credits::MovieReturn::CampaignVictory(Box::new(victory)),
             );
             return;
         }
         match victory.then {
             VictoryEnd::Shell => {
-                Self::destroy_current_shell_dialog(&mut state.frontend);
+                Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
                 state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
                 Self::resume_shell_after_match(state);
             }
@@ -379,16 +377,18 @@ impl App {
                 // dismissal. Failed Init never reaches5AE126's ABCE08 write.
                 let shell_box =
                     crate::ui::main_menu_dialogs::map_select_failure(&|key, fallback| {
-                        state.process_assets.csf_label(key, fallback)
+                        state.strings.label(key, fallback)
                     });
-                Self::destroy_current_shell_dialog(&mut state.frontend);
+                Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
                 state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
                 Self::open_shell_message_box(
                     &state.platform.window,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
+                    &mut state.dialogs,
                     &state.process_assets,
-                    &state.persistence.options_profile,
+                    &state.settings,
                     shell_box,
                     crate::app::frontend::state::ShellMessageBoxPurpose::CampaignVictory(Box::new(
                         CampaignVictory {

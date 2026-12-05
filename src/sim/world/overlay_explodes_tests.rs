@@ -140,6 +140,7 @@ fn queued_retail_mtnk_ground_attack_reaches_exploding_rock() {
         selected_weapon_fire_error(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,

@@ -303,3 +303,58 @@ fn ares_berserk_rearm_takes_the_type_or_rules_multiplier() {
     );
     assert_eq!(super::world_fire::ares_berserk_rearm_frames(101, None), 101);
 }
+
+/// NPATCH #2982 (NPExt changelog item 66): a garrison kill pays the shooter,
+/// the rotation slot one step back from FireAt's post-advance index, instead
+/// of the next occupant in line. The fixture is the stock GSI 08-12 scene.
+#[test]
+fn npatch_a_garrison_kill_pays_the_shooter_not_the_next_in_line() {
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "\
+[InfantryTypes]\n0=E1\n1=E2\n\n\
+[VehicleTypes]\n\n\
+[AircraftTypes]\n\n\
+[BuildingTypes]\n0=CAGAS\n\n\
+[General]\nVeteranRatio=3.0\nVeteranCap=2\n\n\
+[CAGAS]\nStrength=800\nArmor=wood\nCost=500\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=5\n\n\
+[E1]\nStrength=125\nArmor=flak\nSpeed=4\nCost=200\nPrimary=M60\nOccupyWeapon=M60\n\n\
+[E2]\nStrength=1\nArmor=flak\nSpeed=4\nCost=300\n\n\
+[M60]\nDamage=25\nROF=20\nRange=5\nWarhead=SA\n\n\
+[SA]\nVerses=100%,100%,100%,90%,70%,25%,100%,25%,25%,0%,0%\n",
+    ))
+    .expect("garrison kill fixture parses");
+    rules.set_npatch_fixes_for_test(true);
+    let mut store = EntityStore::new();
+    let mut building = make_entity_owned(10, "CAGAS", 5, 5, 800, "Soviet");
+    building.set_category_for_test(EntityCategory::Structure);
+    building
+        .passenger_role_mut_for_test()
+        .occupants_mut()
+        .set_ids_for_test(vec![3, 1]);
+    store.insert(building);
+    for id in [1, 3] {
+        let mut occupant = make_infantry_entity(id, "E1", 5, 5, 125);
+        occupant.set_owner_for_test(test_intern("Soviet"));
+        occupant.set_passenger_role_for_test(
+            crate::sim::passenger::PassengerRole::inside_for_test(10, false),
+        );
+        store.insert(occupant);
+    }
+    let mut victim = make_infantry_entity(2, "E2", 8, 5, 1);
+    victim.set_owner_for_test(test_intern("Americans"));
+    store.insert(victim);
+    let mut interner = test_interner();
+    install_entity_attack_target_for_test(&mut store, 10, 2);
+    let (shooter, next) = {
+        let occupants = store.get(10).unwrap().passenger_role().occupants();
+        assert_eq!(occupants.fire_index(), 0);
+        (occupants.ids()[0], occupants.ids()[1])
+    };
+    tick(&mut store, &rules, &mut interner, 0, &mut SimRng::new(1));
+
+    assert_eq!(store.get(2).map_or(0, |victim| victim.health.current()), 0);
+    let raw = |id: u64| store.get(id).unwrap().veterancy.raw().bits();
+    assert_eq!(raw(10), 0, "the building never ranks");
+    assert_ne!(raw(shooter), 0, "the shooter is paid");
+    assert_eq!(raw(next), 0, "the next occupant is not");
+}

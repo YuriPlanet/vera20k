@@ -521,7 +521,10 @@ pub(crate) fn apply_observer_strip(
             })
             .collect(),
     );
-    // The observer branch of StripDraw draws Houses, not empty records.
+    // StripClass::Draw jumps past the production slots to the observer
+    // cards at 0x006A964E.
+    view.items.clear();
+    view.added_grids.clear();
     view.flash_empty_slots.clear();
     view.scroll_rows = top;
     view.max_scroll_rows = max_top;

@@ -7,6 +7,29 @@ use crate::util::save_codec;
 use serde_json::{Value, json};
 
 #[test]
+fn fog_regrowth_preserves_ground_and_gap_visibility_for_the_radar() {
+    let viewer = crate::sim::intern::test_intern("Player");
+    let mut fog = FogState::new(12, 12);
+    let mut vis = OwnerVisibility::new(12, 12);
+    let cell = (9, 10);
+    let index = vis.index(cell.0, cell.1).unwrap();
+    seed_cell(
+        &mut vis,
+        VisibilityCell::Real(index),
+        &json!({"counter": 0, "gap": 0, "alt": 8, "flags": 3, "cache": [2, 6]}),
+    );
+    fog.by_owner.insert(viewer, vis);
+    let before = fog.by_owner[&viewer].cells_raw();
+
+    assert!(fog.begin_fog_regrowth_cell(viewer, cell, None));
+    let vis = &fog.by_owner[&viewer];
+    assert_eq!(vis.map_cell_edge_cache[index].frames, [2, -2]);
+    assert_eq!(vis.cells_raw(), before);
+    assert!(fog.radar_regrowth());
+    assert!(!fog.has_radar_refreshes());
+}
+
+#[test]
 fn counter_updates_preserve_ground_bits_independently_of_projected_sight() {
     // Display::MapCell4A9CA0 calls Cell487630/487690 before its edge queries.
     // Positive reveal counters and final releases preserve a prior partial12C.

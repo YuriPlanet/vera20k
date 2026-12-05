@@ -3,7 +3,8 @@
 //! The repository owns every save-directory filesystem operation. Quickload
 //! selects the newest save by filesystem modification time.
 //!
-//! F12 owner tree: options persistence lives here beside the save repository.
+//! F12 owner tree: the player's options (`options_profile`, which
+//! `AppState::settings` holds) load and save here beside the save repository.
 
 pub(crate) mod account;
 pub(crate) mod autosave;
@@ -48,19 +49,17 @@ pub(crate) struct PersistenceState {
     initial_campaign_save_attempted: bool,
     /// The one UI load awaiting its loading frame and subsequent redraw.
     pub(crate) pending_load: Option<commands::PendingSavedGameLoad>,
-    /// The process-lifetime retail Options/Video/Audio profile. UI, window,
-    /// render, and audio state are projections of this single retained value.
-    pub(crate) options_profile: options_profile::RetailOptionsProfile,
     pub(crate) repository: SaveRepository,
     /// The opt-in autosave's schedule (`[VERA] AutosaveMinutes=`).
     pub(crate) autosave: autosave::Autosave,
 }
 
 impl PersistenceState {
-    pub(crate) fn new(options_profile: options_profile::RetailOptionsProfile) -> Self {
-        // `[VERA] SaveCompression=` is a player option: retail saves stay
-        // byte-for-byte unless the player opts in.
-        let storage = if options_profile.save_compression {
+    /// `save_compression` is the player's `[VERA] SaveCompression=`
+    /// (`RetailOptionsProfile::save_compression`): retail saves stay
+    /// byte-for-byte unless the player opts in.
+    pub(crate) fn new(save_compression: bool) -> Self {
+        let storage = if save_compression {
             save_storage::StorageMode::Zlib
         } else {
             save_storage::StorageMode::Plain
@@ -68,7 +67,6 @@ impl PersistenceState {
         Self {
             initial_campaign_save_attempted: false,
             pending_load: None,
-            options_profile,
             repository: SaveRepository::new().with_storage(storage),
             autosave: autosave::Autosave::default(),
         }
@@ -95,74 +93,6 @@ impl PersistenceState {
 
     pub(crate) fn initial_campaign_save_pending(&self, campaign: bool) -> bool {
         campaign && !self.initial_campaign_save_attempted
-    }
-
-    /// `[VERA] HealthBars=`: the client health-strip policy. Presentation only;
-    /// the simulation never reads it.
-    pub(crate) fn health_bar_mode(&self) -> crate::ui::main_menu_dialogs::options::HealthBarMode {
-        self.options_profile.health_bars
-    }
-
-    /// `[VERA] ColorVisionMode=`: the final-frame colour filter. Presentation
-    /// only; the simulation never reads it, and the frame reads it live.
-    pub(crate) fn color_vision_mode(
-        &self,
-    ) -> crate::ui::main_menu_dialogs::options::ColorVisionMode {
-        self.options_profile.color_vision
-    }
-
-    /// This frame's matrix for the shared frame-output filter.
-    pub(crate) fn color_vision_matrix(&self) -> Option<crate::render::color_vision::Mat3> {
-        crate::app::state::color_vision_matrix_for(self.color_vision_mode())
-    }
-
-    /// Whether VERA's HD radar is on (`[VERA] HdRadar=`); a capture takes its
-    /// profile's choice (`PlatformState::capture_choices`).
-    pub(crate) fn hd_radar(
-        &self,
-        capture: Option<&crate::app::state::CapturePresentation>,
-    ) -> bool {
-        capture.map_or(self.options_profile.hd_radar, |capture| capture.hd_radar)
-    }
-
-    /// Whether VERA's smooth sidebar is on (`[VERA] SmoothSidebar=`); a
-    /// capture takes its profile's choice.
-    pub(crate) fn smooth_sidebar(
-        &self,
-        capture: Option<&crate::app::state::CapturePresentation>,
-    ) -> bool {
-        capture.map_or(self.options_profile.smooth_sidebar, |capture| {
-            capture.smooth_sidebar
-        })
-    }
-
-    /// The Sidebar size the match frame uses; a capture takes its own,
-    /// Normal unless its profile says.
-    pub(crate) fn sidebar_size(
-        &self,
-        capture: Option<&crate::app::state::CapturePresentation>,
-    ) -> crate::ui::main_menu_dialogs::options::SidebarSize {
-        capture.map_or(self.options_profile.sidebar, |capture| capture.sidebar)
-    }
-
-    /// Whether the setup screens show VERA's own map pictures
-    /// (`[VERA] HdMapPreviews=`, `app::map_picture`). Captures keep the map's
-    /// `[PreviewPack]` picture, which retail comparisons check, and the
-    /// browser build cannot start the hidden run that draws one.
-    pub(crate) fn hd_map_previews(
-        &self,
-        capture: Option<&crate::app::state::CapturePresentation>,
-    ) -> bool {
-        crate::ui::main_menu_dialogs::options::HAS_HD_MAP_PREVIEWS
-            && capture.is_none()
-            && self.options_profile.hd_map_previews
-    }
-
-    /// Whether VERA's online client draws its enlarged art smoothed
-    /// (`[VERA] SmoothOnlineMenus=`). The native-UI diagnostics, the only
-    /// sessions without that client, keep their art's own pixels.
-    pub(crate) fn smooth_online_menus(&self, native_shell_ui: bool) -> bool {
-        self.options_profile.smooth_online_menus && !native_shell_ui
     }
 
     /// A one-shot production capture uses its own new directory, so the
@@ -1458,9 +1388,9 @@ mod tests {
         let plain_dir = directory.join("plain");
         let compressed_dir = directory.join("compressed");
 
-        let mut default_profile = options_profile::RetailOptionsProfile::default();
-        default_profile.save_compression = false;
-        let mut plain_state = PersistenceState::new(default_profile);
+        let default_profile = options_profile::RetailOptionsProfile::default();
+        assert!(!default_profile.save_compression());
+        let mut plain_state = PersistenceState::new(default_profile.save_compression());
         plain_state.isolate_capture_saves(&plain_dir).unwrap();
         let plain_path = plain_state
             .repository
@@ -1468,9 +1398,9 @@ mod tests {
             .expect("write plain slot");
         assert_eq!(std::fs::read(&plain_path).unwrap(), bytes);
 
-        let mut opted_in = options_profile::RetailOptionsProfile::default();
-        opted_in.save_compression = true;
-        let mut compressed_state = PersistenceState::new(opted_in);
+        let opted_in =
+            options_profile::RetailOptionsProfile::from_ini_text("[VERA]\nSaveCompression=yes\n");
+        let mut compressed_state = PersistenceState::new(opted_in.save_compression());
         // Isolating a capture keeps the player's chosen storage form.
         compressed_state.isolate_capture_saves(&compressed_dir).unwrap();
         let compressed_path = compressed_state

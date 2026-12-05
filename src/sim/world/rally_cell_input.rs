@@ -725,7 +725,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world_p_s))]
 mod npatch_rally_tests {
     use serde_json::json;
 

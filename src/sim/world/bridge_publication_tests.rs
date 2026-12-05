@@ -438,10 +438,8 @@ fn bridge_publication_production_nonanchor_collapse_keeps_other_overlay_and_runs
         terrain.cells_mut_for_test()[index].bridge_walkable = true;
         terrain.cells_mut_for_test()[index].bridge_transition = true;
     }
-    let before = crate::sim::pathfinding::PathGrid::from_resolved_terrain_with_bridges(
-        sim.map.resolved_terrain.as_ref().unwrap(),
-        sim.map.overlay_grid.as_ref(),
-    );
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+    let before = sim.path_grid_snapshot().unwrap();
     for coord in [(4, 4), (3, 4), (2, 4), (5, 4)] {
         assert!(before.cell(coord.0, coord.1).unwrap().bridge_walkable);
     }
@@ -470,17 +468,16 @@ fn bridge_publication_production_nonanchor_collapse_keeps_other_overlay_and_runs
         });
     sim.reveal(tank);
     let hit = event(&mut sim, (3, 4));
-    assert!(apply_bridge_damage_events_with_overlay_registry(
-        &mut sim,
-        &rules,
-        &[hit],
-        &mut crate::sim::world::FrameEffects::default(),
-    ));
+    assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
     assert!(
         sim.substrate
             .entities
             .get(tank)
             .is_none_or(|unit| unit.health.current() == 0)
+    );
+    assert!(
+        before.cell(4, 4).unwrap().bridge_walkable,
+        "the previous path snapshot keeps its deck"
     );
     let grid = sim.map.overlay_grid.as_ref().unwrap();
     assert_eq!(
@@ -606,12 +603,7 @@ impl BridgePublicationHost for ReenteringHost<'_> {
         if let Some(coord) = hit {
             self.hits.push(coord);
             let event = event(self.live.sim, coord);
-            let changed = apply_bridge_damage_events_with_overlay_registry(
-                self.live.sim,
-                self.live.rules,
-                &[event],
-                &mut crate::sim::world::FrameEffects::default(),
-            );
+            let changed = apply_bridge_damage_events(&mut self.live.sim, self.live.rules, &[event]);
             assert!(!changed);
             assert_eq!(
                 self.state(self.anchor),

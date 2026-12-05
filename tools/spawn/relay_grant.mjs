@@ -1,4 +1,4 @@
-// Relay grants for the spawn mock, in the lobby's format (docs/lobby-protocol.md:
+// Relay grants for the spawn mock, in the lobby's format (docs/en/lobby-protocol.md:
 // RelayGrant, V2 relay tickets). The relay checks them with
 // services/relay-protocol's Ticket::sign (src/lib.rs) and OrderingCertificate::sign
 // (src/sequenced.rs). It is a test mock, never a deployment.
@@ -42,7 +42,7 @@ export function relayGrant(keyHex, address, matchId, sourceIndex, now, playerId,
     payload_key: payloadKey, source_index: sourceIndex, ordering_certificate: base64url(certificate) };
 }
 
-// A watcher's grant (docs/spawn.md "Watching"): a version 3 watch ticket,
+// A watcher's grant (docs/en/spawn.md "Watching"): a version 3 watch ticket,
 // `[3][match16][0][expires u64][nonce16][watcher16][delay u64][HMAC 32]`,
 // checked by services/relay-protocol's WatchTicket::sign, with the match's own
 // ordering certificate.

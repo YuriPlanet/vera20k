@@ -30,6 +30,10 @@ mod scenario_special_money_retail_tests;
 #[path = "building_ai_sale_tag_retail_tests.rs"]
 mod building_ai_sale_tag_retail_tests;
 
+#[cfg(all(test, tests_sim_p_s))]
+#[path = "scenario_vera_ai_retail_tests.rs"]
+mod scenario_vera_ai_retail_tests;
+
 #[cfg(any(test, feature = "test-support"))]
 use std::collections::HashMap;
 

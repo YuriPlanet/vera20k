@@ -1,4 +1,4 @@
-//! Wasm extension modules in the simulation ([RFC 0001](../../docs/rfcs/0001-wasm-extension-modules.md)).
+//! Wasm extension modules in the simulation ([RFC 0001](../../docs/en/rfcs/0001-wasm-extension-modules.md)).
 //!
 //! Minimal first step. A loaded `rules.wasm` runs in the module phase, which
 //! sits at the end of the Triggers step (open question 8), mod first, then
@@ -107,14 +107,26 @@ mod writes;
 pub use actions::{ActionContext, run_action};
 pub(crate) use client_outbox::CLIENT_FORWARDED_EVENTS;
 pub use client_outbox::{ClientNotify, ClientOutbox, ClientSimEvent};
-pub(crate) use decide::CommandAdmission;
+pub(crate) use control::{
+    crush_allowed_ask, deploy_allowed_ask, destination_set_answer, destination_set_ask,
+    fire_allowed_ask, harvest_cell_answer, harvest_cell_ask, retaliate_ask,
+};
+pub(crate) use decide::{
+    CommandAdmission, DecideAsk, Decided, command_admission, command_allowed_asks, defeat_ask,
+    production_queued_ask,
+};
+pub(crate) use events::ModuleOffer;
 use modifiers::{Modifier, ModifierOp, ModifierStore, Stat};
 pub(crate) use orders::take_due_orders;
 pub use orders::{CheckedOrder, check_client_order};
+pub(crate) use paths::{
+    approach_point_answer, approach_point_ask, path_found_answer, path_found_ask,
+};
 pub(crate) use props::View;
 use props::type_property;
 use rules::check_notify_collision;
 pub use rules::{MapUi, PreparedExtModules, WasmPolicy};
+pub(crate) use unit_ai::{idle_mission_answer, idle_mission_ask};
 use vars::{FIRST_DECLARED_VAR, VarStore, VarValues};
 
 use crate::map::entities::EntityCategory;
@@ -155,11 +167,16 @@ use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::gated::DebugTools;
+#[cfg(all(test, tests_sim_t_z))]
+pub(crate) use claims::claim_for_test;
 pub(crate) use claims::module_claims;
 pub(crate) use claims::seat_mod_ai_houses;
 pub(crate) use control::{module_decides_deploy, module_target_before};
 pub(crate) use decide::module_grants_production;
 pub(crate) use decide::module_refuses_production;
+pub(crate) use events::raise_module_global_stock_event;
+pub(crate) use events::raise_module_line_events;
+pub(crate) use events::raise_module_super_weapon_launched;
 pub(crate) use held::ext_module_forbids;
 pub(crate) use held::ext_module_ignores_prerequisites;
 pub(crate) use messages::receive_module_message;
@@ -1025,6 +1042,7 @@ impl Host<'_, '_> {
             occupancy: &self.sim.substrate.occupancy,
             raw_occupation: &self.sim.substrate.raw_cell_occupation,
             entities: &self.sim.substrate.entities,
+            bombs: &self.sim.bombs,
             voxel_anims: &self.sim.substrate.voxel_anims,
             interner: &self.sim.interner,
             type_tech_levels: &self.sim.type_tech_levels,
@@ -1063,6 +1081,7 @@ pub(crate) struct Reader<'a> {
     pub(crate) occupancy: &'a OccupancyGrid,
     pub(crate) raw_occupation: &'a RawCellOccupationGrid,
     pub(crate) entities: &'a EntityStore,
+    pub(crate) bombs: &'a crate::sim::bomb::BombList,
     pub(crate) voxel_anims: &'a VoxelAnimStore,
     pub(crate) interner: &'a StringInterner,
     pub(crate) type_tech_levels: &'a TypeTechLevels,
@@ -1526,8 +1545,25 @@ impl SimHost for Host<'_, '_> {
             self.rules,
             &replaced,
         );
-        sim.raise_modifiers_expired(self.rules, self.frame_effects, &replaced);
-        sim.raise_modifier_started(self.rules, self.frame_effects, handle, before);
+        for event in ModuleEvent::modifiers_expired(&replaced) {
+            sim.raise_module_event(self.rules, self.frame_effects, event);
+        }
+        // `ModifierStart`, then `ModifierStacks` from the group as the
+        // start's triggers left it.
+        if let Some((modifier, start)) =
+            ModuleEvent::modifier_started(&sim.ext_modules.modifiers, handle)
+        {
+            sim.raise_module_event(self.rules, self.frame_effects, start);
+            if let Some(stacks) = ModuleEvent::modifier_stacks(
+                &sim.trigger_runtime,
+                &sim.ext_modules.modifiers,
+                &modifier,
+                handle,
+                before,
+            ) {
+                sim.raise_module_event(self.rules, self.frame_effects, stacks);
+            }
+        }
         Ok((handle as i64, Status::Ok))
     }
 
@@ -1555,7 +1591,9 @@ impl SimHost for Host<'_, '_> {
             self.rules,
             &removed,
         );
-        sim.raise_modifiers_expired(self.rules, self.frame_effects, &removed);
+        for event in ModuleEvent::modifiers_expired(&removed) {
+            sim.raise_module_event(self.rules, self.frame_effects, event);
+        }
         Ok(Status::Ok)
     }
 
@@ -2804,7 +2842,9 @@ impl Simulation {
                 rules,
                 &expired,
             );
-            self.raise_modifiers_expired(rules, frame_effects, &expired);
+            for event in ModuleEvent::modifiers_expired(&expired) {
+                self.raise_module_event(rules, frame_effects, event);
+            }
         }
         // The `ProductionAllowed` step: once per frame, before any module
         // runs (`decide`).
@@ -3095,6 +3135,15 @@ mod ini_trigger_tests;
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_decide_tests.rs"]
 mod decide_tests;
+
+#[cfg(all(test, tests_sim_c_g, tests_sim_production))]
+pub(crate) fn veto_queued_type_for_test(handle: u32) -> Vec<u8> {
+    decide_tests::module(
+        vera20k_wasm_ext::decide::EVENT_PRODUCTION_QUEUED,
+        decide_tests::REFUSE,
+        type_ref(vera20k_wasm_ext::NAME_TECHNO_TYPE, handle),
+    )
+}
 
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_flight_tests.rs"]

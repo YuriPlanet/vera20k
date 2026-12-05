@@ -189,8 +189,8 @@ pub(crate) fn build_overlay_presentation(
     let bridge_atlas: Option<BridgeAtlas> = theater_palette.as_ref().and_then(|theater_pal| {
         let unit_pal: &Palette = unit_palette.as_ref().unwrap_or(theater_pal);
         bridge_atlas::build_bridge_atlas(
-            &gpu.device,
-            &gpu.queue,
+            gpu.device(),
+            gpu.queue(),
             batch,
             &overlay_names,
             asset_manager,

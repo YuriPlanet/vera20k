@@ -4,7 +4,7 @@ use crate::assets::asset_manager::AssetManager;
 use crate::rules::object_image::ImageTheater;
 
 /// VERA's drawing key in a theater INI's tilesets (`PictureFileName=`, the
-/// tile pictures, docs/picture-model-art.md): it changes no cell's land or
+/// tile pictures, docs/en/picture-model-art.md): it changes no cell's land or
 /// height, so the theater INI's multiplayer digest leaves it out and a
 /// picture pack agrees with the original theater online.
 pub const VERA_THEATER_KEYS: &[&str] = &["PictureFileName"];

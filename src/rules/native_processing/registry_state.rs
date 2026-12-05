@@ -164,6 +164,10 @@ pub(crate) struct NativeRulesRegistryState {
     /// (`ares_switch::ares_way`): fixed when the registry starts, from
     /// whether the game ships `ares.mix`, and opened by every Process call.
     pub(super) reads_ares_way: bool,
+    /// Whether NPatch's extra-Side reader allocated `SideExt` state for sides
+    /// 3 and later while Ares itself stayed off. Kept with the registry so a
+    /// saved Side extension can be validated without re-reading the rules.
+    pub(super) npatch_side_extensions: bool,
     /// Ares Clear/AddDefaults rebuilds these at a destructive scenario reset;
     /// ordinary Process passes and saves retain the reached list reads.
     pub(super) ares_prerequisites: Option<GenericPrerequisites>,
@@ -309,6 +313,7 @@ impl NativeRulesRegistryState {
             rules_threat_coefficient_defaults: general.threat_coefficient_defaults(),
             compatibility: RulesCompatibility::default(),
             reads_ares_way: ares_way,
+            npatch_side_extensions: false,
             ares_prerequisites: ares_way.then(GenericPrerequisites::default),
             ares_armors: ares_way.then(ArmorCatalog::default),
             phobos_radiation_types: crate::rules::PHOBOS_ENABLED
@@ -408,6 +413,11 @@ impl NativeRulesRegistryState {
     /// (`ares_switch::ares_way`).
     pub(crate) fn reads_ares_way(&self) -> bool {
         self.reads_ares_way
+    }
+
+    /// Whether NPatch's extra-Side reader supplied `SideExt` for sides 3+.
+    pub(crate) fn npatch_side_extensions(&self) -> bool {
+        self.npatch_side_extensions
     }
 
     /// Input to the existing read-only RMG source projection. Other domains

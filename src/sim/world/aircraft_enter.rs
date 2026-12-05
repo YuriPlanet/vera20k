@@ -16,6 +16,7 @@ use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::{air_movement, ground_pose};
+use crate::sim::passenger::add_cargo_passenger_chain;
 use crate::sim::radio::{self, RadioMessage, RadioResponse};
 use crate::sim::world::display_layers::DisplayLayer;
 use crate::sim::world::display_registry::entity_display_layer;
@@ -352,9 +353,10 @@ impl EnterHost for WorldEnter<'_> {
         });
         let context =
             crate::sim::world::UninitContext::new(self.rules).with_effects(&mut self.effects);
-        let _ = self
-            .sim
-            .add_cargo_passenger_chain(self.id, &[(cargo, size)], context);
+        // CargoClass::AddPassenger (`0x004733A0`) Limbos the head first.
+        let _ = self.sim.techno_limbo_with_context(cargo, context);
+        let _ =
+            add_cargo_passenger_chain(&mut self.sim.substrate.entities, self.id, &[(cargo, size)]);
         if accepted {
             foot_mark_remove(
                 self.sim.playfield_bounds(),

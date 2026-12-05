@@ -321,7 +321,7 @@ fn native_history_world() -> (Simulation, RuleSet, InternedId, CsfFile, Value) {
 
 // The native insertion order and top row: Ares 3.0 inserts at its own
 // lower bound (1002C2D0, hook 0x6A8710) and keeps the top cameo row after
-// a removal (1002C660, hook 0x6AA600); see docs/ares-sidebar-ui-hooks.md.
+// a removal (1002C660, hook 0x6AA600); see docs/en/ares-sidebar-ui-hooks.md.
 #[test]
 fn trigger_cameo_flash_reaches_view_and_survives_projection_save_lifecycle() {
     let native: Value = serde_json::from_str(crate::test_fixture::text(
@@ -417,7 +417,7 @@ fn trigger_cameo_flash_reaches_view_and_survives_projection_save_lifecycle() {
 
 // The native insertion order and top row: Ares 3.0 inserts at its own
 // lower bound (1002C2D0, hook 0x6A8710) and keeps the top cameo row after
-// a removal (1002C660, hook 0x6AA600); see docs/ares-sidebar-ui-hooks.md.
+// a removal (1002C660, hook 0x6AA600); see docs/en/ares-sidebar-ui-hooks.md.
 #[test]
 fn original_post_removal_scroll_reaches_view_and_hit_test() {
     let corpus: Value = serde_json::from_str(crate::test_fixture::text(
@@ -536,7 +536,7 @@ fn production_projection_uses_rule_side_category_flags_and_csf_utf16_inputs() {
 
 // The native insertion order and top row: Ares 3.0 inserts at its own
 // lower bound (1002C2D0, hook 0x6A8710) and keeps the top cameo row after
-// a removal (1002C660, hook 0x6AA600); see docs/ares-sidebar-ui-hooks.md.
+// a removal (1002C660, hook 0x6AA600); see docs/en/ares-sidebar-ui-hooks.md.
 #[test]
 fn native_order_reaches_localized_views_scrolling_and_click_identity() {
     let (sim, rules, owner, csf, expected) = native_history_world();

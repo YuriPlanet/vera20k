@@ -193,7 +193,7 @@ pub(crate) struct BuildingTypeExtRules {
     /// catalog with the type's other sounds; `Some(None)` is a silence.
     #[serde(default)]
     sounds: [Option<Option<String>>; 3],
-    /// Keys whose consumers VERA lacks (docs/ares-building-types.md, "Not
+    /// Keys whose consumers VERA lacks (docs/en/ares-building-types.md, "Not
     /// covered"), read and consumed by nothing.
     #[serde(default)]
     residual: ResidualBuildingTypeRules,

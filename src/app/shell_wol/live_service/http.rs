@@ -22,10 +22,22 @@ use serde_json::Value;
 use serde_json::json;
 
 pub(super) enum MapIo {
+    OfficialRulesPack {
+        pin: Box<crate::rules::room_inis::OfficialRuleset>,
+        mode: String,
+        directory: Option<PathBuf>,
+        /// None looks up the cache. Some verifies a completed Cloudflare download.
+        downloaded: Option<Vec<u8>>,
+    },
     ReadMapUpload {
         source: crate::map::source::TransferMapSource,
         digest: String,
         total: usize,
+    },
+    OfficialRulesChunk {
+        version: String,
+        digest: String,
+        offset: usize,
     },
     MapChunk {
         resource: crate::map::source::TransferResource,
@@ -33,7 +45,7 @@ pub(super) enum MapIo {
         digest: String,
         offset: usize,
         /// A watcher's download names the match it watches
-        /// (docs/lobby-protocol.md "Watching").
+        /// (docs/en/lobby-protocol.md "Watching").
         match_id: Option<String>,
     },
     UploadMapChunk {
@@ -93,14 +105,14 @@ pub(super) enum Request {
     /// The match the live service now holds (`LiveService::hold_match`), or
     /// none.
     HoldMatch(Option<String>),
-    /// An external launch's bearer for its match API (docs/spawn.md), in
+    /// An external launch's bearer for its match API (docs/en/spawn.md), in
     /// place of `/v1/sessions`. Polling starts with the first event.
     AdoptSession {
         token: String,
         /// A returning player's match and the end of its event history; the
         /// `timing_confirmed` before it belongs to the process that left.
         resume: Option<(String, u64)>,
-        /// A watcher's bearer (docs/spawn.md "Watching"): it polls only on
+        /// A watcher's bearer (docs/en/spawn.md "Watching"): it polls only on
         /// `Request::PollEvents` and sends no command.
         watch: bool,
     },
@@ -125,7 +137,7 @@ pub(super) enum Request {
     },
 }
 
-/// How a sign-in proves its name (docs/lobby-protocol.md "Accounts"). It
+/// How a sign-in proves its name (docs/en/lobby-protocol.md "Accounts"). It
 /// holds a password or a remembered sign-in, so it has no Debug.
 pub(super) enum Credential {
     /// No password: a guest, or `name_claimed` for an account's name.
@@ -301,6 +313,12 @@ fn queue_arrivals(
 }
 
 pub(super) enum Response {
+    OfficialRulesPack {
+        transfer: u64,
+        pin: Box<crate::rules::room_inis::OfficialRuleset>,
+        mode: String,
+        pack: anyhow::Result<Option<crate::rules::room_inis::RoomIniPack>>,
+    },
     MapUploadPrepared {
         transfer: u64,
         bytes: Vec<u8>,
@@ -345,6 +363,7 @@ pub(super) enum Response {
         lobby_visits: bool,
         /// The lobby offers `campaign_rooms`.
         campaign_rooms: bool,
+        official_rulesets: bool,
     },
     LoginFailed {
         attempt: u64,
@@ -438,7 +457,7 @@ const MAX_UPGRADE_MESSAGE_CHARS: usize = 160;
 const LOBBY_LOST_POLLS: u8 = 6;
 
 /// What a game says about itself when it signs in, over either transport
-/// (docs/lobby-protocol.md "Sign-in headers"). It names its version here
+/// (docs/en/lobby-protocol.md "Sign-in headers"). It names its version here
 /// too, since a browser cannot set the User-Agent released games name it in.
 /// The browser's gateway forwards only the headers it lists
 /// (tools/wasm/gateway/server.mjs).
@@ -471,13 +490,13 @@ enum RequestFailure {
     },
     AlreadyFinished,
     /// 409 `match_active`: the lobby refuses a command this player's own
-    /// running match blocks (docs/lobby-protocol.md "Watching").
+    /// running match blocks (docs/en/lobby-protocol.md "Watching").
     MatchActive,
     /// 400 `invalid_options` ([`CommandFailure::InvalidOptions`]).
     InvalidOptions,
     /// 409 `stale_revision` ([`CommandFailure::StaleRevision`]).
     StaleRevision,
-    /// 426 `upgrade_required` (docs/lobby-protocol.md), with the lobby's
+    /// 426 `upgrade_required` (docs/en/lobby-protocol.md), with the lobby's
     /// message when it is one short line of plain text.
     UpgradeRequired(Option<String>),
     /// 503 `maintenance`: the operator closed sign-ins, with the same kind
@@ -486,7 +505,7 @@ enum RequestFailure {
     /// 503 `service_full` or `network_full`: the lobby has no room for this
     /// sign-in, with the same kind of message.
     Full(Option<String>),
-    /// A refusal about an account (docs/lobby-protocol.md "Accounts"): a
+    /// A refusal about an account (docs/en/lobby-protocol.md "Accounts"): a
     /// sign-in's `name_claimed`, `wrong_password`, `no_account` or
     /// `account_locked`, or any refusal of an `/v1/accounts/` request, with
     /// the message to show.
@@ -625,7 +644,7 @@ impl RequestFailure {
             Some("unknown_match") if status == 409 => Self::AlreadyFinished,
             Some("match_active") if status == 409 => Self::MatchActive,
             // A `watch` of a match with all its watchers
-            // (docs/lobby-protocol.md "Watching").
+            // (docs/en/lobby-protocol.md "Watching").
             Some("watchers_full") if status == 409 => Self::ChannelRejected {
                 status,
                 code: crate::app::shell_wol::lobby::WATCHERS_FULL,
@@ -1351,6 +1370,7 @@ macro_rules! serial_driver {
                                 nickname: session.nickname,
                                 motd: session.motd,
                                 lobby_visits: session.features.iter().any(|feature| feature == "visit_lobby"),
+                                official_rulesets: session.features.iter().any(|feature| feature == "official_rulesets"),
                                 campaign_rooms: session.features.iter().any(|feature| feature == "campaign_rooms"),
                                 sign_in_token: session
                                     .sign_in_token
@@ -1429,7 +1449,7 @@ macro_rules! serial_driver {
                 payload,
             }) => {
                 if client.watching {
-                    // A watcher's bearer acts as no player (docs/spawn.md
+                    // A watcher's bearer acts as no player (docs/en/spawn.md
                     // "Watching"): the live service sends it no command.
                     let _ = output.send(Response::CommandCompleted { id, operation });
                     continue;
@@ -1586,7 +1606,7 @@ pub(in crate::app::shell_wol) use browser::browser_stats;
 mod tests {
     use super::*;
 
-    /// docs/spawn.md "Watching": an ended match or a dead bearer stops a
+    /// docs/en/spawn.md "Watching": an ended match or a dead bearer stops a
     /// watcher's renewal; an outage or a busy service does not.
     #[test]
     fn a_watchers_renewal_stops_only_on_a_final_refusal() {

@@ -8,14 +8,20 @@ use crate::app::App;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::pause_menu::{AbortConfirmAction, resolve_abort_action};
 use crate::ui::shell::abort::{self, AbortButton, AbortLayout, AbortSecondary, abort_layout};
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::page::PageEvent;
 
 /// B6 init `0x004F1938..0x004F1A0E` keys control712 on GameMode: 0 shows
@@ -87,7 +93,8 @@ pub(crate) fn current_abort_layout(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    settings: &RetailOptionsProfile,
 ) -> Option<AbortLayout> {
     let secondary = match_state.match_presentation.abort_secondary;
     super::dialog_page::layout(
@@ -95,7 +102,8 @@ pub(crate) fn current_abort_layout(
         renderer,
         frontend,
         match_state,
-        persistence,
+        rules,
+        settings,
         |w, h, shell, size| abort_layout(w, h, shell, size, secondary),
     )
 }
@@ -107,9 +115,18 @@ pub(crate) fn sync(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
 ) -> Option<AbortLayout> {
-    let layout = current_abort_layout(platform, renderer, frontend, match_state, persistence)?;
+    let layout = current_abort_layout(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
+    )?;
     let nodes = || abort::spec(layout.secondary_kind);
     let rect_of = |id| layout.rect(id);
     DIALOG.sync(
@@ -124,32 +141,52 @@ pub(crate) fn sync(
 /// One pointer message on B6 (`down`: `None` moves).
 pub(super) fn pointer(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     down: Option<bool>,
 ) {
-    let Some(layout) = current_abort_layout(platform, renderer, frontend, match_state, persistence)
-    else {
+    let Some(layout) = current_abort_layout(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
+    ) else {
         return;
     };
     let nodes = || abort::spec(layout.secondary_kind);
+    let mut sounds = UiSounds::default();
     let events = DIALOG.route(
         platform,
         renderer,
         frontend,
         match_state,
-        process_assets,
-        &mut audio.sfx_player,
-        persistence,
+        &mut sounds,
+        settings,
         down,
         nodes,
         |id| layout.rect(id),
         super::dialog_page::no_sync,
+    );
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        process_assets.audio_catalog(),
+        &mut audio.sfx_player,
+        sounds,
     );
     for event in events {
         if let PageEvent::Activated(id) = event
@@ -157,13 +194,21 @@ pub(super) fn pointer(
         {
             activate(
                 platform,
+                config,
                 renderer,
                 diag,
+                shell_art,
                 frontend,
+                dialogs,
+                shell_layout,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
+                strings,
                 audio,
                 persistence,
+                settings,
                 button,
             );
         }
@@ -174,17 +219,31 @@ pub(super) fn pointer(
 /// Leave6C9 `[0xA8EE7C]` (2, or 3 beside Observe), 712 `[0xA8EE80]`.
 pub(crate) fn activate(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     button: AbortButton,
 ) {
-    let Some(layout) = current_abort_layout(platform, renderer, frontend, match_state, persistence)
-    else {
+    let Some(layout) = current_abort_layout(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
+    ) else {
         return;
     };
     let action = match (button, layout.secondary_kind) {
@@ -197,13 +256,21 @@ pub(crate) fn activate(
     };
     App::apply_in_game_modal_outcome(
         platform,
+        config,
         renderer,
         diag,
+        shell_art,
         frontend,
+        dialogs,
+        shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
+        strings,
         audio,
         persistence,
+        settings,
         resolve_abort_action(action),
     );
 }

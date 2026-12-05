@@ -7,6 +7,8 @@
 
 use super::*;
 use crate::app::App;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::strings::Strings;
 use crate::ui::campaign_score_shell::{
     CONTINUE_BUTTON, CampaignScoreLayout, CampaignScoreScreenModel, SCORE_ART_REGION_STATIC,
 };
@@ -235,9 +237,18 @@ impl CampaignScoreCapture {
                     MainMenuCaptureSnapshot::from_state(
                         &state.platform,
                         &state.renderer,
+                        &state.shell_art,
                         &state.frontend,
                         &state.match_state,
-                        &state.persistence,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        &state.settings,
                     )
                     .scaled_as_reference(),
                 )?
@@ -246,14 +257,20 @@ impl CampaignScoreCapture {
                     App::open_campaign_end_page(
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.process_assets,
+                        &state.strings,
                         synthetic_campaign_end_model(self.fixture.side),
                     );
                 } else {
                     App::open_campaign_score_page(
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         CampaignScoreScreenModel {
                             side: self.fixture.side,
@@ -279,7 +296,7 @@ impl CampaignScoreCapture {
             "campaign capture did not render the production score page"
         );
         ensure!(
-            App::campaign_score_shell_active(&state.frontend),
+            App::campaign_score_shell_active(&state.shell_art, &state.frontend),
             "campaign score capture left its page"
         );
         let held = self.phase == CampaignScorePhase::CampaignScore
@@ -336,19 +353,32 @@ impl CampaignScoreCapture {
             .expect("animation sequence dispatch checks its state");
         match animation.phase {
             CampaignAnimationPhase::MainMenu => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 if rendered == PresentedShell::MainMenu
                     && steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
                         &state.platform,
                         &state.renderer,
+                        &state.shell_art,
                         &state.frontend,
                         &state.match_state,
-                        &state.persistence,
+                        rules,
+                        &state.settings,
                     ))?
                 {
                     App::open_campaign_score_page(
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         synthetic_campaign_score_model(),
                         "Synthetic campaign score animation capture".into(),
@@ -380,7 +410,7 @@ impl CampaignScoreCapture {
             | CampaignAnimationPhase::WaitingForNextFrame => {
                 ensure!(
                     rendered == PresentedShell::Score
-                        && App::campaign_score_shell_active(&state.frontend),
+                        && App::campaign_score_shell_active(&state.shell_art, &state.frontend),
                     "campaign animation sequence left the production 0x103 page"
                 );
                 if animation.phase == CampaignAnimationPhase::WaitingForFirstFrame
@@ -401,7 +431,7 @@ impl CampaignScoreCapture {
             CampaignAnimationPhase::Continue => {
                 ensure!(
                     rendered == PresentedShell::Score
-                        && App::campaign_score_shell_active(&state.frontend),
+                        && App::campaign_score_shell_active(&state.shell_art, &state.frontend),
                     "campaign Continue probe did not start on dialog 0x103"
                 );
                 click_campaign_continue(state)?;
@@ -431,7 +461,10 @@ impl CampaignScoreCapture {
                     App::open_campaign_score_page(
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         synthetic_campaign_score_model(),
                         "Synthetic campaign score animation reopen".into(),
@@ -459,7 +492,7 @@ impl CampaignScoreCapture {
             CampaignAnimationPhase::WaitingForReopenedFrame => {
                 ensure!(
                     rendered == PresentedShell::Score
-                        && App::campaign_score_shell_active(&state.frontend),
+                        && App::campaign_score_shell_active(&state.shell_art, &state.frontend),
                     "campaign animation reopen did not render dialog 0x103"
                 );
             }
@@ -471,7 +504,9 @@ impl CampaignScoreCapture {
     pub(super) fn should_capture_animation_frame(
         &mut self,
         gpu: &GpuContext,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
+        shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
         rendered: PresentedShell,
         frame: u32,
     ) -> Result<bool> {
@@ -502,7 +537,8 @@ impl CampaignScoreCapture {
             _ => return Ok(false),
         };
         ensure!(
-            rendered == PresentedShell::Score && App::campaign_score_shell_active(frontend),
+            rendered == PresentedShell::Score
+                && App::campaign_score_shell_active(shell_art, frontend),
             "campaign animation sample was requested outside rendered dialog 0x103"
         );
         let Some(emblem_frame) = frontend
@@ -531,7 +567,7 @@ impl CampaignScoreCapture {
         }
         let epoch = epoch.context("campaign animation sample has no page epoch")?;
         let elapsed_ms = Instant::now().saturating_duration_since(epoch).as_millis();
-        let layout = campaign_score_layout(gpu, frontend);
+        let layout = campaign_score_layout(gpu, frontend, shell_layout);
         let roi = layout
             .control_rect(SCORE_ART_REGION_STATIC)
             .context("campaign score layout has no SCRA control ROI")?;
@@ -547,6 +583,7 @@ impl CampaignScoreCapture {
 
     pub(super) fn record_animation_sample(
         &mut self,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         width: u32,
         height: u32,
@@ -561,7 +598,7 @@ impl CampaignScoreCapture {
             .take()
             .context("campaign animation readback has no post-render snapshot")?;
         ensure!(
-            App::campaign_score_shell_active(frontend),
+            App::campaign_score_shell_active(shell_art, frontend),
             "campaign score page closed before its sample readback completed"
         );
         let roi_pixels = crop_bgra_roi(pixels, width, height, pending.roi)?;
@@ -705,8 +742,13 @@ impl CampaignScoreCapture {
     /// The steady still is selected after the production renderer has polled
     /// and drawn its SCRA frame, so the frame read back is the one checked:
     /// settled, on [`STEADY_SCRA_FRAME`].
-    pub(super) fn should_capture_steady_frame(&self, frontend: &FrontendState) -> Result<bool> {
-        if !self.ready(frontend)? {
+    pub(super) fn should_capture_steady_frame(
+        &self,
+        shell_art: &ShellArt,
+        frontend: &FrontendState,
+        dialogs: &crate::ui::shell::controller::DialogController,
+    ) -> Result<bool> {
+        if !self.ready(shell_art, frontend, dialogs)? {
             return Ok(false);
         }
         let steady = self.fixture.emblem_frame;
@@ -720,16 +762,21 @@ impl CampaignScoreCapture {
         )
     }
 
-    pub(super) fn ready(&self, frontend: &FrontendState) -> Result<bool> {
+    pub(super) fn ready(
+        &self,
+        shell_art: &ShellArt,
+        frontend: &FrontendState,
+        dialogs: &crate::ui::shell::controller::DialogController,
+    ) -> Result<bool> {
         if self.phase != CampaignScorePhase::Settling(0) {
             return Ok(false);
         }
         ensure!(
-            App::campaign_score_shell_active(frontend),
+            App::campaign_score_shell_active(shell_art, frontend),
             "campaign score capture left its page"
         );
         ensure!(
-            (frontend.shell_controller.top_id()).is_some_and(|id| id.0 == self.dialog_id()),
+            (dialogs.top_id()).is_some_and(|id| id.0 == self.dialog_id()),
             "campaign score capture lost its dialog"
         );
         if self.fixture.hold_tick.is_some() {
@@ -779,17 +826,18 @@ impl CampaignScoreCapture {
 fn campaign_score_layout(
     gpu: &GpuContext,
     frontend: &FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
 ) -> CampaignScoreLayout {
     let (width, height) = crate::app::frontend::shell_layout::shell_screen_size(gpu);
     let fills_window = crate::app::frontend::shell_layout::fills_window(gpu);
     frontend.campaign_score_page.as_ref().map_or_else(
         || CampaignScoreLayout::compute(Default::default(), width, height, 0),
-        |page| page.layout(width, height, fills_window, frontend.wide_menus),
+        |page| page.layout(width, height, fills_window, shell_layout.wide()),
     )
 }
 
 pub(super) fn click_campaign_continue(state: &mut AppState) -> Result<()> {
-    let layout = campaign_score_layout(&state.renderer.gpu, &state.frontend);
+    let layout = campaign_score_layout(&state.renderer.gpu, &state.frontend, &state.shell_layout);
     let button = layout
         .page
         .buttons
@@ -802,7 +850,7 @@ pub(super) fn click_campaign_continue(state: &mut AppState) -> Result<()> {
     App::handle_campaign_score_mouse(state, Some(true));
     ensure!(
         crate::ui::shell::menu_page::pressed_id(
-            &state.frontend.shell_controller,
+            &state.dialogs,
             crate::ui::campaign_score_shell::CAMPAIGN_SCORE_DIALOG
         ) == Some(CONTINUE_BUTTON),
         "campaign Continue probe did not press control 0x423"
@@ -862,12 +910,10 @@ fn changed_bgra_pixel_count(before: &[u8], after: &[u8]) -> Result<usize> {
 
 /// The retail comparison game's page: a loss on DC Uprising, 800x600.
 fn comparison_model(
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
 ) -> Result<ScoreScreenModel> {
-    let rules = crate::app::state::active_rules(frontend, match_state)
-        .context("score capture needs the rules")?;
+    let rules = rules.context("score capture needs the rules")?;
     let color = |name: &str| -> Result<[u8; 3]> {
         let entry = crate::rules::color_scheme::scheme_entry_by_name(&rules.color_schemes, name)
             .with_context(|| format!("[Colors] has no {name}"))?;
@@ -876,7 +922,7 @@ fn comparison_model(
             crate::rules::house_colors::HouseColorIndex(entry as u8),
         ))
     };
-    let computer = process_assets.csf_text("TXT_COMPUTER");
+    let computer = strings.text("TXT_COMPUTER");
     Ok(ScoreScreenModel {
         title_key: "GUI:SkirmishScore",
         game_number: 1,
@@ -927,9 +973,12 @@ impl ScoreCapture {
 
     /// Continue's centre on the page as the window shows it.
     fn continue_point(state: &AppState) -> Result<(i32, i32)> {
-        let rect = crate::app::frontend::shell_layout::score_layout(&state.renderer.gpu, state.frontend.wide_menus)
-            .control_rect(crate::ui::score_shell::CONTINUE_BUTTON, false)
-            .context("0x108 has no Continue")?;
+        let rect = crate::app::frontend::shell_layout::score_layout(
+            &state.renderer.gpu,
+            state.shell_layout.wide(),
+        )
+        .control_rect(crate::ui::score_shell::CONTINUE_BUTTON, false)
+        .context("0x108 has no Continue")?;
         Ok((rect.x + rect.w / 2, rect.y + rect.h / 2))
     }
 
@@ -950,15 +999,31 @@ impl ScoreCapture {
                     MainMenuCaptureSnapshot::from_state(
                         &state.platform,
                         &state.renderer,
+                        &state.shell_art,
                         &state.frontend,
                         &state.match_state,
-                        &state.persistence,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        &state.settings,
                     )
                     .scaled_as_reference(),
                 )?
             {
-                let mut model =
-                    comparison_model(&state.frontend, &state.match_state, &state.process_assets)?;
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
+                let mut model = comparison_model(rules, &state.strings)?;
                 model.side = self.fixture.side;
                 if let Some(count) = self.fixture.rows {
                     let rows = model.rows.clone();
@@ -966,8 +1031,12 @@ impl ScoreCapture {
                 }
                 App::open_score_page(
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.process_assets,
+                    &state.strings,
                     model,
                     String::new(),
                     String::new(),
@@ -979,7 +1048,7 @@ impl ScoreCapture {
             return Ok(());
         }
         ensure!(
-            App::score_shell_active(&state.frontend),
+            App::score_shell_active(&state.shell_art, &state.frontend),
             "score capture left the score page"
         );
         let entry_tick = state
@@ -1078,12 +1147,12 @@ impl ScoreCapture {
         Ok(())
     }
 
-    pub(super) fn ready(&self, frontend: &FrontendState) -> Result<bool> {
+    pub(super) fn ready(&self, shell_art: &ShellArt, frontend: &FrontendState) -> Result<bool> {
         if self.phase != Phase::Settling(0) {
             return Ok(false);
         }
         ensure!(
-            App::score_shell_active(frontend),
+            App::score_shell_active(shell_art, frontend),
             "score capture left the score page"
         );
         Ok(match self.target {

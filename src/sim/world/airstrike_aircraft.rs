@@ -19,6 +19,7 @@ use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs}
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ground_pose;
 use crate::sim::world::fly_orders::aircraft_edge_cell;
+use crate::sim::world::world_spawn::construct_object_limbo_at_height;
 
 #[derive(Default)]
 pub(crate) struct AirstrikeAircraftSpawn {
@@ -79,8 +80,24 @@ impl Simulation {
         };
         for _ in 0..count {
             let placement_bracket = self.object_placement_scope.open();
-            let plane = self
-                .construct_object_limbo_at_height(type_id, house_id, 0, 0, 0, 0, rules, effects);
+            let plane = construct_object_limbo_at_height(
+                &mut self.substrate,
+                &mut self.interner,
+                &self.session,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.houses,
+                &mut self.planning,
+                type_id,
+                house_id,
+                0,
+                0,
+                0,
+                0,
+                rules,
+                effects,
+            );
             self.object_placement_scope.close(placement_bracket);
             let Some(plane) = plane else {
                 break;

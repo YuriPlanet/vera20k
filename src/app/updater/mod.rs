@@ -33,14 +33,17 @@ use crate::app::App;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::state::ShellMessageBoxPurpose;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::AppState;
+use crate::app::strings::Strings;
 use crate::app::web_link::{DOWNLOAD_PAGE, open_in_browser};
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::modal::ShellBox;
 use crate::util::time::{Duration, Instant};
 
@@ -172,9 +175,12 @@ enum Phase {
 /// Start the run's check as startup ends, before the shell's first frame, in
 /// a player's run (not a shell capture or hidden run): the main menu's first
 /// entry waits for it ([`Updater::holds_main_menu`]). A CnCNet-launched match
-/// quits at its end, with no main menu to ask at.
-pub(crate) fn launch(frontend: &mut crate::app::frontend::state::FrontendState) {
-    let phase = if frontend.external_launch {
+/// (`external_launch`) quits at its end, with no main menu to ask at.
+pub(crate) fn launch(
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    external_launch: bool,
+) {
+    let phase = if external_launch {
         Phase::Finished
     } else {
         start(false).unwrap_or(Phase::Finished)
@@ -214,18 +220,23 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                     state.frontend.updater.phase = Phase::Offered { package, offer };
                     // The checking box gives way to the offer.
                     if state.frontend.shell_message_box.is_some() {
-                        App::close_shell_message_box_from_controller(&mut state.frontend);
+                        App::close_shell_message_box_from_controller(
+                            &mut state.frontend,
+                            &mut state.dialogs,
+                        );
                     }
                     open_offer(
                         &state.platform.window,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
+                        &mut state.dialogs,
                         &state.process_assets,
-                        &state.persistence.options_profile,
+                        &state.settings,
                     );
                     return None;
                 }
-                let skipped = Version::parse(&state.persistence.options_profile.skipped_update);
+                let skipped = Version::parse(state.settings.skipped_update());
                 state.frontend.updater.found(package, offer, skipped);
                 advance(state)
             }
@@ -238,9 +249,12 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                     show_notice(
                         &state.platform.window,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
+                        &mut state.dialogs,
                         &state.process_assets,
-                        &state.persistence.options_profile,
+                        &state.strings,
+                        &state.settings,
                         text,
                     );
                 }
@@ -253,9 +267,12 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                     show_notice(
                         &state.platform.window,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
+                        &mut state.dialogs,
                         &state.process_assets,
-                        &state.persistence.options_profile,
+                        &state.strings,
+                        &state.settings,
                         crate::i18n::tr(CHECK_FAILED),
                     );
                 }
@@ -276,9 +293,12 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                     show_notice(
                         &state.platform.window,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
+                        &mut state.dialogs,
                         &state.process_assets,
-                        &state.persistence.options_profile,
+                        &state.strings,
+                        &state.settings,
                         crate::i18n::tr(CHECK_FAILED),
                     );
                 }
@@ -292,9 +312,12 @@ fn advance(state: &mut AppState) -> Option<Instant> {
             download(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
+                &mut state.dialogs,
                 &state.process_assets,
-                &state.persistence.options_profile,
+                &state.strings,
+                &state.settings,
                 package,
                 release,
             );
@@ -303,12 +326,27 @@ fn advance(state: &mut AppState) -> Option<Instant> {
         Phase::Found { package, offer } => {
             // Before the menu shows, the slide-out below is skipped and the
             // offer opens at once.
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             if crate::app::state::main_menu_at_rest(
                 &state.platform,
                 &state.renderer,
+                &state.shell_art,
                 &state.frontend,
+                &state.movie_player,
+                &state.movies,
                 &state.match_state,
-                &state.persistence,
+                rules,
+                &state.settings,
+                &state.saved_games,
+                &state.startup,
+                &state.exit,
             ) || crate::app::state::main_menu_not_shown(&state.frontend)
             {
                 state.frontend.updater.phase = Phase::Offered { package, offer };
@@ -319,9 +357,11 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                         crate::app::updater::open_offer(
                             &state.platform.window,
                             &state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
+                            &mut state.dialogs,
                             &state.process_assets,
-                            &state.persistence.options_profile,
+                            &state.settings,
                         )
                     },
                 );
@@ -337,15 +377,25 @@ fn advance(state: &mut AppState) -> Option<Instant> {
         } => match result.try_recv() {
             Ok(Ok(mut finish)) => {
                 state.frontend.updater.phase = Phase::Finished;
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 restart(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
                     &state.diag,
+                    &mut state.shell_art,
                     &mut state.frontend,
+                    &mut state.dialogs,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
+                    &state.strings,
                     &mut state.audio,
-                    &state.persistence,
+                    &state.settings,
                     &release,
                     &mut finish,
                 );
@@ -362,9 +412,12 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                 show_failure(
                     &state.platform.window,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
+                    &mut state.dialogs,
                     &state.process_assets,
-                    &state.persistence.options_profile,
+                    &state.strings,
+                    &state.settings,
                     release.version,
                     &error,
                 );
@@ -394,7 +447,12 @@ fn advance(state: &mut AppState) -> Option<Instant> {
         },
         phase => {
             state.frontend.updater.phase = phase;
-            notes::poll_scroll(&state.platform, &state.renderer.gpu, &mut state.frontend)
+            notes::poll_scroll(
+                &state.platform,
+                &state.renderer.gpu,
+                &state.frontend,
+                &mut state.dialogs,
+            )
         }
     }
 }
@@ -438,16 +496,27 @@ const CHECK_FAILED: &str = "VERA:UpdateCheckFailed";
 pub(crate) fn open_check(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     options_profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) {
     // Over the empty shell backdrop, as the offer asks.
-    App::destroy_current_shell_dialog(frontend);
+    App::destroy_current_shell_dialog(frontend, dialogs);
     match std::mem::take(&mut frontend.updater.phase) {
         Phase::Found { package, offer } => {
             frontend.updater.phase = Phase::Offered { package, offer };
-            open_offer(window, renderer, frontend, process_assets, options_profile);
+            open_offer(
+                window,
+                renderer,
+                shell_art,
+                frontend,
+                dialogs,
+                process_assets,
+                options_profile,
+            );
         }
         Phase::Checking {
             package, result, ..
@@ -459,20 +528,41 @@ pub(crate) fn open_check(
                 asked: true,
                 menu_hold: None,
             };
-            open_checking(window, renderer, frontend, process_assets, options_profile);
+            open_checking(
+                window,
+                renderer,
+                shell_art,
+                frontend,
+                dialogs,
+                process_assets,
+                strings,
+                options_profile,
+            );
         }
         Phase::NotStarted | Phase::Finished => match start(true) {
             Ok(phase) => {
                 frontend.updater.phase = phase;
-                open_checking(window, renderer, frontend, process_assets, options_profile);
+                open_checking(
+                    window,
+                    renderer,
+                    shell_art,
+                    frontend,
+                    dialogs,
+                    process_assets,
+                    strings,
+                    options_profile,
+                );
             }
             Err(reason) => {
                 frontend.updater.phase = Phase::Finished;
                 show_notice(
                     window,
                     renderer,
+                    shell_art,
                     frontend,
+                    dialogs,
                     process_assets,
+                    strings,
                     options_profile,
                     crate::i18n::tr(reason),
                 );
@@ -488,15 +578,20 @@ pub(crate) fn open_check(
 fn open_checking(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     options_profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) {
-    let cancel = process_assets.csf_label("TXT_CANCEL", "Cancel");
+    let cancel = strings.label("TXT_CANCEL", "Cancel");
     App::open_shell_message_box(
         window,
         renderer,
+        shell_art,
         frontend,
+        dialogs,
         process_assets,
         options_profile,
         ShellBox::notice(crate::i18n::tr("VERA:UpdateChecking"), cancel),
@@ -519,9 +614,12 @@ pub(crate) fn cancel_check(frontend: &mut crate::app::frontend::state::FrontendS
 /// lists only rooms of the player's own version and Quick Match pairs only
 /// equal ones, so the game checks as Check for Updates does: a newer release
 /// is offered at the next idle main menu, even a skipped one. A
-/// CnCNet-launched match has no main menu to ask at.
-pub(crate) fn lobby_outdated(frontend: &mut crate::app::frontend::state::FrontendState) {
-    if !frontend.external_launch {
+/// CnCNet-launched match (`external_launch`) has no main menu to ask at.
+pub(crate) fn lobby_outdated(
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    external_launch: bool,
+) {
+    if !external_launch {
         frontend.updater.lobby_outdated(|| start(false));
     }
 }
@@ -531,7 +629,9 @@ pub(crate) fn lobby_outdated(frontend: &mut crate::app::frontend::state::Fronten
 pub(crate) fn open_offer(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     process_assets: &crate::app::process_assets::ProcessAssets,
     options_profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) {
@@ -569,11 +669,13 @@ pub(crate) fn open_offer(
         skip.map(tr).unwrap_or_default(),
     );
     let notes = notes::ReleaseNotes::new(&renderer.bit_font, changes);
-    App::destroy_current_shell_dialog(frontend);
+    App::destroy_current_shell_dialog(frontend, dialogs);
     App::open_shell_message_box(
         window,
         renderer,
+        shell_art,
         frontend,
+        dialogs,
         process_assets,
         options_profile,
         shell_box,
@@ -585,10 +687,14 @@ pub(crate) fn open_offer(
 /// Esc/Enter) Later.
 pub(crate) fn answer_offer(
     platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     process_assets: &crate::app::process_assets::ProcessAssets,
-    options_profile: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
+    strings: &crate::app::strings::Strings,
+    settings: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
     answer: usize,
 ) {
     let Phase::Offered { package, offer } = std::mem::take(&mut frontend.updater.phase) else {
@@ -599,19 +705,21 @@ pub(crate) fn answer_offer(
         (0, Offer::Update(release)) => download(
             &platform.window,
             renderer,
+            shell_art,
             frontend,
+            dialogs,
             process_assets,
-            options_profile,
+            strings,
+            settings,
             package,
             release,
         ),
         (0, Offer::Manual { .. }) => open_in_browser(DOWNLOAD_PAGE),
         (0, Offer::NewKey { .. }) => open_in_browser(GITHUB_RELEASES),
         (2, offer @ (Offer::Update(_) | Offer::Manual { .. })) => {
-            let profile = options_profile;
-            profile.skipped_update = offer.version().to_string();
-            if let Some(config) = platform.game_config.as_ref()
-                && let Err(error) = profile.commit_skipped_update(config.paths.settings_dir())
+            settings.skip_update(offer.version().to_string());
+            if let Some(config) = config.game_config()
+                && let Err(error) = settings.commit_skipped_update(config.paths.settings_dir())
             {
                 log::warn!("Updater: cannot save the skipped version: {error}");
             }
@@ -623,8 +731,11 @@ pub(crate) fn answer_offer(
 fn download(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     options_profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
     package: Package,
     release: Release,
@@ -656,8 +767,11 @@ fn download(
         show_failure(
             window,
             renderer,
+            shell_art,
             frontend,
+            dialogs,
             process_assets,
+            strings,
             options_profile,
             release.version,
             &anyhow::Error::from(error),
@@ -667,8 +781,11 @@ fn download(
     open_progress(
         window,
         renderer,
+        shell_art,
         frontend,
+        dialogs,
         process_assets,
+        strings,
         options_profile,
         &release,
         0,
@@ -683,17 +800,22 @@ fn download(
 fn open_progress(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     options_profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
     release: &Release,
     received: u64,
 ) {
-    let cancel = process_assets.csf_label("TXT_CANCEL", "Cancel");
+    let cancel = strings.label("TXT_CANCEL", "Cancel");
     App::open_shell_message_box(
         window,
         renderer,
+        shell_art,
         frontend,
+        dialogs,
         process_assets,
         options_profile,
         ShellBox::notice(
@@ -710,8 +832,11 @@ fn open_progress(
 pub(crate) fn cancel_download(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     options_profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) {
     let Phase::Downloading {
@@ -726,8 +851,11 @@ pub(crate) fn cancel_download(
         open_progress(
             window,
             renderer,
+            shell_art,
             frontend,
+            dialogs,
             process_assets,
+            strings,
             options_profile,
             &release,
             received,
@@ -758,13 +886,19 @@ fn progress_text(version: Version, received: u64, size: u64) -> String {
 /// it, then quit the way Exit Game does.
 fn restart(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     release: &Release,
     finish: &mut Command,
 ) {
@@ -776,13 +910,18 @@ fn restart(
             log::info!("Updater: restarting into VERA20k {}", release.version);
             App::confirm_quit(
                 platform,
+                config,
                 renderer,
                 diag,
                 frontend,
+                dialogs,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
+                strings,
                 audio,
-                persistence,
+                settings,
             );
         }
         Err(error) => {
@@ -790,9 +929,12 @@ fn restart(
             show_failure(
                 &platform.window,
                 renderer,
+                shell_art,
                 frontend,
+                dialogs,
                 process_assets,
-                &persistence.options_profile,
+                strings,
+                settings,
                 release.version,
                 &anyhow::Error::from(error),
             );
@@ -803,8 +945,11 @@ fn restart(
 fn show_failure(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     options_profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
     version: Version,
     error: &anyhow::Error,
@@ -816,8 +961,11 @@ fn show_failure(
     show_notice(
         window,
         renderer,
+        shell_art,
         frontend,
+        dialogs,
         process_assets,
+        strings,
         options_profile,
         crate::i18n::tr_fill(
             "VERA:UpdateFailed",
@@ -831,16 +979,22 @@ fn show_failure(
 fn show_notice(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     options_profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
     text: String,
 ) {
     App::open_shell_notice(
         window,
         renderer,
+        shell_art,
         frontend,
+        dialogs,
         process_assets,
+        strings,
         options_profile,
         text,
     );

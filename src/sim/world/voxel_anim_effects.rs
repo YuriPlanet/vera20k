@@ -54,6 +54,7 @@ use crate::sim::world::cell_content::cell_objects;
 use crate::sim::world::cell_content::next_cell_object;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::sim_map_services::publish_tiberium_cells;
 use crate::sim::world::sim_object_admission::emit_debris_voxel;
 use crate::sim::world::techno_ai::bounce_cell_is_water;
@@ -481,7 +482,53 @@ impl Simulation {
             }
             return false;
         }
-        let changed = self.voxel_anim_expire_damage(type_id, impact, rules, effects);
+        // Expiry74A13E..225: the ExpireAnim, its area, then the area's light.
+        let changed = match voxel_anim_expire_anim(
+            &mut self.substrate,
+            &mut self.interner,
+            &self.voxel_type_damage,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.map,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            type_id,
+            impact,
+            rules,
+        ) {
+            Some(area) => {
+                let changed = world_receiver::apply_area_damage(
+                    self,
+                    rules,
+                    Some(rules.overlay_registry()),
+                    area.coord,
+                    area.damage,
+                    area.warhead,
+                    true,
+                    (RAD_NO_ATTACKER, None, area.warhead_ref),
+                    effects,
+                )
+                .bridge_state_changed;
+                voxel_anim_expire_light(
+                    &self.voxel_type_damage,
+                    &mut self.combat_light_requests,
+                    type_id,
+                    area,
+                    rules,
+                );
+                changed
+            }
+            None => false,
+        };
         // Tiberian Sun's ExpireSound= at the retained Location on every dry
         // expiry, with or without an ExpireAnim=: Firestorm 2.0 VoxelAnimClass
         // AI 0x0065E482..0x0065E4AF. gamemd has no such sound.
@@ -632,76 +679,109 @@ impl Simulation {
         }
         changed
     }
+}
 
-    /// Expiry74A13E..225: without ExpireAnim, no anim, area or light.
-    fn voxel_anim_expire_damage(
-        &mut self,
-        type_id: VoxelAnimTypeId,
-        impact: IVec3,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let kind = rules.voxel_anim_type(type_id);
-        let Some(expire) = kind.expire_anim.as_deref() else {
-            return false;
-        };
-        spawn_named_anim(
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &mut self.terrain_objects,
-            &self.ore_growth_config,
-            &mut self.ore_growth_state,
-            &self.session,
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &mut self.projectiles,
-            &mut self.waves,
-            &mut self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            &mut self.dirty_cells,
-            &mut self.alpha_shapes,
-            rules,
-            expire,
-            anim_coord(impact),
-            0,
-            0x2600,
-            -30,
-        );
-        let Some(warhead) = kind.warhead.as_deref().and_then(|name| rules.warhead(name)) else {
-            return false;
-        };
-        let warhead_ref = self.interner.intern(&warhead.id);
-        let coord = ProjectileCoord::new(impact.x, impact.y, impact.z);
-        let damage = voxel_type_damage(&self.voxel_type_damage, type_id, rules);
-        let changed = world_receiver::apply_area_damage(
-            self,
-            rules,
-            Some(rules.overlay_registry()),
-            coord,
-            damage,
-            warhead,
-            true,
-            (RAD_NO_ATTACKER, None, warhead_ref),
-            effects,
-        )
-        .bridge_state_changed;
-        //74A1F6..225 reloads the shared Type value after the nested area.
-        let damage = voxel_type_damage(&self.voxel_type_damage, type_id, rules);
-        self.combat_light_requests.emit(CombatLightRequest::Impact {
-            target_id: None,
-            damage,
-            warhead_ref,
-            coord,
-            force_create: false,
-            flags: 0,
-        });
-        changed
-    }
+/// Expiry74A13E..225 up to its area: without ExpireAnim, no anim, area or
+/// light. The ExpireAnim plays at the Bounce coords `impact`; with a
+/// Warhead, answers the area there for the shared Type damage, which the
+/// caller ([`Simulation::voxel_anim_expiry`]) applies, then lights
+/// ([`voxel_anim_expire_light`]).
+#[must_use = "apply_area_damage the area, then voxel_anim_expire_light"]
+fn voxel_anim_expire_anim<'r>(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    voxel_type_damage_owner: &VoxelTypeDamage,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    type_id: VoxelAnimTypeId,
+    impact: IVec3,
+    rules: &'r RuleSet,
+) -> Option<VoxelExpireArea<'r>> {
+    let kind = rules.voxel_anim_type(type_id);
+    let expire = kind.expire_anim.as_deref()?;
+    spawn_named_anim(
+        object_placement_scope.depth(),
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        &mut map.resolved_terrain,
+        &map.shared_cell_dummy,
+        &mut map.overlay_grid,
+        &mut map.smudge_grid,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        expire,
+        anim_coord(impact),
+        0,
+        0x2600,
+        -30,
+    );
+    let warhead = kind
+        .warhead
+        .as_deref()
+        .and_then(|name| rules.warhead(name))?;
+    let warhead_ref = interner.intern(&warhead.id);
+    let coord = ProjectileCoord::new(impact.x, impact.y, impact.z);
+    let damage = voxel_type_damage(voxel_type_damage_owner, type_id, rules);
+    Some(VoxelExpireArea {
+        coord,
+        damage,
+        warhead,
+        warhead_ref,
+    })
+}
+
+/// Expiry's light after its `area`: an Impact light at the area's
+/// coordinate for the Type's damage as the area left it.
+fn voxel_anim_expire_light(
+    voxel_type_damage_owner: &VoxelTypeDamage,
+    combat_light_requests: &mut FrameChannel<CombatLightRequest>,
+    type_id: VoxelAnimTypeId,
+    area: VoxelExpireArea<'_>,
+    rules: &RuleSet,
+) {
+    //74A1F6..225 reloads the shared Type value after the nested area.
+    let damage = voxel_type_damage(voxel_type_damage_owner, type_id, rules);
+    combat_light_requests.emit(CombatLightRequest::Impact {
+        target_id: None,
+        damage,
+        warhead_ref: area.warhead_ref,
+        coord: area.coord,
+        force_create: false,
+        flags: 0,
+    });
+}
+
+/// The area an expiry with an ExpireAnim and a Warhead owes at the Bounce
+/// coords ([`voxel_anim_expire_anim`]).
+#[derive(Clone, Copy)]
+struct VoxelExpireArea<'r> {
+    coord: ProjectileCoord,
+    damage: i32,
+    warhead: &'r crate::rules::warhead_type::WarheadType,
+    warhead_ref: InternedId,
 }
 
 /// Expiry ore74A385..566 (meteor ring) / 74A5F0..6F7 (ordinary): an

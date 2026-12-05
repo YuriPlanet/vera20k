@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "unicorn_binding": "2.1.4",
+  "unicorn_core": [
+    2,
+    1,
+    33621247
+  ],
+  "scope": "RA2 game.exe HouseClass AI_Building_Strategy 0x004E8990 from entry to 0x004E8AFC: the enemy search distances and the house given the anger point",
+  "assumptions": [
+    "x87 control word 0x0E7F (53-bit chop), which _ftol 0x0077F110 leaves set",
+    "game mode [0x00A3D298] = 1; every house enemy-search timer expired and no enemy (+0x54F0 = -1)",
+    "centre = House+0x53BC; passive = HouseType+0x1A6; defeated = House+0x13D"
+  ],
+  "substitutions": [
+    "UpdateAngerNodes 0x004EEBA0: recorded and returned",
+    "operator new 0x00782017 / delete 0x00781D3B: bump allocator / no-op"
+  ],
+  "entry_points": {
+    "AI_Building_Strategy": "0x004E8990"
+  },
+  "replay_command": "python -m tools.ra2_ai_oracle.enemy_search",
+  "payload_sha256": "144ed605dc43990a2e54e10483b9ba4f70269a94adbf402fb301d0e0b393282c"
+}

@@ -70,6 +70,7 @@ pub(crate) use emp::ares_cell_spread_technos;
 pub(crate) use emp::copy_ares_emp_to_undeployed;
 pub(crate) use emp::finish_ares_emp_recovery;
 pub(crate) use emp::update_ares_emp_operability;
+pub(crate) use type_conversion::ares_surface_conversion;
 pub(crate) use type_conversion::store_techno_type;
 
 /// Constructor state captured while a generated-map Techno still owns the
@@ -183,6 +184,10 @@ pub struct GameEntity {
     // only the owner-change path below moves the owner.
     /// Deterministic stable ID — primary key, used for cross-entity references,
     /// replay logs, state hashing, and networking. Never reused.
+    #[serde(
+        serialize_with = "legacy_bomb_wire::serialize_stable_id",
+        deserialize_with = "legacy_bomb_wire::deserialize_stable_id"
+    )]
     stable_id: u64,
     /// Techno+504 and Ares held sparkle. One private counter owner; stock
     /// constructor remains zero and only the Ares EMP producer writes it.
@@ -387,17 +392,34 @@ pub struct GameEntity {
     pub(crate) on_bridge: crate::sim::movement::movement_bridge::OnBridge,
     /// Infantry sprite animation state (sequence + frame + timing).
     pub animation: Option<Animation>,
-    /// The harvester's hold, unload and harvest latches: the derived
-    /// read/save cache of the record `sim::miner::MinerStore` owns.
-    /// Construction seeds it for a harvester type; the owner keeps it in step.
+    /// The harvester's hold, unload and harvest latches: the derived read
+    /// cache of the record `sim::miner::MinerStore` owns. Construction seeds
+    /// it for a harvester type; the owner keeps it in step. A current save
+    /// omits it, and an old save's value moves into the store on conversion.
+    #[serde(
+        default,
+        skip_serializing_if = "legacy_manager_cache::absent",
+        deserialize_with = "legacy_manager_cache::deserialize"
+    )]
     miner: Option<Box<Miner>>,
-    /// `SlaveManagerClass` of an `Enslaves=` master (`TechnoClass+0x2D8`).
-    #[serde(default)]
+    /// `SlaveManagerClass` of an `Enslaves=` master (`TechnoClass+0x2D8`),
+    /// a read/save cache of the record `ObjectSubstrate::slave_managers`
+    /// owns. A current save omits it; conversion reads an old save's value.
+    #[serde(
+        default,
+        skip_serializing_if = "legacy_manager_cache::absent",
+        deserialize_with = "legacy_manager_cache::deserialize"
+    )]
     slave_manager: Option<Box<crate::sim::slave_manager::SlaveManager>>,
     /// The cloak state, progress and timers, a [`CloakRuntime`] that
     /// `sim::cloak_disguise` owns; the cloak AI installs it for a cloakable
-    /// object.
-    #[serde(default)]
+    /// object. A current save omits the entity cache; conversion reads an
+    /// old save's value into the store.
+    #[serde(
+        default,
+        skip_serializing_if = "legacy_manager_cache::absent",
+        deserialize_with = "legacy_manager_cache::deserialize"
+    )]
     cloak: Option<Box<CloakRuntime>>,
     /// Instance stealth grant; sim::cloak_disguise owns its mutations.
     #[serde(default)]
@@ -407,15 +429,26 @@ pub struct GameEntity {
     /// `movement::tube_movement` owns the payload.
     #[serde(default)]
     pub low_bridge_tube_state: Option<LowBridgeTubeMovementState>,
-    /// Derived read/save cache for the reversible mind-control manager.
-    /// `ObjectSubstrate::capture_managers` owns the authoritative record; this
-    /// cache preserves the existing save wire layout and is rebuilt on load.
-    #[serde(default)]
+    /// Derived read cache for the reversible mind-control manager.
+    /// `ObjectSubstrate::capture_managers` owns the authoritative record.
+    /// A current save omits this cache; conversion reads an old save's value
+    /// into the store.
+    #[serde(
+        default,
+        skip_serializing_if = "legacy_manager_cache::absent",
+        deserialize_with = "legacy_manager_cache::deserialize"
+    )]
     capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
     /// Spawn-manager pool carried by a `Spawns=` parent (V3 Launcher,
     /// Dreadnought, Boomer, Aircraft Carrier, Destroyer). Mirrors the native
     /// `TechnoClass+0x2D0` manager pointer: present iff `Spawns=` resolved.
-    #[serde(default)]
+    /// `ObjectSubstrate::spawn_managers` owns the current record; a current
+    /// save omits this cache, and conversion reads an old save's value.
+    #[serde(
+        default,
+        skip_serializing_if = "legacy_manager_cache::absent",
+        deserialize_with = "legacy_manager_cache::deserialize"
+    )]
     spawn_manager: Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
     /// Object-level fall state, shared by Paradrop and DropAsBomb.
     #[serde(default)]
@@ -441,11 +474,18 @@ pub struct GameEntity {
     /// before publishing an object; all live objects hold Some(false/true).
     #[serde(default)]
     being_warped_out: Option<bool>,
-    /// Derived read/save cache for the Crazy Ivan bomb. `sim::bomb::BombList`
-    /// owns the authoritative record; this cache preserves the existing save
-    /// wire layout and is rebuilt into the list on load.
-    #[serde(default)]
-    bomb: Option<Box<crate::sim::bomb::Bomb>>,
+    /// Historical `0xE033_4F41` wire slot. An old save's bomb cache decodes
+    /// through this zero-sized placeholder into the compatibility map that
+    /// [`crate::sim::snapshot::manager_stores`] installs; no entity holds it.
+    /// A current save omits it.
+    #[serde(
+        rename = "bomb",
+        default,
+        skip_serializing_if = "legacy_bomb_wire::absent",
+        serialize_with = "legacy_bomb_wire::serialize",
+        deserialize_with = "legacy_bomb_wire::deserialize"
+    )]
+    legacy_bomb_wire: legacy_bomb_wire::Slot,
     /// Psychedelic/chaos runtime, separate from reversible mind control: a
     /// [`BerserkState`] that `combat::receiver_health` owns.
     ///
@@ -1271,6 +1311,16 @@ fn a_stock_game_rejects_saved_delivery_base_override_and_keeps_base_space() {
         entity.validate_ares_compatibility(false),
         Err("delivery base overrides require a game Ares plays in")
     );
+}
+
+/// Old layout bombs decoded off the entity records, keyed by carrier.
+pub(crate) fn take_legacy_bombs() -> std::collections::BTreeMap<u64, crate::sim::bomb::Bomb> {
+    legacy_bomb_wire::take_decoded()
+}
+
+/// Clear any old-layout bomb records before a new snapshot decode.
+pub(crate) fn clear_legacy_bomb_decode() {
+    legacy_bomb_wire::clear_decoded();
 }
 
 impl GameEntity {
@@ -2154,29 +2204,11 @@ impl GameEntity {
         &mut self.passenger_role
     }
 
-    /// The armed bomb carried by this object, if any.
-    pub fn bomb(&self) -> Option<&crate::sim::bomb::Bomb> {
-        self.bomb.as_deref()
-    }
-
-    pub(crate) fn bomb_mut(&mut self) -> Option<&mut crate::sim::bomb::Bomb> {
-        let _ = self.note_names();
-        self.bomb.as_deref_mut()
-    }
-
-    pub(crate) fn attach_bomb(&mut self, bomb: crate::sim::bomb::Bomb) {
-        let _ = self.note_names();
-        self.bomb = Some(Box::new(bomb));
-    }
-
-    pub(crate) fn clear_bomb(&mut self) {
-        let _ = self.note_names();
-        self.bomb = None;
-    }
-
+    /// Fixtures install an old-layout bomb into the compatibility map the
+    /// historical writer emits; the live world never calls this.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_bomb_for_test(&mut self, bomb: crate::sim::bomb::Bomb) {
-        self.attach_bomb(bomb);
+    pub(crate) fn seed_legacy_bomb_for_test(&self, bomb: crate::sim::bomb::Bomb) {
+        legacy_bomb_wire::seed(self.stable_id, bomb);
     }
 
     /// The slave manager owned by this master, if any.
@@ -2781,7 +2813,7 @@ impl GameEntity {
             airstrike_tint: Default::default(),
             temporal: Default::default(),
             being_warped_out: Some(false), // Techno constructor 0x006F2DB4
-            bomb: None,
+            legacy_bomb_wire: legacy_bomb_wire::Slot,
             berserk: Default::default(),
             pending_entry: Default::default(),
             mover_facts: Default::default(),
@@ -3388,6 +3420,14 @@ impl GameEntity {
             .is_some_and(|body| body.state() == 0)
     }
 
+    /// The building's construction body for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn building_body_mut_for_test(
+        &mut self,
+    ) -> Option<&mut crate::sim::building_construction::BuildingBody> {
+        self.building.building_body.as_mut()
+    }
+
     /// Native Building+534 is Active (2), Begin_Mode's working body mode
     /// (`building_construction::BuildingBodyMode::Active`).
     pub fn in_active_bstate(&self) -> bool {
@@ -3746,6 +3786,54 @@ impl GameEntity {
         #[cfg(not(feature = "phobos"))]
         {
             false
+        }
+    }
+}
+
+/// The bomb an old `0xE033_4F41` save wrote in each entity's cache reaches
+/// the converter through this map, not through a field on [`GameEntity`].
+/// Decoding sets the entity id from the preceding `stable_id`, so the
+/// zero-sized wire slot can hand the record to the snapshot's store owner.
+mod legacy_bomb_wire;
+
+/// The six manager records are read/save caches of world-owned stores now.
+/// A current save omits them and restores them from `manager_stores`; an old
+/// save still carries them, so the historical codec reads and writes them.
+mod legacy_manager_cache {
+    use std::marker::PhantomData;
+
+    use serde::Deserialize;
+    use serde::de::{self, Visitor};
+
+    use crate::util::save_codec;
+
+    pub(super) fn absent<T>(_value: &Option<Box<T>>) -> bool {
+        !save_codec::historical_layout()
+    }
+
+    pub(super) fn deserialize<'de, D, T>(deserializer: D) -> Result<Option<Box<T>>, D::Error>
+    where
+        D: de::Deserializer<'de>,
+        T: Deserialize<'de>,
+    {
+        if save_codec::historical_layout() {
+            Option::<Box<T>>::deserialize(deserializer)
+        } else {
+            deserializer.deserialize_unit_struct("ManagerCache", Absent(PhantomData))
+        }
+    }
+
+    struct Absent<T>(PhantomData<T>);
+
+    impl<'de, T> Visitor<'de> for Absent<T> {
+        type Value = Option<Box<T>>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("no manager cache in this layout")
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
         }
     }
 }
