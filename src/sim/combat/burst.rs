@@ -180,9 +180,14 @@ mod tests {
         let id = sim
             .spawn_object("TANK", "Americans", 4, 4, 64, &rules)
             .unwrap();
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        let (entity, passive_scan) = sim
+            .substrate
+            .entities
+            .get_mut_with_passive_scan(id)
+            .unwrap();
         represented_assign_target(
             entity,
+            passive_scan,
             Some(TargetKind::Cell(5, 4)),
             rules.ares_form(),
             rules.npatch_fixes(),
@@ -224,12 +229,24 @@ mod tests {
         // so each native row runs both ways.
         for (row, ares) in rows.iter().flat_map(|row| [(row, false), (row, true)]) {
             let mut entity = GameEntity::test_default(1, "MTNK", "Americans", 4, 4);
-            represented_assign_target(&mut entity, target(&row["previous"]), ares, false);
+            let mut passive_scan = crate::sim::world::PassiveScan::default();
+            represented_assign_target(
+                &mut entity,
+                &mut passive_scan,
+                target(&row["previous"]),
+                ares,
+                false,
+            );
             entity.seldom.weapon_burst.index = row["index"].as_i64().unwrap() as i32;
-            entity
-                .passive_scan
+            passive_scan
                 .set_passively_acquired_target_for_test(row["passive"].as_u64().unwrap() != 0);
-            represented_assign_target(&mut entity, target(&row["requested"]), ares, false);
+            represented_assign_target(
+                &mut entity,
+                &mut passive_scan,
+                target(&row["requested"]),
+                ares,
+                false,
+            );
             // Ares 0x6FCF53 (1005D320) keeps the index on every assignment.
             let next_index = if ares {
                 &row["index"]
@@ -242,7 +259,7 @@ mod tests {
                 "{row} ares={ares}"
             );
             assert_eq!(
-                entity.passive_scan.acquired(),
+                passive_scan.acquired(),
                 row["next_passive"].as_u64().unwrap() != 0,
                 "{row}"
             );

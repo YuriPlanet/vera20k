@@ -287,8 +287,9 @@ fn retail_dustbowl_battle_fortress_orders_reach_its_riders() {
     // (`+0x50C`, `0x006FA6EE`), so the Stop below has targets to clear.
     let passive = |fortress: &Fortress| {
         gis.iter().all(|&id| {
-            let gi = fortress.scenario.sim().substrate.entities.get(id).unwrap();
-            gi.passive_scan.acquired()
+            let entities = &fortress.scenario.sim().substrate.entities;
+            let gi = entities.get(id).unwrap();
+            entities.passive_scan(id).unwrap().acquired()
                 && gi.attack_target.target() == Some(TargetKind::Entity(apocalypse))
         })
     };

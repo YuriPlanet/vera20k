@@ -137,11 +137,16 @@ pub(super) fn prism_observation(entity: &crate::sim::game_entity::GameEntity, fr
                   "remaining": entity.seldom.rearm_timer.remaining(frame)}})
 }
 
-pub(super) fn fire_observation(entity: &crate::sim::game_entity::GameEntity, frame: i32) -> Value {
+pub(super) fn fire_observation(
+    entities: &crate::sim::entity_store::EntityStore,
+    entity: &crate::sim::game_entity::GameEntity,
+    frame: i32,
+) -> Value {
     // Existing immutable counters and timer queries only. In particular this
     // neither completes a firing sequence nor draws GetROF's Scenario RNG.
-    json!({"last_fire_frame": entity.last_fire_frame.frame(),
-        "body_counter": entity.body_frame_counter,
+    let hot = entities.hot_of(entity.stable_id()).unwrap_or_default();
+    json!({"last_fire_frame": hot.last_fire_frame().frame(),
+        "body_counter": hot.body_frame_counter(),
         "stage_value": entity.native_stage().value(),
         "rearm": timer_observation(entity.seldom.rearm_timer.timer(), frame)})
 }

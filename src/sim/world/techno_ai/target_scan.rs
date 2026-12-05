@@ -337,10 +337,11 @@ pub(super) fn passive_acquire_step(
     rules: &RuleSet,
     ctx: &mut ObjectAiCtx<'_>,
 ) {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some((slot, entity)) = sim.substrate.entities.get_in_hot_slot(id) else {
         return;
     };
-    match targeting_slot(entity, sim.session.binary_frame()) {
+    let passive_scan = sim.substrate.entities.passive_scan_at(slot);
+    match targeting_slot(entity, passive_scan, sim.session.binary_frame()) {
         TargetingSlot::Skip => {}
         TargetingSlot::ArrivalHandler => sim.foot_arrival_target_handler(id, rules, ctx),
         TargetingSlot::PassiveAcquire => {
@@ -363,9 +364,10 @@ pub(super) enum TargetingSlot {
 /// `now` ([`passive_acquire_step`]).
 pub(super) fn targeting_slot(
     entity: &crate::sim::game_entity::GameEntity,
+    passive_scan: PassiveScan,
     now: u32,
 ) -> TargetingSlot {
-    if !entity.passive_scan.timer().due(now) {
+    if !passive_scan.timer().due(now) {
         return TargetingSlot::Skip;
     }
     targeting_slot_when_due(entity)
@@ -486,17 +488,27 @@ pub(crate) fn passive_target_acquire(
         return false;
     }
     let now = sim.session.binary_frame();
-    let Some(entity) = sim.substrate.entities.get_mut(id) else {
+    let Some(before) = sim
+        .substrate
+        .entities
+        .get(id)
+        .map(|entity| entity.attack_target.target())
+    else {
         return false;
     };
-    entity.passive_scan.stamp_scan(now);
-    let before = entity.attack_target.target();
+    if let Some(scan) = sim.substrate.entities.passive_scan_mut(id) {
+        scan.stamp_scan(now);
+    }
     let held = scan(sim, id, rules, ScanMission::Guard, ctx, None);
-    if let Some(entity) = sim.substrate.entities.get_mut(id)
-        && held
-        && entity.attack_target.target() != before
+    if held
+        && sim
+            .substrate
+            .entities
+            .get(id)
+            .is_some_and(|entity| entity.attack_target.target() != before)
+        && let Some(scan) = sim.substrate.entities.passive_scan_mut(id)
     {
-        entity.passive_scan.mark_acquired();
+        scan.mark_acquired();
     }
     held
 }
@@ -1300,8 +1312,8 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
     }
 
     fn set_last_scan_frame(&mut self, frame: i32) {
-        if let Some(entity) = self.sim.substrate.entities.get_mut(self.id) {
-            entity.passive_scan.stamp_scan(frame as u32);
+        if let Some(scan) = self.sim.substrate.entities.passive_scan_mut(self.id) {
+            scan.stamp_scan(frame as u32);
         }
     }
 
@@ -1324,8 +1336,8 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
     }
 
     fn arm_targeting_timer(&mut self, start: i32, duration: i32) {
-        if let Some(entity) = self.sim.substrate.entities.get_mut(self.id) {
-            entity.passive_scan.arm_timer(start as u32, duration as u32);
+        if let Some(scan) = self.sim.substrate.entities.passive_scan_mut(self.id) {
+            scan.arm_timer(start as u32, duration as u32);
         }
     }
 
@@ -1335,7 +1347,11 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
     }
 
     fn passively_acquired(&self) -> bool {
-        self.entity().passive_scan.acquired()
+        self.sim
+            .substrate
+            .entities
+            .passive_scan(self.id)
+            .is_some_and(PassiveScan::acquired)
     }
 
     fn select_weapon(&mut self, target: Option<TargetKind>) -> i32 {
@@ -1496,9 +1512,9 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
 
     fn debit(&mut self, target: TargetKind, amount: i32) {
         if let TargetKind::Entity(target_id) = target
-            && let Some(target) = self.sim.substrate.entities.get_mut(target_id)
+            && let Some(estimated) = self.sim.substrate.entities.estimated_health_mut(target_id)
         {
-            target.estimated_health.debit(amount);
+            estimated.debit(amount);
         }
     }
 }
@@ -1975,9 +1991,8 @@ mod tests {
             sim.session.set_binary_frame_for_test(100);
             sim.substrate
                 .entities
-                .get_mut(scanner)
+                .passive_scan_mut_for_test(scanner)
                 .unwrap()
-                .passive_scan
                 .timer_mut_for_test()
                 .clear();
             let mut ctx = ObjectAiCtx {
@@ -1991,7 +2006,11 @@ mod tests {
                 Some(TargetKind::Entity(victim))
             );
             assert!(
-                actor.passive_scan.acquired(),
+                sim.substrate
+                    .entities
+                    .passive_scan(scanner)
+                    .unwrap()
+                    .acquired(),
                 "the real passive scan installed this target"
             );
 
@@ -2040,9 +2059,8 @@ mod tests {
             );
             sim.substrate
                 .entities
-                .get_mut(scanner)
+                .passive_scan_mut_for_test(scanner)
                 .unwrap()
-                .passive_scan
                 .timer_mut_for_test()
                 .clear();
             let mut expected_scenario = sim.scenario_rng.clone();
@@ -2051,10 +2069,11 @@ mod tests {
             let mapgen = sim.mapgen_rng.state();
             passive_acquire_step(&mut sim, scanner, rules, &mut ctx);
             let actor = sim.substrate.entities.get(scanner).unwrap();
-            assert_eq!(actor.passive_scan.last_scan_frame(), 100);
-            assert_eq!(actor.passive_scan.timer().start_frame(), 100);
+            let scan = sim.substrate.entities.passive_scan(scanner).unwrap();
+            assert_eq!(scan.last_scan_frame(), 100);
+            assert_eq!(scan.timer().start_frame(), 100);
             assert_eq!(
-                actor.passive_scan.timer().duration(),
+                scan.timer().duration(),
                 rules.general.normal_targeting_delay as u32 + jitter
             );
             assert_eq!(sim.scenario_rng.state(), expected_scenario.state());
@@ -2065,7 +2084,7 @@ mod tests {
                 (!blocked).then_some(TargetKind::Entity(victim)),
                 "a passive target behind an unbreakable wall must be dropped, blocked={blocked}",
             );
-            assert_eq!(actor.passive_scan.acquired(), !blocked);
+            assert_eq!(scan.acquired(), !blocked);
             let after_scan = sim.scenario_rng.state();
             passive_acquire_step(&mut sim, scanner, rules, &mut ctx);
             assert_eq!(

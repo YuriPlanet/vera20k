@@ -158,9 +158,8 @@ fn retained_grid_and_initialized_zero_both_affect_simulation_hash() {
     let initial = sim.state_hash();
     sim.substrate
         .entities
-        .get_mut(id)
+        .cached_spatial_threat_mut_for_test(id)
         .unwrap()
-        .cached_spatial_threat
         .withdraw();
     let initialized = sim.state_hash();
     assert_ne!(
@@ -279,11 +278,7 @@ fn real_garrison_append_and_complete_ejection_refresh_the_existing_building_cach
         .spawn_object("E1", "Americans", 15, 15, 0, &rules)
         .unwrap();
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(building)
-            .unwrap()
-            .cached_spatial_threat(),
+        sim.substrate.entities.cached_spatial_threat(building),
         Some(7)
     );
     assert!(
@@ -325,20 +320,12 @@ fn real_garrison_append_and_complete_ejection_refresh_the_existing_building_cach
         1
     );
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(passenger)
-            .unwrap()
-            .cached_spatial_threat(),
+        sim.substrate.entities.cached_spatial_threat(passenger),
         Some(0),
         "passenger Limbo removes its retained contribution before append"
     );
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(building)
-            .unwrap()
-            .cached_spatial_threat(),
+        sim.substrate.entities.cached_spatial_threat(building),
         Some(rules.general.threat_per_occupant)
     );
     // Saved Foot+530 can differ from its type. The nested ejection Unlimbo
@@ -357,11 +344,7 @@ fn real_garrison_append_and_complete_ejection_refresh_the_existing_building_cach
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(passenger)
-            .unwrap()
-            .cached_spatial_threat(),
+        sim.substrate.entities.cached_spatial_threat(passenger),
         Some(7),
         "nested admitted Unlimbo republishes passenger threat before Scatter"
     );
@@ -386,11 +369,7 @@ fn real_garrison_append_and_complete_ejection_refresh_the_existing_building_cach
         0
     );
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(building)
-            .unwrap()
-            .cached_spatial_threat(),
+        sim.substrate.entities.cached_spatial_threat(building),
         Some(7),
         "ejection tail refreshes after the complete occupant mutation"
     );

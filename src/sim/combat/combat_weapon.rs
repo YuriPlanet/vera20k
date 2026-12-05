@@ -1260,7 +1260,7 @@ pub(crate) fn techno_target_facts<'a>(
         // (Is_Immobilized), `0x0062A112` (InfantryType `+0x4B7`).
         webbable: target.category() == EntityCategory::Infantry
             && !target_obj.is_web_immune
-            && !target.is_immobilized(frame),
+            && !target.is_immobilized(frame, crate::sim::animation::UnitDeathCounter::default()),
     }
 }
 

@@ -1467,9 +1467,13 @@ mod tests {
             entity.set_foot_occupation_enabled(true);
             entity.lifecycle.set_in_limbo_for_test(false);
             entity.lifecycle.set_cell_marked_for_test(true);
-            // Unlimbo's threat publication, which ChangeOwner withdraws.
-            entity.cached_spatial_threat.publish(0);
         }
+        // Unlimbo's threat publication, which ChangeOwner withdraws.
+        sim.substrate
+            .entities
+            .cached_spatial_threat_mut_for_test(1)
+            .expect("jumpjet")
+            .publish(0);
         Simulation::set_object_height_unmarked(
             &mut sim.substrate,
             &sim.map.resolved_terrain,

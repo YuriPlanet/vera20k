@@ -2190,7 +2190,7 @@ fn techno_controllable_for(
     control: Option<&ControlProjection<'_>>,
     player_actor: impl FnOnce(InternedId) -> bool,
 ) -> bool {
-    let Some(actor) = entities.get(id) else {
+    let Some((slot, actor)) = entities.get_in_hot_slot(id) else {
         return false;
     };
     let Some(object) = interner.object_type(actor.type_ref(), rules) else {
@@ -2223,7 +2223,10 @@ fn techno_controllable_for(
         || actor.deactivated.is_offline()
         // Firestorm 2.0 `Can_Player_Move` 0x00631E40 asks Is_Immobilized,
         // which also holds a webbed infantryman (`0x004D5B10`).
-        || actor.is_immobilized(session.binary_frame() as i32)
+        || actor.is_immobilized(
+            session.binary_frame() as i32,
+            entities.unit_death_counter_at(slot),
+        )
     {
         return false;
     }
@@ -2329,13 +2332,13 @@ fn techno_active_for(
     rules: &RuleSet,
     player_actor: impl FnOnce(InternedId) -> bool,
 ) -> bool {
-    let Some(actor) = entities.get(id) else {
+    let Some((slot, actor)) = entities.get_in_hot_slot(id) else {
         return false;
     };
     // Firestorm 2.0 `Can_Player_Fire` 0x00632160 asks Is_Immobilized,
     // which also refuses a webbed infantryman (`0x004D5B10`).
     !actor.deactivated.is_offline()
-        && !actor.is_immobilized(binary_frame as i32)
+        && !actor.is_immobilized(binary_frame as i32, entities.unit_death_counter_at(slot))
         && player_actor(actor.owner())
         && interner
             .object_type(actor.type_ref(), rules)

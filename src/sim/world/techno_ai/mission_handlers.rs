@@ -2768,8 +2768,8 @@ fn area_guard_scan_point(
     post: Option<crate::sim::combat::TargetKind>,
 ) -> Option<[i32; 3]> {
     let timer_due = entities
-        .get(id)
-        .is_some_and(|entity| entity.passive_scan.timer().due(session.binary_frame()));
+        .passive_scan(id)
+        .is_some_and(|scan| scan.timer().due(session.binary_frame()));
     if !(can_acquire_target(entities, interner, session, houses, id, rules) && timer_due) {
         return None;
     }

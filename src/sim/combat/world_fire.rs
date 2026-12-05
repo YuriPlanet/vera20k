@@ -2957,7 +2957,9 @@ pub(super) fn emit_admitted_fire(
                 snap.category,
                 rules.npatch_fixes(),
             ));
-        entity.last_fire_frame.record(binary_frame);
+    }
+    if let Some(last_fire) = world.substrate.entities.last_fire_frame_mut(snap.stable_id) {
+        last_fire.record(binary_frame);
     }
     // TechnoClass::FireAt6FF38F calls VocClass::PlayAt7509E0 before the
     // muzzle constructor6FF3C2. Admit through the shared sound owner here:
@@ -3256,8 +3258,12 @@ pub(super) fn emit_admitted_fire(
             .object_type(snap.type_id, rules)
             .and_then(|object| rules.unit_shp_read_state_of(object))
             .map_or(0, |layout| layout.firing_frames());
-        if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id) {
-            crate::sim::animation::commit_unit_firing_counter(entity, frames);
+        if let Some(counter) = world
+            .substrate
+            .entities
+            .unit_firing_counter_mut(snap.stable_id)
+        {
+            crate::sim::animation::commit_unit_firing_counter(counter, frames);
         }
         if let Some(shot_bullet) = shot_bullet
             && let Some(kind) = world
@@ -3527,8 +3533,8 @@ fn fireat_estimate_debit(
     let estimate = estimated_damage_on(
         &*entities, interner, session, houses, rules, firer_id, target_id, weapon,
     );
-    if let Some(target) = entities.get_mut(target_id) {
-        target.estimated_health.debit(estimate);
+    if let Some(estimated) = entities.estimated_health_mut(target_id) {
+        estimated.debit(estimate);
     }
 }
 
@@ -3647,8 +3653,18 @@ fn commit_fire_bookkeeping(
             .entities
             .get(drainer_id)
             .is_some_and(|drainer| drainer.attack_target.target() != None);
-        if let Some(drainer) = world.substrate.entities.get_mut(drainer_id) {
-            represented_assign_target(drainer, None, rules.ares_form(), rules.npatch_fixes());
+        if let Some((drainer, passive_scan)) = world
+            .substrate
+            .entities
+            .get_mut_with_passive_scan(drainer_id)
+        {
+            represented_assign_target(
+                drainer,
+                passive_scan,
+                None,
+                rules.ares_form(),
+                rules.npatch_fixes(),
+            );
         }
         if target_changed {
             world.substrate.clear_spawn_manager_target(drainer_id);

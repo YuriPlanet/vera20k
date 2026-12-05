@@ -1257,13 +1257,11 @@ pub(super) fn iron_tint_step(
         curtain.update_tint(frame, scenario_rng);
     }
     if building
-        && let Some(entity) = substrate
+        && let Some(tint) = substrate
             .entities
-            .get_mut_if(id, |entity| entity.airstrike_tint.updates(airstrike_active))
+            .airstrike_tint_mut_if(id, |tint| tint.updates(airstrike_active))
     {
-        entity
-            .airstrike_tint
-            .update_tint(frame, airstrike_active, scenario_rng);
+        tint.update_tint(frame, airstrike_active, scenario_rng);
     }
 }
 
@@ -2582,7 +2580,9 @@ pub(super) fn clear_passive_target_off_mission(
     id: u64,
     rules: &RuleSet,
 ) {
-    if !entities.get(id).is_some_and(off_mission_clear_drops) {
+    if !entities.get_in_hot_slot(id).is_some_and(|(slot, entity)| {
+        off_mission_clear_drops(entity, entities.passive_scan_at(slot))
+    }) {
         return;
     }
     let _ = crate::sim::mission::authority::leave_target_represented(
@@ -2601,16 +2601,19 @@ pub(super) fn clear_passive_target_off_mission(
         rules,
         true,
     );
-    if let Some(entity) = entities.get_mut(id) {
-        entity.passive_scan.clear_acquired();
+    if let Some(scan) = entities.passive_scan_mut(id) {
+        scan.clear_acquired();
     }
 }
 
 /// Whether [`clear_passive_target_off_mission`] drops `entity`'s target. It
 /// reads the object alone, so a steady object's mark asks it
 /// (`world::steady_ai`).
-pub(in crate::sim::world) fn off_mission_clear_drops(entity: &GameEntity) -> bool {
+pub(in crate::sim::world) fn off_mission_clear_drops(
+    entity: &GameEntity,
+    passive_scan: crate::sim::world::PassiveScan,
+) -> bool {
     entity.attack_target.target().is_some()
-        && entity.passive_scan.acquired()
+        && passive_scan.acquired()
         && PASSIVE_TARGET_CLEAR_MISSIONS.contains(&entity.passive_acquire_mission())
 }

@@ -907,10 +907,14 @@ impl Simulation {
                 });
             }
         }
+        let move_sound_active = substrate
+            .entities
+            .move_sound(id)
+            .is_some_and(super::MoveSoundState::is_active);
         if let Some(entity) = substrate.entities.get_mut(id) {
             // Falling crash edge4DADA9..4DADB7 leaves an active MoveSound's
             // shared handle alone; otherwise it releases the crash sound.
-            if !entity.crash.crashing && !entity.move_sound.is_active() {
+            if !entity.crash.crashing && !move_sound_active {
                 sound_events.emit(super::SimSoundEvent::ObjectSoundReleased { owner: id });
             }
             entity.crash.seen = entity.crash.crashing;

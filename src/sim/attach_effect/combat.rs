@@ -282,7 +282,10 @@ pub(crate) fn apply_unkillable_clamp(
         .get_mut(target_id)
         .expect("the gated target still exists");
     target.health.set(1);
-    target.estimated_health.reset(1);
+    entities
+        .estimated_health_mut(target_id)
+        .expect("the gated target still exists")
+        .reset(1);
     true
 }
 

@@ -78,12 +78,26 @@ impl ConversionHealth {
         ))
     }
 
-    /// Health and EstimatedHealth on the converted object: `UnitClass::Deploy`
-    /// stores them at `0x00739946..0x00739953`, `BuildingClass::Mission_Selling`
-    /// (undeploy) at `0x0044A02C..0x0044A039`.
-    pub(crate) fn apply(self, destination: &mut GameEntity) {
+    /// Health on a newly constructed, not-yet-inserted object: `EntityStore::insert`
+    /// seeds `EstimatedHealth` from the admitted health.
+    pub(crate) fn apply_before_store(self, destination: &mut GameEntity) {
         destination.health.set(self.0);
-        destination.estimated_health.reset(self.0);
+    }
+
+    /// Health and EstimatedHealth on an already-stored converted object:
+    /// `UnitClass::Deploy` stores them at `0x00739946..0x00739953`,
+    /// `BuildingClass::Mission_Selling` (undeploy) at `0x0044A02C..0x0044A039`.
+    pub(crate) fn apply_in_store(
+        self,
+        entities: &mut crate::sim::entity_store::EntityStore,
+        id: u64,
+    ) {
+        if let Some(destination) = entities.get_mut(id) {
+            destination.health.set(self.0);
+        }
+        if let Some(estimated) = entities.estimated_health_mut(id) {
+            estimated.reset(self.0);
+        }
     }
 }
 

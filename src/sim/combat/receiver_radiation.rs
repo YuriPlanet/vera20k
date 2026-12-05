@@ -58,14 +58,16 @@ pub(crate) fn apply_foot_radiation(
             .object_type(entity.type_ref(), rules)
             .and_then(|object| object.promotion_abilities())
             .is_some_and(|abilities| abilities.rad_immune(entity.veterancy.raw()));
+    let immune_to_radiation = world
+        .substrate
+        .entities
+        .mover_facts(stable_id)
+        .is_some_and(|facts| facts.immune_to_radiation());
     if !matches!(
         entity.category(),
         EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
     ) || !entity.lifecycle.object_alive()
-        || entity.module_immune(
-            Radiation,
-            rad_immune || entity.mover_facts.immune_to_radiation(),
-        )
+        || entity.module_immune(Radiation, rad_immune || immune_to_radiation)
         || crate::sim::movement::air_movement::is_high_flying(
             entity,
             world.map.resolved_terrain.as_ref(),

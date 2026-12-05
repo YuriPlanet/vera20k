@@ -632,7 +632,7 @@ fn ordinary_commands_land_animate_deploy_reverse_and_resume_flight() {
 fn compare_snapshot_continuation(mut sim: Simulation, rules: &RuleSet, id: u64, description: &str) {
     let attachment = sim.substrate.entities.get(id).unwrap().deploy_anim();
     assert!(rules.object("SCHP").unwrap().move_sound.is_empty());
-    let sound = sim.substrate.entities.get(id).unwrap().move_sound;
+    let sound = sim.substrate.entities.move_sound(id).unwrap();
     assert!(!sound.is_active());
     assert_eq!(sound.countdown(), 3);
     let bytes = GameSnapshot::save_validated(&sim, 1, 2, description, 0);
@@ -645,7 +645,7 @@ fn compare_snapshot_continuation(mut sim: Simulation, rules: &RuleSet, id: u64, 
     // deployment or attached Anim state; full hashes still compare all of them.
     crate::sim::arena_fixture::flat_ground(&mut loaded, rules);
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
-    let loaded_sound = loaded.substrate.entities.get(id).unwrap().move_sound;
+    let loaded_sound = loaded.substrate.entities.move_sound(id).unwrap();
     assert!(!loaded_sound.is_active());
     assert_eq!(loaded_sound.countdown(), 0);
     sim.substrate.restore_move_sound_state_after_load(id);

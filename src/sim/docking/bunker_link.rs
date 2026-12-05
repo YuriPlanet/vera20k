@@ -2085,9 +2085,11 @@ mod tests {
         // again while the bunker is held stores the bunker again.
         for _ in 0..2 {
             let held = stored(&sim, 3, &rules);
-            let receiver = sim.substrate.entities.get_mut(3).unwrap();
+            let (receiver, passive_scan) =
+                sim.substrate.entities.get_mut_with_passive_scan(3).unwrap();
             crate::sim::mission::concrete_effects::represented_assign_target_admitted(
                 receiver,
+                passive_scan,
                 tank,
                 held,
                 rules.ares_form(),

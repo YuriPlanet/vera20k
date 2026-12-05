@@ -755,12 +755,6 @@ impl SuppliedFootFixture {
                         );
                     }
                 }
-                entity
-                    .passive_scan
-                    .set_passive_scan_timer_for_test(MissionTimer::armed(
-                        signed(&before["targeting_timer"][0]) as u32,
-                        signed(&before["targeting_timer"][2]) as u32,
-                    ));
                 if before["scan"] != 0 {
                     entity
                         .seldom
@@ -807,15 +801,24 @@ impl SuppliedFootFixture {
                         ));
                 }
             }
+            let inserted_id = entity.stable_id();
             sim.substrate.entities.insert(entity);
+            if id == actor {
+                let before = &row["before"];
+                sim.substrate
+                    .entities
+                    .passive_scan_mut_for_test(inserted_id)
+                    .unwrap()
+                    .set_passive_scan_timer_for_test(MissionTimer::armed(
+                        signed(&before["targeting_timer"][0]) as u32,
+                        signed(&before["targeting_timer"][2]) as u32,
+                    ));
+            }
         }
         if row["destination_input_readback"].is_object() {
             let before = &row["destination_input_readback"]["archive_object"];
-            let archive = sim
-                .substrate
-                .entities
-                .get_mut(pointers[setup["victim"].as_str().unwrap()])
-                .unwrap();
+            let archive_id = pointers[setup["victim"].as_str().unwrap()];
+            let archive = sim.substrate.entities.get_mut(archive_id).unwrap();
             archive.mission.apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_raw(signed(&before["mission"])),
                 suspended: MissionId::NONE,
@@ -829,13 +832,15 @@ impl SuppliedFootFixture {
                     signed(&before["dispatch"][1]),
                 ),
             });
-            archive
-                .passive_scan
+            archive.set_on_bridge(before["on_bridge"] != 0);
+            sim.substrate
+                .entities
+                .passive_scan_mut_for_test(archive_id)
+                .unwrap()
                 .set_passive_scan_timer_for_test(MissionTimer::armed(
                     signed(&before["targeting_timer"][0]) as u32,
                     signed(&before["targeting_timer"][2]) as u32,
                 ));
-            archive.set_on_bridge(before["on_bridge"] != 0);
             assert_eq!(before["nav"], "0x0");
             assert_eq!(before["target"], "0x0");
             assert_eq!(before["archive"], "0x0");
@@ -1129,10 +1134,16 @@ pub(in crate::sim::world::techno_ai) fn assert_foot_projection(
         ],
         "{name}: dispatch timer"
     );
+    let passive = fixture
+        .sim
+        .substrate
+        .entities
+        .passive_scan(actor.stable_id())
+        .unwrap();
     assert_eq!(
         [
-            actor.passive_scan.timer().start_frame() as i32,
-            actor.passive_scan.timer().duration() as i32
+            passive.timer().start_frame() as i32,
+            passive.timer().duration() as i32
         ],
         [
             signed(&expected["targeting_timer"][0]),

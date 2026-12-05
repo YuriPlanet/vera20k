@@ -12,7 +12,7 @@ use crate::util::save_codec;
 const NO_ENTITY: u64 = u64::MAX;
 
 /// Zero-sized old-layout field; it stores nothing on the entity.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Slot;
 
 /// Reads no bytes in a current save, matching the skipped writer.

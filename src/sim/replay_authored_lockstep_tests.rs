@@ -285,9 +285,10 @@ AllowsManualAlliances=Yes
 
     let sim = scene.sim();
     assert!(
-        sim.entities()
-            .values()
-            .any(|entity| entity.move_sound.countdown() != 0),
+        sim.entities().values().any(|entity| sim
+            .entities()
+            .move_sound(entity.stable_id())
+            .is_some_and(|s| s.countdown() != 0)),
         "snapshot exercises live Foot move-sound state"
     );
     let rules = &scene.runtime.resources.rules;

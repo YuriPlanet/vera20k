@@ -15,7 +15,7 @@ use crate::sim::world::ObjectSubstrate;
 /// Foot+0x53C and signed dword+0x540. The sound may have finished (or playback
 /// may have been rejected) while the latch remains set. Device state must
 /// never rewrite this state or decide whether simulation spends a Main draw.
-#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MoveSoundState {
     active: bool,
     countdown: i32,
@@ -61,13 +61,14 @@ impl Simulation {
         body_frame_before_process: u32,
         rules: &RuleSet,
     ) {
-        let Some(entity) = substrate.entities.get(stable_id) else {
+        let Some((slot, entity)) = substrate.entities.get_in_hot_slot(stable_id) else {
             return;
         };
         if entity.category() == EntityCategory::Structure || entity.locomotor.is_none() {
             return;
         }
-        let changed_or_moving = body_frame_before_process != entity.body_frame_counter.get()
+        let changed_or_moving = body_frame_before_process
+            != substrate.entities.body_frame_counter_at(slot).get()
             || crate::sim::movement::motion_query::is_moving_now(
                 entity,
                 crate::sim::movement::SpeedRules::new(rules, interner, houses),
@@ -75,7 +76,7 @@ impl Simulation {
             );
         // Native +8D/+425. A retained parachute object alone is not this gate.
         let falling_or_crashing = entity.is_falling_down() || entity.crash.is_crashing();
-        let state = entity.move_sound;
+        let state = substrate.entities.move_sound_at(slot);
         // NPatch (NPExt bug-fix changelog item 19, issue #2956): a unit the
         // Magnetron lifts is not self-propelled — held locomotion plays no
         // move sounds. Native `FootClass::AI @ 0x004DA530` reads no lift
@@ -108,19 +109,19 @@ impl Simulation {
             // 0x4DAA87 reaches this even when the configured vector is empty.
             // A sound already running with a full countdown keeps both.
             if started || state.countdown != 3 {
-                let entity = substrate.entities.get_mut(stable_id).unwrap();
-                entity.move_sound.active = state.active || started;
-                entity.move_sound.countdown = 3;
+                let move_sound = substrate.entities.move_sound_mut(stable_id).unwrap();
+                move_sound.active = state.active || started;
+                move_sound.countdown = 3;
             }
         } else if state.active {
-            let entity = substrate.entities.get_mut(stable_id).unwrap();
+            let move_sound = substrate.entities.move_sound_mut(stable_id).unwrap();
             if state.countdown == 0 || falling_or_crashing {
                 // 0x4DAB2B Release (0x406060) lets a one-shot play out. It is distinct
                 // from the Stop405D40 before a new selection and Limbo405FD0.
                 sound_events.emit(SimSoundEvent::ObjectSoundReleased { owner: stable_id });
-                entity.move_sound = MoveSoundState::default();
+                *move_sound = MoveSoundState::default();
             } else {
-                entity.move_sound.countdown = state.countdown.wrapping_sub(1);
+                move_sound.countdown = state.countdown.wrapping_sub(1);
             }
         }
     }
@@ -131,10 +132,13 @@ impl crate::sim::world::ObjectSubstrate {
     /// of logical sound state, regardless of sinking/crash state. The next
     /// ordinary paid Foot visit may start a new sound and spends its own draw.
     pub(crate) fn restore_move_sound_state_after_load(&mut self, id: u64) {
-        if let Some(entity) = self.entities.get_mut(id)
-            && entity.category() != EntityCategory::Structure
+        if self
+            .entities
+            .category_of(id)
+            .is_some_and(|category| category != EntityCategory::Structure)
+            && let Some(move_sound) = self.entities.move_sound_mut(id)
         {
-            entity.move_sound = MoveSoundState::default();
+            *move_sound = MoveSoundState::default();
         }
     }
 }

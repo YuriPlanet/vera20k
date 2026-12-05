@@ -389,12 +389,6 @@ pub(crate) fn native_deploy_fixture(row: &serde_json::Value) -> (Simulation, Rul
         before["stage"][2].as_i64().unwrap() as i32,
         before["stage"][3].as_i64().unwrap() as i32,
     ));
-    actor
-        .passive_scan
-        .set_passive_scan_timer_for_test(crate::sim::mission::MissionTimer::armed(
-            before["reload"][0].as_i64().unwrap() as u32,
-            before["reload"][1].as_i64().unwrap() as u32,
-        ));
     let mut loco = crate::sim::movement::locomotor::LocomotorState::from_object_type(
         rules
             .object(input["type_id"].as_str().unwrap_or("E1"))
@@ -425,6 +419,14 @@ pub(crate) fn native_deploy_fixture(row: &serde_json::Value) -> (Simulation, Rul
             .attack_target
             .set_for_test(Some(TargetKind::Cell(10, 10)));
     }
+    sim.substrate
+        .entities
+        .passive_scan_mut_for_test(id)
+        .unwrap()
+        .set_passive_scan_timer_for_test(crate::sim::mission::MissionTimer::armed(
+            before["reload"][0].as_i64().unwrap() as u32,
+            before["reload"][1].as_i64().unwrap() as u32,
+        ));
     if input["archive"].is_array() {
         let post = spawn_infantry(&mut sim, "E1", "Americans", 0, 0);
         let entity = sim.substrate.entities.get_mut(post).unwrap();
@@ -498,10 +500,11 @@ pub(crate) fn assert_native_deploy_state(sim: &Simulation, id: u64, row: &serde_
         expected["stage"],
         "{name}: retained clock",
     );
+    let passive_scan = sim.substrate.entities.passive_scan(id).unwrap();
     assert_eq!(
         serde_json::json!([
-            actor.passive_scan.timer().start_frame() as i32,
-            actor.passive_scan.timer().duration() as i32
+            passive_scan.timer().start_frame() as i32,
+            passive_scan.timer().duration() as i32
         ]),
         expected["reload"],
         "{name}: passive targeting timer180/188",

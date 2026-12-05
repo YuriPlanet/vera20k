@@ -760,17 +760,18 @@ impl Simulation {
             if victim == id {
                 continue;
             }
-            let Some(crusher) = self.substrate.entities.get(id) else {
+            let Some((crusher_slot, crusher)) = self.substrate.entities.get_in_hot_slot(id) else {
                 return;
             };
+            let crusher_mover_facts = self.substrate.entities.mover_facts_at(crusher_slot);
             let coord = position_world_coord(&crusher.position);
             // `0x007418AA..0x007418DC`: the CrushSound plays at the
             // crusher's Location `[EDI+0x9C..0xA4]`.
             let crusher_location =
                 super::ground_pose::object_location(crusher, self.map.resolved_terrain.as_ref());
             let capability = super::bump_crush::CrushCapability::new(
-                crusher.mover_facts.regular_crusher(),
-                crusher.mover_facts.omni_crusher(),
+                crusher_mover_facts.regular_crusher(),
+                crusher_mover_facts.omni_crusher(),
             );
             if !super::bump_crush::crushes(
                 victim,
