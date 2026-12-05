@@ -507,7 +507,7 @@ impl SidebarSurface {
     /// The touch HUD's copy: only `area` of the column (frame pixels),
     /// where its radar aperture sits, clipped to a rounded rectangle with a
     /// border matching Android's `TouchHud.kt` controls (`cornerRadius = 9f`,
-    /// `setStroke(1, Color.argb(150, 112, 165, 170))`).
+    /// `setStroke(1, hudPalette.border)`).
     #[cfg(any(
         test,
         target_os = "android",
@@ -557,8 +557,8 @@ pub(crate) fn touch_hud_frame(side: &str) -> crate::render::scaled_copy::Rounded
     }
 }
 
-/// Rounded frame matching `TouchHud.kt`'s `hudBackground`: 9 px corner radius,
-/// 1 px inner stroke in `Color.argb(150, 112, 165, 170)`.
+/// Default (allied) rounded frame matching `TouchHud.kt`'s `hudBackground`:
+/// 9 px corner radius, 1 px inner stroke in `HudPalette.Allied.border`.
 #[cfg(any(
     test,
     target_os = "android",

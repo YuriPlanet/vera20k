@@ -59,6 +59,7 @@ internal class TouchHud(
     private var rowViews = emptyList<HudRow>()
     private var renderedPanel: Panel? = null
     private var renderedTab = -1
+    private var appliedPalette = hudPalette
     private var lastDrawerWire = ""
     private var lastDockWire = ""
     private var lastSafeWire = ""
@@ -610,8 +611,9 @@ internal class TouchHud(
 
     private fun applyPalette(side: String) {
         val next = HudPalette.forSide(side)
-        if (next == hudPalette) return
+        if (next == appliedPalette && next == hudPalette) return
         hudPalette = next
+        appliedPalette = next
         drawer.background = hudBackground(PanelColor)
         info.background = hudBackground(PanelColor)
         for (group in listOf(top, mapTools, dock, tabs, aim, info)) retint(group)

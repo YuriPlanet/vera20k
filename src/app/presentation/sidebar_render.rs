@@ -296,6 +296,10 @@ pub(crate) fn local_side_name<'a>(
 
 /// The touch HUD's palette name for the local player's side. Custom or
 /// unknown sides fall back to the allied palette, like the HUD itself.
+#[cfg(any(
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
 pub(crate) fn touch_hud_side(
     match_state: &MatchState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
