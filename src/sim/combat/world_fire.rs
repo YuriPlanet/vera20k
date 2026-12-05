@@ -2214,6 +2214,29 @@ pub(super) fn emit_admitted_fire(
     );
     let base_damage =
         damage::attacker::fire_damage(weapon.damage, weapon.fire_damage_zeroed(), &damage_stages);
+    // VERA improvement (`[General] AlternateSingleBurstUnitSides=`, default true):
+    // a Unit's `Burst=1` shot with a non-zero lateral FLH alternates parity
+    // 0/1 so successive shots mirror sides; single-barrel units
+    // (`lateral == 0`, e.g. MTNK) keep native `index == 0` unless `NPatch=yes`
+    // (#2949) alternates every Unit.
+    let alternate_single_burst = rules.general.alternate_single_burst_unit_sides
+        && snap.category == crate::map::entities::EntityCategory::Unit
+        && weapon.burst == 1
+        && world
+            .substrate
+            .entities
+            .get(snap.stable_id)
+            .and_then(|firer| {
+                combat_weapon::get_weapon_record(
+                    firer,
+                    obj,
+                    selected.index,
+                    &world.substrate.entities,
+                    rules,
+                    &world.interner,
+                )
+            })
+            .is_some_and(|record| record.flh.lateral != 0);
     // FireAt6FE460..6FE4EF constructs a retained DiskLaser before GetROF,
     // advances the burst, stores the unhalved rearm, then calls Fire4A71A0
     // and returns NULL. Disk AI owns the later range/crash gate, discharge
@@ -2250,10 +2273,11 @@ pub(super) fn emit_admitted_fire(
             entity
                 .seldom
                 .weapon_burst
-                .complete_shot(burst::npatch_burst_slots(
+                .complete_shot(burst::burst_slots_for_shot(
                     weapon.burst,
                     snap.category,
                     rules.npatch_fixes(),
+                    alternate_single_burst,
                 ));
         }
         let weapon_id = world.interner.intern(selected.weapon_id);
@@ -2952,10 +2976,11 @@ pub(super) fn emit_admitted_fire(
         entity
             .seldom
             .weapon_burst
-            .complete_shot(burst::npatch_burst_slots(
+            .complete_shot(burst::burst_slots_for_shot(
                 weapon.burst,
                 snap.category,
                 rules.npatch_fixes(),
+                alternate_single_burst,
             ));
     }
     if let Some(last_fire) = world.substrate.entities.last_fire_frame_mut(snap.stable_id) {

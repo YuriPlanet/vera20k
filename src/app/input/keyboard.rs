@@ -43,6 +43,15 @@ pub(crate) struct InGameKeyEdge<'a> {
     pub text: Option<&'a str>,
 }
 
+/// VERA improvement (`[General] ClearHeldScrollKeysOnPause=`, default true)
+/// and NPatch (NPExt item 95, #2941): whether a key release clears held scroll
+/// key state even when the pause gate refuses the edge. Defaults to `true` when
+/// no rules are loaded yet; setting `ClearHeldScrollKeysOnPause=no` runs
+/// gamemd's path unchanged (unless `NPatch=yes`).
+fn should_clear_held_scroll_keys_on_pause(rules: Option<&crate::rules::ruleset::RuleSet>) -> bool {
+    rules.is_none_or(|rules| rules.npatch_fixes() || rules.general.clear_held_scroll_keys_on_pause)
+}
+
 pub(crate) fn in_game_key_edge(
     state: &mut AppState,
     edge: InGameKeyEdge<'_>,
@@ -78,19 +87,18 @@ pub(crate) fn in_game_key_edge(
             .formation_line
             .release_key(edge.physical);
     }
-    // NPatch (NPExt item 95, #2941): a release clears the held key even when
-    // the pause gate below refuses the edge, so a key held when the match is
-    // paused or detached cannot leave camera scroll running afterwards.
-    if crate::app::shell_rules::active_rules(
+    // VERA improvement (`[General] ClearHeldScrollKeysOnPause=`, default true)
+    // and NPatch (NPExt item 95, #2941): a release clears the held key even
+    // when the pause gate below refuses the edge, so a key held when the match
+    // is paused or detached cannot leave camera scroll running afterwards.
+    if should_clear_held_scroll_keys_on_pause(crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
             state.frontend.shell_route,
             &state.frontend.screen,
         ),
         &state.shell_rules,
         &state.match_state.sim_runtime,
-    )
-    .is_some_and(|rules| rules.npatch_fixes())
-        && !edge.state.is_pressed()
+    )) && !edge.state.is_pressed()
     {
         state.match_state.input.keys_held.remove(&edge.physical);
         if let Some(scroll_key) = hotkeys::physical_scroll_key(edge.physical) {
@@ -1176,5 +1184,26 @@ mod tests {
                 "up VK{vk}"
             );
         }
+    }
+
+    #[test]
+    fn clear_held_scroll_keys_on_pause_switch_honors_default_no_and_npatch() {
+        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+
+        assert!(
+            should_clear_held_scroll_keys_on_pause(None),
+            "no active rules defaults to clearing held scroll keys on pause"
+        );
+        let default_rules = RuleSet::from_ini(&IniFile::from_str("[General]\n")).unwrap();
+        assert!(should_clear_held_scroll_keys_on_pause(Some(&default_rules)));
+
+        let mut stock_rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nClearHeldScrollKeysOnPause=no\n",
+        ))
+        .unwrap();
+        assert!(!should_clear_held_scroll_keys_on_pause(Some(&stock_rules)));
+
+        stock_rules.set_npatch_fixes_for_test(true);
+        assert!(should_clear_held_scroll_keys_on_pause(Some(&stock_rules)));
     }
 }
