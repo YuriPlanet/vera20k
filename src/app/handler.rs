@@ -2938,7 +2938,8 @@ impl ApplicationHandler for App {
         let in_game = state.frontend.screen == GameScreen::InGame;
         let watching =
             !replay && in_game && crate::app::match_runtime::watching::active(&state.match_state);
-        let observer_mouse = watching || (replay && in_game && state.frontend.replay_from_shell);
+        let replay_observer = replay && in_game && state.frontend.replay_from_shell;
+        let observer_mouse = watching || replay_observer;
         if replay || watching {
             match &event {
                 WindowEvent::CloseRequested if replay && !state.frontend.replay_from_shell => {
@@ -3082,7 +3083,11 @@ impl ApplicationHandler for App {
                             (position.y as f32 / 30.0).clamp(-3.0, 3.0)
                         }
                     };
-                    crate::app::input::camera::wheel_zoom(&mut state.match_state.input, lines);
+                    if replay_observer {
+                        crate::app::input::chrome_input::replay_observer_wheel(state, lines);
+                    } else {
+                        crate::app::input::camera::wheel_zoom(&mut state.match_state.input, lines);
+                    }
                     return;
                 }
                 // A watcher or a replay opened from the shell uses the normal

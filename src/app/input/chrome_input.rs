@@ -57,6 +57,7 @@ pub(crate) use command_bar::{places as command_bar_places, tooltips as command_b
 use crate::app::AppState;
 use crate::app::PlatformState;
 use crate::app::frontend::state::FrontendState;
+use crate::app::input::dispatch::{WheelAction, wheel_notch};
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -1282,18 +1283,63 @@ fn apply_cameo_hover_tooltip(presentation: &mut MatchPresentationState, before: 
     }
 }
 
+/// A shell replay uses the observer's roster for wheel scrolling. Keep
+/// optional wheel zoom over the battlefield, as in a live match.
+pub(crate) fn replay_observer_wheel(state: &mut AppState, lines: f32) {
+    if state.settings.mouse_wheel_zoom()
+        && crate::app::input::camera::cursor_over_battlefield(
+            &state.platform,
+            &state.renderer,
+            &state.frontend.screen,
+            &state.match_state,
+            &state.settings,
+        )
+    {
+        crate::app::input::camera::wheel_zoom(&mut state.match_state.input, lines);
+    } else if let Some(action) = wheel_notch(lines) {
+        let rows = current_sidebar_view(&state.match_state.match_presentation)
+            .map_or(0, |view| view.layout.side2_tile_count);
+        queue_sidebar_scroll(state, action == WheelAction::SidebarDown, rows, 1);
+    }
+}
+
 fn scroll_arrow(state: &mut AppState, down: bool) {
+    let rows = current_sidebar_view(&state.match_state.match_presentation)
+        .map_or(0, |view| view.layout.side2_tile_count);
+    let queued = queue_sidebar_scroll(state, down, rows, rows);
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
         &state.frontend.screen,
     );
+    let sound = if queued { UiSound::GuiTab } else { UiSound::Scold };
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
+        &mut state.audio.sfx_player,
+        sound.into(),
+    );
+}
+
+fn queue_sidebar_scroll(
+    state: &mut AppState,
+    down: bool,
+    visible_rows: usize,
+    amount: usize,
+) -> bool {
     let presentation = &mut state.match_state.match_presentation;
-    let rows = current_sidebar_view(presentation).map_or(0, |view| view.layout.side2_tile_count);
     let model = &mut presentation.sidebar_projection.model;
-    let queued = model.queue_scroll(presentation.active_sidebar_tab, down, rows, rows);
+    let queued = model.queue_scroll(presentation.active_sidebar_tab, down, visible_rows, amount);
     if queued && state.frontend.replay_from_shell {
         // The final replay frame can remain on screen without another tick.
-        model.step_pending_scroll(rows, 1);
+        model.step_pending_scroll(visible_rows, 1);
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         crate::app::presentation::sidebar_render::republish_sidebar_projection(
             &state.platform,
             &state.renderer,
@@ -1307,14 +1353,9 @@ fn scroll_arrow(state: &mut AppState, down: bool) {
             &mut state.audio,
             &state.settings,
         );
+        state.platform.window.request_redraw();
     }
-    let sound = if queued { UiSound::GuiTab } else { UiSound::Scold };
-    play_ui_sounds(
-        crate::app::shell_rules::active_rules(rules_source, &state.shell_rules, &state.match_state.sim_runtime),
-        state.process_assets.audio_catalog(),
-        &mut state.audio.sfx_player,
-        sound.into(),
-    );
+    queued
 }
 
 /// Map a fired control id onto the existing app actions; `right` is the

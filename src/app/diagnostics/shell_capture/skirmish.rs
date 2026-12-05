@@ -742,8 +742,8 @@ impl SkirmishCapture {
         )
     }
 
-    /// Once the replay has reached its final frame, click the sidebar's
-    /// actual arrows to reach every row and then return to the first one.
+    /// Once the replay has reached its final frame, reach every player with
+    /// the sidebar arrows and check that the wheel also moves the roster.
     fn check_replay_scroll(state: &mut AppState) -> Result<usize> {
         use crate::app::input::chrome_input::{self, ChromeRoute};
         use crate::app::match_runtime::watching;
@@ -802,6 +802,22 @@ impl SkirmishCapture {
                     "replay scroll arrow skipped a player row"
                 );
             }
+        }
+        // The pointer is over the sidebar, where a vertical wheel event
+        // moves one player even when its delta spans several lines.
+        let zoom = state.match_state.input.zoom_target;
+        for (lines, expected) in [(-3.0, 1), (0.0, 1), (1.0, 0)] {
+            chrome_input::replay_observer_wheel(state, lines);
+            let view = current_sidebar_view(&state.match_state.match_presentation)
+                .context("replay sidebar after using the wheel")?;
+            ensure!(
+                view.scroll_rows == expected,
+                "replay wheel skipped a player row"
+            );
+            ensure!(
+                state.match_state.input.zoom_target == zoom,
+                "replay sidebar wheel zoomed the camera"
+            );
         }
         Ok(last)
     }
