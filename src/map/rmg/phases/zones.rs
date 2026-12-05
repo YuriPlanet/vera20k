@@ -19,11 +19,10 @@ use crate::map::resolved_terrain::{
     recalc_zone_type_for_wheel_block,
 };
 use crate::map::rmg::grid::{CellRef, RmgGrid};
-use crate::rules::locomotor_type::MovementZone;
+use crate::map::zone_build::build_base_zone_components;
 use crate::rules::overlay_types::{
     OverlayTypeFlags, OverlayTypeRegistry, uses_early_recalc_land_branch,
 };
-use crate::sim::pathfinding::zone_build::build_base_zone_components;
 
 use super::shore::TileBlocks;
 
@@ -32,8 +31,8 @@ pub const LAND_TYPES: usize = 16;
 
 /// Passability classes the zone tables index.
 const CLASS_CLEAR: u8 = 0;
-#[cfg(test)]
 const CLASS_BEACH: u8 = 3;
+const CLASS_WATER: u8 = 4;
 const CLASS_OUTSIDE: u8 = 7;
 
 /// The land type the CliffBack reclass writes.
@@ -86,11 +85,11 @@ impl ZoneKind {
         }
     }
 
-    /// The passability-matrix row: which classes the kind can traverse.
-    fn movement_zone(self) -> MovementZone {
+    /// The classes the binary passability row allows.
+    fn passable(self, class: u8) -> bool {
         match self {
-            Self::Amphibious => MovementZone::Amphibious,
-            Self::Normal => MovementZone::Normal,
+            Self::Amphibious => matches!(class, CLASS_CLEAR | CLASS_BEACH | CLASS_WATER),
+            Self::Normal => class == CLASS_CLEAR,
         }
     }
 }
@@ -320,7 +319,8 @@ pub fn compute(
         &levels,
         stride as u16,
         stride as u16,
-        kind.movement_zone(),
+        |class| kind.passable(class),
+        0,
     );
     let zone_ids: Vec<u16> = components
         .zone_ids
