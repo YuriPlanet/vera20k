@@ -250,7 +250,8 @@ fn allied_object_ivan_bomb_refusal_matches_native_consumer() {
         assert_eq!(
             ivan_bomb_refused(
                 entity,
-                sim.interner().object_type(entity.type_ref(), &battle.rules)
+                sim.interner().object_type(entity.type_ref(), &battle.rules),
+                sim.has_bomb(target)
             ),
             row["output"]["action"] == 54,
             "{}",

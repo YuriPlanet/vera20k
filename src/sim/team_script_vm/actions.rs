@@ -2098,6 +2098,7 @@ impl Simulation {
                         self.playfield_bounds(),
                         self.playfield_size_height(),
                         &mut self.substrate,
+                        &self.bombs,
                         &self.interner,
                         &self.type_tech_levels,
                         &self.terrain_objects,
@@ -4028,6 +4029,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 self.playfield_size_height(),
                 &mut self.substrate,
+                &self.bombs,
                 &self.interner,
                 &self.type_tech_levels,
                 &self.terrain_objects,
@@ -4454,6 +4456,7 @@ impl Simulation {
             && selected_weapon_fire_error(
                 &self.substrate.occupancy,
                 &self.substrate.entities,
+                &self.bombs,
                 &self.substrate.voxel_anims,
                 &self.interner,
                 &self.terrain_objects,

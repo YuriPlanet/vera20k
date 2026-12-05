@@ -238,7 +238,7 @@ pub(crate) fn foot_on_sold(
     // runs the rest of On_Sold on the destroyed unit. Only Ares sells a
     // Foot, so this whole function runs only while Ares plays.
     if rules.ares_form() {
-        if bomb_detonates_on_sell(&sim.substrate.entities, &sim.interner, id, rules) {
+        if bomb_detonates_on_sell(&sim.bombs, &sim.interner, id, rules) {
             sim.bomb_detonate(id, rules, context.registry(), context.effects());
         }
         if !sim
@@ -611,7 +611,7 @@ pub(crate) fn sell_back(
         // the wall's removal; a wall its blast destroys is not removed twice.
         let mut destroyed = false;
         if rules.ares_form() && gates.firestorm_wall {
-            if bomb_detonates_on_sell(&sim.substrate.entities, &sim.interner, id, rules) {
+            if bomb_detonates_on_sell(&sim.bombs, &sim.interner, id, rules) {
                 sim.bomb_detonate(id, rules, registry, frame_effects);
             }
             destroyed = !sim
@@ -1320,7 +1320,7 @@ pub(crate) fn sell_complete(
     // after vt+0xE0. RESIDUAL: a blast that destroys the building ends the
     // sale with no refund; native runs the refund and UnInit on it.
     if rules.ares_form() {
-        if bomb_detonates_on_sell(&sim.substrate.entities, &sim.interner, id, rules) {
+        if bomb_detonates_on_sell(&sim.bombs, &sim.interner, id, rules) {
             sim.bomb_detonate(id, rules, registry, context.effects());
         }
         if !sim

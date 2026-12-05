@@ -235,6 +235,13 @@ impl SpawnSlot {
     pub fn set_state_for_test(&mut self, state: SpawnSlotState) {
         self.state = state;
     }
+
+    /// Install a fixture's child.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_spawn_for_test(&mut self, spawn: Option<u64>) {
+        crate::sim::game_entity::NameNote::fixture();
+        self.spawn = spawn;
+    }
 }
 
 /// Manager-level machine (native `ManagerMode` at +0x70).
@@ -299,6 +306,14 @@ pub(crate) struct SpawnManagerStore {
 }
 
 impl SpawnManagerStore {
+    pub(crate) fn records(&self) -> &BTreeMap<u64, SpawnManagerState> {
+        &self.records
+    }
+
+    pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, SpawnManagerState>) {
+        self.records = records;
+    }
+
     pub(crate) fn get(&self, owner: u64) -> Option<&SpawnManagerState> {
         self.records.get(&owner)
     }
@@ -342,13 +357,6 @@ impl SpawnManagerStore {
         if let Some(manager) = entity.spawn_manager().cloned() {
             self.records.insert(owner, manager);
         }
-    }
-
-    fn rebuild(&mut self, entities: &crate::sim::entity_store::EntityStore) {
-        self.records = entities
-            .iter_sorted()
-            .filter_map(|(id, entity)| entity.spawn_manager().cloned().map(|manager| (id, manager)))
-            .collect();
     }
 
     fn remove(&mut self, entities: &mut crate::sim::entity_store::EntityStore, owner: u64) {
@@ -453,12 +461,6 @@ impl ObjectSubstrate {
         } else if let Some(entity) = self.entities.get_mut(owner) {
             entity.install_spawn_manager(Box::new(manager.clone()));
         }
-    }
-
-    pub(crate) fn rebuild_spawn_managers(&mut self) {
-        self.spawn_managers.rebuild(&self.entities);
-        #[cfg(debug_assertions)]
-        self.debug_assert_spawn_managers();
     }
 
     pub(crate) fn remove_spawn_manager(&mut self, owner: u64) {
@@ -615,6 +617,12 @@ impl SpawnManagerState {
     pub(crate) fn set_queued_target_for_test(&mut self, queued_target: Option<TargetKind>) {
         crate::sim::game_entity::NameNote::fixture();
         self.queued_target = queued_target;
+    }
+
+    /// Install a fixture's mode.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_mode_for_test(&mut self, mode: SpawnManagerMode) {
+        self.mode = mode;
     }
 
     /// A fixture's slots.

@@ -251,6 +251,7 @@ impl ScannerKey {
     fn of(
         occupancy: &OccupancyGrid,
         entities: &EntityStore,
+        bombs: &crate::sim::bomb::BombList,
         voxel_anims: &VoxelAnimStore,
         interner: &StringInterner,
         terrain_objects: &TerrainObjectStore,
@@ -293,6 +294,7 @@ impl ScannerKey {
             fire: FireSubject {
                 occupancy,
                 entities,
+                bombs,
                 voxel_anims,
                 interner,
                 terrain_objects,
@@ -340,6 +342,7 @@ impl PassScans<'_> {
         occupancy: &OccupancyGrid,
         raw_occupation: &RawCellOccupationGrid,
         entities: &EntityStore,
+        bombs: &crate::sim::bomb::BombList,
         voxel_anims: &VoxelAnimStore,
         interner: &StringInterner,
         type_tech_levels: &TypeTechLevels,
@@ -372,6 +375,7 @@ impl PassScans<'_> {
             occupancy,
             raw_occupation,
             entities,
+            bombs,
             voxel_anims,
             interner,
             type_tech_levels,
@@ -395,6 +399,7 @@ impl PassScans<'_> {
                 scan_ahead(
                     occupancy,
                     entities,
+                    bombs,
                     voxel_anims,
                     interner,
                     terrain_objects,
@@ -429,6 +434,7 @@ impl PassScans<'_> {
         occupancy: &OccupancyGrid,
         raw_occupation: &RawCellOccupationGrid,
         entities: &EntityStore,
+        bombs: &crate::sim::bomb::BombList,
         voxel_anims: &VoxelAnimStore,
         interner: &StringInterner,
         type_tech_levels: &TypeTechLevels,
@@ -468,6 +474,7 @@ impl PassScans<'_> {
                 occupancy,
                 raw_occupation,
                 entities,
+                bombs,
                 voxel_anims,
                 interner,
                 type_tech_levels,
@@ -506,6 +513,7 @@ impl PassScans<'_> {
                 key: ScannerKey::of(
                     occupancy,
                     entities,
+                    bombs,
                     voxel_anims,
                     interner,
                     terrain_objects,
@@ -614,6 +622,7 @@ pub(crate) fn answer_batched_direct_scans(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
@@ -655,6 +664,7 @@ pub(crate) fn answer_batched_direct_scans(
             occupancy,
             raw_occupation,
             entities,
+            bombs,
             voxel_anims,
             interner,
             type_tech_levels,
@@ -735,6 +745,7 @@ pub(in crate::sim::world) fn release_batched_scan_pick(
 fn scan_ahead(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -785,7 +796,7 @@ fn scan_ahead(
     let scans = match super::target_scan::targeting_slot(entity, session.binary_frame()) {
         TargetingSlot::Skip => false,
         TargetingSlot::ArrivalHandler => matches!(
-            foot_arrival_step(occupancy, entities, voxel_anims, interner, terrain_objects, session, fog, alliances, active_wave_links, houses, terrain, overlays, power_states, id, rules, overlay_registry),
+            foot_arrival_step(occupancy, entities, bombs, voxel_anims, interner, terrain_objects, session, fog, alliances, active_wave_links, houses, terrain, overlays, power_states, id, rules, overlay_registry),
             Some(ArrivalStep::Scan { drop_tarcom, .. }) if drop_tarcom || unheld
         ),
         TargetingSlot::PassiveAcquire => {
@@ -793,6 +804,7 @@ fn scan_ahead(
                 && passive_acquire_gate(
                     occupancy,
                     entities,
+                    bombs,
                     voxel_anims,
                     interner,
                     terrain_objects,
@@ -840,6 +852,7 @@ fn scanner_allies(
 pub(super) fn take_batched_scan(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -883,6 +896,7 @@ pub(super) fn take_batched_scan(
         || ScannerKey::of(
             occupancy,
             entities,
+            bombs,
             voxel_anims,
             interner,
             terrain_objects,
@@ -915,6 +929,7 @@ pub(super) fn take_batched_scan(
         let refused = match selected_weapon_fire_error(
             occupancy,
             entities,
+            bombs,
             voxel_anims,
             interner,
             terrain_objects,
