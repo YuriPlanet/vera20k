@@ -1386,6 +1386,49 @@ pub struct GeneralRules {
     /// destroyed. Setting `CollapseIsolatedFences=no` runs gamemd's path
     /// unchanged. Read in every build, outside `phobos_read` and `ares_way`.
     pub collapse_isolated_fences: bool,
+    /// VERA improvement: `[General] PauseUncapturedTechAnims=` (default true).
+    /// Unengineered `NeedsEngineer=` buildings (such as neutral Oil Derricks)
+    /// pause their powered active animations (`anim_power_policy`) at opening
+    /// and on damage replacement until captured/engineered, keeping the resting
+    /// sprite visible, unpowered flags waving, and stock `native_unique_ids`
+    /// unshifted. Setting `PauseUncapturedTechAnims=no` runs gamemd's path
+    /// unchanged (unless Ares is on). Read in every build, outside
+    /// `phobos_read` and `ares_way`.
+    pub pause_uncaptured_tech_anims: bool,
+    /// VERA improvement: `[General] StopSoldGattlingSound=` (default true).
+    /// A Gatling building entering `MissionType::Selling` immediately releases
+    /// its looping `Report=` sound handle instead of waiting for stage 2 limbo.
+    /// Setting `StopSoldGattlingSound=no` runs gamemd's path unchanged (unless
+    /// `NPatch=yes`). Read in every build, outside `phobos_read` and
+    /// `ares_way`.
+    pub stop_sold_gattling_sound: bool,
+    /// VERA improvement: `[General] AlternateSingleBurstUnitSides=` (default
+    /// true). A `Unit`'s `Burst=1` weapon with a non-zero lateral FLH consumes
+    /// two parity slots (`0/1`) so shots alternate launch sides; single-barrel
+    /// units (`lateral == 0`) keep native `index == 0`. Setting
+    /// `AlternateSingleBurstUnitSides=no` runs gamemd's path unchanged (unless
+    /// `NPatch=yes`). Read in every build, outside `phobos_read` and
+    /// `ares_way`.
+    pub alternate_single_burst_unit_sides: bool,
+    /// VERA improvement: `[General] UnselectableSpawnedAircraft=` (default
+    /// true). `Spawned=yes` aircraft (carrier drones, spawned missiles) are
+    /// excluded from selection (`object_is_selectable`). Setting
+    /// `UnselectableSpawnedAircraft=no` runs gamemd's path unchanged (unless
+    /// `NPatch=yes`). Read in every build, outside `phobos_read` and
+    /// `ares_way`.
+    pub unselectable_spawned_aircraft: bool,
+    /// VERA improvement: `[General] ResetScenarioScreenShake=` (default true).
+    /// Scenario transitions clear residual screen shake so the next match
+    /// starts steady. Setting `ResetScenarioScreenShake=no` runs gamemd's path
+    /// unchanged (unless `NPatch=yes`). Read in every build, outside
+    /// `phobos_read` and `ares_way`.
+    pub reset_scenario_screen_shake: bool,
+    /// VERA improvement: `[General] ClearHeldScrollKeysOnPause=` (default
+    /// true). Key releases clear held scroll key state even when the pause gate
+    /// refuses the edge. Setting `ClearHeldScrollKeysOnPause=no` runs gamemd's
+    /// path unchanged (unless `NPatch=yes`). Read in every build, outside
+    /// `phobos_read` and `ares_way`.
+    pub clear_held_scroll_keys_on_pause: bool,
     /// Phobos `[General] BuildingTypeSelectable=` (default false): type select
     /// admits every building, not only the `UndeploysInto=` ones the retail ID
     /// match admits (`0x00732C61..0x00732C83`). Phobos disables the switch
@@ -2310,6 +2353,12 @@ impl Default for GeneralRules {
             maximum_queued_objects: 5,
             building_production_queue: false,
             collapse_isolated_fences: true,
+            pause_uncaptured_tech_anims: true,
+            stop_sold_gattling_sound: true,
+            alternate_single_burst_unit_sides: true,
+            unselectable_spawned_aircraft: true,
+            reset_scenario_screen_shake: true,
+            clear_held_scroll_keys_on_pause: true,
             #[cfg(feature = "phobos")]
             building_type_selectable: false,
             ai_fire_sale: true,
@@ -3443,6 +3492,13 @@ impl GeneralRules {
             maximum_queued_objects: general.read_int("MaximumQueuedObjects", 5),
             building_production_queue: general.read_bool("BuildingProductionQueue", false),
             collapse_isolated_fences: general.read_bool("CollapseIsolatedFences", true),
+            pause_uncaptured_tech_anims: general.read_bool("PauseUncapturedTechAnims", true),
+            stop_sold_gattling_sound: general.read_bool("StopSoldGattlingSound", true),
+            alternate_single_burst_unit_sides: general
+                .read_bool("AlternateSingleBurstUnitSides", true),
+            unselectable_spawned_aircraft: general.read_bool("UnselectableSpawnedAircraft", true),
+            reset_scenario_screen_shake: general.read_bool("ResetScenarioScreenShake", true),
+            clear_held_scroll_keys_on_pause: general.read_bool("ClearHeldScrollKeysOnPause", true),
             #[cfg(feature = "phobos")]
             building_type_selectable: crate::rules::ares_switch::ares_way()
                 && general.read_bool("BuildingTypeSelectable", false),

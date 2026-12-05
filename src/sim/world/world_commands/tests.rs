@@ -79,7 +79,8 @@ pub(super) fn spawn_rule_backed_unit(
     entities.insert(entity);
 }
 
-/// NPExt item 15: ext173 (`0x5F6C5C -> 0xC2D1DB`, `WhatAmI==2`,
+/// VERA improvement (`[General] UnselectableSpawnedAircraft=`, default true)
+/// and NPExt item 15: ext173 (`0x5F6C5C -> 0xC2D1DB`, `WhatAmI==2`,
 /// `[type+0xD54]`) refuses a `Spawned=yes` Aircraft. Stock's
 /// `ObjectClass::CanBeSelected` (0x005F6C30) reads only `Selectable=`.
 #[test]
@@ -121,17 +122,34 @@ fn npatch_hides_a_spawned_aircraft_from_selection() {
         )
     };
     assert!(
-        selectable(&rules, 101),
-        "stock keeps Spawned=yes selectable"
+        !selectable(&rules, 101),
+        "default UnselectableSpawnedAircraft hides the spawned aircraft"
     );
-    assert!(selectable(&rules, 102));
-    assert!(selectable(&rules, 103));
+    assert!(
+        selectable(&rules, 102),
+        "an ordinary aircraft stays selectable"
+    );
+    assert!(selectable(&rules, 103), "only Aircraft are gated");
 
-    let mut npatch = rules.clone();
+    let stock = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nUnselectableSpawnedAircraft=no\n\
+         [AircraftTypes]\n0=HORNET\n1=NORMAL\n\
+         [HORNET]\nStrength=100\nSelectable=yes\nSpawned=yes\n\
+         [NORMAL]\nStrength=100\nSelectable=yes\nSpawned=no\n",
+    ))
+    .expect("stock rules");
+    assert!(
+        selectable(&stock, 101),
+        "UnselectableSpawnedAircraft=no keeps Spawned=yes selectable"
+    );
+    assert!(selectable(&stock, 102));
+    assert!(selectable(&stock, 103));
+
+    let mut npatch = stock;
     npatch.set_npatch_fixes_for_test(true);
     assert!(
         !selectable(&npatch, 101),
-        "NPExt hides the spawned aircraft"
+        "NPExt still hides the spawned aircraft when UnselectableSpawnedAircraft=no"
     );
     assert!(
         selectable(&npatch, 102),

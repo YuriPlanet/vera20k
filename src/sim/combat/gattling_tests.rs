@@ -694,3 +694,79 @@ fn npatch_sale_stops_a_looping_gattling_report() {
             if *owner == crate::sim::combat::gattling::gattling_sound_owner(id)
     )));
 }
+
+/// VERA improvement (`[General] StopSoldGattlingSound=`, default true) and
+/// NPatch (#2970): `begin_selling` releases a latched Gatling report loop by
+/// default, leaves it latched when `StopSoldGattlingSound=no`, and still
+/// releases it when `NPatch=yes` overrides `=no`.
+#[test]
+fn gattling_sale_switch_controls_immediate_report_loop_release() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+    use crate::sim::building_construction::BuildingDown;
+    use crate::sim::house_state::HouseState;
+    use crate::sim::production::begin_selling;
+
+    let run = |general_line: &str, npatch: bool| {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\n{general_line}\
+             [BuildingTypes]\n0=YAGNTC\n\
+             [YAGNTC]\nStrength=600\nIsGattling=yes\nWeaponCount=2\n\
+             Weapon1=GattGun\nWeapon2=GattGun\nWeaponStages=1\n\
+             Stage1=100\nRateUp=1\nRateDown=1\n\
+             [GattGun]\nDamage=10\nROF=10\nRange=5\n"
+        )))
+        .expect("gatling building rules");
+        if npatch {
+            rules.set_npatch_fixes_for_test(true);
+        }
+        let mut sim = crate::sim::world::Simulation::new();
+        let owner = sim.interner.intern("Americans");
+        sim.houses
+            .register(HouseState::new(owner, 0, None, true, 0, 10));
+        let id = sim
+            .spawn_object("YAGNTC", "Americans", 10, 10, 0, &rules)
+            .expect("spawn YAGNTC");
+        sim.substrate.entities.get_mut(id).unwrap().gattling =
+            GattlingState::from_fields(1, 600, true);
+        sim.sound_events.clear_for_test();
+        begin_selling(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &rules,
+            id,
+            BuildingDown::commenced(0, false),
+        );
+        let latched = sim
+            .substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .gattling
+            .report_latched();
+        let released = sim.sound_events.iter().any(|event| {
+            matches!(
+                event,
+                crate::sim::world::SimSoundEvent::GattlingLoopRelease { owner }
+                    if *owner == crate::sim::combat::gattling::gattling_sound_owner(id)
+            )
+        });
+        (latched, released)
+    };
+
+    assert_eq!(run("", false), (false, true), "default stops loop on sale");
+    assert_eq!(
+        run("StopSoldGattlingSound=no\n", false),
+        (true, false),
+        "StopSoldGattlingSound=no keeps stock loop latched until limbo"
+    );
+    assert_eq!(
+        run("StopSoldGattlingSound=no\n", true),
+        (false, true),
+        "NPatch=yes still stops loop even with StopSoldGattlingSound=no"
+    );
+}
