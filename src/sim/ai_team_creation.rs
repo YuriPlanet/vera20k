@@ -73,8 +73,8 @@ use crate::sim::timer::CdTimer;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::Simulation;
 use crate::sim::world::TypeTechLevels;
-use crate::sim::world::civilian_side_house;
 use crate::sim::world::gated::DebugTools;
+use crate::sim::world::{civilian_side_house, last_civilian_side_house};
 use crate::util::native_x87::MaskedX87Chop53;
 
 /// The AI trigger weight that takes precedence (`0x006F0C72`): once one
@@ -456,7 +456,8 @@ fn draw_ai_trigger(
 /// - with no enemy, or with `UseMinDefenseRule=` and fewer defense teams
 ///   than `MinimumAIDefensiveTeams=`, only a trigger with a base-defense
 ///   TeamType passes, and only while the defense teams are not full;
-///   otherwise a base-defense trigger fails while they are full;
+///   otherwise a base-defense trigger fails while they are full (original
+///   RA2 needs both TeamTypes base defense, [`trigger_is_base_defense`]);
 /// - a global (`AIMD.INI`) trigger fails in a map with
 ///   `IgnoreGlobalAITriggers=` (`Scenario+0x34B4`);
 /// - a disabled trigger fails;
@@ -544,7 +545,11 @@ fn is_eligible(
     let Some(primary) = primary else {
         return false;
     };
-    let base_defense = primary.is_base_defense || secondary.is_some_and(|tt| tt.is_base_defense);
+    let base_defense = trigger_is_base_defense(
+        primary.is_base_defense,
+        secondary.map(|tt| tt.is_base_defense),
+        rules.ra2(),
+    );
     let (_, defense_teams) = count_teams(teams, owner);
     let defense_admits = defense_gate(
         enemy.is_some(),
@@ -637,6 +642,18 @@ fn is_eligible(
             .all(|tt| !vm.at_max_teams(tt.id, owner, TeamLimitScope::PerHouse))
 }
 
+/// Whether the eligibility test counts a trigger as base defense from its
+/// TeamTypes' `IsBaseDefense=`: either one in gamemd (`0x0041E720`); in
+/// original RA2 the first, and the second when it has one (game.exe
+/// `Is_Eligible @ 0x0041C990..0x0041C9C4`).
+pub(crate) fn trigger_is_base_defense(primary: bool, secondary: Option<bool>, ra2: bool) -> bool {
+    if ra2 {
+        primary && secondary.unwrap_or(true)
+    } else {
+        primary || secondary == Some(true)
+    }
+}
+
 /// The eligibility test's defense gate (`0x0041E740..0x0041E7AD`): with no
 /// enemy, or with `UseMinDefenseRule=` and fewer defense teams (`+0x566C`)
 /// than `MinimumAIDefensiveTeams=`, only a base-defense trigger passes, and
@@ -668,7 +685,8 @@ pub(crate) fn defense_gate(
 /// - 4: the enemy's available money compares (`0x0041F230`);
 /// - 5: the house's Iron Curtain is nearly ready (`0x0041F0D0`); 6: its
 ///   Chronosphere (`0x0041F180`), see [`super_weapon_nearly_ready`];
-/// - 7: the first house of the Civilian side owns (`0x0041EC90`);
+/// - 7: the first house of the Civilian side owns (`0x0041EC90`); game.exe's
+///   (`0x0041CEF0`) asks the last ([`last_civilian_side_house`]);
 /// - any other fails.
 fn condition_holds(
     interner: &StringInterner,
@@ -721,8 +739,12 @@ fn condition_holds(
             owner,
             SuperWeaponKind::ChronoSphere,
         ),
-        7 => civilian_side_house(interner, houses, rules)
-            .is_some_and(|house| owned_count_holds(houses, trigger, house)),
+        7 => if rules.ra2() {
+            last_civilian_side_house(interner, houses, rules)
+        } else {
+            civilian_side_house(interner, houses, rules)
+        }
+        .is_some_and(|house| owned_count_holds(houses, trigger, house)),
         _ => false,
     }
 }
