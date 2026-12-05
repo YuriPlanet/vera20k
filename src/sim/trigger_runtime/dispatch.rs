@@ -844,30 +844,14 @@ pub(super) fn trigger_action_context(
 /// Resources shared by a live Tag dispatch, its nested Force calls, and
 /// a dispatch resumed after a campaign movie.
 pub(super) struct TriggerDispatch<'a, 'frame> {
-    world: &'a mut Simulation,
-    effects: &'a mut Vec<TriggerEffect>,
-    rules: &'a crate::rules::ruleset::RuleSet,
-    overlay_registry: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
-    frame_effects: &'a mut FrameEffects<'frame>,
+    pub(super) world: &'a mut Simulation,
+    pub(super) effects: &'a mut Vec<TriggerEffect>,
+    pub(super) rules: &'a crate::rules::ruleset::RuleSet,
+    pub(super) overlay_registry: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
+    pub(super) frame_effects: &'a mut FrameEffects<'frame>,
 }
 
 impl<'a, 'frame> TriggerDispatch<'a, 'frame> {
-    pub(super) fn new(
-        world: &'a mut Simulation,
-        effects: &'a mut Vec<TriggerEffect>,
-        rules: &'a crate::rules::ruleset::RuleSet,
-        overlay_registry: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &'a mut FrameEffects<'frame>,
-    ) -> Self {
-        Self {
-            world,
-            effects,
-            rules,
-            overlay_registry,
-            frame_effects,
-        }
-    }
-
     fn spring_live_trigger(&mut self, index: usize, input: TagEventInput) -> bool {
         //7265C0 deliberately does not call RegisterEvent. Force22 springs
         // directly, but disabled/pending instances still reject it.
@@ -1164,17 +1148,23 @@ impl Simulation {
             .as_mut()
             .expect("the Tag was read live just above")
             .dispatch_guard = true;
-        TriggerDispatch::new(self, effects, rules, overlay_registry, frame_effects)
-            .run_tag_dispatch(TagCursor {
-                index,
-                input,
-                repeat,
-                position: 0,
-                fired: false,
-                detach_attachment: false,
-                detach_all: false,
-                retire_trigger: None,
-            })
+        TriggerDispatch {
+            world: self,
+            effects,
+            rules,
+            overlay_registry,
+            frame_effects,
+        }
+        .run_tag_dispatch(TagCursor {
+            index,
+            input,
+            repeat,
+            position: 0,
+            fired: false,
+            detach_attachment: false,
+            detach_all: false,
+            retire_trigger: None,
+        })
     }
 
     /// The 50 Scenario global values, read as the campaign carry-over record
@@ -1406,8 +1396,13 @@ impl Simulation {
             std::mem::take(&mut self.trigger_runtime.movie.continuations).into_iter();
         while let Some((depth, continuation)) = continuations.next() {
             self.trigger_runtime.spring_depth = depth;
-            let mut dispatch =
-                TriggerDispatch::new(self, &mut effects, rules, overlay_registry, frame_effects);
+            let mut dispatch = TriggerDispatch {
+                world: self,
+                effects: &mut effects,
+                rules,
+                overlay_registry,
+                frame_effects,
+            };
             match continuation {
                 MovieContinuation::Spring(cursor) => {
                     dispatch.run_spring_actions(cursor);
