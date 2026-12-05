@@ -5,11 +5,13 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.text.Layout
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
@@ -59,6 +61,14 @@ internal class TouchHud(
     private var rowViews = emptyList<HudRow>()
     private var renderedPanel: Panel? = null
     private var renderedTab = -1
+    private var drawerRequiredWidth = 0
+    private var tabDesiredWidth = 0
+    private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 13f * resources.displayMetrics.scaledDensity
+    }
+    private val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 11f * resources.displayMetrics.scaledDensity
+    }
     private var appliedPalette = hudPalette
     private var lastDrawerWire = ""
     private var lastDockWire = ""
@@ -172,8 +182,12 @@ internal class TouchHud(
                     activeTab = index
                     command("tab", "tab" to index)
                     render()
+                }.apply {
+                    setPadding(dp(4), dp(4), dp(4), dp(4))
+                    maxLines = 2
                 }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
             }
+        layoutTabs()
         setOnApplyWindowInsetsListener { _, insets ->
             updateSafeInsets(insets)
             placeControls()
@@ -258,6 +272,8 @@ internal class TouchHud(
 
     override fun onConfigurationChanged(newConfig: Configuration?) {
         super.onConfigurationChanged(newConfig)
+        layoutTabs()
+        drawerRequiredWidth = 0
         cancelDockDrag()
         dockGrip.show(wideScreen && !state.optBoolean("observer") && !state.optBoolean("replay"))
         placeControls()
@@ -290,8 +306,12 @@ internal class TouchHud(
             dp(108)
         }
         val mapTop = (radarBottom + margin).coerceIn(upper, maxOf(upper, height - lower - dp(128)))
-        val drawerWidth = minOf(width - start - end - dp(92), (width * 0.44f).roundToInt()
-            .coerceIn(dp(228), dp(360))).coerceAtLeast(dp(128))
+        val drawerWidth = drawerWidthPx(
+            drawerRequiredWidth,
+            width - start - end,
+            resources.configuration.fontScale,
+            resources.displayMetrics.density,
+        )
         place(top, Gravity.TOP or Gravity.RIGHT, right = end, top = upper)
         top.measure(
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
@@ -654,7 +674,7 @@ internal class TouchHud(
             list.removeAllViews()
             rowViews = data.map {
                 HudRow(context).also { view ->
-                    list.addView(view, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(49)))
+                    list.addView(view, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
                 }
             }
             if (panel != renderedPanel || activeTab != renderedTab) scroll.scrollTo(0, 0)
@@ -666,6 +686,45 @@ internal class TouchHud(
         data.zip(rowViews).forEach { (row, view) ->
             view.bind(row, row.picture?.let(::picture))
         }
+        rememberDrawerWidth(data)
+    }
+
+    /**
+     * Measure the widest title/detail this panel has shown so far and let the
+     * drawer grow to it, up to the soft cap. Monotonic so paging or unlocking a
+     * building never makes the drawer jump narrower.
+     */
+    private fun rememberDrawerWidth(rows: List<Row>) {
+        var required = minOf(tabDesiredWidth, dp(DRAWER_SOFT_MAX_DP))
+        for (row in rows) {
+            val text = maxOf(
+                titlePaint.measureText(row.title),
+                detailPaint.measureText(row.detail),
+            )
+            val chrome = if (row.picture != null) dp(74) else dp(25)
+            required = maxOf(required, chrome + text.roundToInt() + dp(8))
+        }
+        if (required > drawerRequiredWidth) {
+            drawerRequiredWidth = required
+            placeControls()
+        }
+    }
+
+    /**
+     * Give the four tabs widths proportional to their text, but never below the
+     * 44 dp touch target. A long label wraps to two lines inside its share
+     * instead of widening the drawer past the soft cap.
+     */
+    private fun layoutTabs() {
+        var desired = dp(8)
+        for (index in 0 until tabs.childCount) {
+            val tab = tabs.getChildAt(index) as TextView
+            val text = tab.paint.measureText(tab.text.toString()).roundToInt()
+            val width = maxOf(dp(44), text + dp(8))
+            (tab.layoutParams as LinearLayout.LayoutParams).weight = width.toFloat()
+            desired += width
+        }
+        tabDesiredWidth = desired
     }
 
     private fun buildRows(): List<Row> = state.optJSONArray("items").objects()
@@ -845,6 +904,7 @@ internal class TouchHud(
 
     private fun resetMatch() {
         cancelDockDrag()
+        drawerRequiredWidth = 0
         camera.release()
         panel = null
         activeTab = 0
@@ -964,8 +1024,12 @@ internal class HudRow(context: Context) : LinearLayout(context) {
     private val title = TextView(context).apply {
         setTextColor(TextColor)
         textSize = 13f
-        maxLines = 1
+        maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
+        includeFontPadding = false
+        setLineSpacing(0f, 0.92f)
+        breakStrategy = Layout.BREAK_STRATEGY_BALANCED
+        hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NORMAL
     }
     private val detail = TextView(context).apply {
         setTextColor(WarningColor)
@@ -977,11 +1041,12 @@ internal class HudRow(context: Context) : LinearLayout(context) {
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(5), 0, dp(5), 0)
+        setPaddingRelative(dp(5), 0, dp(5), 0)
+        minimumHeight = dp(49)
         addView(icon, LayoutParams(dp(49), dp(36)))
         addView(LinearLayout(context).apply {
             orientation = VERTICAL
-            setPadding(dp(5), 0, dp(2), 0)
+            setPaddingRelative(dp(5), 0, dp(2), 0)
             addView(title)
             addView(detail)
             addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, dp(5)))
