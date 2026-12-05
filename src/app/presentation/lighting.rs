@@ -758,26 +758,38 @@ fn deploying_anim_intensity(
             cells,
             rules.general.jumpjet_level_light_multiplier,
         )
-        .saturating_add(unit_cell_intensity(unit, lighting))
+        .saturating_add(unit_cell_intensity(unit, lighting, None))
     } else {
-        unit_cell_intensity(unit, lighting)
+        // `GetDeployingAnimIntensity`'s non-Jumpjet arm reads
+        // `pThis->GetCell()->Intensity_Normal`, the Foot's navigation cell
+        // (vt+0x1C4), not `GetCoords`'s physical cell. Jumpjets take
+        // `GetMapCoords` inside `GetJumpjetIntensity`, so only this arm passes
+        // the navigation cell.
+        let navigation_cell = unit
+            .scene
+            .radar
+            .navigation_cell_words
+            .map(|(x, y)| (x as u16, y as u16));
+        unit_cell_intensity(unit, lighting, navigation_cell)
     }
 }
 
-/// `CellClass::GetCellAt(GetMapCoords())->Intensity_Normal`, the `+0x10A` top
-/// scalar. A draw outside the loaded grid keeps the existing compatibility
-/// default.
+/// The top scalar of the deployment light's cell: `GetCell()` (navigation)
+/// for a non-Jumpjet Unit, or `GetMapCoords()` (physical) for a Jumpjet. A
+/// missing navigation capture falls back to the physical `GetCoords` cell; a
+/// draw outside the loaded grid keeps the existing compatibility default.
 fn unit_cell_intensity(
     unit: &crate::app::presentation::frame::ObjectRecord,
     lighting: &CellLightGrid,
+    navigation_cell: Option<(u16, u16)>,
 ) -> i32 {
     let location = unit.hud.get_coords;
-    let cell = (
+    let physical_cell = (
         crate::util::lepton::lepton_to_cell_packed(location.x) as u16,
         crate::util::lepton::lepton_to_cell_packed(location.y) as u16,
     );
     lighting
-        .cell_light_at(cell)
+        .cell_light_at(navigation_cell.unwrap_or(physical_cell))
         .map_or(1000, |light| light.top_scalar)
 }
 

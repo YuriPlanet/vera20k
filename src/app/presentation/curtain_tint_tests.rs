@@ -1203,6 +1203,10 @@ fn shrouded_shp_draw_drops_custom_tint() {
 /// only a deploying animation: Unit/Infantry use GetJumpjetIntensity with the
 /// Jumpjet multiplier and bridge bonus, Aircraft uses GetLevelIntensity with
 /// AircraftLevelLightMultiplier (default 1.0, not the stock /208 divisor).
+///
+/// These are Phobos-only paths: gamemd has no entry point that executes the
+/// extension multipliers, so the expected words below are source-derived
+/// regressions, not native goldens.
 #[test]
 fn ordinary_phobos_level_lights_reach_the_body_palette() {
     let rules = RuleSet::from_ini(&IniFile::from_str(
@@ -1353,6 +1357,28 @@ fn jumpjet_deploy_anim_intensity_uses_level_cell_and_bridge() {
     // 10 * (800 / 104) * .5 + cell 800, truncated to 38 + 800.
     assert_eq!(light.brightness(), 838);
 
+    // A Jumpjet's level term keeps `GetMapCoords`' physical cell even when
+    // its navigation cell differs.
+    let mut jumpjet_navigation_record = ObjectRecord::of_test_sim(&sim, &rules, 1);
+    jumpjet_navigation_record.scene.radar.navigation_cell_words = Some((11, 10));
+    let mut jumpjet_navigation_lighting = CellLightGrid::new();
+    jumpjet_navigation_lighting.insert_profiled_light((10, 10), [1.0, 1.0, 1.0], 0.8);
+    jumpjet_navigation_lighting.insert_profiled_light((11, 10), [1.0, 1.0, 1.0], 0.9);
+    let (_, jumpjet_navigation_light) = unit_deploy_anim_effect_light(
+        &jumpjet_navigation_record,
+        TINT,
+        base,
+        &sim,
+        &jumpjet_navigation_lighting,
+        None,
+        &rules,
+    );
+    assert_eq!(
+        jumpjet_navigation_light.brightness(),
+        838,
+        "Jumpjet deployment uses GetMapCoords()'s physical cell"
+    );
+
     // On a bridge, GetLevelIntensity removes four levels from the height and
     // adds four levels to the cell.
     let mut bridge_sim = Simulation::new();
@@ -1421,6 +1447,29 @@ fn jumpjet_deploy_anim_intensity_uses_level_cell_and_bridge() {
         &rules,
     );
     assert_eq!(drive_light.brightness(), 700);
+
+    // The non-Jumpjet arm uses `GetCell()`'s navigation cell, not the
+    // physical `GetCoords` cell. Keep the unit at (10,10) and move only its
+    // captured navigation cell to (11,10).
+    let mut navigation_record = ObjectRecord::of_test_sim(&drive_sim, &rules, 1);
+    navigation_record.scene.radar.navigation_cell_words = Some((11, 10));
+    let mut navigation_lighting = CellLightGrid::new();
+    navigation_lighting.insert_profiled_light((10, 10), [1.0, 1.0, 1.0], 0.7);
+    navigation_lighting.insert_profiled_light((11, 10), [1.0, 1.0, 1.0], 0.9);
+    let (_, navigation_light) = unit_deploy_anim_effect_light(
+        &navigation_record,
+        TINT,
+        base,
+        &drive_sim,
+        &navigation_lighting,
+        None,
+        &rules,
+    );
+    assert_eq!(
+        navigation_light.brightness(),
+        900,
+        "non-Jumpjet deployment uses GetCell()'s navigation cell"
+    );
 }
 
 /// `IsOnBridge` is the hook's cell-flag test: either own `BridgeHead` or

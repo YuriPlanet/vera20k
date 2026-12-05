@@ -35,7 +35,7 @@ Phobos `BuildingClass_Draw_TintColor`（`0x0043D386`，在 `0x0043D4EB` 续接�
 
 `GetDeployingAnimIntensity`（`src/Ext/Techno/Hooks.Tint.cpp` 47–65）先按 `pThis->Locomotor` 分两路：
 
-- `JumpjetLocomotionClass` 走 `GetJumpjetIntensity`。等级取 `ScenarioClass::NormalLighting.Level`，并依次被闪电风暴、PsyDom、核弹闪光替换为对应光照档位。`GetLevelIntensity` 用 `GetHeight() / Unsorted::LevelHeight`（`Unsorted::LevelHeight=104` leptons）折算高度等级；`IsOnBridge` 为真时再减 4 个等级，并把 `4 * level` 加到格子强度。格子项取 `GetCell()->Intensity_Normal`。`[AudioVisual] JumpjetLevelLightMultiplier=` 是 `Valueable<double>`，默认 `0.0`，也可写成百分数；它只缩放 `level * currentLevel` 这一项。
+- `JumpjetLocomotionClass` 走 `GetJumpjetIntensity`。等级取 `ScenarioClass::NormalLighting.Level`，并依次被闪电风暴、PsyDom、核弹闪光替换为对应光照档位。`GetLevelIntensity` 用 `GetHeight() / Unsorted::LevelHeight`（`Unsorted::LevelHeight=104` leptons）折算高度等级；`IsOnBridge` 为真时再减 4 个等级，并把 `4 * level` 加到格子强度。格子项取 `GetMapCoords()->Intensity_Normal`。`[AudioVisual] JumpjetLevelLightMultiplier=` 是 `Valueable<double>`，默认 `0.0`，也可写成百分数；它只缩放 `level * currentLevel` 这一项。
 - 其他 locomotor 只取 `GetCell()->Intensity_Normal`，没有高度等级项。
 
 `IsOnBridge` 检查的是格标志，不是对象的 `OnBridge` 标志：自身格的 `BridgeHead`（`0x100`）或 `BridgeDir`（`0x800`）成立，或北侧邻居的 `BridgeHead` 成立，就认为在桥上；但自身 `BridgeHead` 成立时，还要求西侧邻居也是 `BridgeHead`。随后依次套用原版闪光、铁幕/力场、空袭与 custom 强度。

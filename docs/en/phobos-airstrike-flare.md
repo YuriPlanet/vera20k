@@ -61,7 +61,7 @@ splits on `pThis->Locomotor`:
   `GetHeight() / Unsorted::LevelHeight` (`Unsorted::LevelHeight=104` leptons)
   to height levels; when `IsOnBridge` holds, it subtracts four levels from
   the height and adds `4 * level` to the cell intensity. The cell term is
-  `GetCell()->Intensity_Normal`. `[AudioVisual] JumpjetLevelLightMultiplier=`
+  `GetMapCoords()->Intensity_Normal`. `[AudioVisual] JumpjetLevelLightMultiplier=`
   is a `Valueable<double>` with default `0.0`, also accepting a percentage;
   it scales only `level * currentLevel`.
 - Any other locomotor uses only `GetCell()->Intensity_Normal`, with no
