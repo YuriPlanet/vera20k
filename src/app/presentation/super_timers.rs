@@ -110,6 +110,86 @@ pub(crate) fn timer_lines(
         .collect()
 }
 
+/// The safe area's right edge in frame pixels, or the timer box's own.
+fn safe_right(safe: Option<[f32; 4]>, frame_w: f32, field_x: i32, field_w: i32) -> i32 {
+    let field_right = field_x.saturating_add(field_w);
+    safe.map(|[x, _, w, _]| ((x + w) * frame_w).round() as i32)
+        .unwrap_or(field_right)
+        .min(field_right)
+}
+
+/// The safe area's bottom edge in frame pixels, or the timer box's own.
+fn safe_bottom(safe: Option<[f32; 4]>, frame_h: f32, field_y: i32, field_h: i32) -> i32 {
+    let field_bottom = field_y.saturating_add(field_h);
+    safe.map(|[_, y, _, h]| ((y + h) * frame_h).round() as i32)
+        .unwrap_or(field_bottom)
+        .min(field_bottom)
+}
+
+/// Computes the superweapon timer box size `[view_w, view_h]` and `top_inset`
+/// within `field = [field_x, field_y, field_w, field_h]`, keeping the lines
+/// clear of any reported touch-HUD drawer, dock, or safe area (or falling back
+/// to `fallback_dock_inset` when the touch HUD is active without rect reports).
+fn timer_view_box(
+    field: [i32; 4],
+    frame: [f32; 2],
+    rects: Option<crate::app::presentation::state::TouchHudRects>,
+    fallback_dock_inset: i32,
+) -> ([i32; 2], i32) {
+    let [field_x, field_y, field_w, field_h] = field;
+    let [frame_w, frame_h] = frame;
+    let drawer = rects.and_then(|rects| rects.drawer());
+    let dock = rects.and_then(|rects| rects.dock());
+    let safe = rects.and_then(|rects| rects.safe());
+    let field_right = field_x.saturating_add(field_w);
+    let field_bottom = field_y.saturating_add(field_h);
+    let dock_right = dock
+        .map(|[x, _, w, _]| (((x + w) * frame_w).round() as i32).saturating_add(RIGHT_MARGIN));
+    let dock_top = dock.map(|[_, y, _, _]| ((y * frame_h).round() as i32).saturating_sub(6));
+    let right_edge = if let Some([x, _, _, _]) = drawer {
+        ((x * frame_w).round() as i32).saturating_sub(6)
+    } else if let (Some([_, y, _, _]), Some(right)) = (dock, dock_right) {
+        if y > 0.5 {
+            right
+        } else {
+            safe_right(safe, frame_w, field_x, field_w)
+        }
+    } else {
+        safe_right(safe, frame_w, field_x, field_w)
+    }
+    .min(field_right);
+    let bottom_edge = if let Some([_, y, _, h]) = drawer {
+        ((y + h) * frame_h).round() as i32
+    } else if let (Some([_, y, _, _]), Some(top)) = (dock, dock_top) {
+        if y > 0.5 {
+            top
+        } else {
+            safe_bottom(safe, frame_h, field_y, field_h)
+        }
+    } else {
+        safe_bottom(safe, frame_h, field_y, field_h).saturating_sub(fallback_dock_inset)
+    }
+    .min(field_bottom);
+    let safe_top = safe
+        .map(|[_, y, _, _]| (y * frame_h).round() as i32)
+        .unwrap_or(field_y)
+        .max(field_y);
+    let top_edge = match (drawer, dock) {
+        (None, Some([_, y, _, h])) if y <= 0.5 => {
+            let dock_bottom = (((y + h) * frame_h).round() as i32).saturating_add(6);
+            safe_top.max(dock_bottom)
+        }
+        // Only timers flush with the right edge sit under the top-right corner;
+        // left of an open drawer they sit mid-screen clear of rounded corners.
+        (None, _) => safe_top,
+        (Some(_), _) => field_y,
+    };
+    let top_inset = top_edge.saturating_sub(field_y).max(0);
+    let view_w = right_edge.saturating_sub(field_x).max(1);
+    let view_h = bottom_edge.saturating_sub(field_y).max(1);
+    ([view_w, view_h], top_inset)
+}
+
 /// `0x006D4B50`'s time: `%02d:%02d`, or `%d:%02d:%02d` with hours
 /// (`0x00842A80`, `0x00842AB0`).
 pub(crate) fn time_text(seconds: i32) -> String {
@@ -293,6 +373,7 @@ impl TimerDock {
         lines: &[TimerLine],
         local: Option<InternedId>,
         view: [i32; 2],
+        top_inset: i32,
         font_height: i32,
         compact: bool,
     ) -> Vec<DockRow> {
@@ -308,7 +389,7 @@ impl TimerDock {
             self.max_offset = 0;
             return (0..lines.len()).map(DockRow::Line).collect();
         }
-        let available = (view[1].max(0) / (font_height + 2).max(1)) as usize;
+        let available = ((view[1] - top_inset).max(0) / (font_height + 2).max(1)) as usize;
         let room = available.saturating_sub(lines.len() - supers.len() + 1);
         let limit = room.min(if self.expanded { 10 } else { 6 });
         let mut local_rows: Vec<_> = supers
@@ -670,7 +751,7 @@ pub(crate) fn update_super_timers(
     let now_ms = crate::app::input::tooltips::now_ms(diag, match_state);
     // The dock stacks up from the bottom right of its box, the battlefield
     // in the original interface, and works in the box's own pixels.
-    let [_, _, view_w, view_h] = field_parts::rect(
+    let field = field_parts::rect(
         platform,
         renderer,
         &frontend.screen,
@@ -678,6 +759,38 @@ pub(crate) fn update_super_timers(
         settings,
         FieldPart::Timers,
     );
+    // The lines end at the open drawer's left edge, else at the bottom dock's
+    // right edge, else at the safe area's right edge, and stack above the open
+    // drawer's bottom, the bottom dock's top, or the safe area's bottom.
+    let frame_w = renderer.render_size(&frontend.screen).0.max(1) as f32;
+    let frame_h = renderer.render_size(&frontend.screen).1.max(1) as f32;
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    let hud_active = crate::app::mobile_hud::active();
+    #[cfg(not(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )))]
+    let hud_active = false;
+    let touch_rects = hud_active.then_some(match_state.match_presentation.touch_hud_rects);
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    let fallback_dock_inset = if touch_rects.is_some_and(|rects| rects.is_empty()) {
+        crate::app::mobile_hud::dock_bottom_inset(platform, renderer, &frontend.screen) as i32
+    } else {
+        0
+    };
+    #[cfg(not(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )))]
+    let fallback_dock_inset = 0;
+    let ([view_w, view_h], top_inset) =
+        timer_view_box(field, [frame_w, frame_h], touch_rects, fallback_dock_inset);
     let font = &renderer.bit_font;
     let timer_lines: Vec<_> = lines.iter().map(|(line, _, _)| *line).collect();
     // The grouped lines are few; they replace the compact dock's paging.
@@ -686,7 +799,8 @@ pub(crate) fn update_super_timers(
     let rows = dock.rows(
         &timer_lines,
         local,
-        [view_w as i32, view_h as i32],
+        [view_w, view_h],
+        top_inset,
         font.cell_height() as i32,
         compact,
     );
@@ -725,7 +839,7 @@ pub(crate) fn update_super_timers(
         let time = time_text(line.seconds);
         let (label_at, time_at) = place_line(
             position,
-            [view_w as i32, view_h as i32],
+            [view_w, view_h],
             font.cell_height() as i32,
             font.text_width(&label) as i32,
             font.text_width(&time) as i32,
