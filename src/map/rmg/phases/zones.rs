@@ -211,6 +211,13 @@ pub fn recalc_land(
     let Some(cell) = grid.get(x, y) else {
         return 0;
     };
+    // Early overlay branch: native replaces the land before reading the tile
+    // block, so keep that read out of this path.
+    if let Some(land) = early_land {
+        return recalc_land_decision(0, Some(land), cliff_back_impassability, || {
+            behind_cliff(grid, x, y)
+        });
+    }
     // Sub-tile terrain byte; unassigned/clear tiles and missing block data
     // read as terrain 0 (clear), matching the retail clear tiles.
     let terrain = blocks
@@ -223,12 +230,9 @@ pub fn recalc_land(
                 .flatten()
         })
         .map_or(0, |sub| sub.terrain);
-    recalc_land_decision(
-        terrain,
-        early_land,
-        cliff_back_impassability,
-        behind_cliff(grid, x, y),
-    )
+    recalc_land_decision(terrain, None, cliff_back_impassability, || {
+        behind_cliff(grid, x, y)
+    })
 }
 
 /// The CliffBack neighbour test on the generated grid; a missing neighbour

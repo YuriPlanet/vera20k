@@ -35,21 +35,25 @@ pub(crate) fn is_behind_cliff(
 /// becomes Rock (`0x0047D30E..`). The normal branch maps the sub-tile's TMP
 /// terrain byte through the fixed table, then applies the same Rock reclass
 /// to Clear, Water, Beach and Ice (`0x0047D83C..`).
+///
+/// `behind_cliff` runs only when the selected branch and gate need the probe,
+/// so an early overlay does not read the tile block and a disabled reclass
+/// does not probe neighbours.
 pub(crate) fn recalc_land_decision(
     terrain: u8,
     early_land: Option<u8>,
     cliff_back_impassability: u8,
-    behind_cliff: bool,
+    behind_cliff: impl FnOnce() -> bool,
 ) -> u8 {
     if let Some(land) = early_land {
-        return if cliff_back_impassability == 2 && behind_cliff {
+        return if cliff_back_impassability == 2 && behind_cliff() {
             LandType::Rock.as_index()
         } else {
             land
         };
     }
     let land = crate::rules::terrain_rules::tmp_terrain_to_land_type(terrain).as_index();
-    if cliff_back_impassability == 2 && cliff_back_normal_reclass_applies(land) && behind_cliff {
+    if cliff_back_impassability == 2 && cliff_back_normal_reclass_applies(land) && behind_cliff() {
         LandType::Rock.as_index()
     } else {
         land

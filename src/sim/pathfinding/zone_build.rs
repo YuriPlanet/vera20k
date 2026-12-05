@@ -347,12 +347,9 @@ fn register_bridge_base_edges(
             continue;
         }
         let pair = (a.min(b), a.max(b));
-        let bucket = (((pair.0 & 15) << 4) | (pair.1 & 15)) as usize;
         // Native includes node0; class7 prevents traversal, but the edge is
         // retained in native bucket/adjacency state. Generic register excludes0.
-        if !edge_buckets.buckets[bucket].contains(&pair) {
-            edge_buckets.buckets[bucket].push(pair);
-        }
+        edge_buckets.register_native_pair(pair.0, pair.1);
     }
 }
 

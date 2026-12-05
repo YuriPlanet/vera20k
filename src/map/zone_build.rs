@@ -16,7 +16,7 @@ pub(crate) type ZoneId = u32;
 pub(crate) const ZONE_INVALID: ZoneId = 0;
 
 pub(crate) struct BaseEdgeBuckets {
-    pub(crate) buckets: Vec<Vec<(ZoneId, ZoneId)>>,
+    buckets: Vec<Vec<(ZoneId, ZoneId)>>,
 }
 
 impl BaseEdgeBuckets {
@@ -30,11 +30,27 @@ impl BaseEdgeBuckets {
         if neighbor == ZONE_INVALID || current == ZONE_INVALID || neighbor == current {
             return;
         }
+        self.register_pair(neighbor, current);
+    }
+
+    /// Register a pair exactly as native's bucket table does, including node 0.
+    /// `register` excludes the invalid sentinel; bridge records keep a node-0
+    /// edge in native bucket state even though class 7 suppresses traversal.
+    pub(crate) fn register_native_pair(&mut self, neighbor: ZoneId, current: ZoneId) {
+        self.register_pair(neighbor, current);
+    }
+
+    fn register_pair(&mut self, neighbor: ZoneId, current: ZoneId) {
         let bucket = (((neighbor & 0x0f) << 4) | (current & 0x0f)) as usize;
         let pair = (neighbor, current);
         if !self.buckets[bucket].contains(&pair) {
             self.buckets[bucket].push(pair);
         }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn pairs(&self) -> impl Iterator<Item = (ZoneId, ZoneId)> + '_ {
+        self.buckets.iter().flatten().copied()
     }
 
     /// Each base cluster's bordering clusters (1-indexed), in discovery order.
