@@ -1278,8 +1278,13 @@ pub(crate) fn hidden_enemy(
             * HIDDEN_FIGHT_PERCENT
             / 100;
         let own_army = super::production::own_force(view, profiles).value;
-        let cap = (own_army * i64::from(tuning.enemy_spend_percent) / 100 - enemy_units.value)
-            .max(0);
+        let seen_base = memory.objects.values().any(|object| object.building);
+        let max_hidden = if seen_base {
+            (own_army * 35 / 100).min(4000)
+        } else {
+            own_army * i64::from(tuning.enemy_spend_percent) / 100
+        };
+        let cap = (max_hidden - enemy_units.value).max(0);
         spent_hidden.min(cap)
     } else if tuning.hidden_army {
         // Its own buildings bar the construction yard it may have started

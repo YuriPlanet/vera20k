@@ -743,4 +743,47 @@ fn smart_macro_caps_hidden_enemy_and_avoids_late_game_phantom_army() {
         "SmartMacro=yes should bound unseen army near 980, got {}",
         smart.value
     );
+
+    // Once the enemy base is scouted and own army is large (20 * 700 = 14000),
+    // phantom hidden army must stay bounded <= 4000 - seen_units (never 60% of 14000).
+    let mut seen_base_memory = memory.clone();
+    seen_base_memory.objects.insert(
+        900,
+        super::super::view::Remembered {
+            owner: view.enemies[0],
+            type_id: mtnk,
+            cell: (40, 40),
+            hp: 500,
+            seen: 30_000,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    let big_own: Vec<Own> = (1..=20)
+        .map(|id| Own {
+            type_id: mtnk,
+            kind: Kind::Vehicle,
+            hp: 300,
+            category: EntityCategory::Unit,
+            ..engineer_at(id, (10, 10))
+        })
+        .collect();
+    let mut big_view = huts_view(30_000, big_own, Vec::new());
+    big_view.owner = owner;
+    big_view.enemies = vec![view.enemies[0]];
+    let smart_seen = hidden_enemy(
+        &sim,
+        &big_view,
+        &seen_base_memory,
+        &profiles,
+        &smart_tuning,
+        &enemy_units,
+        0,
+    );
+    assert!(
+        smart_seen.value <= 3500,
+        "SmartMacro=yes with scouted enemy base should cap unseen army at <= 4000 - 700, got {}",
+        smart_seen.value
+    );
 }

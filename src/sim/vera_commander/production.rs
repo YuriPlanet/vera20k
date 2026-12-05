@@ -581,10 +581,6 @@ pub(crate) fn plan(
     let mut notes = Vec::new();
     // Infantry's share of the army's worth, in percent: cheap infantry
     // crowd, die to splash and crushing, and cannot break a base alone.
-    let infantry_count = view
-        .army()
-        .filter(|object| object.kind == Kind::Infantry)
-        .count();
     let infantry_share = {
         let infantry: i64 = view
             .army()
@@ -655,15 +651,11 @@ pub(crate) fn plan(
         if !has_factory {
             continue;
         }
-        // Infantry waits for money while vehicles can be built, or before a
-        // war factory stands (`SmartMacro=`), but for engineers and the seats
-        // free in the army's carriers.
-        let opening_infantry_cap = tuning.smart_macro
-            && factories.war_factories == 0
-            && (infantry_count >= 8 || money < 2500);
+        // Infantry waits for money while vehicles can be built, but for
+        // engineers and the seats free in the army's carriers.
         let infantry_waits = kind == UnitChoiceKind::Infantry
-            && ((factories.war_factories > 0 && money < tuning.infantry_credits)
-                || opening_infantry_cap)
+            && factories.war_factories > 0
+            && money < tuning.infantry_credits
             && !situation.wants_engineer
             && !situation.repair_engineer;
         if infantry_waits && !seats {
@@ -822,7 +814,6 @@ pub(crate) fn plan(
         if kind == UnitChoiceKind::Infantry
             && (scored.iter().any(|entry| entry.4)
                 || infantry_waits
-                || opening_infantry_cap
                 || best_vehicle > 0
                     && infantry_share >= INFANTRY_SHARE
                     && (tuning.rich_infantry_credits <= 0

@@ -229,15 +229,15 @@ pub struct BrainTuning {
     /// enemy, and watch the map only with cheap units.
     pub cheap_scout: bool,
     /// Suppresses native computer auto-hijacks (`RespondToBaseAttack` and
-    /// idle `AreaGuard`) for houses led by the commander.
+    /// building-step `area_guard_post_off_building`) for commander-led houses.
     pub commander_control: bool,
     /// Keeps air strikes, base defense, pickets, drone hunts and spent
     /// attacks cohesive instead of trickling units 1 by 1.
     pub group_forces: bool,
-    /// Disciplines opening barracks spending, techs into Radar, Battle Lab and
-    /// economy multipliers (Ore Purifier / Industrial Plant), skips wall spam,
-    /// avoids land-map ship waste, captures tech in parallel, and bounds the
-    /// unseen enemy army estimate.
+    /// Techs into Radar, Battle Lab and economy multipliers (Ore Purifier /
+    /// Industrial Plant), scales Yuri Slave Miners, skips wall spam, avoids
+    /// land-map ship waste, captures tech in parallel, and bounds the unseen
+    /// enemy army estimate.
     pub smart_macro: bool,
     /// For test opponents: the unit types (names) it builds, where a
     /// factory can build one of them; else what the fight model picks.

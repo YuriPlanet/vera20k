@@ -1420,7 +1420,7 @@ fn commander_control_suppresses_native_base_defense_response() {
 }
 
 #[test]
-fn smart_macro_wants_ore_purifier_and_caps_opening_infantry() {
+fn smart_macro_wants_ore_purifier_without_starving_opening_infantry() {
     use crate::rules::vera_ai::AiProfile;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
     use crate::sim::house_state::HouseDifficulty;
@@ -1475,8 +1475,8 @@ fn smart_macro_wants_ore_purifier_and_caps_opening_infantry() {
         "SmartMacro=no keeps legacy wanted_building without OrePurifier"
     );
 
-    // With 0 war factories and 8 infantry already standing:
-    // SmartMacro pauses non-engineer infantry, but still schedules an engineer when wants_engineer=true.
+    // With 0 war factories and 8 infantry standing, Barracks still trains defenders
+    // (plan.reserve already protects the next non-defense building's credits).
     let factories = production::Factories::of(&view, &profiles, &rules, &sim);
     let tuning = BrainTuning::default();
     let mut situation = production::Situation {
@@ -1484,17 +1484,19 @@ fn smart_macro_wants_ore_purifier_and_caps_opening_infantry() {
         wants_engineer: false,
         ..production::Situation::default()
     };
-    let (plan_idle, _) = production::plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning);
-    assert!(
-        plan_idle.infantry.is_empty(),
-        "SmartMacro caps opening infantry at 8 before War Factory is built"
+    let (plan_def, _) = production::plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning);
+    let e1_idx = rules.type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "E1").unwrap();
+    assert_eq!(
+        plan_def.infantry,
+        vec![e1_idx],
+        "SmartMacro keeps training opening infantry to hold early rushes"
     );
     situation.wants_engineer = true;
     let (plan_eng, _) = production::plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning);
     let eng_idx = rules.type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "ENGINEER").unwrap();
     assert_eq!(
-        plan_eng.infantry,
-        vec![eng_idx],
-        "SmartMacro still schedules engineer for tech capture while capping non-engineer infantry"
+        plan_eng.infantry.first().copied(),
+        Some(eng_idx),
+        "SmartMacro still prioritizes engineer for tech capture"
     );
 }
