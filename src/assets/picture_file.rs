@@ -98,6 +98,9 @@ struct PngFrames<'a> {
     pending: Dispose,
     /// The canvas region under a `Previous`-disposed frame, before it drew.
     saved: Vec<u8>,
+    /// How long the frame last drawn shows, in milliseconds (its `fcTL`
+    /// delay); `None` for a PNG that is no animation.
+    delay_ms: Option<u32>,
 }
 
 /// A WebP being read. An animation's frames are composited here
@@ -118,12 +121,14 @@ struct WebpFrames<'a> {
 }
 
 /// One `ANMF` chunk: its region on the canvas, its blend and dispose bits,
-/// and where its frame bitstream (`ALPH` + `VP8 `, or `VP8L`) lies.
+/// how long it shows (milliseconds), and where its frame bitstream (`ALPH`
+/// + `VP8 `, or `VP8L`) lies.
 #[derive(Debug, Clone)]
 struct AnmfFrame {
     region: [u32; 4],
     blend: bool,
     dispose: bool,
+    duration_ms: u32,
     payload: std::ops::Range<usize>,
 }
 
@@ -155,6 +160,7 @@ fn anmf_frames(bytes: &[u8]) -> Result<Vec<AnmfFrame>, PictureError> {
                 ],
                 blend: header[15] & 0b10 == 0,
                 dispose: header[15] & 0b01 != 0,
+                duration_ms: u24(&header[12..15]),
                 payload: start + 16..end,
             });
         }
@@ -238,6 +244,7 @@ impl<'a> FrameStream<'a> {
                     op: png::DisposeOp::None,
                 },
                 saved: Vec::new(),
+                delay_ms: None,
             }),
             width,
             height,
@@ -319,6 +326,21 @@ impl<'a> FrameStream<'a> {
                 self.next = self.frame_count;
                 Some(Err(error))
             }
+        }
+    }
+
+    /// How long the frame [`Self::next_frame`] last gave shows, in
+    /// milliseconds, as its file says: an APNG frame's `fcTL` delay
+    /// (`delay_num / delay_den` seconds, a denominator of 0 meaning 100), an
+    /// animated WebP frame's `ANMF` duration. `None` for a plain PNG or a
+    /// still WebP, and before the first frame. The picture art ignores it
+    /// (its timing is the SHP's); the client modules' pictures play by it
+    /// (`render::ui_pictures`).
+    pub fn delay_ms(&self) -> Option<u32> {
+        let shown = self.next.checked_sub(1)?;
+        match &self.decoder {
+            Decoder::Png(frames) => frames.delay_ms,
+            Decoder::Webp(frames) => frames.frames.get(shown).map(|frame| frame.duration_ms),
         }
     }
 
@@ -411,6 +433,13 @@ impl PngFrames<'_> {
         self.dispose(canvas, width);
         let output = self.reader.next_frame(&mut self.buffer)?;
         let control = self.reader.info().frame_control;
+        self.delay_ms = control.map(|control| {
+            let denominator = match control.delay_den {
+                0 => 100,
+                den => u32::from(den),
+            };
+            u32::from(control.delay_num) * 1000 / denominator
+        });
         let region = control.map_or([0, 0, width, height], |control| {
             [
                 control.x_offset,
@@ -774,16 +803,31 @@ pub fn encode_frames(
     height: u32,
     frames: &[Vec<u8>],
 ) -> Result<Vec<u8>, png::EncodingError> {
+    encode_timed_frames(width, height, frames, &[])
+}
+
+/// [`encode_frames`], APNG frame `n` shown `delays_ms[n]` milliseconds (the
+/// encoder's default past the list).
+pub fn encode_timed_frames(
+    width: u32,
+    height: u32,
+    frames: &[Vec<u8>],
+    delays_ms: &[u16],
+) -> Result<Vec<u8>, png::EncodingError> {
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, width, height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
-    if frames.len() > 1 {
+    let animated = frames.len() > 1;
+    if animated {
         let count = u32::try_from(frames.len()).unwrap_or(u32::MAX);
         encoder.set_animated(count, 0)?;
     }
     let mut writer = encoder.write_header()?;
-    for frame in frames {
+    for (at, frame) in frames.iter().enumerate() {
+        if let Some(delay) = delays_ms.get(at).filter(|_| animated) {
+            writer.set_frame_delay(*delay, 1000)?;
+        }
         writer.write_image_data(frame)?;
     }
     writer.finish()?;
@@ -872,6 +916,25 @@ pub(crate) fn test_webp(canvas: [u32; 2], frames: &[([u32; 4], u8, Vec<u8>)]) ->
 #[cfg(all(test, tests_assets))]
 mod tests {
     use super::*;
+
+    /// Each APNG frame says how long it shows; a plain PNG says nothing.
+    #[test]
+    fn an_apng_frame_says_how_long_it_shows() {
+        let frames = vec![vec![0; 4], vec![255; 4], vec![9; 4]];
+        let bytes = encode_timed_frames(1, 1, &frames, &[100, 250, 40]).unwrap();
+        let mut stream = FrameStream::new(&bytes).unwrap();
+        assert_eq!(stream.delay_ms(), None, "before a frame");
+        let mut delays = Vec::new();
+        while let Some(frame) = stream.next_frame() {
+            frame.unwrap();
+            delays.push(stream.delay_ms());
+        }
+        assert_eq!(delays, [Some(100), Some(250), Some(40)]);
+        let still = encode_frames(1, 1, &frames[..1]).unwrap();
+        let mut stream = FrameStream::new(&still).unwrap();
+        stream.next_frame().unwrap().unwrap();
+        assert_eq!(stream.delay_ms(), None);
+    }
 
     /// A still WebP reads as one frame with its pixels and alpha as stored,
     /// by its signature, through the same stream a PNG takes.

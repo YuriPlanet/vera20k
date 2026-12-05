@@ -809,6 +809,11 @@ pub struct BatchRenderer {
     frame_passthrough_pipeline: wgpu::RenderPipeline,
     /// The same direct store through VERA's smooth client (`fs_shell_smooth`).
     smooth_chrome_pipeline: wgpu::RenderPipeline,
+    /// VERA (`render::ui_pictures`): the client modules' layers through the
+    /// composition's encoded view, `[fs_ui_encoded, fs_ui_picture]`; `None`
+    /// on the WebGL fallback, which cannot reinterpret an sRGB target, and
+    /// for a target that is not sRGB.
+    ui_encoded_pipelines: Option<[wgpu::RenderPipeline; 2]>,
     surface_store_pipeline: wgpu::RenderPipeline,
     /// [`SurfaceStroke`] points (`surface_strokes.wgsl`): depth compare
     /// Always, no write, the live A for gated strokes.
@@ -1207,6 +1212,49 @@ impl BatchRenderer {
             "vs_main",
             "fs_shell_smooth",
         );
+        // A pass on the composition's encoded (unorm) view: no depth, its
+        // own target format, the stored bytes blended as they are.
+        let ui_encoded_pipelines =
+            (surface_format.is_srgb() && !super::gpu::webgl_fallback(device)).then(|| {
+                let encoded = |label, fragment| {
+                    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                        label: Some(label),
+                        layout: Some(&pipeline_layout),
+                        vertex: wgpu::VertexState {
+                            module: &shader,
+                            entry_point: Some("vs_main"),
+                            buffers: &[Some(wgpu::VertexBufferLayout {
+                                array_stride: INSTANCE_STRIDE,
+                                step_mode: wgpu::VertexStepMode::Instance,
+                                attributes: &instance_attrs,
+                            })],
+                            compilation_options: Default::default(),
+                        },
+                        fragment: Some(wgpu::FragmentState {
+                            module: &shader,
+                            entry_point: Some(fragment),
+                            targets: &[Some(wgpu::ColorTargetState {
+                                format: surface_format.remove_srgb_suffix(),
+                                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                                write_mask: wgpu::ColorWrites::ALL,
+                            })],
+                            compilation_options: Default::default(),
+                        }),
+                        primitive: wgpu::PrimitiveState {
+                            topology: wgpu::PrimitiveTopology::TriangleList,
+                            ..Default::default()
+                        },
+                        depth_stencil: None,
+                        multisample: wgpu::MultisampleState::default(),
+                        multiview_mask: None,
+                        cache: None,
+                    })
+                };
+                [
+                    encoded("Batch Pipeline (UI Encoded)", "fs_ui_encoded"),
+                    encoded("Batch Pipeline (UI Picture)", "fs_ui_picture"),
+                ]
+            });
         // Surface stores at neutral A (the ground marks).
         let surface_store_pipeline = passthrough(
             "Batch Pipeline (Surface Stores)",
@@ -1714,6 +1762,7 @@ impl BatchRenderer {
             overlay_passthrough_pipeline,
             frame_passthrough_pipeline,
             smooth_chrome_pipeline,
+            ui_encoded_pipelines,
             surface_store_pipeline,
             stroke_pipeline,
             stroke_block_pipeline,
@@ -2633,7 +2682,48 @@ impl BatchRenderer {
             wgpu::util::TextureDataOrder::LayerMajor,
             rgba_data,
         );
+        let batch_tex = self.updatable_batch_texture(device, &texture, width, height, filter);
+        (texture, batch_tex)
+    }
 
+    /// [`Self::create_updatable_texture`] with every texel transparent black
+    /// (wgpu clears a new texture), for a host that writes its parts as they
+    /// come (`render::ui_pictures`) and would otherwise allocate the whole
+    /// picture only to upload zeros.
+    pub(crate) fn create_blank_updatable_texture(
+        &self,
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        filter: wgpu::FilterMode,
+    ) -> (wgpu::Texture, BatchTexture) {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Updatable Batch Texture"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let batch_tex = self.updatable_batch_texture(device, &texture, width, height, filter);
+        (texture, batch_tex)
+    }
+
+    /// The draw binding of an updatable RGBA `texture`, sampled by `filter`.
+    fn updatable_batch_texture(
+        &self,
+        device: &wgpu::Device,
+        texture: &wgpu::Texture,
+        width: u32,
+        height: u32,
+        filter: wgpu::FilterMode,
+    ) -> BatchTexture {
         let view: wgpu::TextureView = texture.create_view(&Default::default());
         let sampler: wgpu::Sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Updatable Batch Sampler"),
@@ -2669,14 +2759,13 @@ impl BatchRenderer {
             ],
         });
 
-        let batch_tex = BatchTexture {
+        BatchTexture {
             bind_group,
             view,
             source_indices: self.default_source_indices.clone(),
             width,
             height,
-        };
-        (texture, batch_tex)
+        }
     }
 
     /// Draw instances using the overlay pipeline (LessEqual, depth write ON).
@@ -3164,6 +3253,39 @@ impl BatchRenderer {
             camera,
             start..start + count,
         );
+    }
+
+    /// Whether a client module layer can be drawn through the composition's
+    /// encoded view ([`Self::draw_ui_encoded`]): not on the WebGL fallback.
+    pub(crate) fn draws_ui_encoded(&self) -> bool {
+        self.ui_encoded_pipelines.is_some()
+    }
+
+    /// Draws `count` of `buffer`'s instances from `start`, with the UI
+    /// camera, into a pass on the composition's encoded view, where they
+    /// blend on the stored bytes as an image editor's layers do
+    /// (`render::ui_pictures`): a picture file's (`picture`) area-weighted
+    /// between whole scales (`fs_ui_picture`), anything else nearest
+    /// (`fs_ui_encoded`). Nothing without [`Self::draws_ui_encoded`].
+    pub(crate) fn draw_ui_encoded(
+        &self,
+        render_pass: &mut wgpu::RenderPass<'_>,
+        texture: &BatchTexture,
+        buffer: &wgpu::Buffer,
+        instances: std::ops::Range<u32>,
+        picture: bool,
+    ) {
+        let Some(pipelines) = &self.ui_encoded_pipelines else {
+            return;
+        };
+        if instances.is_empty() {
+            return;
+        }
+        render_pass.set_pipeline(&pipelines[usize::from(picture)]);
+        render_pass.set_bind_group(0, &self.ui_camera_bind_group, &[]);
+        render_pass.set_bind_group(1, &texture.bind_group, &[]);
+        render_pass.set_vertex_buffer(0, buffer.slice(..));
+        render_pass.draw(0..6, instances);
     }
 
     /// [`Self::draw_passthrough_range_bound`] with a texture's bind group.
