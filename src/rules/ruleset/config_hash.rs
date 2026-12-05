@@ -1491,6 +1491,44 @@ impl RuleSet {
             self.general.ai_all_to_hunt.hash(&mut hasher);
             self.general.gather_when_mcv_deploy.hash(&mut hasher);
             self.general.art_image_swap.hash(&mut hasher);
+            b"phobos-alternate-flh-v1".hash(&mut hasher);
+            self.general.alternate_flh_on_turret.hash(&mut hasher);
+            self.general.alternate_flh_apply_vehicle.hash(&mut hasher);
+            Self::by_upper_id(self.object_list.iter().map(|object| {
+                (
+                    &object.id,
+                    (
+                        object.alternate_flh_on_turret(),
+                        object.alternate_flh_apply_vehicle(),
+                    ),
+                )
+            }))
+            .hash(&mut hasher);
+            let alternate5 = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                object
+                    .alternate_fire_flh_five()
+                    .map(|port| (&object.id, port))
+            }));
+            if !alternate5.is_empty() {
+                b"phobos-alternate-flh5-v1".hash(&mut hasher);
+                alternate5.hash(&mut hasher);
+            }
+            let multi_turret = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                (object.extra_turret_count() > 0).then(|| {
+                    (
+                        &object.id,
+                        (
+                            object.extra_turret_count(),
+                            object.burst_per_turret(),
+                            object.extra_turret_offsets(),
+                        ),
+                    )
+                })
+            }));
+            if !multi_turret.is_empty() {
+                b"phobos-unit-multi-turret-v1".hash(&mut hasher);
+                multi_turret.hash(&mut hasher);
+            }
             b"phobos-power-surplus-v1".hash(&mut hasher);
             self.general.enable_power_surplus.hash(&mut hasher);
             self.general.power_surplus.hash(&mut hasher);
@@ -1761,7 +1799,9 @@ impl RuleSet {
                         .map(|port| object.alternate_fire_flh(port))
                         .collect::<Vec<_>>()
                 });
-                let consumed = (art.map_or(0, |art| art.turret_offset), slots, ports);
+                let turret_offset =
+                    art.map_or([0; 3], |art| art.effective_turret_offset(self.phobos()));
+                let consumed = (turret_offset, slots, ports);
                 (object.id.to_ascii_uppercase(), consumed)
             })
             .collect::<BTreeMap<_, _>>()

@@ -2420,7 +2420,7 @@ fn prism_arm(
         &fire_coord::FireSource::of_entity(master),
         obj,
         0,
-        (master.seldom.weapon_burst.index() & 1) as u8,
+        master.seldom.weapon_burst.index(),
         crate::rules::flh::Flh::default(),
     )
     .coord;

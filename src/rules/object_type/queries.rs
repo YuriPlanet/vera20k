@@ -74,6 +74,43 @@ impl ObjectType {
         self.weapon_offsets.alternate(port)
     }
 
+    /// Phobos `AlternateFLH5=`, the sixth port; `None` keeps the stock five.
+    pub(crate) fn alternate_fire_flh_five(&self) -> Option<crate::rules::flh::Flh> {
+        self.weapon_offsets.alternate5()
+    }
+
+    /// Phobos UnitType `ExtraTurretCount=`.
+    pub(crate) fn extra_turret_count(&self) -> i32 {
+        self.weapon_offsets.extra_turret_count()
+    }
+
+    /// Phobos UnitType `ExtraTurretOffsetN=`.
+    pub(crate) fn extra_turret_offset(&self, index: usize) -> Option<crate::rules::flh::Flh> {
+        self.weapon_offsets.extra_turret_offset(index)
+    }
+
+    /// The numbered offsets actually read, for the simulation config digest.
+    pub(crate) fn extra_turret_offsets(&self) -> &[(usize, [i32; 3])] {
+        self.weapon_offsets.extra_turret_offsets()
+    }
+
+    /// Phobos UnitType `BurstPerTurret=`.
+    pub(crate) fn burst_per_turret(&self) -> i32 {
+        self.weapon_offsets.burst_per_turret()
+    }
+
+    /// Phobos ART `AlternateFLH.OnTurret=` (`Ext/TechnoType/Body.cpp:1365`);
+    /// `None` asks the `[General]` fallback.
+    pub(crate) fn alternate_flh_on_turret(&self) -> Option<bool> {
+        self.weapon_offsets.alternate_flh_on_turret()
+    }
+
+    /// Phobos ART `AlternateFLH.ApplyVehicle=` (`Ext/TechnoType/Body.cpp:1366`);
+    /// `None` asks the `[General]` fallback.
+    pub(crate) fn alternate_flh_apply_vehicle(&self) -> Option<bool> {
+        self.weapon_offsets.alternate_flh_apply_vehicle()
+    }
+
     /// Native TechnoType `PitchSpeed` double used by the normal Fly draw gate.
     pub fn fly_pitch_speed(&self) -> f64 {
         f64::from_bits(self.pitch_speed.bits())
