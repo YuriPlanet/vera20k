@@ -83,14 +83,18 @@ jobs:
           python -m tools.run_tests
 
   # Job id `test` on `ubuntu-latest` matches `test.yml` (run nightly on `main`
-  # by `release.yml`), so pull requests reuse main's warm Swatinem/rust-cache
-  # third-party dependency builds without extra push runs on `main`.
+  # by `release.yml`), including its `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER`
+  # env var (no-op on Linux, part of Swatinem/rust-cache's env hash), so pull
+  # requests reuse main's warm third-party dependency builds without extra push
+  # runs on `main`.
   test:
     name: Rust gate
     needs: plan
     if: needs.plan.outputs.run_rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:

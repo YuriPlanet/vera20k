@@ -11,6 +11,7 @@ import argparse
 from dataclasses import dataclass
 import json
 from pathlib import Path
+import re
 import subprocess
 
 from tools import group_tests
@@ -26,11 +27,15 @@ CORE_BASE_FEATURES = ('dev-overlays', 'test-support')
 # Client groups always compiled for architecture_guards and release_save_tests.
 CLIENT_GUARD_GROUPS = ('root', 'app')
 
+SAVE_FIXTURES_PREFIX = 'tools/save_compatibility/fixtures/'
+RELEASE_SAVE_TESTS_FILTER = 'app::persistence::release_save_tests::'
+
 RUST_EXACT_PATHS = frozenset({
     'Cargo.toml',
     'Cargo.lock',
     'build.rs',
     'clippy.toml',
+    'rust-toolchain.toml',
     'src/Cargo.toml',
     '.github/workflows/pr-fast.yml',
     'tools/pr_fast_plan.py',
@@ -44,10 +49,15 @@ RUST_PREFIXES = (
     'wasm-ext/',
     'android/lib_main/',
     'android/lib_mappic/',
-    'tools/save_compatibility/fixtures/',
+    'Terrain/',
+    'tests/',
+    SAVE_FIXTURES_PREFIX,
 )
 
 PYTHON_TOOL_EXACT_PATHS = frozenset({
+    'Cargo.toml',
+    'Cargo.lock',
+    'src/Cargo.toml',
     '.github/workflows/pr-fast.yml',
 })
 
@@ -61,6 +71,7 @@ WIDE_RUST_FILES = frozenset({
     'Cargo.toml',
     'Cargo.lock',
     'build.rs',
+    'rust-toolchain.toml',
     'src/Cargo.toml',
     'src/core_lib.rs',
     'src/core_build.rs',
@@ -68,6 +79,10 @@ WIDE_RUST_FILES = frozenset({
     'src/main.rs',
     'src/test_group_cfgs.rs',
 })
+
+_PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
+_MOD_DECL = re.compile(r'\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;')
+_SKIP_BETWEEN = re.compile(r'\s*(?://[^\n]*|#\[)')
 
 
 @dataclass(frozen=True)
@@ -121,39 +136,108 @@ def _is_python_tool_path(path: str) -> bool:
     return path in PYTHON_TOOL_EXACT_PATHS or path.startswith(PYTHON_TOOL_PREFIXES)
 
 
-def _crate_and_group(rel_path: str, crates: dict[str, group_tests.Crate]) -> tuple[str, str] | None:
+def _path_attr_owners(
+    root: Path,
+    crates: dict[str, group_tests.Crate],
+) -> dict[str, list[tuple[str, str]]]:
+    """Map target `src/.../*.rs` files included via `#[path = "..."]` to their owning groups.
+
+    Uses the declaring file's module path and declared module name, matching how
+    `tools.group_tests` assigns `tests_<group>` cfgs to out-of-line test modules.
+    """
+    src_dir = root / 'src'
+    if not src_dir.is_dir():
+        return {}
+    resolved_root = root.resolve()
+    top_owner = {top: crate for crate in crates.values() for top in crate.top_modules}
+    crate_roots = {crate_root: package for package, (_, crate_root) in group_tests.CRATES.items()}
+    owners: dict[str, list[tuple[str, str]]] = {}
+
+    for path in sorted(src_dir.rglob('*.rs')):
+        rel = path.relative_to(root)
+        rel_posix = rel.as_posix()
+        top = rel.parts[1].removesuffix('.rs')
+        if rel_posix in crate_roots:
+            crate = crates[crate_roots[rel_posix]]
+            base = ''
+        elif top in top_owner:
+            crate = top_owner[top]
+            base = group_tests.module_path(rel)
+        else:
+            continue
+        text = path.read_text(encoding='utf-8')
+        if '#[path' not in text:
+            continue
+        for match in _PATH_ATTR.finditer(text):
+            target_rel = match.group(1)
+            pos = match.end()
+            while True:
+                skipped = _SKIP_BETWEEN.match(text, pos)
+                if not skipped:
+                    break
+                if skipped.group().endswith('#['):
+                    end = group_tests._attribute_end(text, skipped.end() - 2)
+                    pos = end if end is not None else len(text)
+                else:
+                    pos = skipped.end()
+            mod_match = _MOD_DECL.match(text, pos)
+            if not mod_match:
+                continue
+            target_path = (path.parent / target_rel).resolve()
+            try:
+                target_posix = target_path.relative_to(resolved_root).as_posix()
+            except ValueError:
+                continue
+            full_mod = f'{base}::{mod_match.group(1)}' if base else mod_match.group(1)
+            group = crate.group_of(full_mod)
+            if group is not None:
+                entry = (crate.package, group)
+                bucket = owners.setdefault(target_posix, [])
+                if entry not in bucket:
+                    bucket.append(entry)
+    return owners
+
+
+def _crate_and_groups(
+    rel_path: str,
+    crates: dict[str, group_tests.Crate],
+    path_owners: dict[str, list[tuple[str, str]]],
+) -> list[tuple[str, str]]:
     if not (rel_path.startswith('src/') and rel_path.endswith('.rs')):
-        return None
+        return []
+    if rel_path in path_owners:
+        return path_owners[rel_path]
     parts = Path(rel_path).parts
     if len(parts) < 2:
-        return None
+        return []
     top = parts[1].removesuffix('.rs')
     for crate in crates.values():
         if top in crate.top_modules:
             mod = group_tests.module_path(Path(rel_path))
             group = crate.group_of(mod)
-            return (crate.package, group) if group is not None else None
-    return None
+            return [(crate.package, group)] if group is not None else []
+    return []
 
 
-def _libtest_filter(prefix: str) -> str:
-    """Turn a test-group prefix into a libtest filter without substring collisions.
+def _libtest_filter(prefix: str, crate: group_tests.Crate) -> str:
+    """Turn a test-group prefix into a libtest filter without dropping modules.
 
-    Complete module segments get a trailing `::` so e.g. `ui` becomes `ui::`
-    instead of matching `build` or `quick` in other compiled test groups.
-    Partial name prefixes (`browser_`, `render::a`) stay unchanged.
+    `[package.metadata.test-groups]` entries are plain string prefixes (e.g.
+    `sim::trigger` owns `sim::trigger_runtime::*`, `sim::world::techno` owns
+    `sim::world::techno_ai::*`). Only append `::` when PREFIX is an exact top-
+    level module of CRATE and no other top-level module shares it as a prefix,
+    preventing short-name substring collisions like `ui` matching `build`.
     """
-    if prefix.endswith('_') or prefix.endswith('::'):
-        return prefix
-    last_segment = prefix.rsplit('::', 1)[-1]
-    if len(last_segment) == 1:
-        return prefix
-    return f'{prefix}::'
+    if prefix in crate.top_modules and not any(
+        other != prefix and other.startswith(prefix) for other in crate.top_modules
+    ):
+        return f'{prefix}::'
+    return prefix
 
 
 def _filters_for_groups(crate: group_tests.Crate, groups: tuple[str, ...]) -> tuple[str, ...]:
     wanted = set(groups)
-    return tuple(sorted({_libtest_filter(prefix) for prefix, group in crate.prefixes if group in wanted}))
+    return tuple(sorted({_libtest_filter(prefix, crate) for prefix, group in crate.prefixes if group in wanted}))
 
 
 def plan_for_files(
@@ -192,6 +276,7 @@ def plan_for_files(
     paths = sorted({_normalize(p) for p in changed_files if p.strip()})
     run_rust = any(_is_rust_path(p) for p in paths)
     run_python_tools = any(_is_python_tool_path(p) for p in paths)
+    save_fixture_changed = any(p.startswith(SAVE_FIXTURES_PREFIX) for p in paths)
     notes: list[str] = []
 
     if not run_rust:
@@ -211,6 +296,7 @@ def plan_for_files(
     wide_touch = sorted(p for p in paths if p in WIDE_RUST_FILES)
     if wide_touch:
         notes.append(f'wide Rust config/root changed ({", ".join(wide_touch)}); skipping diff-scoped test groups')
+        extra_filters = (RELEASE_SAVE_TESTS_FILTER,) if save_fixture_changed else ()
         return FastPlan(
             run_rust=True,
             run_python_tools=run_python_tools,
@@ -219,21 +305,19 @@ def plan_for_files(
             core_test_features='',
             core_diff_filters=(),
             client_guard_features=base_client_features,
-            client_diff_filters=(),
+            client_diff_filters=extra_filters,
             notes=tuple(notes),
         )
 
+    path_owners = _path_attr_owners(root, crates)
     core_found: set[str] = set()
     client_found: set[str] = set()
     for rel in paths:
-        owner = _crate_and_group(rel, crates)
-        if owner is None:
-            continue
-        package, group = owner
-        if package == 'vera20k-core':
-            core_found.add(group)
-        elif package == 'vera20k':
-            client_found.add(group)
+        for package, group in _crate_and_groups(rel, crates, path_owners):
+            if package == 'vera20k-core':
+                core_found.add(group)
+            elif package == 'vera20k':
+                client_found.add(group)
 
     core_groups: tuple[str, ...] = ()
     core_test_features = ''
@@ -254,7 +338,7 @@ def plan_for_files(
 
     client_groups: tuple[str, ...] = ()
     client_guard_features = base_client_features
-    client_diff_filters: tuple[str, ...] = ()
+    client_filters: list[str] = []
     if 1 <= len(client_found) <= MAX_DIFF_GROUPS:
         client_groups = tuple(sorted(client_found))
         combined_client = list(dict.fromkeys([*CLIENT_GUARD_GROUPS, *client_groups]))
@@ -262,12 +346,14 @@ def plan_for_files(
             group_tests.FOCUS_FEATURE,
             *(group_tests.feature(g) for g in combined_client),
         ])
-        client_diff_filters = _filters_for_groups(crates['vera20k'], client_groups)
+        client_filters.extend(_filters_for_groups(crates['vera20k'], client_groups))
     elif len(client_found) > MAX_DIFF_GROUPS:
         notes.append(
             f'PR touches {len(client_found)} vera20k client test groups (> {MAX_DIFF_GROUPS}); '
             'skipping diff-scoped client tests to keep PR CI fast'
         )
+    if save_fixture_changed and RELEASE_SAVE_TESTS_FILTER not in client_filters and 'app::' not in client_filters:
+        client_filters.append(RELEASE_SAVE_TESTS_FILTER)
 
     return FastPlan(
         run_rust=True,
@@ -277,9 +363,13 @@ def plan_for_files(
         core_test_features=core_test_features,
         core_diff_filters=core_diff_filters,
         client_guard_features=client_guard_features,
-        client_diff_filters=client_diff_filters,
+        client_diff_filters=tuple(sorted(set(client_filters))),
         notes=tuple(notes),
     )
+
+
+def _parse_nul_paths(stdout: str) -> list[str]:
+    return [entry for entry in stdout.split('\0') if entry]
 
 
 def git_pr_merge_changed_files(root: Path) -> list[str] | None:
@@ -287,7 +377,8 @@ def git_pr_merge_changed_files(root: Path) -> list[str] | None:
 
     Verifies HEAD is a merge commit (`HEAD^2` exists) before comparing `HEAD^1`
     and `HEAD`, so a non-merge checkout falls back safely instead of diffing
-    only the newest commit.
+    only the newest commit. Uses `--no-renames -z` so renamed files report both
+    paths and non-ASCII filenames are never C-quoted.
     """
     is_merge = subprocess.run(
         ['git', '-C', str(root), 'rev-parse', '--verify', '--quiet', 'HEAD^2'],
@@ -298,25 +389,25 @@ def git_pr_merge_changed_files(root: Path) -> list[str] | None:
     if is_merge.returncode != 0:
         return None
     diff = subprocess.run(
-        ['git', '-C', str(root), 'diff', '--name-only', 'HEAD^1', 'HEAD'],
+        ['git', '-C', str(root), 'diff', '--name-only', '--no-renames', '-z', 'HEAD^1', 'HEAD', '--'],
         capture_output=True,
         text=True,
         check=False,
     )
     if diff.returncode != 0:
         return None
-    return [line for line in diff.stdout.splitlines() if line.strip()]
+    return _parse_nul_paths(diff.stdout)
 
 
 def git_changed_files(root: Path, base: str, head: str) -> list[str] | None:
     """Changed repo-relative paths between BASE and HEAD, or None if unavailable."""
     for cmd in (
-        ['git', '-C', str(root), 'diff', '--name-only', f'{base}...{head}'],
-        ['git', '-C', str(root), 'diff', '--name-only', base, head],
+        ['git', '-C', str(root), 'diff', '--name-only', '--no-renames', '-z', f'{base}...{head}', '--'],
+        ['git', '-C', str(root), 'diff', '--name-only', '--no-renames', '-z', base, head, '--'],
     ):
         result = subprocess.run(cmd, capture_output=True, text=True, check=False)
         if result.returncode == 0:
-            return [line for line in result.stdout.splitlines() if line.strip()]
+            return _parse_nul_paths(result.stdout)
     return None
 
 
