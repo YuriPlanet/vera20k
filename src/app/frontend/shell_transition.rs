@@ -239,7 +239,7 @@ fn new_wave(
         }),
     };
     let mut column = kind.column(rows, page);
-    if kind == ShellSlideKind::Score && frontend.result_replay.is_some() {
+    if kind == ShellSlideKind::Score && frontend.replays.result().is_some() {
         column.top_buttons += 1;
     }
     // VERA's wide page has Switch Layout under Setups.
@@ -985,7 +985,14 @@ mod tests {
             let column = kind.column(9, None);
             (column.top_buttons, column.bottom_button, column.map_button)
         };
-        assert_eq!(top_and_bottom(ShellSlideKind::MainMenu), (5, true, false));
+        assert_eq!(
+            top_and_bottom(ShellSlideKind::MainMenu),
+            (
+                5 + u32::from(crate::app::recent_replays::AVAILABLE),
+                true,
+                false
+            )
+        );
         assert_eq!(
             ShellSlideKind::MainMenu.column(9, None).button_above_back,
             crate::ui::main_menu_shell::HAS_EDITION_SWITCH

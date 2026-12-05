@@ -41,8 +41,7 @@ impl Key {
     // the official rules transfer, so their map has no transfer length here.
     fn selection(session: &MatchSession) -> Result<Option<(&str, usize, &str)>> {
         if let Some(campaign) = session.campaign_room() {
-            let (digest, effective) =
-                crate::app::shell_network_setup::campaign_room::online_agreement(campaign);
+            let (digest, effective) = campaign.online_agreement();
             return Ok(Some((digest, 0, effective)));
         }
         let Some(map) = session.network_map_metadata() else {
@@ -337,10 +336,10 @@ impl Transfers {
         renderer: &RendererState,
     ) {
         let can_retry = !match_state.session.host()
-            && !crate::app::shell_network_setup::quick_match(
-                frontend.network_setup_protocol.as_ref(),
-            )
-            && !crate::app::shell_network_setup::external(frontend.network_setup_protocol.as_ref())
+            && frontend
+                .network_setup_protocol
+                .as_ref()
+                .is_none_or(|setup| setup.offers_map_retry())
             && self.matches_selection(&match_state.session, frontend.wol.as_ref());
         let map = match_state
             .session
@@ -487,7 +486,7 @@ impl Transfers {
             return Ok(());
         }
         if match_state.session.verified_room_inis().is_some() {
-            process_assets.sync_room_inis(&match_state.session)?;
+            process_assets.sync_room_inis(match_state.session.room_ini_inputs())?;
             if campaign {
                 self.complete = true;
                 self.transfer = None;
@@ -1140,11 +1139,10 @@ impl Transfers {
             http::Response::CachedMap { loaded: None, .. } => {
                 self.transfer.as_mut().unwrap().in_flight = false;
                 // Quick Match and launcher-started games show no room to ask in.
-                let dialog = !crate::app::shell_network_setup::quick_match(
-                    frontend.network_setup_protocol.as_ref(),
-                ) && !crate::app::shell_network_setup::external(
-                    frontend.network_setup_protocol.as_ref(),
-                );
+                let dialog = frontend
+                    .network_setup_protocol
+                    .as_ref()
+                    .is_none_or(|setup| setup.offers_map_retry());
                 if dialog
                     && !crate::app::shell_network_setup::missing_map_download_agreed(
                         frontend.multiplayer_setup.as_ref(),

@@ -55,6 +55,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::trigger_runtime::TriggerRuntime;
+#[cfg(test)]
 use crate::sim::world::Simulation;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::cost_of;
@@ -311,29 +312,38 @@ pub(crate) fn choose(
 
 /// After an actual order refusal, try the next payable type in the plan.
 pub(crate) fn advance_refused_choice(
-    sim: &mut Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    houses: &mut Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
     rules: &RuleSet,
     owner: InternedId,
     kind: UnitChoiceKind,
 ) {
-    let refused = sim.houses[&owner].ai_unit_choices().get(kind);
+    let refused = houses[&owner].ai_unit_choices().get(kind);
     let next = commander_choice(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.type_tech_levels,
-        &sim.production,
-        &sim.session,
-        &sim.debug_tools,
-        &mut sim.scenario_rng,
-        &sim.houses,
-        &sim.trigger_runtime,
-        &sim.ext_modules,
+        entities,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        rng,
+        houses,
+        triggers,
+        ext_modules,
         rules,
         owner,
         kind,
         Some(refused),
     );
-    if let Some(house) = sim.houses.get_mut(&owner) {
+    if let Some(house) = houses.get_mut(&owner) {
         house.ai_unit_choices_mut().set(kind, next.unwrap_or(-1));
     }
 }

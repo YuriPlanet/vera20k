@@ -296,6 +296,35 @@ impl<'a> LoadingPhaseProgress<'a> {
     }
 }
 
+pub(crate) struct ReplayLaunch {
+    pub(crate) from: crate::app::frontend::shell_transition::ShellSlideKind,
+    pub(crate) replay: std::sync::Arc<crate::sim::replay::ReplayLog>,
+    pub(crate) sha256: String,
+    pub(crate) loading: crate::app::loading::pump::LoadingRequest,
+}
+
+impl ReplayLaunch {
+    pub(crate) fn load(
+        path: &std::path::Path,
+        from: crate::app::frontend::shell_transition::ShellSlideKind,
+    ) -> anyhow::Result<Self> {
+        let (replay, digest) = crate::sim::replay::ReplayLog::load_bound(path)?;
+        let startup = replay.standalone_startup()?;
+        let map = crate::app::frontend::launch::map_beside_replay(
+            path,
+            startup.map_name(),
+            startup.map_sha256(),
+        )?;
+        let loading = LoadingRequest::replay(startup, map.as_deref())?;
+        Ok(Self {
+            from,
+            replay: std::sync::Arc::new(replay),
+            sha256: digest,
+            loading,
+        })
+    }
+}
+
 pub(crate) struct LoadingRequest {
     recorded_room_rules: Option<crate::rules::room_inis::RecordedRoomRules>,
     startup: LoadingStartup,
@@ -327,7 +356,7 @@ impl LoadingRequest {
             source: crate::app::match_bootstrap::MatchSeedSource::SavedScenario,
             seed_authority_certifying: false,
         };
-        let game_mode = startup.game_mode();
+        let game_mode = startup.recorded_game_mode();
         let native_id_prefix = startup.native_id_prefix()?;
         let loading_startup = if let Some(start) = startup.authored_campaign() {
             LoadingStartup::AuthoredCampaignReplay {
@@ -1436,7 +1465,7 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     ) {
         state.process_assets.clear_room_inis();
     }
-    if !state.frontend.replay_from_shell {
+    if !state.frontend.replays.playing() {
         state
             .frontend
             .multiplayer_shell_runtime
@@ -1888,7 +1917,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
         context: fresh_scenario_context,
         rules_prefix: mut prepared_rules_prefix,
     } = prepared;
-    if !state.frontend.replay_from_shell {
+    if !state.frontend.replays.playing() {
         state
             .frontend
             .multiplayer_shell_runtime
@@ -3542,10 +3571,23 @@ fn fail_loading_with(
         policy,
     );
     reset_loading_presentation(&mut state.renderer, &mut state.loading);
-    if state.frontend.replay_from_shell {
-        crate::app::App::leave_shell_replay(state);
+    if state.frontend.replays.playing() {
+        crate::app::App::apply_step(
+            state,
+            crate::app::shell_main_menu::ClientStep::ReturnToReplays,
+        );
         if notify {
-            crate::app::App::replay_error(state, &err);
+            crate::app::App::replay_error(
+                &state.platform,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.process_assets,
+                &state.strings,
+                &state.settings,
+                &err,
+            );
         }
         return;
     }

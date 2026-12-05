@@ -1377,15 +1377,16 @@ pub(super) fn online_start_options(
 }
 
 pub(super) fn complete_online_pairing(
-    state: &mut AppState,
+    match_state: &crate::app::match_runtime::state::MatchState,
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    process_assets: &mut crate::app::process_assets::ProcessAssets,
+    shell_rules: &mut crate::app::shell_rules::ShellRules,
 ) -> anyhow::Result<Option<crate::app::shell_network_setup::HostOptions>> {
-    let session = &state.match_state.session;
+    let session = &match_state.session;
     if !session.host()
-        || !crate::app::shell_network_setup::quick_match(
-            state.frontend.network_setup_protocol.as_ref(),
-        )
-        || !awaiting_online_picks(state.frontend.wol.as_ref())
-        || !state.process_assets.official_start_inputs_active(session)
+        || !crate::app::shell_network_setup::quick_match(frontend.network_setup_protocol.as_ref())
+        || !awaiting_online_picks(frontend.wol.as_ref())
+        || !process_assets.official_start_inputs_active(session.room_ini_inputs())
     {
         return Ok(None);
     }
@@ -1396,17 +1397,20 @@ pub(super) fn complete_online_pairing(
     ) else {
         return Ok(None);
     };
-    state
-        .process_assets
-        .refresh_room_countries(true, &mut state.shell_rules, &mut state.frontend);
-    let Some(globals) = globals_mut(state.frontend.wol.as_mut()) else {
+    process_assets.refresh_room_countries(
+        true,
+        shell_rules,
+        &mut frontend.skirmish_shell_state,
+        &mut frontend.multiplayer_shell_runtime,
+    );
+    let Some(globals) = globals_mut(frontend.wol.as_mut()) else {
         return Ok(None);
     };
     globals.resolve_online_options(
         seed,
         launch,
         metadata,
-        &pairing_countries(state.shell_rules.rules()),
+        &pairing_countries(shell_rules.rules()),
     )
 }
 

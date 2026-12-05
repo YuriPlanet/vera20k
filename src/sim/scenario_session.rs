@@ -1871,8 +1871,12 @@ impl ScenarioSession {
         self.view.replay_observer
     }
 
-    pub(crate) fn set_replay_observer(&mut self, shown: bool) {
-        self.view.replay_observer = shown;
+    pub(crate) fn enter_replay_observer_view(&mut self) {
+        self.view.replay_observer = true;
+    }
+
+    pub(crate) fn leave_replay_observer_view(&mut self) {
+        self.view.replay_observer = false;
     }
 
     /// Retire the existing admitted timing row at a shared EXIT/REMOVEPLAYER

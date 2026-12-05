@@ -1139,7 +1139,6 @@ fn evaluate_resolved_building_placement(
 }
 
 impl Simulation {
-    /// Player placement accepts a compatible upgrade host or a nearby base.
     pub(crate) fn player_build_area_admits(
         &self,
         rules: &RuleSet,
@@ -1147,21 +1146,21 @@ impl Simulation {
         obj: &ObjectType,
         cell: (i16, i16),
     ) -> bool {
-        let (Ok(x), Ok(y)) = (u16::try_from(cell.0), u16::try_from(cell.1)) else {
-            return false;
-        };
-        accepts_upgrade_at(
+        player_build_area_admits(
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.interner,
+            &self.session,
+            &self.debug_tools,
+            &self.house_alliances,
+            &self.houses,
             &self.terrain_objects,
             rules,
             owner,
             obj,
-            (x, y),
-        ) || self.is_within_build_area(rules, self.interner.resolve(owner), obj, x, y)
+            cell,
+        )
     }
-
     /// [`is_within_build_area`] for the client, which holds the world.
     pub fn is_within_build_area(
         &self,
@@ -1186,6 +1185,50 @@ impl Simulation {
             ry,
         )
     }
+}
+
+/// Player placement accepts a compatible upgrade host or a nearby base.
+pub(crate) fn player_build_area_admits(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain_objects: &TerrainObjectStore,
+
+    rules: &RuleSet,
+    owner: InternedId,
+    obj: &ObjectType,
+    cell: (i16, i16),
+) -> bool {
+    let (Ok(x), Ok(y)) = (u16::try_from(cell.0), u16::try_from(cell.1)) else {
+        return false;
+    };
+    accepts_upgrade_at(
+        occupancy,
+        entities,
+        interner,
+        terrain_objects,
+        rules,
+        owner,
+        obj,
+        (x, y),
+    ) || is_within_build_area(
+        occupancy,
+        entities,
+        interner,
+        session,
+        debug_tools,
+        alliances,
+        houses,
+        rules,
+        interner.resolve(owner),
+        obj,
+        x,
+        y,
+    )
 }
 
 fn accepts_upgrade_at(

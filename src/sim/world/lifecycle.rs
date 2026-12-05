@@ -471,6 +471,7 @@ pub struct UninitContext<'a> {
     terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules: &'a RuleSet,
     requested_facing: Option<u8>,
+    limbo_game_active: bool,
     effects: FrameEffects<'a>,
 }
 
@@ -482,6 +483,7 @@ impl<'a> UninitContext<'a> {
             terrain: None,
             rules,
             requested_facing: None,
+            limbo_game_active: true,
             effects: FrameEffects::empty(),
         }
     }
@@ -497,6 +499,7 @@ impl<'a> UninitContext<'a> {
             terrain: self.terrain,
             rules: self.rules,
             requested_facing: self.requested_facing,
+            limbo_game_active: self.limbo_game_active,
             effects: effects.reborrow(),
         }
     }
@@ -511,6 +514,7 @@ impl<'a> UninitContext<'a> {
             terrain: self.terrain,
             rules: self.rules,
             requested_facing: self.requested_facing,
+            limbo_game_active: self.limbo_game_active,
             effects: self.effects.reborrow(),
         }
     }

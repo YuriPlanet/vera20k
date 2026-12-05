@@ -21,6 +21,7 @@ pub(crate) mod buddies;
 pub(crate) mod buddy;
 pub(crate) mod leaf;
 mod live_service;
+pub(super) use live_service::match_returned;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 pub(crate) use live_service::{gallery_categories_get, lobby_get};
@@ -527,7 +528,7 @@ pub(crate) fn host_start_rules_ready(
         == Some(crate::app::match_runtime::session::NetworkReturnContext::Wol)
         && wol
             .is_some_and(|visit| visit.provider == WolProvider::Online && visit.spawned.is_none());
-    !official || assets.official_start_inputs_active(session)
+    !official || assets.official_start_inputs_active(session.room_ini_inputs())
 }
 
 /// `[0xB77DC1]`: a WOL match runs.
@@ -538,8 +539,10 @@ pub(crate) fn in_match(wol: Option<&WolVisit>) -> bool {
 /// VERA: whether the online lobby lets players watch matches, as its list of
 /// them last answered (docs/en/lobby-protocol.md "Watching"); `None` before the
 /// first answer.
-pub(crate) fn lobby_watches(wol: Option<&WolVisit>) -> Option<bool> {
-    wol.and_then(|visit| visit.lobby_watches)
+impl WolVisit {
+    pub(crate) fn lobby_watches(&self) -> Option<bool> {
+        self.lobby_watches
+    }
 }
 
 /// VERA: whether the online lobby takes Multiplayer Campaign rooms.
@@ -734,16 +737,6 @@ pub(crate) fn reenter_after_match(state: &mut AppState) {
     send_wol_preferences(&mut state.frontend);
     apply_wol_preferences(&mut state.frontend, &mut state.audio);
     open_lobby(state, true);
-}
-
-pub(super) fn leave_match_for_replay(state: &mut AppState) {
-    state.match_state.session.take_network_room_return();
-    live_service::match_returned(
-        &mut state.frontend,
-        &state.external_launch,
-        &state.match_state.session,
-    );
-    App::return_from_wol(state);
 }
 
 impl App {

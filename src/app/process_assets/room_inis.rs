@@ -16,20 +16,23 @@ pub(super) struct ActiveRoomInis {
     original_settings: StartupRuleSettings,
 }
 
+/// Gameplay inputs advertised or already verified for the current network room.
+pub(crate) struct RoomIniInputs<'a> {
+    pub(crate) mode: Option<&'a str>,
+    pub(crate) manifest: Option<&'a RoomIniManifest>,
+    pub(crate) official: Option<&'a crate::rules::room_inis::OfficialRuleset>,
+    pub(crate) verified: Option<&'a RoomIniPack>,
+    pub(crate) computers: bool,
+}
+
 impl ProcessAssets {
-    pub(crate) fn official_start_inputs_active(
-        &self,
-        session: &crate::app::match_runtime::session::MatchSession,
-    ) -> bool {
-        let (Some(pin), Some(pack), Some(setup)) = (
-            session.official_ruleset(),
-            session.verified_room_inis(),
-            session.network_setup(),
-        ) else {
+    pub(crate) fn official_start_inputs_active(&self, inputs: RoomIniInputs<'_>) -> bool {
+        let (Some(pin), Some(pack), Some(mode)) = (inputs.official, inputs.verified, inputs.mode)
+        else {
             return false;
         };
         pin.source_sha256 == pack.manifest.source_sha256
-            && self.room_inis_active(&pack.manifest, &setup.mode.override_file)
+            && self.room_inis_active(&pack.manifest, mode)
     }
 
     pub(crate) fn host_ini_pack(&self, mode: &str, computers: bool) -> Result<Arc<RoomIniPack>> {
@@ -147,20 +150,13 @@ impl ProcessAssets {
         Ok(())
     }
 
-    pub(crate) fn sync_room_inis(
-        &mut self,
-        session: &crate::app::match_runtime::session::MatchSession,
-    ) -> Result<bool> {
-        let Some(manifest) = session.room_inis() else {
+    pub(crate) fn sync_room_inis(&mut self, inputs: RoomIniInputs<'_>) -> Result<bool> {
+        let Some(manifest) = inputs.manifest else {
             self.clear_room_inis();
             return Ok(true);
         };
-        let mode = &session
-            .network_setup()
-            .ok_or_else(|| anyhow!("no room setup"))?
-            .mode
-            .override_file;
-        let Some(pack) = session.verified_room_inis() else {
+        let mode = inputs.mode.ok_or_else(|| anyhow!("no room setup"))?;
+        let Some(pack) = inputs.verified else {
             self.clear_room_inis();
             return Ok(false);
         };
@@ -169,21 +165,14 @@ impl ProcessAssets {
                 manifest,
                 &pack.bytes,
                 mode,
-                session.official_ruleset().is_some(),
+                inputs.official.is_some(),
             )?;
         }
         Ok(true)
     }
 
-    pub(crate) fn local_room_pack(
-        &self,
-        session: &crate::app::match_runtime::session::MatchSession,
-    ) -> Result<Arc<RoomIniPack>> {
-        let mode = &session
-            .network_setup()
-            .ok_or_else(|| anyhow!("no room setup"))?
-            .mode
-            .override_file;
+    pub(crate) fn local_room_pack(&self, inputs: RoomIniInputs<'_>) -> Result<Arc<RoomIniPack>> {
+        let mode = inputs.mode.ok_or_else(|| anyhow!("no room setup"))?;
         ensure!(
             mode.is_empty()
                 || self
@@ -192,14 +181,15 @@ impl ProcessAssets {
                     .any(|known| known.eq_ignore_ascii_case(mode)),
             "the selected game mode is unavailable in this installation"
         );
-        self.host_ini_pack(mode, session.network_seats_computers())
+        self.host_ini_pack(mode, inputs.computers)
     }
 
     pub(crate) fn refresh_room_countries(
         &mut self,
         in_room: bool,
         shell: &mut crate::app::shell_rules::ShellRules,
-        frontend: &mut crate::app::frontend::state::FrontendState,
+        skirmish: &mut crate::ui::skirmish_shell::SkirmishShellState,
+        multiplayer: &mut crate::app::frontend::skirmish_session::MultiplayerShellRuntime,
     ) {
         if !in_room && self.manager.is_some() {
             self.clear_room_inis();
@@ -208,11 +198,9 @@ impl ProcessAssets {
             self.refresh_multiplayer_country_bodies();
             shell.project_network_countries(self);
             if let Some(rules) = shell.rules() {
-                frontend.skirmish_shell_state.refresh_country_catalog(rules);
+                skirmish.refresh_country_catalog(rules);
             }
-            frontend
-                .multiplayer_shell_runtime
-                .refresh_multiplayer_country_catalog(self);
+            multiplayer.refresh_multiplayer_country_catalog(self);
         }
     }
 

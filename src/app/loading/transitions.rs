@@ -678,7 +678,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     state.audio.cancel_scenario_theme_request();
     let startup = result.scenario.startup;
     let returns_scenario_rng_to_multiplayer_shell =
-        !state.frontend.replay_from_shell && startup.launch_session().is_some();
+        !state.frontend.replays.playing() && startup.launch_session().is_some();
     // A loaded world is not timed until the launch handoff reaches InGame.
     state.match_state.scenario_elapsed_clock.reset();
     #[cfg(feature = "telemetry-dashboard")]
@@ -1109,7 +1109,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 Ok(effects) => initial_replay_effects = effects,
                 Err(error) => {
                     log::error!("Replay startup failed: {error:#}");
-                    if !state.frontend.replay_from_shell {
+                    if !state.frontend.replays.playing() {
                         let message = if matches!(
                             startup,
                             crate::app::match_bootstrap::LoadingStartup::AuthoredCampaignReplay { .. }
@@ -1142,7 +1142,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             // Main_Game 0x0048CE7E: State_Machine's admission latch.
             state.match_state.match_presentation.modal_latch = true;
             state.frontend.screen = GameScreen::InGame;
-            if state.frontend.replay_from_shell {
+            if state.frontend.replays.playing() {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
                     state.frontend.shell_route,
                     &state.frontend.screen,

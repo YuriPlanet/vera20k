@@ -408,7 +408,11 @@ impl View {
                     && interner
                         .object_type(entity.type_ref(), rules)
                         .is_some_and(|ty| {
-                            crate::sim::passenger::uses_civilian_garrison_ownership(sim, entity, ty)
+                            crate::sim::passenger::uses_civilian_garrison_ownership(
+                                &sim.type_tech_levels,
+                                entity,
+                                ty,
+                            )
                         })
                 {
                     neutral_garrisons.push((entity.stable_id(), cell));

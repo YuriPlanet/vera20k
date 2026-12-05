@@ -325,7 +325,7 @@ pub(super) fn local_agreement(
     let (map_digest, effective_map_digest, staging_digest) =
         if let Some(room) = session.campaign_room() {
             if campaign_room::local_map_verified(session) == Some(true) {
-                let (map, effective) = campaign_room::online_agreement(room);
+                let (map, effective) = room.online_agreement();
                 (map.to_owned(), Some(effective.to_owned()), String::new())
             } else {
                 (String::new(), None, String::new())
@@ -481,7 +481,12 @@ pub(super) fn options(
             .network_setup_protocol
             .as_ref()
             .and_then(|protocol| {
-                protocol.published_watching(super::lobby_watches(frontend.wol.as_ref()))
+                protocol.published_watching(
+                    frontend
+                        .wol
+                        .as_ref()
+                        .and_then(|visit| visit.lobby_watches()),
+                )
             })
             .map(str::to_owned),
     };
@@ -612,7 +617,12 @@ pub(super) fn poll_start_preparation(
     state: &mut AppState,
     service: &mut LiveService,
 ) -> Result<()> {
-    let official_options = match super::quick_match::complete_online_pairing(state) {
+    let official_options = match super::quick_match::complete_online_pairing(
+        &state.match_state,
+        &mut state.frontend,
+        &mut state.process_assets,
+        &mut state.shell_rules,
+    ) {
         Ok(options) => options,
         Err(error) => {
             super::quick_match::start_aborted(state);

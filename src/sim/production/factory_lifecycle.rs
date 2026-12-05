@@ -12,9 +12,7 @@ use super::can_build::{check_build_limit, find_factory};
 use super::factory::{
     AbandonedObject, EnqueueOutcome, FactoryHolder, held_time_to_build, object_time_to_build,
 };
-use super::production_tech::{
-    factory_category_for_building, production_category_for_object, strip_keeps,
-};
+use super::production_tech::{factory_category_for_building, production_category_for_object};
 use super::production_types::ProductionCategory;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectCategory;
@@ -1588,7 +1586,7 @@ pub(in crate::sim) fn step_factories(
 /// `StripClass::Recalculate @ 0x006AA600` over the current player's builds.
 /// HouseClass::Update004F8440 (4F9265..4F92E2) admits the sidebar only for
 /// PlayerPtr; remote Houses still run their superweapon recheck. A type it no
-/// longer keeps ([`strip_keeps`]) sends ABANDON (event `0x10`) when it is its
+/// longer keeps ([`Simulation::strip_keeps`]) sends ABANDON (event `0x10`) when it is its
 /// category's active build, whose cameo holds the factory (`0x006AA7B6`),
 /// and ABANDON_ALL (event `0x2E`) when the house has a factory for the
 /// type's kind (`HouseClass::GetPrimaryFactory @ 0x00500510` with build
@@ -1639,7 +1637,7 @@ pub(in crate::sim) fn recalculate_strips(
                 sim.interner
                     .object_type_in_category(type_id, category.object_category(), rules);
             if let Some(object) = object
-                && !strip_keeps(sim, rules, owner, object)
+                && !sim.strip_keeps(rules, owner, object)
                 && let Some(selection) = super::ProductionSelection::for_type(rules, object)
             {
                 abandons.push((type_id, selection, active == Some(type_id), kind_factory));
@@ -1693,7 +1691,7 @@ pub(in crate::sim) fn recheck_commander_orders(
                 category.object_category(),
                 rules,
             )?;
-            (!strip_keeps(sim, rules, owner, ty)).then_some((category, product))
+            (!sim.strip_keeps(rules, owner, ty)).then_some((category, product))
         })
         .collect();
     for (category, product) in rejected {

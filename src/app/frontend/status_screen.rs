@@ -95,7 +95,12 @@ impl Action {
             // A startup failure must not write defaults over the retail profile.
             Self::Quit => event_loop.exit(),
             Self::BackToMenu => App::leave_mission_result_screen(state),
-            Self::WatchReplay => App::watch_result_replay(state),
+            Self::WatchReplay => App::apply_step(
+                state,
+                crate::app::shell_main_menu::ClientStep::WatchReplay(
+                    crate::app::frontend::shell_transition::ShellSlideKind::Score,
+                ),
+            ),
             Self::Resume => {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
                     state.frontend.shell_route,
@@ -217,7 +222,7 @@ impl Buttons {
     pub(crate) const ABORT_CONFIRM: Self = Self(&[Action::Leave, Action::Resume]);
 
     pub(crate) fn for_result(frontend: &FrontendState) -> Self {
-        if frontend.result_replay.is_some() {
+        if frontend.replays.result().is_some() {
             Self(&[Action::WatchReplay, Action::BackToMenu])
         } else {
             Self::BACK_TO_MENU

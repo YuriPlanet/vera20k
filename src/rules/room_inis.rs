@@ -32,7 +32,7 @@ pub struct RoomIniManifest {
 impl RoomIniManifest {
     pub fn valid(&self) -> bool {
         (1..=MAX_ROOM_INI_BYTES).contains(&self.byte_length)
-            && crate::map::source::valid_source_sha256(&self.source_sha256)
+            && crate::util::transfer_digest::valid_source_sha256(&self.source_sha256)
     }
 
     pub fn verify(&self, bytes: &[u8]) -> Result<()> {
@@ -342,8 +342,12 @@ pub struct BoundRoomInis {
     pub shared_files: BTreeSet<String>,
 }
 
-impl BoundRoomInis {
-    pub fn raw(&self, name: &str) -> Option<Option<&[u8]>> {
+impl crate::assets::asset_manager::RoomIniSources for BoundRoomInis {
+    fn gameplay_roots(&self) -> Option<&crate::util::ini_roots::IniRoots> {
+        self.gameplay_roots.as_ref()
+    }
+
+    fn raw(&self, name: &str) -> Option<Option<&[u8]>> {
         if !name
             .as_bytes()
             .last_chunk::<4>()
@@ -354,6 +358,12 @@ impl BoundRoomInis {
         self.raw
             .get(&include_identity(name))
             .map(|source| source.as_deref())
+    }
+}
+
+impl BoundRoomInis {
+    pub fn raw(&self, name: &str) -> Option<Option<&[u8]>> {
+        crate::assets::asset_manager::RoomIniSources::raw(self, name)
     }
 
     pub fn get(&self, name: &str) -> Option<&Option<SelectedIni>> {

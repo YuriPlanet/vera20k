@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::app::match_diagnostics::segment_age;
 use crate::sim::replay::ReplayLog;
 use crate::sim::scenario_session::ScenarioGameMode;
 
@@ -12,6 +11,41 @@ const LIMIT: usize = 10;
 const HISTORY: &str = "recent";
 const RECORDING: &str = "match.json.gz";
 type SortKey = (u64, u64, u64);
+
+#[derive(Default)]
+pub(crate) struct ReplayPage {
+    recent: Vec<RecentReplay>,
+    result: Option<PathBuf>,
+    playing: bool,
+}
+impl ReplayPage {
+    pub(crate) fn entries(&self) -> &[RecentReplay] {
+        &self.recent
+    }
+    pub(crate) fn open(&mut self) {
+        self.recent = list(Path::new(REPLAYS_DIR));
+    }
+    pub(crate) fn close(&mut self) {
+        self.recent.clear();
+    }
+    pub(crate) fn record_result(&mut self, replay: Option<PathBuf>) {
+        self.result = replay;
+    }
+    pub(crate) fn result(&self) -> Option<&Path> {
+        self.result.as_deref()
+    }
+    pub(crate) fn playing(&self) -> bool {
+        self.playing
+    }
+    pub(crate) fn begin_watch(&mut self) {
+        self.playing = true;
+    }
+    pub(crate) fn end_watch(&mut self) {
+        self.playing = false;
+    }
+}
+
+pub(crate) const REPLAYS_DIR: &str = "replays";
 
 pub(crate) struct RecentReplay {
     pub(crate) path: PathBuf,
@@ -215,4 +249,18 @@ mod tests {
             "diagnostics without startup stay out of history"
         );
     }
+}
+
+/// The `(unix_secs, tick, n)` order key of a
+/// `replay_tick{tick}_{secs}[_{n}].json[.gz]` name; None for any other file.
+pub(super) fn segment_age(name: &str) -> Option<(u64, u64, u64)> {
+    let stem = name.strip_prefix("replay_tick")?;
+    let stem = stem
+        .strip_suffix(".json.gz")
+        .or_else(|| stem.strip_suffix(".json"))?;
+    let mut parts = stem.split('_').map(|part| part.parse::<u64>().ok());
+    let tick = parts.next()??;
+    let secs = parts.next()??;
+    let n = parts.next().unwrap_or(Some(0))?;
+    parts.next().is_none().then_some((secs, tick, n))
 }

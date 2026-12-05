@@ -26,8 +26,8 @@ use anyhow::{Context, Result, anyhow, ensure};
 use serde_json::Value;
 
 use super::{
-    NET_STATUS_LOST, WolPage, WolVisit, in_match, lobby, lobby_phrases, lobby_watches, quick_match,
-    service, translation,
+    NET_STATUS_LOST, WolPage, WolVisit, in_match, lobby, lobby_phrases, quick_match, service,
+    translation,
 };
 use super::{
     WolApiStatus, WolLoginAccepted, WolProvider, WolServer, WolServerList, WolServiceEvent,
@@ -1382,7 +1382,7 @@ pub(crate) fn keep_network_report(
     }
 }
 
-pub(super) fn match_returned(
+pub(in crate::app) fn match_returned(
     frontend: &mut FrontendState,
     external_launch: &ExternalLaunch,
     session: &MatchSession,
