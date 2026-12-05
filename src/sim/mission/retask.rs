@@ -34,6 +34,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
+use crate::sim::world::FrameEffects;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
@@ -270,6 +271,87 @@ pub(crate) fn reset_orders_to_guard(
         entity.set_archive_target(None);
     }
     let _ = substrate.mission_assign_exact(id, MissionId::from_known(MissionType::Guard), now);
+}
+
+impl Simulation {
+    /// game.exe's capture (`CaptureManagerClass::Capture @ 0x00467FF0`,
+    /// RA2 Mode) orders its victim as [`reset_orders_to_guard`] does
+    /// (`vt+0x410(0, 1)`, `vt+0x370(0)`, ArchiveTarget cleared at
+    /// `0x006D6E50`) but queues Guard and commences it (`vt+0x1D0(5, 1)`,
+    /// Queue_Mission) in place of Assign_Mission. Unlike
+    /// `reset_orders_to_guard`, `mission_queue_exact` evaluates
+    /// `Ready_To_Commence` synchronously and reads `attack_target`, so the
+    /// null destination and target-clear follow-ups flush before queueing
+    /// Guard, matching game.exe (`0x004680D1..0x004680F5`).
+    pub(crate) fn queue_guard_orders(
+        &mut self,
+        id: u64,
+        rules: &crate::rules::ruleset::RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        let now = self.session.binary_frame();
+        assign_null_destination(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope.depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
+        let _ = crate::sim::mission::authority::leave_target_represented(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            id,
+            None,
+            rules,
+            false,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
+        if let Some(entity) = self.substrate.entities.get_mut(id) {
+            entity.set_archive_target(None);
+        }
+        let _ = mission_queue_exact(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            now,
+            id,
+            MissionId::from_known(MissionType::Guard),
+            1,
+            now,
+            &LiveReadyInputProvider { rules },
+        );
+    }
 }
 
 impl Simulation {

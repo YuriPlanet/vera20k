@@ -2544,6 +2544,26 @@ mod tests {
         }
     }
 
+    /// game.exe's MovementZone reader (`0x0046A300`) knows no `CrusherAll`:
+    /// its twelve names stop at WaterBeach, and an unknown name reads -1.
+    #[test]
+    fn ra2_reads_crusher_all_as_the_invalid_zone() {
+        use crate::rules::locomotor_type::MovementZone;
+        let ini = IniFile::from_str("[VehicleTypes]\n0=TANK\n[TANK]\nMovementZone=CrusherAll\n");
+        let zone = |ra2| {
+            crate::util::ra2_launch::set_override(ra2);
+            let rules = RuleSet::from_ini(&ini);
+            crate::util::ra2_launch::clear_override();
+            rules
+                .expect("the rules read")
+                .object("TANK")
+                .unwrap()
+                .movement_zone
+        };
+        assert_eq!(zone(false), MovementZone::CrusherAll);
+        assert_eq!(zone(true), MovementZone::Invalid);
+    }
+
     #[test]
     fn projectile_handles_follow_the_weapons_that_name_them() {
         const COUNT: usize = 12;

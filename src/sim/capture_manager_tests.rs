@@ -1856,3 +1856,242 @@ fn npatch_an_engineer_capture_dissolves_a_buildings_mind_control() {
     assert!(building.seldom.mind_control.house_controller().is_none());
     assert_eq!(sim.capture_effective_count(yuri, &rules), Some(0));
 }
+
+/// `tools/ra2_ai_oracle/mind_control.json`: game.exe's capture
+/// (`0x00467FF0`) and release (`0x004681E0`) run natively, replayed in RA2
+/// Mode with YuriCountry's Yuri as `H_ctl`, the Russians as `H_victim` and
+/// the Americans as `H_prev`: no Scenario draw either way (no
+/// DecideUnitFate, though the AICapture tables are set); the previous
+/// victim goes home before the target is judged; a captive leaves its team
+/// (`Enter_Idle_Mode`) and Guard is queued and commenced; the release only
+/// gives the house back.
+#[test]
+fn ra2_capture_and_release_match_game_exe() {
+    let oracle: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/ra2_ai_oracle/mind_control.json",
+    ))
+    .unwrap();
+    let house = |name: &serde_json::Value| match name.as_str().unwrap() {
+        "H_ctl" => "YuriCountry",
+        "H_victim" => "Russians",
+        "H_prev" => "Americans",
+        other => panic!("{other}"),
+    };
+    for row in oracle.as_array().unwrap() {
+        let case = row["case"].as_str().unwrap();
+        let mut rules = rules();
+        rules.set_ra2_for_test(true);
+        let mut sim = sim(53);
+        let effects = &mut crate::sim::world::FrameEffects::default();
+        let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
+        let (kind, victim_owner) = match case {
+            "capture_fails_immune_but_previous_released" => ("DOG", "Russians"),
+            "capture_fails_same_house" => ("HTNK", "YuriCountry"),
+            _ => ("HTNK", "Russians"),
+        };
+        let victim = spawn(&mut sim, &rules, kind, victim_owner, 12, 10);
+        if case == "capture_team_member" {
+            let russians = sim.interner.intern("Russians");
+            let script = sim.interner.intern("RUSSIAN_SCRIPT");
+            sim.team_script_vm
+                .create_team(russians, script, vec![victim], 0);
+        }
+        if case == "capture_fails_already_controlled" {
+            sim.substrate
+                .entities
+                .get_mut(victim)
+                .unwrap()
+                .seldom
+                .mind_control
+                .controller = Some(yuri);
+        }
+        let prev = (row["previous"] == true).then(|| {
+            let prev = spawn(&mut sim, &rules, "E1", "Americans", 10, 12);
+            assert!(sim.capture_unit(yuri, prev, &rules, None, effects));
+            prev
+        });
+        let before = sim.rng_state();
+        let captured = sim.capture_unit(yuri, victim, &rules, None, effects);
+        assert_eq!(
+            u8::from(captured),
+            row["ret"].as_u64().unwrap() as u8,
+            "{case}"
+        );
+        assert_eq!(row["draws"], 0);
+        assert_eq!(sim.rng_state(), before, "{case}: no draw");
+        if let Some(prev) = prev {
+            assert_eq!(owner(&sim, prev), house(&row["previous_owner"]), "{case}");
+        }
+        assert_eq!(owner(&sim, victim), house(&row["victim_owner"]), "{case}");
+        let held = row["held"].as_bool().unwrap();
+        assert_eq!(
+            victims(&sim, yuri),
+            if held { vec![victim] } else { vec![] },
+            "{case}"
+        );
+        let entity = sim.substrate.entities.get(victim).unwrap();
+        assert_eq!(
+            entity.seldom.mind_control.controller == Some(yuri),
+            row["controlled"].as_bool().unwrap(),
+            "{case}"
+        );
+        assert_eq!(
+            sim.team_script_vm.team_of(victim).is_some(),
+            row["in_team_after"] == true,
+            "{case}"
+        );
+        if !row["queued_mission"].is_null() {
+            // Mission 5 is Guard.
+            assert_eq!(row["queued_mission"], 5);
+            assert_eq!(
+                entity.mission.current().known(),
+                Some(MissionType::Guard),
+                "{case}"
+            );
+        }
+        let mission = entity.mission.current().known();
+
+        let release = &row["release"];
+        let before = sim.rng_state();
+        sim.free_all_captures(yuri, &rules, None, effects);
+        assert_eq!(release["draws"], 0);
+        assert_eq!(sim.rng_state(), before, "{case}: release draws none");
+        assert_eq!(
+            owner(&sim, victim),
+            house(&release["victim_owner"]),
+            "{case}"
+        );
+        let entity = sim.substrate.entities.get(victim).unwrap();
+        assert_eq!(
+            entity.seldom.mind_control.controller.is_some(),
+            release["controlled"].as_bool().unwrap(),
+            "{case}"
+        );
+        assert_eq!(entity.mission.current().known(), mission, "{case}");
+    }
+}
+
+#[test]
+fn ra2_capture_requires_a_live_capture_manager() {
+    let mut rules = rules();
+    rules.set_ra2_for_test(true);
+    let mut sim = sim(53);
+    let controller = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
+    let victim = spawn(&mut sim, &rules, "HTNK", "Russians", 12, 10);
+    sim.substrate.remove_capture_manager(controller);
+
+    assert!(!sim.capture_unit(
+        controller,
+        victim,
+        &rules,
+        None,
+        &mut FrameEffects::default()
+    ));
+    assert_eq!(owner(&sim, victim), "Russians");
+    assert!(
+        sim.entities()
+            .get(victim)
+            .unwrap()
+            .seldom
+            .mind_control
+            .controller
+            .is_none()
+    );
+}
+
+/// game.exe `CaptureManagerClass::Capture @ 0x004680D1..0x004680F5` clears
+/// the victim's target synchronously before queueing Guard (`vt+0x1D0(5, 1)`),
+/// so a moving unit on Attack with a live target commences Guard on the
+/// capture frame instead of failing `Ready_To_Commence`.
+#[test]
+fn ra2_capture_commences_guard_on_a_moving_attacking_victim() {
+    let mut rules = rules_from(&RULES.replace(
+        "[HTNK]\nStrength=400\nSpeed=4",
+        "[HTNK]\nStrength=400\nSpeed=4\nROT=5\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}",
+    ));
+    rules.set_ra2_for_test(true);
+    let mut sim = sim(53);
+    let now = sim.session.binary_frame();
+    let controller = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
+    let victim = spawn(&mut sim, &rules, "HTNK", "Russians", 12, 10);
+    let target = spawn(&mut sim, &rules, "E1", "YuriCountry", 14, 10);
+    {
+        let entity = sim.substrate.entities.get_mut(victim).unwrap();
+        entity
+            .mission
+            .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
+        entity
+            .attack_target
+            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(target)));
+        let next = entity.body_facing.destination().wrapping_add(0x4000);
+        assert!(entity.body_facing.set(next, now));
+        assert!(entity.body_facing.is_rotating(now));
+    }
+
+    assert!(sim.capture_unit(
+        controller,
+        victim,
+        &rules,
+        None,
+        &mut FrameEffects::default()
+    ));
+    let entity = sim.substrate.entities.get(victim).unwrap();
+    assert_eq!(entity.attack_target.target(), None);
+    assert_eq!(entity.mission.current().known(), Some(MissionType::Guard));
+}
+
+/// game.exe `CaptureManagerClass::CanCapture @ 0x00467F80` checks only owner,
+/// `ImmuneToPsionics=`, existing controller and invulnerability — omitting
+/// gamemd's `Selling`/`Construction` gates in RA2 Mode.
+#[test]
+fn ra2_can_capture_matches_game_exe_gates() {
+    let mut rules = rules();
+    let mut sim = sim(53);
+    let now = sim.session.binary_frame();
+    let controller = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
+    let building = spawn(&mut sim, &rules, "GAPOWR", "Russians", 14, 10);
+    sim.substrate
+        .entities
+        .get_mut(building)
+        .unwrap()
+        .mission
+        .set_current_for_test(MissionId::from_known(MissionType::Selling), 0);
+
+    assert!(!can_capture(
+        &sim.substrate.entities,
+        &sim.interner,
+        now,
+        controller,
+        building,
+        &rules
+    ));
+    rules.set_ra2_for_test(true);
+    assert!(can_capture(
+        &sim.substrate.entities,
+        &sim.interner,
+        now,
+        controller,
+        building,
+        &rules
+    ));
+
+    // Same-house, ImmuneToPsionics, already controlled, and invulnerable still refuse.
+    let immune = spawn(&mut sim, &rules, "DOG", "Russians", 12, 10);
+    assert!(!can_capture(
+        &sim.substrate.entities,
+        &sim.interner,
+        now,
+        controller,
+        immune,
+        &rules
+    ));
+    let friendly = spawn(&mut sim, &rules, "HTNK", "YuriCountry", 11, 10);
+    assert!(!can_capture(
+        &sim.substrate.entities,
+        &sim.interner,
+        now,
+        controller,
+        friendly,
+        &rules
+    ));
+}

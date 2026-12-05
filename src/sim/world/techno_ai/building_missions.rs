@@ -928,7 +928,7 @@ fn mission_factory_unload(
                     sim.apply_call_follow_ups(rules, &mut ctx.effects);
                 } else {
                     //44DF1C: any other locomotor takes the Cell beyond the bay.
-                    let cell = crate::sim::movement::war_factory_exit_cell(location);
+                    let cell = crate::sim::movement::war_factory_exit_cell(location, rules.ra2());
                     sim.set_unit_destination(
                         product,
                         crate::sim::components::NavTargetRef::cell(cell.0, cell.1),

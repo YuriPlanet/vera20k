@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "unicorn_binding": "2.1.4",
+  "unicorn_core": [
+    2,
+    1,
+    33621247
+  ],
+  "scope": "RA2 game.exe CaptureManagerClass capture 0x00467FF0 then release 0x004681E0 of the single slot: a plain victim, one in a team, a slot already holding a previous victim, an ImmuneToPsionics target with a previous victim, a target of the controller's house, a target already controlled",
+  "assumptions": [
+    "Team::RemoveMember 0x006B8FB0 and 0x006D6E50 run natively",
+    "the victim is an active Foot Techno; ImmuneToPsionics= at TechnoType+0xAFD"
+  ],
+  "substitutions": [
+    "every virtual reached on the victim, the previous victim and the controller is a stub; SetOwningHouse (vt+0x378) records the house and returns 1; Owner (vt+0x3C) answers the recorded house",
+    "RandomClass::Random 0x006388A0 is counted"
+  ],
+  "entry_points": {
+    "CaptureManagerClass capture": "0x00467FF0",
+    "CaptureManagerClass release": "0x004681E0"
+  },
+  "replay_command": "python -m tools.ra2_ai_oracle.mind_control",
+  "payload_sha256": "c84af8030baaf07ba5e1438acbcf95dbf095672d40717881adbe1a4f1fadfa9a"
+}

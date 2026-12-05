@@ -22,6 +22,8 @@ A new profile starts in Yuri's Revenge.
   Each edition remembers its own unlocked movies. The loading screens, the
   menus' message boxes and the palettes are Red Alert 2's, and the YR Original
   Style box has no effect.
+- **War factories.** A Kirov or Nighthawk leaves a war factory for the cell
+  past its right side, as in Red Alert 2.
 - **Play.** Where Red Alert 2 plays differently from Yuri's Revenge, the game
   follows Red Alert 2: garrisoned buildings fire their own weapon, with the
   weapon's own flash and a rate of fire that grows with the occupants; mind

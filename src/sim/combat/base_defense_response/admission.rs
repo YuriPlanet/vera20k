@@ -101,6 +101,13 @@ pub(super) fn primary_range_leptons(
 /// refuses (`CMP EAX,0x5 / JZ`); every other code admits. It is not pure (its
 /// lazy map queries can stamp the shared Dummy), so it runs where native
 /// runs it: after the recruitability gates, before the Unit-only ones.
+///
+/// game.exe (`0x006D3400`, RA2 Mode) asks no GetFireError and has no
+/// Unit-only gates: it refuses a candidate whose current weapon's warhead
+/// (`GetCurrentWeapon`, vt+0x398) has `Verses=` 0 against the attacker's
+/// armor (`FCOMP 0.0`, equal or unordered refuses; `0x006D35F5..0x006D3627`,
+/// Units `0x006D385A..`). Without a weapon or warhead native crashes; VERA
+/// refuses.
 pub(super) fn candidate_admitted(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
@@ -137,6 +144,24 @@ pub(super) fn candidate_admitted(
                 .is_some_and(|entry| entry.recruitable))
     {
         return false;
+    }
+    if rules.ra2() {
+        let armor = entities
+            .get(attacker_id)
+            .and_then(|attacker| interner.object_type(attacker.type_ref(), rules))
+            .map(ObjectType::armor_id);
+        let warhead = super::super::combat_weapon::current_weapon(
+            candidate,
+            candidate_object,
+            entities,
+            rules,
+            interner,
+        )
+        .and_then(|weapon| rules.weapon_warhead(weapon));
+        return armor.zip(warhead).is_some_and(|(armor, warhead)| {
+            let verses = f64::from_bits(warhead.interaction(armor).multiplier().bits());
+            verses != 0.0 && !verses.is_nan()
+        });
     }
     // An Infantry or Unit candidate: BuildingClass::GetWeapon's occupant
     // substitution is never reached.
