@@ -56,52 +56,154 @@ fn world_with(rules: RuleSet, seed: u64) -> (Simulation, RuleSet, InternedId) {
     (sim, rules, owner)
 }
 
-/// #5619: a neutral map building that starts offline (the random map's
-/// Derelicts) must come online when captured, or FindFactory's stock
-/// `require_online` skips its primary flag forever.
-#[test]
-fn a_captured_offline_neutral_barracks_becomes_online_and_wins_as_primary_factory() {
+fn capture_offline_barracks(
+    mode: crate::sim::scenario_session::ScenarioGameMode,
+    passive: bool,
+) -> Option<(crate::sim::runtime::SimRuntime, InternedId, u64, u64)> {
+    use crate::map::entities::parse_map_entities;
+    use crate::sim::command::Command;
     use crate::sim::house_state::HouseState;
-    use crate::sim::world::FrameEffects;
+    use crate::sim::world::{FrameEffects, TickLane};
 
-    let (mut sim, rules, owner) = world(0x5619);
-    let neutral = sim.interner.intern("Neutral");
-    let mut house = HouseState::new(neutral, 0, None, false, 0, 10);
-    house.set_multiplay_passive_for_test(true);
+    let (mut runtime, owner, original) = retail_barracks_sale_runtime(false, false, 50_000)?;
+    let resources = runtime.resources.clone();
+    let rules = &resources.rules;
+    let sim = &mut runtime.simulation;
+    let neutral = sim.intern("Neutral");
+    let mut house = HouseState::new(neutral, 1, Some(neutral), false, 0, 10);
+    house.set_multiplay_passive_for_test(passive);
     sim.houses.register(house);
-    spawn_structure(&mut sim, &rules, 9, "Neutral", "GAPILE", 26, 10);
-    sim.substrate
-        .entities
-        .get_mut(9)
-        .unwrap()
-        .set_building_online_for_test(false);
-
-    sim.change_owner_with_rules(9, owner, &rules, None, &mut FrameEffects::default());
-    assert!(
-        sim.substrate.entities.get(9).unwrap().building_online(),
-        "capturing an offline neutral barracks must power it up"
+    let structures = parse_map_entities(
+        &IniFile::from_str("[Structures]\n0=Neutral,NAHAND,60,24,23,0,None,0,0,0"),
+        4,
     );
-
-    sim.production.clear_primary_factory(2);
-    sim.production.set_primary_factory(9);
-    let found = super::can_build::find_factory(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.type_tech_levels,
-        &sim.production,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.houses,
-        &sim.trigger_runtime,
-        &sim.ext_modules,
-        &rules,
+    let captured = sim.next_stable_object_id();
+    assert_eq!(sim.spawn_from_map(&structures, Some(rules)), 1);
+    assert_eq!(sim.entities().get(captured).unwrap().owner(), neutral);
+    assert!(!sim.entities().get(captured).unwrap().building_online());
+    sim.session.set_game_mode(mode);
+    let engineer = sim
+        .spawn_object("SENGINEER", "Russians", 24, 26, 0, rules)
+        .unwrap();
+    assert!(sim.rebuild_dynamic_navigation(rules));
+    assert!(sim.apply_command(
+        "Russians",
+        &Command::CaptureBuilding {
+            engineer_id: engineer,
+            target_building_id: captured
+        },
+        Some(rules)
+    ));
+    for _ in 0..600 {
+        if runtime.simulation.entities().get(captured).unwrap().owner() == owner {
+            break;
+        }
+        runtime
+            .advance_frame(&[], 67, TickLane::Ordinary, &mut FrameEffects::default())
+            .unwrap();
+    }
+    let sim = &mut runtime.simulation;
+    assert_eq!(
+        sim.entities().get(captured).unwrap().owner(),
         owner,
-        rules.object("E1").unwrap(),
-        false,
-        true,
-        true,
+        "engineer capture"
     );
-    assert_eq!(found, Some(9), "the captured primary must be the producer");
+    Some((runtime, owner, original, captured))
+}
+
+#[test]
+fn capturing_offline_enemy_or_campaign_barracks_preserves_its_power_state() {
+    use crate::sim::scenario_session::ScenarioGameMode::{Campaign, Skirmish};
+    for (mode, passive) in [(Skirmish, false), (Campaign, true)] {
+        let Some((runtime, _, _, captured)) = capture_offline_barracks(mode, passive) else {
+            return;
+        };
+        assert!(
+            !runtime
+                .simulation
+                .entities()
+                .get(captured)
+                .unwrap()
+                .building_online(),
+            "{mode:?}, passive={passive}"
+        );
+    }
+}
+
+/// #5619: a paid Conscript must exit the captured primary, even when the map
+/// starts that barracks offline and the player already has a working barracks.
+#[test]
+fn captured_derelict_primary_barracks_delivers_infantry() {
+    use crate::sim::command::Command;
+    use crate::sim::scenario_session::ScenarioGameMode::Skirmish;
+    use crate::sim::world::{FrameEffects, TickLane};
+
+    let Some((mut runtime, owner, original, captured)) = capture_offline_barracks(Skirmish, true)
+    else {
+        return;
+    };
+    let resources = runtime.resources.clone();
+    let rules = &resources.rules;
+    let sim = &mut runtime.simulation;
+    if !sim.production.is_primary_factory(original) {
+        assert!(sim.apply_command(
+            "Russians",
+            &Command::TogglePrimaryFactory {
+                entity_id: original
+            },
+            Some(rules)
+        ));
+    }
+    assert!(sim.apply_command(
+        "Russians",
+        &Command::TogglePrimaryFactory {
+            entity_id: captured
+        },
+        Some(rules)
+    ));
+    assert!(sim.production.is_primary_factory(captured));
+    assert!(!sim.production.is_primary_factory(original));
+    assert!(sim.apply_command(
+        "Russians",
+        &Command::QueueProduction {
+            type_id: sim.interner.get("E2").unwrap()
+        },
+        Some(rules)
+    ));
+    let category = ProductionCategory::Infantry;
+    let product = sim
+        .production
+        .factories()
+        .view(owner, category)
+        .unwrap()
+        .object
+        .unwrap()
+        .entity_id
+        .unwrap();
+    for _ in 0..1500 {
+        let sim = &mut runtime.simulation;
+        if !sim.entities().get(product).unwrap().lifecycle.in_limbo() {
+            break;
+        }
+        let visits = sim.production.factories().strip_visits_for_test(owner);
+        runtime
+            .advance_frame(
+                &[],
+                67,
+                TickLane::Ordinary,
+                &mut FrameEffects::default().with_production_strip(&visits),
+            )
+            .unwrap();
+    }
+    let sim = &runtime.simulation;
+    let conscript = sim.entities().get(product).unwrap();
+    assert!(!conscript.lifecycle.in_limbo());
+    assert!(sim.houses[&owner].economy().spent_credits() > 0);
+    let exit = (conscript.position.rx(), conscript.position.ry());
+    assert!(
+        exit == (25, 24),
+        "Conscript exited at {exit:?}; captured barracks is at (24,23), original at (14,10)"
+    );
 }
 
 /// Original Record_Last_Built4FB6B0 controls supply actor/type layouts and
