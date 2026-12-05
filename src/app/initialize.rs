@@ -1321,9 +1321,7 @@ impl App {
                                 super_timer_blinks: Default::default(),
                                 super_timer_next_flip_ms: None,
                                 super_timer_dock: Default::default(),
-                                touch_hud_drawer: None,
-                                touch_hud_dock: None,
-                                touch_hud_safe: None,
+                                touch_hud_rects: Default::default(),
                                 super_timer_frame: Default::default(),
                                 super_timer_hud: crate::app::presentation::text_hud::TextHud::named(
                                     "Timers",

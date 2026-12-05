@@ -339,3 +339,48 @@ fn compact_timers_stop_below_top_inset() {
     assert_eq!(rows.len(), 7);
     assert!(rows.contains(&DockRow::Toggle));
 }
+
+#[test]
+fn touch_hud_rects_ignore_malformed_inputs_and_guide_timer_box() {
+    use crate::app::presentation::state::TouchHudRects;
+
+    let mut rects = TouchHudRects::default();
+    // Missing/zero/non-finite external JSON values must not collapse the timer box.
+    rects.set_safe(0.0, 0.0, 0.0, 0.0);
+    rects.set_safe(f32::INFINITY, 0.0, 0.5, 0.5);
+    rects.set_dock(true, -5.0, 0.0, 0.2, 0.1);
+    rects.set_drawer(true, 0.5, 0.2, f32::NAN, 0.5);
+    assert!(rects.is_empty());
+
+    // Fallback bottom inset applies when no touch HUD rects are reported.
+    assert_eq!(
+        timer_view_box([0, 0, 1000, 600], [1000.0, 600.0], Some(rects), 52),
+        ([1000, 548], 0)
+    );
+
+    // Safe area + bottom dock: align right edge to dock + RIGHT_MARGIN, bottom above dock.
+    rects.set_safe(0.02, 0.03, 0.96, 0.94);
+    rects.set_dock(true, 0.5, 0.9, 0.45, 0.07);
+    assert_eq!(
+        timer_view_box([0, 0, 1000, 600], [1000.0, 600.0], Some(rects), 0),
+        ([950 + RIGHT_MARGIN, 534], 18)
+    );
+
+    // Top-docked row: timers sit in safe area's bottom right and stop below dock's bottom.
+    rects.set_dock(true, 0.5, 0.1, 0.45, 0.07);
+    assert_eq!(
+        timer_view_box([0, 0, 1000, 600], [1000.0, 600.0], Some(rects), 0),
+        ([980, 582], 108)
+    );
+
+    // Open drawer overrides dock/safe right and bottom, and drops top_inset.
+    rects.set_drawer(true, 0.65, 0.2, 0.33, 0.7);
+    assert_eq!(
+        timer_view_box([0, 0, 1000, 600], [1000.0, 600.0], Some(rects), 0),
+        ([644, 540], 0)
+    );
+    rects.set_drawer(false, 0.0, 0.0, 0.0, 0.0);
+    assert!(rects.drawer().is_none());
+    rects.clear();
+    assert!(rects.is_empty());
+}

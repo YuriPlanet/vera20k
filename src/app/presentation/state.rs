@@ -172,15 +172,9 @@ pub(crate) struct MatchPresentationState {
     pub(crate) super_timer_next_flip_ms: Option<u64>,
     /// Local timer-list folding and scroll state, independent of simulation.
     pub(crate) super_timer_dock: crate::app::presentation::super_timers::TimerDock,
-    /// The touch HUD's open production drawer, as window fractions
-    /// `[x, y, w, h]`: the superweapon timer lines move left of it.
-    pub(crate) touch_hud_drawer: Option<[f32; 4]>,
-    /// The touch HUD's category dock, as window fractions `[x, y, w, h]`:
-    /// the timer lines stay above it when it is at the bottom.
-    pub(crate) touch_hud_dock: Option<[f32; 4]>,
-    /// The touch HUD's safe area, as window fractions `[x, y, w, h]`: the
-    /// timer lines' right and bottom when the dock is at the top.
-    pub(crate) touch_hud_safe: Option<[f32; 4]>,
+    /// The touch HUD's reported drawer, category dock, and safe-area rects
+    /// (`[x, y, w, h]` window fractions) used to keep superweapon timers clear.
+    pub(crate) touch_hud_rects: TouchHudRects,
     /// What the timer lines show this frame (`super_timers::update_super_timers`).
     pub(crate) super_timer_frame: crate::app::presentation::super_timers::TimerFrame,
     /// The outcome banner's drawing trees.
@@ -754,5 +748,102 @@ impl Default for StatusTexts {
             charging: "Charging".to_owned(),
             active: "Firestorm On".to_owned(),
         }
+    }
+}
+
+/// Normalized `[x, y, w, h]` window-fraction rects reported by a touch HUD
+/// overlay so `super_timers` can stay clear of its drawer, dock, and safe area.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct TouchHudRects {
+    drawer: Option<[f32; 4]>,
+    dock: Option<[f32; 4]>,
+    safe: Option<[f32; 4]>,
+}
+
+impl TouchHudRects {
+    pub(crate) fn drawer(&self) -> Option<[f32; 4]> {
+        self.drawer
+    }
+
+    pub(crate) fn dock(&self) -> Option<[f32; 4]> {
+        self.dock
+    }
+
+    pub(crate) fn safe(&self) -> Option<[f32; 4]> {
+        self.safe
+    }
+
+    #[cfg(any(
+        test,
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.drawer.is_none() && self.dock.is_none() && self.safe.is_none()
+    }
+
+    #[cfg(any(
+        test,
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    fn normalize_rect(x: f32, y: f32, w: f32, h: f32) -> Option<[f32; 4]> {
+        if !(x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite())
+            || w <= 0.0
+            || h <= 0.0
+        {
+            return None;
+        }
+        let left = x.clamp(0.0, 1.0);
+        let top = y.clamp(0.0, 1.0);
+        let right = (x + w).clamp(0.0, 1.0);
+        let bottom = (y + h).clamp(0.0, 1.0);
+        (right > left && bottom > top).then_some([left, top, right - left, bottom - top])
+    }
+
+    #[cfg(any(
+        test,
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    pub(crate) fn set_drawer(&mut self, open: bool, x: f32, y: f32, w: f32, h: f32) {
+        if !open {
+            self.drawer = None;
+        } else if let Some(rect) = Self::normalize_rect(x, y, w, h) {
+            self.drawer = Some(rect);
+        }
+    }
+
+    #[cfg(any(
+        test,
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    pub(crate) fn set_dock(&mut self, open: bool, x: f32, y: f32, w: f32, h: f32) {
+        if !open {
+            self.dock = None;
+        } else if let Some(rect) = Self::normalize_rect(x, y, w, h) {
+            self.dock = Some(rect);
+        }
+    }
+
+    #[cfg(any(
+        test,
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    pub(crate) fn set_safe(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        if let Some(rect) = Self::normalize_rect(x, y, w, h) {
+            self.safe = Some(rect);
+        }
+    }
+
+    #[cfg(any(
+        test,
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
     }
 }

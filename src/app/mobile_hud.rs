@@ -98,7 +98,7 @@ pub(crate) fn dock_bottom_inset(
     if !active() {
         return 0;
     }
-    let dpr = f64::from(platform.window.scale_factor().max(0.5));
+    let dpr = platform.window.scale_factor().max(0.5);
     let window_h = f64::from(platform.window.inner_size().height.max(1));
     let frame_h = f64::from(renderer.render_size(screen).1.max(1));
     (52.0 * dpr * frame_h / window_h).round() as u32
@@ -291,9 +291,7 @@ fn hud<T>(f: impl FnOnce(&mut Hud) -> T) -> T {
 /// per pass of the app's frame service.
 pub(crate) fn tick(state: &mut AppState) {
     if !active() {
-        state.match_state.match_presentation.touch_hud_drawer = None;
-        state.match_state.match_presentation.touch_hud_dock = None;
-        state.match_state.match_presentation.touch_hud_safe = None;
+        state.match_state.match_presentation.touch_hud_rects.clear();
         return;
     }
     let in_game = state.frontend.screen == GameScreen::InGame
@@ -333,9 +331,7 @@ pub(crate) fn tick(state: &mut AppState) {
         keep_modes(state);
     } else {
         hud(|hud| *hud = Hud::default());
-        state.match_state.match_presentation.touch_hud_drawer = None;
-        state.match_state.match_presentation.touch_hud_dock = None;
-        state.match_state.match_presentation.touch_hud_safe = None;
+        state.match_state.match_presentation.touch_hud_rects.clear();
     }
     let now = crate::app::match_runtime::frame_pacer::wall_clock_ms() as f64;
     // Only Android's overlay moves its keys with `aimAt`; the browser page
@@ -544,13 +540,25 @@ fn apply(state: &mut AppState, command: Command) {
             }
         }
         Command::Drawer { open, x, y, w, h } => {
-            state.match_state.match_presentation.touch_hud_drawer = open.then_some([x, y, w, h]);
+            state
+                .match_state
+                .match_presentation
+                .touch_hud_rects
+                .set_drawer(open, x, y, w, h);
         }
         Command::Dock { open, x, y, w, h } => {
-            state.match_state.match_presentation.touch_hud_dock = open.then_some([x, y, w, h]);
+            state
+                .match_state
+                .match_presentation
+                .touch_hud_rects
+                .set_dock(open, x, y, w, h);
         }
         Command::Safe { x, y, w, h } => {
-            state.match_state.match_presentation.touch_hud_safe = Some([x, y, w, h]);
+            state
+                .match_state
+                .match_presentation
+                .touch_hud_rects
+                .set_safe(x, y, w, h);
         }
         Command::CancelAim => {
             if state.match_state.input.targeting_mode.is_some() {

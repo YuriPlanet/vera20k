@@ -257,7 +257,7 @@ internal class TouchHud(
 
     override fun onConfigurationChanged(newConfig: Configuration?) {
         super.onConfigurationChanged(newConfig)
-        if (!wideScreen) cancelDockDrag()
+        cancelDockDrag()
         dockGrip.show(wideScreen && !state.optBoolean("observer") && !state.optBoolean("replay"))
         placeControls()
     }
