@@ -62,7 +62,7 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
     // A released save carries the scenario resources migration validates.
     const OLD_LAYOUT: u32 = 0xE033_4F41;
     let fixture =
-        include_bytes!("../../../../tools/save_compatibility/fixtures/sparse-349f00aba.sav");
+        crate::test_fixture::bytes("tools/save_compatibility/fixtures/sparse-349f00aba.sav");
     let previous = previous_layout(OLD_LAYOUT).expect("the sparse building-facts writer");
     let mut snapshot: GameSnapshot =
         save_codec::deserialize_previous(fixture, previous, &mut Vec::new())
@@ -150,6 +150,7 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
 #[test]
 fn a_manager_store_id_past_the_saved_interner_refuses_the_load() {
     use crate::sim::intern::InternedId;
+    use crate::sim::snapshot::SnapshotError;
     use crate::sim::snapshot::SnapshotRestoreError;
     use crate::sim::snapshot::saved_ids::SavedIdError;
     use crate::sim::spawn_manager::SpawnManagerState;
@@ -166,8 +167,20 @@ fn a_manager_store_id_past_the_saved_interner_refuses_the_load() {
             SpawnManagerState::for_test(InternedId::from_index(9_999), Vec::new());
     }
     adopt_manager_caches_for_test(&mut sim);
+    sim.session
+        .set_map_name_for_test("unknown manager id".to_owned());
 
     let bytes = GameSnapshot::save(&sim, 0, 0, "unknown manager id", 0);
+    let admission_error = GameSnapshot::load_validated(&bytes, 0, 0, "unknown manager id")
+        .err()
+        .expect("the unknown manager id must be refused before installation");
+    assert!(
+        matches!(
+            admission_error,
+            SnapshotError::UnknownSavedId(SavedIdError::Unknown { id: 9_999, .. })
+        ),
+        "{admission_error:?}"
+    );
     let error = GameSnapshot::load(&bytes)
         .unwrap()
         .restore_player_world(
@@ -199,7 +212,7 @@ fn a_failed_conversion_does_not_leak_decoded_bombs_into_the_next_one() {
 
     const OLD_LAYOUT: u32 = 0xE033_4F41;
     let fixture =
-        include_bytes!("../../../../tools/save_compatibility/fixtures/sparse-349f00aba.sav");
+        crate::test_fixture::bytes("tools/save_compatibility/fixtures/sparse-349f00aba.sav");
     let previous = previous_layout(OLD_LAYOUT).expect("the sparse building-facts writer");
     let decode = || -> GameSnapshot {
         save_codec::deserialize_previous(fixture, previous, &mut Vec::new())

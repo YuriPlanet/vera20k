@@ -2,8 +2,8 @@
 //!
 //! Native owner: `BombListClass` (the live list at `0x0087F5D8`) and its
 //! `BombClass` records; the carrier holds its bomb at `ObjectClass+0x38`.
-//! Here `Simulation::bombs` owns the record and `GameEntity::bomb` is its
-//! read cache; only this module writes either.
+//! Here `Simulation::bombs` owns the record; `GameEntity` keeps none. Only
+//! this module writes it.
 //!
 //! - Planting: the IvanBomb arm of `BulletClass::DetonateAtCoord`
 //!   (`0x00469343`, on both deliveries: the stock bombs are Inviso) calls
@@ -115,17 +115,16 @@ use crate::sim::world::control_projection;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// `BombListClass` (`0x0087F5D8`): the authoritative BombClass records and the
-/// BombVisible countdown. Each carrier's `GameEntity::bomb` is a derived read
-/// cache kept in step by this module. A current save writes the records from
-/// this list; a load installs them and mirrors the caches, and an old save's
-/// entity caches are moved into the list by the layout converter.
+/// BombVisible countdown. A current save writes the records from this list; a
+/// load installs them, and an old save's entity caches are moved into the list
+/// by the layout converter.
 #[derive(Debug, Clone)]
 pub(crate) struct BombList {
     /// The authoritative BombClass records, keyed by carrier stable id.
     records: BTreeMap<u64, Bomb>,
-    /// An index of the objects whose `GameEntity::bomb` cache is set. This
-    /// module's writers (attach, defuse, blast) change both together; debug
-    /// builds check the two agree at every BombVisible refresh.
+    /// The carriers of `records`. This module's writers (attach, defuse,
+    /// blast) change both together; debug builds check the two agree at every
+    /// BombVisible refresh.
     carriers: BTreeSet<u64>,
     /// `+0x30`: UpdateAll calls left before the next BombVisible refresh.
     /// `BombListClass::Clear @ 0x00439110` sets 45 when a scenario starts and
@@ -190,15 +189,20 @@ impl BombList {
 }
 
 /// The carrier's fuse (`BombClass::IsTimerExpired @ 0x00438A70`): its record's
-/// end is before the current binary frame.
+/// end is before the current binary frame. A carrier in limbo waits until it
+/// is admitted again.
 pub(crate) fn bomb_fuse_expired(
+    entities: &EntityStore,
     bombs: &BombList,
     session: &ScenarioSession,
     carrier: u64,
 ) -> bool {
-    bombs
-        .record(carrier)
-        .is_some_and(|bomb| bomb.expired(session.binary_frame() as i32))
+    entities.get(carrier).is_some_and(|entity| {
+        !entity.lifecycle.in_limbo()
+            && bombs
+                .record(carrier)
+                .is_some_and(|bomb| bomb.expired(session.binary_frame() as i32))
+    })
 }
 
 /// One armed bomb (`BombClass`), held by its carrier.
@@ -996,35 +1000,6 @@ pub(crate) fn bomb_detonates_on_sell(
     bombs
         .record(carrier)
         .is_some_and(|bomb| bomb.ares_settings(interner, rules).detonate_on_sell)
-}
-
-impl Simulation {
-    /// Ares `WeaponTypeExt::OnSell` (10055A80) from the sale hooks
-    /// BuildingClass_Sell_DetonateNoBuildup (10056AD0, hook 0x4471D5),
-    /// BuildingClass_Mi_Selling_DetonatePostBuildup (10056AB0, hook 0x44A1FF)
-    /// and FootClass_Sell_Detonate (10056AD0, hook 0x4D9F7B): the sold
-    /// carrier's bomb goes off ([`Self::bomb_detonate`]) when its weapon has
-    /// `IvanBomb.DetonateOnSell` (the default). Returns whether the carrier
-    /// is still alive afterwards.
-    pub(crate) fn bomb_detonate_on_sell(
-        &mut self,
-        carrier: u64,
-        rules: &RuleSet,
-        overlay_registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let sells = self
-            .bombs
-            .record(carrier)
-            .is_some_and(|bomb| bomb.ares_settings(&self.interner, rules).detonate_on_sell);
-        if sells {
-            self.bomb_detonate(carrier, rules, overlay_registry, frame_effects);
-        }
-        self.substrate
-            .entities
-            .get(carrier)
-            .is_some_and(|entity| entity.lifecycle.object_alive())
-    }
 }
 
 /// Ares TransferIvanBomb, inlined in 10045A80 (UnitClass_Deploy_Transfer,

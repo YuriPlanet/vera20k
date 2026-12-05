@@ -459,6 +459,8 @@ pub enum SnapshotError {
     InvalidRandomCursor,
     #[error("snapshot map continuation does not match the saved scenario rules and authority")]
     InvalidContinuation,
+    #[error("snapshot names an unknown saved id: {0}")]
+    UnknownSavedId(#[from] saved_ids::SavedIdError),
     #[error("snapshot product identity {found:?} is not a VERA20k save")]
     ProductMismatch { found: [u8; 8] },
     #[error("snapshot format version {found} is incompatible with this build's version {expected}")]
@@ -1305,6 +1307,10 @@ impl GameSnapshot {
         if retain_continuation != snapshot.continuation.is_some() {
             return Err(SnapshotError::InvalidContinuation);
         }
+        // The manager tables are installed into the simulation before
+        // `restore_player_world` sees it; validate their ids here so a
+        // diagnostic load cannot expose a store that the restore would refuse.
+        saved_ids::check_saved_interned_ids(&snapshot.manager_stores, snapshot.sim.interner.len())?;
         if retain_continuation {
             if !snapshot.sim.scenario_rng.valid_checkpoint()
                 || !snapshot.sim.mapgen_rng.valid_checkpoint()

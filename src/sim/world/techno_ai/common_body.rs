@@ -1603,7 +1603,7 @@ fn update_attached_managers<'sim>(
     ctx: &mut ObjectAiCtx<'_>,
     outcome: &mut ObjectAiOutcome,
 ) -> Option<&'sim GameEntity> {
-    if crate::sim::bomb::bomb_fuse_expired(&sim.bombs, &sim.session, id) {
+    if crate::sim::bomb::bomb_fuse_expired(&sim.substrate.entities, &sim.bombs, &sim.session, id) {
         sim.bomb_detonate(id, rules, ctx.overlay_registry, &mut ctx.effects);
     }
     if let Err(error) = sim.slave_manager_ai(id, rules, ctx.overlay_registry, &mut ctx.effects) {

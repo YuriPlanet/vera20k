@@ -1154,3 +1154,38 @@ fn ares_clock_frame_counts_stages_over_the_image() {
     bomb.death_bomb = true;
     assert_eq!(clock(&bomb, 75, 13, 8), Some(12));
 }
+
+/// `TechnoClass::AI_Update`'s fuse check (`0x006FA6F5`) does not run for a
+/// carrier in limbo: native adds and removes the carrier from the tick list
+/// with Unlimbo and Limbo. The fuse still expires while it waits.
+#[test]
+fn a_limbo_carrier_does_not_expire_its_bomb() {
+    let rules = rules();
+    let (mut sim, _grid) = arena(59, &rules);
+    let carrier = spawn(&mut sim, &rules, "HTNK", "Americans", 10, 10);
+    let bomb = native_bomb(&serde_json::json!({"start": 0, "end": 5}));
+    sim.bombs.records.insert(carrier, bomb);
+    sim.bombs.carriers.insert(carrier);
+    sim.session.set_binary_frame_for_test(6);
+
+    let expired = |sim: &Simulation| {
+        bomb_fuse_expired(&sim.substrate.entities, &sim.bombs, &sim.session, carrier)
+    };
+    assert!(expired(&sim));
+
+    sim.substrate
+        .entities
+        .get_mut(carrier)
+        .unwrap()
+        .lifecycle
+        .set_in_limbo_for_test(true);
+    assert!(!expired(&sim), "a limbo carrier waits");
+
+    sim.substrate
+        .entities
+        .get_mut(carrier)
+        .unwrap()
+        .lifecycle
+        .set_in_limbo_for_test(false);
+    assert!(expired(&sim), "the fuse does not restart on unlimbo");
+}
