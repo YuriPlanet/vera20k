@@ -17,6 +17,7 @@ Phobos spielt, wenn `[General] Phobos=yes` gesetzt ist, die Option im Optionsbil
 AirstrikeLineColor=255,0,0    ; R,G,B, Standard 255,0,0
 AirstrikeLineZAdjust=0        ; Ganzzahl, Standard 0
 ColorAddUse8BitRGB=no         ; Boolean, Standard no
+JumpjetLevelLightMultiplier=0.0 ; Fließkommazahl, Standard 0.0; nur Jumpjet-Entfaltungslicht
 
 [SOMETECHNO]                  ; a TechnoType
 LaserTargetColor=             ; [ColorAdd]-Index, Standard aus [AudioVisual] LaserTargetColor
@@ -30,6 +31,15 @@ Eine Farbe benötigt drei durch Kommas getrennte Kanäle von 0 bis 255; jeder an
 ### Gebäude, Slot-Animationen und Einheiten-Entfaltung
 
 Phobos `BuildingClass_Draw_TintColor` (`0x0043D386`, Fortsetzung bei `0x0043D4EB`) und `BuildingClass_Draw2_TintColor` (`0x0043DC1C`, Fortsetzung bei `0x0043DD8E`) rufen `TechnoExt::GetTintColor(pThis, true, true, false)` auf und ODERn danach `TechnoExt::GetCustomTintColor` ein. `GetTintColor` ODERt bei `ForceShielded` `TintColorForceShield`, sonst `TintColorIronCurtain`; danach folgt `TintColorAirstrike` des Angriffseigentümers. Ein Gebäude übernimmt das Berserk-Wort nicht. `AnimClass_Draw_TintColor` (`0x00423420`, Fortsetzung bei `0x004235D3`) prüft zuerst, ob `OwnerObject` eine Einheit ist, deren `DeployAnim` diese Animation ist. Dieser Einheiten-Zweig übernimmt `GetTintColor(unit, true, true, true)` einschließlich Berserk und ersetzt bei `UseNormalLight=no` die Intensität durch `GetDeployingAnimIntensity`. Andernfalls wendet er dasselbe Wort auf die Slot-Animation eines Gebäudes an, ebenfalls ohne Berserk-Teil. Ohne Phobos bleibt das Retail-Wort: `ForceShieldColor` bei aktivem Machtschild, ohne Teil für den Eisernen Vorhang.
+
+### Entfaltungslicht der Einheiten
+
+`GetDeployingAnimIntensity` (`src/Ext/Techno/Hooks.Tint.cpp` 47-65) unterscheidet zuerst nach `pThis->Locomotor`:
+
+- `JumpjetLocomotionClass` verwendet `GetJumpjetIntensity`. Die Stufe ist `ScenarioClass::NormalLighting.Level` und wird nacheinander durch die Profile von Lightning Storm, PsyDom und Nuke-Flash ersetzt. `GetLevelIntensity` rechnet `GetHeight() / Unsorted::LevelHeight` (`Unsorted::LevelHeight=104` Leptons) in Höhenstufen um; wenn `IsOnBridge` gilt, werden vier Stufen von der Höhe abgezogen und `4 * level` zur Zellintensität addiert. Der Zellterm ist `GetCell()->Intensity_Normal`. `[AudioVisual] JumpjetLevelLightMultiplier=` ist ein `Valueable<double>` mit Standard `0.0`, das auch Prozentwerte annimmt; es skaliert nur `level * currentLevel`.
+- Jeder andere Locomotor verwendet nur `GetCell()->Intensity_Normal`, ohne Höhenstufenterm.
+
+`IsOnBridge` prüft Zellflags, nicht das `OnBridge`-Flag des Objekts: das eigene `BridgeHead` (`0x100`) oder `BridgeDir` (`0x800`) oder das `BridgeHead` des Nordnachbarn lässt die Brücke gelten; bei eigenem `BridgeHead` muss zusätzlich der Westnachbar `BridgeHead` haben. Danach folgen die nativen Flash-, Curtain-, Airstrike- und Custom-Intensitätsstufen.
 
 ### Infanterie und SHP-Technos
 
@@ -64,12 +74,12 @@ Quelle: `src/Ext/Techno/Hooks.Airstrike.cpp`, `src/Ext/Techno/Hooks.Tint.cpp`, `
 ## Wo VERA20K es besitzt
 
 - `rules/object_type.rs` und `rules/ruleset.rs`: die Schlüssel.
-- `rules/ruleset/general.rs`: der Phobos-Leser für `ColorAddUse8BitRGB` und die `[AudioVisual]`-Farbindizes.
+- `rules/ruleset/general.rs`: der Phobos-Leser für `ColorAddUse8BitRGB` und `JumpjetLevelLightMultiplier` sowie die `[AudioVisual]`-Farbindizes.
 - `sim/airstrike.rs`: `Simulation::airstrike_line_color` und `Simulation::airstrike_laser_target_color`, die vom Typ auf `[AudioVisual]` zurückfallen.
 - `app/presentation/airstrike_lines.rs`: die Linie und der Punkt.
-- `app/presentation/lighting.rs`: das vollständige Gebäude-Farbwort und jedes Nicht-Gebäude-Techno-Wort: Infanterie, SHP-Einheiten/-Flugzeuge, Voxel-Einheiten/-Flugzeuge, der Einheiten-Entfaltungszweig und das gelöschte SHP-Wort der Tarnung, mit Berserk-Teil nur dort, wo der Hook ihn zulässt.
+- `app/presentation/lighting.rs`: das vollständige Gebäude-Farbwort und jedes Nicht-Gebäude-Techno-Wort: Infanterie, SHP-Einheiten/-Flugzeuge, Voxel-Einheiten/-Flugzeuge, der Einheiten-Entfaltungszweig und das gelöschte SHP-Wort der Tarnung, mit Berserk-Teil nur dort, wo der Hook ihn zulässt. Das Entfaltungslicht enthält den Jumpjet-Stufenterm, `Intensity_Normal` der Zelle und den `IsOnBridge`-Brückenbonus.
 - `app/presentation/instances/overlays.rs`: der gewöhnliche Anim-Pfad, der dem `DeployAnim` einer Einheit Wort und Entfaltungslicht gibt.
 - `app/presentation/instances/shp.rs`: die Entscheidung über den SHP-Tarnungskörper und der `DisableTint`-Pfad.
 - `rules/color_add.rs`: `ColorAddTable::phobos_word`, einschließlich der 8-Bit-RGB-Umwandlung.
 
-Die Wörter für Gebäude, Infanterie, SHP, Voxel, Einheiten-Entfaltung und getarnte SHP, ihre Auswahl zwischen Eisernem Vorhang und Machtschild sowie `ColorAddUse8BitRGB` sind umgesetzt; diese Seite führt dafür keinen Rest mehr. `ColorAddUse8BitRGB` bleibt aus den separaten Mehrspieler-Regelteilen heraus, weil es eine Darstellungseinstellung aus der bereits zusammengefassten `[AudioVisual]`-Rules-INI ist.
+Die Wörter für Gebäude, Infanterie, SHP, Voxel, Einheiten-Entfaltung (einschließlich Jumpjet-Stufen- und Brückenlicht) und getarnte SHP, ihre Auswahl zwischen Eisernem Vorhang und Machtschild sowie `ColorAddUse8BitRGB` sind umgesetzt; diese Seite führt dafür keinen Rest mehr. `ColorAddUse8BitRGB` und `JumpjetLevelLightMultiplier` bleiben aus den separaten Mehrspieler-Regelteilen heraus, weil sie Darstellungseinstellungen aus der bereits zusammengefassten `[AudioVisual]`-Rules-INI sind.

@@ -5,11 +5,18 @@
 
 use super::*;
 use crate::app::presentation::frame::{ObjectRecord, PresentationFrame};
+use crate::map::bridge_facts::{BRIDGE_FLAG_DIRECTION_ZERO, BRIDGE_FLAG_STRUCTURAL};
 use crate::map::entities::EntityCategory;
+use crate::map::lighting::CellLightGrid;
+use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid, test_flat_cell};
 use crate::render::palette_light::PaletteLight;
 use crate::render::tactical_draw_plan::{BlitPolicy, SpriteEncoding};
 use crate::rules::ini_parser::IniFile;
+use crate::rules::locomotor_type::LocomotorKind;
+use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::scenario_session::ScenarioLightProfileUnits;
 use crate::sim::superweapon::invulnerability::{InvulnKind, InvulnerabilityState};
 use crate::sim::timer::CdTimer;
 use serde_json::Value;
@@ -1145,6 +1152,146 @@ fn phobos_only_the_units_deploy_anim_takes_its_tint_word() {
         phobos_deploying_anim_unit(sim.anim(anim).unwrap(), &frame, &sim, &rules).is_none(),
         "stock does not enter the Phobos Unit deployment branch"
     );
+}
+
+/// Phobos `GetDeployingAnimIntensity` (`Hooks.Tint.cpp` 47-65) applies
+/// `GetJumpjetIntensity` only to a Jumpjet Locomotor: the level term uses the
+/// active scenario profile and `JumpjetLevelLightMultiplier`, the cell term
+/// uses `Intensity_Normal`, and `IsOnBridge` adds four levels to the cell and
+/// subtracts four from the height. A non-Jumpjet deployment uses only the
+/// Unit's cell.
+#[test]
+fn jumpjet_deploy_anim_intensity_uses_level_cell_and_bridge() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [AudioVisual]\nJumpjetLevelLightMultiplier=50%\n",
+    ))
+    .unwrap();
+    // Phobos' Valueable<double> accepts the percentage form.
+    assert_eq!(rules.general.jumpjet_level_light_multiplier, 0.5);
+
+    let mut sim = Simulation::new();
+    sim.session_mut_for_test().set_binary_frame_for_test(1050);
+    let mut profile = ScenarioLightProfileUnits::normal_default();
+    profile.level_units = 10;
+    sim.session_mut_for_test()
+        .lighting_mut()
+        .set_normal_for_test(profile);
+    let mut unit =
+        GameEntity::test_default_of_category(1, "MTNK", "Americans", 10, 10, EntityCategory::Unit);
+    unit.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Jumpjet));
+    unit.position.put_location(DriveCoord {
+        x: 10 * 256,
+        y: 10 * 256,
+        z: 800,
+    });
+    sim.entities_mut_for_test().insert(unit);
+    let record = ObjectRecord::of_test_sim(&sim, &rules, 1);
+    assert_eq!(record.place.flight_height, 800);
+    assert!(!record.flashing.flashed());
+    assert!(!record.place.airstrike_tint_active);
+    assert_eq!(
+        sim.session()
+            .lighting()
+            .profile(sim.lighting_cell_profile())
+            .level_units,
+        10
+    );
+    let mut lighting = CellLightGrid::new();
+    lighting.insert_profiled_light((10, 10), [1.0, 1.0, 1.0], 0.8);
+    let base = PaletteLight::color_scheme([1000; 3], 1000);
+    let (_, light) =
+        unit_deploy_anim_effect_light(&record, TINT, base, &sim, &lighting, None, &rules);
+    // 10 * (800 / 104) * .5 + cell 800, truncated to 38 + 800.
+    assert_eq!(light.brightness(), 838);
+
+    // On a bridge, GetLevelIntensity removes four levels from the height and
+    // adds four levels to the cell.
+    let mut bridge_sim = Simulation::new();
+    let mut bridge_profile = ScenarioLightProfileUnits::normal_default();
+    bridge_profile.level_units = 8;
+    bridge_sim
+        .session_mut_for_test()
+        .lighting_mut()
+        .set_normal_for_test(bridge_profile);
+    let mut cells: Vec<_> = (0..16)
+        .flat_map(|y| (0..16).map(move |x| test_flat_cell(x, y)))
+        .collect();
+    let bridge_cell = 10usize * 16 + 10;
+    cells[bridge_cell].bridge_facts.raw_flags = BRIDGE_FLAG_STRUCTURAL;
+    cells[bridge_cell - 1].bridge_facts.raw_flags = BRIDGE_FLAG_STRUCTURAL;
+    let terrain = ResolvedTerrainGrid::from_cells(16, 16, cells);
+    let mut bridge_unit =
+        GameEntity::test_default_of_category(1, "MTNK", "Americans", 10, 10, EntityCategory::Unit);
+    bridge_unit.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Jumpjet));
+    bridge_unit.position.put_location(DriveCoord {
+        x: 10 * 256,
+        y: 10 * 256,
+        z: 1600,
+    });
+    let bridge_record = ObjectRecord::of_test_in(&bridge_unit, Some(&terrain), &rules);
+    let bridge_cells = NativeCellQuery::canonical(&terrain);
+    let (_, bridge_light) = unit_deploy_anim_effect_light(
+        &bridge_record,
+        TINT,
+        base,
+        &bridge_sim,
+        &lighting,
+        Some(&bridge_cells),
+        &rules,
+    );
+    // 8 * (1600 / 104 - 4) * .5 + (800 + 4 * 8), truncated to 45 + 832.
+    assert_eq!(bridge_light.brightness(), 877);
+
+    // A Drive deployment takes no level term: its cell's top scalar is the
+    // whole base.
+    let mut drive =
+        GameEntity::test_default_of_category(1, "MTNK", "Americans", 10, 10, EntityCategory::Unit);
+    drive.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+    let mut drive_sim = Simulation::new();
+    drive_sim.entities_mut_for_test().insert(drive);
+    let drive_record = ObjectRecord::of_test_sim(&drive_sim, &rules, 1);
+    let mut drive_lighting = CellLightGrid::new();
+    drive_lighting.insert_profiled_light((10, 10), [1.0, 1.0, 1.0], 0.7);
+    let (_, drive_light) = unit_deploy_anim_effect_light(
+        &drive_record,
+        TINT,
+        base,
+        &drive_sim,
+        &drive_lighting,
+        None,
+        &rules,
+    );
+    assert_eq!(drive_light.brightness(), 700);
+}
+
+/// `IsOnBridge` is the hook's cell-flag test: either own `BridgeHead` or
+/// `BridgeDir`, or a north `BridgeHead` admits the bridge, but an own
+/// `BridgeHead` also requires the west neighbour's `BridgeHead`.
+#[test]
+fn jumpjet_bridge_test_matches_the_native_cell_flags() {
+    let rules = RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n")).unwrap();
+    let unit =
+        GameEntity::test_default_of_category(1, "MTNK", "Americans", 4, 4, EntityCategory::Unit);
+    let record = ObjectRecord::of_test_in(&unit, None, &rules);
+    let bridge = |own: u32, north: u32, west: u32| {
+        let mut cells: Vec<_> = (0..8)
+            .flat_map(|y| (0..8).map(move |x| test_flat_cell(x, y)))
+            .collect();
+        let own_cell = 4usize * 8 + 4;
+        cells[own_cell].bridge_facts.raw_flags = own;
+        cells[own_cell - 8].bridge_facts.raw_flags = north;
+        cells[own_cell - 1].bridge_facts.raw_flags = west;
+        let terrain = ResolvedTerrainGrid::from_cells(8, 8, cells);
+        let query = NativeCellQuery::canonical(&terrain);
+        phobos_is_on_bridge(&record, &query)
+    };
+
+    assert!(!bridge(0, 0, 0));
+    assert!(bridge(BRIDGE_FLAG_DIRECTION_ZERO, 0, 0));
+    assert!(bridge(0, BRIDGE_FLAG_STRUCTURAL, 0));
+    assert!(!bridge(BRIDGE_FLAG_STRUCTURAL, 0, 0));
+    assert!(bridge(BRIDGE_FLAG_STRUCTURAL, 0, BRIDGE_FLAG_STRUCTURAL));
 }
 
 /// The disguise SHP path skips the curtain and airstrike intensity stages;

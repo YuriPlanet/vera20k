@@ -580,23 +580,27 @@ pub(crate) fn phobos_deploying_anim_unit<'a>(
 
 /// `GetDeployingAnimIntensity` (`Hooks.Tint.cpp`): a deployment animation
 /// whose type leaves `UseNormalLight` off takes the deploying Unit's cell
-/// light, flash, curtain, airstrike and custom intensity instead of the
-/// native Anim light. The caller keeps the current light for
-/// `UseNormalLight=yes`, where the hook discards custom intensity.
+/// light, or a Jumpjet's level-plus-cell light, flash, curtain, airstrike and
+/// custom intensity instead of the native Anim light. The caller keeps the
+/// current light for `UseNormalLight=yes`, where the hook discards custom
+/// intensity.
 pub(crate) fn unit_deploy_anim_effect_light(
     unit: &crate::app::presentation::frame::ObjectRecord,
     tint: [f32; 3],
     light: crate::render::palette_light::PaletteLight,
     sim: &Simulation,
+    lighting: &CellLightGrid,
+    cells: Option<&NativeCellQuery<'_>>,
     rules: &RuleSet,
 ) -> ([f32; 3], crate::render::palette_light::PaletteLight) {
     if !rules.phobos() {
         return (tint, light);
     }
     let custom = custom_tint(unit, sim, rules).1;
+    let intensity = deploying_anim_intensity(unit, sim, lighting, cells, rules);
     effect_light(
         tint,
-        light,
+        light.with_brightness(intensity),
         TintLightState {
             building: false,
             custom_before_effects: false,
@@ -614,6 +618,83 @@ pub(crate) fn unit_deploy_anim_effect_light(
             custom_intensity: custom,
         },
     )
+}
+
+/// Phobos `GetDeployingAnimIntensity` (`Hooks.Tint.cpp` 47-65): the Unit
+/// branch first chooses a Jumpjet's `GetJumpjetIntensity`, otherwise its
+/// cell's `Intensity_Normal`. A Jumpjet's level term uses the scenario's
+/// active lighting profile; its bridge test is the hook's cell-flag test,
+/// not the object's own `OnBridge` flag.
+fn deploying_anim_intensity(
+    unit: &crate::app::presentation::frame::ObjectRecord,
+    sim: &Simulation,
+    lighting: &CellLightGrid,
+    cells: Option<&NativeCellQuery<'_>>,
+    rules: &RuleSet,
+) -> i32 {
+    if unit.locomotor.as_ref().is_some_and(|loco| {
+        loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
+    }) {
+        let level = i32::from(
+            sim.session()
+                .lighting()
+                .profile(sim.lighting_cell_profile())
+                .level_units,
+        );
+        let bridge = cells.is_some_and(|cells| phobos_is_on_bridge(unit, cells));
+        let bridge_height = if bridge {
+            crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS
+        } else {
+            0
+        };
+        let bridge_bonus = bridge_height * level;
+        let cell_intensity = unit_cell_intensity(unit, lighting) + bridge_bonus;
+        let current_level = f64::from(unit.place.flight_height)
+            / f64::from(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
+            - f64::from(bridge_height);
+        let level_intensity = (f64::from(level)
+            * current_level
+            * rules.general.jumpjet_level_light_multiplier) as i32;
+        level_intensity.saturating_add(cell_intensity)
+    } else {
+        unit_cell_intensity(unit, lighting)
+    }
+}
+
+/// `CellClass::GetCellAt(GetMapCoords())->Intensity_Normal`, the `+0x10A` top
+/// scalar. A draw outside the loaded grid keeps the existing compatibility
+/// default.
+fn unit_cell_intensity(
+    unit: &crate::app::presentation::frame::ObjectRecord,
+    lighting: &CellLightGrid,
+) -> i32 {
+    let location = unit.hud.get_coords;
+    let cell = (
+        crate::util::lepton::lepton_to_cell_packed(location.x) as u16,
+        crate::util::lepton::lepton_to_cell_packed(location.y) as u16,
+    );
+    lighting
+        .cell_light_at(cell)
+        .map_or(1000, |light| light.top_scalar)
+}
+
+/// `Hooks.Tint.cpp` 9-18: `ContainsBridge` is `CellFlags::BridgeHead`
+/// (`0x100`), `BridgeDir` is `0x800`; the north neighbour is direction 0 and
+/// the west neighbour direction 6.
+fn phobos_is_on_bridge(
+    unit: &crate::app::presentation::frame::ObjectRecord,
+    cells: &NativeCellQuery<'_>,
+) -> bool {
+    use crate::map::bridge_facts::{BRIDGE_FLAG_DIRECTION_ZERO, BRIDGE_FLAG_STRUCTURAL};
+    let location = unit.hud.get_coords;
+    let own = cells.lookup_world(location.x, location.y);
+    let own_flags = cells.flags(own);
+    let contains_bridge = own_flags & BRIDGE_FLAG_STRUCTURAL != 0;
+    let contains_bridge_dir = own_flags & BRIDGE_FLAG_DIRECTION_ZERO != 0;
+    let north = cells.flags(cells.neighbor(own, 0));
+    let west = cells.flags(cells.neighbor(own, 6));
+    (contains_bridge || contains_bridge_dir || north & BRIDGE_FLAG_STRUCTURAL != 0)
+        && (!contains_bridge || west & BRIDGE_FLAG_STRUCTURAL != 0)
 }
 
 /// The light BuildingClass::UpdateAnimation gives a building's slot anims

@@ -15,6 +15,7 @@ lang: zh-CN
 AirstrikeLineColor=255,0,0    ; R,G,B, 默认 255,0,0
 AirstrikeLineZAdjust=0        ; 整数，默认 0
 ColorAddUse8BitRGB=no         ; 布尔值，默认 no
+JumpjetLevelLightMultiplier=0.0 ; 浮点，默认 0.0；仅 Jumpjet 部署光照
 
 [SOMETECHNO]                  ; a TechnoType
 LaserTargetColor=             ; [ColorAdd] 索引，默认取 [AudioVisual] LaserTargetColor
@@ -28,6 +29,15 @@ AirstrikeLineColor=           ; R,G,B, 默认取 [AudioVisual]
 ### 建筑、槽位动画与载具部署
 
 Phobos `BuildingClass_Draw_TintColor`（`0x0043D386`，在 `0x0043D4EB` 续接）与 `BuildingClass_Draw2_TintColor`（`0x0043DC1C`，在 `0x0043DD8E` 续接）调用 `TechnoExt::GetTintColor(pThis, true, true, false)`，再或上 `TechnoExt::GetCustomTintColor`。`GetTintColor` 在 `ForceShielded` 时或上 `TintColorForceShield`，否则或上 `TintColorIronCurtain`；随后或上空袭发起者类型的 `TintColorAirstrike`。建筑不取狂暴字。`AnimClass_Draw_TintColor`（`0x00423420`，在 `0x004235D3` 续接）先检查 `OwnerObject` 是否为 `DeployAnim` 指向本动画的载具；该载具分支取 `GetTintColor(unit, true, true, true)`（含狂暴），且 `UseNormalLight=no` 时还用 `GetDeployingAnimIntensity` 替换动画强度。否则把同一个字用于建筑的槽位动画，不含狂暴部分。未开启 Phobos 时仍保留原版的字：力场护盾生效期间取 `ForceShieldColor`，没有铁幕部分。
+
+### 载具部署光照
+
+`GetDeployingAnimIntensity`（`src/Ext/Techno/Hooks.Tint.cpp` 47–65）先按 `pThis->Locomotor` 分两路：
+
+- `JumpjetLocomotionClass` 走 `GetJumpjetIntensity`。等级取 `ScenarioClass::NormalLighting.Level`，并依次被闪电风暴、PsyDom、核弹闪光替换为对应光照档位。`GetLevelIntensity` 用 `GetHeight() / Unsorted::LevelHeight`（`Unsorted::LevelHeight=104` leptons）折算高度等级；`IsOnBridge` 为真时再减 4 个等级，并把 `4 * level` 加到格子强度。格子项取 `GetCell()->Intensity_Normal`。`[AudioVisual] JumpjetLevelLightMultiplier=` 是 `Valueable<double>`，默认 `0.0`，也可写成百分数；它只缩放 `level * currentLevel` 这一项。
+- 其他 locomotor 只取 `GetCell()->Intensity_Normal`，没有高度等级项。
+
+`IsOnBridge` 检查的是格标志，不是对象的 `OnBridge` 标志：自身格的 `BridgeHead`（`0x100`）或 `BridgeDir`（`0x800`）成立，或北侧邻居的 `BridgeHead` 成立，就认为在桥上；但自身 `BridgeHead` 成立时，还要求西侧邻居也是 `BridgeHead`。随后依次套用原版闪光、铁幕/力场、空袭与 custom 强度。
 
 ### 步兵与 SHP 科技对象
 
@@ -62,12 +72,12 @@ python -m tools.run_test_map airstrike --interactive
 ## VERA20K 的归属
 
 - `rules/object_type.rs` 与 `rules/ruleset.rs`：这些键。
-- `rules/ruleset/general.rs`：`ColorAddUse8BitRGB` 的 Phobos 读取与 `[AudioVisual]` 颜色索引。
+- `rules/ruleset/general.rs`：`ColorAddUse8BitRGB` 与 `JumpjetLevelLightMultiplier` 的 Phobos 读取，以及 `[AudioVisual]` 颜色索引。
 - `sim/airstrike.rs`：`Simulation::airstrike_line_color` 与 `Simulation::airstrike_laser_target_color`，负责从类型回落到 `[AudioVisual]`。
 - `app/presentation/airstrike_lines.rs`：目标线与目标点。
-- `app/presentation/lighting.rs`：目标的完整建筑字，以及所有非建筑科技对象的字：步兵、SHP 载具/飞机、voxel 载具/飞机、载具部署分支和伪装 SHP 的清零字；只有钩子允许时才含狂暴部分。
+- `app/presentation/lighting.rs`：目标的完整建筑字，以及所有非建筑科技对象的字：步兵、SHP 载具/飞机、voxel 载具/飞机、载具部署分支和伪装 SHP 的清零字；只有钩子允许时才含狂暴部分。载具部署光照含 Jumpjet 的等级项、所在格 `Intensity_Normal` 与 `IsOnBridge` 桥加成。
 - `app/presentation/instances/overlays.rs`：普通 Anim 路径，为载具 `DeployAnim` 提供字与部署光照。
 - `app/presentation/instances/shp.rs`：SHP 伪装本体的判定与 `DisableTint` 绘制路径。
 - `rules/color_add.rs`：`ColorAddTable::phobos_word`，包括 8 位 RGB 转换。
 
-建筑、步兵、SHP、voxel、载具部署与伪装 SHP 的颜色字、铁幕/力场护盾选择以及 `ColorAddUse8BitRGB` 均已实现；本页不再为它们保留残留。`ColorAddUse8BitRGB` 不进入单独的多方规则部分，因为它是表现设置，且读取自已经参与摘要的 `[AudioVisual]` rules INI。
+建筑、步兵、SHP、voxel、载具部署（含 Jumpjet 等级/桥光照）与伪装 SHP 的颜色字、铁幕/力场护盾选择以及 `ColorAddUse8BitRGB` 均已实现；本页不再为它们保留残留。`ColorAddUse8BitRGB` 与 `JumpjetLevelLightMultiplier` 不进入单独的多方规则部分，因为它们是表现设置，且读取自已经参与摘要的 `[AudioVisual]` rules INI。

@@ -677,11 +677,16 @@ pub(crate) fn build_display_effect_instances(
         };
         let (tint, palette_light) = match deploy_unit {
             Some(unit) if config.is_none_or(|config| !config.use_normal_light) => {
+                let cells = sim
+                    .resolved_terrain()
+                    .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
                 crate::app::presentation::lighting::unit_deploy_anim_effect_light(
                     unit,
                     tint,
                     palette_light,
                     sim,
+                    input.lighting,
+                    cells.as_ref(),
                     input.rules,
                 )
             }

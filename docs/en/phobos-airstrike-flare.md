@@ -17,6 +17,7 @@ on by itself.
 AirstrikeLineColor=255,0,0    ; R,G,B, default 255,0,0
 AirstrikeLineZAdjust=0        ; integer, default 0
 ColorAddUse8BitRGB=no         ; boolean, default no
+JumpjetLevelLightMultiplier=0.0 ; float, default 0.0; Jumpjet deployment light only
 
 [SOMETECHNO]                  ; a TechnoType
 LaserTargetColor=             ; [ColorAdd] index, defaults to [AudioVisual] LaserTargetColor
@@ -47,6 +48,29 @@ berserk, and with `UseNormalLight=no` also replaces the anim's intensity with
 `GetDeployingAnimIntensity`. Otherwise it applies the same word to a
 building's slot animation, with no berserk part. Stock keeps retail's word:
 `ForceShieldColor` while a Force Shield is active, with no Iron Curtain part.
+
+### Unit deployment light
+
+`GetDeployingAnimIntensity` (`src/Ext/Techno/Hooks.Tint.cpp` 47-65) first
+splits on `pThis->Locomotor`:
+
+- `JumpjetLocomotionClass` uses `GetJumpjetIntensity`. The level is
+  `ScenarioClass::NormalLighting.Level`, replaced in turn by the Lightning
+  Storm, PsyDom and Nuke-flash profiles. `GetLevelIntensity` converts
+  `GetHeight() / Unsorted::LevelHeight` (`Unsorted::LevelHeight=104` leptons)
+  to height levels; when `IsOnBridge` holds, it subtracts four levels from
+  the height and adds `4 * level` to the cell intensity. The cell term is
+  `GetCell()->Intensity_Normal`. `[AudioVisual] JumpjetLevelLightMultiplier=`
+  is a `Valueable<double>` with default `0.0`, also accepting a percentage;
+  it scales only `level * currentLevel`.
+- Any other locomotor uses only `GetCell()->Intensity_Normal`, with no
+  height-level term.
+
+`IsOnBridge` tests cell flags, not the object's `OnBridge` flag: its own
+cell's `BridgeHead` (`0x100`) or `BridgeDir` (`0x800`), or the north
+neighbour's `BridgeHead`, admits the bridge, but an own `BridgeHead` also
+requires the west neighbour's `BridgeHead`. The native flash, curtain,
+airstrike and custom intensity stages follow.
 
 ### Infantry and SHP Technos
 
@@ -124,8 +148,9 @@ Source: `src/Ext/Techno/Hooks.Airstrike.cpp`, `src/Ext/Techno/Hooks.Tint.cpp`,
 ## Where VERA20K owns it
 
 - `rules/object_type.rs` and `rules/ruleset.rs`: the keys.
-- `rules/ruleset/general.rs`: the `ColorAddUse8BitRGB` Phobos reader and the
-  `[AudioVisual]` colour indexes.
+- `rules/ruleset/general.rs`: the `ColorAddUse8BitRGB` and
+  `JumpjetLevelLightMultiplier` Phobos readers and the `[AudioVisual]` colour
+  indexes.
 - `sim/airstrike.rs`: `Simulation::airstrike_line_color` and
   `Simulation::airstrike_laser_target_color`, which fall back from the type to
   `[AudioVisual]`.
@@ -133,7 +158,9 @@ Source: `src/Ext/Techno/Hooks.Airstrike.cpp`, `src/Ext/Techno/Hooks.Tint.cpp`,
 - `app/presentation/lighting.rs`: the target's full building word and every
   non-building Techno word: Infantry, SHP Unit/Aircraft, voxel Unit/Aircraft,
   the Unit deployment branch, and the disguise's cleared SHP word, with the
-  berserk part only where the hook admits it.
+  berserk part only where the hook admits it. Unit deployment light includes
+  the Jumpjet level term, the cell's `Intensity_Normal` and the `IsOnBridge`
+  bridge bonus.
 - `app/presentation/instances/overlays.rs`: the ordinary Anim path that gives
   a Unit's `DeployAnim` its word and deployment light.
 - `app/presentation/instances/shp.rs`: the SHP disguise-body decision and the
@@ -141,8 +168,9 @@ Source: `src/Ext/Techno/Hooks.Airstrike.cpp`, `src/Ext/Techno/Hooks.Tint.cpp`,
 - `rules/color_add.rs`: `ColorAddTable::phobos_word`, including the 8-bit RGB
   conversion.
 
-The building, Infantry, SHP, voxel, Unit deployment and disguise-SHP words,
-their Iron Curtain/Force Shield selection and `ColorAddUse8BitRGB` are
-implemented; this page has no residual for them. `ColorAddUse8BitRGB` stays
-out of the separate multiplayer rules parts because it is a presentation
-setting read from the already-digested `[AudioVisual]` rules INI.
+The building, Infantry, SHP, voxel, Unit deployment (including Jumpjet
+level/bridge light) and disguise-SHP words, their Iron Curtain/Force Shield
+selection and `ColorAddUse8BitRGB` are implemented; this page has no residual
+for them. `ColorAddUse8BitRGB` and `JumpjetLevelLightMultiplier` stay out of
+the separate multiplayer rules parts because they are presentation settings
+read from the already-digested `[AudioVisual]` rules INI.
