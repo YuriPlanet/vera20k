@@ -1500,3 +1500,167 @@ fn smart_macro_wants_ore_purifier_without_starving_opening_infantry() {
         "SmartMacro still prioritizes engineer for tech capture"
     );
 }
+
+#[test]
+fn smart_macro_prioritizes_first_war_factory_before_second_refinery() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[AI]\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=NACNST\n1=NAREFN\n2=NAWEAP\n\
+         [NACNST]\nStrength=1000\nCost=2500\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\n\
+         [NAREFN]\nStrength=900\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\n\
+         [NAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 23);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.economy_mut().add_credits(2_500);
+    }
+    sim.spawn_object("NACNST", "Russians", 6, 6, 0, &rules).unwrap();
+    sim.spawn_object("NAREFN", "Russians", 10, 6, 0, &rules).unwrap();
+
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let naweap_idx = rules.object("NAWEAP").unwrap().base_plan_type_index;
+    let narefn_idx = rules.object("NAREFN").unwrap().base_plan_type_index;
+
+    let mut smart_state = CommanderState::default();
+    let smart_tuning = BrainTuning {
+        smart_macro: true,
+        ..BrainTuning::default()
+    };
+    think(
+        &sim,
+        &rules,
+        &profiles,
+        &smart_tuning,
+        owner,
+        &mut smart_state,
+        Dice::new(1),
+        true,
+    );
+    assert_eq!(
+        smart_state.wanted_building,
+        Some(naweap_idx),
+        "SmartMacro=yes should build the 1st War Factory before a 2nd Refinery"
+    );
+
+    let mut legacy_state = CommanderState::default();
+    let legacy_tuning = BrainTuning {
+        smart_macro: false,
+        ..BrainTuning::default()
+    };
+    think(
+        &sim,
+        &rules,
+        &profiles,
+        &legacy_tuning,
+        owner,
+        &mut legacy_state,
+        Dice::new(1),
+        true,
+    );
+    assert_eq!(
+        legacy_state.wanted_building,
+        Some(narefn_idx),
+        "SmartMacro=no preserves legacy 2nd-refinery-first ordering"
+    );
+}
+
+#[test]
+fn smart_macro_scales_yuri_slave_miners_without_double_queuing_smin() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::production::ProductionCategory;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[AI]\nBuildRefinery=YAREFN\nBuildWeapons=YAWEAP\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=YACNST\n1=YAREFN\n2=YAWEAP\n\
+         [VehicleTypes]\n0=SMIN\n\
+         [YACNST]\nStrength=1000\nCost=2500\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\n\
+         [YAREFN]\nStrength=900\nCost=1500\nOwner=Americans,Russians\nPrerequisite=YACNST\nRefinery=yes\nUndeploysInto=SMIN\nAIBuildThis=yes\nTechLevel=1\n\
+         [YAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=YACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
+         [SMIN]\nStrength=900\nCost=1500\nSpeed=4\nOwner=Americans,Russians\nDeploysInto=YAREFN\nTechLevel=1\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 29);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.economy_mut().add_credits(1_000);
+    }
+    sim.spawn_object("YACNST", "Russians", 6, 6, 0, &rules)
+        .unwrap();
+    sim.spawn_object("YAREFN", "Russians", 10, 6, 0, &rules)
+        .unwrap();
+    sim.spawn_object("YAWEAP", "Russians", 14, 6, 0, &rules)
+        .unwrap();
+
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let yarefn_idx = rules.object("YAREFN").unwrap().base_plan_type_index;
+    let smart_tuning = BrainTuning {
+        smart_macro: true,
+        ..BrainTuning::default()
+    };
+
+    // With 1 YAREFN + 1 YAWEAP and no SMIN in production, SmartMacro scales YAREFN even with low cash.
+    let mut state_idle = CommanderState::default();
+    think(
+        &sim,
+        &rules,
+        &profiles,
+        &smart_tuning,
+        owner,
+        &mut state_idle,
+        Dice::new(1),
+        true,
+    );
+    assert_eq!(
+        state_idle.wanted_building,
+        Some(yarefn_idx),
+        "SmartMacro=yes scales Yuri Slave Miners when no SMIN is queued in War Factory"
+    );
+
+    // Once War Factory is actively producing SMIN, SmartMacro skips requesting a concurrent YAREFN.
+    let smin_id = sim.interner.get("SMIN").unwrap();
+    sim.production.factories_mut().test_enqueue_kernel(
+        owner,
+        ProductionCategory::Vehicle,
+        smin_id,
+        1,
+        1500,
+    );
+    let mut state_busy = CommanderState::default();
+    think(
+        &sim,
+        &rules,
+        &profiles,
+        &smart_tuning,
+        owner,
+        &mut state_busy,
+        Dice::new(1),
+        true,
+    );
+    assert_eq!(
+        state_busy.wanted_building,
+        None,
+        "SmartMacro=yes avoids double-queuing YAREFN while War Factory is already building SMIN"
+    );
+}

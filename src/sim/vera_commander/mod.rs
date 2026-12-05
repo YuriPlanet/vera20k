@@ -194,11 +194,13 @@ impl Simulation {
         spawned
     }
 
-    /// `owner`'s unbuilt refineries, naval yards, radars and battle labs that
-    /// failed to find a site `FAILED_SITES` times start counting again.
+    /// `owner`'s unbuilt refineries, war factories, naval yards, radars and
+    /// battle labs that failed to find a site `FAILED_SITES` times start
+    /// counting again.
     fn forgive_failed_sites(&mut self, rules: &RuleSet, owner: InternedId) {
         let mut wanted: Vec<i32> = [
             &rules.build_refinery_types,
+            &rules.build_weapons_types,
             &rules.shipyard_types,
             &rules.build_radar_types,
             &rules.build_tech_types,
@@ -534,17 +536,25 @@ fn think(
         .count() as u32;
     let own_army_value = production::own_force(&view, profiles).value;
     let refinery_target = if slave_miner_economy {
-        // War Factory builds Slave Miners automatically; only queue extra
-        // YAREFN from the Construction Yard when surplus cash can pay for both
-        // queues without stalling.
-        if factories.war_factories > 0 && money < 2500 {
-            1
-        } else {
-            (REFINERIES_FIRST + frame / 5000).min(5)
-        }
+        (REFINERIES_FIRST + frame / 5000).min(5)
     } else {
         (REFINERIES_FIRST + frame / REFINERY_FRAMES).min(REFINERIES_MOST)
     };
+    let mobile_refinery_in_production = slave_miner_economy
+        && sim
+            .production
+            .factories()
+            .iter_insertion_ordered()
+            .into_iter()
+            .filter(|factory| factory.owner() == owner)
+            .any(|factory| {
+                factory
+                    .object()
+                    .and_then(|object| sim.interner.object_type(object.type_id, rules))
+                    .and_then(|ty| ty.deploys_into.as_deref())
+                    .and_then(|name| rules.object(name))
+                    .is_some_and(|building| model::is_refinery(rules, building))
+            });
     let econ_ready = if slave_miner_economy {
         refineries >= 1 && (refineries >= 2 || harvesters >= 10 || money >= 1500)
     } else {
@@ -566,9 +576,23 @@ fn think(
     };
     // With money to spare (or under `SmartMacro=` once economy and defense are
     // online), the radar, battle lab and economy multipliers go ahead of
-    // refineries past the first ones.
+    // refineries past the first ones. Under `SmartMacro=`, the first war
+    // factory always precedes a second refinery so vehicle and harvester
+    // production come online without delay.
+    let first_war_factory = || {
+        if tuning.smart_macro && refineries >= 1 && factories.war_factories == 0 {
+            wanted_from(sim, rules, &view, &rules.build_weapons_types)
+        } else {
+            None
+        }
+    };
     let refinery = || {
-        if refineries < refinery_target {
+        let target = if tuning.smart_macro && factories.war_factories == 0 {
+            1
+        } else {
+            refinery_target
+        };
+        if refineries < target && !mobile_refinery_in_production {
             wanted_from(sim, rules, &view, &rules.build_refinery_types)
         } else {
             None
@@ -586,12 +610,13 @@ fn think(
     } else {
         REFINERIES_FIRST
     };
-    state.wanted_building =
+    state.wanted_building = first_war_factory().or_else(|| {
         if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
             tech().or_else(refinery)
         } else {
             refinery().or_else(tech)
-        };
+        }
+    });
     let (mut plan, notes) =
         production::plan(sim, rules, &view, profiles, &factories, &situation, tuning);
     // The factories leave the credits the base's next building needs, unless
