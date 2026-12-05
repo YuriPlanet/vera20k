@@ -8,6 +8,7 @@ use crate::util::native_x87::NativeF64Bits;
 
 #[cfg(feature = "phobos")]
 use super::PhobosOreGathering;
+use super::SelfHealGainType;
 use super::WEAPON_SLOT_PRIMARY;
 #[cfg(any(test, feature = "test-support"))]
 use super::WEAPON_SLOT_SECONDARY;
@@ -15,6 +16,23 @@ use super::{BuildCategory, DOCK_CONTACT_LIMIT, FactoryType, HouseMasks, Infantry
 use super::{InfantryInfiltration, InfantryPips, ObjectCategory, ObjectType, PipScale};
 
 impl ObjectType {
+    /// Phobos `TechnoTypeExt::SelfHealGainType`, resolved to the stock arm it
+    /// replaces. An absent key keeps the original class default: Infantry and
+    /// organic Units use the infantry arm; other Units use the unit arm;
+    /// Buildings and Aircraft get no house self-heal. `NoHeal` refuses both.
+    pub fn self_heal_gain_type(&self) -> Option<SelfHealGainType> {
+        match self.self_heal_gain_type {
+            Some(SelfHealGainType::NoHeal) => None,
+            Some(kind @ (SelfHealGainType::Infantry | SelfHealGainType::Units)) => Some(kind),
+            None => match self.category {
+                ObjectCategory::Infantry => Some(SelfHealGainType::Infantry),
+                ObjectCategory::Vehicle if self.organic => Some(SelfHealGainType::Infantry),
+                ObjectCategory::Vehicle => Some(SelfHealGainType::Units),
+                ObjectCategory::Aircraft | ObjectCategory::Building => None,
+            },
+        }
+    }
+
     pub(crate) fn threat_coefficients(&self) -> super::threat_coefficients::ThreatCoefficients {
         self.threat_coefficients
     }

@@ -241,7 +241,11 @@ fn steady_visit_acts(
         || (house_heal_frame(frame, rules)
             && interner
                 .object_type(entity.type_ref(), rules)
-                .is_none_or(|object| house_heals(houses, entity, object, frame, rules)))
+                .is_none_or(|object| {
+                    house_heals(
+                        interner, session, houses, alliances, entity, object, frame, rules,
+                    )
+                }))
 }
 
 /// Check mode: what steady `id`'s visit must leave, and whether its check
