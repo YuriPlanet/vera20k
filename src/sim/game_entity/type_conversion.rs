@@ -20,7 +20,9 @@ use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::{FacingClass, ground_pose};
 use crate::sim::temporal::temporal_clear_linked_list;
 use crate::sim::world::WorldMap;
+use crate::sim::world::begin_house_removed_from_game;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::finish_house_removed_from_game;
 use crate::sim::world::house_added_to_game;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
@@ -138,10 +140,25 @@ impl Simulation {
             .entities
             .get(id)
             .is_some_and(|actor| !actor.lifecycle.in_limbo())
-            && let Some((owner, structure)) = self.begin_house_removed_from_game(id, rules)
+            && let Some((owner, structure)) = begin_house_removed_from_game(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &mut self.houses,
+                id,
+                rules,
+            )
         {
             self.apply_call_follow_ups(rules, effects);
-            self.finish_house_removed_from_game(id, owner, structure, rules);
+            finish_house_removed_from_game(
+                &mut self.substrate.entities,
+                &mut self.houses,
+                &mut self.power_states,
+                id,
+                owner,
+                structure,
+                rules,
+            );
         }
         HouseTracking::unregister_object(&mut self.substrate, &mut self.houses, id);
 

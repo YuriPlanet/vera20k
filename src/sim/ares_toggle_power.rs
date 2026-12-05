@@ -19,6 +19,8 @@
 
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_power::set_building_offline;
+use crate::sim::building_power::set_building_online;
 use crate::sim::intern::InternedId;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -88,7 +90,20 @@ impl Simulation {
         if low_power {
             for &(_, _, id, drain) in candidates.iter().rev() {
                 surplus = surplus.wrapping_add(drain);
-                if self.set_building_offline(id, rules) {
+                if set_building_offline(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_outputs,
+                    &mut self.lighting_sources,
+                    &mut self.houses,
+                    &self.map,
+                    &mut self.power_states,
+                    id,
+                    rules,
+                ) {
                     self.apply_call_follow_ups(rules, effects);
                 }
                 if surplus >= 0 {
@@ -99,7 +114,20 @@ impl Simulation {
             for &(_, _, id, drain) in &candidates {
                 let left = surplus.wrapping_sub(drain);
                 if left >= 0 {
-                    if self.set_building_online(id, rules) {
+                    if set_building_online(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &mut self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_outputs,
+                        &mut self.lighting_sources,
+                        &mut self.houses,
+                        &self.map,
+                        &mut self.power_states,
+                        id,
+                        rules,
+                    ) {
                         self.apply_call_follow_ups(rules, effects);
                     }
                     surplus = left;

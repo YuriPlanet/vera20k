@@ -103,14 +103,25 @@ impl Simulation {
                 );
                 self.apply_call_follow_ups(context.rules(), context.effects());
                 if let Some(plan) = crate::sim::production::plan_building_production_detach(
-                    self,
+                    &self.substrate.entities,
+                    &self.interner,
                     context.rules(),
                     stable_id,
                 ) {
                     for &category in plan.categories() {
                         if let Some((prior, cancelled)) =
                             crate::sim::production::detach_building_category_cancel(
-                                self,
+                                &mut self.substrate.entities,
+                                &mut self.substrate.call_follow_ups,
+                                &mut self.interner,
+                                &self.type_tech_levels,
+                                &mut self.production,
+                                &self.session,
+                                &self.debug_tools,
+                                &mut self.lifecycle_outputs,
+                                &mut self.houses,
+                                &self.trigger_runtime,
+                                &self.ext_modules,
                                 context.rules(),
                                 stable_id,
                                 &plan,

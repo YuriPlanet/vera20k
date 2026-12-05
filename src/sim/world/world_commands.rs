@@ -19,6 +19,8 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::spawn_move_flash;
 use crate::sim::ares_garrison::ares_respond_to_trench_redirect;
 use crate::sim::ares_tunnel::ares_tunnel_offers_unload;
+use crate::sim::building_power::set_building_offline;
+use crate::sim::building_power::set_building_online;
 use crate::sim::combat;
 #[cfg(test)]
 use crate::sim::command::COMMAND_RECORD_LEN;
@@ -322,7 +324,13 @@ impl Simulation {
                 }
                 ProductionEvent::Abandon | ProductionEvent::AbandonAll => {
                     let cancelled = production::cancel_production_notes(
-                        self,
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &mut self.interner,
+                        &mut self.production,
+                        &self.session,
+                        &mut self.lifecycle_outputs,
+                        &mut self.houses,
                         rules,
                         owner,
                         production::ProductionCancellation::Selected(selection),
@@ -1377,7 +1385,13 @@ impl Simulation {
                     .object_type(*type_id, rules)
                     .is_some_and(|object| object.naval);
                 let cancelled = production::cancel_production_notes(
-                    self,
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &mut self.interner,
+                    &mut self.production,
+                    &self.session,
+                    &mut self.lifecycle_outputs,
+                    &mut self.houses,
                     rules,
                     command_owner,
                     crate::sim::production::ProductionCancellation::Type {
@@ -1572,9 +1586,35 @@ impl Simulation {
                     return Err(CommandRefusal::Other);
                 }
                 let turned = if *on {
-                    self.set_building_online(*entity_id, rules)
+                    set_building_online(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &mut self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_outputs,
+                        &mut self.lighting_sources,
+                        &mut self.houses,
+                        &self.map,
+                        &mut self.power_states,
+                        *entity_id,
+                        rules,
+                    )
                 } else {
-                    self.set_building_offline(*entity_id, rules)
+                    set_building_offline(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &mut self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_outputs,
+                        &mut self.lighting_sources,
+                        &mut self.houses,
+                        &self.map,
+                        &mut self.power_states,
+                        *entity_id,
+                        rules,
+                    )
                 };
                 if turned {
                     self.apply_call_follow_ups(rules, frame_effects);

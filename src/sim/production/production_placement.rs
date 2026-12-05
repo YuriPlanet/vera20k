@@ -546,7 +546,19 @@ pub(crate) fn place_production_with_overlays<'k>(
             // HousePlace4FB663 forwards it after terminal mobile failure; a
             // matching finished object refunds its whole Cost_Of and may
             // start a successor.
-            if super::cancel_production_notes(sim, rules, owner_id, cancellation, false) {
+            if super::cancel_production_notes(
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &mut sim.interner,
+                &mut sim.production,
+                &sim.session,
+                &mut sim.lifecycle_outputs,
+                &mut sim.houses,
+                rules,
+                owner_id,
+                cancellation,
+                false,
+            ) {
                 sim.apply_call_follow_ups(rules, effects);
             }
         }
@@ -860,7 +872,19 @@ pub(crate) fn place_production_with_overlays<'k>(
     );
     let (abandon_owner, abandon) =
         held.abandon_after_placement(selection.expect("tactical PLACE has a selector"));
-    if super::cancel_production_notes(sim, rules, abandon_owner, abandon, false) {
+    if super::cancel_production_notes(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &mut sim.interner,
+        &mut sim.production,
+        &sim.session,
+        &mut sim.lifecycle_outputs,
+        &mut sim.houses,
+        rules,
+        abandon_owner,
+        abandon,
+        false,
+    ) {
         sim.apply_call_follow_ups(rules, effects);
     }
     // `0x004FB2CC..0x004FB314`: BuildingSlam follows every successful

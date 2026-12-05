@@ -28,6 +28,8 @@ use crate::sim::base_plan::pack_base_plan_cell;
 use crate::sim::base_plan_generation::{preflight_recalc, recalc_base_plan};
 use crate::sim::bomb::transfer_ivan_bomb;
 use crate::sim::building_art::finish_authored_building_enable;
+use crate::sim::building_power::set_building_offline;
+use crate::sim::building_power::set_building_online;
 use crate::sim::building_upgrades::try_install_building_upgrade;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -863,11 +865,37 @@ impl Simulation {
                         );
                     }
                     if map_ent.structure_online {
-                        if self.set_building_online(stable_id, rules) {
+                        if set_building_online(
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.session,
+                            &mut self.fog,
+                            &self.house_alliances,
+                            &mut self.lifecycle_outputs,
+                            &mut self.lighting_sources,
+                            &mut self.houses,
+                            &self.map,
+                            &mut self.power_states,
+                            stable_id,
+                            rules,
+                        ) {
                             self.apply_call_follow_ups(rules, &mut FrameEffects::default());
                         }
                     } else {
-                        if self.set_building_offline(stable_id, rules) {
+                        if set_building_offline(
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.session,
+                            &mut self.fog,
+                            &self.house_alliances,
+                            &mut self.lifecycle_outputs,
+                            &mut self.lighting_sources,
+                            &mut self.houses,
+                            &self.map,
+                            &mut self.power_states,
+                            stable_id,
+                            rules,
+                        ) {
                             self.apply_call_follow_ups(rules, &mut FrameEffects::default());
                         }
                         if map_ent.structure_columns.derelict

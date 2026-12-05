@@ -15,6 +15,7 @@ use crate::sim::projectile::{ProjectileDetonation, ProjectilePayload, Projectile
 use crate::sim::rng::SimRng;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::ObjectSubstrate;
+#[cfg(all(test, tests_sim_combat_a_c))]
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
 
@@ -27,29 +28,40 @@ use crate::sim::world::WorldMap;
     feature = "phobos",
     expect(dead_code, reason = "Phobos owns Airburst=")
 )]
-pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDetonation) {
+pub(super) fn emit(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    alliances: &HouseAlliances,
+    projectiles: &ProjectileStore,
+    map: &WorldMap,
+    rules: &RuleSet,
+    detonation: &ProjectileDetonation,
+) {
     if rules.ares() {
         ares_emit(
-            &mut world.substrate,
-            &mut world.interner,
-            &world.terrain_objects,
-            &mut world.scenario_rng,
-            &mut world.native_unique_ids,
-            &world.house_alliances,
-            &world.projectiles,
-            &world.map,
+            substrate,
+            interner,
+            terrain_objects,
+            rng,
+            native_unique_ids_slot,
+            alliances,
+            projectiles,
+            map,
             rules,
             detonation,
         );
     } else {
         stock_emit(
-            &mut world.substrate,
-            &mut world.interner,
-            &world.terrain_objects,
-            &mut world.scenario_rng,
-            &mut world.native_unique_ids,
-            &world.projectiles,
-            &world.map,
+            substrate,
+            interner,
+            terrain_objects,
+            rng,
+            native_unique_ids_slot,
+            projectiles,
+            map,
             rules,
             detonation,
         );

@@ -86,6 +86,7 @@ use crate::sim::world::refresh_object_sight;
 use crate::sim::world::refresh_object_sight_border;
 use crate::sim::world::represented_player_maps;
 use crate::sim::world::techno_discovered_by_viewer;
+use crate::sim::world::unit_arrival_ice_start;
 use crate::sim::world::world_orders::house_is_human_player;
 use crate::sim::world::{
     FrameAdvanceError, FrameEffects, SimSoundEvent, Simulation, UninitContext,
@@ -651,7 +652,17 @@ impl Simulation {
         // the ice it arrives on (docs/en/ts-ice.md).
         // Test composite: `Simulation::unit_arrival_ice`.
         if reason == PerCellReason::Arrival
-            && let Some(ice) = self.unit_arrival_ice_start(id, rules)
+            && let Some(ice) = unit_arrival_ice_start(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &mut self.scenario_rng,
+                &mut self.sound_events,
+                &mut self.map,
+                self.session.binary_frame(),
+                id,
+                rules,
+            )
         {
             self.apply_call_follow_ups(rules, effects);
             if ice.broke() {

@@ -134,6 +134,8 @@ use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::trigger_play_anim_at_cell;
+use crate::sim::building_power::set_building_offline;
+use crate::sim::building_power::set_building_online;
 use crate::sim::combat::{RAD_NO_ATTACKER, TargetKind};
 use crate::sim::components::DriveCoord;
 use crate::sim::ext_modules::held::destroy_held_anim;
@@ -1964,16 +1966,44 @@ impl Run<'_, '_, '_, '_> {
                 self.ctx.frame_effects,
             ),
             61 if building => {
-                let turned = self.sim.set_building_offline(id, rules);
+                let turned = set_building_offline(
+                    &mut self.sim.substrate,
+                    &self.sim.interner,
+                    &self.sim.session,
+                    &mut self.sim.fog,
+                    &self.sim.house_alliances,
+                    &mut self.sim.lifecycle_outputs,
+                    &mut self.sim.lighting_sources,
+                    &mut self.sim.houses,
+                    &self.sim.map,
+                    &mut self.sim.power_states,
+                    id,
+                    rules,
+                );
                 if turned {
-                    self.sim.apply_call_follow_ups(rules, self.ctx.frame_effects);
+                    self.sim
+                        .apply_call_follow_ups(rules, self.ctx.frame_effects);
                 }
                 turned
             }
             62 if building => {
-                let turned = self.sim.set_building_online(id, rules);
+                let turned = set_building_online(
+                    &mut self.sim.substrate,
+                    &self.sim.interner,
+                    &self.sim.session,
+                    &mut self.sim.fog,
+                    &self.sim.house_alliances,
+                    &mut self.sim.lifecycle_outputs,
+                    &mut self.sim.lighting_sources,
+                    &mut self.sim.houses,
+                    &self.sim.map,
+                    &mut self.sim.power_states,
+                    id,
+                    rules,
+                );
                 if turned {
-                    self.sim.apply_call_follow_ups(rules, self.ctx.frame_effects);
+                    self.sim
+                        .apply_call_follow_ups(rules, self.ctx.frame_effects);
                 }
                 turned
             }

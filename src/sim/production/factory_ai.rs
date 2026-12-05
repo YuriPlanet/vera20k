@@ -319,7 +319,13 @@ fn exit_finished_object(
                 // Give up this failed order as a player can. Another shore
                 // may become usable as the commander's base expands.
                 if super::cancel_production_notes(
-                    sim,
+                    &sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &mut sim.interner,
+                    &mut sim.production,
+                    &sim.session,
+                    &mut sim.lifecycle_outputs,
+                    &mut sim.houses,
                     rules,
                     owner,
                     ProductionCancellation::Category(category),

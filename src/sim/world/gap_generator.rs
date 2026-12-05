@@ -11,6 +11,7 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::power_system::PowerStates;
+use crate::sim::powered_unit::powered_center_edge;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::sensor_lifecycle::update_ares_sensor_array;
 use crate::sim::superweapon::SuperWeapons;
@@ -462,7 +463,30 @@ impl Simulation {
         };
         // The dispatcher opens with its `PowersUnit=` arms
         // (`sim::powered_unit`).
-        self.powered_center_edge(id, operational, rules);
+        powered_center_edge(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &mut self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            operational,
+            rules,
+        );
         self.apply_call_follow_ups(rules, frame_effects);
         // Ares hook4549F8 (10016E30) updates a sensor array on the on edge
         // right after that arm.

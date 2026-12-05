@@ -812,9 +812,35 @@ impl Simulation {
                         )
                     {
                         let turned = if online {
-                            self.set_building_online(id, rules)
+                            set_building_online(
+                                &mut self.substrate,
+                                &self.interner,
+                                &self.session,
+                                &mut self.fog,
+                                &self.house_alliances,
+                                &mut self.lifecycle_outputs,
+                                &mut self.lighting_sources,
+                                &mut self.houses,
+                                &self.map,
+                                &mut self.power_states,
+                                id,
+                                rules,
+                            )
                         } else {
-                            self.set_building_offline(id, rules)
+                            set_building_offline(
+                                &mut self.substrate,
+                                &self.interner,
+                                &self.session,
+                                &mut self.fog,
+                                &self.house_alliances,
+                                &mut self.lifecycle_outputs,
+                                &mut self.lighting_sources,
+                                &mut self.houses,
+                                &self.map,
+                                &mut self.power_states,
+                                id,
+                                rules,
+                            )
                         };
                         if turned {
                             self.apply_call_follow_ups(rules, frame_effects);
@@ -2619,6 +2645,8 @@ impl Simulation {
 
 #[cfg(test)]
 use super::TagEventInput;
+use crate::sim::building_power::set_building_offline;
+use crate::sim::building_power::set_building_online;
 
 #[cfg(test)]
 impl Simulation {

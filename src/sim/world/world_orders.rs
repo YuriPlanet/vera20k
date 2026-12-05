@@ -12,6 +12,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::carryall_tote_action;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_tunnel::ares_tunnel_type;
+use crate::sim::building_power::set_building_online;
 use crate::sim::c4_plant::infantry_per_cell_sabotage;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat;
@@ -3357,7 +3358,20 @@ impl Simulation {
                             .entities
                             .get(building_id)
                             .is_some_and(|building| building.owner() == capture_owner)
-                        && self.set_building_online(building_id, rules)
+                        && set_building_online(
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.session,
+                            &mut self.fog,
+                            &self.house_alliances,
+                            &mut self.lifecycle_outputs,
+                            &mut self.lighting_sources,
+                            &mut self.houses,
+                            &self.map,
+                            &mut self.power_states,
+                            building_id,
+                            rules,
+                        )
                     {
                         self.apply_call_follow_ups(rules, context.effects());
                     }

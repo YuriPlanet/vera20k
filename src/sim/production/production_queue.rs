@@ -45,6 +45,8 @@ use crate::sim::world::control_projection;
 use crate::sim::world::encode_place_mobile_record;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::house_return_cell;
+use crate::sim::world::lifecycle::begin_mark_entity_put;
+use crate::sim::world::lifecycle::mark_building_cell_put;
 use crate::sim::world::lifecycle::unmark_entity_remove;
 
 /// `owner`'s Available_Money, by house name; 0 for a house that does not
@@ -809,11 +811,39 @@ fn exit_land(
             &sim.interner,
         );
         // Test composite: `Simulation::mark_entity_put`.
-        if let crate::sim::world::lifecycle::MarkPut::Building(put) =
-            sim.begin_mark_entity_put(spawned, context.reborrow())
-        {
+        if let crate::sim::world::lifecycle::MarkPut::Building(put) = begin_mark_entity_put(
+            sim.playfield_bounds(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.object_placement_scope,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            spawned,
+            context.reborrow(),
+        ) {
             for index in 0..put.linked_cell_count() {
-                sim.mark_building_cell_put(spawned, &put, index, context.reborrow());
+                mark_building_cell_put(
+                    &mut sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.object_placement_scope,
+                    &sim.fog,
+                    &mut sim.houses,
+                    &sim.map,
+                    &mut sim.power_states,
+                    &sim.trigger_runtime,
+                    spawned,
+                    &put,
+                    index,
+                    context.reborrow(),
+                );
                 sim.apply_call_follow_ups(context.rules(), context.effects());
             }
             let _ = sim.finish_building_put(spawned, put, context);

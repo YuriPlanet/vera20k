@@ -136,7 +136,7 @@ pub(super) fn facing_eighth(facing: u16) -> usize {
 }
 
 /// What an explosion's or unit arrival's ice chain ([`explosion_ice`],
-/// [`Simulation::unit_arrival_ice_start`]) leaves
+/// [`unit_arrival_ice_start`]) leaves
 /// for [`Simulation::finish_explosion_ice`]: its run, and whether the ice
 /// broke.
 #[must_use = "drain call follow-ups then call finish_explosion_ice"]
@@ -850,7 +850,7 @@ impl Simulation {
     /// does. Firestorm reaches no other case: its only unit at
     /// `IceBreakingWeight=` is a ground unit, and none that can leave Ice
     /// land reaches `IceCrackingWeight=`.
-    /// Test composite for [`Self::unit_arrival_ice_start`] + `begin_ice_sinking`
+    /// Test composite for [`unit_arrival_ice_start`] + `begin_ice_sinking`
     /// + [`Self::finish_explosion_ice`] (production DRAIN:
     /// `unit_per_cell_process`).
     #[cfg(any(test, feature = "test-support"))]
@@ -861,7 +861,17 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(ice) = self.unit_arrival_ice_start(id, rules) else {
+        let Some(ice) = unit_arrival_ice_start(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &mut self.scenario_rng,
+            &mut self.sound_events,
+            &mut self.map,
+            self.session.binary_frame(),
+            id,
+            rules,
+        ) else {
             return;
         };
         self.apply_call_follow_ups(rules, effects);
@@ -875,60 +885,66 @@ impl Simulation {
         }
         self.finish_explosion_ice(ice, rules, registry);
     }
+}
 
-    /// Firestorm 2.0 UnitClass::Per_Cell_Process 0x651890..0x651975, on
-    /// arrival after the mission promotion: cracks or breaks the ice tile at
-    /// `id`'s cell and leaves Break_Ice's occupant passes as notes for the
-    /// caller, which then drains, sinks `id` if broken, and finishes via
-    /// [`Self::finish_explosion_ice`].
-    pub(crate) fn unit_arrival_ice_start(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-    ) -> Option<ExplosionIce> {
-        let tiles = ice_tiles(self.map.resolved_terrain.as_ref())?;
-        let entity = self.substrate.entities.get(id)?;
-        let weight = self
-            .object_type(entity.type_ref(), rules)
-            .map(|object| object.weight)?;
-        let cell = (entity.position.rx(), entity.position.ry());
-        if !tiles.is_smoothed_family(ice_tile(
-            self.map.resolved_terrain.as_ref(),
-            (cell.0 as i16, cell.1 as i16),
-        )) {
-            return None;
-        }
-        let ice = &rules.general.ice;
-        let mut run = IceRun::new(tiles);
-        let broke = if weight >= ice.breaking_weight {
-            break_ice(
-                &self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &mut self.scenario_rng,
-                &mut self.map,
-                self.session.binary_frame(),
-                &mut run,
-                cell,
-                Some(id),
-            )
-        } else if weight >= ice.cracking_weight {
-            crack_ice(
-                &self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &mut self.scenario_rng,
-                &mut self.sound_events,
-                &mut self.map,
-                self.session.binary_frame(),
-                &mut run,
-                rules,
-                cell,
-                Some(id),
-            )
-        } else {
-            return None;
-        };
-        Some(ExplosionIce { run, broke })
+/// Firestorm 2.0 UnitClass::Per_Cell_Process 0x651890..0x651975, on
+/// arrival after the mission promotion: cracks or breaks the ice tile at
+/// `id`'s cell and leaves Break_Ice's occupant passes as notes for the
+/// caller, which then drains, sinks `id` if broken, and finishes via
+/// [`Self::finish_explosion_ice`].
+pub(crate) fn unit_arrival_ice_start(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    rng: &mut SimRng,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    map: &mut WorldMap,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<ExplosionIce> {
+    let tiles = ice_tiles(map.resolved_terrain.as_ref())?;
+    let entity = entities.get(id)?;
+    let weight = interner
+        .object_type(entity.type_ref(), rules)
+        .map(|object| object.weight)?;
+    let cell = (entity.position.rx(), entity.position.ry());
+    if !tiles.is_smoothed_family(ice_tile(
+        map.resolved_terrain.as_ref(),
+        (cell.0 as i16, cell.1 as i16),
+    )) {
+        return None;
     }
+    let ice = &rules.general.ice;
+    let mut run = IceRun::new(tiles);
+    let broke = if weight >= ice.breaking_weight {
+        break_ice(
+            entities,
+            call_follow_ups,
+            rng,
+            map,
+            binary_frame,
+            &mut run,
+            cell,
+            Some(id),
+        )
+    } else if weight >= ice.cracking_weight {
+        crack_ice(
+            entities,
+            call_follow_ups,
+            rng,
+            sounds,
+            map,
+            binary_frame,
+            &mut run,
+            rules,
+            cell,
+            Some(id),
+        )
+    } else {
+        return None;
+    };
+    Some(ExplosionIce { run, broke })
 }
 
 /// Firestorm 2.0 Explosion_Damage 0x4601b4..0x46024f, after the

@@ -535,7 +535,15 @@ fn click_fire(
         };
         // 10035130's draining arm calls SWTypeExt::Deactivate after the timer.
         if was_draining && !called_launch {
-            super::deactivate_ares_handler(sim, rules, owner, sw_type_id, sw, human);
+            super::deactivate_ares_handler(
+                &mut sim.substrate.call_follow_ups,
+                &mut sim.power_states,
+                rules,
+                owner,
+                sw_type_id,
+                sw,
+                human,
+            );
             sim.apply_call_follow_ups(rules, frame_effects);
         }
         if called_launch {
@@ -891,9 +899,32 @@ fn launch(
                 frame_effects,
             ),
             SuperWeaponKind::MultiMissile => {
-                if let Some(launch) =
-                    super::nuke::begin_ares_launch(sim, rules, owner, sw_type_id, sw, (rx, ry))
-                {
+                if let Some(launch) = super::nuke::begin_ares_launch(
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &sim.object_placement_scope,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.houses,
+                    &mut sim.map,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &sim.super_weapons,
+                    &mut sim.alpha_shapes,
+                    rules,
+                    owner,
+                    sw_type_id,
+                    sw,
+                    (rx, ry),
+                ) {
                     if launch.needs_drain {
                         sim.apply_call_follow_ups(rules, frame_effects);
                     }
@@ -1207,10 +1238,38 @@ fn launch(
         }
         SuperWeaponKind::IronCurtain => {
             // Test composite: `superweapon::iron_curtain::launch`.
-            if let Some(mut walk) =
-                super::iron_curtain::begin_launch(sim, rules, owner, rx, ry, sw_type_id)
-            {
-                while super::iron_curtain::step_launch(sim, &mut walk, rules) {
+            if let Some(mut walk) = super::iron_curtain::begin_launch(
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &sim.super_weapons,
+                &mut sim.alpha_shapes,
+                rules,
+                owner,
+                rx,
+                ry,
+                sw_type_id,
+            ) {
+                while super::iron_curtain::step_launch(
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.map,
+                    sim.session.binary_frame(),
+                    &mut walk,
+                    rules,
+                ) {
                     sim.apply_call_follow_ups(rules, frame_effects);
                 }
                 super::iron_curtain::finish_launch(&sim.interner, walk);
@@ -1499,11 +1558,33 @@ fn launch(
             return Some(LaunchRoute::Ares);
         }
         SuperWeaponKind::Protect => {
-            if let Some(launch) =
-                super::protect::begin_launch(sim, rules, owner, sw_type_id, sw, (rx, ry))
-            {
+            if let Some(launch) = super::protect::begin_launch(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                &mut sim.sound_events,
+                &sim.houses,
+                &sim.map,
+                &mut sim.power_states,
+                &mut sim.super_weapons,
+                sim.session.binary_frame(),
+                rules,
+                owner,
+                sw_type_id,
+                sw,
+                (rx, ry),
+            ) {
                 for &id in launch.targets() {
-                    if super::protect::step_target(sim, &launch, id, rules) {
+                    if super::protect::step_target(
+                        &mut sim.substrate,
+                        &mut sim.interner,
+                        &sim.house_alliances,
+                        &sim.map,
+                        sim.session.binary_frame(),
+                        &launch,
+                        id,
+                        rules,
+                    ) {
                         sim.apply_call_follow_ups(rules, frame_effects);
                     }
                 }
@@ -1596,7 +1677,8 @@ fn launch(
         }
         SuperWeaponKind::EMPulse => {
             if let Some(mut walk) = super::emp_pulse::begin_launch(
-                sim,
+                &mut sim.houses,
+                &sim.map,
                 rules,
                 owner,
                 sw_type_id,
@@ -1604,7 +1686,18 @@ fn launch(
                 (rx, ry),
                 overlay_registry.is_some(),
             ) {
-                while super::emp_pulse::step_launch(sim, &mut walk, rules, sw) {
+                while super::emp_pulse::step_launch(
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.session,
+                    &sim.houses,
+                    &sim.map,
+                    &sim.power_states,
+                    &sim.super_weapons,
+                    &mut walk,
+                    rules,
+                    sw,
+                ) {
                     sim.apply_call_follow_ups(rules, frame_effects);
                 }
             }

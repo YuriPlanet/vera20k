@@ -1717,11 +1717,39 @@ impl Simulation {
                     }
                 }
                 CallFollowUp::FactoryQueues { owner, category } => {
-                    crate::sim::production::queue_factory_update(self, rules, owner, category);
+                    crate::sim::production::queue_factory_update(
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &self.type_tech_levels,
+                        &mut self.production,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.houses,
+                        &self.power_states,
+                        &self.trigger_runtime,
+                        &self.ext_modules,
+                        rules,
+                        owner,
+                        category,
+                    );
                 }
                 CallFollowUp::FactoryQueueSingle { owner, category } => {
                     crate::sim::production::update_single_factory_queue(
-                        self, rules, owner, category,
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &self.type_tech_levels,
+                        &mut self.production,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.houses,
+                        &self.power_states,
+                        &self.trigger_runtime,
+                        &self.ext_modules,
+                        rules,
+                        owner,
+                        category,
                     );
                 }
                 CallFollowUp::UpdateFactoryQueueTail { owner, category } => {
@@ -1741,10 +1769,9 @@ impl Simulation {
                         .view(owner, category)
                         .is_some_and(|factory| factory.object.is_none() && factory.queue.is_empty())
                     {
-                        self.production
-                            .delete_factory(crate::sim::production::FactoryHolder::House(
-                                owner, category,
-                            ));
+                        self.production.delete_factory(
+                            crate::sim::production::FactoryHolder::House(owner, category),
+                        );
                     }
                 }
                 CallFollowUp::FinishHouseAbandon {
@@ -2227,11 +2254,26 @@ impl Simulation {
                         .with_effects(frame_effects),
                 ),
                 CallFollowUp::OwnedSupers { owner } => {
-                    if let Some(mut walk) =
-                        crate::sim::superweapon::begin_owned_supers_walk(self, rules, owner)
-                    {
+                    if let Some(mut walk) = crate::sim::superweapon::begin_owned_supers_walk(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.session,
+                        &self.houses,
+                        &self.power_states,
+                        &self.super_weapons,
+                        rules,
+                        owner,
+                    ) {
                         while crate::sim::superweapon::step_owned_supers_walk(
-                            self, &mut walk, rules,
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.session,
+                            &mut self.sound_events,
+                            &mut self.houses,
+                            &mut self.power_states,
+                            &mut self.super_weapons,
+                            &mut walk,
+                            rules,
                         ) {
                             self.apply_call_follow_ups(rules, frame_effects);
                         }

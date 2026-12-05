@@ -23,10 +23,16 @@
 
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
+use crate::sim::houses::Houses;
 use crate::sim::hunter_seeker::AttachedSuper;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
-use crate::sim::world::Simulation;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::emp_cannon_detonate_self;
 
 /// Cursor for `SW_EMPulse::Activate` (`0x100711C0`) over `owner`'s buildings
@@ -50,7 +56,8 @@ pub(super) struct EmpPulseLaunch {
 /// SW_EMPulse::Activate (`0x100711C0`) opening for `owner`'s Super of `sw` at
 /// `cell`: aims cannons and snapshots `Owner->Buildings` for [`step_launch`].
 pub(super) fn begin_launch(
-    sim: &mut Simulation,
+    houses: &mut Houses,
+    map: &WorldMap,
     rules: &RuleSet,
     owner: InternedId,
     sw_type_id: InternedId,
@@ -61,14 +68,13 @@ pub(super) fn begin_launch(
     let emp = rules
         .super_weapon_metadata(&sw.id)
         .map(|metadata| metadata.launch().emp_pulse())?;
-    if let Some(house) = sim.houses.get_mut(&owner) {
+    if let Some(house) = houses.get_mut(&owner) {
         house.aim_emp_cannons(cell);
     }
     let count = usize::try_from(emp.max_count).unwrap_or(usize::MAX);
     let ignore_range = emp.linked || emp.target_self;
     let target = (i32::from(cell.0), i32::from(cell.1));
-    let super_target = sim
-        .map
+    let super_target = map
         .resolved_terrain
         .as_ref()
         .and_then(|terrain| terrain.cell(cell.0, cell.1))
@@ -78,8 +84,7 @@ pub(super) fn begin_launch(
         .map_or(-1, |index| index as i32);
     // A copy, as the launch began: a cannon that fires at itself detonates
     // through the whole simulation, which can destroy listed buildings.
-    let buildings = sim
-        .houses
+    let buildings = houses
         .get(&owner)
         .map(|house| house.base_projection().buildings().to_vec())
         .unwrap_or_default();
@@ -103,7 +108,13 @@ pub(super) fn begin_launch(
 /// `EMPulse.TargetSelf` blast so the caller drains follow-ups before checking
 /// the next building. Returns `false` once done.
 pub(super) fn step_launch(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    map: &WorldMap,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
     walk: &mut EmpPulseLaunch,
     rules: &RuleSet,
     sw: &SuperWeaponType,
@@ -115,13 +126,13 @@ pub(super) fn step_launch(
         walk.next_index += 1;
         // The walk asks each building as it reaches it.
         let Some(site) = super::targeting::launch_site(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.session,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            &sim.power_states,
-            &sim.super_weapons,
+            &substrate.entities,
+            interner,
+            session,
+            houses,
+            map.resolved_terrain.as_ref(),
+            power_states,
+            super_weapons,
             rules,
             walk.owner,
             sw,
@@ -141,17 +152,17 @@ pub(super) fn step_launch(
         if walk.target_self {
             // Each blast lands before the walk asks the next building.
             emp_cannon_detonate_self(
-                &sim.substrate.entities,
-                &mut sim.substrate.call_follow_ups,
-                &mut sim.interner,
-                &sim.map,
+                &substrate.entities,
+                &mut substrate.call_follow_ups,
+                interner,
+                map,
                 id,
                 rules,
                 walk.overlays_present,
             );
             return true;
         }
-        if let Some(building) = sim.substrate.entities.get_mut(id) {
+        if let Some(building) = substrate.entities.get_mut(id) {
             building.attach_ares_super_target(
                 AttachedSuper {
                     owner: walk.owner,
@@ -164,11 +175,11 @@ pub(super) fn step_launch(
                 .set_building_firing_super_weapon(walk.firing_type);
         }
         crate::sim::world::queue_and_commence(
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
+            substrate,
+            interner,
+            houses,
+            map.resolved_terrain.as_ref(),
+            session.binary_frame(),
             id,
             MissionType::Missile,
             rules,

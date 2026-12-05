@@ -38,6 +38,8 @@ use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
 use crate::sim::world::object_sound::object_sound_conceal;
 use crate::sim::world::shroud_refresh::release_object_sight_with_context;
 use crate::sim::world::shroud_refresh::rereveal_sight_to_current_house;
+use crate::sim::world::sim_house_ownership::begin_house_removed_from_game;
+use crate::sim::world::sim_house_ownership::finish_house_removed_from_game;
 use crate::sim::world::sim_house_ownership::remove_house_self_heal;
 use crate::sim::world::turret_rotate_sound::turret_rotate_sound_limbo;
 use crate::sim::world::world_commands::object_deselect;
@@ -217,14 +219,25 @@ impl Simulation {
             );
             self.apply_call_follow_ups(context.rules(), context.effects());
             if let Some(plan) = crate::sim::production::plan_building_production_detach(
-                self,
+                &self.substrate.entities,
+                &self.interner,
                 context.rules(),
                 stable_id,
             ) {
                 for &category in plan.categories() {
                     if let Some((prior, cancelled)) =
                         crate::sim::production::detach_building_category_cancel(
-                            self,
+                            &mut self.substrate.entities,
+                            &mut self.substrate.call_follow_ups,
+                            &mut self.interner,
+                            &self.type_tech_levels,
+                            &mut self.production,
+                            &self.session,
+                            &self.debug_tools,
+                            &mut self.lifecycle_outputs,
+                            &mut self.houses,
+                            &self.trigger_runtime,
+                            &self.ext_modules,
                             context.rules(),
                             stable_id,
                             &plan,
@@ -918,11 +931,19 @@ impl Simulation {
                 &mut self.houses,
                 stable_id,
             );
-            if let Some((owner, structure)) =
-                self.begin_house_removed_from_game(stable_id, context.rules())
-            {
+            if let Some((owner, structure)) = begin_house_removed_from_game(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &mut self.houses,
+                stable_id,
+                context.rules(),
+            ) {
                 self.apply_call_follow_ups(context.rules(), context.effects());
-                self.finish_house_removed_from_game(
+                finish_house_removed_from_game(
+                    &mut self.substrate.entities,
+                    &mut self.houses,
+                    &mut self.power_states,
                     stable_id,
                     owner,
                     structure,
@@ -1163,7 +1184,22 @@ impl Simulation {
                 ))
             })
         {
-            crate::sim::production::queue_factory_update(self, rules, owner, category);
+            crate::sim::production::queue_factory_update(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.type_tech_levels,
+                &mut self.production,
+                &self.session,
+                &self.debug_tools,
+                &mut self.houses,
+                &self.power_states,
+                &self.trigger_runtime,
+                &self.ext_modules,
+                rules,
+                owner,
+                category,
+            );
             self.apply_call_follow_ups(rules, context.effects());
         }
         outcome

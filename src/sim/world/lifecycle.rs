@@ -57,15 +57,17 @@ pub(in crate::sim::world) use logic_objects::register_spotlight_logic;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use logic_objects::register_terrain_object;
 pub(crate) use logic_objects::register_wave;
-pub(crate) use placement::MarkPut;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use logic_objects::reveal_particle_system;
 pub(crate) use logic_objects::reveal_voxel_anim;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use logic_objects::unregister_live_object;
 pub(crate) use logic_objects::unregister_non_entity_object;
+pub(crate) use placement::MarkPut;
 pub(crate) use placement::base_reservation_house_index;
+pub(crate) use placement::begin_mark_entity_put;
 pub(crate) use placement::drop_as_bomb;
+pub(crate) use placement::mark_building_cell_put;
 pub(crate) use placement::mark_entity_put_leaving_discovery;
 pub(crate) use placement::unmark_entity_remove;
 pub(in crate::sim::world) use pointer_expiry::announce_detach_all;

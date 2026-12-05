@@ -63,6 +63,7 @@ use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileNukeImpact;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
@@ -77,11 +78,11 @@ use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::launch_nuke_payload_at_cell;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
-use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// The rest of a `NUKE` warhead's impact in `BulletClass::AI`
 /// (`0x00467E87..0x00467F36`), the bullet on its clamped Location:
@@ -726,22 +727,39 @@ pub(super) struct AresNukeLaunch {
 }
 
 pub(super) fn begin_ares_launch(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     owner: InternedId,
     sw_type_id: InternedId,
     sw: &SuperWeaponType,
     cell: (u16, u16),
 ) -> Option<AresNukeLaunch> {
-    if !super::is_charged(&sim.super_weapons, owner, sw_type_id) {
+    if !super::is_charged(super_weapons, owner, sw_type_id) {
         return None;
     }
     let metadata = rules.super_weapon_metadata(&sw.id)?;
     let nuke = metadata.launch().nuke();
-    let [x, y, z] = super::deck_coords(sim.map.resolved_terrain.as_ref(), cell);
+    let [x, y, z] = super::deck_coords(map.resolved_terrain.as_ref(), cell);
     let target = crate::sim::components::DriveCoord { x, y, z };
-    let one_time_grant = sim
-        .super_weapons
+    let one_time_grant = super_weapons
         .get(&owner)
         .and_then(|weapons| weapons.get(&sw_type_id))
         .is_some_and(|instance| instance.is_active && instance.one_time);
@@ -750,44 +768,44 @@ pub(super) fn begin_ares_launch(
     if !one_time_grant && nuke.silo_launch {
         let range = metadata.targeting().range();
         let silo = super::targeting::launch_sites(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.session,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            &sim.power_states,
-            &sim.super_weapons,
+            &substrate.entities,
+            interner,
+            session,
+            houses,
+            map.resolved_terrain.as_ref(),
+            power_states,
+            super_weapons,
             rules,
             owner,
             sw,
         )
         .into_iter()
         .find(|(id, site)| {
-            sim.substrate
+            substrate
                 .entities
                 .get(*id)
-                .and_then(|building| sim.object_type(building.type_ref(), rules))
+                .and_then(|building| interner.object_type(building.type_ref(), rules))
                 .is_some_and(|object| object.nuke_silo)
                 && site.admits((i32::from(cell.0), i32::from(cell.1)), range)
         })
         .map(|(id, _)| id);
         if let (Some(silo), Some(index)) = (silo, rules.super_weapon_index(&sw.id)) {
-            if let Some(entity) = sim.substrate.entities.get_mut(silo) {
+            if let Some(entity) = substrate.entities.get_mut(silo) {
                 entity
                     .mission_leaf
                     .set_building_firing_super_weapon(index as i32);
             }
             crate::sim::world::queue_and_commence(
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                sim.session.binary_frame(),
+                substrate,
+                interner,
+                houses,
+                map.resolved_terrain.as_ref(),
+                session.binary_frame(),
                 silo,
                 MissionType::Missile,
                 rules,
             );
-            if let Some(house) = sim.houses.get_mut(&owner) {
+            if let Some(house) = houses.get_mut(&owner) {
                 house.set_nuke_target(cell);
             }
             fired = true;
@@ -795,22 +813,22 @@ pub(super) fn begin_ares_launch(
     }
     if !fired && let Some((weapon, warhead, damage)) = ares_payload_hit(rules, sw) {
         fired = drop_payload(
-            &mut sim.substrate,
-            &mut sim.interner,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &sim.object_placement_scope,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.map,
-            &mut sim.dirty_cells,
-            &mut sim.alpha_shapes,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            object_placement_scope,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            map,
+            dirty_cells,
+            alpha_shapes,
             rules,
             owner,
             sw_type_id,
