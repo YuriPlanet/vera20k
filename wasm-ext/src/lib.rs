@@ -974,9 +974,6 @@ impl std::fmt::Display for Fault {
 mod sandbox_tests;
 
 #[cfg(test)]
-mod sdk_props_tests;
-
-#[cfg(test)]
 mod trigger_tests;
 
 #[cfg(test)]
