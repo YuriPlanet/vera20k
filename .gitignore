@@ -53,9 +53,8 @@ Thumbs.db
 !/docs/en/
 !/docs/_config.yml
 !/docs/index.md
-!/docs/review-state.json
-!/docs/translation-baseline.json
-!/docs/atlas-data.json
+!/docs/atlas/
+# The Atlas's old address, now a redirect to atlas/.
 !/docs/docs-atlas.html
 !/docs/examples/
 !/docs/readme/
@@ -66,10 +65,6 @@ Thumbs.db
 !/docs/th/
 !/docs/tr/
 !/docs/zh-CN/
-!/docs/atlas-content/
-!/docs/atlas-content/**
-!/docs/atlas-search.json
-!/docs/atlas-search.*.json
 !/docs/images/
 !/docs/images/**
 

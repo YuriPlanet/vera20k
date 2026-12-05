@@ -167,7 +167,7 @@ OpenRA, XCC Mixer, ModEnc 위키, Project Perfect Mod, EA가 GPL로 공개한 Co
 
 ## 문서
 
-- [문서 아틀라스](https://yuriplanet.github.io/vera20k/docs-atlas.html): 브라우저에서 게임플레이, 확장, 빌드, 규칙, 인터페이스, 멀티플레이어 등 주제별로 모든 문서를 찾아보세요.
+- [문서 아틀라스](https://yuriplanet.github.io/vera20k/atlas/): 브라우저에서 게임플레이, 확장, 빌드, 규칙, 인터페이스, 멀티플레이어 등 주제별로 모든 문서를 찾아보세요.
 - [WebAssembly 미리보기](../en/wasm.md): 브라우저에서 실행되는 싱글플레이 빌드(선택 사항).
 - [모드 제작 가이드](../en/modding.md): 모드로 할 수 있는 일과 없는 일, 그리고 VERA20K가 원작과 어떻게 다른지.
 - [INI 프로필](../en/ini-roots.md): 규칙, 아트, AI 파일 선택.

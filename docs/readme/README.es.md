@@ -189,7 +189,7 @@ This product includes software developed by the [Phobos Developers](../en/phobos
 
 ## Documentación
 
-- [Atlas de documentación](https://yuriplanet.github.io/vera20k/docs-atlas.html): explora toda la documentación en el navegador por tema: jugabilidad, extensiones, compilación, reglas, interfaz y multijugador.
+- [Atlas de documentación](https://yuriplanet.github.io/vera20k/atlas/): explora toda la documentación en el navegador por tema: jugabilidad, extensiones, compilación, reglas, interfaz y multijugador.
 - [Vista previa en WebAssembly](../en/wasm.md): una compilación opcional para un jugador que se ejecuta en el navegador.
 - [Guía de modding](../en/modding.md): qué pueden hacer los mods y qué no, y en qué se diferencia VERA20K del juego original.
 - [Perfiles INI](../en/ini-roots.md): elegir los archivos de reglas, arte e IA.
