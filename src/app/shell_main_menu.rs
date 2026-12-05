@@ -1284,7 +1284,7 @@ impl App {
     /// What the dialog's controls did: its cues and preview events, then a
     /// parent result or Check for Updates; profile and audio authority remain
     /// in their owners.
-    fn dispatch_launcher_options_output(
+    pub(crate) fn dispatch_launcher_options_output(
         state: &mut AppState,
         mut dialog: crate::ui::main_menu_dialogs::OptionsDialogState,
     ) {
@@ -1519,43 +1519,6 @@ impl App {
             LauncherParentResult::Back,
             Some(opened),
         );
-    }
-
-    /// Close an open dropdown on the launcher Options page with its close cue.
-    pub(crate) fn close_launcher_options_list(state: &mut AppState) -> bool {
-        if !state
-            .frontend
-            .options_dialog
-            .as_ref()
-            .is_some_and(|dialog| dialog.shell_list_open())
-        {
-            return false;
-        }
-        let Some(mut dialog) = state.frontend.options_dialog.take() else {
-            return false;
-        };
-        let closed = dialog.shell_close_list();
-        Self::dispatch_launcher_options_output(state, dialog);
-        closed
-    }
-
-    pub(crate) fn handle_launcher_options_wheel(state: &mut AppState, lines: f32) {
-        let Some(mut dialog) = state.frontend.options_dialog.take() else {
-            return;
-        };
-        let (x, y) = (
-            state.match_state.input.cursor_x as i32,
-            state.match_state.input.cursor_y as i32,
-        );
-        let layout = shell_layout::launcher_options_layout(
-            &state.platform,
-            &state.renderer,
-            &state.frontend.screen,
-            &state.settings,
-            dialog.category(),
-        );
-        dialog.shell_mouse_wheel(lines, x, y, &layout);
-        Self::dispatch_launcher_options_output(state, dialog);
     }
 
     pub(crate) fn handle_launcher_options_mouse(state: &mut AppState, down: Option<bool>) {
