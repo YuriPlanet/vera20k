@@ -243,6 +243,12 @@ pub struct BrainTuning {
     /// island starts, expands with a second MCV to rich remote ore fields, and
     /// places new Refineries and Naval Yards at the best Construction Yard.
     pub expand_bases: bool,
+    /// Coordinates multi-prong flank wings, adaptive siege production and
+    /// standoff (including Siege Chopper deployment and Floating Disc power
+    /// drain), commander Iron Curtain / Chronosphere launches, Allied Spy
+    /// infiltration, C4 sabotage, synced airstrikes, and defense-routed
+    /// harvester hunts.
+    pub multi_tactics: bool,
     /// For test opponents: the unit types (names) it builds, where a
     /// factory can build one of them; else what the fight model picks.
     /// Empty: no such limit.
@@ -313,6 +319,7 @@ impl Default for BrainTuning {
             group_forces: true,
             smart_macro: true,
             expand_bases: true,
+            multi_tactics: false,
             favor_units: Vec::new(),
             turtle: false,
         }
@@ -385,6 +392,7 @@ impl BrainTuning {
             group_forces: section.read_bool("GroupForces", default.group_forces),
             smart_macro: section.read_bool("SmartMacro", default.smart_macro),
             expand_bases: section.read_bool("ExpandBases", default.expand_bases),
+            multi_tactics: section.read_bool("MultiTactics", default.multi_tactics),
             favor_units: section
                 .read_list("FavorUnits", 512)
                 .map(|names| {

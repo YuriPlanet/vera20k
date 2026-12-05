@@ -13,9 +13,9 @@
 
 # VERA20K
 
-VERA20K ist eine von der Community getragene Neuimplementierung der ursprünglichen Engine,
-`gamemd.exe`. Bring deine eigene Kopie von Red Alert 2: Yuri's Revenge mit, um zu
-entwickeln oder zu spielen.
+VERA20K ist eine von der Community getragene Open-Source-Neuimplementierung der Engine von
+Red Alert 2: Yuri's Revenge in Rust. Bring deine eigene Kopie des Spiels mit, um zu entwickeln
+oder zu spielen.
 
 VERA20K wird von Spielern für Spieler gemacht, und die Spieler haben das letzte Wort, wohin sich
 das Projekt entwickelt.
@@ -92,8 +92,9 @@ Das Spiel sollte jetzt starten. Viel Spaß beim Entwickeln und Testen!
 
 ## So arbeiten wir
 
-Der Großteil des Codes wird von KI-Programmieragenten geschrieben. Sie untersuchen die
-ursprüngliche Engine mit Ghidra, übertragen dann ihr Verhalten nach Rust und prüfen es mit
+Mitwirkende entwickeln und pflegen VERA20K mithilfe von KI-Programmieragenten unter menschlicher
+Leitung und Prüfung. Wir untersuchen, wie sich das Originalspiel verhält, implementieren kompatible
+Spielmechaniken und Dateiformate in Rust neu und prüfen die Kompatibilität mit
 [Vergleichswerkzeugen](tools/native_oracle.md) und Spieltests. Die Agenten folgen
 [AGENTS.md](AGENTS.md).
 
@@ -175,17 +176,24 @@ des Quellcodes von Command & Conquer und Red Alert unter der GPL, World-Altering
 Final Alert, YRpp, Ares, Phobos und viele andere.
 
 Copyright © 2026 Halvor Nikolai Rusten und die Mitwirkenden an VERA20K.
-Lizenziert unter der [GPLv3](LICENSE-GPL) mit [zusätzlichen Bedingungen](LEGAL.md#additional-terms).
-Die Spieldateien für Red Alert 2: Yuri's Revenge
-stammen aus deiner eigenen Installation.
-Command & Conquer und Red Alert sind Marken von Electronic Arts Inc. Die Screenshots und das
-App-Symbol, der rote Stern aus Red Alert 2, zeigen Spielgrafiken, die Electronic Arts gehören.
-VERA20K steht in keiner Verbindung zu Electronic Arts und wird nicht von Electronic Arts
-unterstützt.
+VERA20K ist eine unabhängige Rust-Neuimplementierung für die Kompatibilität mit den
+Originaldateien von Red Alert 2: Yuri's Revenge. Es werden weder `gamemd.exe` noch andere
+Originaldateien von Yuri's Revenge verteilt. Der Quellcode von VERA20K steht unter der
+[GPLv3](LICENSE-GPL) mit [zusätzlichen Bedingungen](LEGAL.md#additional-terms), soweit anwendbar
+(siehe [LEGAL.md](LEGAL.md)). Das Projekt enthält außerdem Open-Source-Komponenten Dritter unter
+ihren jeweiligen Lizenzen, einschließlich der unten genannten.
+
+Die Spieldateien für Red Alert 2: Yuri's Revenge stammen aus deiner eigenen Installation.
+Command & Conquer und Red Alert sind Marken von Electronic Arts Inc. Die Dateien der Kaufversion
+bleiben Eigentum von Electronic Arts, und die Screenshots sowie das App-Symbol (der rote Stern aus
+Red Alert 2) zeigen Spielgrafiken, die Electronic Arts gehören. VERA20K steht in keiner Verbindung
+zu Electronic Arts und wird nicht von Electronic Arts unterstützt.
 
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
 This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
+
+This product includes software developed by the [Kratos Authors](docs/en/kratos.md#original-project-and-authors).
 
 **Lies den [rechtlichen Hinweis](LEGAL.md), bevor du VERA20K weitergibst, verkaufst oder forkst.**
 
