@@ -808,7 +808,19 @@ impl SkirmishCapture {
         // moves one player even when its delta spans several lines.
         let zoom = state.match_state.input.zoom_target;
         for (lines, expected) in [(-3.0, 1), (0.0, 1), (1.0, 0)] {
-            chrome_input::replay_observer_wheel(&state.platform, &state.renderer, &state.diag, &state.frontend, &mut state.match_state, &state.shell_rules, &state.process_assets, &state.strings, &mut state.audio, &state.settings, lines);
+            chrome_input::scroll_sidebar(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                &mut state.match_state,
+                &state.shell_rules,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio,
+                &state.settings,
+                chrome_input::SidebarScroll::ObserverWheel(lines),
+            );
             let view = current_sidebar_view(&state.match_state.match_presentation)
                 .context("replay sidebar after using the wheel")?;
             ensure!(

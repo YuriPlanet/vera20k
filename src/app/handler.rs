@@ -3120,7 +3120,19 @@ impl ApplicationHandler for App {
                         }
                     };
                     if replay_observer {
-                        crate::app::input::chrome_input::replay_observer_wheel(&state.platform, &state.renderer, &state.diag, &state.frontend, &mut state.match_state, &state.shell_rules, &state.process_assets, &state.strings, &mut state.audio, &state.settings, lines);
+                        crate::app::input::chrome_input::scroll_sidebar(
+                            &state.platform,
+                            &state.renderer,
+                            &state.diag,
+                            &state.frontend,
+                            &mut state.match_state,
+                            &state.shell_rules,
+                            &state.process_assets,
+                            &state.strings,
+                            &mut state.audio,
+                            &state.settings,
+                            crate::app::input::chrome_input::SidebarScroll::ObserverWheel(lines),
+                        );
                     } else {
                         crate::app::input::camera::wheel_zoom(&mut state.match_state.input, lines);
                     }
