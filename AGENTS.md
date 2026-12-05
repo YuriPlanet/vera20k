@@ -26,8 +26,14 @@ contract from it. Its `ini/`, config and `LOCAL.md` are machine-local.
 - **Build discipline.** Batch edits before compiling. Start CI or Release workflows
   only when asked.
 
-Before opening a PR, run only focused tests that cover the change.
-Use `--profile fast` for builds by default to keep compile times down.
+Before opening a PR, run only focused tests that cover the change. Do not pass
+`--profile fast` or `--release` to `cargo test`, `cargo check`, or
+`cargo clippy` (unless explicitly requested): the default `test`/`dev` profiles
+compile much faster (`[profile.test]` uses `opt-level = 0` with `debug_assert!`
+active, whereas `fast` inherits `release` `opt-level = 3` and splits the cache).
+Use `--profile fast` only for runnable targets (`cargo build`/`run --profile fast`,
+or Wasm/Android `cdylib` iteration builds), and `--release` only for
+timing/benchmark builds or when explicitly requested.
 
 Run Cargo builds and tests through `python -m tools.cargo_run -- <cargo arguments>`
 so worktrees share the compile lock.
