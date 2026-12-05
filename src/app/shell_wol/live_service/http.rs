@@ -22,6 +22,13 @@ use serde_json::Value;
 use serde_json::json;
 
 pub(super) enum MapIo {
+    OfficialRulesPack {
+        pin: Box<crate::rules::room_inis::OfficialRuleset>,
+        mode: String,
+        directory: Option<PathBuf>,
+        /// None looks up the cache. Some verifies a completed Cloudflare download.
+        downloaded: Option<Vec<u8>>,
+    },
     ReadMapUpload {
         source: crate::map::source::TransferMapSource,
         digest: String,
@@ -306,6 +313,11 @@ fn queue_arrivals(
 }
 
 pub(super) enum Response {
+    OfficialRulesPack {
+        transfer: u64,
+        pin: Box<crate::rules::room_inis::OfficialRuleset>,
+        pack: anyhow::Result<Option<crate::rules::room_inis::RoomIniPack>>,
+    },
     MapUploadPrepared {
         transfer: u64,
         bytes: Vec<u8>,

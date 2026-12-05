@@ -27,6 +27,7 @@ pub(super) fn apply_response(
 ) {
     match response {
         response @ (http::Response::MapChunk { .. }
+        | http::Response::OfficialRulesPack { .. }
         | http::Response::MapUploadPrepared { .. }
         | http::Response::MapUploaded { .. }
         | http::Response::CachedMap { .. }
