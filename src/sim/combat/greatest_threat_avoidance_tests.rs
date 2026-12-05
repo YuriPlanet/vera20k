@@ -41,6 +41,7 @@ fn hunt_with_hut(hut: (u16, u16)) -> (Option<u64>, u64, u64) {
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &mut sim.substrate,
+        &sim.bombs,
         &sim.interner,
         &sim.type_tech_levels,
         &sim.terrain_objects,

@@ -96,6 +96,7 @@ fn hash_mission_leaf(leaf: &crate::sim::mission::MissionLeafState, hasher: &mut 
 /// `owed_visits` are the visits its sleep still owes it (`world::idle_sleep`).
 pub(super) fn hash_entity_owed(
     entity: &GameEntity,
+    bombs: &crate::sim::bomb::BombList,
     frame: u32,
     owed_visits: u32,
     hasher: &mut StateHasher,
@@ -1043,7 +1044,7 @@ pub(super) fn hash_entity_owed(
         entity.temporal.hash(hasher);
     }
     // A carried bomb (+38); an unbombed object folds nothing.
-    if let Some(bomb) = entity.bomb() {
+    if let Some(bomb) = bombs.record(entity.stable_id()) {
         0x38_u32.hash(hasher);
         bomb.hash(hasher);
     }

@@ -257,6 +257,7 @@ fn range_and_disable_weapons_modifiers_reach_their_owners() {
     let error = FireSubject {
         occupancy: &sim.substrate.occupancy,
         entities: &sim.substrate.entities,
+        bombs: &sim.bombs,
         voxel_anims: &sim.substrate.voxel_anims,
         interner: &sim.interner,
         terrain_objects: &sim.terrain_objects,
