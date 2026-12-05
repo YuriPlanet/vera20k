@@ -31,6 +31,16 @@ mod receiver_radiation;
 
 #[path = "receiver_death.rs"]
 mod receiver_death;
+
+#[path = "receiver_fixture_gates.rs"]
+mod receiver_fixture_gates;
+
+#[cfg(test)]
+use receiver_fixture_gates::append_fixture_tiberium;
+use receiver_fixture_gates::receiver_tick;
+pub(super) use receiver_fixture_gates::{
+    callbacks_enabled, fog_enabled_in, radiation_enabled, sound_enabled_in,
+};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::EffectAnims;
@@ -4793,7 +4803,24 @@ pub(crate) fn commit_projectile_detonations_inline(
                 #[cfg(feature = "phobos")]
                 super::phobos_airburst::emit(world, rules, &live_tail);
                 #[cfg(not(feature = "phobos"))]
-                super::airburst::emit(world, rules, &live_tail);
+                {
+                    super::airburst::emit(
+                        &mut world.substrate,
+                        &mut world.interner,
+                        &world.terrain_objects,
+                        &mut world.scenario_rng,
+                        &mut world.native_unique_ids,
+                        &world.house_alliances,
+                        &world.projectiles,
+                        &world.map,
+                        rules,
+                        &live_tail,
+                    );
+                    world.apply_call_follow_ups(
+                        rules,
+                        &mut crate::sim::world::FrameEffects::empty(),
+                    );
+                }
             }
             if cluster_draws {
                 coordinate = projectile_next_cluster_coord(
@@ -4847,28 +4874,6 @@ pub(crate) fn commit_projectiles(
     }
 }
 
-#[inline]
-pub(super) fn callbacks_enabled(receiver_fixture: &ReceiverFixture) -> bool {
-    #[cfg(not(test))]
-    let _ = receiver_fixture;
-    #[cfg(test)]
-    if receiver_fixture.is_some() {
-        return false;
-    }
-    true
-}
-
-#[inline]
-fn receiver_tick(receiver_fixture: &ReceiverFixture, binary_frame: u32) -> u64 {
-    #[cfg(not(test))]
-    let _ = receiver_fixture;
-    #[cfg(test)]
-    if let Some(fixture) = receiver_fixture.as_ref() {
-        return fixture.current_tick;
-    }
-    u64::from(binary_frame)
-}
-
 /// One `StartUncloaking(0)` for a damage receiver: `TechnoClass::ReceiveDamage
 /// @ 0x0070281D`'s virtual `+0xFC` (`0x00703850`) and Phobos
 /// `ShieldClass::ReceiveDamage` (`ShieldClass.cpp:249..255`) share it.
@@ -4902,39 +4907,6 @@ fn start_uncloaking_for_damage(
     }
 }
 
-#[inline]
-pub(super) fn sound_enabled_in(receiver_fixture: &ReceiverFixture) -> bool {
-    #[cfg(not(test))]
-    let _ = receiver_fixture;
-    #[cfg(test)]
-    if let Some(fixture) = receiver_fixture.as_ref() {
-        return fixture.sound_enabled;
-    }
-    true
-}
-
-#[inline]
-pub(super) fn fog_enabled_in(receiver_fixture: &ReceiverFixture) -> bool {
-    #[cfg(not(test))]
-    let _ = receiver_fixture;
-    #[cfg(test)]
-    if let Some(fixture) = receiver_fixture.as_ref() {
-        return fixture.fog_enabled;
-    }
-    true
-}
-
-#[inline]
-pub(super) fn radiation_enabled(receiver_fixture: &ReceiverFixture) -> bool {
-    #[cfg(not(test))]
-    let _ = receiver_fixture;
-    #[cfg(test)]
-    if let Some(fixture) = receiver_fixture.as_ref() {
-        return fixture.radiation_enabled;
-    }
-    true
-}
-
 /// Phobos `BulletExt::FirerHouse` fallback: the House a bullet retained at
 /// construction stands in for an Owner Techno that expired before this round
 /// detonated (`WarheadType/Hooks.cpp:17`). A simulated detonation never has a
@@ -4965,16 +4937,6 @@ fn detonation_source_house(
                 None
             }
         })
-}
-
-#[cfg(test)]
-fn append_fixture_tiberium(
-    receiver_fixture: &mut ReceiverFixture,
-    out: &mut Vec<TiberiumReductionRequest>,
-) {
-    if let Some(fixture) = receiver_fixture.as_mut() {
-        out.append(&mut fixture.deferred_tiberium);
-    }
 }
 
 #[cfg(all(test, tests_sim_combat_d_z))]

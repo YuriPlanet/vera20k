@@ -43,7 +43,12 @@ pub(crate) use self::factory_lifecycle::enqueue_selected;
 pub(crate) use self::factory_lifecycle::production_selection;
 pub(crate) use self::factory_lifecycle::settle_abandoned;
 pub use self::factory_lifecycle::{FactoryRestoreError, ready_building_entity_for_owner};
-pub use self::factory_lifecycle::{ProductionCancellation, cancel_production_for_owner};
+pub use self::factory_lifecycle::ProductionCancellation;
+#[cfg(any(test, feature = "test-support"))]
+pub use self::factory_lifecycle::cancel_production_for_owner;
+pub(crate) use self::factory_lifecycle::{
+    finish_factory_queue_abandon, finish_house_abandon_note,
+};
 pub(crate) use self::factory_lifecycle::{suspend_production, validate_restored_factory_state};
 pub use self::live_rules::{LiveProductionRules, LiveWrite};
 pub(crate) use self::production_placement::cycle_active_producer_for_owner_category;
@@ -116,10 +121,13 @@ pub use self::factory_lifecycle::complete_held_building_for_test;
 pub(in crate::sim) use self::factory_lifecycle::construct_active_factory_fixture;
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::sim) use self::factory_lifecycle::release_delivered_mobile;
+#[cfg(any(test, feature = "test-support"))]
+pub(in crate::sim) use self::factory_lifecycle::update_factory_queue;
 pub(in crate::sim) use self::factory_lifecycle::{
-    abandon_house_factories, delete_building_factory, detach_building_production,
+    abandon_house_factories, cancel_production_notes, delete_building_factory,
+    detach_building_category_cancel, plan_building_production_detach, queue_factory_update,
     recalculate_strips, recheck_commander_orders, refresh_factory_rates_for_house, step_factories,
-    update_factory_queue,
+    update_single_factory_queue,
 };
 pub(in crate::sim) use self::production_queue::exit_produced_object;
 pub(crate) use self::production_tech::factory_category_for_building;

@@ -63,6 +63,7 @@ use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileNukeImpact;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
@@ -77,11 +78,11 @@ use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::launch_nuke_payload_at_cell;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
-use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// The rest of a `NUKE` warhead's impact in `BulletClass::AI`
 /// (`0x00467E87..0x00467F36`), the bullet on its clamped Location:
@@ -716,71 +717,95 @@ pub(crate) fn ares_payload_hit<'r>(
 ///    owner's tech-tree recheck.
 ///
 /// Returns whether it fired; Launch otherwise runs the stock case.
-pub(super) fn ares_launch(
-    sim: &mut Simulation,
+/// Outcome of [`begin_ares_launch`] for `superweapon::fire::launch` to drain
+/// (when a payload bullet was left) and finish with [`finish_ares_launch`].
+#[must_use = "drain call follow-ups if needs_drain, then call finish_ares_launch"]
+pub(super) struct AresNukeLaunch {
+    pub(super) target: crate::sim::components::DriveCoord,
+    pub(super) radar_event: bool,
+    pub(super) needs_drain: bool,
+}
+
+pub(super) fn begin_ares_launch(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     owner: InternedId,
     sw_type_id: InternedId,
     sw: &SuperWeaponType,
     cell: (u16, u16),
-    frame_effects: &mut crate::sim::world::FrameEffects<'_>,
-) -> bool {
-    if !super::is_charged(&sim.super_weapons, owner, sw_type_id) {
-        return false;
+) -> Option<AresNukeLaunch> {
+    if !super::is_charged(super_weapons, owner, sw_type_id) {
+        return None;
     }
-    let Some(metadata) = rules.super_weapon_metadata(&sw.id) else {
-        return false;
-    };
+    let metadata = rules.super_weapon_metadata(&sw.id)?;
     let nuke = metadata.launch().nuke();
-    let [x, y, z] = super::deck_coords(sim.map.resolved_terrain.as_ref(), cell);
+    let [x, y, z] = super::deck_coords(map.resolved_terrain.as_ref(), cell);
     let target = crate::sim::components::DriveCoord { x, y, z };
-    let one_time_grant = sim
-        .super_weapons
+    let one_time_grant = super_weapons
         .get(&owner)
         .and_then(|weapons| weapons.get(&sw_type_id))
         .is_some_and(|instance| instance.is_active && instance.one_time);
     let mut fired = false;
+    let mut needs_drain = false;
     if !one_time_grant && nuke.silo_launch {
         let range = metadata.targeting().range();
         let silo = super::targeting::launch_sites(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.session,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            &sim.power_states,
-            &sim.super_weapons,
+            &substrate.entities,
+            interner,
+            session,
+            houses,
+            map.resolved_terrain.as_ref(),
+            power_states,
+            super_weapons,
             rules,
             owner,
             sw,
         )
         .into_iter()
         .find(|(id, site)| {
-            sim.substrate
+            substrate
                 .entities
                 .get(*id)
-                .and_then(|building| sim.object_type(building.type_ref(), rules))
+                .and_then(|building| interner.object_type(building.type_ref(), rules))
                 .is_some_and(|object| object.nuke_silo)
                 && site.admits((i32::from(cell.0), i32::from(cell.1)), range)
         })
         .map(|(id, _)| id);
         if let (Some(silo), Some(index)) = (silo, rules.super_weapon_index(&sw.id)) {
-            if let Some(entity) = sim.substrate.entities.get_mut(silo) {
+            if let Some(entity) = substrate.entities.get_mut(silo) {
                 entity
                     .mission_leaf
                     .set_building_firing_super_weapon(index as i32);
             }
             crate::sim::world::queue_and_commence(
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                sim.session.binary_frame(),
+                substrate,
+                interner,
+                houses,
+                map.resolved_terrain.as_ref(),
+                session.binary_frame(),
                 silo,
                 MissionType::Missile,
                 rules,
             );
-            if let Some(house) = sim.houses.get_mut(&owner) {
+            if let Some(house) = houses.get_mut(&owner) {
                 house.set_nuke_target(cell);
             }
             fired = true;
@@ -788,22 +813,22 @@ pub(super) fn ares_launch(
     }
     if !fired && let Some((weapon, warhead, damage)) = ares_payload_hit(rules, sw) {
         fired = drop_payload(
-            &mut sim.substrate,
-            &mut sim.interner,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &sim.object_placement_scope,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.map,
-            &mut sim.dirty_cells,
-            &mut sim.alpha_shapes,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            object_placement_scope,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            map,
+            dirty_cells,
+            alpha_shapes,
             rules,
             owner,
             sw_type_id,
@@ -812,14 +837,29 @@ pub(super) fn ares_launch(
             damage,
             cell,
         );
-        // The bullet's Fire.
-        sim.apply_call_follow_ups(rules, frame_effects);
+        needs_drain = true;
     }
     if !fired {
-        return false;
+        return None;
     }
-    if metadata.launch().radar_event() {
-        sim.sound_events.emit(SimSoundEvent::AresAlliedRadarEvent {
+    Some(AresNukeLaunch {
+        target,
+        radar_event: metadata.launch().radar_event(),
+        needs_drain,
+    })
+}
+
+pub(super) fn finish_ares_launch(
+    sound_events: &mut FrameChannel<SimSoundEvent>,
+    houses: &mut Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+    sw: &SuperWeaponType,
+    cell: (u16, u16),
+    launch: AresNukeLaunch,
+) {
+    if launch.radar_event {
+        sound_events.emit(SimSoundEvent::AresAlliedRadarEvent {
             owner,
             radar: RadarEventRequest::new(RadarEventType::ImpactSilent, cell.0, cell.1),
         });
@@ -829,17 +869,16 @@ pub(super) fn ares_launch(
         None => rules.general.dig_sound.as_deref(),
     };
     if let Some(sound_id) = sound {
-        sim.sound_events.emit(SimSoundEvent::VocAtCoord {
+        sound_events.emit(SimSoundEvent::VocAtCoord {
             sound_id: rules.sound_name(sound_id),
-            coordinate: target,
+            coordinate: launch.target,
             flags: 0,
         });
     }
-    sim.houses.request_house_tech_tree_recheck(owner);
-    true
+    houses.request_house_tech_tree_recheck(owner);
 }
 
-/// Step 2 of [`ares_launch`]: CreateBullet (`0x0046B050`) over the
+/// Step 2 of [`begin_ares_launch`]: CreateBullet (`0x0046B050`) over the
 /// payload's BulletType, then SetWeaponType, PsiWarn and MoveTo. MoveTo
 /// (the Fire) is its last act: it waits for the caller as a
 /// [`CallFollowUp::AdmitBullet`] note.

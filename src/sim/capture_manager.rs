@@ -104,6 +104,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::mission::retask::queue_guard_orders;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
@@ -2266,7 +2267,7 @@ impl Simulation {
     /// another house, not `ImmuneToPsionics=`, not controlled and not
     /// Iron-Curtained (`vt+0x32C`) changes to the controller's house
     /// (announce 1); a Foot leaves its team (`0x006B8FB0`), every captured
-    /// Techno takes [`Self::queue_guard_orders`] (mission 5), and a Temporal
+    /// Techno takes [`crate::sim::mission::retask::queue_guard_orders`] (mission 5), and a Temporal
     /// it holds lets go. No
     /// DecideUnitFate (no draw, no AICapture), no ring, none of gamemd's
     /// Selling, Construction or bunker gates.
@@ -2360,7 +2361,29 @@ impl Simulation {
             );
             self.apply_call_follow_ups(rules, frame_effects);
         }
-        self.queue_guard_orders(target_id, rules, frame_effects);
+        queue_guard_orders(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            target_id,
+            rules,
+        );
         self.apply_call_follow_ups(rules, frame_effects);
         Self::temporal_release_if_warping(
             &mut self.substrate,
