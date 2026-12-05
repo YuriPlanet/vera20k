@@ -35,6 +35,7 @@ mod pass_references;
 mod pass_techno;
 mod processed_layers;
 mod processed_type;
+mod ra2_base_defense;
 mod registry_state;
 mod type_projections;
 

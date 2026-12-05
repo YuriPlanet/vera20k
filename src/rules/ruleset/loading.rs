@@ -154,6 +154,21 @@ impl RuleSet {
                 object.bind_weapon_offsets(slots.offsets());
             }
         }
+        // Original RA2 reads no `Anti*Value=` key: each BuildingType holds
+        // what `0x0045EAA0` derived over the Rules passes (0 for every type
+        // it never reached).
+        if crate::util::ra2_launch::enabled() {
+            for (name, values) in processed.ra2_base_defense_states() {
+                if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Building, name) {
+                    let object = &mut rules.object_list[handle.0 as usize];
+                    [
+                        object.anti_air_value,
+                        object.anti_armor_value,
+                        object.anti_infantry_value,
+                    ] = values;
+                }
+            }
+        }
         // Phobos TechnoTypeExt reads insignia keys on every reached pass, so
         // the processor's accumulated state is the owner, not a projection of
         // the final merged section.
@@ -2361,6 +2376,111 @@ impl RuleSet {
 mod tests {
     use super::*;
     use crate::rules::foundation::Foundation;
+
+    /// game.exe derives the values after each Rules pass and writes only the
+    /// arms it reaches (`0x0045EAA0`): a later layer that turns
+    /// `IsBaseDefense=` or `AG=` off keeps the earlier pass's values, and a
+    /// new AA-only Primary rewrites only AntiAir
+    /// (`tools/ra2_ai_oracle/base_defense_values.json`, `passes`).
+    #[test]
+    fn ra2_base_defense_values_keep_what_earlier_passes_wrote() {
+        let Some(bytes) = crate::rules::retail_ini_fixture::retail_archive_bytes("rules.ini")
+        else {
+            return;
+        };
+        let oracle = crate::test_fixture::json("tools/ra2_ai_oracle/base_defense_values.json");
+        let mut layers =
+            RulesLayerStack::new(IniFile::from_bytes(&bytes).expect("RA2 rules.ini parses"));
+        layers.push(
+            crate::rules::native_processing::RulesLayerKind::Scenario,
+            IniFile::from_str(oracle["layer"].as_str().unwrap()),
+        );
+        crate::util::ra2_launch::set_override(true);
+        let rules = RuleSet::from_rules_layers(&layers);
+        crate::util::ra2_launch::clear_override();
+        let rules = rules.expect("the rules read");
+        let passes = oracle["passes"].as_array().unwrap();
+        assert_eq!(passes.len(), 3);
+        for row in passes {
+            let id = row[0].as_str().unwrap();
+            let ty = rules
+                .object_in_category(ObjectCategory::Building, id)
+                .unwrap_or_else(|| panic!("{id} reads"));
+            assert_eq!(
+                [
+                    ty.anti_air_value,
+                    ty.anti_armor_value,
+                    ty.anti_infantry_value
+                ]
+                .to_vec(),
+                row[1]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|value| value.as_i64().unwrap() as i32)
+                    .collect::<Vec<_>>(),
+                "{id}"
+            );
+        }
+    }
+
+    /// game.exe's `0x0045EAA0` executed under its own x87 mode (53-bit chop,
+    /// which `_ftol @ 0x0077F110` leaves set;
+    /// `tools/ra2_ai_oracle/base_defense_values.json`, `synthetic`):
+    /// `ftol(50 / (40 * 0.025))` is 49, so 60% gives 29 where nearest
+    /// rounding gives 30; a negative damage stays negative; an
+    /// `IsBaseDefense=no` type keeps 0 and its `AntiAirValue=`, a key
+    /// game.exe never reads.
+    #[test]
+    fn ra2_base_defense_values_match_native_execution() {
+        let oracle = crate::test_fixture::json("tools/ra2_ai_oracle/base_defense_values.json");
+        let rows = oracle["synthetic"].as_array().unwrap();
+        assert_eq!(rows.len(), 16);
+        for row in rows {
+            let id = row["id"].as_str().unwrap();
+            let yes_no = |key: &str| {
+                if row[key].as_bool().unwrap() {
+                    "yes"
+                } else {
+                    "no"
+                }
+            };
+            let text = format!(
+                "[AI]\nMaximumBaseDefenseValue={cap}\n[BuildingTypes]\n0={id}\n\
+                 [{id}]\nIsBaseDefense={base_defense}\nAntiAirValue=40\nPrimary={id}W\n\
+                 [{id}W]\nDamage={damage}\nROF={rof}\nProjectile={id}P\nWarhead={id}H\n\
+                 [{id}P]\nAA={aa}\nAG={ag}\n[{id}H]\nVerses={verses}\n",
+                cap = row["cap"],
+                base_defense = yes_no("base_defense"),
+                damage = row["damage"],
+                rof = row["rof"],
+                aa = yes_no("aa"),
+                ag = yes_no("ag"),
+                verses = row["verses"].as_str().unwrap(),
+            );
+            crate::util::ra2_launch::set_override(true);
+            let rules = RuleSet::from_ini(&IniFile::from_str(&text));
+            crate::util::ra2_launch::clear_override();
+            let rules = rules.expect("the rules read");
+            let ty = rules.object(id).unwrap_or_else(|| panic!("{id} reads"));
+            let native: Vec<i32> = row["values"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|value| value.as_i64().unwrap() as i32)
+                .collect();
+            assert_eq!(
+                vec![
+                    ty.anti_air_value,
+                    ty.anti_armor_value,
+                    ty.anti_infantry_value
+                ],
+                native,
+                "{id} at cap {}",
+                row["cap"]
+            );
+        }
+    }
 
     #[test]
     fn a_shared_name_keeps_building_foundation_in_its_own_category() {

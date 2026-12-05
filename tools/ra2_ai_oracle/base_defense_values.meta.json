@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "unicorn_binding": "2.1.4",
+  "unicorn_core": [
+    2,
+    1,
+    33621247
+  ],
+  "scope": "RA2 game.exe BuildingTypeClass base defense values 0x0045EAA0: synthetic weapons at three caps, and retail types over the values an earlier Rules pass wrote",
+  "assumptions": [
+    "x87 control word 0x0E7F (53-bit chop), which _ftol 0x0077F110 leaves set",
+    "fields: IsBaseDefense +0x138A, Primary +0x74C, values +0x11D8/+0x11DC/+0x11E0; Weapon Projectile +0xA0, Damage +0xA4, Warhead +0xAC, ROF +0xB0; Bullet AA +0x274, AG +0x275; Warhead Verses +0xA0; Rules +0x9CC",
+    "passes: retail RA2 rules.ini; the second pass merges the layer over it"
+  ],
+  "substitutions": [
+    "Verses doubles as Warhead Read_INI 0x007204E0 stores them: atoi(token) * 0.01 under round-toward-zero for a % token, else atof",
+    "the Rules object holds only MaximumBaseDefenseValue="
+  ],
+  "entry_points": {
+    "BuildingTypeClass base defense values": "0x0045EAA0"
+  },
+  "replay_command": "python -m tools.ra2_ai_oracle.base_defense_values",
+  "payload_sha256": "56fbc9d3218268e1e4c49d4765510feeac878748679d8f01ece97aed54e7774f"
+}

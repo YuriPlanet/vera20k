@@ -61,9 +61,11 @@ released_saves! {
     current_npatch_side: "current-npatch-side", 0xE1B2_6E8B, Skirmish;
     brutal_queues_e54fc3786: "brutal-queues-e54fc3786", 0xCBE3_C4AD, Skirmish;
     brutal_queues_a4464d4c8: "brutal-queues-a4464d4c8", 0x9528_E5DF, Skirmish;
+    ra2_ai_7f10b24a6: "ra2-ai-7f10b24a6", 0xB7E1_5F39, Skirmish;
     derelicts_d544daedb: "derelicts-d544daedb", 0xDF56_0DF7, Skirmish;
     main_manager_stores: "main-manager-stores", 0xA98C_3390, Skirmish;
     derelict_manager_stores: "derelict-manager-stores", 0xE4D8_B70C, Skirmish;
+    ra2_ai_4a3b3ab31: "ra2-ai-4a3b3ab31", 0xAF52_7369, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

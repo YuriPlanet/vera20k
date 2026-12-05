@@ -21,6 +21,22 @@ switch away.
   game's AI unless they set `[General] VeraAI=yes`. A mod that ships no rules,
   such as a map pack or new art, plays the original game's rules and VERA AI.
 
+## In RA2 Mode
+
+The computers of a [RA2 Mode](ra2-mode.md) skirmish or network match play VERA
+AI too. Where RA2 Mode plays Red Alert 2's computer AI, as for base defenses,
+both VERA AI and the original game's AI follow Red Alert 2. VERA AI's values
+apply as below, with two differences that follow what Red Alert 2 reads:
+
+- Red Alert 2 counts base defenses for the Soviets and the Allies only, so a
+  computer on any side but the Soviets' takes `AlliedBaseDefenseCounts=`,
+  never `ThirdBaseDefenseCounts=`.
+- Red Alert 2 reads no `AISuperDefenseProbability=`, so VERA AI keeps the
+  match's.
+
+Set `[General] VeraAI=no` in the match rules to use Red Alert 2's original AI.
+For an offline match, you can also select the Original AI box.
+
 ## Turning it off
 
 - **Options, Game Options, Original AI** (`[VERA] OriginalAI=yes` in VERA.INI):
