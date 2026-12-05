@@ -1,4 +1,7 @@
 **/target/
+# No trailing slash: the checkout's `target` may be a symlink to a shared
+# build directory, which a directory-only pattern does not match.
+/target
 **/__pycache__/
 **/*.py[co]
 **/graphify-out/
@@ -35,6 +38,9 @@ Thumbs.db
 !/tests/maps/*.map
 !/src/map/bundled/*.map
 !/maps/Arctic_Circle_16_Ice_Passages.map
+# Text INI scenario maps that map observation and the oracles load.
+!/tools/map_observation/examples/*.map
+!/tools/*_oracle/**/*.map
 *_todo.md
 
 # No trailing slash: a linked worktree reaches the retail INIs through an
@@ -48,6 +54,9 @@ Thumbs.db
 !/docs/_config.yml
 !/docs/index.md
 !/docs/review-state.json
+!/docs/translation-baseline.json
+!/docs/atlas-data.json
+!/docs/docs-atlas.html
 !/docs/examples/
 !/docs/ar/
 !/docs/de/
