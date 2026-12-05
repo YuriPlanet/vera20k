@@ -1221,6 +1221,7 @@ impl OptionsDialogState {
                 // The boxes toggle on the press (`0x006163A0`).
                 Control::Setting(Setting::Checkbox(id)) => {
                     node = node
+                        .with(Prop::Enabled, Value::Bool(self.checkbox_enabled(id)))
                         .with(Prop::Checked, Value::Bool(self.shell_checkbox_checked(id)))
                         .with(
                             Prop::Text,
