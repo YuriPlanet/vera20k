@@ -5,7 +5,7 @@
 //! Native executable corpora: tools/spatial_oracle/bridge_ordinary_damage
 //! and tools/spatial_oracle/shrapnel_damage/scalar.
 use super::Axis;
-use super::ordinary::{OrdinaryBridgeHost, centered, member, offset};
+use super::ordinary::{OrdinaryBridgeHost, centered, member, north_south, offset};
 use super::publication::CellCoord;
 use super::ramp_repair::Family;
 
@@ -90,11 +90,18 @@ fn root<H: OrdinaryDamageHost>(
     if after {
         propagate(host, offset(point, along.0, along.1), ns, family)?;
     }
+    let mut detached = Vec::new();
     if collapsed {
         //57C990/57C870 and57DC20/57DAF0 scan after sibling callbacks. Membership is
         // live; 575EE0 performs every cell lookup and raises event31 on Tags.
-        let first = endpoint(host, point, -along.0, -along.1, family);
-        let last = endpoint(host, point, along.0, along.1, family);
+        // Record any standing body run bounded by `destroyed` on both ends
+        // during the same walk so single-gap collapses emit zero extra lookups.
+        let (first, mut neg_detached) =
+            scan_span_direction(host, point, -along.0, -along.1, ns, family, end, destroyed);
+        let (last, mut pos_detached) =
+            scan_span_direction(host, point, along.0, along.1, ns, family, end, destroyed);
+        detached.append(&mut neg_detached);
+        detached.append(&mut pos_detached);
         host.notify_span(first, last)?;
     }
     host.redraw(center);
@@ -107,25 +114,91 @@ fn root<H: OrdinaryDamageHost>(
         u8::from((family == Family::High && !ns) || collapsed),
     )?;
     if collapsed {
+        let mut min_x = i32::from(point.0);
+        let mut max_x = i32::from(point.0);
+        let mut min_y = i32::from(point.1);
+        let mut max_y = i32::from(point.1);
+        if !detached.is_empty() {
+            let mut collapsed_groups = Vec::with_capacity(detached.len());
+            for span_point in detached {
+                let cells = group(host, span_point, ns);
+                if host.overlay(cells[0]) == destroyed {
+                    continue;
+                }
+                for cell in [cells[1], cells[2], cells[0]] {
+                    host.write_overlay(cell, destroyed as u8);
+                    host.radar(host.coord(cell));
+                }
+                host.redraw(cells[0]);
+                min_x = min_x.min(i32::from(span_point.0));
+                max_x = max_x.max(i32::from(span_point.0));
+                min_y = min_y.min(i32::from(span_point.1));
+                max_y = max_y.max(i32::from(span_point.1));
+                collapsed_groups.push(cells);
+            }
+            for &cells in &collapsed_groups {
+                for cell in cells {
+                    host.recalc(cell)?;
+                }
+            }
+            for cells in collapsed_groups {
+                for cell in cells {
+                    host.occupants(cell, 1)?;
+                }
+            }
+        }
         host.connectivity()?;
-        host.rebuild_rectangle([i32::from(point.0) - 1, i32::from(point.1) - 1, 3, 3])?;
+        host.rebuild_rectangle([
+            min_x - 1,
+            min_y - 1,
+            (max_x - min_x) + 3,
+            (max_y - min_y) + 3,
+        ])?;
     }
     Ok(collapsed)
 }
 
-fn endpoint<H: OrdinaryBridgeHost>(
+/// Walk along `(dx, dy)` from `start` (just collapsed to `destroyed`) until
+/// leaving `member(_, family)`, returning the last in-family endpoint and any
+/// standing same-axis body cells bounded on both ends by `destroyed` (floating
+/// bridge segments detached from both banks).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal span walk shares root's already-computed bridge constants"
+)]
+fn scan_span_direction<H: OrdinaryBridgeHost>(
     host: &mut H,
     start: CellCoord,
     dx: i16,
     dy: i16,
+    ns: bool,
     family: Family,
-) -> CellCoord {
+    end: i32,
+    destroyed: i32,
+) -> (CellCoord, Vec<CellCoord>) {
     let mut point = start;
+    let mut detached = Vec::new();
+    let mut run = Vec::new();
+    let mut run_anchored = false;
     loop {
         let next = offset(point, dx, dy);
         let cell = host.lookup(next);
-        if !member(host.overlay(cell), family) {
-            return point;
+        let overlay = host.overlay(cell);
+        if !member(overlay, family) {
+            return (point, detached);
+        }
+        if overlay == destroyed {
+            if !run_anchored {
+                detached.extend(run.drain(..));
+            } else {
+                run.clear();
+                run_anchored = false;
+            }
+        } else if (end..end + 4).contains(&overlay) || north_south(overlay, family) != ns {
+            run_anchored = true;
+            run.push(next);
+        } else {
+            run.push(next);
         }
         point = next;
     }

@@ -967,3 +967,239 @@ fn accept_destination(sim: &mut Simulation, id: u64, rules: &RuleSet) {
     let e = sim.substrate.entities.get_mut(id).unwrap();
     timing.accept(e);
 }
+
+#[test]
+fn floating_ordinary_bridge_middle_collapses_kills_units_and_opens_water_passage() {
+    use crate::map::resolved_terrain::zone_class;
+    use crate::rules::locomotor_type::MovementZone;
+    use crate::rules::terrain_rules::LandType;
+    use crate::sim::movement::locomotor::MovementLayer;
+
+    let mut extra = String::from(
+        "[VehicleTypes]\n0=MTNK\n1=BSUB\n\
+         [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         [BSUB]\nStrength=300\nArmor=heavy\nNaval=yes\nSpeed=4\nSpeedType=Float\n\
+         MovementZone=Water\nLocomotor={2BEA74E1-7CCA-11d3-BE14-00104B62A16C}\n\
+         [Water]\nFoot=0%\nTrack=0%\nWheel=0%\nFloat=100%\nBuildable=no\n\
+         [Road]\nFoot=100%\nTrack=100%\nWheel=100%\nFloat=0%\nBuildable=no\n",
+    );
+    for id in 74..=99 {
+        extra.push_str(&format!("[O{id}]\nLand=Road\nNoUseTileLandType=yes\n"));
+    }
+    // Retail LOBRDG27 (100): Land=Clear, NoUseTileLandType=no so recalc
+    // restores the underlying TMP Water tile's LandType::Water & WATER zone.
+    extra.push_str("[O100]\nLand=Clear\nNoUseTileLandType=no\n");
+
+    let (mut sim, rules, _registry) = fixture_with_rules(&extra);
+    player_house(&mut sim);
+    let owner = sim.interner.intern("Americans");
+    sim.session.set_current_house_for_test(Some(owner));
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(33, 33);
+    sim.fog_mut_for_test().reveal_all_for_owner(owner);
+
+    // Carve a north-south water channel across x=15..=17, separated by dry land
+    // at x<=14 and x>=18 north/south of the bridge, crossed by a 3-wide wooden
+    // NS bridge at x=12..=20, y=15..=17 (ramps at x=12 and x=20, body over
+    // water at x=13..=19). Breaking x=13 alone leaves x=14..=19 standing and
+    // cannot connect to x=15..=17 (even diagonally); breaking x=19 detaches
+    // x=14..=18 and collapses the entire middle into water.
+    {
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+        crate::map::resolved_terrain::install_water_repair_test_catalog_with_rules(
+            terrain,
+            &rules.terrain_rules,
+        );
+        terrain.set_land_speed_rules_for_test(&rules.terrain_rules);
+        let water_costs = terrain.land_speed_costs(i32::from(LandType::Water.as_index()));
+        let road_costs = terrain.land_speed_costs(i32::from(LandType::Road.as_index()));
+        let grid = sim.map.overlay_grid.as_mut().unwrap();
+
+        for y in 12..=20u16 {
+            for x in 15..=17u16 {
+                let cell = terrain.cell_mut_for_test(x, y).unwrap();
+                cell.final_tile_index = 1;
+                cell.final_sub_tile = 0;
+                cell.land_type = LandType::Water.as_index();
+                cell.base_land_type = LandType::Water.as_index();
+                cell.speed_costs = water_costs;
+                cell.base_speed_costs = water_costs;
+                cell.zone_type = zone_class::WATER;
+                cell.ground_walk_blocked = true;
+            }
+        }
+        for x in 12..=20u16 {
+            let overlay = match x {
+                12 => 92u8,
+                20 => 94u8,
+                _ => 74u8,
+            };
+            for y in 15..=17u16 {
+                grid.place_overlay(x, y, overlay, 0);
+                let cell = terrain.cell_mut_for_test(x, y).unwrap();
+                // Body spans (13..=19) sit over water tile 1; ramps (12, 20) sit on dry bank tile 0.
+                cell.final_tile_index = if (13..=19).contains(&x) { 1 } else { 0 };
+                cell.final_sub_tile = 0;
+                cell.land_type = LandType::Road.as_index();
+                cell.speed_costs = road_costs;
+                cell.zone_type = zone_class::GROUND;
+                cell.ground_walk_blocked = false;
+            }
+        }
+    }
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+
+    // Spawn infantry and a tank on top of the middle bridge section, plus a
+    // naval unit in the south river basin.
+    let infantry = sim
+        .spawn_object("ENGINEER", "Americans", 16, 16, 0, &rules)
+        .expect("spawn infantry on bridge middle");
+    let tank = sim
+        .spawn_object("MTNK", "Americans", 15, 16, 0, &rules)
+        .expect("spawn tank on bridge middle");
+    let bsub = sim
+        .spawn_object("BSUB", "Americans", 16, 19, 0, &rules)
+        .expect("spawn BSUB in south water");
+
+    assert!(
+        !sim.map.zone_grid.as_ref().unwrap().can_reach(
+            MovementZone::Water,
+            (16, 19),
+            MovementLayer::Ground,
+            (16, 13),
+            MovementLayer::Ground,
+        ),
+        "intact wooden bridge must block water passage"
+    );
+
+    // Hit 1 & 2: destroy west bridge end at (13, 16).
+    let mut effects = FrameEffects::default();
+    assert!(
+        !damage_ordinary(&mut sim, &rules, (13, 16), Family::Low, &mut effects)
+            .unwrap()
+            .returned
+    );
+    assert!(
+        damage_ordinary(&mut sim, &rules, (13, 16), Family::Low, &mut effects)
+            .unwrap()
+            .returned
+    );
+    // Middle section (14..=19) is still attached to east bank: units survive, channel still blocked.
+    assert!(
+        sim.substrate
+            .entities
+            .get(infantry)
+            .is_some_and(|e| e.is_alive())
+    );
+    assert!(
+        sim.substrate
+            .entities
+            .get(tank)
+            .is_some_and(|e| e.is_alive())
+    );
+    assert!(
+        !sim.map.zone_grid.as_ref().unwrap().can_reach(
+            MovementZone::Water,
+            (16, 19),
+            MovementLayer::Ground,
+            (16, 13),
+            MovementLayer::Ground,
+        ),
+        "single broken end beside shore bank must not open the middle water channel"
+    );
+
+    // Hit 3 & 4: destroy east bridge end at (19, 16), detaching x=14..=18 from both banks.
+    assert!(
+        !damage_ordinary(&mut sim, &rules, (19, 16), Family::Low, &mut effects)
+            .unwrap()
+            .returned
+    );
+    assert!(
+        damage_ordinary(&mut sim, &rules, (19, 16), Family::Low, &mut effects)
+            .unwrap()
+            .returned
+    );
+
+    // The entire middle span (x=13..=19, y=15..=17) collapsed into open water.
+    for x in 13..=19u16 {
+        for y in 15..=17u16 {
+            assert_eq!(
+                sim.map.overlay_grid.as_ref().unwrap().cell(x, y).overlay_id,
+                Some(100),
+                "collapsed cell ({x},{y}) must carry destroyed overlay 100"
+            );
+            let cell = sim
+                .map
+                .resolved_terrain
+                .as_ref()
+                .unwrap()
+                .cell(x, y)
+                .unwrap();
+            assert_eq!(
+                cell.land_type,
+                LandType::Water.as_index(),
+                "collapsed cell ({x},{y}) must become Water"
+            );
+            assert_eq!(
+                cell.zone_type,
+                zone_class::WATER,
+                "collapsed cell ({x},{y}) must have WATER zone class"
+            );
+        }
+    }
+    // Shore ramps remain standing.
+    assert_eq!(
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(12, 16)
+            .overlay_id,
+        Some(93)
+    );
+    assert_eq!(
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(20, 16)
+            .overlay_id,
+        Some(95)
+    );
+
+    // Every unit standing on top of the detached middle bridge was destroyed.
+    assert!(
+        sim.substrate
+            .entities
+            .get(infantry)
+            .is_none_or(|e| !e.is_alive() || e.death.is_dying()),
+        "infantry on detached bridge middle must be destroyed"
+    );
+    assert!(
+        sim.substrate
+            .entities
+            .get(tank)
+            .is_none_or(|e| !e.is_alive() || e.death.is_dying()),
+        "tank on detached bridge middle must be destroyed"
+    );
+
+    // Sea vessels can now reach and route straight across through the opened gap.
+    assert!(
+        sim.map.zone_grid.as_ref().unwrap().can_reach(
+            MovementZone::Water,
+            (16, 19),
+            MovementLayer::Ground,
+            (16, 13),
+            MovementLayer::Ground,
+        ),
+        "collapsing the detached middle must connect south and north water zones"
+    );
+    let dest = sim
+        .cell_click_destination(owner, bsub, (16, 13), false, &rules)
+        .expect("naval click resolves");
+    assert_eq!(
+        dest,
+        Some((16, 13)),
+        "BSUB must be able to navigate straight across through the collapsed bridge gap"
+    );
+}
