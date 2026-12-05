@@ -887,12 +887,19 @@ impl RuleSet {
     }
 
     /// Whether Phobos plays in this game: its Rules layers or map hold a key
-    /// of a Phobos piece that runs in every build, or the build has the
-    /// `phobos` feature (`rules::phobos_switch`). Sim and presentation read
-    /// this one answer.
+    /// of a Phobos piece that runs in every build, or `[General] Phobos=yes`
+    /// (`rules::phobos_switch`). Sim and presentation read this one answer.
     #[inline]
     pub fn phobos(&self) -> bool {
         self.phobos
+    }
+
+    /// Test-only override for a fixture built from retail rules, where adding a
+    /// Phobos key would mean rebuilding every layer. Production reads the
+    /// switch from the rules instead.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_phobos_for_test(&mut self, on: bool) {
+        self.phobos = on;
     }
 
     /// Whether Kratos plays in this game: its Rules, art, mode or map hold a

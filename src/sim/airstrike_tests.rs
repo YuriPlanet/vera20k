@@ -258,6 +258,52 @@ fn retail_boris_building_attack_enters_designation_pose_and_starts_sortie() {
 }
 
 #[test]
+fn phobos_draws_the_designation_line_to_a_non_building_target() {
+    let Some(mut f) = Fixture::new() else { return };
+    let unit = f
+        .sim
+        .spawn_object_limbo_at_height("MTNK", "Russians", 15, 13, 0, 0, &f.rules)
+        .unwrap();
+    f.sim
+        .substrate
+        .airstrike_manager_mut(f.boris)
+        .unwrap()
+        .target = Some(unit);
+
+    f.rules.set_phobos_for_test(false);
+    assert!(
+        airstrike_designation_coordinates(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.terrain_objects,
+            f.sim.map.resolved_terrain.as_ref(),
+            &f.sim.map.shared_cell_dummy,
+            f.sim.session.binary_frame(),
+            f.boris,
+            &f.rules
+        )
+        .is_none(),
+        "without Phobos the designation line still requires a building"
+    );
+
+    f.rules.set_phobos_for_test(true);
+    assert!(
+        airstrike_designation_coordinates(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.terrain_objects,
+            f.sim.map.resolved_terrain.as_ref(),
+            &f.sim.map.shared_cell_dummy,
+            f.sim.session.binary_frame(),
+            f.boris,
+            &f.rules
+        )
+        .is_some(),
+        "Phobos lets the line reach a moving unit"
+    );
+}
+
+#[test]
 #[ignore = "slow; run when changing what it covers"]
 fn retail_flare_starts_two_aircraft_and_preserves_special_damage_suppression() {
     let Some(mut f) = Fixture::new() else { return };
@@ -437,6 +483,71 @@ fn marker_restoration_uses_last_other_manager_even_after_its_sortie_finished() {
             .airstrike_link(),
         Some(f.boris)
     );
+}
+
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn a_dead_non_building_target_cancels_the_sortie() {
+    let Some(mut f) = Fixture::new() else { return };
+    f.rules.set_phobos_for_test(true);
+    let unit = f
+        .sim
+        .spawn_object_limbo_at_height("MTNK", "Russians", 15, 13, 0, 0, &f.rules)
+        .unwrap();
+    f.hit(f.boris, unit);
+    let m = f.sim.substrate.airstrike_manager(f.boris).unwrap();
+    assert!(m.busy && m.active);
+    assert_eq!(m.target, Some(unit));
+    assert_eq!(m.aircraft.len(), 2);
+
+    f.sim
+        .substrate
+        .entities
+        .get_mut(unit)
+        .unwrap()
+        .health
+        .set(0);
+    airstrike_pointer_expired(
+        &mut f.sim.substrate,
+        &f.sim.interner,
+        &f.sim.terrain_objects,
+        &f.sim.session,
+        &f.sim.fog,
+        &f.sim.house_alliances,
+        &mut f.sim.sound_events,
+        &f.sim.houses,
+        &f.sim.map,
+        &f.sim.super_weapons,
+        f.boris,
+        unit,
+        &f.rules,
+        &mut FrameEffects::default(),
+    );
+    f.sim.apply_call_follow_ups_for_test(&f.rules);
+    let m = f.sim.substrate.airstrike_manager(f.boris).unwrap();
+    assert_eq!(m.target, None);
+    assert!(!m.active);
+    assert!(m.busy, "the aircraft still have to retreat and be removed");
+    let house = f.sim.substrate.entities.get(f.boris).unwrap().owner();
+    assert!(
+        f.sim.sound_events.iter().any(|event| matches!(event,
+            SimSoundEvent::VocAt { sound_id, audible_to: Some(houses), .. }
+                if sound_id.name_in(&f.rules) == "MIGMissionAborted" && *houses == [house, house]
+        )),
+        "a target death plays the abort voice"
+    );
+    for &plane in &m.aircraft {
+        assert_eq!(
+            f.sim
+                .substrate
+                .entities
+                .get(plane)
+                .unwrap()
+                .attack_target
+                .target(),
+            None
+        );
+    }
 }
 
 #[test]

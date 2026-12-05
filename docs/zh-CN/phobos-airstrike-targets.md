@@ -8,19 +8,21 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-用 `--features phobos` 构建后，就能独立于 `CanC4=` 来选择 `Airstrike=` 弹头可以指定哪些类型，并让飞机跟踪非建筑目标，而不是跟踪它原来所在的那一格。
+该特性存在于每个构建中。只要游戏规则、模式或地图含有 `AllowAirstrike=` 或 `AirstrikeTargets=`，或 `[General] Phobos=yes` 打开 Phobos，本局就启用它；Phobos 关闭时仍按原版目标规则。启用后可以独立于 `CanC4=` 来选择 `Airstrike=` 弹头可以指定哪些类型，并让飞机跟踪非建筑目标，而不是跟踪它原来所在的那一格。
 
 ```ini
 [SOMETECHNO]                  ; a TechnoType
 AllowAirstrike=               ; boolean，未设置时沿用原版规则
 
 [SOMEWARHEAD]                 ; a WarheadType
-AirstrikeTargets=buildings    ; none|infantry|units|buildings|aircraft|all
+AirstrikeTargets=buildings    ; none|infantry|units|buildings|all
 ```
 
-`AirstrikeTargets` 是按逗号分隔的列表，读取时不区分大小写并去掉空白。若某个词元不对应任何目标类型，整个键就保持默认值 `buildings`。`aircraft` 读的是 `units` 那一位：Phobos 的资格判断不单独区分飞机。
+两个键都是 Phobos 输入：读到任意一个就会为这一局打开 Phobos。`[General] Phobos=no` 会关闭本特性并保留原版规则，尽管解析后的值仍留在规则里。启动设置是更外层的结果，存档或录像会随规则携带这一决定。
 
-`AllowAirstrike` 未设置时，各处都沿用原版规则：建筑看 `CanC4`，其他任何类别都是有效目标。光标对建筑仍保留 `InvisibleInGame` 的拒绝。
+`AirstrikeTargets` 是按逗号分隔的列表，读取时不区分大小写并去掉空白。未知词元会让整个键保持默认值 `buildings`。`aircraft` 能被 Phobos 的共享读取器接受，但不会单独选中任何技术类别；要让飞机可用，请写 `units`。`land` 或 `water` 单独使用、不含内容位时，任意 Techno 都会通过，对应 Phobos 对这类列表的兜底判断。`empty` 是 Phobos 的 `NoContent` 位，单独使用时不会让任何 Techno 通过。列表只要含有内容位（`infantry`、`units`、`buildings`、`aircraft` 或 `empty`），就只按这些位判断，因此 `land,infantry` 只接受步兵，不接受其他类别。
+
+`AllowAirstrike` 未设置时，各处都沿用原版规则：建筑看 `CanC4`，其他任何类别都是有效目标。光标对建筑仍保留 `InvisibleInGame` 的拒绝。地基尺寸为 1x1 且带 `UndeploysInto=` 的建筑就是 Phobos 的 `IsStrange` 建筑，它读 `units` 位而不是 `buildings` 位。
 
 选武器的那条分支还多一条原版默认：既是资源卸载点又是资源采集点的建筑会被拒绝，除非 `AllowAirstrike` 另有说明。光标不套用这一条，与 Phobos 相同。
 
@@ -34,13 +36,13 @@ AirstrikeTargets=buildings    ; none|infantry|units|buildings|aircraft|all
 
 ## VERA20K 的归属
 
-- `rules/airstrike_targets.rs` — 位集合、其名称列表，以及“飞机读 units 位”的规则。
+- `rules/airstrike_targets.rs` — 位集合、名称列表，以及建筑与飞机的映射。
 - `rules/warhead_type.rs` — `AirstrikeTargets=` 的读取。
 - `rules/object_type.rs` — `AllowAirstrike=` 的读取及其两个解析辅助函数（光标与选武器各一个）。
 - `sim/combat/combat_weapon.rs` — 选武器的 I 分支。
 - `sim/combat/fire_error.rs` — `CanFire` 门控。
 - `sim/world/airstrike_aircraft.rs` — 目标取对象还是取格。
 - `sim/airstrike.rs` — 指示线的建筑门控。
-- `app/input/context_order.rs` — 光标的回答。
+- `app/input/context_order/infantry.rs` — 光标的回答。
 
 打击本身早已按目标 ID 寻址；这次只需让飞机自己的攻击目标不再是格子，并让指示线不再要求目标必须是建筑。

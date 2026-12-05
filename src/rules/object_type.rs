@@ -2413,8 +2413,8 @@ pub struct ObjectType {
 
     /// Phobos `AllowAirstrike=`: whether an `Airstrike=` warhead may designate
     /// this type. Unset keeps the vanilla rule at each call site — buildings
-    /// follow `CanC4`, every other kind is targetable.
-    #[cfg(feature = "phobos")]
+    /// follow `CanC4`, every other kind is targetable. The value is retained
+    /// even when Phobos is off; `RuleSet::phobos()` decides whether it acts.
     pub allow_airstrike: Option<bool>,
 
     /// BuildingTypeClass `EligibleForDelayKill` (`+0x1551`). Native default

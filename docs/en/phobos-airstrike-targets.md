@@ -1,26 +1,39 @@
 # Optional Phobos airstrike target eligibility
 
-This Phobos feature is not ported yet, so no build has it. Once ported, it will
-choose which types an `Airstrike=` warhead may designate, independently of
-`CanC4=`, and to let the aircraft follow a non-building target instead of the
-cell it stood on.
+This feature is in every build. A game plays it when its rules, mode or map
+hold `AllowAirstrike=` or `AirstrikeTargets=`, or when `[General] Phobos=yes`
+turns Phobos on; with Phobos off the original target rules stay. It chooses
+which types an `Airstrike=` warhead may designate, independently of `CanC4=`,
+and lets the aircraft follow a non-building target instead of the cell it
+stood on.
 
 ```ini
 [SOMETECHNO]                  ; a TechnoType
 AllowAirstrike=               ; boolean, unset keeps the vanilla rule
 
 [SOMEWARHEAD]                 ; a WarheadType
-AirstrikeTargets=buildings    ; none|infantry|units|buildings|aircraft|all
+AirstrikeTargets=buildings    ; none|infantry|units|buildings|all
 ```
 
-`AirstrikeTargets` is a comma list, read case-insensitively and trimmed. A
-token that names no target leaves the whole key at its default, `buildings`.
-`aircraft` reads the `units` bit: Phobos' eligibility test does not consider
-aircraft separately.
+Both keys are Phobos inputs: reading either one turns Phobos on for that game.
+`[General] Phobos=no` keeps this feature off and preserves the vanilla rules,
+even though the parsed values remain in the rules. The launch setting is the
+outer answer, and a save or replay carries the decision with the rules.
+
+`AirstrikeTargets` is a comma list, read case-insensitively and trimmed. An
+unknown token leaves the whole key at its default, `buildings`. `aircraft` is
+accepted by Phobos' shared reader but selects no separate techno kind; use
+`units` to include aircraft. `land` and `water` alone admit every Techno,
+matching Phobos' fall-through for lists without a content bit. `empty` is
+Phobos' `NoContent` bit and alone admits no Techno. A list containing a content
+bit (`infantry`, `units`, `buildings`, `aircraft` or `empty`) tests only those
+bits, so `land,infantry` admits infantry and nothing else.
 
 `AllowAirstrike` unset keeps the vanilla rule at each site: a building follows
 `CanC4`, every other kind is a valid target. The cursor keeps its
-`InvisibleInGame` refusal for buildings.
+`InvisibleInGame` refusal for buildings. A 1x1 building with `UndeploysInto=`
+is Phobos' `IsStrange` building and reads the `units` bit instead of
+`buildings`.
 
 The weapon-choice arm applies one more vanilla default: a building that is
 both a resource destination and a resource gatherer is refused unless
@@ -53,7 +66,7 @@ Phobos.
 ## Where VERA20K owns it
 
 - `rules/airstrike_targets.rs` — the bit set, its name list and the
-  aircraft-reads-units rule.
+  building/aircraft mappings.
 - `rules/warhead_type.rs` — the `AirstrikeTargets=` read.
 - `rules/object_type.rs` — the `AllowAirstrike=` read and its two resolution
   helpers (cursor and weapon choice).
@@ -61,7 +74,7 @@ Phobos.
 - `sim/combat/fire_error.rs` — the `CanFire` gate.
 - `sim/world/airstrike_aircraft.rs` — the object-versus-cell target.
 - `sim/airstrike.rs` — the designation line's building gate.
-- `app/input/context_order.rs` — the cursor answer.
+- `app/input/context_order/infantry.rs` — the cursor answer.
 
 The strike itself already addressed a target id; only the aircraft's own
 attack target had to stop being a cell, and the designation line had to stop

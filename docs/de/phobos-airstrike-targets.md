@@ -8,19 +8,21 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Ein Build mit `--features phobos` ist nötig, um zu wählen, welche Typen ein `Airstrike=` Sprengkopf unabhängig von `CanC4=` bezeichnen kann, und um das Flugzeug einem Ziel zu folgen, das sich nicht im Gebäude befindet, anstatt der Zelle, auf der es stand.
+Dieses Merkmal ist in jedem Build enthalten. Ein Spiel verwendet es, wenn seine Regeln, sein Modus oder seine Karte `AllowAirstrike=` oder `AirstrikeTargets=` enthalten oder `[General] Phobos=yes` Phobos einschaltet; mit ausgeschaltetem Phobos gelten die ursprünglichen Zielregeln. Es wählt, welche Typen ein `Airstrike=` Sprengkopf unabhängig von `CanC4=` bezeichnen kann, und lässt das Flugzeug einem Ziel folgen, das sich nicht im Gebäude befindet, statt der Zelle, auf der es stand.
 
 ```ini
 [SOMETECHNO]                  ; a TechnoType
 AllowAirstrike=               ; boolean, unset behält die Original-Regel
 
 [SOMEWARHEAD]                 ; a WarheadType
-AirstrikeTargets=buildings    ; none|infantry|units|buildings|aircraft|all
+AirstrikeTargets=buildings    ; none|infantry|units|buildings|all
 ```
 
-`AirstrikeTargets` ist eine Kommaliste, die ohne Berücksichtigung der Groß-/Kleinschreibung gelesen und gekürzt wird. Ein Token, der kein Ziel nennt, belässt den gesamten Schlüssel auf dem Standardwert `buildings`. `aircraft` liest das `units`-Bit: Der Eignungstest von Phobos berücksichtigt Flugzeuge nicht separat.
+Beide Schlüssel sind Phobos-Eingaben: Das Lesen eines der beiden schaltet Phobos für dieses Spiel ein. `[General] Phobos=no` hält dieses Merkmal aus und bewahrt die ursprünglichen Regeln, obwohl die gelesenen Werte in den Regeln bleiben. Die Starteinstellung ist die äußere Antwort; ein Speicherstand oder eine Wiedergabe trägt die Entscheidung mit den Regeln.
 
-`AllowAirstrike` unset behält die Original-Regel an jedem Standort bei: Ein Gebäude folgt `CanC4`, jeder andere Typ ist ein gültiges Ziel. Der Cursor behält seine `InvisibleInGame`-Ablehnung für Gebäude bei.
+`AirstrikeTargets` ist eine Kommaliste, die ohne Berücksichtigung der Groß-/Kleinschreibung gelesen und gekürzt wird. Ein unbekanntes Token belässt den gesamten Schlüssel auf dem Standardwert `buildings`. `aircraft` wird vom gemeinsamen Reader akzeptiert, wählt aber keine eigene Techno-Art; verwenden Sie `units`, um Flugzeuge einzuschließen. Nur `land` oder `water` ohne Inhaltsbit lassen jedes Techno zu und folgen damit Phobos' Fallback für solche Listen. `empty` ist Phobos' `NoContent`-Bit und lässt allein kein Techno zu. Eine Liste mit einem Inhaltsbit (`infantry`, `units`, `buildings`, `aircraft` oder `empty`) prüft nur diese Bits; `land,infantry` lässt daher nur Infanterie zu.
+
+`AllowAirstrike` unset behält die Original-Regel an jedem Standort bei: Ein Gebäude folgt `CanC4`, jeder andere Typ ist ein gültiges Ziel. Der Cursor behält seine `InvisibleInGame`-Ablehnung für Gebäude bei. Ein 1x1-Gebäude mit `UndeploysInto=` ist Phobos' `IsStrange`-Gebäude und liest das `units`-Bit statt `buildings`.
 
 Der Waffenwahlarm wendet eine weitere Original-Standardeinstellung an: Ein Gebäude, das sowohl Ressourcenziel als auch Ressourcensammler ist, wird abgelehnt, sofern `AllowAirstrike` nichts anderes angibt. Der Cursor wendet diese Klausel nicht an, wie in Phobos.
 
@@ -34,13 +36,13 @@ Der Waffenwahlarm wendet eine weitere Original-Standardeinstellung an: Ein Gebä
 
 ## Wo VERA20K es besitzt
 
-- `rules/airstrike_targets.rs` – das gesetzte Bit, seine Namensliste und die Regel zum Lesen von Einheiten des Flugzeugs.
+- `rules/airstrike_targets.rs` – das gesetzte Bit, seine Namensliste und die Gebäude-/Flugzeugzuordnungen.
 - `rules/warhead_type.rs` – die `AirstrikeTargets=`-Lesung.
 - `rules/object_type.rs` – der `AllowAirstrike=`-Read und seine beiden Auflösungshilfen (Cursor und Waffenauswahl).
 - `sim/combat/combat_weapon.rs` – Zweig I der Waffenwahl.
 - `sim/combat/fire_error.rs` – das `CanFire` Tor.
 - `sim/world/airstrike_aircraft.rs` – das Objekt-gegen-Zellen-Ziel.
 - `sim/airstrike.rs` – das Gebäudetor der Bezeichnungslinie.
-- `app/input/context_order.rs` – die Cursor-Antwort.
+- `app/input/context_order/infantry.rs` – die Cursor-Antwort.
 
 Der Angriff selbst hat bereits eine Ziel-ID angesprochen; Lediglich das eigene Angriffsziel des Flugzeugs musste aufhören, eine Zelle zu sein, und die Bestimmungslinie musste aufhören, ein Gebäude zu erfordern.

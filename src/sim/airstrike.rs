@@ -631,41 +631,58 @@ pub(crate) fn airstrike_pointer_expired(
     {
         return;
     }
+    // Phobos' `AirstrikeTargetingMe` and the manager's target id name every
+    // Techno, not only a building. A target that has left play must cancel the
+    // sortie before the aircraft-link arm mistakes a ground unit for one of the
+    // strike aircraft.
+    let target_expired = (m.target == Some(expired)
+        || substrate.entities.get(expired).is_some_and(|e| {
+            e.category() == EntityCategory::Structure && e.seldom.airstrike.link == Some(owner)
+        }))
+        && substrate
+            .entities
+            .get(expired)
+            .map_or(true, |e| !e.is_object_alive() || e.health.current() < 1);
+    // A target pointer becoming invalid calls the strike off and plays the
+    // abort voice (`AirstrikeClass_PointerGotInvalid_AirstrikeAbortSound`,
+    // hook `0x41D5AE`) just as the owner's own expiry does. Copy the few
+    // manager fields the sound needs so the immutable manager borrow ends
+    // before `airstrike_sound` reads the entity store.
+    let abort_sound = m.active && (owner == expired || target_expired);
+    let abort_first = m.aircraft.first().copied();
+    let abort_house = substrate.entities.get(owner).map(|entity| entity.owner());
+    if abort_sound
+        && let Some(first) = abort_first
+        && let Some(house) = abort_house
+        && houses
+            .get(&house)
+            .is_some_and(|h| h.is_controlled_by_human(session.rule_policy()))
+    {
+        // IsHumanPlayer (`0x0041D5A5 CALL 0x0050B6F0`): in a campaign the
+        // human or `PlayerControl=` flag. In multiplayer it means this
+        // machine's local house; another human player's Boris must not play
+        // our abort voice.
+        let voice = airstrike_voice(&substrate.entities, interner, true, first, owner, rules);
+        airstrike_sound(
+            &substrate.entities,
+            interner,
+            session,
+            fog,
+            alliances,
+            &mut *sounds,
+            houses,
+            map.resolved_terrain.as_ref(),
+            super_weapons,
+            first,
+            voice,
+            Some([house, house]),
+            rules,
+            effects,
+        );
+    }
     if owner == expired {
         // A copy: the walk below removes each aircraft from this list.
         let aircraft = m.aircraft.clone();
-        if m.active
-            && let Some(first) = aircraft.first().copied()
-            && substrate
-                .entities
-                .get(owner)
-                .and_then(|e| houses.get(&e.owner()))
-                .is_some_and(|h| h.is_controlled_by_human(session.rule_policy()))
-        {
-            // IsHumanPlayer (`0x0041D5A5 CALL 0x0050B6F0`): in a campaign
-            // the human or `PlayerControl=` flag. In a multiplayer game it
-            // means this machine's local house; any human house passes
-            // here and the common sound boundary resolves that audience,
-            // so another human player's Boris does not play our abort voice.
-            let house = substrate.entities.get(owner).unwrap().owner();
-            let voice = airstrike_voice(&substrate.entities, interner, true, first, owner, rules);
-            airstrike_sound(
-                &substrate.entities,
-                interner,
-                session,
-                fog,
-                alliances,
-                &mut *sounds,
-                houses,
-                map.resolved_terrain.as_ref(),
-                super_weapons,
-                first,
-                voice,
-                Some([house, house]),
-                rules,
-                effects,
-            );
-        }
         airstrike_clear_target(
             substrate,
             interner,
@@ -680,22 +697,9 @@ pub(crate) fn airstrike_pointer_expired(
         for id in aircraft {
             Simulation::airstrike_remove_aircraft(session, &mut *substrate, owner, id);
         }
-    } else if substrate
-        .entities
-        .get(expired)
-        .and_then(GameEntity::airstrike_link)
-        == Some(owner)
-        && substrate
-            .entities
-            .get(expired)
-            .is_some_and(|e| e.category() != EntityCategory::Structure)
-    {
-        Simulation::airstrike_remove_aircraft(session, &mut *substrate, owner, expired);
-    } else if substrate.entities.get(expired).is_some_and(|e| {
-        e.category() == EntityCategory::Structure
-            && e.seldom.airstrike.link == Some(owner)
-            && (!e.is_object_alive() || e.health.current() < 1)
-    }) {
+    } else if target_expired {
+        // A target that expires cancels the whole sortie, whether it was a
+        // building, a vehicle, an infantryman or an aircraft.
         airstrike_clear_target(
             substrate,
             interner,
@@ -707,6 +711,17 @@ pub(crate) fn airstrike_pointer_expired(
             owner,
             rules,
         );
+    } else if substrate
+        .entities
+        .get(expired)
+        .and_then(GameEntity::airstrike_link)
+        == Some(owner)
+        && substrate
+            .entities
+            .get(expired)
+            .is_some_and(|e| e.category() != EntityCategory::Structure)
+    {
+        Simulation::airstrike_remove_aircraft(session, &mut *substrate, owner, expired);
     }
 }
 
@@ -767,7 +782,7 @@ impl Simulation {
 ///
 /// Phobos `DEFINE_JUMP(LJMP, 0x6D481D, 0x6D482D)` ("Allow airstrike flare
 /// draw to foot") skips the building-only gate, so a foot target draws the
-/// line too.
+/// line too when `RuleSet::phobos()` plays.
 pub fn airstrike_designation_coordinates(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -785,8 +800,7 @@ pub fn airstrike_designation_coordinates(
         return None;
     }
     let target = entities.get(source.seldom.airstrike.manager.as_ref()?.target?)?;
-    #[cfg(not(feature = "phobos"))]
-    if target.category() != EntityCategory::Structure {
+    if !rules.phobos() && target.category() != EntityCategory::Structure {
         return None;
     }
     let obj = interner.object_type(source.type_ref(), rules)?;
