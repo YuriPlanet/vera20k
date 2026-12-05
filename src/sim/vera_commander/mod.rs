@@ -197,7 +197,7 @@ impl Simulation {
     /// `owner`'s unbuilt refineries, naval yards, radars and battle labs that
     /// failed to find a site `FAILED_SITES` times start counting again.
     fn forgive_failed_sites(&mut self, rules: &RuleSet, owner: InternedId) {
-        let wanted: Vec<i32> = [
+        let mut wanted: Vec<i32> = [
             &rules.build_refinery_types,
             &rules.shipyard_types,
             &rules.build_radar_types,
@@ -208,6 +208,14 @@ impl Simulation {
         .filter_map(|name| rules.object(name))
         .map(|ty| ty.base_plan_type_index)
         .collect();
+        for id in rules.type_array_ids(crate::rules::object_type::ObjectCategory::Building) {
+            if let Some(ty) =
+                rules.object_in_category(crate::rules::object_type::ObjectCategory::Building, id)
+                && (ty.ore_purifier || ty.factory_plant)
+            {
+                wanted.push(ty.base_plan_type_index);
+            }
+        }
         if let Some(house) = self.houses.get_mut(&owner) {
             house
                 .base_plan_mut()
@@ -338,6 +346,15 @@ fn think(
         log.push("nothing left to look at: exploring the map again".to_owned());
     }
     let factories = production::Factories::of(&view, profiles, rules, sim);
+    let free_engineers = view
+        .own
+        .iter()
+        .filter(|object| {
+            object.kind == model::Kind::Engineer
+                && !object.in_team
+                && !state.army.boarding.contains_key(&object.id)
+        })
+        .count();
     let has_engineer = view
         .own
         .iter()
@@ -349,22 +366,33 @@ fn think(
     // enemy (`BlowBridges=`).
     let enemy_way =
         (state.army.land_reach.is_some() && tuning.mend_ways).then_some(state.army.reach_cell);
-    let wants_engineer = !has_engineer
-        && (view
+    let wants_tech_engineer = if tuning.smart_macro {
+        let nearby_tech = view
             .tech
             .iter()
-            .any(|&(_, cell)| model::distance_sq(cell, view.base_center) <= 45 * 45)
-            || state.army.land_reach == Some(false) && !view.huts.is_empty()
-            || tuning.mend_bridges
-                && view.huts.iter().any(|&(id, cell)| {
-                    !army::blew(&state.army, cell)
-                        && !army::hut_given_up(&state.army, id, view.frame)
-                        && (model::distance_sq(cell, view.base_center) <= 45 * 45
-                            || enemy_way.is_some_and(|enemy| {
-                                army::distance_to_way_sq(cell, view.base_center, enemy)
-                                    <= MEND_WAY_CELLS * MEND_WAY_CELLS
-                            }))
-                }));
+            .filter(|&&(_, cell)| model::distance_sq(cell, view.base_center) <= 65 * 65)
+            .count();
+        free_engineers < nearby_tech.min(2)
+    } else {
+        !has_engineer
+            && view
+                .tech
+                .iter()
+                .any(|&(_, cell)| model::distance_sq(cell, view.base_center) <= 45 * 45)
+    };
+    let wants_engineer = wants_tech_engineer
+        || (!has_engineer
+            && (state.army.land_reach == Some(false) && !view.huts.is_empty()
+                || tuning.mend_bridges
+                    && view.huts.iter().any(|&(id, cell)| {
+                        !army::blew(&state.army, cell)
+                            && !army::hut_given_up(&state.army, id, view.frame)
+                            && (model::distance_sq(cell, view.base_center) <= 45 * 45
+                                || enemy_way.is_some_and(|enemy| {
+                                    army::distance_to_way_sq(cell, view.base_center, enemy)
+                                        <= MEND_WAY_CELLS * MEND_WAY_CELLS
+                                }))
+                    })));
     let land_reach = state.army.land_reach.unwrap_or(true);
     let ferries = |object: &&view::Own| {
         object.kind == model::Kind::Transport
@@ -492,23 +520,34 @@ fn think(
         balance: tuning.balance_fronts,
     };
     // More refineries as the match goes on, what an island base needs, and
-    // a radar and a battle lab once the base has its war factory and money
-    // allows (`RadarFrames=`, `LabFrames=`).
-    let refinery_target = (REFINERIES_FIRST + frame / REFINERY_FRAMES).min(REFINERIES_MOST);
+    // a radar, battle lab and economy multipliers once the base has its
+    // first refineries and war factory (`RadarFrames=`, `LabFrames=`).
+    let slave_miner_economy = tuning.smart_macro
+        && wanted_from(sim, rules, &view, &rules.build_refinery_types)
+            .and_then(|idx| rules.building_type_at(idx))
+            .is_some_and(|ty| ty.undeploys_into.is_some());
+    let refinery_target = if slave_miner_economy {
+        (REFINERIES_FIRST + frame / 5000).min(5)
+    } else {
+        (REFINERIES_FIRST + frame / REFINERY_FRAMES).min(REFINERIES_MOST)
+    };
     let money = crate::sim::credit_income::available_money(&sim.houses, owner);
     let tech_time = |frames: i32| {
         frame >= u32::try_from(frames).unwrap_or(0)
-            && money >= LAB_CREDITS
             && factories.war_factories > 0
+            && if tuning.smart_macro {
+                refineries >= REFINERIES_FIRST
+            } else {
+                money >= LAB_CREDITS
+            }
     };
     let (wants_radar, wants_lab) = if land_reach {
         (tech_time(tuning.radar_frames), tech_time(tuning.lab_frames))
     } else {
         (true, true)
     };
-    // With money to spare, the radar and battle lab go ahead of the
-    // refineries past the first ones: the bank pays for the army until they
-    // are up.
+    // With money to spare (or under `SmartMacro=`), the radar, battle lab and
+    // economy multipliers go ahead of refineries past the first ones.
     let refinery = || {
         if refineries < refinery_target {
             wanted_from(sim, rules, &view, &rules.build_refinery_types)
@@ -518,16 +557,17 @@ fn think(
     };
     let tech = || {
         if wants_radar {
-            wanted_building(sim, rules, &view, !land_reach, wants_lab)
+            wanted_building(sim, rules, &view, !land_reach, wants_lab, tuning.smart_macro)
         } else {
             None
         }
     };
-    state.wanted_building = if refineries >= REFINERIES_FIRST && money >= TECH_FIRST_CREDITS {
-        tech().or_else(refinery)
-    } else {
-        refinery().or_else(tech)
-    };
+    state.wanted_building =
+        if refineries >= REFINERIES_FIRST && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
+            tech().or_else(refinery)
+        } else {
+            refinery().or_else(tech)
+        };
     let (mut plan, notes) =
         production::plan(sim, rules, &view, profiles, &factories, &situation, tuning);
     // The factories leave the credits the base's next building needs, unless
@@ -744,6 +784,7 @@ fn wanted_building(
     view: &view::View,
     naval: bool,
     lab: bool,
+    smart_macro: bool,
 ) -> Option<i32> {
     let house = sim.houses.get(&view.owner)?;
     let country = sim.interner.resolve(house.house_type_id());
@@ -783,6 +824,39 @@ fn wanted_building(
             return None;
         }
         return Some(index);
+    }
+    if smart_macro && lab {
+        for id in rules.type_array_ids(crate::rules::object_type::ObjectCategory::Building) {
+            let Some(building) = rules.object_in_category(
+                crate::rules::object_type::ObjectCategory::Building,
+                id,
+            ) else {
+                continue;
+            };
+            if !(building.ore_purifier || building.factory_plant) {
+                continue;
+            }
+            let owned = view.own.iter().any(|object| {
+                sim.interner
+                    .resolve(object.type_id)
+                    .eq_ignore_ascii_case(&building.id)
+            });
+            if owned {
+                continue;
+            }
+            let index = building.base_plan_type_index;
+            let failed = house
+                .base_plan()
+                .nodes()
+                .iter()
+                .any(|node| node.type_or_control == index && node.retry_count >= FAILED_SITES);
+            if failed || (building.naval && !house.ai_production().naval_allowed()) {
+                continue;
+            }
+            if production::buildable(sim, rules, view.owner, building) {
+                return Some(index);
+            }
+        }
     }
     None
 }

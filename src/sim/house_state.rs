@@ -1670,6 +1670,16 @@ impl HouseState {
                 .is_some_and(|tuning| tuning.commander_control)
     }
 
+    /// Whether VERA AI's commander skips retail `build_walls` insertions around
+    /// buildings so the construction yard focuses on economy, tech and defenses.
+    pub(crate) fn commander_skips_walls(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        self.plays_commander()
+            && self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.smart_macro)
+    }
+
     /// VERA improvement: whether VERA AI's commander plays this house
     /// (`Brain=` at its difficulty, docs/en/vera-ai.md): it chooses what the
     /// house's factories build and leads its army, and the house draws none

@@ -280,6 +280,7 @@ pub(super) fn engineers(
     let mut blocked: Vec<(u16, u16)> = Vec::new();
     // Engineers on their way into a carrier are its repairers.
     let boarding: Vec<u64> = state.boarding.keys().copied().collect();
+    let mut claimed_tech: Vec<u64> = Vec::new();
     for engineer in view
         .own
         .iter()
@@ -326,13 +327,27 @@ pub(super) fn engineers(
             continue;
         }
         state.hut_trips.remove(&engineer.id);
-        let target = view
-            .tech
-            .iter()
-            .filter(|tech| safe(tech.1))
-            .min_by_key(|tech| distance_sq(tech.1, engineer.cell));
+        let target = if tuning.smart_macro {
+            view.tech
+                .iter()
+                .filter(|tech| safe(tech.1) && !claimed_tech.contains(&tech.0))
+                .min_by_key(|tech| (distance_sq(tech.1, engineer.cell), tech.0))
+                .or_else(|| {
+                    view.tech
+                        .iter()
+                        .filter(|tech| safe(tech.1))
+                        .min_by_key(|tech| (distance_sq(tech.1, engineer.cell), tech.0))
+                })
+        } else {
+            view.tech
+                .iter()
+                .filter(|tech| safe(tech.1))
+                .min_by_key(|tech| distance_sq(tech.1, engineer.cell))
+        };
         if let Some(&(id, cell)) = target {
-            engineer_goes(sim, profiles, state, orders, dangers, engineer, id, cell);
+            if engineer_goes(sim, profiles, state, orders, dangers, engineer, id, cell) {
+                claimed_tech.push(id);
+            }
         }
     }
     let mut escort = blocked

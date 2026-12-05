@@ -1265,7 +1265,23 @@ pub(crate) fn hidden_enemy(
         .get(&view.owner)
         .map_or(0, |house| i64::from(house.economy().spent_credits().max(0)));
     let enemies = view.enemies.len().max(1) as i64;
-    let hidden = if tuning.hidden_army {
+    let hidden = if tuning.smart_macro {
+        let known: i64 = memory
+            .objects
+            .values()
+            .filter_map(|object| profiles.get(object.type_id))
+            .map(|profile| i64::from(profile.cost))
+            .sum::<i64>()
+            + memory.destroyed;
+        let spent_hidden = (spent * i64::from(tuning.enemy_spend_percent) / 100 - known / enemies)
+            .max(0)
+            * HIDDEN_FIGHT_PERCENT
+            / 100;
+        let own_army = super::production::own_force(view, profiles).value;
+        let cap = (own_army * i64::from(tuning.enemy_spend_percent) / 100 - enemy_units.value)
+            .max(0);
+        spent_hidden.min(cap)
+    } else if tuning.hidden_army {
         // Its own buildings bar the construction yard it may have started
         // with: what it spent on other than units.
         let buildings: i64 = view

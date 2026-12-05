@@ -1418,3 +1418,83 @@ fn commander_control_suppresses_native_base_defense_response() {
         Some(MissionType::Rescue | MissionType::AreaGuard)
     ));
 }
+
+#[test]
+fn smart_macro_wants_ore_purifier_and_caps_opening_infantry() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[AI]\nBuildRadar=GAAIRC\nBuildTech=GATECH\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [BuildingTypes]\n0=GACNST\n1=GAPILE\n2=GAAIRC\n3=GATECH\n4=GAOREP\n\
+         [InfantryTypes]\n0=E1\n1=ENGINEER\n\
+         [Warheads]\n0=SA\n\
+         [GACNST]\nStrength=1000\nCost=2500\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\n\
+         [GAPILE]\nStrength=500\nCost=500\nOwner=Americans,Russians\nFactory=InfantryType\nTechLevel=1\n\
+         [GAAIRC]\nStrength=600\nCost=1000\nOwner=Americans,Russians\nTechLevel=1\n\
+         [GATECH]\nStrength=600\nCost=2000\nOwner=Americans,Russians\nTechLevel=1\n\
+         [GAOREP]\nStrength=800\nCost=2500\nOwner=Americans,Russians\nPrerequisite=GATECH\nOrePurifier=yes\nTechLevel=1\n\
+         [E1]\nStrength=125\nCost=200\nSpeed=4\nOwner=Americans,Russians\nTechLevel=1\nPrimary=M60\n\
+         [ENGINEER]\nStrength=75\nCost=500\nSpeed=4\nOwner=Americans,Russians\nTechLevel=1\nEngineer=yes\n\
+         [M60]\nDamage=15\nROF=20\nRange=4\nWarhead=SA\nProjectile=BULLET\n\
+         [BULLET]\nAG=yes\n[SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 17);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.economy_mut().add_credits(10_000);
+    }
+    sim.spawn_object("GACNST", "Russians", 6, 6, 0, &rules).unwrap();
+    sim.spawn_object("GAPILE", "Russians", 10, 6, 0, &rules).unwrap();
+    sim.spawn_object("GAAIRC", "Russians", 14, 6, 0, &rules).unwrap();
+    sim.spawn_object("GATECH", "Russians", 18, 6, 0, &rules).unwrap();
+    for i in 0..8 {
+        sim.spawn_object("E1", "Russians", 6 + i, 12, 0, &rules).unwrap();
+    }
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false).unwrap();
+
+    // After Radar + Battle Lab stand, SmartMacro wants GAOREP (OrePurifier).
+    let gaorep_idx = rules.object("GAOREP").unwrap().base_plan_type_index;
+    assert_eq!(
+        wanted_building(&sim, &rules, &view, false, true, true),
+        Some(gaorep_idx),
+        "SmartMacro=yes should select GAOREP (OrePurifier) once Battle Lab stands"
+    );
+    assert_eq!(
+        wanted_building(&sim, &rules, &view, false, true, false),
+        None,
+        "SmartMacro=no keeps legacy wanted_building without OrePurifier"
+    );
+
+    // With 0 war factories and 8 infantry already standing:
+    // SmartMacro pauses non-engineer infantry, but still schedules an engineer when wants_engineer=true.
+    let factories = production::Factories::of(&view, &profiles, &rules, &sim);
+    let tuning = BrainTuning::default();
+    let mut situation = production::Situation {
+        land_reach: true,
+        wants_engineer: false,
+        ..production::Situation::default()
+    };
+    let (plan_idle, _) = production::plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning);
+    assert!(
+        plan_idle.infantry.is_empty(),
+        "SmartMacro caps opening infantry at 8 before War Factory is built"
+    );
+    situation.wants_engineer = true;
+    let (plan_eng, _) = production::plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning);
+    let eng_idx = rules.type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "ENGINEER").unwrap();
+    assert_eq!(
+        plan_eng.infantry,
+        vec![eng_idx],
+        "SmartMacro still schedules engineer for tech capture while capping non-engineer infantry"
+    );
+}

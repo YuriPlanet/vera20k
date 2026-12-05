@@ -234,6 +234,11 @@ pub struct BrainTuning {
     /// Keeps air strikes, base defense, pickets, drone hunts and spent
     /// attacks cohesive instead of trickling units 1 by 1.
     pub group_forces: bool,
+    /// Disciplines opening barracks spending, techs into Radar, Battle Lab and
+    /// economy multipliers (Ore Purifier / Industrial Plant), skips wall spam,
+    /// avoids land-map ship waste, captures tech in parallel, and bounds the
+    /// unseen enemy army estimate.
+    pub smart_macro: bool,
     /// For test opponents: the unit types (names) it builds, where a
     /// factory can build one of them; else what the fight model picks.
     /// Empty: no such limit.
@@ -302,6 +307,7 @@ impl Default for BrainTuning {
             cheap_scout: true,
             commander_control: true,
             group_forces: true,
+            smart_macro: true,
             favor_units: Vec::new(),
             turtle: false,
         }
@@ -372,6 +378,7 @@ impl BrainTuning {
             cheap_scout: section.read_bool("CheapScout", default.cheap_scout),
             commander_control: section.read_bool("CommanderControl", default.commander_control),
             group_forces: section.read_bool("GroupForces", default.group_forces),
+            smart_macro: section.read_bool("SmartMacro", default.smart_macro),
             favor_units: section
                 .read_list("FavorUnits", 512)
                 .map(|names| {

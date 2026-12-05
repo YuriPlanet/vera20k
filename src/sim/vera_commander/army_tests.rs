@@ -675,3 +675,72 @@ fn cheap_scout_holds_at_rally_when_finding_route_is_lethal() {
         legacy_orders.groups
     );
 }
+
+#[test]
+fn smart_macro_caps_hidden_enemy_and_avoids_late_game_phantom_army() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=MTNK\n[Warheads]\n0=AP\n\
+         [MTNK]\nStrength=300\nCost=700\nSpeed=7\nPrimary=Gun\n\
+         [Gun]\nDamage=50\nROF=30\nRange=5\nWarhead=AP\nProjectile=BULLET\n\
+         [BULLET]\nAG=yes\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 13);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    // Simulate heavy lifetime spending (100,000 credits) on buildings/trades.
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .economy_mut()
+        .set_spent_for_test(100_000);
+    let profiles = Profiles::new(&sim.interner, &rules);
+    let mtnk = sim.interner.get("MTNK").unwrap();
+    let own: Vec<Own> = (1..=4)
+        .map(|id| Own {
+            type_id: mtnk,
+            kind: Kind::Vehicle,
+            hp: 300,
+            category: EntityCategory::Unit,
+            ..engineer_at(id, (10, 10))
+        })
+        .collect();
+    let mut view = huts_view(30_000, own, Vec::new());
+    view.owner = owner;
+    view.enemies = vec![sim.interner.get("Americans").unwrap()];
+    let memory = Memory::default();
+    let mut enemy_units = Force::default();
+    enemy_units.add(mtnk, profiles.get(mtnk).unwrap(), 300);
+
+    let legacy_tuning = BrainTuning {
+        smart_macro: false,
+        hidden_army: false,
+        enemy_spend_percent: 60,
+        prior_enemy: vec!["MTNK".to_owned()],
+        ..BrainTuning::default()
+    };
+    let legacy = hidden_enemy(&sim, &view, &memory, &profiles, &legacy_tuning, &enemy_units, 0);
+    assert!(
+        legacy.value > 20_000,
+        "legacy HiddenArmy=no inflates phantom enemy army ({})",
+        legacy.value
+    );
+
+    let smart_tuning = BrainTuning {
+        smart_macro: true,
+        enemy_spend_percent: 60,
+        prior_enemy: vec!["MTNK".to_owned()],
+        ..BrainTuning::default()
+    };
+    let smart = hidden_enemy(&sim, &view, &memory, &profiles, &smart_tuning, &enemy_units, 0);
+    // Own army is 4 * 700 = 2800; 60% = 1680; minus 700 known = 980 cap!
+    assert!(
+        smart.value <= 1200,
+        "SmartMacro=yes should bound unseen army near 980, got {}",
+        smart.value
+    );
+}
