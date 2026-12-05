@@ -58,13 +58,13 @@ lists each layout).
 
 ## Features
 
-The feature paths and NPExt bug-fix chains are on
-[NPatch features and NPExt fixes](npatch-features.md).
+The feature paths are on [NPatch features and NPExt fixes](npatch-features.md),
+which also indexes the NPExt bug-fix chains by behavior.
 
 - `VehicleParachute=` chooses the canopy for airdropped non-infantry.
 - `AIPlanningCount=`, `AIBuildLimit=`, `EnableAIBuildLimitation=` and
   `DisableParallelAIQueues=` cover AI planning, production limits and queues.
-- The NPExt bug-fix chains are grouped by behavior chain, from Rules reads to
+- The NPExt bug-fix chains are indexed by behavior, from Rules reads to
   scenario lifetime.
 
 ## Original project and authors

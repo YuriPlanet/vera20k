@@ -37,13 +37,13 @@ Die Schlüssel, die die Verarbeitungspässe lesen, wandern mit den verarbeiteten
 
 ## Funktionen
 
-Die Funktionspfade und NPExt-Fehlerbehebungs-Ketten stehen in
-[NPatch-Funktionen und NPExt-Korrekturen](npatch-features.md).
+Die Funktionspfade stehen in [NPatch-Funktionen und NPExt-Korrekturen](npatch-features.md);
+dieselbe Seite indexiert die NPExt-Fehlerbehebungs-Ketten nach Verhalten.
 
 - `VehicleParachute=` wählt die Kabinenhaube für aus der Luft abgeworfene Nicht-Infanterie.
 - `AIPlanningCount=`, `AIBuildLimit=`, `EnableAIBuildLimitation=` und
   `DisableParallelAIQueues=` decken KI-Planung, Produktionslimits und -warteschlangen ab.
-- Die NPExt-Korrektur-Ketten sind nach Verhaltenskette gruppiert, von Rules-Lesevorgängen bis zur Szenariolebensdauer.
+- Die NPExt-Korrektur-Ketten sind nach Verhalten indexiert, von Rules-Lesevorgängen bis zur Szenariolebensdauer.
 
 ## Originalprojekt und Autoren
 

@@ -37,12 +37,12 @@ DisableParallelAIQueues=no
 
 ## 功能
 
-功能路径与 NPExt 缺陷修复链见 [NPatch 功能与 NPExt 修复](npatch-features.md)。
+功能路径见 [NPatch 功能与 NPExt 修复](npatch-features.md)，该页也按行为索引 NPExt 缺陷修复链。
 
 - `VehicleParachute=` 为空投的非步兵选择伞盖。
 - `AIPlanningCount=`、`AIBuildLimit=`、`EnableAIBuildLimitation=` 与
   `DisableParallelAIQueues=` 覆盖 AI 规划、生产上限与生产队列。
-- NPExt 缺陷修复链按行为链分组，涵盖规则读取到场景生命周期。
+- NPExt 缺陷修复链按行为索引，涵盖规则读取到场景生命周期。
 
 ## 原始项目与作者
 
