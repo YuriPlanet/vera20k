@@ -38,8 +38,10 @@ map or mode can change.
 Without the global key, `rules::npatch_switch` decides per game from any key only an NPatch
 reader found (`VehicleParachute`, `DisableParallelAIQueues` or its ext173 name
 `DisableAIParallelProduction`, `EnableAIBuildLimitation`, a TechnoType's `AIBuildLimit=`,
-a BuildingType's `AIPlanningCount=`, `OverlayWalls`, `PlayableCountries`, and
-`SideGateOne/Two`). Retail data holds none of them, so a retail game plays as gamemd.
+a BuildingType's `AIPlanningCount=`, a SuperWeaponType's `Action=` naming
+`NewIronCurtain`, `NewChronoSphere` or `NewChronoWarp`, `OverlayWalls`,
+`PlayableCountries`, and `SideGateOne/Two`). Retail data holds none of them, so a
+retail game plays as gamemd.
 There is no build feature: a plain `cargo run` carries the code, and a mod that ships
 `NPatch=yes` or NPatch keys plays NPatch.
 
