@@ -54,8 +54,7 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
             detonation,
         );
     }
-    // The children's Fires, which both emitters leave.
-    world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
+    // The children's Fires wait as CallFollowUp::AdmitBullet for the caller.
 }
 
 /// Eight native compass neighbors followed by the retained center identity;

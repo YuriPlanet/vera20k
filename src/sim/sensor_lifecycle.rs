@@ -1024,7 +1024,6 @@ impl Simulation {
             rules,
             registry,
         );
-        self.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         add_unit_sensors_at_current(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
@@ -1038,7 +1037,6 @@ impl Simulation {
             rules,
             registry,
         );
-        self.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
     }
 }
 
@@ -1170,6 +1168,7 @@ mod tests {
         };
         move_to(&mut sim, 23);
         sim.refresh_airborne_sensor_at_cell_change(ship, &rules, None);
+        sim.apply_call_follow_ups_for_test(&rules);
         assert!(
             sim.fog.has_sensor_for_house(americans, 13, 40),
             "the circle stays around the spawn cell"

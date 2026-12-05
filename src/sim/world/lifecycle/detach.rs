@@ -95,12 +95,39 @@ impl Simulation {
         match category {
             EntityCategory::Structure if all => {
                 // Shared BuildingDetach44EBF0 production prelude.
-                crate::sim::production::detach_building_production(
+                // Test composite: `production::detach_building_production`.
+                crate::sim::production::detach_building_factory(
+                    &mut self.substrate.call_follow_ups,
+                    &self.production,
+                    stable_id,
+                );
+                self.apply_call_follow_ups(context.rules(), context.effects());
+                if let Some(plan) = crate::sim::production::plan_building_production_detach(
                     self,
                     context.rules(),
                     stable_id,
-                    context.effects(),
-                );
+                ) {
+                    for &category in plan.categories() {
+                        if let Some((prior, cancelled)) =
+                            crate::sim::production::detach_building_category_cancel(
+                                self,
+                                context.rules(),
+                                stable_id,
+                                &plan,
+                                category,
+                            )
+                        {
+                            if cancelled {
+                                self.apply_call_follow_ups(context.rules(), context.effects());
+                            }
+                            super::restore_factory_building_limbo(
+                                &mut self.substrate.entities,
+                                stable_id,
+                                prior,
+                            );
+                        }
+                    }
+                }
                 crate::sim::radio::broadcast_object_message(
                     &mut self.substrate,
                     &self.interner,

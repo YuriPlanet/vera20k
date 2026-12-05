@@ -462,7 +462,8 @@ impl Simulation {
         };
         // The dispatcher opens with its `PowersUnit=` arms
         // (`sim::powered_unit`).
-        self.powered_center_edge(id, operational, rules, frame_effects);
+        self.powered_center_edge(id, operational, rules);
+        self.apply_call_follow_ups(rules, frame_effects);
         // Ares hook4549F8 (10016E30) updates a sensor array on the on edge
         // right after that arm.
         if rules.ares() && operational {

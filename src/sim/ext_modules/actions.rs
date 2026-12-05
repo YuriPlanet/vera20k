@@ -1963,12 +1963,20 @@ impl Run<'_, '_, '_, '_> {
                 self.ctx.overlay_registry,
                 self.ctx.frame_effects,
             ),
-            61 if building => self
-                .sim
-                .go_building_offline(id, rules, self.ctx.frame_effects),
-            62 if building => self
-                .sim
-                .go_building_online(id, rules, self.ctx.frame_effects),
+            61 if building => {
+                let turned = self.sim.set_building_offline(id, rules);
+                if turned {
+                    self.sim.apply_call_follow_ups(rules, self.ctx.frame_effects);
+                }
+                turned
+            }
+            62 if building => {
+                let turned = self.sim.set_building_online(id, rules);
+                if turned {
+                    self.sim.apply_call_follow_ups(rules, self.ctx.frame_effects);
+                }
+                turned
+            }
             _ => false,
         };
         if done { Ok(0) } else { status(Status::Refused) }

@@ -811,10 +811,13 @@ impl Simulation {
                             live,
                         )
                     {
-                        if online {
-                            self.go_building_online(id, rules, frame_effects);
+                        let turned = if online {
+                            self.set_building_online(id, rules)
                         } else {
-                            self.go_building_offline(id, rules, frame_effects);
+                            self.set_building_offline(id, rules)
+                        };
+                        if turned {
+                            self.apply_call_follow_ups(rules, frame_effects);
                         }
                         matched = true;
                     }

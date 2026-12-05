@@ -209,12 +209,39 @@ impl Simulation {
             .get(stable_id)
             .is_some_and(|entity| entity.category() == EntityCategory::Structure)
         {
-            crate::sim::production::detach_building_production(
+            // Test composite: `production::detach_building_production`.
+            crate::sim::production::detach_building_factory(
+                &mut self.substrate.call_follow_ups,
+                &self.production,
+                stable_id,
+            );
+            self.apply_call_follow_ups(context.rules(), context.effects());
+            if let Some(plan) = crate::sim::production::plan_building_production_detach(
                 self,
                 context.rules(),
                 stable_id,
-                context.effects(),
-            );
+            ) {
+                for &category in plan.categories() {
+                    if let Some((prior, cancelled)) =
+                        crate::sim::production::detach_building_category_cancel(
+                            self,
+                            context.rules(),
+                            stable_id,
+                            &plan,
+                            category,
+                        )
+                    {
+                        if cancelled {
+                            self.apply_call_follow_ups(context.rules(), context.effects());
+                        }
+                        restore_factory_building_limbo(
+                            &mut self.substrate.entities,
+                            stable_id,
+                            prior,
+                        );
+                    }
+                }
+            }
             //44EED0 repeats OVER_OUT after production, independently of
             //RadioLimbo65AA91's earlier contact pass. Repeated Conceal
             //returns before this BuildingDetach arm.
@@ -891,7 +918,17 @@ impl Simulation {
                 &mut self.houses,
                 stable_id,
             );
-            self.house_removed_from_game(stable_id, context.rules(), context.effects());
+            if let Some((owner, structure)) =
+                self.begin_house_removed_from_game(stable_id, context.rules())
+            {
+                self.apply_call_follow_ups(context.rules(), context.effects());
+                self.finish_house_removed_from_game(
+                    stable_id,
+                    owner,
+                    structure,
+                    context.rules(),
+                );
+            }
             // Ares BuildingClass_Remove_Academy (hook 0x00445905 ->
             // 10023690) precedes them: a marked academy leaves its owner's list.
             if context.rules.ares() {
@@ -1126,13 +1163,8 @@ impl Simulation {
                 ))
             })
         {
-            crate::sim::production::update_factory_queue(
-                self,
-                rules,
-                owner,
-                category,
-                context.effects(),
-            );
+            crate::sim::production::queue_factory_update(self, rules, owner, category);
+            self.apply_call_follow_ups(rules, context.effects());
         }
         outcome
     }

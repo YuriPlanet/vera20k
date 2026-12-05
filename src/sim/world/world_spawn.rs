@@ -863,9 +863,13 @@ impl Simulation {
                         );
                     }
                     if map_ent.structure_online {
-                        self.go_building_online(stable_id, rules, &mut FrameEffects::default());
+                        if self.set_building_online(stable_id, rules) {
+                            self.apply_call_follow_ups(rules, &mut FrameEffects::default());
+                        }
                     } else {
-                        self.go_building_offline(stable_id, rules, &mut FrameEffects::default());
+                        if self.set_building_offline(stable_id, rules) {
+                            self.apply_call_follow_ups(rules, &mut FrameEffects::default());
+                        }
                         if map_ent.structure_columns.derelict
                             && let Some(building) = self.substrate.entities.get_mut(stable_id)
                         {

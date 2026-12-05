@@ -34,7 +34,6 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
-use crate::sim::world::FrameEffects;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
@@ -278,18 +277,11 @@ impl Simulation {
     /// RA2 Mode) orders its victim as [`reset_orders_to_guard`] does
     /// (`vt+0x410(0, 1)`, `vt+0x370(0)`, ArchiveTarget cleared at
     /// `0x006D6E50`) but queues Guard and commences it (`vt+0x1D0(5, 1)`,
-    /// Queue_Mission) in place of Assign_Mission. Unlike
-    /// `reset_orders_to_guard`, `mission_queue_exact` evaluates
-    /// `Ready_To_Commence` synchronously and reads `attack_target`, so the
-    /// null destination and target-clear follow-ups flush before queueing
-    /// Guard, matching game.exe (`0x004680D1..0x004680F5`).
-    pub(crate) fn queue_guard_orders(
-        &mut self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let now = self.session.binary_frame();
+    /// Queue_Mission) in place of Assign_Mission. Leaves the null destination,
+    /// target clear, archive clear and Guard queue-and-commence notes in
+    /// order so `Ready_To_Commence` reads the cleared target when the caller
+    /// applies them, matching game.exe (`0x004680D1..0x004680F5`).
+    pub(crate) fn queue_guard_orders(&mut self, id: u64, rules: &crate::rules::ruleset::RuleSet) {
         assign_null_destination(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -317,7 +309,6 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
         let _ = crate::sim::mission::authority::leave_target_represented(
             &self.substrate.entities,
             &mut self.substrate.call_follow_ups,
@@ -334,23 +325,16 @@ impl Simulation {
             rules,
             false,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.set_archive_target(None);
-        }
-        let _ = mission_queue_exact(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.interner,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            now,
-            id,
-            MissionId::from_known(MissionType::Guard),
-            1,
-            now,
-            &LiveReadyInputProvider { rules },
-        );
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::ArchiveTarget { id, target: None });
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::QueueMission {
+                id,
+                mission: MissionType::Guard,
+                commence: true,
+            });
     }
 }
 

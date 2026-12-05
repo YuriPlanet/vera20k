@@ -4793,7 +4793,13 @@ pub(crate) fn commit_projectile_detonations_inline(
                 #[cfg(feature = "phobos")]
                 super::phobos_airburst::emit(world, rules, &live_tail);
                 #[cfg(not(feature = "phobos"))]
-                super::airburst::emit(world, rules, &live_tail);
+                {
+                    super::airburst::emit(world, rules, &live_tail);
+                    world.apply_call_follow_ups(
+                        rules,
+                        &mut crate::sim::world::FrameEffects::empty(),
+                    );
+                }
             }
             if cluster_draws {
                 coordinate = projectile_next_cluster_coord(

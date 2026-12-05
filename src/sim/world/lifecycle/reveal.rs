@@ -434,7 +434,18 @@ impl Simulation {
             return RevealOutcome::Failed(RevealFailure::MarkFailed);
         }
 
-        if !self.mark_entity_put(stable_id, context.reborrow()) {
+        // Test composite: `Simulation::mark_entity_put`.
+        let marked = match self.begin_mark_entity_put(stable_id, context.reborrow()) {
+            super::MarkPut::Done(ok) => ok,
+            super::MarkPut::Building(put) => {
+                for index in 0..put.linked_cell_count() {
+                    self.mark_building_cell_put(stable_id, &put, index, context.reborrow());
+                    self.apply_call_follow_ups(context.rules(), context.effects());
+                }
+                self.finish_building_put(stable_id, put, context.reborrow())
+            }
+        };
+        if !marked {
             if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
                 entity.lifecycle.in_limbo = true;
             }
@@ -1182,13 +1193,8 @@ impl Simulation {
                 ))
             })
         {
-            crate::sim::production::update_factory_queue(
-                self,
-                rules,
-                owner,
-                category,
-                context.effects(),
-            );
+            crate::sim::production::queue_factory_update(self, rules, owner, category);
+            self.apply_call_follow_ups(rules, context.effects());
         }
         RevealOutcome::Revealed { logic_registered }
     }

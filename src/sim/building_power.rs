@@ -5,9 +5,11 @@ use crate::sim::building_art::set_building_stuff_enabled;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
-use crate::sim::world::CallFollowUps;
+use crate::sim::world::{CallFollowUp, CallFollowUps};
 use crate::sim::world::house_is_human_player;
-use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::FrameEffects;
+use crate::sim::world::Simulation;
 
 /// Saves historically stored the online latch as a one-byte bool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -140,14 +142,29 @@ impl GameEntity {
 }
 
 impl Simulation {
-    /// GoOffline452360: only positive native PowerDrain or Powered types
-    /// can turn off. Return the actual transition, not Execute61's receipt.
+    /// Test composite for [`Self::set_building_offline`] +
+    /// `apply_call_follow_ups` (production DRAINs: `ares_update_toggle_power`,
+    /// `Host::write_online`, `Run::execute_order`, `execute_live_trigger_action`,
+    /// `apply_command_with_overlays`, `spawn_from_map_with_constructor_inits`).
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn go_building_offline(
         &mut self,
         id: u64,
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
+        let turned = self.set_building_offline(id, rules);
+        if turned {
+            self.apply_call_follow_ups(rules, effects);
+        }
+        turned
+    }
+
+    /// GoOffline452360: only positive native PowerDrain or Powered types
+    /// can turn off. Return the actual transition, not Execute61's receipt.
+    /// Leaves any Ares sensor-array follow-ups, the EVA line (`0x4523DE`) and
+    /// `Update_FactoriesQueues` (`0x509140`) in order for the caller to drain.
+    pub(crate) fn set_building_offline(&mut self, id: u64, rules: &RuleSet) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
@@ -186,29 +203,45 @@ impl Simulation {
             false,
             rules,
         );
-        self.apply_call_follow_ups(rules, effects);
         //4523DE speaks before509140; the online arm reverses that order.
         if house_is_human_player(&self.session, &self.houses, owner) {
-            self.sound_events.emit(SimSoundEvent::HouseEva {
+            self.substrate.call_follow_ups.push(CallFollowUp::HouseEva {
                 event: "EVA_BuildingOffLine",
                 owner,
             });
         }
         if let Some(category) = factory {
-            crate::sim::production::update_factory_queue(self, rules, owner, category, effects);
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::FactoryQueues { owner, category });
         }
         true
     }
 
-    /// GoOnline452260, also inlined by ReadINI44FC27..44FD1F. A building
-    /// held by an EMP (`+0x504` nonzero, `0x00452271`) stays off; only Ares
-    /// writes that counter.
+    /// Test composite for [`Self::set_building_online`] +
+    /// `apply_call_follow_ups` (production DRAINs: `ares_update_toggle_power`,
+    /// `Host::write_online`, `Run::execute_order`, `execute_live_trigger_action`,
+    /// `apply_command_with_overlays`, `spawn_from_map_with_constructor_inits`,
+    /// `infantry_per_cell_building_entry`).
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn go_building_online(
         &mut self,
         id: u64,
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
+        let turned = self.set_building_online(id, rules);
+        if turned {
+            self.apply_call_follow_ups(rules, effects);
+        }
+        turned
+    }
+
+    /// GoOnline452260, also inlined by ReadINI44FC27..44FD1F. A building
+    /// held by an EMP (`+0x504` nonzero, `0x00452271`) stays off; only Ares
+    /// writes that counter. Leaves `Update_FactoriesQueues` (`0x509140`) and
+    /// the EVA line in order for the caller to drain.
+    pub(crate) fn set_building_online(&mut self, id: u64, rules: &RuleSet) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
@@ -246,12 +279,13 @@ impl Simulation {
             true,
             rules,
         );
-        self.apply_call_follow_ups(rules, effects);
         if let Some(category) = factory {
-            crate::sim::production::update_factory_queue(self, rules, owner, category, effects);
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::FactoryQueues { owner, category });
         }
         if house_is_human_player(&self.session, &self.houses, owner) {
-            self.sound_events.emit(SimSoundEvent::HouseEva {
+            self.substrate.call_follow_ups.push(CallFollowUp::HouseEva {
                 event: "EVA_BuildingOnLine",
                 owner,
             });

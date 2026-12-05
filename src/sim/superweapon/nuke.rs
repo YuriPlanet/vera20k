@@ -716,21 +716,27 @@ pub(crate) fn ares_payload_hit<'r>(
 ///    owner's tech-tree recheck.
 ///
 /// Returns whether it fired; Launch otherwise runs the stock case.
-pub(super) fn ares_launch(
+/// Outcome of [`begin_ares_launch`] for `superweapon::fire::launch` to drain
+/// (when a payload bullet was left) and finish with [`finish_ares_launch`].
+#[must_use = "drain call follow-ups if needs_drain, then call finish_ares_launch"]
+pub(super) struct AresNukeLaunch {
+    pub(super) target: crate::sim::components::DriveCoord,
+    pub(super) radar_event: bool,
+    pub(super) needs_drain: bool,
+}
+
+pub(super) fn begin_ares_launch(
     sim: &mut Simulation,
     rules: &RuleSet,
     owner: InternedId,
     sw_type_id: InternedId,
     sw: &SuperWeaponType,
     cell: (u16, u16),
-    frame_effects: &mut crate::sim::world::FrameEffects<'_>,
-) -> bool {
+) -> Option<AresNukeLaunch> {
     if !super::is_charged(&sim.super_weapons, owner, sw_type_id) {
-        return false;
+        return None;
     }
-    let Some(metadata) = rules.super_weapon_metadata(&sw.id) else {
-        return false;
-    };
+    let metadata = rules.super_weapon_metadata(&sw.id)?;
     let nuke = metadata.launch().nuke();
     let [x, y, z] = super::deck_coords(sim.map.resolved_terrain.as_ref(), cell);
     let target = crate::sim::components::DriveCoord { x, y, z };
@@ -740,6 +746,7 @@ pub(super) fn ares_launch(
         .and_then(|weapons| weapons.get(&sw_type_id))
         .is_some_and(|instance| instance.is_active && instance.one_time);
     let mut fired = false;
+    let mut needs_drain = false;
     if !one_time_grant && nuke.silo_launch {
         let range = metadata.targeting().range();
         let silo = super::targeting::launch_sites(
@@ -812,14 +819,29 @@ pub(super) fn ares_launch(
             damage,
             cell,
         );
-        // The bullet's Fire.
-        sim.apply_call_follow_ups(rules, frame_effects);
+        needs_drain = true;
     }
     if !fired {
-        return false;
+        return None;
     }
-    if metadata.launch().radar_event() {
-        sim.sound_events.emit(SimSoundEvent::AresAlliedRadarEvent {
+    Some(AresNukeLaunch {
+        target,
+        radar_event: metadata.launch().radar_event(),
+        needs_drain,
+    })
+}
+
+pub(super) fn finish_ares_launch(
+    sound_events: &mut FrameChannel<SimSoundEvent>,
+    houses: &mut Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+    sw: &SuperWeaponType,
+    cell: (u16, u16),
+    launch: AresNukeLaunch,
+) {
+    if launch.radar_event {
+        sound_events.emit(SimSoundEvent::AresAlliedRadarEvent {
             owner,
             radar: RadarEventRequest::new(RadarEventType::ImpactSilent, cell.0, cell.1),
         });
@@ -829,14 +851,13 @@ pub(super) fn ares_launch(
         None => rules.general.dig_sound.as_deref(),
     };
     if let Some(sound_id) = sound {
-        sim.sound_events.emit(SimSoundEvent::VocAtCoord {
+        sound_events.emit(SimSoundEvent::VocAtCoord {
             sound_id: rules.sound_name(sound_id),
-            coordinate: target,
+            coordinate: launch.target,
             flags: 0,
         });
     }
-    sim.houses.request_house_tech_tree_recheck(owner);
-    true
+    houses.request_house_tech_tree_recheck(owner);
 }
 
 /// Step 2 of [`ares_launch`]: CreateBullet (`0x0046B050`) over the

@@ -2360,7 +2360,7 @@ impl Simulation {
             );
             self.apply_call_follow_ups(rules, frame_effects);
         }
-        self.queue_guard_orders(target_id, rules, frame_effects);
+        self.queue_guard_orders(target_id, rules);
         self.apply_call_follow_ups(rules, frame_effects);
         Self::temporal_release_if_warping(
             &mut self.substrate,

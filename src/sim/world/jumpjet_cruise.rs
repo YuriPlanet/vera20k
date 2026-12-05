@@ -304,6 +304,8 @@ impl JumpjetFlightHost for CruiseHost<'_> {
                 self.rules,
                 Some(self.rules.overlay_registry()),
             );
+            self.sim
+                .apply_call_follow_ups(self.rules, &mut FrameEffects::default());
         }
     }
     fn set_z(&mut self, z: i32) {

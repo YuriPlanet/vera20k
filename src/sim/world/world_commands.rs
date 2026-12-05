@@ -320,15 +320,19 @@ impl Simulation {
                         category,
                     ))
                 }
-                ProductionEvent::Abandon | ProductionEvent::AbandonAll => CommandRefusal::Other
-                    .unless(production::cancel_production_for_owner(
+                ProductionEvent::Abandon | ProductionEvent::AbandonAll => {
+                    let cancelled = production::cancel_production_notes(
                         self,
                         rules,
                         owner,
                         production::ProductionCancellation::Selected(selection),
                         event.event == ProductionEvent::AbandonAll,
-                        effects,
-                    )),
+                    );
+                    if cancelled {
+                        self.apply_call_follow_ups(rules, effects);
+                    }
+                    CommandRefusal::Other.unless(cancelled)
+                }
             };
         }
         if let Some(event) = PlaceRecord::decode(record) {
@@ -725,10 +729,29 @@ impl Simulation {
                 ))
             }
             Command::Select { entity_ids, .. } => {
-                CommandRefusal::Other.unless(self.apply_selection_snapshot(
+                selection::deselect_omitted_snapshot_members(
+                    &mut self.substrate.entities,
                     entity_ids,
-                    super::UninitContext::new(rules).with_effects(frame_effects),
-                ))
+                );
+                // Iterate the original payload, not a set: source order is
+                // authoritative even though this sim layer stores only selected bits.
+                let mut context = super::UninitContext::new(rules).with_effects(frame_effects);
+                for &stable_id in entity_ids {
+                    selection::try_select_object(
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &self.session,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_outputs,
+                        &self.houses,
+                        stable_id,
+                        context.reborrow(),
+                    );
+                    self.apply_call_follow_ups(context.rules(), context.effects());
+                }
+                Ok(())
             }
             Command::Scatter { entity_id } => {
                 // Event7 4C7859..4C78D5: clear planning tokens, then Foot,
@@ -1349,20 +1372,24 @@ impl Simulation {
                 )
             }
             Command::CancelProductionByType { type_id, all } => {
-                CommandRefusal::Other.unless(production::cancel_production_for_owner(
+                let naval = self
+                    .interner
+                    .object_type(*type_id, rules)
+                    .is_some_and(|object| object.naval);
+                let cancelled = production::cancel_production_notes(
                     self,
                     rules,
                     command_owner,
                     crate::sim::production::ProductionCancellation::Type {
                         type_id: (*type_id).into(),
-                        naval: self
-                            .interner
-                            .object_type(*type_id, rules)
-                            .is_some_and(|object| object.naval),
+                        naval,
                     },
                     *all,
-                    frame_effects,
-                ))
+                );
+                if cancelled {
+                    self.apply_call_follow_ups(rules, frame_effects);
+                }
+                CommandRefusal::Other.unless(cancelled)
             }
             // EventClass::Execute @ 0x004C6CB0, SELL arm 0x004C6F12:
             // the prefix above detaches Planning (4C6F20), then +90/alive
@@ -1544,11 +1571,15 @@ impl Simulation {
                 {
                     return Err(CommandRefusal::Other);
                 }
-                CommandRefusal::Other.unless(if *on {
-                    self.go_building_online(*entity_id, rules, frame_effects)
+                let turned = if *on {
+                    self.set_building_online(*entity_id, rules)
                 } else {
-                    self.go_building_offline(*entity_id, rules, frame_effects)
-                })
+                    self.set_building_offline(*entity_id, rules)
+                };
+                if turned {
+                    self.apply_call_follow_ups(rules, frame_effects);
+                }
+                CommandRefusal::Other.unless(turned)
             }
             // Offline game-speed transitions are consumed at master-frame
             // ingress so early authoritative animation work sees the new rate.

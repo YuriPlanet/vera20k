@@ -238,15 +238,16 @@ impl Simulation {
     /// callback; class/type/capacity reads follow it on the same receiving House.
     /// A Building invalidates its house's power regardless of
     /// DontScore (`0x005027FA`).
-    pub(crate) fn house_removed_from_game(
+    /// Removed_From_Game (`0x0050263B..0x00502776`): tracking prefix and
+    /// LostPoweredCenter's notes, before the caller drains and finishes with
+    /// [`Self::finish_house_removed_from_game`].
+    #[must_use = "drain call follow-ups then call finish_house_removed_from_game"]
+    pub(crate) fn begin_house_removed_from_game(
         &mut self,
         stable_id: u64,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(entity) = self.substrate.entities.get(stable_id) else {
-            return;
-        };
+    ) -> Option<(InternedId, bool)> {
+        let entity = self.substrate.entities.get(stable_id)?;
         let owner = entity.owner();
         let structure = entity.category() == EntityCategory::Structure;
         if let Some(house) = self.houses.get_mut(&owner) {
@@ -260,8 +261,18 @@ impl Simulation {
             stable_id,
             rules,
         );
-        // LostPoweredCenter's Deactivates and line, before the rest.
-        self.apply_call_follow_ups(rules, effects);
+        Some((owner, structure))
+    }
+
+    /// Removed_From_Game (`0x0050277B` onward), after LostPoweredCenter's
+    /// Deactivates and EVA line drained.
+    pub(crate) fn finish_house_removed_from_game(
+        &mut self,
+        stable_id: u64,
+        owner: InternedId,
+        structure: bool,
+        rules: &RuleSet,
+    ) {
         //50277B resumes after the callback prelude. Pin the original House
         // receiver, but reborrow the live object/type at this actual phase.
         if let Some(entity) = self.substrate.entities.get(stable_id)
@@ -408,8 +419,13 @@ impl Simulation {
             let power_changed = self.power_states[&owner].low_power() != was_low_power;
             #[cfg(feature = "debug-tools")]
             let power_changed = power_changed || debug_power_changed;
-            if power_changed {
-                crate::sim::superweapon::update_owned_supers(self, rules, owner, effects);
+            if power_changed
+                && let Some(mut walk) =
+                    crate::sim::superweapon::begin_owned_supers_walk(self, rules, owner)
+            {
+                while crate::sim::superweapon::step_owned_supers_walk(self, &mut walk, rules) {
+                    self.apply_call_follow_ups(rules, effects);
+                }
             }
         }
         // House4F84F1..4F850C admits radar THEN SpySat using the same prior
@@ -1162,8 +1178,12 @@ impl Simulation {
             .entities
             .get(stable_id)
             .is_some_and(|entity| !entity.lifecycle.in_limbo());
-        if on_map {
-            self.house_removed_from_game(stable_id, rules, effects);
+        if on_map
+            && let Some((removed_owner, structure)) =
+                self.begin_house_removed_from_game(stable_id, rules)
+        {
+            self.apply_call_follow_ups(rules, effects);
+            self.finish_house_removed_from_game(stable_id, removed_owner, structure, rules);
         }
         //7015A8 calls RecordTheKill(NULL) while the old owner is still
         //installed, then7015D2 adds CostOf(oldHouse) to the new owner's
@@ -1272,7 +1292,16 @@ impl Simulation {
             mark_context.effects(),
         );
         if on_map {
-            self.mark_entity_put(stable_id, mark_context);
+            // Test composite: `Simulation::mark_entity_put`.
+            if let super::lifecycle::MarkPut::Building(put) =
+                self.begin_mark_entity_put(stable_id, mark_context.reborrow())
+            {
+                for index in 0..put.linked_cell_count() {
+                    self.mark_building_cell_put(stable_id, &put, index, mark_context.reborrow());
+                    self.apply_call_follow_ups(mark_context.rules(), mark_context.effects());
+                }
+                let _ = self.finish_building_put(stable_id, put, mark_context);
+            }
         }
         //Techno701701..719 removes from the old owner using the retained
         //Cell. The same Cell survives the owner write for701774..780.
@@ -1644,8 +1673,10 @@ impl Simulation {
                 .and_then(|entity| self.object_type(entity.type_ref(), rules))
                 .and_then(crate::sim::production::factory_category_for_building)
         {
-            production::update_factory_queue(self, rules, old_owner, factory_category, effects);
-            production::update_factory_queue(self, rules, new_owner, factory_category, effects);
+            production::queue_factory_update(self, rules, old_owner, factory_category);
+            self.apply_call_follow_ups(rules, effects);
+            production::queue_factory_update(self, rules, new_owner, factory_category);
+            self.apply_call_follow_ups(rules, effects);
         }
         // Building4492D7..449368: the computer's captured-building sale is
         // after both factory queue updates and before the house rechecks.

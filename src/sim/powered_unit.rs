@@ -168,13 +168,8 @@ impl Simulation {
     /// uncounted building counts and calls RobotTanksBackOnline
     /// (`0x004549D1..0x004549F3`); going offline, a counted one stops
     /// counting and calls LostPoweredCenter (`0x00454B16..0x00454B38`).
-    pub(crate) fn powered_center_edge(
-        &mut self,
-        id: u64,
-        operational: bool,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    /// Leaves the follow-ups (and EVA line behind them) for the caller.
+    pub(crate) fn powered_center_edge(&mut self, id: u64, operational: bool, rules: &RuleSet) {
         let Some(building) = self.substrate.entities.get(id) else {
             return;
         };
@@ -220,10 +215,9 @@ impl Simulation {
                 powers_unit,
                 rules,
             );
-            self.apply_call_follow_ups(rules, effects);
-            // RobotTanksBackOnline's line, after the last Reactivate.
+            // RobotTanksBackOnline's line, behind the last Reactivate.
             if reactivated {
-                self.sound_events.emit(SimSoundEvent::HouseEva {
+                self.substrate.call_follow_ups.push(CallFollowUp::HouseEva {
                     owner,
                     event: EVA_ROBOT_TANKS_BACK_ONLINE,
                 });
@@ -237,7 +231,6 @@ impl Simulation {
                 owner,
                 Some(powers_unit),
             );
-            self.apply_call_follow_ups(rules, effects);
         }
     }
 }

@@ -3357,8 +3357,9 @@ impl Simulation {
                             .entities
                             .get(building_id)
                             .is_some_and(|building| building.owner() == capture_owner)
+                        && self.set_building_online(building_id, rules)
                     {
-                        self.go_building_online(building_id, rules, context.effects());
+                        self.apply_call_follow_ups(rules, context.effects());
                     }
                 }
                 if let Some(building) = self.substrate.entities.get_mut(building_id) {

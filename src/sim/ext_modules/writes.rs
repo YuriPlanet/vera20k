@@ -104,12 +104,15 @@ impl Host<'_, '_> {
             return Status::Ok;
         }
         let turned = if online {
-            self.sim
-                .go_building_online(id, self.rules, self.frame_effects)
+            self.sim.set_building_online(id, self.rules)
         } else {
-            self.sim
-                .go_building_offline(id, self.rules, self.frame_effects)
+            self.sim.set_building_offline(id, self.rules)
         };
-        if turned { Status::Ok } else { Status::Refused }
+        if turned {
+            self.sim.apply_call_follow_ups(self.rules, self.frame_effects);
+            Status::Ok
+        } else {
+            Status::Refused
+        }
     }
 }

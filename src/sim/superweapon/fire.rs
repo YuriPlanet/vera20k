@@ -535,7 +535,8 @@ fn click_fire(
         };
         // 10035130's draining arm calls SWTypeExt::Deactivate after the timer.
         if was_draining && !called_launch {
-            super::deactivate_ares_handler(sim, rules, owner, sw_type_id, sw, human, frame_effects);
+            super::deactivate_ares_handler(sim, rules, owner, sw_type_id, sw, human);
+            sim.apply_call_follow_ups(rules, frame_effects);
         }
         if called_launch {
             let launched_by = launch(
@@ -890,7 +891,25 @@ fn launch(
                 frame_effects,
             ),
             SuperWeaponKind::MultiMissile => {
-                super::nuke::ares_launch(sim, rules, owner, sw_type_id, sw, (rx, ry), frame_effects)
+                if let Some(launch) =
+                    super::nuke::begin_ares_launch(sim, rules, owner, sw_type_id, sw, (rx, ry))
+                {
+                    if launch.needs_drain {
+                        sim.apply_call_follow_ups(rules, frame_effects);
+                    }
+                    super::nuke::finish_ares_launch(
+                        &mut sim.sound_events,
+                        &mut sim.houses,
+                        rules,
+                        owner,
+                        sw,
+                        (rx, ry),
+                        launch,
+                    );
+                    true
+                } else {
+                    false
+                }
             }
             SuperWeaponKind::PsychicReveal => {
                 super::psychic_reveal::ares_launch(
@@ -1187,7 +1206,15 @@ fn launch(
             );
         }
         SuperWeaponKind::IronCurtain => {
-            super::iron_curtain::launch(sim, rules, owner, rx, ry, sw_type_id, frame_effects);
+            // Test composite: `superweapon::iron_curtain::launch`.
+            if let Some(mut walk) =
+                super::iron_curtain::begin_launch(sim, rules, owner, rx, ry, sw_type_id)
+            {
+                while super::iron_curtain::step_launch(sim, &mut walk, rules) {
+                    sim.apply_call_follow_ups(rules, frame_effects);
+                }
+                super::iron_curtain::finish_launch(&sim.interner, walk);
+            }
         }
         SuperWeaponKind::ForceShield => {
             super::force_shield::launch(
@@ -1472,7 +1499,15 @@ fn launch(
             return Some(LaunchRoute::Ares);
         }
         SuperWeaponKind::Protect => {
-            super::protect::launch(sim, rules, owner, sw_type_id, sw, (rx, ry), frame_effects);
+            if let Some(launch) =
+                super::protect::begin_launch(sim, rules, owner, sw_type_id, sw, (rx, ry))
+            {
+                for &id in launch.targets() {
+                    if super::protect::step_target(sim, &launch, id, rules) {
+                        sim.apply_call_follow_ups(rules, frame_effects);
+                    }
+                }
+            }
             super::finish_ares_launch(
                 &sim.interner,
                 &mut sim.sound_events,
@@ -1560,16 +1595,19 @@ fn launch(
             return Some(LaunchRoute::Ares);
         }
         SuperWeaponKind::EMPulse => {
-            super::emp_pulse::launch(
+            if let Some(mut walk) = super::emp_pulse::begin_launch(
                 sim,
                 rules,
                 owner,
                 sw_type_id,
                 sw,
                 (rx, ry),
-                overlay_registry,
-                frame_effects,
-            );
+                overlay_registry.is_some(),
+            ) {
+                while super::emp_pulse::step_launch(sim, &mut walk, rules, sw) {
+                    sim.apply_call_follow_ups(rules, frame_effects);
+                }
+            }
             super::finish_ares_launch(
                 &sim.interner,
                 &mut sim.sound_events,

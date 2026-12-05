@@ -546,14 +546,9 @@ pub(crate) fn place_production_with_overlays<'k>(
             // HousePlace4FB663 forwards it after terminal mobile failure; a
             // matching finished object refunds its whole Cost_Of and may
             // start a successor.
-            let _ = super::cancel_production_for_owner(
-                sim,
-                rules,
-                owner_id,
-                cancellation,
-                false,
-                effects,
-            );
+            if super::cancel_production_notes(sim, rules, owner_id, cancellation, false) {
+                sim.apply_call_follow_ups(rules, effects);
+            }
         }
         return CommandRefusal::CannotPlace.unless(accepted);
     } else {
@@ -865,7 +860,9 @@ pub(crate) fn place_production_with_overlays<'k>(
     );
     let (abandon_owner, abandon) =
         held.abandon_after_placement(selection.expect("tactical PLACE has a selector"));
-    let _ = super::cancel_production_for_owner(sim, rules, abandon_owner, abandon, false, effects);
+    if super::cancel_production_notes(sim, rules, abandon_owner, abandon, false) {
+        sim.apply_call_follow_ups(rules, effects);
+    }
     // `0x004FB2CC..0x004FB314`: BuildingSlam follows every successful
     // Unlimbo, before the yard's FirstContact BREAK, whatever the release.
     sim.sound_events

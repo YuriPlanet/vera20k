@@ -808,7 +808,16 @@ fn exit_land(
             rules,
             &sim.interner,
         );
-        sim.mark_entity_put(spawned, context);
+        // Test composite: `Simulation::mark_entity_put`.
+        if let crate::sim::world::lifecycle::MarkPut::Building(put) =
+            sim.begin_mark_entity_put(spawned, context.reborrow())
+        {
+            for index in 0..put.linked_cell_count() {
+                sim.mark_building_cell_put(spawned, &put, index, context.reborrow());
+                sim.apply_call_follow_ups(context.rules(), context.effects());
+            }
+            let _ = sim.finish_building_put(spawned, put, context);
+        }
         mark_war_factory_spawn_contact(
             &mut sim.substrate,
             &sim.interner,

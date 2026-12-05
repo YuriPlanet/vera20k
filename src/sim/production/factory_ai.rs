@@ -318,14 +318,15 @@ fn exit_finished_object(
             if let FactoryHolder::House(_, category) = holder {
                 // Give up this failed order as a player can. Another shore
                 // may become usable as the commander's base expands.
-                super::cancel_production_for_owner(
+                if super::cancel_production_notes(
                     sim,
                     rules,
                     owner,
                     ProductionCancellation::Category(category),
                     false,
-                    effects,
-                );
+                ) {
+                    sim.apply_call_follow_ups(rules, effects);
+                }
                 return;
             }
             // `0x004501FF..0x00450220`: the object's owner stops choosing

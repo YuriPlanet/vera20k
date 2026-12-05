@@ -262,6 +262,8 @@ impl Simulation {
             stats.impact = true;
             return stats;
         }
+        // A landing's idle entry, then the rest of the step.
+        self.apply_call_follow_ups(rules, frame_effects);
         let Some(entity) = self.substrate.entities.get(id) else {
             return stats;
         };
@@ -463,8 +465,7 @@ impl Simulation {
             rules,
             registry,
         );
-        // A landing's idle entry, then the rest of the step.
-        self.apply_call_follow_ups(rules, frame_effects);
+        // A landing's idle entry and the rest of the step wait for `fly_process`.
         false
     }
 }

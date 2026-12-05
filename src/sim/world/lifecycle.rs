@@ -57,6 +57,7 @@ pub(in crate::sim::world) use logic_objects::register_spotlight_logic;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use logic_objects::register_terrain_object;
 pub(crate) use logic_objects::register_wave;
+pub(crate) use placement::MarkPut;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use logic_objects::reveal_particle_system;
 pub(crate) use logic_objects::reveal_voxel_anim;

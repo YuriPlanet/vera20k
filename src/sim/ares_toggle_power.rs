@@ -88,7 +88,9 @@ impl Simulation {
         if low_power {
             for &(_, _, id, drain) in candidates.iter().rev() {
                 surplus = surplus.wrapping_add(drain);
-                self.go_building_offline(id, rules, effects);
+                if self.set_building_offline(id, rules) {
+                    self.apply_call_follow_ups(rules, effects);
+                }
                 if surplus >= 0 {
                     break;
                 }
@@ -97,7 +99,9 @@ impl Simulation {
             for &(_, _, id, drain) in &candidates {
                 let left = surplus.wrapping_sub(drain);
                 if left >= 0 {
-                    self.go_building_online(id, rules, effects);
+                    if self.set_building_online(id, rules) {
+                        self.apply_call_follow_ups(rules, effects);
+                    }
                     surplus = left;
                 }
             }

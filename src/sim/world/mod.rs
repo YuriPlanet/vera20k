@@ -90,7 +90,7 @@ pub(crate) use type_tech_levels::TypeTechLevels;
 mod unit_follows_tests;
 #[cfg(all(test, tests_sim_world_t_z))]
 mod unit_unlimbo_tests;
-pub(crate) use sinking::{LivingSinkTrigger, SinkingState};
+pub(crate) use sinking::{LivingSinkTrigger, SinkingState, begin_ice_sinking};
 pub mod edge_cell;
 mod gap_generator;
 pub(crate) use gap_generator::GapGeneratorRuntime;

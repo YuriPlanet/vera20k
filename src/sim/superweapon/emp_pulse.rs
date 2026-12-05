@@ -21,44 +21,46 @@
 //!   only buildings no longer eligible. Trigger: a self-detonating cannon
 //!   that kills another of the House's buildings; rare.
 
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
 use crate::sim::hunter_seeker::AttachedSuper;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionType;
+use crate::sim::world::Simulation;
 use crate::sim::world::emp_cannon_detonate_self;
-use crate::sim::world::{FrameEffects, Simulation};
 
-/// SW_EMPulse::Activate (`0x100711C0`) for `owner`'s Super of `sw` at
-/// `cell`: the House's EMPTarget becomes the cell; then, up to
-/// `SW.MaxCount` (negative: all) of the House's buildings in its list order
-/// that are launch sites of the type, within their range of the cell
-/// unless `EMPulse.Linked` or `.TargetSelf` (IsLaunchSiteEligible
-/// `0x1006DA20`), each either
-/// - remembers the Super and the cell (TryGetCellAt: none off the cell
-///   grid), takes the type's index as its firing type, queues Missile and
-///   commences it; or, under `EMPulse.TargetSelf`,
-/// - detonates its weapon 0's bullet at its own coordinates
-///   ([`emp_cannon_detonate_self`]; nothing without a weapon).
-///
-/// Always activates.
-pub(super) fn launch(
+/// Cursor for `SW_EMPulse::Activate` (`0x100711C0`) over `owner`'s buildings
+/// ([`begin_launch`], [`step_launch`]).
+#[must_use = "drive with step_launch + apply_call_follow_ups"]
+pub(super) struct EmpPulseLaunch {
+    owner: InternedId,
+    sw_type_id: InternedId,
+    count: usize,
+    ignore_range: bool,
+    target_self: bool,
+    target: (i32, i32),
+    super_target: Option<(u16, u16)>,
+    firing_type: i32,
+    overlays_present: bool,
+    buildings: Vec<u64>,
+    next_index: usize,
+    fired: usize,
+}
+
+/// SW_EMPulse::Activate (`0x100711C0`) opening for `owner`'s Super of `sw` at
+/// `cell`: aims cannons and snapshots `Owner->Buildings` for [`step_launch`].
+pub(super) fn begin_launch(
     sim: &mut Simulation,
     rules: &RuleSet,
     owner: InternedId,
     sw_type_id: InternedId,
     sw: &SuperWeaponType,
     cell: (u16, u16),
-    overlays: Option<&OverlayTypeRegistry>,
-    effects: &mut FrameEffects<'_>,
-) -> bool {
-    let Some(emp) = rules
+    overlays_present: bool,
+) -> Option<EmpPulseLaunch> {
+    let emp = rules
         .super_weapon_metadata(&sw.id)
-        .map(|metadata| metadata.launch().emp_pulse())
-    else {
-        return true;
-    };
+        .map(|metadata| metadata.launch().emp_pulse())?;
     if let Some(house) = sim.houses.get_mut(&owner) {
         house.aim_emp_cannons(cell);
     }
@@ -81,11 +83,36 @@ pub(super) fn launch(
         .get(&owner)
         .map(|house| house.base_projection().buildings().to_vec())
         .unwrap_or_default();
-    let mut fired = 0;
-    for id in buildings {
-        if fired >= count {
-            break;
-        }
+    Some(EmpPulseLaunch {
+        owner,
+        sw_type_id,
+        count,
+        ignore_range,
+        target_self: emp.target_self,
+        target,
+        super_target,
+        firing_type,
+        overlays_present,
+        buildings,
+        next_index: 0,
+        fired: 0,
+    })
+}
+
+/// Advance `walk` through the remaining buildings, pausing (`true`) after each
+/// `EMPulse.TargetSelf` blast so the caller drains follow-ups before checking
+/// the next building. Returns `false` once done.
+pub(super) fn step_launch(
+    sim: &mut Simulation,
+    walk: &mut EmpPulseLaunch,
+    rules: &RuleSet,
+    sw: &SuperWeaponType,
+) -> bool {
+    while walk.fired < walk.count {
+        let Some(&id) = walk.buildings.get(walk.next_index) else {
+            return false;
+        };
+        walk.next_index += 1;
         // The walk asks each building as it reaches it.
         let Some(site) = super::targeting::launch_site(
             &sim.substrate.entities,
@@ -96,22 +123,22 @@ pub(super) fn launch(
             &sim.power_states,
             &sim.super_weapons,
             rules,
-            owner,
+            walk.owner,
             sw,
             id,
         ) else {
             continue;
         };
-        let eligible = if ignore_range {
+        let eligible = if walk.ignore_range {
             site.eligible
         } else {
-            site.admits(target, (-1.0, -1.0))
+            site.admits(walk.target, (-1.0, -1.0))
         };
         if !eligible {
             continue;
         }
-        fired += 1;
-        if emp.target_self {
+        walk.fired += 1;
+        if walk.target_self {
             // Each blast lands before the walk asks the next building.
             emp_cannon_detonate_self(
                 &sim.substrate.entities,
@@ -120,22 +147,21 @@ pub(super) fn launch(
                 &sim.map,
                 id,
                 rules,
-                overlays.is_some(),
+                walk.overlays_present,
             );
-            sim.apply_call_follow_ups(rules, effects);
-            continue;
+            return true;
         }
         if let Some(building) = sim.substrate.entities.get_mut(id) {
             building.attach_ares_super_target(
                 AttachedSuper {
-                    owner,
-                    sw_type: sw_type_id,
+                    owner: walk.owner,
+                    sw_type: walk.sw_type_id,
                 },
-                super_target,
+                walk.super_target,
             );
             building
                 .mission_leaf
-                .set_building_firing_super_weapon(firing_type);
+                .set_building_firing_super_weapon(walk.firing_type);
         }
         crate::sim::world::queue_and_commence(
             &mut sim.substrate,
@@ -148,5 +174,5 @@ pub(super) fn launch(
             rules,
         );
     }
-    true
+    false
 }

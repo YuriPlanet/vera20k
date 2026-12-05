@@ -649,8 +649,20 @@ impl Simulation {
         // Firestorm 2.0 UnitClass::Per_Cell_Process 0x651890..0x651975 runs
         // the ice chain after its promotion: a heavy unit cracks or breaks
         // the ice it arrives on (docs/en/ts-ice.md).
-        if reason == PerCellReason::Arrival {
-            self.unit_arrival_ice(id, rules, registry, effects);
+        // Test composite: `Simulation::unit_arrival_ice`.
+        if reason == PerCellReason::Arrival
+            && let Some(ice) = self.unit_arrival_ice_start(id, rules)
+        {
+            self.apply_call_follow_ups(rules, effects);
+            if ice.broke() {
+                crate::sim::world::begin_ice_sinking(
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    id,
+                );
+                self.apply_call_follow_ups(rules, effects);
+            }
+            self.finish_explosion_ice(ice, rules, registry);
         }
         // 0x0073ACD7..0x0073ADC4: a harvester (or weeder) off Enter/Unload
         // drops a refinery (weeder) contact at every track end.

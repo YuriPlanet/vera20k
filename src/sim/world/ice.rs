@@ -135,12 +135,21 @@ pub(super) fn facing_eighth(facing: u16) -> usize {
     ((usize::from(facing >> 12) + 1) >> 1) & 7
 }
 
-/// What an explosion's ice chain ([`explosion_ice`]) leaves
+/// What an explosion's or unit arrival's ice chain ([`explosion_ice`],
+/// [`Simulation::unit_arrival_ice_start`]) leaves
 /// for [`Simulation::finish_explosion_ice`]: its run, and whether the ice
 /// broke.
+#[must_use = "drain call follow-ups then call finish_explosion_ice"]
 pub(crate) struct ExplosionIce {
     run: IceRun,
     broke: bool,
+}
+
+impl ExplosionIce {
+    /// Whether the chain broke the ice cell.
+    pub(crate) fn broke(&self) -> bool {
+        self.broke
+    }
 }
 
 /// One ice chain's records, from its caller's clear of the dirty list to
@@ -841,6 +850,10 @@ impl Simulation {
     /// does. Firestorm reaches no other case: its only unit at
     /// `IceBreakingWeight=` is a ground unit, and none that can leave Ice
     /// land reaches `IceCrackingWeight=`.
+    /// Test composite for [`Self::unit_arrival_ice_start`] + `begin_ice_sinking`
+    /// + [`Self::finish_explosion_ice`] (production DRAIN:
+    /// `unit_per_cell_process`).
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn unit_arrival_ice(
         &mut self,
         id: u64,
@@ -848,24 +861,42 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(tiles) = ice_tiles(self.map.resolved_terrain.as_ref()) else {
+        let Some(ice) = self.unit_arrival_ice_start(id, rules) else {
             return;
         };
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(weight) = self
+        self.apply_call_follow_ups(rules, effects);
+        if ice.broke() {
+            begin_ice_sinking(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                id,
+            );
+            self.apply_call_follow_ups(rules, effects);
+        }
+        self.finish_explosion_ice(ice, rules, registry);
+    }
+
+    /// Firestorm 2.0 UnitClass::Per_Cell_Process 0x651890..0x651975, on
+    /// arrival after the mission promotion: cracks or breaks the ice tile at
+    /// `id`'s cell and leaves Break_Ice's occupant passes as notes for the
+    /// caller, which then drains, sinks `id` if broken, and finishes via
+    /// [`Self::finish_explosion_ice`].
+    pub(crate) fn unit_arrival_ice_start(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+    ) -> Option<ExplosionIce> {
+        let tiles = ice_tiles(self.map.resolved_terrain.as_ref())?;
+        let entity = self.substrate.entities.get(id)?;
+        let weight = self
             .object_type(entity.type_ref(), rules)
-            .map(|object| object.weight)
-        else {
-            return;
-        };
+            .map(|object| object.weight)?;
         let cell = (entity.position.rx(), entity.position.ry());
         if !tiles.is_smoothed_family(ice_tile(
             self.map.resolved_terrain.as_ref(),
             (cell.0 as i16, cell.1 as i16),
         )) {
-            return;
+            return None;
         }
         let ice = &rules.general.ice;
         let mut run = IceRun::new(tiles);
@@ -894,36 +925,9 @@ impl Simulation {
                 Some(id),
             )
         } else {
-            return;
+            return None;
         };
-        // Break_Ice's occupant passes, its last act.
-        self.apply_call_follow_ups(rules, effects);
-        if broke {
-            begin_ice_sinking(
-                &mut self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                id,
-            );
-            self.apply_call_follow_ups(rules, effects);
-            recalc_ice(&mut self.map.resolved_terrain, &mut run);
-        }
-        publish_ice_run(
-            self.playfield_bounds(),
-            &self.substrate.entities,
-            &self.interner,
-            &mut self.navigation_requests,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &mut self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.dynamic_terrain_cells,
-            self.map.bridge_state.as_ref(),
-            &mut self.map.overlay_grid,
-            &mut self.dirty_cells,
-            run,
-            rules,
-            registry,
-        );
+        Some(ExplosionIce { run, broke })
     }
 }
 
