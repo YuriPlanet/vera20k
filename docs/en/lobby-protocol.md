@@ -782,8 +782,11 @@ pairs only games whose compared values are equal, where two that name nothing ar
 ## Official online rulesets
 
 The lobby advertises `official_rulesets` at sign-in. VERA20k maintainers publish
-a versioned set of gameplay INIs through Cloudflare. The lobby selects the
-release and the approved INIs for the room's game mode. It sends
+versioned sets of gameplay INIs through Cloudflare — covering both Yuri's
+Revenge (`rulesmd.ini`, `artmd.ini`, `aimd.ini` and its nine stock modes) and
+classic Red Alert 2 Mode (`rules.ini`, `art.ini`, `ai.ini` and its eight stock
+modes) for custom rooms; Quick Match remains Yuri's Revenge only. The lobby
+selects the release and the approved INIs for the room's game mode. It sends
 `official_ruleset` alongside the host's options, on every published revision.
 The pin contains the release version, package SHA-256, byte length and individual
 file identities. The match retains that pin at Start, including for its watchers.
