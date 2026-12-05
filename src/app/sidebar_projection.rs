@@ -1318,6 +1318,14 @@ impl SidebarModel {
         self.cameos.as_ref()?.1.selectable_tab(index)
     }
 
+    /// The six tabs' unit tab has entries
+    /// ([`CameoStrips::six_tab_has_entries`](crate::ui::sidebar::cameo_order::CameoStrips::six_tab_has_entries)).
+    pub(crate) fn six_tab_has_entries(&self, tab: crate::ui::sidebar::SidebarTab) -> bool {
+        self.cameos
+            .as_ref()
+            .is_some_and(|(_, strips)| strips.six_tab_has_entries(tab))
+    }
+
     pub(crate) fn cameo_redraw_requested(&self, frame: i32) -> bool {
         self.cameos
             .as_ref()

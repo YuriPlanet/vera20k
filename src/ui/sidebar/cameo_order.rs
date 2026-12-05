@@ -611,6 +611,17 @@ impl CameoStrips {
         self.six_tab_unit_counts = counts;
     }
 
+    /// Whether the experimental six tabs' Vehicles, Aircraft or Naval tab
+    /// has entries (its filtered count); false without the six tabs.
+    pub(crate) fn six_tab_has_entries(&self, tab: SidebarTab) -> bool {
+        let Some(at) = tab.tab_index().checked_sub(3) else {
+            return false;
+        };
+        self.six_tab_unit_counts
+            .and_then(|counts| counts.get(at).copied())
+            .is_some_and(|count| count > 0)
+    }
+
     /// Queue `rows` scroll rows on a strip while rows remain below TopRow
     /// (down), or TopRow is above 0 (up); false queues nothing. Both native
     /// writers of PendingScroll gate on TopRow alone, not the queue:

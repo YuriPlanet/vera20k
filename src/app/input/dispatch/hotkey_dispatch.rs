@@ -345,16 +345,8 @@ fn unit_tab_cycle_index(
     if !settings.effective_six_tabs() {
         return 3;
     }
-    let Some(view) = crate::app::presentation::sidebar_render::current_sidebar_view(
-        &match_state.match_presentation,
-    ) else {
-        return 3;
-    };
-    let enabled = |tab: SidebarTab| {
-        view.tabs
-            .get(tab.tab_index())
-            .is_some_and(|button| !button.disabled)
-    };
+    let projection = &match_state.match_presentation.sidebar_projection.model;
+    let enabled = |tab: SidebarTab| projection.six_tab_has_entries(tab);
     let current = match_state.match_presentation.active_sidebar_tab;
     let Some(at) = CYCLE.iter().position(|&(tab, _)| tab == current) else {
         return CYCLE
@@ -402,22 +394,14 @@ fn select_sidebar_tab_command(
     }
     // The experimental six tabs: 3, 4 and 5 are Vehicles, Aircraft and Naval.
     let tab = if settings.effective_six_tabs() && matches!(index, 3..=5) {
-        let Some(view) = crate::app::presentation::sidebar_render::current_sidebar_view(
-            &match_state.match_presentation,
-        ) else {
-            return;
-        };
         let target = match index {
             3 => SidebarTab::Vehicle,
             4 => SidebarTab::Aircraft,
             5 => SidebarTab::Naval,
             _ => return,
         };
-        if !view
-            .tabs
-            .get(target.tab_index())
-            .is_some_and(|button| !button.disabled)
-        {
+        let projection = &match_state.match_presentation.sidebar_projection.model;
+        if !projection.six_tab_has_entries(target) {
             return;
         }
         target
