@@ -403,20 +403,17 @@ impl UnitDeathCounter {
 
 /// Admitted Unit7363C9..7363DE, before Hunt/Ready/Foot AI. Entry lifecycle,
 /// Tube and Temporal gates belong to the existing Unit AI caller.
-pub(crate) fn tick_unit_firing_counter(entity: &mut crate::sim::game_entity::GameEntity) {
-    entity.unit_firing_counter.advance();
+pub(crate) fn tick_unit_firing_counter(counter: &mut UnitFiringCounter) {
+    counter.advance();
 }
 
 /// Successful Unit741410..741421, after the base FireAt/LimboLaunch tail.
 /// Stock DRON retains native FiringSyncFrame0/1=-1. The sync-gated primary
 /// arm remains unrepresented with the existing fire-error reader; this writer
 /// covers the represented, unsynchronized Unit types, not that dormant arm.
-pub(crate) fn commit_unit_firing_counter(
-    entity: &mut crate::sim::game_entity::GameEntity,
-    firing_frames: i8,
-) {
+pub(crate) fn commit_unit_firing_counter(counter: &mut UnitFiringCounter, firing_frames: i8) {
     if firing_frames > 0 {
-        entity.unit_firing_counter.value = i32::from(firing_frames) * 2 - 1;
+        counter.value = i32::from(firing_frames) * 2 - 1;
     }
 }
 
@@ -432,12 +429,9 @@ pub(crate) fn commit_unit_firing_counter(
 /// Aircraft414DA3. Only the HoverAttack arm asks for a Unit; the ordinary
 /// moving/idle/DeployToLand arms serve every Foot. Original concrete-class
 /// controls: tools/spatial_oracle/unit_simple_deploy.json.
-pub(crate) fn tick_foot_body_frame_counter(
-    entity: &mut crate::sim::game_entity::GameEntity,
-    due: bool,
-) {
+pub(crate) fn tick_foot_body_frame_counter(counter: &mut BodyFrameCounter, due: bool) {
     if due {
-        entity.body_frame_counter.advance();
+        counter.advance();
     }
 }
 

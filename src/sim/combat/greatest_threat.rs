@@ -2728,7 +2728,11 @@ fn evaluate_candidate(
     }
 
     // G3 sits between the fire-error probe and the verses gate.
-    if rejects_vhp_candidate(ctx.attacker_obj.vhp_scan, candidate.estimated_health.get()) {
+    let candidate_estimated_health = ctx
+        .entities
+        .estimated_health(candidate.stable_id())
+        .map_or(candidate.health.current(), |est| est.get());
+    if rejects_vhp_candidate(ctx.attacker_obj.vhp_scan, candidate_estimated_health) {
         return None;
     }
     // G4 `0x006F7D19..0x006F7D4F`: a scanner with no weapon in the selected
@@ -3320,9 +3324,13 @@ fn evaluate_candidate(
     );
     let score = score?;
     let score = truncate_score(score);
+    let candidate_estimated_health = ctx
+        .entities
+        .estimated_health(candidate.stable_id())
+        .map_or(candidate.health.current(), |est| est.get());
     let score = adjust_vhp_score(
         ctx.attacker_obj.vhp_scan,
-        candidate.estimated_health.get(),
+        candidate_estimated_health,
         candidate_obj.strength,
         score,
     );

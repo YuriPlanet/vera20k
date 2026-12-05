@@ -164,6 +164,7 @@ fn braking_distance(
 /// `0x006A05F0..0x006A095D`.
 pub(super) fn advance(
     entity: &mut GameEntity,
+    mover_facts: crate::sim::world::MoverFacts,
     object: Option<&ObjectType>,
     rules: &RuleSet,
     houses: &crate::sim::houses::Houses,
@@ -184,7 +185,7 @@ pub(super) fn advance(
     let selector = loco.track_progress(family).map_or(-1, |p| p.turn_index());
     let retained_target = loco.track_target_fraction_native(family);
     let prefix = super::drive_locomotion::TrackSpeedPrefix {
-        accelerates: entity.mover_facts.drive_accelerates(),
+        accelerates: mover_facts.drive_accelerates(),
         unit_passive: entity.category() == crate::map::entities::EntityCategory::Unit
             && object.is_some_and(|object| object.passive),
         selector,
@@ -274,10 +275,12 @@ mod tests {
         let object = rules.object("MTNK").unwrap();
         for kind in [LocomotorKind::Drive, LocomotorKind::Ship] {
             let mut mover = entity(kind, 0, SIM_ONE);
-            mover.mover_facts.set_drive_accelerates_for_test(false);
+            let mut facts = crate::sim::world::MoverFacts::default();
+            facts.set_drive_accelerates_for_test(false);
             assert_eq!(
                 advance(
                     &mut mover,
+                    facts,
                     Some(object),
                     &rules,
                     &Default::default(),
@@ -292,6 +295,7 @@ mod tests {
             assert_eq!(
                 advance(
                     &mut mover,
+                    facts,
                     Some(object),
                     &rules,
                     &Default::default(),
@@ -389,10 +393,12 @@ mod tests {
         .unwrap();
         for kind in [LocomotorKind::Drive, LocomotorKind::Ship] {
             let mut mover = entity(kind, 0, SIM_ONE);
-            mover.mover_facts.set_drive_accelerates_for_test(false);
+            let mut facts = crate::sim::world::MoverFacts::default();
+            facts.set_drive_accelerates_for_test(false);
             assert_eq!(
                 advance(
                     &mut mover,
+                    facts,
                     rules.object("MTNK"),
                     &rules,
                     &Default::default(),
@@ -441,14 +447,14 @@ mod tests {
             )))
             .unwrap();
             let mut entity = entity(kind, selector, fixed(&input["target_bits"]));
-            entity
-                .mover_facts
-                .set_drive_accelerates_for_test(accelerates);
+            let mut facts = crate::sim::world::MoverFacts::default();
+            facts.set_drive_accelerates_for_test(accelerates);
             entity
                 .foot_speed
                 .set_speed_fraction(fixed(&input["applied_bits"]));
             advance(
                 &mut entity,
+                facts,
                 rules.object("MTNK"),
                 &rules,
                 &Default::default(),

@@ -58,32 +58,42 @@ pub(crate) fn apply_unit_facing(
 ) {
     for update in updates {
         let id = update.entity_id;
-        let Some(entity) = entities.get(id) else {
+        let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
             continue;
         };
         let rot = interner
             .object_type(entity.type_ref(), rules)
             .map(|obj| obj.turret_rot)
             .unwrap_or(5);
-        let before = UnitFacing::of(entity);
+        let initial_latch = entities.turret_rotation_latch_at(slot);
+        let before = UnitFacing::of(entity, initial_latch);
         let mut after = before;
         after.apply(update, rot, binary_frame);
         // Most units hold their aim, so their `Set`s repeat the destination
         // and write nothing: hand a unit out only when a field changes.
         if after != before {
-            let entity = entities
-                .get_mut(id)
-                .expect("a facing update's unit was just read");
-            let initial_latch = entity.turret_rotation_latch.is_set();
-            let latch = apply_steps(
-                &mut entity.body_facing,
-                entity.barrel_facing.as_mut(),
-                update,
-                initial_latch,
-                rot,
-                binary_frame,
-            );
-            entity.turret_rotation_latch.rotating = latch;
+            let facing_changed = after.hull != before.hull || after.barrel != before.barrel;
+            let latch = if facing_changed {
+                let entity = entities
+                    .get_mut(id)
+                    .expect("a facing update's unit was just read");
+                apply_steps(
+                    &mut entity.body_facing,
+                    entity.barrel_facing.as_mut(),
+                    update,
+                    initial_latch.is_set(),
+                    rot,
+                    binary_frame,
+                )
+            } else {
+                after.latch
+            };
+            if latch != initial_latch.is_set() {
+                entities
+                    .turret_rotation_latch_mut(id)
+                    .expect("a facing update's unit was just read")
+                    .rotating = latch;
+            }
         }
     }
 }
@@ -94,8 +104,13 @@ pub(crate) fn apply_unit_facing(
 /// latch is clear, and the turret already faces the hull at the type's
 /// `rot`, so arm B's idle return `Set`s nothing whether or not its dwell has
 /// run out, and the latch store writes the clear latch again.
-pub(crate) fn facing_rests(entity: &GameEntity, rot: i32, binary_frame: u32) -> bool {
-    let before = UnitFacing::of(entity);
+pub(crate) fn facing_rests(
+    entity: &GameEntity,
+    latch: TurretRotationLatch,
+    rot: i32,
+    binary_frame: u32,
+) -> bool {
+    let before = UnitFacing::of(entity, latch);
     if before.latch
         || before.hull.is_rotating(binary_frame)
         || before
@@ -165,11 +180,11 @@ struct UnitFacing {
 
 impl UnitFacing {
     /// Reads the hull `+0x388`, the turret `+0x3A0` and the `+0x6AF` latch.
-    fn of(entity: &GameEntity) -> Self {
+    fn of(entity: &GameEntity, latch: TurretRotationLatch) -> Self {
         Self {
             hull: entity.body_facing,
             barrel: entity.barrel_facing,
-            latch: entity.turret_rotation_latch.is_set(),
+            latch: latch.is_set(),
         }
     }
 

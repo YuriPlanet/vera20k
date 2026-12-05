@@ -334,8 +334,11 @@ pub(crate) fn engineer_repair(
         return false;
     };
     entity.health.set(strength);
-    entity.estimated_health.reset(strength);
-    if entity.category() != EntityCategory::Structure {
+    let is_structure = entity.category() == EntityCategory::Structure;
+    if let Some(est) = substrate.entities.estimated_health_mut(id) {
+        est.reset(strength);
+    }
+    if !is_structure {
         return true;
     }
     toggle_repair(
@@ -916,11 +919,16 @@ pub(crate) fn repair_step(
         return;
     };
     entity.health.heal(step);
-    entity.estimated_health.add_repair(step);
-    if entity.health.current() >= strength {
+    let full = entity.health.current() >= strength;
+    if full {
         entity.health.set(strength);
-        entity.estimated_health.reset(strength);
         entity.building.repairing.on = false;
+    }
+    if let Some(est) = substrate.entities.estimated_health_mut(id) {
+        est.add_repair(step);
+        if full {
+            est.reset(strength);
+        }
     }
     refresh_building_damage_state(
         object_placement_scope_depth,

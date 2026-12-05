@@ -272,11 +272,15 @@ fn prepare(sim: &mut Simulation, id: u64, input: &Value) {
     if state["veterancy"].as_f64().unwrap_or(0.0) >= 2.0 {
         entity.veterancy.set_rank_for_test(RANK_ELITE_U16);
     }
-    entity
-        .last_fire_frame
+    sim.substrate
+        .entities
+        .last_fire_frame_mut_for_test(id)
+        .unwrap()
         .set_for_test(int("last_fire_frame", -100));
-    entity
-        .turret_anim_frame
+    sim.substrate
+        .entities
+        .turret_anim_frame_mut_for_test(id)
+        .unwrap()
         .set_for_test(int("turret_count", 0) as i32);
 }
 
@@ -396,7 +400,13 @@ fn assert_gattling(sim: &Simulation, rules: &RuleSet, id: u64, row: &Value, stag
         "{name} +0xC4"
     );
     assert_eq!(
-        i64::from(entity.turret_anim_frame.frame()),
+        i64::from(
+            sim.substrate
+                .entities
+                .turret_anim_frame(id)
+                .unwrap()
+                .frame()
+        ),
         native["turret_count"].as_i64().unwrap(),
         "{name} +0x148"
     );
@@ -734,10 +744,12 @@ fn gattling_idle_decay_matches_the_original() {
         let (mut sim, building, _) = fixture(&rules, kind(input), (8, 5));
         prepare(&mut sim, building, input);
         let since = input["since"].as_i64().unwrap();
-        let entity = sim.substrate.entities.get_mut(building).unwrap();
-        entity
-            .last_fire_frame
+        sim.substrate
+            .entities
+            .last_fire_frame_mut_for_test(building)
+            .unwrap()
             .set_for_test(i64::from(FRAME) - since);
+        let entity = sim.substrate.entities.get_mut(building).unwrap();
         if input["dead"] == true {
             entity.health.set_for_test(0);
             // The native oracle clears Object+90, not just Health+6C.
@@ -913,7 +925,11 @@ fn gattling_cadence_matches_the_original() {
             let native = &frame["gattling"];
             let lff = native["last_fire_frame"].as_i64().unwrap();
             assert_eq!(
-                entity.last_fire_frame.frame(),
+                sim.substrate
+                    .entities
+                    .last_fire_frame(building)
+                    .unwrap()
+                    .frame(),
                 if lff == -100 {
                     -100
                 } else {

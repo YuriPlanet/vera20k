@@ -129,13 +129,13 @@ impl Simulation {
         }
         self.idle_sleep.steady += 1;
         if self.idle_sleep.check {
-            let (expected, hash) = steady_check(
+            let (expected, expected_hot, hash) = steady_check(
                 &self.substrate.entities,
                 &mut self.idle_sleep,
                 self.session.binary_frame(),
                 id,
             );
-            let check = self.sleep_check("steady AI", id, expected, hash);
+            let check = self.sleep_check("steady AI", id, expected, expected_hot, hash);
             let outcome = self.object_ai_visit_one_with_effects(id, rules, ctx);
             let hash_after = check.hashes().then(|| self.state_hash_owners());
             super::idle_sleep::finish_sleep_check(
@@ -194,14 +194,14 @@ fn steady_visit_acts(
         target_reach_asks,
     };
     let frame = session.binary_frame();
-    let Some(entity) = entities.get(id) else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return true;
     };
     entity.mission_handler_due(frame)
-        || entity
-            .estimated_health
+        || entities
+            .estimated_health_at(slot)
             .recovers(entity.health.current(), frame)
-        || (entity.passive_scan.timer().due(frame)
+        || (entities.passive_scan_at(slot).timer().due(frame)
             && super::techno_ai::passive_block_acts(
                 occupancy,
                 entities,
@@ -252,9 +252,13 @@ fn steady_check(
     idle_sleep: &mut IdleSleep,
     binary_frame: u32,
     id: u64,
-) -> (GameEntity, bool) {
+) -> (GameEntity, crate::sim::entity_store::HotRow, bool) {
     let quiet = entities.is_quiet(id);
-    let mut expected = entities.get(id).expect("a steady object is stored").clone();
+    let (slot, entity) = entities
+        .get_in_hot_slot(id)
+        .expect("a steady object is stored");
+    let mut expected = entity.clone();
+    let expected_hot = entities.hot_at(slot);
     expected.settle_sleep(1);
     let now = binary_frame as i32;
     let stage = !quiet && expected.native_stage().advances(now);
@@ -265,7 +269,7 @@ fn steady_check(
     if hash {
         idle_sleep.steady_hashed = binary_frame.wrapping_add(1);
     }
-    (expected, hash)
+    (expected, expected_hot, hash)
 }
 
 /// Whether `id` goes steady: the steady gates and [`ai_rests`] hold for
@@ -299,12 +303,14 @@ pub(super) fn steady_candidate(
         return false;
     }
     let frame = session.binary_frame();
-    entities.get(id).is_some_and(|entity| {
+    entities.get_in_hot_slot(id).is_some_and(|(slot, entity)| {
         interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
                 ai_rests(
                     entity,
+                    entities,
+                    slot,
                     object,
                     frame,
                     rules,
@@ -446,6 +452,8 @@ pub(super) fn mark_resting_after_pass(
 /// (every term only reads, so the order changes no answer).
 fn ai_rests(
     entity: &GameEntity,
+    entities: &EntityStore,
+    slot: crate::sim::entity_store::EntitySlot,
     object: &ObjectType,
     frame: u32,
     rules: &RuleSet,
@@ -463,7 +471,7 @@ fn ai_rests(
         && entity.mission.queued() == MissionId::NONE
         // A target's off-mission clear (`0x006FA5E8`); its drops and reach
         // block the head asks, the healer drops the mark.
-        && !super::techno_ai::off_mission_clear_drops(entity)
+        && !super::techno_ai::off_mission_clear_drops(entity, entities.passive_scan_at(slot))
         // The visit's own gates: alive, not dying, no tube.
         && entity.lifecycle.object_alive()
         && !entity.lifecycle.in_limbo()
@@ -478,8 +486,8 @@ fn ai_rests(
         // A Unit's death count (`0x0073635B`) and firing counter
         // (Unit7363C9); the Hunt queue (`0x007363DE`) asks only a type that
         // deploys into a building.
-        && !entity.unit_death_counter.running()
-        && !entity.unit_firing_counter.counting()
+        && !entities.unit_death_counter_at(slot).running()
+        && !entities.unit_firing_counter_at(slot).counting()
         && object.deploys_into.is_none()
         // The Gattling sound (Techno6F9E70) and the ambient sound.
         && !object.is_gattling

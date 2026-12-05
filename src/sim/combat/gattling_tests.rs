@@ -378,12 +378,15 @@ fn original_unit_fire_update_rows() {
                 i32_of(&field("unit", "value")),
                 int(&field("unit", "latch")) != 0,
             );
-            entity
-                .turret_anim_frame
-                .set_for_test(i32_of(&field("unit", "turret_anim")));
+            let id = entity.stable_id();
             if elite_of(&field("unit", "veterancy")) {
                 entity.veterancy.set_elite();
             }
+            sim.substrate
+                .entities
+                .turret_anim_frame_mut_for_test(id)
+                .unwrap()
+                .set_for_test(i32_of(&field("unit", "turret_anim")));
         }
         *sim.main_rng = SimRng::new(0x2A61);
         sim.sound_events.clear_for_test();
@@ -411,7 +414,13 @@ fn original_unit_fire_update_rows() {
             "{name}: latch"
         );
         assert_eq!(
-            i64::from(entity.turret_anim_frame.frame()),
+            i64::from(
+                sim.substrate
+                    .entities
+                    .turret_anim_frame(entity.stable_id())
+                    .unwrap()
+                    .frame()
+            ),
             int(&row["turret_anim"]),
             "{name}: +0x148"
         );

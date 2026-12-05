@@ -332,8 +332,12 @@ impl Fixture {
                 .mission_leaf
                 .set_building_ready_latch(int(&prior["building"]["building"]["done"]) as u8);
             entity.health.set_for_test(int(&prior["health"]));
-            entity.estimated_health.reset(int(&prior["health"]));
             entity.sample_building_health_for_power();
+            sim.substrate
+                .entities
+                .estimated_health_mut_for_test(building)
+                .unwrap()
+                .reset(int(&prior["health"]));
         }
         assert_eq!(
             sim.substrate
@@ -440,8 +444,11 @@ impl Fixture {
                     int(&attacker["rearm_timer"][0]),
                     int(&attacker["rearm_timer"][2]),
                 ));
-            actor
-                .last_fire_frame
+            let actor_id = actor.stable_id();
+            sim.substrate
+                .entities
+                .last_fire_frame_mut_for_test(actor_id)
+                .unwrap()
                 .set_for_test(i64::from(int(&attacker["last_fire_frame"])));
         }
         *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(int(
@@ -748,10 +755,16 @@ impl Fixture {
             (target != 0).then_some(TargetKind::Entity(self.building)),
             "{boundary}: firer target expiry",
         );
+        let attacker_hot = self
+            .sim
+            .substrate
+            .entities
+            .hot_of(attacker.stable_id())
+            .unwrap();
         assert_eq!(
             [
-                attacker.passive_scan.timer().start_frame() as i32,
-                attacker.passive_scan.timer().duration() as i32
+                attacker_hot.passive_scan().timer().start_frame() as i32,
+                attacker_hot.passive_scan().timer().duration() as i32
             ],
             [
                 int(&expected["passive_scan_timer"][0]),
@@ -781,7 +794,7 @@ impl Fixture {
             "{boundary}: rearm timer"
         );
         assert_eq!(
-            attacker.last_fire_frame.frame(),
+            attacker_hot.last_fire_frame().frame(),
             i64::from(int(&expected["last_fire_frame"])),
             "{boundary}: firing timestamp"
         );
@@ -1360,9 +1373,8 @@ impl Fixture {
             .sim
             .substrate
             .entities
-            .get(self.unit)
+            .passive_scan(self.unit)
             .unwrap()
-            .passive_scan
             .timer();
         assert_eq!(
             [passive.start_frame() as i32, passive.duration() as i32],

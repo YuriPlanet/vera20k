@@ -57,11 +57,13 @@ fn mark_all_occupation_bits_matches_original_head_and_raw_plane_controls() {
         let mut loco =
             LocomotorState::for_test_kind(crate::rules::locomotor_type::LocomotorKind::Hover);
         loco.set_runtime_payload_for_test(
-            super::super::locomotion::piggyback::LocomotorRuntimePayload::Hover(HoverRuntime {
-                destination: slot(&input["destination"]),
-                head: slot(&input["head"]),
-                ..HoverRuntime::default()
-            }),
+            super::super::locomotion::piggyback::LocomotorRuntimePayload::Hover(Box::new(
+                HoverRuntime {
+                    destination: slot(&input["destination"]),
+                    head: slot(&input["head"]),
+                    ..HoverRuntime::default()
+                },
+            )),
         );
         entity.locomotor = Some(loco);
         entity
@@ -297,13 +299,15 @@ fn power_off_matches_original_execution() {
         );
         locomotor.set_powered_for_test(row["powered"].as_bool().unwrap());
         locomotor.set_runtime_payload_for_test(
-            super::super::locomotion::piggyback::LocomotorRuntimePayload::Hover(HoverRuntime {
-                destination: slot(&row["destination"]),
-                head: slot(&row["head"]),
-                shove_turning: row["shove"][0].as_bool().unwrap(),
-                shove_steps: int(&row["shove"][1]),
-                ..HoverRuntime::default()
-            }),
+            super::super::locomotion::piggyback::LocomotorRuntimePayload::Hover(Box::new(
+                HoverRuntime {
+                    destination: slot(&row["destination"]),
+                    head: slot(&row["head"]),
+                    shove_turning: row["shove"][0].as_bool().unwrap(),
+                    shove_steps: int(&row["shove"][1]),
+                    ..HoverRuntime::default()
+                },
+            )),
         );
         entity.locomotor = Some(locomotor);
         entity

@@ -73,9 +73,12 @@ pub(super) fn sound_state(
         let type_id = sim.interner().resolve(entity.type_ref());
         (profile.observe_owners().iter().any(|watch| watch == owner)
             && profile.observe_types.as_ref().is_none_or(|types| types.iter().any(|watch| watch == type_id)))
-            .then(|| json!({"stable_id": id, "body_counter": entity.body_frame_counter,
-                "active": entity.move_sound.is_active(), "countdown": entity.move_sound.countdown(),
-                "gattling_stage": entity.gattling.stage(), "gattling_value": entity.gattling.value()}))
+            .then(|| {
+                let hot = sim.entities().hot_of(id).unwrap_or_default();
+                json!({"stable_id": id, "body_counter": hot.body_frame_counter(),
+                    "active": hot.move_sound().is_active(), "countdown": hot.move_sound().countdown(),
+                    "gattling_stage": entity.gattling.stage(), "gattling_value": entity.gattling.value()})
+            })
     }).collect::<Vec<_>>();
     let mut coordinate_requests = sfx_player.map(|sfx| sfx.coordinate_sound_observation());
     if let (Some(audio), Some(rows)) = (&profile.observe_audio, &mut coordinate_requests) {

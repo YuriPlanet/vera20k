@@ -835,7 +835,13 @@ fn signed_rot_reaches_spawn_combat_turn_and_snapshot_restore() {
             );
         }
         assert_eq!(
-            serde_json::json!(entity.turret_rotation_latch.is_set()),
+            serde_json::json!(
+                sim.substrate
+                    .entities
+                    .turret_rotation_latch(entity.stable_id())
+                    .unwrap()
+                    .is_set()
+            ),
             expected["rotating"]
         );
         // Match native load-time resets of Scenario RNG and the unsaved
@@ -1425,7 +1431,11 @@ fn signed_constructor_and_authored_health_consume_original_corpus() {
             "{row}"
         );
         assert_eq!(
-            entity.estimated_health.get(),
+            sim.substrate
+                .entities
+                .estimated_health(entity.stable_id())
+                .unwrap()
+                .get(),
             row["output"]["estimated"].as_i64().unwrap() as i32,
             "{row}"
         );
@@ -1583,7 +1593,11 @@ fn map_admission_uses_class_health_and_rejects_unresolved_types() {
             "{row}"
         );
         assert_eq!(
-            entity.estimated_health.get(),
+            sim.substrate
+                .entities
+                .estimated_health(entity.stable_id())
+                .unwrap()
+                .get(),
             row["output"]["estimated"].as_i64().unwrap() as i32,
             "{row}"
         );

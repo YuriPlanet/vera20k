@@ -71,11 +71,14 @@ impl GameEntity {
     /// vt+0x37C IsUnderEMP: Techno `0x0070EFD0` reads `+0x504 > 0`, and the
     /// Unit override `0x00746C90` also answers yes while the Unit's death
     /// counter (`+0x6D8`) runs.
-    pub fn is_under_emp(&self) -> bool {
+    pub fn is_under_emp(
+        &self,
+        unit_death_counter: crate::sim::animation::UnitDeathCounter,
+    ) -> bool {
         Self::under_emp(
             self.emp.remaining,
             (self.category() == crate::map::entities::EntityCategory::Unit)
-                .then_some(self.unit_death_counter.get()),
+                .then_some(unit_death_counter.get()),
         )
     }
     /// Firestorm 2.0 `Is_Immobilized` (vt+0x2A4), the ancestor of vt+0x37C:
@@ -83,8 +86,12 @@ impl GameEntity {
     /// (`+0x370`) runs, else the Techno body `0x006321A0` (EMP). Only the
     /// Firestorm consumers read it: Can_Fire, Can_Player_Move/Fire, the
     /// deploy admissions, Walk's step, recloaking and the lead-object ranker.
-    pub fn is_immobilized(&self, frame: i32) -> bool {
-        self.is_under_emp() || self.is_webbed(frame)
+    pub fn is_immobilized(
+        &self,
+        frame: i32,
+        unit_death_counter: crate::sim::animation::UnitDeathCounter,
+    ) -> bool {
+        self.is_under_emp(unit_death_counter) || self.is_webbed(frame)
     }
     /// [`Self::is_under_emp`] from the raw counters: `+0x504` and, for a
     /// Unit, `+0x6D8`.

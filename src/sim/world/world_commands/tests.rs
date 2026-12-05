@@ -65,18 +65,16 @@ pub(super) fn spawn_rule_backed_unit(
         true,
     );
     entity.locomotor = Some(LocomotorState::from_object_type(obj, binary_frame));
-    entity.mover_facts.set_regular_crusher_for_test(obj.crusher);
-    entity
-        .mover_facts
-        .set_drive_accelerates_for_test(obj.accelerates);
-    entity
-        .mover_facts
-        .set_omni_crusher_for_test(obj.omni_crusher);
     // A directly-inserted GameEntity keeps the constructed `in_limbo`
     // byte; production spawns clear it through Reveal. Order admission
     // reads that byte, so the fixture must model a revealed object.
     entity.lifecycle.set_in_limbo_for_test(false);
+    let id = entity.stable_id();
     entities.insert(entity);
+    let facts = entities.mover_facts_mut_for_test(id).unwrap();
+    facts.set_regular_crusher_for_test(obj.crusher);
+    facts.set_drive_accelerates_for_test(obj.accelerates);
+    facts.set_omni_crusher_for_test(obj.omni_crusher);
 }
 
 /// NPExt item 15: ext173 (`0x5F6C5C -> 0xC2D1DB`, `WhatAmI==2`,

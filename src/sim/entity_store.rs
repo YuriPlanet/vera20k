@@ -50,10 +50,24 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+mod components;
+
+pub(crate) use components::EntitySlot;
+pub use components::HotRow;
+
 use crate::map::entities::EntityCategory;
-use crate::sim::game_entity::GameEntity;
+use crate::sim::animation::{BodyFrameCounter, UnitDeathCounter, UnitFiringCounter};
+use crate::sim::combat::gattling::TurretAnimCounter;
+use crate::sim::combat::world_fire::LastFireFrame;
+use crate::sim::credit_income::ProduceCash;
+use crate::sim::estimated_health::EstimatedHealth;
+use crate::sim::game_entity::{GameEntity, GameEntityWire, GameEntityWireRef};
+use crate::sim::house_threat::SpatialThreat;
 use crate::sim::intern::InternedId;
+use crate::sim::superweapon::airstrike_tint::AirstrikeTintState;
 use crate::sim::touch_log::{TouchLogs, Touched};
+use crate::sim::world::unit_post::TurretRotationLatch;
+use crate::sim::world::{MoveSoundState, MoverFacts, PassiveScan, TurretRotateLatch};
 use crate::util::lookup_hash::LookupMap;
 
 /// Only this module can authorize a live indexed-owner write.
@@ -177,6 +191,10 @@ struct Columns {
     /// object awake and unmarked. Never saved or hashed: the save form and
     /// the state hash read a sleeping object as settled.
     sleep: Vec<SleepCell>,
+    /// Dense slot-indexed SoA hot per-frame component columns (authoritative,
+    /// serialized as part of each `"GameEntity"` wire record). Kept in lockstep
+    /// with `ids`/`entities` across insert, replace and compaction.
+    hot: components::HotComponents,
     /// VERA-only: the stored ids of each owner's objects of each category,
     /// ascending ([`EntityStore::owned_ids`]), for walks that want one
     /// house's objects of one class without loading the others. The
@@ -303,6 +321,9 @@ struct Written {
     /// The fork's copy of the entity, made from the base's on the first
     /// write.
     entity: Option<Arc<GameEntity>>,
+    /// The fork's copy of the slot's hot SoA components, made from the base's
+    /// on the first hot-column write.
+    hot: Option<HotRow>,
     /// The fork's copy of the sleep cell, made on its first write.
     cell: Option<SleepCell>,
     /// A hand-out took the entity, which the touch logs note.
@@ -559,6 +580,22 @@ impl EntityStore {
             .collect()
     }
 
+    /// Each stored entity's hot SoA row in [`Self::values`] order, without
+    /// repeating id-index lookups.
+    pub(crate) fn hot_in_value_order(&self) -> Vec<HotRow> {
+        let cols = self.columns();
+        let overlay = self.written_overlay();
+        cols.entities
+            .iter()
+            .enumerate()
+            .filter(|(_, entity)| entity.is_some())
+            .map(|(slot, _)| {
+                let row = cols.hot.row(slot);
+                overlay.map_or(row, |overlay| overlay.hot_of(cols.ids[slot], row))
+            })
+            .collect()
+    }
+
     /// Wake `stable_id`, settling its owed visits.
     pub(crate) fn wake(&mut self, stable_id: u64) {
         let Some(slot) = self.slot(stable_id) else {
@@ -620,6 +657,29 @@ impl EntityStore {
         Some((
             self.cols.entities[slot].as_deref()?,
             self.cols.sleep[slot].marks & QUIET != 0,
+        ))
+    }
+
+    /// `stable_id`'s hot-column slot, entity and quiet mark in one lookup.
+    pub(crate) fn get_in_hot_slot_and_quiet(
+        &self,
+        stable_id: u64,
+    ) -> Option<(EntitySlot, &GameEntity, bool)> {
+        if let Some(view) = self.view.as_deref() {
+            let slot = self.slot_in(&view.base.slot_of, stable_id)?;
+            let focused = stable_id == self.focus.0;
+            let quiet = view.cell(stable_id, focused, slot).marks & QUIET != 0;
+            return Some((
+                EntitySlot::from_raw(slot),
+                view.entity(stable_id, focused, slot)?,
+                quiet,
+            ));
+        }
+        let slot = self.slot_in(&self.cols.slot_of, stable_id)?;
+        Some((
+            EntitySlot::from_raw(slot),
+            self.cols.entities[slot as usize].as_deref()?,
+            self.cols.sleep[slot as usize].marks & QUIET != 0,
         ))
     }
 
@@ -855,9 +915,17 @@ impl EntityStore {
         self.set_aside = Some(view);
     }
 
-    /// Insert an entity, replacing one of the same id (rare — stable_ids are
-    /// monotonic). Returns its stable_id.
-    pub fn insert(&mut self, mut entity: GameEntity) -> u64 {
+    /// Insert an entity with default hot SoA components seeded from its
+    /// construction frame and admitted health, replacing one of the same id
+    /// (rare — stable_ids are monotonic). Returns its stable_id.
+    pub fn insert(&mut self, entity: GameEntity) -> u64 {
+        let hot = HotRow::constructed(entity.construction_frame_hint(), entity.health.current());
+        self.insert_with_hot(entity, hot)
+    }
+
+    /// Insert an entity together with its explicitly initialized [`HotRow`]
+    /// SoA components, replacing one of the same id. Returns its stable_id.
+    pub(crate) fn insert_with_hot(&mut self, mut entity: GameEntity, hot: HotRow) -> u64 {
         self.own_columns();
         let id = entity.stable_id();
         // The pointer-expiry index reads a stored entity whole, whatever
@@ -898,6 +966,7 @@ impl EntityStore {
             cols.owners[slot as usize] = owner;
             cols.categories[slot as usize] = category;
             cols.sleep[slot as usize] = cell;
+            cols.hot.write_row(slot as usize, hot);
         } else if cols.ids.last().is_none_or(|&last| last < id) {
             cols.slot_of.insert(id, cols.ids.len() as u32);
             cols.ids.push(id);
@@ -905,6 +974,7 @@ impl EntityStore {
             cols.owners.push(owner);
             cols.categories.push(category);
             cols.sleep.push(cell);
+            cols.hot.push(hot);
         } else {
             // An id below the newest: a fixture's, or a removed id stored again.
             let slot = cols.ids.partition_point(|&stored| stored < id);
@@ -913,6 +983,7 @@ impl EntityStore {
                 cols.owners[slot] = owner;
                 cols.categories[slot] = category;
                 cols.sleep[slot] = cell;
+                cols.hot.write_row(slot, hot);
                 cols.slot_of.insert(id, slot as u32);
             } else {
                 cols.ids.insert(slot, id);
@@ -920,6 +991,7 @@ impl EntityStore {
                 cols.owners.insert(slot, owner);
                 cols.categories.insert(slot, category);
                 cols.sleep.insert(slot, cell);
+                cols.hot.insert(slot, hot);
                 self.reindex_from(slot);
             }
         }
@@ -1012,6 +1084,7 @@ impl EntityStore {
                 cols.owners.swap(kept, slot);
                 cols.categories.swap(kept, slot);
                 cols.sleep.swap(kept, slot);
+                cols.hot.swap(kept, slot);
                 kept += 1;
             }
         }
@@ -1020,6 +1093,7 @@ impl EntityStore {
         cols.owners.truncate(kept);
         cols.categories.truncate(kept);
         cols.sleep.truncate(kept);
+        cols.hot.truncate(kept);
         self.reindex_from(0);
     }
 
@@ -1164,9 +1238,694 @@ impl EntityStore {
     /// `stable_id`'s entity and the slot it is stored in. Slots stay put
     /// while the store is borrowed, so tables built under one borrow may
     /// index by them; every slot is below [`Self::slot_count`].
+    #[cfg(test)]
     pub(crate) fn get_in_slot(&self, stable_id: u64) -> Option<(usize, &GameEntity)> {
         let slot = self.slot(stable_id)?;
         Some((slot as usize, self.entity_at(stable_id, slot)?))
+    }
+
+    /// `stable_id`'s opaque storage slot and cold entity record in one lookup.
+    #[inline]
+    pub(crate) fn get_in_hot_slot(&self, stable_id: u64) -> Option<(EntitySlot, &GameEntity)> {
+        let slot = self.slot(stable_id)?;
+        Some((EntitySlot::from_raw(slot), self.entity_at(stable_id, slot)?))
+    }
+
+    /// The hot SoA components stored at `slot`.
+    #[inline]
+    pub(crate) fn hot_at(&self, slot: EntitySlot) -> HotRow {
+        match self.view.as_deref() {
+            Some(view) => {
+                let id = view.base.ids[slot.index()];
+                view.hot(id, id == self.focus.0, slot.raw())
+            }
+            None => self.cols.hot.row(slot.index()),
+        }
+    }
+
+    /// Single-column `BodyFrameCounter` read at `slot` without loading the
+    /// other hot SoA columns.
+    #[inline]
+    pub(crate) fn body_frame_counter_at(&self, slot: EntitySlot) -> BodyFrameCounter {
+        match self.view.as_deref() {
+            Some(view) => {
+                let id = view.base.ids[slot.index()];
+                view.hot(id, id == self.focus.0, slot.raw())
+                    .body_frame_counter()
+            }
+            None => self.cols.hot.body_frame_counter(slot.index()),
+        }
+    }
+
+    /// Single-column `UnitFiringCounter` read at `slot`.
+    #[inline]
+    pub(crate) fn unit_firing_counter_at(&self, slot: EntitySlot) -> UnitFiringCounter {
+        match self.view.as_deref() {
+            Some(view) => {
+                let id = view.base.ids[slot.index()];
+                view.hot(id, id == self.focus.0, slot.raw())
+                    .unit_firing_counter()
+            }
+            None => self.cols.hot.unit_firing_counter(slot.index()),
+        }
+    }
+
+    /// Single-column `UnitDeathCounter` read at `slot`.
+    #[inline]
+    pub(crate) fn unit_death_counter_at(&self, slot: EntitySlot) -> UnitDeathCounter {
+        match self.view.as_deref() {
+            Some(view) => {
+                let id = view.base.ids[slot.index()];
+                view.hot(id, id == self.focus.0, slot.raw())
+                    .unit_death_counter()
+            }
+            None => self.cols.hot.unit_death_counter(slot.index()),
+        }
+    }
+
+    /// Single-column `EstimatedHealth` read at `slot`.
+    #[inline]
+    pub(crate) fn estimated_health_at(&self, slot: EntitySlot) -> EstimatedHealth {
+        match self.view.as_deref() {
+            Some(view) => {
+                let id = view.base.ids[slot.index()];
+                view.hot(id, id == self.focus.0, slot.raw())
+                    .estimated_health()
+            }
+            None => self.cols.hot.estimated_health(slot.index()),
+        }
+    }
+
+    /// Single-column `TurretRotationLatch` read at `slot`.
+    #[inline]
+    pub(crate) fn turret_rotation_latch_at(&self, slot: EntitySlot) -> TurretRotationLatch {
+        match self.view.as_deref() {
+            Some(view) => {
+                let id = view.base.ids[slot.index()];
+                view.hot(id, id == self.focus.0, slot.raw())
+                    .turret_rotation_latch()
+            }
+            None => self.cols.hot.turret_rotation_latch(slot.index()),
+        }
+    }
+
+    /// Single-column `TurretRotateLatch` read at `slot`.
+    #[inline]
+    pub(crate) fn turret_rotate_latch_at(&self, slot: EntitySlot) -> TurretRotateLatch {
+        match self.view.as_deref() {
+            Some(view) => {
+                let id = view.base.ids[slot.index()];
+                view.hot(id, id == self.focus.0, slot.raw())
+                    .turret_rotate_latch()
+            }
+            None => self.cols.hot.turret_rotate_latch(slot.index()),
+        }
+    }
+
+    /// Single-column `AirstrikeTintState` read at `slot`.
+    #[inline]
+    pub(crate) fn airstrike_tint_at(&self, slot: EntitySlot) -> AirstrikeTintState {
+        match self.view.as_deref() {
+            Some(view) => {
+                let id = view.base.ids[slot.index()];
+                view.hot(id, id == self.focus.0, slot.raw())
+                    .airstrike_tint()
+            }
+            None => self.cols.hot.airstrike_tint(slot.index()),
+        }
+    }
+
+    /// Single-column `MoverFacts` read at `slot`.
+    #[inline]
+    pub(crate) fn mover_facts_at(&self, slot: EntitySlot) -> MoverFacts {
+        match self.view.as_deref() {
+            Some(view) => {
+                let id = view.base.ids[slot.index()];
+                view.hot(id, id == self.focus.0, slot.raw()).mover_facts()
+            }
+            None => self.cols.hot.mover_facts(slot.index()),
+        }
+    }
+
+    /// Single-column `MoveSoundState` read at `slot`.
+    #[inline]
+    pub(crate) fn move_sound_at(&self, slot: EntitySlot) -> MoveSoundState {
+        match self.view.as_deref() {
+            Some(view) => {
+                let id = view.base.ids[slot.index()];
+                view.hot(id, id == self.focus.0, slot.raw()).move_sound()
+            }
+            None => self.cols.hot.move_sound(slot.index()),
+        }
+    }
+
+    /// Single-column `PassiveScan` read at `slot`.
+    #[inline]
+    pub(crate) fn passive_scan_at(&self, slot: EntitySlot) -> PassiveScan {
+        match self.view.as_deref() {
+            Some(view) => {
+                let id = view.base.ids[slot.index()];
+                view.hot(id, id == self.focus.0, slot.raw()).passive_scan()
+            }
+            None => self.cols.hot.passive_scan(slot.index()),
+        }
+    }
+
+    /// Snapshot of `stable_id`'s hot per-frame SoA components.
+    #[inline]
+    pub fn hot_of(&self, stable_id: u64) -> Option<HotRow> {
+        let slot = self.slot(stable_id)?;
+        Some(match self.view.as_deref() {
+            Some(view) => view.hot(stable_id, stable_id == self.focus.0, slot),
+            None => self.cols.hot.row(slot as usize),
+        })
+    }
+
+    /// `stable_id`'s `BodyFrameCounter` (`FootClass+0x538`).
+    #[inline]
+    pub fn body_frame_counter(&self, stable_id: u64) -> Option<BodyFrameCounter> {
+        let slot = self.slot(stable_id)?;
+        Some(match self.view.as_deref() {
+            Some(view) => view
+                .hot(stable_id, stable_id == self.focus.0, slot)
+                .body_frame_counter(),
+            None => self.cols.hot.body_frame_counter(slot as usize),
+        })
+    }
+
+    /// `stable_id`'s `UnitFiringCounter` (`UnitClass+0x6C0`).
+    #[inline]
+    pub fn unit_firing_counter(&self, stable_id: u64) -> Option<UnitFiringCounter> {
+        let slot = self.slot(stable_id)?;
+        Some(match self.view.as_deref() {
+            Some(view) => view
+                .hot(stable_id, stable_id == self.focus.0, slot)
+                .unit_firing_counter(),
+            None => self.cols.hot.unit_firing_counter(slot as usize),
+        })
+    }
+
+    /// `stable_id`'s `UnitDeathCounter` (`UnitClass+0x6D8`).
+    #[inline]
+    pub fn unit_death_counter(&self, stable_id: u64) -> Option<UnitDeathCounter> {
+        let slot = self.slot(stable_id)?;
+        Some(match self.view.as_deref() {
+            Some(view) => view
+                .hot(stable_id, stable_id == self.focus.0, slot)
+                .unit_death_counter(),
+            None => self.cols.hot.unit_death_counter(slot as usize),
+        })
+    }
+
+    /// `stable_id`'s `EstimatedHealth` (`Object+0x70`).
+    #[inline]
+    pub fn estimated_health(&self, stable_id: u64) -> Option<EstimatedHealth> {
+        let slot = self.slot(stable_id)?;
+        Some(match self.view.as_deref() {
+            Some(view) => view
+                .hot(stable_id, stable_id == self.focus.0, slot)
+                .estimated_health(),
+            None => self.cols.hot.estimated_health(slot as usize),
+        })
+    }
+
+    /// `stable_id`'s `TurretRotationLatch` (`UnitClass+0x6AF`).
+    #[inline]
+    pub(crate) fn turret_rotation_latch(&self, stable_id: u64) -> Option<TurretRotationLatch> {
+        let slot = self.slot(stable_id)?;
+        Some(match self.view.as_deref() {
+            Some(view) => view
+                .hot(stable_id, stable_id == self.focus.0, slot)
+                .turret_rotation_latch(),
+            None => self.cols.hot.turret_rotation_latch(slot as usize),
+        })
+    }
+
+    /// `stable_id`'s `LastFireFrame` (`TechnoClass+0x120`).
+    #[inline]
+    pub fn last_fire_frame(&self, stable_id: u64) -> Option<LastFireFrame> {
+        let slot = self.slot(stable_id)?;
+        Some(match self.view.as_deref() {
+            Some(view) => view
+                .hot(stable_id, stable_id == self.focus.0, slot)
+                .last_fire_frame(),
+            None => self.cols.hot.last_fire_frame(slot as usize),
+        })
+    }
+
+    /// `stable_id`'s `TurretRotateLatch` (`TechnoClass+0x49C`).
+    #[inline]
+    pub(crate) fn turret_rotate_latch(&self, stable_id: u64) -> Option<TurretRotateLatch> {
+        let slot = self.slot(stable_id)?;
+        Some(match self.view.as_deref() {
+            Some(view) => view
+                .hot(stable_id, stable_id == self.focus.0, slot)
+                .turret_rotate_latch(),
+            None => self.cols.hot.turret_rotate_latch(slot as usize),
+        })
+    }
+
+    /// `stable_id`'s `AirstrikeTintState` (`Techno+0x1A8/+0x1B4/+0x1C0`).
+    #[inline]
+    pub fn airstrike_tint(&self, stable_id: u64) -> Option<AirstrikeTintState> {
+        let slot = self.slot(stable_id)?;
+        Some(match self.view.as_deref() {
+            Some(view) => view
+                .hot(stable_id, stable_id == self.focus.0, slot)
+                .airstrike_tint(),
+            None => self.cols.hot.airstrike_tint(slot as usize),
+        })
+    }
+
+    /// `stable_id`'s `MoverFacts`.
+    #[inline]
+    pub(crate) fn mover_facts(&self, stable_id: u64) -> Option<MoverFacts> {
+        let slot = self.slot(stable_id)?;
+        Some(match self.view.as_deref() {
+            Some(view) => view
+                .hot(stable_id, stable_id == self.focus.0, slot)
+                .mover_facts(),
+            None => self.cols.hot.mover_facts(slot as usize),
+        })
+    }
+
+    /// `stable_id`'s `MoveSoundState` (`Foot+0x53C/+0x540`).
+    #[inline]
+    pub fn move_sound(&self, stable_id: u64) -> Option<MoveSoundState> {
+        let slot = self.slot(stable_id)?;
+        Some(match self.view.as_deref() {
+            Some(view) => view
+                .hot(stable_id, stable_id == self.focus.0, slot)
+                .move_sound(),
+            None => self.cols.hot.move_sound(slot as usize),
+        })
+    }
+
+    /// `stable_id`'s `PassiveScan` (`Techno+0x180/+0x188/+0x4FC/+0x50C`).
+    #[inline]
+    pub fn passive_scan(&self, stable_id: u64) -> Option<PassiveScan> {
+        let slot = self.slot(stable_id)?;
+        Some(match self.view.as_deref() {
+            Some(view) => view
+                .hot(stable_id, stable_id == self.focus.0, slot)
+                .passive_scan(),
+            None => self.cols.hot.passive_scan(slot as usize),
+        })
+    }
+
+    /// `stable_id`'s `ProduceCash` timer (`BuildingClass+0x6D0/+0x6D8`).
+    #[inline]
+    pub(crate) fn produce_cash(&self, stable_id: u64) -> Option<ProduceCash> {
+        let slot = self.slot(stable_id)?;
+        Some(match self.view.as_deref() {
+            Some(view) => view
+                .hot(stable_id, stable_id == self.focus.0, slot)
+                .produce_cash(),
+            None => self.cols.hot.produce_cash(slot as usize),
+        })
+    }
+
+    /// `stable_id`'s `TurretAnimCounter` (`TechnoClass+0x148`).
+    #[inline]
+    pub fn turret_anim_frame(&self, stable_id: u64) -> Option<TurretAnimCounter> {
+        let slot = self.slot(stable_id)?;
+        Some(match self.view.as_deref() {
+            Some(view) => view
+                .hot(stable_id, stable_id == self.focus.0, slot)
+                .turret_anim_frame(),
+            None => self.cols.hot.turret_anim_frame(slot as usize),
+        })
+    }
+
+    /// `stable_id`'s `SpatialThreat` (`Techno+0x508`).
+    #[inline]
+    pub(crate) fn cached_spatial_threat(&self, stable_id: u64) -> Option<i32> {
+        let slot = self.slot(stable_id)?;
+        let threat = match self.view.as_deref() {
+            Some(view) => view
+                .hot(stable_id, stable_id == self.focus.0, slot)
+                .cached_spatial_threat(),
+            None => self.cols.hot.cached_spatial_threat(slot as usize),
+        };
+        threat.get()
+    }
+
+    /// `vt+0x37C IsUnderEMP` for `stable_id`, reading `emp` from `GameEntity`
+    /// and `unit_death_counter` from the dense hot column.
+    #[inline]
+    pub fn is_under_emp(&self, stable_id: u64) -> bool {
+        self.get_in_hot_slot(stable_id)
+            .is_some_and(|(slot, entity)| entity.is_under_emp(self.unit_death_counter_at(slot)))
+    }
+
+    /// Firestorm 2.0 `Is_Immobilized` (`vt+0x2A4`) for `stable_id`.
+    #[inline]
+    pub fn is_immobilized(&self, stable_id: u64, frame: i32) -> bool {
+        self.get_in_hot_slot(stable_id)
+            .is_some_and(|(slot, entity)| {
+                entity.is_immobilized(frame, self.unit_death_counter_at(slot))
+            })
+    }
+
+    /// Borrow `stable_id`'s fork-local [`HotRow`] copy, waking it first.
+    fn fork_hot_mut(&mut self, stable_id: u64) -> Option<&mut HotRow> {
+        let slot = self.slot(stable_id)?;
+        let focused = stable_id == self.focus.0;
+        let view = fork_view(&mut self.view);
+        view.wake(stable_id, focused, slot);
+        Some(view.hot_mut(stable_id, focused, slot))
+    }
+
+    #[inline]
+    pub(super) fn body_frame_counter_mut(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut BodyFrameCounter> {
+        if self.view.is_some() {
+            return Some(self.fork_hot_mut(stable_id)?.body_frame_counter_mut());
+        }
+        let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
+        self.wake_slot(slot);
+        Some(self.cols.hot.body_frame_counter_mut(slot))
+    }
+
+    #[inline]
+    pub(super) fn unit_firing_counter_mut(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut UnitFiringCounter> {
+        if self.view.is_some() {
+            return Some(self.fork_hot_mut(stable_id)?.unit_firing_counter_mut());
+        }
+        let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
+        self.wake_slot(slot);
+        Some(self.cols.hot.unit_firing_counter_mut(slot))
+    }
+
+    #[inline]
+    pub(super) fn unit_firing_counter_mut_if(
+        &mut self,
+        stable_id: u64,
+        admit: impl FnOnce(UnitFiringCounter) -> bool,
+    ) -> Option<&mut UnitFiringCounter> {
+        if !admit(self.unit_firing_counter(stable_id)?) {
+            return None;
+        }
+        self.unit_firing_counter_mut(stable_id)
+    }
+
+    #[inline]
+    pub(super) fn unit_death_counter_mut(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut UnitDeathCounter> {
+        if self.view.is_some() {
+            return Some(self.fork_hot_mut(stable_id)?.unit_death_counter_mut());
+        }
+        let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
+        self.wake_slot(slot);
+        Some(self.cols.hot.unit_death_counter_mut(slot))
+    }
+
+    #[inline]
+    pub(super) fn estimated_health_mut(&mut self, stable_id: u64) -> Option<&mut EstimatedHealth> {
+        if self.view.is_some() {
+            return Some(self.fork_hot_mut(stable_id)?.estimated_health_mut());
+        }
+        let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
+        self.wake_slot(slot);
+        Some(self.cols.hot.estimated_health_mut(slot))
+    }
+
+    #[inline]
+    pub(super) fn turret_rotation_latch_mut(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut TurretRotationLatch> {
+        if self.view.is_some() {
+            return Some(self.fork_hot_mut(stable_id)?.turret_rotation_latch_mut());
+        }
+        let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
+        self.wake_slot(slot);
+        Some(self.cols.hot.turret_rotation_latch_mut(slot))
+    }
+
+    #[inline]
+    pub(super) fn last_fire_frame_mut(&mut self, stable_id: u64) -> Option<&mut LastFireFrame> {
+        if self.view.is_some() {
+            return Some(self.fork_hot_mut(stable_id)?.last_fire_frame_mut());
+        }
+        let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
+        self.wake_slot(slot);
+        Some(self.cols.hot.last_fire_frame_mut(slot))
+    }
+
+    #[inline]
+    pub(super) fn turret_rotate_latch_mut(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut TurretRotateLatch> {
+        if self.view.is_some() {
+            return Some(self.fork_hot_mut(stable_id)?.turret_rotate_latch_mut());
+        }
+        let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
+        self.wake_slot(slot);
+        Some(self.cols.hot.turret_rotate_latch_mut(slot))
+    }
+
+    #[inline]
+    pub(super) fn airstrike_tint_mut(&mut self, stable_id: u64) -> Option<&mut AirstrikeTintState> {
+        if self.view.is_some() {
+            return Some(self.fork_hot_mut(stable_id)?.airstrike_tint_mut());
+        }
+        let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
+        self.wake_slot(slot);
+        Some(self.cols.hot.airstrike_tint_mut(slot))
+    }
+
+    #[inline]
+    pub(super) fn airstrike_tint_mut_if(
+        &mut self,
+        stable_id: u64,
+        admit: impl FnOnce(AirstrikeTintState) -> bool,
+    ) -> Option<&mut AirstrikeTintState> {
+        if !admit(self.airstrike_tint(stable_id)?) {
+            return None;
+        }
+        self.airstrike_tint_mut(stable_id)
+    }
+
+    #[inline]
+    pub(super) fn mover_facts_mut(&mut self, stable_id: u64) -> Option<&mut MoverFacts> {
+        if self.view.is_some() {
+            return Some(self.fork_hot_mut(stable_id)?.mover_facts_mut());
+        }
+        let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
+        self.wake_slot(slot);
+        Some(self.cols.hot.mover_facts_mut(slot))
+    }
+
+    #[inline]
+    pub(super) fn move_sound_mut(&mut self, stable_id: u64) -> Option<&mut MoveSoundState> {
+        if self.view.is_some() {
+            return Some(self.fork_hot_mut(stable_id)?.move_sound_mut());
+        }
+        let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
+        self.wake_slot(slot);
+        Some(self.cols.hot.move_sound_mut(slot))
+    }
+
+    #[inline]
+    pub(super) fn passive_scan_mut(&mut self, stable_id: u64) -> Option<&mut PassiveScan> {
+        if self.view.is_some() {
+            return Some(self.fork_hot_mut(stable_id)?.passive_scan_mut());
+        }
+        let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
+        self.wake_slot(slot);
+        Some(self.cols.hot.passive_scan_mut(slot))
+    }
+
+    #[inline]
+    pub(super) fn produce_cash_mut(&mut self, stable_id: u64) -> Option<&mut ProduceCash> {
+        if self.view.is_some() {
+            return Some(self.fork_hot_mut(stable_id)?.produce_cash_mut());
+        }
+        let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
+        self.wake_slot(slot);
+        Some(self.cols.hot.produce_cash_mut(slot))
+    }
+
+    #[inline]
+    pub(super) fn turret_anim_frame_mut(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut TurretAnimCounter> {
+        if self.view.is_some() {
+            return Some(self.fork_hot_mut(stable_id)?.turret_anim_frame_mut());
+        }
+        let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
+        self.wake_slot(slot);
+        Some(self.cols.hot.turret_anim_frame_mut(slot))
+    }
+
+    #[inline]
+    pub(super) fn cached_spatial_threat_mut(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut SpatialThreat> {
+        if self.view.is_some() {
+            return Some(self.fork_hot_mut(stable_id)?.cached_spatial_threat_mut());
+        }
+        let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
+        self.wake_slot(slot);
+        Some(self.cols.hot.cached_spatial_threat_mut(slot))
+    }
+
+    /// Borrow both the entity and its `ProduceCash` column disjointly.
+    #[inline]
+    pub(super) fn get_mut_with_produce_cash(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<(&mut GameEntity, &mut ProduceCash)> {
+        if self.view.is_some() {
+            let slot = self.slot(stable_id)?;
+            let focused = stable_id == self.focus.0;
+            let view = fork_view(&mut self.view);
+            view.wake(stable_id, focused, slot);
+            let base_hot = view.base.hot.row(slot as usize);
+            let written = view.copied(stable_id, focused, slot);
+            written.noted = true;
+            let entity = entity_mut(&mut written.entity)?;
+            let cash = written.hot.get_or_insert(base_hot).produce_cash_mut();
+            return Some((entity, cash));
+        }
+        let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
+        self.note_hand_out(stable_id, slot);
+        self.wake_slot(slot);
+        let entity = entity_mut(&mut self.cols.entities[slot])?;
+        Some((entity, self.cols.hot.produce_cash_mut(slot)))
+    }
+
+    /// Borrow both the entity and its `PassiveScan` column disjointly.
+    #[inline]
+    pub(super) fn get_mut_with_passive_scan(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<(&mut GameEntity, &mut PassiveScan)> {
+        if self.view.is_some() {
+            let slot = self.slot(stable_id)?;
+            let focused = stable_id == self.focus.0;
+            let view = fork_view(&mut self.view);
+            view.wake(stable_id, focused, slot);
+            let base_hot = view.base.hot.row(slot as usize);
+            let written = view.copied(stable_id, focused, slot);
+            written.noted = true;
+            let entity = entity_mut(&mut written.entity)?;
+            let scan = written.hot.get_or_insert(base_hot).passive_scan_mut();
+            return Some((entity, scan));
+        }
+        let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
+        self.note_hand_out(stable_id, slot);
+        self.wake_slot(slot);
+        let entity = entity_mut(&mut self.cols.entities[slot])?;
+        Some((entity, self.cols.hot.passive_scan_mut(slot)))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn body_frame_counter_mut_for_test(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut BodyFrameCounter> {
+        self.body_frame_counter_mut(stable_id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn unit_firing_counter_mut_for_test(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut UnitFiringCounter> {
+        self.unit_firing_counter_mut(stable_id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn unit_death_counter_mut_for_test(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut UnitDeathCounter> {
+        self.unit_death_counter_mut(stable_id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn estimated_health_mut_for_test(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut EstimatedHealth> {
+        self.estimated_health_mut(stable_id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn last_fire_frame_mut_for_test(&mut self, stable_id: u64) -> Option<&mut LastFireFrame> {
+        self.last_fire_frame_mut(stable_id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn turret_anim_frame_mut_for_test(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut TurretAnimCounter> {
+        self.turret_anim_frame_mut(stable_id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn passive_scan_mut_for_test(&mut self, stable_id: u64) -> Option<&mut PassiveScan> {
+        self.passive_scan_mut(stable_id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn move_sound_mut_for_test(&mut self, stable_id: u64) -> Option<&mut MoveSoundState> {
+        self.move_sound_mut(stable_id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn airstrike_tint_mut_for_test(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut AirstrikeTintState> {
+        self.airstrike_tint_mut(stable_id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn mover_facts_mut_for_test(&mut self, stable_id: u64) -> Option<&mut MoverFacts> {
+        self.mover_facts_mut(stable_id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn turret_rotation_latch_mut_for_test(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut TurretRotationLatch> {
+        self.turret_rotation_latch_mut(stable_id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn turret_rotate_latch_mut_for_test(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut TurretRotateLatch> {
+        self.turret_rotate_latch_mut(stable_id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn cached_spatial_threat_mut_for_test(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<&mut SpatialThreat> {
+        self.cached_spatial_threat_mut(stable_id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn produce_cash_mut_for_test(&mut self, stable_id: u64) -> Option<&mut ProduceCash> {
+        self.produce_cash_mut(stable_id)
     }
 
     /// One more than the highest slot.
@@ -1281,12 +2040,15 @@ impl EntityStore {
     ) {
         // Read first: a building whose sample already says what the draw
         // would read is not handed out.
+        let Some(airstrike_tint) = self.airstrike_tint(stable_id) else {
+            return;
+        };
         if self.get(stable_id).is_none_or(|entity| {
             entity.category() != EntityCategory::Structure
                 || entity.building_art.tint_sample_is_current(
                     entity.flashing.flashed(),
                     entity.invulnerability.as_ref(),
-                    &entity.airstrike_tint,
+                    &airstrike_tint,
                     airstrike_active,
                 )
         }) {
@@ -1297,7 +2059,7 @@ impl EntityStore {
                 frame,
                 entity.flashing.flashed(),
                 entity.invulnerability.as_ref(),
-                &entity.airstrike_tint,
+                &airstrike_tint,
                 airstrike_active,
             );
         }
@@ -2007,6 +2769,9 @@ impl EntityStore {
                 );
                 self.cols.entities[slot] = Some(entity);
             }
+            if let Some(hot) = written.hot {
+                self.cols.hot.write_row(slot, hot);
+            }
             if let Some(cell) = written.cell {
                 self.cols.sleep[slot] = cell;
             }
@@ -2102,6 +2867,15 @@ impl View {
         }
     }
 
+    /// `id`'s hot SoA row as the view reads it.
+    #[inline]
+    fn hot(&self, id: u64, focused: bool, slot: u32) -> HotRow {
+        self.overlay
+            .written(id, focused)
+            .and_then(|written| written.hot)
+            .unwrap_or_else(|| self.base.hot.row(slot as usize))
+    }
+
     /// `id`'s sleep cell as the view reads it.
     #[inline]
     fn cell(&self, id: u64, focused: bool, slot: u32) -> SleepCell {
@@ -2109,6 +2883,15 @@ impl View {
             .written(id, focused)
             .and_then(|written| written.cell)
             .unwrap_or_else(|| self.base.sleep[slot as usize])
+    }
+
+    /// The fork's copy of `id`'s hot SoA row, made from the base's on first need.
+    fn hot_mut(&mut self, id: u64, focused: bool, slot: u32) -> &mut HotRow {
+        let base = self.base.hot.row(slot as usize);
+        self.overlay
+            .written_mut(id, focused, slot)
+            .hot
+            .get_or_insert(base)
     }
 
     /// `id`'s writes, its entity copied from the base's on first need.
@@ -2204,6 +2987,13 @@ impl Overlay {
             .unwrap_or(entity)
     }
 
+    /// The fork's copy of `id`'s hot SoA row, else `hot`, the base's.
+    fn hot_of(&self, id: u64, hot: HotRow) -> HotRow {
+        self.by_id(id)
+            .and_then(|written| written.hot)
+            .unwrap_or(hot)
+    }
+
     /// The fork's copy of `id`'s sleep cell, else `cell`, the base's.
     fn cell_of(&self, id: u64, cell: SleepCell) -> SleepCell {
         self.by_id(id)
@@ -2250,6 +3040,9 @@ impl Overlay {
             if let Some(entity) = written.entity {
                 cols.entities[slot] = Some(entity);
             }
+            if let Some(hot) = written.hot {
+                cols.hot.write_row(slot, hot);
+            }
             if let Some(cell) = written.cell {
                 cols.sleep[slot] = cell;
             }
@@ -2265,9 +3058,9 @@ impl Written {
         }
     }
 
-    /// Whether the entity or the sleep cell was written.
+    /// Whether the entity, its hot SoA row or the sleep cell was written.
     fn is_written(&self) -> bool {
-        self.entity.is_some() || self.cell.is_some()
+        self.entity.is_some() || self.hot.is_some() || self.cell.is_some()
     }
 }
 
@@ -2402,22 +3195,32 @@ impl DescendingIds {
 
 impl serde::Serialize for EntityStore {
     /// The stored entities as a map from stable_id, in ascending order: the
-    /// form the former `BTreeMap` storage wrote.
+    /// form the former `BTreeMap` storage wrote, joining each cold entity
+    /// record with its dense SoA [`HotRow`] under the `"GameEntity"` wire name.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
+        self.check_attached();
+        let cols = self.columns();
+        let overlay = self.written_overlay();
         // The save codec needs the length up front, which a filtering iterator
         // cannot give `collect_map`.
         let mut map = serializer.serialize_map(Some(self.len()))?;
-        for (id, entity) in self.stored() {
+        for slot in 0..cols.ids.len() {
+            let Some(base_entity) = cols.entities[slot].as_deref() else {
+                continue;
+            };
+            let id = cols.ids[slot];
+            let (entity, hot, cell) = match overlay {
+                Some(overlay) => (
+                    overlay.entity_of(id, base_entity),
+                    overlay.hot_of(id, cols.hot.row(slot)),
+                    overlay.cell_of(id, cols.sleep[slot]),
+                ),
+                None => (base_entity, cols.hot.row(slot), cols.sleep[slot]),
+            };
             // A sleeping entity is saved as its next turn would find it.
-            match self.owed_visits(id) {
-                0 => map.serialize_entry(&id, entity)?,
-                owed => {
-                    let mut settled = entity.clone();
-                    settled.settle_sleep(owed);
-                    map.serialize_entry(&id, &settled)?;
-                }
-            }
+            let wire = GameEntityWireRef::from_parts(entity, hot, cell.owed);
+            map.serialize_entry(&id, &wire)?;
         }
         map.end()
     }
@@ -2425,18 +3228,24 @@ impl serde::Serialize for EntityStore {
 
 impl<'de> serde::Deserialize<'de> for EntityStore {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let entities = BTreeMap::<u64, Box<GameEntity>>::deserialize(deserializer)?;
+        let entities = BTreeMap::<u64, Box<GameEntityWire>>::deserialize(deserializer)?;
         let mut store = Self::new();
         let cols = &mut store.cols;
         cols.ids.reserve(entities.len());
         cols.entities.reserve(entities.len());
-        for (id, mut entity) in entities {
+        cols.owners.reserve(entities.len());
+        cols.categories.reserve(entities.len());
+        cols.sleep.reserve(entities.len());
+        cols.hot.reserve(entities.len());
+        for (id, wire) in entities {
+            let (mut entity, hot) = wire.into_parts();
             entity.restore_legacy_warp_out();
             cols.slot_of.insert(id, cols.ids.len() as u32);
             cols.ids.push(id);
             cols.owners.push(entity.owner());
             cols.categories.push(entity.category());
             cols.sleep.push(SleepCell::default());
+            cols.hot.push(hot);
             cols.entities.push(Some(Arc::from(entity)));
         }
         store.refocus();
@@ -2601,9 +3410,20 @@ mod tests {
         store.change_owner(7, crate::sim::intern::test_intern("Russians"));
         store.set_air_membership(4, Some(12), 30);
         store.set_air_membership(2, Some(12), 31);
-        let map: BTreeMap<u64, Box<GameEntity>> = [2, 4, 7]
+        store.estimated_health_mut(4).unwrap().debit(17);
+        store.last_fire_frame_mut(7).unwrap().set_for_test(99);
+        let map: BTreeMap<u64, GameEntityWireRef<'_>> = [2, 4, 7]
             .into_iter()
-            .map(|id| (id, Box::new(store.get(id).unwrap().clone())))
+            .map(|id| {
+                (
+                    id,
+                    GameEntityWireRef::from_parts(
+                        store.get(id).unwrap(),
+                        store.hot_of(id).unwrap(),
+                        0,
+                    ),
+                )
+            })
             .collect();
         let saved = crate::util::save_codec::serialize(&store).unwrap();
         assert_eq!(saved, crate::util::save_codec::serialize(&map).unwrap());
@@ -2612,6 +3432,7 @@ mod tests {
         assert_eq!(restored.cols.techno_registry, [2, 4, 7]);
         for id in [2, 4, 7] {
             assert_eq!(restored.owner_of(id), Some(store.get(id).unwrap().owner()));
+            assert_eq!(restored.hot_of(id), store.hot_of(id));
         }
         let (americans, russians) = (
             crate::sim::intern::test_intern("Americans"),
@@ -3015,5 +3836,72 @@ mod tests {
         assert_eq!(save(&store.fork()), saved);
         store.unshare();
         assert_eq!(save(&store), saved);
+    }
+
+    /// Hot SoA component columns stay aligned across insert, mutation, sleep
+    /// wake, share/fork/commit, remove + compact, and snapshot wire round-trip.
+    #[test]
+    fn hot_soa_columns_track_insert_compact_fork_and_wire_roundtrip() {
+        let mut store = store_of([1, 2, 3]);
+        store.body_frame_counter_mut(1).unwrap().set_for_test(11);
+        store.unit_firing_counter_mut(1).unwrap().set_for_test(5);
+        store.unit_death_counter_mut(1).unwrap().set_for_test(3);
+        *store.estimated_health_mut(1).unwrap() = EstimatedHealth::from_raw(77);
+        store
+            .turret_rotation_latch_mut(1)
+            .unwrap()
+            .set_for_test(true);
+        store.last_fire_frame_mut(1).unwrap().set_for_test(99);
+        store
+            .turret_rotate_latch_mut(1)
+            .unwrap()
+            .set_for_test(false);
+        store.airstrike_tint_mut(1).unwrap().start(10, 50);
+        store
+            .mover_facts_mut(1)
+            .unwrap()
+            .set_regular_crusher_for_test(true);
+        *store.move_sound_mut(1).unwrap() = MoveSoundState::from_raw_for_test(true, 4);
+        store.passive_scan_mut(1).unwrap().arm_timer(12, 18);
+        store.produce_cash_mut(1).unwrap().arm_for_test(20, 40);
+        store.turret_anim_frame_mut(1).unwrap().set_for_test(6);
+        store.cached_spatial_threat_mut(1).unwrap().publish(42);
+
+        // Mutating a hot column on a sleeping slot wakes it and stamps the pass.
+        store.sleep_until(2, 50, 0);
+        store.begin_pass();
+        assert!(!store.written_this_pass(2));
+        store.body_frame_counter_mut(2).unwrap().set_for_test(22);
+        assert!(store.written_this_pass(2));
+        assert!(store.sleeps_until(2).is_none());
+
+        // Fork writes isolate hot columns until commit_writes merges them back.
+        store.share();
+        let mut fork = store.fork();
+        fork.body_frame_counter_mut(3).unwrap().set_for_test(33);
+        fork.last_fire_frame_mut(3).unwrap().set_for_test(333);
+        assert_eq!(store.body_frame_counter(3).unwrap().get(), 0);
+        assert_eq!(fork.body_frame_counter(3).unwrap().get(), 33);
+        let writes = fork.take_fork_writes();
+        drop(fork);
+        store.unshare();
+        store.commit_writes(writes);
+        assert_eq!(store.body_frame_counter(3).unwrap().get(), 33);
+        assert_eq!(store.last_fire_frame(3).unwrap().frame(), 333);
+
+        // Removing an entity and compacting preserves surviving hot rows.
+        let expected_1 = store.hot_of(1).unwrap();
+        let expected_3 = store.hot_of(3).unwrap();
+        store.remove(2);
+        store.compact();
+        assert_eq!(store.hot_of(1), Some(expected_1));
+        assert_eq!(store.hot_of(2), None);
+        assert_eq!(store.hot_of(3), Some(expected_3));
+
+        // Wire round-trip preserves every extracted hot column identically.
+        let bytes = save(&store);
+        let loaded: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert_eq!(loaded.hot_of(1), Some(expected_1));
+        assert_eq!(loaded.hot_of(3), Some(expected_3));
     }
 }

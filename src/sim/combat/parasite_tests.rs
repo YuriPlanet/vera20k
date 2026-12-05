@@ -313,9 +313,8 @@ fn retail_drone_fire_frames_survive_launch_parasitism_and_release() {
         arena
             .sim
             .entities()
-            .get(drone)
+            .unit_firing_counter(drone)
             .unwrap()
-            .unit_firing_counter
             .get(),
         7
     );
@@ -327,9 +326,8 @@ fn retail_drone_fire_frames_survive_launch_parasitism_and_release() {
         arena
             .sim
             .entities()
-            .get(drone)
+            .unit_firing_counter(drone)
             .unwrap()
-            .unit_firing_counter
             .get(),
         7
     );
@@ -344,12 +342,13 @@ fn retail_drone_fire_frames_survive_launch_parasitism_and_release() {
             .unwrap(),
     )
     .unwrap();
+    let hot = arena.sim.substrate.entities.hot_of(drone).unwrap();
     let frame = crate::sim::animation::resolve_shp_vehicle_body_frame(
         rules.animation_sequence("DRON").unwrap(),
         crate::sim::animation::shp_vehicle_facing_slot(8, u16::from(facing) << 8, false, false),
-        actor.body_frame_counter.get(),
-        actor.unit_firing_counter.get(),
-        actor.unit_death_counter.get(),
+        hot.body_frame_counter().get(),
+        hot.unit_firing_counter().get(),
+        hot.unit_death_counter().get(),
         crate::sim::movement::motion_query::is_moving(actor) == Some(true),
         actor.foot_occupation_enabled(),
     );
@@ -371,7 +370,8 @@ fn retail_drone_fire_frames_survive_launch_parasitism_and_release() {
     for row in history["history"]["recovery"].as_array().unwrap() {
         arena.step(&rules);
         let actor = arena.sim.entities().get(drone).unwrap();
-        let counter = actor.unit_firing_counter.get();
+        let hot = arena.sim.entities().hot_of(drone).unwrap();
+        let counter = hot.unit_firing_counter().get();
         assert_eq!(
             i64::from(counter),
             row["source"]["counter"].as_i64().unwrap()
@@ -384,7 +384,7 @@ fn retail_drone_fire_frames_survive_launch_parasitism_and_release() {
                 false,
                 false,
             ),
-            actor.body_frame_counter.get(),
+            hot.body_frame_counter().get(),
             counter,
             -1,
             crate::sim::movement::motion_query::is_moving(actor) == Some(true),

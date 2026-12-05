@@ -86,15 +86,17 @@ fn retail_parked_jumpjet_planning_blocks_scanning_until_player_load_drops_the_qu
     );
     assert_eq!(entity.mission.current().known(), Some(MissionType::Move));
     let now = sim.session.binary_frame();
-    let entity = sim.substrate.entities.get_mut(actor).unwrap();
-    entity.passive_scan.arm_timer(now, 0);
-    entity
-        .passive_scan
-        .set_last_target_scan_frame_for_test(now.wrapping_sub(1));
-    let before = entity.passive_scan;
+    let scan = sim
+        .substrate
+        .entities
+        .passive_scan_mut_for_test(actor)
+        .unwrap();
+    scan.arm_timer(now, 0);
+    scan.set_last_target_scan_frame_for_test(now.wrapping_sub(1));
+    let before = *scan;
     step(&mut sim, &rules);
     assert_eq!(
-        sim.entities().get(actor).unwrap().passive_scan,
+        sim.entities().passive_scan(actor).unwrap(),
         before,
         "production mission dispatch must retain the suppression count"
     );
@@ -107,7 +109,7 @@ fn retail_parked_jumpjet_planning_blocks_scanning_until_player_load_drops_the_qu
         &rules,
         &mut Default::default(),
     );
-    assert_eq!(sim.entities().get(actor).unwrap().passive_scan, before);
+    assert_eq!(sim.entities().passive_scan(actor).unwrap(), before);
     assert_eq!(sim.scenario_rng.native_state_hex(), rng);
     let bytes = crate::sim::snapshot::GameSnapshot::save_validated(&sim, 0, 0, "planning", 0);
     let mut restored =
@@ -129,7 +131,7 @@ fn retail_parked_jumpjet_planning_blocks_scanning_until_player_load_drops_the_qu
         &rules,
         &mut Default::default(),
     );
-    let scan = restored.entities().get(actor).unwrap().passive_scan;
+    let scan = restored.entities().passive_scan(actor).unwrap();
     assert_eq!(scan.last_scan_frame(), now);
     assert_ne!(scan.timer(), before.timer());
     assert_ne!(restored.scenario_rng.native_state_hex(), rng);

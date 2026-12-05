@@ -441,7 +441,11 @@ fn unit_should_crush(
         // `0x00743927`: Is_Crushable_By, its ally test included.
         crushable: object_is_crushable_by(
             object.omni_crusher,
-            CrushTarget::from_entity(victim, binary_frame),
+            CrushTarget::from_entity(
+                victim,
+                entities.mover_facts(source).unwrap_or_default(),
+                binary_frame,
+            ),
             |owner| {
                 crate::sim::combat::combat_weapon::is_ally_by_object(
                     Some(alliances),

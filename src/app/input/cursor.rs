@@ -2037,7 +2037,10 @@ pub(crate) fn select_best_for_action(
         let obj = rules.and_then(|r| sim.interner().object_type(entity.type_ref(), r));
         let priority = if entity.berserk.is_active() {
             0
-        } else if entity.is_immobilized(sim.session().binary_frame() as i32) {
+        } else if sim
+            .entities()
+            .is_immobilized(sid, sim.session().binary_frame() as i32)
+        {
             // Firestorm 2.0's ranker `0x004E86F0` asks Is_Immobilized, which
             // also ranks a webbed infantryman 1 (`0x004D5B10`).
             1

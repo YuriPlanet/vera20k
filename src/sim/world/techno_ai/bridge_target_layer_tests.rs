@@ -123,12 +123,15 @@ fn supplied_world(rules: &RuleSet, case: &Value) -> Simulation {
         entity.lifecycle.set_cell_marked_for_test(true);
         entity.set_in_playfield(true);
         entity.locomotor = Some(LocomotorState::from_object_type(obj, 0));
-        entity
-            .passive_scan
-            .set_passive_scan_timer_for_test(MissionTimer::armed(0, 0));
-        entity.passive_scan.set_last_target_scan_frame_for_test(0);
         entity.position.set_exact_z_leptons_for_test(Some(624));
         sim.substrate.entities.insert(entity);
+        let scan = sim
+            .substrate
+            .entities
+            .passive_scan_mut_for_test(id)
+            .unwrap();
+        scan.set_passive_scan_timer_for_test(MissionTimer::armed(0, 0));
+        scan.set_last_target_scan_frame_for_test(0);
         sim.substrate
             .mission_assign_exact(id, MissionId::from_known(MissionType::Guard), 0)
             .unwrap();
@@ -228,8 +231,11 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
         ));
     }
     if let Some(timer) = input["timer"].as_array() {
-        source
-            .passive_scan
+        let source_id = source.stable_id();
+        sim.substrate
+            .entities
+            .passive_scan_mut_for_test(source_id)
+            .unwrap()
             .set_passive_scan_timer_for_test(MissionTimer::armed(
                 timer[0].as_i64().unwrap() as u32,
                 timer[2].as_i64().unwrap() as u32,
@@ -255,24 +261,29 @@ fn assert_state(sim: &Simulation, state: &Value, label: &str) {
         Some(TargetKind::Entity(3)) => "alternative",
         other => panic!("unexpected {other:?}"),
     };
+    let scan = sim
+        .substrate
+        .entities
+        .passive_scan(source.stable_id())
+        .unwrap();
     assert_eq!(json!(name), state["target"], "{label}: target");
     assert_eq!(
-        json!(u8::from(source.passive_scan.acquired())),
+        json!(u8::from(scan.acquired())),
         state["passive"],
         "{label}: passive"
     );
     assert_eq!(
-        json!(source.passive_scan.last_scan_frame() as i32),
+        json!(scan.last_scan_frame() as i32),
         state["last_scan"],
         "{label}: last_scan"
     );
     assert_eq!(
-        json!(source.passive_scan.timer().start_frame() as i32),
+        json!(scan.timer().start_frame() as i32),
         state["timer"][0],
         "{label}: timer anchor"
     );
     assert_eq!(
-        json!(source.passive_scan.timer().duration() as i32),
+        json!(scan.timer().duration() as i32),
         state["timer"][2],
         "{label}: timer duration"
     );
@@ -291,27 +302,13 @@ fn assert_state(sim: &Simulation, state: &Value, label: &str) {
     );
     // Native +184 is inactive scratch residue, not represented timer state.
     assert_eq!(
-        json!(
-            sim.substrate
-                .entities
-                .get(2)
-                .unwrap()
-                .estimated_health
-                .get()
-        ),
+        json!(sim.substrate.entities.estimated_health(2).unwrap().get()),
         state["estimated_health"],
         "{label}: estimate debit"
     );
     if !state["alternative_estimated_health"].is_null() {
         assert_eq!(
-            json!(
-                sim.substrate
-                    .entities
-                    .get(3)
-                    .unwrap()
-                    .estimated_health
-                    .get()
-            ),
+            json!(sim.substrate.entities.estimated_health(3).unwrap().get()),
             state["alternative_estimated_health"],
             "{label}: alternate debit"
         );
@@ -396,9 +393,8 @@ fn move_retail_fv(
         .simulation
         .substrate
         .entities
-        .get_mut(id)
+        .passive_scan_mut_for_test(id)
         .unwrap()
-        .passive_scan
         .set_passive_scan_timer_for_test(MissionTimer::armed(
             runtime.simulation.session.binary_frame(),
             1_000_000,
@@ -499,19 +495,24 @@ fn assert_retail_target_state_restored(live: &Simulation, restored: &Simulation,
         let after = restored.substrate.entities.get(id);
         assert_eq!(before.is_some(), after.is_some(), "restored actor {id}");
         if let (Some(before), Some(after)) = (before, after) {
+            let before_hot = live.substrate.entities.hot_of(id).unwrap();
+            let after_hot = restored.substrate.entities.hot_of(id).unwrap();
             assert_eq!(json!(before.position), json!(after.position));
             assert_eq!(before.on_bridge(), after.on_bridge());
-            assert_eq!(before.passive_scan.timer(), after.passive_scan.timer());
+            assert_eq!(
+                before_hot.passive_scan().timer(),
+                after_hot.passive_scan().timer()
+            );
             assert_eq!(
                 before.seldom.rearm_timer.timer(),
                 after.seldom.rearm_timer.timer()
             );
             assert_eq!(json!(before.attack_target), json!(after.attack_target));
             assert_eq!(
-                before.passive_scan.acquired(),
-                after.passive_scan.acquired()
+                before_hot.passive_scan().acquired(),
+                after_hot.passive_scan().acquired()
             );
-            assert_eq!(before.estimated_health, after.estimated_health);
+            assert_eq!(before_hot.estimated_health(), after_hot.estimated_health());
             assert_eq!(before.health.current(), after.health.current());
             assert_eq!(
                 before.lifecycle.object_alive(),
@@ -630,13 +631,20 @@ pub(super) fn retail_hills_collapsed_scene(
                 runtime.simulation.session.binary_frame(),
             )
             .unwrap();
+        runtime
+            .simulation
+            .substrate
+            .entities
+            .passive_scan_mut_for_test(source)
+            .unwrap()
+            .timer_mut_for_test()
+            .clear();
         let entity = runtime
             .simulation
             .substrate
             .entities
             .get_mut(source)
             .unwrap();
-        entity.passive_scan.timer_mut_for_test().clear();
         // Native composed deck-to-ground rearm boundary: ready weapons
         // reject earlier in T58; the busy deck source reaches Evaluate's G27.
         // The reverse direction rejects in InRange before G27.
@@ -669,9 +677,8 @@ pub(super) fn retail_hills_collapsed_scene(
                 .simulation
                 .substrate
                 .entities
-                .get(source)
+                .passive_scan(source)
                 .unwrap()
-                .passive_scan
                 .acquired()
         );
     }

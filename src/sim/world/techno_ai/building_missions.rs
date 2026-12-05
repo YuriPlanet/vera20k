@@ -1957,8 +1957,8 @@ fn gattling_step(
 /// `BuildingClass::Mission_Attack @ 0x0044ACF0` for a non-Gattling type: the OK tail
 /// (`0x0044B6D6..0x0044B724`) and REARM (`0x0044B235..0x0044B23C`).
 fn advance_turret_anim(substrate: &mut ObjectSubstrate, id: u64) {
-    if let Some(entity) = substrate.entities.get_mut(id) {
-        entity.turret_anim_frame.advance();
+    if let Some(counter) = substrate.entities.turret_anim_frame_mut(id) {
+        counter.advance();
     }
 }
 
@@ -1992,6 +1992,11 @@ pub(super) fn gattling_idle(
     };
     let now = session.binary_frame() as i32;
     let refills = !obj.hospital && !obj.armory();
+    let last_fire_frame = substrate
+        .entities
+        .last_fire_frame(id)
+        .map_or(-1, |frame| frame.frame());
+    let mut advance_anim_steps = 0u8;
     // Only a Gattling type, or an empty count it refills, changes anything.
     // Ares reloads by its own clock, so there every refilling type is taken.
     let Some(entity) = substrate.entities.get_mut_if(id, |entity| {
@@ -2001,7 +2006,7 @@ pub(super) fn gattling_idle(
         return;
     };
     if obj.is_gattling && entity.gattling.value() > 0 {
-        entity.turret_anim_frame.advance();
+        advance_anim_steps += 1;
     }
     // Building Update43FE8E..43FEB8: after TechnoAI/mission and the first
     // Gattling step, exactly zero refills from the live type. No timer or
@@ -2016,19 +2021,22 @@ pub(super) fn gattling_idle(
             ammo.refill_empty_from_type(obj.ammo);
         }
     }
-    if !obj.is_gattling {
-        return;
+    if obj.is_gattling && entity.mission.effective() != MissionId::from_known(MissionType::Attack) {
+        let since = now.wrapping_sub(last_fire_frame as i32);
+        if since > rules.general.guard_area_targeting_delay.wrapping_add(5) {
+            let elite = is_elite(entity);
+            entity.gattling.idle_decay(&obj.gattling_stages, elite);
+        }
+        if entity.gattling.value() > 0 {
+            advance_anim_steps += 1;
+        }
     }
-    if entity.mission.effective() == MissionId::from_known(MissionType::Attack) {
-        return;
-    }
-    let since = now.wrapping_sub(entity.last_fire_frame.frame() as i32);
-    if since > rules.general.guard_area_targeting_delay.wrapping_add(5) {
-        let elite = is_elite(entity);
-        entity.gattling.idle_decay(&obj.gattling_stages, elite);
-    }
-    if entity.gattling.value() > 0 {
-        entity.turret_anim_frame.advance();
+    if advance_anim_steps != 0
+        && let Some(counter) = substrate.entities.turret_anim_frame_mut(id)
+    {
+        for _ in 0..advance_anim_steps {
+            counter.advance();
+        }
     }
 }
 

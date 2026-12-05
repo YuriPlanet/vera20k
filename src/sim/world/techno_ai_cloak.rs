@@ -106,7 +106,7 @@ fn stock_cloak_tick_facts(
     rules: &RuleSet,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> Option<crate::sim::cloak_disguise::CloakTickFacts> {
-    let entity = entities.get(id)?;
+    let (slot, entity) = entities.get_in_hot_slot(id)?;
     // Foot vtables (Unit7F5C70, Infantry7EB058, Aircraft7E22A4) all
     // dispatch +410 to CloakingTick6FB740; the Building's +410 (454DB0) asks
     // CanAutoCloak and ShouldUncloak through its own +2A0/+2A4 overrides.
@@ -167,7 +167,10 @@ fn stock_cloak_tick_facts(
     // Firestorm 2.0 `Cloaking_AI` 0x0062EFA0 (`0x0062EFC7`) and vt+0x240
     // `0x0062F4A0` (`0x0062F523`) ask Is_Immobilized here, which also holds
     // a webbed infantryman (`0x004D5B10`).
-    let emp_active = entity.is_immobilized(session.binary_frame() as i32);
+    let emp_active = entity.is_immobilized(
+        session.binary_frame() as i32,
+        entities.unit_death_counter_at(slot),
+    );
     let paralyzed = entity.parasite.is_paralyzed(session.binary_frame());
     // Ares ShouldNotCloak10043A40 applies the same blockers to rank cloak
     // and raw ability, and rejects parachutes and deactivated self-cloakers.
