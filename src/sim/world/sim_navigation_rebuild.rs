@@ -477,6 +477,17 @@ pub(super) fn finalize_frame_overlays_and_navigation(
     }
 
     if navigation_rebuild_requested {
+        // Overlay passability changes on the same frame must also refresh
+        // `ZoneGrid`'s retained classes before a post-user-load rebuild reads
+        // them instead of cleared `Cell+0x4C` bytes.
+        if !navigation_cells.is_empty()
+            && let (Some(zones), Some(terrain)) =
+                (zone_grid_slot.as_mut(), resolved_terrain.as_ref())
+        {
+            for &(rx, ry) in &navigation_cells {
+                let _ = zones.refresh_base_cell_attributes_at(terrain, rx, ry);
+            }
+        }
         let _ = rebuild_dynamic_navigation(
             playfield_bounds,
             entities,

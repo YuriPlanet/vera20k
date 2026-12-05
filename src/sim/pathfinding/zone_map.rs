@@ -199,6 +199,13 @@ pub struct ZoneGrid {
     /// the bridge records and the fixed sizes, so a rebuild with the same
     /// flag and records would produce them again and is skipped. Not saved.
     rebuilt_unchanged: Option<bool>,
+    /// `true` after [`Self::refresh_base_cell_attributes_at`] updated a cell's
+    /// retained movement class or level without yet rebuilding `zone_ids`,
+    /// `maps`, and `hierarchy`. Prevents `NavigationCaches::rebuild_zones` from
+    /// reusing stale zone labels when `publish_recalculated_cells` already
+    /// updated `PathGrid` and `base_topology.movement_classes` earlier in the
+    /// same frame. Not saved.
+    base_attributes_dirty: bool,
     width: u16,
     height: u16,
 }
@@ -285,6 +292,7 @@ impl<'de> serde::Deserialize<'de> for ZoneGrid {
             bridge_records: Vec::new(),
             native_bridge_source_size,
             rebuilt_unchanged: None,
+            base_attributes_dirty: false,
             width: retained.width,
             height: retained.height,
         })
@@ -361,6 +369,7 @@ impl ZoneGrid {
         );
         self.bridge_records = records.to_vec();
         self.pending_native_load = false;
+        self.base_attributes_dirty = false;
         Ok(())
     }
 
@@ -507,6 +516,69 @@ impl ZoneGrid {
         )
     }
 
+    /// Rebuild base connectivity, movement-zone rows, and hierarchy from this
+    /// grid's retained `Map+0x68` movement classes and levels (`0x0056C510` /
+    /// `0x00581F50`) instead of re-reading `terrain`'s `Cell+0x4C` zone bytes.
+    ///
+    /// Used after a user save load where `restore_user_loaded_land` cleared
+    /// `Cell+0x4C` to `zone_class::GROUND` on every untouched cell (mirroring
+    /// `CellClass::Load @ 0x00483A12`), while later cell recalculations update
+    /// individual entries via [`Self::refresh_base_cell_attributes_at`].
+    pub(crate) fn rebuild_from_retained_classes_with_native_map_context(
+        &self,
+        path_grid: &PathGrid,
+        terrain: &ResolvedTerrainGrid,
+        bridge_records: &[crate::sim::bridge_state::BridgeEndpointRecord],
+        native_bridge_source_size: Option<(i32, i32)>,
+        bounds: Option<crate::map::playfield::PlayfieldBounds>,
+    ) -> Self {
+        let source_size = native_bridge_source_size.or(self.native_bridge_source_size);
+        let base_topology = zone_build::rebuild_base_zone_topology(
+            self.base_topology.movement_classes.clone(),
+            self.base_topology.levels.clone(),
+            terrain.terrain_deformation(),
+            bridge_records,
+            self.width,
+            self.height,
+            source_size,
+        );
+        let hierarchy = zone_build::hierarchy::build_zone_hierarchy_with_query(
+            &base_topology,
+            Some(terrain),
+            bridge_records,
+            self.width,
+            self.height,
+            &mut |x, y| {
+                crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                    (x, y),
+                    bounds,
+                    Some(terrain),
+                )
+            },
+        );
+        let maps = Self::project_movement_rows(
+            &base_topology,
+            path_grid,
+            terrain,
+            bridge_records,
+            self.width,
+            self.height,
+        );
+        ZoneGrid {
+            maps,
+            hierarchy,
+            navigation_history_hash: crate::util::sync::OnceLock::new(),
+            pending_native_load: false,
+            base_topology,
+            bridge_records: bridge_records.to_vec(),
+            native_bridge_source_size: source_size,
+            rebuilt_unchanged: None,
+            base_attributes_dirty: false,
+            width: self.width,
+            height: self.height,
+        }
+    }
+
     fn build_with_hierarchy_query(
         path_grid: &PathGrid,
         terrain: &ResolvedTerrainGrid,
@@ -558,6 +630,7 @@ impl ZoneGrid {
             bridge_records: bridge_records.to_vec(),
             native_bridge_source_size,
             rebuilt_unchanged: None,
+            base_attributes_dirty: false,
             width,
             height,
         }
@@ -1028,7 +1101,19 @@ impl ZoneGrid {
         };
         *slot = class;
         base.levels[index] = level;
+        self.base_attributes_dirty = true;
         true
+    }
+
+    /// Whether [`Self::refresh_base_cell_attributes_at`] updated a cell's
+    /// retained class or level without yet rebuilding connectivity and
+    /// hierarchy.
+    pub(crate) fn has_dirty_base_attributes(&self) -> bool {
+        self.base_attributes_dirty
+    }
+
+    pub(crate) fn clear_dirty_base_attributes(&mut self) {
+        self.base_attributes_dirty = false;
     }
 
     #[cfg(any(test, feature = "test-support"))]

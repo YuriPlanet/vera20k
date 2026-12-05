@@ -834,6 +834,12 @@ pub struct ResolvedTerrainGrid {
     /// input) goes through `cell_mut`. A bump without a change only costs a
     /// rebuild.
     mutation_epoch: u64,
+    /// `true` after [`Self::restore_user_loaded_land`] cleared every cell's
+    /// `zone_type` (`Cell+0x4C`) to `zone_class::GROUND` to mirror native
+    /// `CellClass::Load` (`0x00483A12`). Later full zone rebuilds must consume
+    /// `ZoneGrid`'s retained `Map+0x68` movement classes rather than
+    /// re-scanning cleared `Cell+0x4C` bytes.
+    zone_types_cleared_by_user_load: bool,
     /// Production-only membership for native Size-diamond CellClass slots.
     /// `None` keeps synthetic/from_cells grids rectangular for focused tests.
     native_allocated: Option<crate::util::synced::Synced<Vec<bool>>>,
@@ -1257,6 +1263,7 @@ impl ResolvedTerrainGrid {
             native_tmp_draw_heights: Default::default(),
             shared_cell_dummy: SharedCellDummy::fresh(),
             mutation_epoch: 0,
+            zone_types_cleared_by_user_load: false,
             native_allocated: None,
             radar_color_valid: radar_color_valid.into(),
             damaged_radar_metadata: damaged_radar_metadata.into(),

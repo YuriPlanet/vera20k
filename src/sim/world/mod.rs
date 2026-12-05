@@ -1667,9 +1667,24 @@ pub(crate) fn repair_zone_after_recalc(
         .as_ref()
         .is_some_and(|zones| !zones.bridge_inputs_match(bridge_records, bridge_geometry))
     {
+        if terrain.zone_types_cleared_by_user_load()
+            && let Some(zones) = zone_grid.as_mut()
+            && (zones.width(), zones.height()) == (terrain.width(), terrain.height())
+        {
+            let _ = zones.refresh_base_cell_attributes_at(terrain, cell.0, cell.1);
+            *zones = zones.rebuild_from_retained_classes_with_native_map_context(
+                path_grid,
+                terrain,
+                bridge_records,
+                bridge_geometry,
+                playfield_bounds,
+            );
+            return;
+        }
         *zone_grid = None;
     }
     if let Some(zone_grid) = zone_grid.as_mut() {
+        let was_dirty = zone_grid.has_dirty_base_attributes();
         let _ = zone_grid.refresh_base_cell_attributes_at(terrain, cell.0, cell.1);
         let _ = repair_zone_cell(
             zone_grid,
@@ -1680,17 +1695,17 @@ pub(crate) fn repair_zone_after_recalc(
             terrain,
             bridge_records,
         );
+        if !was_dirty {
+            zone_grid.clear_dirty_base_attributes();
+        }
     } else {
-        *zone_grid = Some(
-            ZoneGrid::build_with_native_map_context(
-                path_grid,
-                terrain,
-                bridge_records,
-                bridge_geometry,
-                playfield_bounds,
-            )
-            .into(),
-        );
+        *zone_grid = Some(ZoneGrid::build_with_native_map_context(
+            path_grid,
+            terrain,
+            bridge_records,
+            bridge_geometry,
+            playfield_bounds,
+        ));
     }
 }
 
