@@ -738,7 +738,7 @@ the one edit outside the GUI trees, still paints its own. The library's
 `ImeEvent` (`Preedit`/`Commit`/`Enabled`, `focus_rect`) is specified but not yet
 used by the engine, and replaces this once its owner wires it.
 
-The edits belong to the GUI library (`gui/`, `docs/en/gui-library-api.md`): each shell
+The edits belong to the GUI library (`crates/gui/`, `docs/en/gui-library-api.md`): each shell
 page keeps its `Edit` nodes in a `vera20k_gui` tree — the shell's one
 `DialogController`, the WOL lobby's own tree, the Setups page and the saved-seed
 browser, and the saved-game browsers' — so the

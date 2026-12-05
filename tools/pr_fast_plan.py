@@ -44,12 +44,11 @@ RUST_EXACT_PATHS = frozenset({
 
 RUST_PREFIXES = (
     'src/',
-    'gui/',
+    'crates/',
     'services/',
-    'wasm-ext/',
     'android/lib_main/',
     'android/lib_mappic/',
-    'Terrain/',
+    'data/Terrain/',
     'tests/',
     SAVE_FIXTURES_PREFIX,
 )

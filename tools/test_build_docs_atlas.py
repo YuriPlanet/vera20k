@@ -31,6 +31,11 @@ class BuildDocsAtlasTest(unittest.TestCase):
                     f"# {lang}\n\nText {lang}.\n", encoding="utf-8"
                 )
             (docs / "index.md").write_text("# Docs\n", encoding="utf-8")
+            # Translated READMEs are not docs pages, though their names look
+            # like translations of a docs/readme/README.md.
+            (docs / "readme").mkdir()
+            (docs / "readme" / "README.de.md").write_text("# VERA20k\n", encoding="utf-8")
+            atlas = docs / "atlas"
             env = os.environ.copy()
             env["VERA_DOCS_ROOT"] = str(docs)
 
@@ -43,8 +48,8 @@ class BuildDocsAtlasTest(unittest.TestCase):
                     capture_output=True,
                     text=True,
                 )
-                data = json.loads((docs / "atlas-data.json").read_text(encoding="utf-8"))
-                return data, (docs / "atlas-data.json").read_bytes()
+                data = json.loads((atlas / "atlas-data.json").read_text(encoding="utf-8"))
+                return data, (atlas / "atlas-data.json").read_bytes()
 
             data, first_index = build()
             canonical = next(d for d in data["docs"] if d["path"] == "en/aarch64-linux.md")
@@ -53,11 +58,12 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertNotIn("langContent", data)
             self.assertEqual(translation["contentId"], canonical["id"])
             self.assertIn("zh-CN/aarch64-linux.md", data["langMeta"])
+            self.assertFalse(any(d["path"].startswith("readme/") for d in data["docs"]))
             self.assertEqual(data["stats"]["enFlat"], 1)
             self.assertEqual(data["stats"]["entryPages"], 1)
 
             pack = json.loads(
-                (docs / "atlas-content" / f"{canonical['contentId']}.json").read_text(
+                (atlas / "atlas-content" / f"{canonical['contentId']}.json").read_text(
                     encoding="utf-8"
                 )
             )
@@ -75,9 +81,9 @@ class BuildDocsAtlasTest(unittest.TestCase):
                 spec = data["searchPacks"][lang]
                 self.assertEqual(spec["count"], 1)
                 name = "atlas-search.json" if lang == "en" else f"atlas-search.{lang}.json"
-                self.assertTrue((docs / name).is_file())
+                self.assertTrue((atlas / name).is_file())
 
-            search = json.loads((docs / "atlas-search.json").read_text(encoding="utf-8"))
+            search = json.loads((atlas / "atlas-search.json").read_text(encoding="utf-8"))
             self.assertEqual([doc_id for doc_id, _ in search["docs"]], [canonical["id"]])
             self.assertIn("Build with cargo.", search["docs"][0][1])
             self.assertEqual(search["version"], data["searchPacks"]["en"]["hash"])
@@ -87,7 +93,7 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertEqual(first_index, second_index)
             self.assertEqual(data["version"], json.loads(first_index)["version"])
 
-            html = (docs / "docs-atlas.html").read_text(encoding="utf-8")
+            html = (atlas / "index.html").read_text(encoding="utf-8")
             self.assertIn('id="rail-toggle"', html)
             self.assertIn('id="rail-scrim"', html)
             self.assertIn("body.rail-open .rail", html)
@@ -112,7 +118,7 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertIn("AI 已审", html)
             self.assertIn("人工已审", html)
 
-            (docs / "review-state.json").write_text(
+            (atlas / "review-state.json").write_text(
                 json.dumps(
                     {
                         "version": 2,

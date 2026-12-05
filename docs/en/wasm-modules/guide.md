@@ -114,11 +114,11 @@ doesn't need one; a mod that needs `[VeraWasm]` or INI triggers starts from a fu
 
 You need Rust with the WebAssembly target: `rustup target add wasm32-unknown-unknown`.
 
-1. Copy an example from `sdk/examples/` in the VERA20K source: `minimal-rules` or
+1. Copy an example from `examples/rust/` in the [wasm-sdk](https://github.com/YuriPlanet/wasm-sdk) repository: `minimal-rules` or
    `tutorial-bounty` for a simulation module, `ui-reinforcements` for a pair of modules.
    Keep its `.cargo/config.toml`: it targets Wasm and turns off the WebAssembly features
    the game refuses (reference types, SIMD and others).
-2. Point its `Cargo.toml` dependency at `sdk/rust/vera20k-sdk`.
+2. Point its `Cargo.toml` dependency at `rust/vera20k-sdk` of that repository.
 3. Write the code. A minimal simulation module:
 
    ```rust
@@ -300,7 +300,7 @@ vera20k_sdk::on_events!(SHIELD_TYPES => load_shield_type, SHIELD => attach_shiel
 - Loading a save delivers nothing again: what the handlers built is in the module's
   memory, which the save keeps.
 
-`sdk/examples/ini-shield`, `ini-aura`, `ini-counter` and `ini-academy` are complete
+`wasm-sdk/examples/rust/ini-shield`, `ini-aura`, `ini-counter` and `ini-academy` are complete
 mods configured this way, each with a `rulesmd.ini` and a README in Chinese.
 
 ## Debugging
@@ -387,7 +387,7 @@ over frames.
 
 ## Examples
 
-All in `sdk/examples/` of the VERA20K source; each builds with `cargo build --release`.
+All in `examples/rust/` of the [wasm-sdk](https://github.com/YuriPlanet/wasm-sdk) repository; each builds with `cargo build --release`.
 
 | Example | Shows |
 | --- | --- |

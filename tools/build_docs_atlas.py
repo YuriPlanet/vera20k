@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Rebuild the docs Atlas from the docs tree.
 
-The page keeps a compact metadata index in ``atlas-data.json`` and an embedded
+The page (``docs/atlas/index.html``) keeps a compact metadata index in
+``atlas-data.json`` and an embedded
 fallback. A document body is fetched from ``atlas-content/<id>.json`` only when
 it is opened, with a per-body cache key, and the matching full-text search payload
 (``atlas-search.json`` for English, ``atlas-search.<lang>.json`` otherwise) only
@@ -22,12 +23,15 @@ from pathlib import Path
 ROOT = Path(os.environ.get("VERA_DOCS_ROOT", Path(__file__).resolve().parent.parent / "docs"))
 TODAY = date.today().isoformat()
 BUILD_ID = ""
-HTML = ROOT / "docs-atlas.html"
-DATA = ROOT / "atlas-data.json"
-CONTENT_DIR = ROOT / "atlas-content"
-SEARCH = ROOT / "atlas-search.json"
-BASELINE = ROOT / "translation-baseline.json"
-REVIEW = ROOT / "review-state.json"
+# Everything the Atlas reads besides the pages, and everything it writes,
+# sits in one folder; the page is that folder's index.html.
+OUT = ROOT / "atlas"
+HTML = OUT / "index.html"
+DATA = OUT / "atlas-data.json"
+CONTENT_DIR = OUT / "atlas-content"
+SEARCH = OUT / "atlas-search.json"
+BASELINE = OUT / "translation-baseline.json"
+REVIEW = OUT / "review-state.json"
 SHELL = Path(__file__).resolve().parent / "docs_atlas_shell.json"
 REVIEW_STATUSES = {"todo", "ok", "issue", "fixed"}
 
@@ -328,7 +332,7 @@ def check_links(path: Path, text: str, base: Path):
 def main():
     global BUILD_ID
     files = sorted(p for p in ROOT.rglob("*.md")
-                   if not ({"images", "examples"} & set(p.parts))
+                   if not ({"images", "examples", "readme", "atlas"} & set(p.relative_to(ROOT).parts))
                    and p.relative_to(ROOT).as_posix() != "index.md")
 
     # A content digest keeps unchanged rebuilds byte-identical, while a docs or
@@ -639,14 +643,14 @@ def main():
         lang = d.get("defaultLang") or "en"
         search_by_lang.setdefault(lang, []).append([d["id"], content])
 
-    for old in ROOT.glob("atlas-search.*.json"):
+    for old in OUT.glob("atlas-search.*.json"):
         old.unlink()
     search_packs = {}
     for lang in SEARCH_LANGS:
         entries = search_by_lang.get(lang)
         if not entries:
             continue
-        path = SEARCH if lang == "en" else ROOT / f"atlas-search.{lang}.json"
+        path = SEARCH if lang == "en" else OUT / f"atlas-search.{lang}.json"
         search_hash = digest_json(entries)
         pack = {"version": search_hash, "lang": lang, "docs": entries}
         path.write_text(
