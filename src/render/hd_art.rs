@@ -193,6 +193,7 @@ pub(crate) fn create_twin_texture(
     size: [u32; 2],
 ) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some(label),
         size: wgpu::Extent3d {
             width: size[0],
@@ -706,6 +707,7 @@ impl ShpHd {
         }
         let indices = device
             .create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("HD art 1x indices"),
                 size: wgpu::Extent3d {
                     width: self.side,

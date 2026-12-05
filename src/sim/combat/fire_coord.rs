@@ -273,7 +273,7 @@ pub fn turret_pivot_coordinate(
                 &source,
                 obj,
                 weapon_index,
-                entity.seldom.weapon_burst.index() as u8,
+                entity.seldom.weapon_burst.index(),
                 Flh::default(),
             )
             .coord,
@@ -309,21 +309,35 @@ pub fn turret_pivot_coordinate(
     } else {
         (0, 0)
     };
-    let offset = base.art.map_or(0, |art| art.turret_offset);
     let delta = if entity.locomotor.is_some() {
+        // The target line starts at the same `GetFLH(0)` pivot FireAt uses.
+        // Phobos applies the current burst's extra-turret offset there too.
+        let turret_offset = if rules.phobos()
+            && obj.category == crate::rules::object_type::ObjectCategory::Vehicle
+            && obj.extra_turret_count() > 0
+        {
+            flh_turret_offset(rules, obj, &base, true, entity.seldom.weapon_burst.index())
+        } else {
+            turret_offset_flh(rules, base.art)
+        };
         // Authored TurretOffset is not clamped by the ART reader; ftol keeps
         // the low dword of an out-of-range coordinate, as native does.
-        crate::util::flh_transform::native_flh_world_delta(
+        crate::util::flh_transform::native_flh_world_delta_xyz(
             0,
             0,
             0,
-            offset,
+            [
+                turret_offset.forward as f32,
+                turret_offset.lateral as f32,
+                turret_offset.height as f32,
+            ],
             base.facings,
             0,
             base.locomotor_basis,
         )?
     } else {
-        (offset, 0, 0)
+        let offset = turret_offset_flh(rules, base.art);
+        (offset.forward, offset.lateral, offset.height)
     };
     Some(ProjectileCoord::new(
         base.x.wrapping_add(delta.0).wrapping_add(voxel_x),
@@ -412,20 +426,21 @@ pub(crate) fn fire_coordinate(
     snap: &FireSource,
     obj: &ObjectType,
     weapon_index: i32,
-    burst_index: u8,
+    burst_index: i32,
     base_coords: Flh,
 ) -> FireCoordinate {
-    if snap.category == EntityCategory::Infantry
-        && let Some(fire) = open_topped_port_coordinate(
-            entities,
-            interner,
-            terrain_objects,
-            terrain,
-            binary_frame,
-            rules,
-            snap,
-        )
-    {
+    if matches!(
+        snap.category,
+        EntityCategory::Infantry | EntityCategory::Unit
+    ) && let Some(fire) = open_topped_port_coordinate(
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        binary_frame,
+        rules,
+        snap,
+    ) {
         return fire;
     }
     let base_coords = if matches!(
@@ -452,8 +467,19 @@ pub(crate) fn fire_coordinate(
 
     // GetFLH6F3B28 reads virtual GetWeapon's complete record, including an
     // installed upgrade's normal FLH (Building4526F0), at this query point.
-    let flh = if weapon_index < 0 {
-        obj.alternate_fire_flh((-i64::from(weapon_index) - 1) as usize)
+    let (flh, turret_space) = if weapon_index < 0 {
+        // Phobos `TechnoClass_GetFLH` (`Ext/Techno/Hooks.Firing.cpp:1062-1071`)
+        // reads `AlternateFLH.OnTurret` only for the alternate arm. Its
+        // `GetFLHAbsoluteCoords` applies the turret matrix only when
+        // `allowOnTurret && (pType->Turret || !isFoot)`
+        // (`Ext/Techno/Body.Internal.cpp:48-66`): a mobile type needs
+        // `Turret=yes`, while a building passes that condition whenever
+        // `OnTurret` allows it. False keeps the alternate FLH hull-relative.
+        let on_turret = alternate_flh_on_turret(rules, obj);
+        (
+            obj.alternate_fire_flh((-i64::from(weapon_index) - 1) as usize),
+            flh_turret_space(rules, obj, snap.category, on_turret),
+        )
     } else {
         let record = if let Some(entity) = entities.get(snap.stable_id) {
             super::combat_weapon::get_weapon_record(
@@ -467,18 +493,44 @@ pub(crate) fn fire_coordinate(
         } else {
             super::combat_weapon::weapon_for_index(obj, snap.veterancy, weapon_index)
         };
-        record.map_or_else(Flh::default, |record| record.flh)
+        // The regular arm is outside the two keys' value, but Phobos always
+        // passes `allowOnTurret = true` there and its `GetFLHAbsoluteCoords`
+        // still applies `(pType->Turret || !isFoot)`. A Phobos game therefore
+        // keeps turret space for a building or a `Turret=yes` mobile type and
+        // uses hull space for a turretless one; stock keeps its old transform.
+        (
+            record.map_or_else(Flh::default, |record| record.flh),
+            flh_turret_space(rules, obj, snap.category, true),
+        )
     };
     let flh = Flh {
         forward: flh.forward.wrapping_add(base_coords.forward),
         lateral: flh.lateral.wrapping_add(base_coords.lateral),
         height: flh.height.wrapping_add(base_coords.height),
     };
-    let flh_delta = flh_world_delta(
-        art.map_or(0, |art| art.turret_offset),
-        flh,
-        base.facings,
-        burst_index,
+    let turret_offset = flh_turret_offset(rules, obj, &base, turret_space, burst_index);
+    let (turret_offset, flh_facings) = flh_space_transform(&base, turret_space, turret_offset);
+    // The caller passes the full current burst so `BurstPerTurret` can select
+    // its turret; the lateral mirror still reads only its parity.
+    // Phobos's consolidated hook takes `AlternateFLHs[index]` and skips the
+    // burst parity entirely (`Ext/Techno/Hooks.Firing.cpp:1062-1071`); the
+    // regular arm keeps the stock mirror.
+    let burst_parity = if weapon_index < 0 {
+        alternate_flh_burst_parity(rules, burst_index)
+    } else {
+        (burst_index & 1) as u8
+    };
+    let flh_delta = crate::util::flh_transform::native_flh_world_delta_xyz(
+        flh.forward,
+        flh.lateral,
+        flh.height,
+        [
+            turret_offset.forward as f32,
+            turret_offset.lateral as f32,
+            turret_offset.height as f32,
+        ],
+        flh_facings,
+        burst_parity,
         base.locomotor_basis,
     )
     .unwrap_or((0, 0, 0));
@@ -899,24 +951,122 @@ fn coords_xy(
     ]
 }
 
-/// `TechnoClass::GetFLH @ 0x006F3AD0`'s transform of one FLH triple about
-/// the object's turret offset.
-fn flh_world_delta(
-    turret_offset: i32,
-    flh: crate::rules::flh::Flh,
-    facings: crate::util::flh_transform::FlhFacings,
-    burst_index: u8,
+/// Hull-space facings for `allowOnTurret = false`. A mobile type keeps the
+/// locomotor matrix and zero relative turret rotation; a no-locomotor type
+/// (a building) skips both the `TurretOffset` and every rotation, so its FLH
+/// stays on world X. `0x4000` is the facing whose 32-step angle is zero
+/// (`step32_from_facing16(0x4000) == 8`, while the no-locomotor arm subtracts
+/// 8), not a heading the model uses.
+fn hull_space_facings(
+    base_facings: crate::util::flh_transform::FlhFacings,
     locomotor_basis: crate::util::flh_transform::FlhBasis,
-) -> Option<(i32, i32, i32)> {
-    crate::util::flh_transform::native_flh_world_delta(
-        flh.forward,
-        flh.lateral,
-        flh.height,
-        turret_offset,
-        facings,
-        burst_index,
-        locomotor_basis,
-    )
+) -> crate::util::flh_transform::FlhFacings {
+    let aim = match locomotor_basis {
+        crate::util::flh_transform::FlhBasis::NoLocomotor => 0x4000,
+        crate::util::flh_transform::FlhBasis::Locomotor(_) => base_facings.body,
+    };
+    crate::util::flh_transform::FlhFacings {
+        aim,
+        ..base_facings
+    }
+}
+
+/// Phobos's one turret-space decision, shared by the alternate arm, the
+/// regular arm its hook now passes through and an open-topped carrier port.
+/// `isFoot` is `AbstractFlags::Foot`, so only a building passes without
+/// `Turret=yes`: `pType->Turret || !isFoot`
+/// (`Ext/Techno/Body.Internal.cpp:48-66`). Stock always keeps its old turret
+/// transform when Phobos is off.
+fn flh_turret_space(
+    rules: &RuleSet,
+    obj: &ObjectType,
+    category: EntityCategory,
+    on_turret: bool,
+) -> bool {
+    !rules.phobos() || (on_turret && (category == EntityCategory::Structure || obj.has_turret))
+}
+
+/// `AlternateFLH.OnTurret`: the type's ART override, else `[General]`, default
+/// yes. Stock's unkeyed arm has no per-type switch.
+fn alternate_flh_on_turret(rules: &RuleSet, obj: &ObjectType) -> bool {
+    if rules.phobos() {
+        obj.alternate_flh_on_turret()
+            .unwrap_or(rules.general.alternate_flh_on_turret)
+    } else {
+        true
+    }
+}
+
+/// Phobos's consolidated `GetFLH` hook skips the stock burst-parity mirror for
+/// alternate weapons and open-topped carrier ports; the regular arm keeps it.
+fn alternate_flh_burst_parity(rules: &RuleSet, burst_index: i32) -> u8 {
+    if rules.phobos() {
+        0
+    } else {
+        (burst_index & 1) as u8
+    }
+}
+
+/// `TurretOffset` in the same space the firing transform expects. Phobos
+/// reads the ART key as a partial three-axis coordinate; stock gamemd keeps
+/// its original X scalar, so Y and Z only participate with Phobos on.
+fn turret_offset_flh(rules: &RuleSet, art: Option<&ArtEntry>) -> Flh {
+    let [forward, lateral, height] =
+        art.map_or([0; 3], |art| art.effective_turret_offset(rules.phobos()));
+    Flh {
+        forward,
+        lateral,
+        height,
+    }
+}
+
+/// The `TurretOffset` and facings a GetFLH transform uses in either space.
+/// Hull space drops the pivot and uses [`hull_space_facings`]; turret space
+/// keeps the selected ART offset and the FIRER's facings.
+fn flh_space_transform(
+    base: &FireBase,
+    turret_space: bool,
+    turret_offset: Flh,
+) -> (Flh, crate::util::flh_transform::FlhFacings) {
+    if turret_space {
+        (turret_offset, base.facings)
+    } else {
+        (
+            Flh::default(),
+            hull_space_facings(base.facings, base.locomotor_basis),
+        )
+    }
+}
+
+/// Phobos `UnitTypeExt` multi-turret offset for the current burst. The stock
+/// `TurretOffset` is `turIdx -1`; positive indexes use `ExtraTurretOffsetN`.
+fn flh_turret_offset(
+    rules: &RuleSet,
+    obj: &ObjectType,
+    base: &FireBase,
+    turret_space: bool,
+    burst_index: i32,
+) -> Flh {
+    if !turret_space {
+        return Flh::default();
+    }
+    if rules.phobos()
+        && obj.category == crate::rules::object_type::ObjectCategory::Vehicle
+        && obj.burst_per_turret() > 0
+        && obj.extra_turret_count() > 0
+    {
+        let cycle = i64::from(obj.extra_turret_count()) + 1;
+        let turret_index = (i64::from(burst_index) / i64::from(obj.burst_per_turret())) % cycle - 1;
+        if turret_index >= 0
+            && let Ok(index) = usize::try_from(turret_index)
+        {
+            // Phobos sizes `ExtraTurretOffsets` to `ExtraTurretCount` and
+            // zero-initializes it; an unauthored slot is zero, not the main
+            // turret's `TurretOffset`.
+            return obj.extra_turret_offset(index).unwrap_or_default();
+        }
+    }
+    turret_offset_flh(rules, base.art)
 }
 
 /// `InfantryClass::GetFLH @ 0x00523250`: an infantryman riding an
@@ -929,6 +1079,13 @@ fn flh_world_delta(
 /// the transport's matrix, facings and burst parity (`+0x3B8`) from the
 /// transport's coordinate. The shot keeps the rider's aim facing for its
 /// muzzle animation (`Fire_At` picks it from the firer).
+///
+/// Phobos also installs the UnitClass GetFLH override
+/// (`Ext/Techno/Hooks.Firing.cpp:1004-1028`, vtable `0x7F5D20`): a Unit
+/// passenger takes the same carrier port only while the carrier type's ART
+/// `AlternateFLH.ApplyVehicle` (else `[General]`, default no) is on. The
+/// carrier's ART `AlternateFLH.OnTurret` (else `[General]`, default yes)
+/// decides whether that port is transformed in turret space or hull space.
 fn open_topped_port_coordinate(
     entity_store: &EntityStore,
     interner: &StringInterner,
@@ -940,15 +1097,72 @@ fn open_topped_port_coordinate(
 ) -> Option<FireCoordinate> {
     let entities = entity_store;
     let rider = entities.get(snap.stable_id)?;
-    let transport_id = rider.passenger_role().open_transport_id()?;
-    let transport = entities.get(transport_id)?;
-    let port = transport
+    let mut transport_id = rider.passenger_role().open_transport_id()?;
+    let mut transport = entities.get(transport_id)?;
+    let mut port = transport
         .passenger_role()
         .cargo()?
         .passengers()
         .iter()
         .position(|&id| id == snap.stable_id)?;
-    let transport_obj = interner.object_type(transport.type_ref(), rules)?;
+    let mut transport_obj = interner.object_type(transport.type_ref(), rules)?;
+    // `UnitClassFake::_GetFLH` tests the carrier's extension, not the
+    // passenger's (`Ext/Techno/Hooks.Firing.cpp:1012`). An Infantry rider
+    // keeps the carrier port regardless of ApplyVehicle; an Aircraft rider
+    // keeps its own FLH because the Phobos override is installed on
+    // UnitClass only.
+    if rider.category() == EntityCategory::Unit
+        && !(rules.phobos()
+            && transport_obj
+                .alternate_flh_apply_vehicle()
+                .unwrap_or(rules.general.alternate_flh_apply_vehicle))
+    {
+        return None;
+    }
+    // Phobos' carrier override is recursive: a Unit carrier that is itself a
+    // Unit passenger in an open-topped transport calls that outer carrier's
+    // `GetFLH(-index)` when the outer carrier's ApplyVehicle gate is on. The
+    // outer port and transform then replace the inner carrier's own port.
+    if rules.phobos() {
+        let mut visited = vec![transport_id];
+        loop {
+            if transport.category() != EntityCategory::Unit {
+                break;
+            }
+            let Some(outer_id) = transport.passenger_role().open_transport_id() else {
+                break;
+            };
+            // A save or network peer can carry a broken carrier chain; do not
+            // let it spin on a cycle.
+            if visited.contains(&outer_id) {
+                break;
+            }
+            let Some(outer) = entities.get(outer_id) else {
+                break;
+            };
+            let Some(outer_obj) = interner.object_type(outer.type_ref(), rules) else {
+                break;
+            };
+            if !outer_obj
+                .alternate_flh_apply_vehicle()
+                .unwrap_or(rules.general.alternate_flh_apply_vehicle)
+            {
+                break;
+            }
+            let Some(outer_port) = outer
+                .passenger_role()
+                .cargo()
+                .and_then(|cargo| cargo.passengers().iter().position(|&id| id == transport_id))
+            else {
+                break;
+            };
+            transport_id = outer_id;
+            transport = outer;
+            transport_obj = outer_obj;
+            port = outer_port;
+            visited.push(outer_id);
+        }
+    }
     // NPatch (#2974): a fortress riding inside another hull keeps the port
     // offset but takes the outermost hull's live position.
     let outer = rules
@@ -971,12 +1185,28 @@ fn open_topped_port_coordinate(
         transport_obj,
     );
     let flh = transport_obj.alternate_fire_flh(port);
-    let burst_index = (transport.seldom.weapon_burst.index() & 1) as u8;
-    let delta = flh_world_delta(
-        base.art.map_or(0, |art| art.turret_offset),
-        flh,
-        base.facings,
-        burst_index,
+    let burst_index = transport.seldom.weapon_burst.index();
+    // Phobos's consolidated hook takes `AlternateFLHs[index]` and skips the
+    // burst parity entirely (`Ext/Techno/Hooks.Firing.cpp:1062-1071`), so a
+    // port offset keeps its lateral on every shot; the unhooked body mirrors
+    // it. `allowOnTurret` with false keeps the port hull-relative: no
+    // `TurretOffset` and the body facing, not the turret aim
+    // (`Ext/Techno/Body.Internal.cpp:48-66`).
+    let on_turret = alternate_flh_on_turret(rules, transport_obj);
+    let turret_space = flh_turret_space(rules, transport_obj, source.category, on_turret);
+    let turret_offset = flh_turret_offset(rules, transport_obj, &base, turret_space, burst_index);
+    let (turret_offset, facings) = flh_space_transform(&base, turret_space, turret_offset);
+    let delta = crate::util::flh_transform::native_flh_world_delta_xyz(
+        flh.forward,
+        flh.lateral,
+        flh.height,
+        [
+            turret_offset.forward as f32,
+            turret_offset.lateral as f32,
+            turret_offset.height as f32,
+        ],
+        facings,
+        alternate_flh_burst_parity(rules, burst_index),
         base.locomotor_basis,
     )
     .unwrap_or((0, 0, 0));
@@ -1212,6 +1442,814 @@ mod tests {
     const Y: i32 = 11 * 256 + 128;
     const Z: i32 = 2 * 104;
 
+    /// Rules and ART for the two `AlternateFLH.*` gates. `general` supplies
+    /// the `[General]` block, including its Phobos master switch.
+    /// Rules and ART for the Phobos sixth port and multi-turret offsets.
+    fn extended_flh_rules(general: &str) -> RuleSet {
+        let ini = IniFile::from_str(&format!(
+            "{general}[InfantryTypes]\n[VehicleTypes]\n0=SHIP_SIX\n1=SHIP_MULTI\n2=SHIP_TWO\n3=SHIP_FORTY\n\
+             [AircraftTypes]\n[BuildingTypes]\n\
+             [SHIP_SIX]\nStrength=300\nArmor=none\nTurret=yes\nPrimary=CANNON\n\
+             [SHIP_MULTI]\nStrength=300\nArmor=none\nTurret=yes\nPrimary=CANNON\n\
+             [SHIP_TWO]\nStrength=300\nArmor=none\nTurret=yes\nPrimary=CANNON\n\
+             [SHIP_FORTY]\nStrength=300\nArmor=none\nTurret=yes\nPrimary=CANNON\n\
+             [CANNON]\nDamage=10\nROF=20\nRange=5\nWarhead=SA\n\
+             [SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+        ));
+        let art = IniFile::from_str(
+            "[SHIP_SIX]\nAlternateFLH5=100,20,0\nAlternateFLH.OnTurret=no\n\
+             [SHIP_MULTI]\nAlternateFLH0=100,0,0\nTurretOffset=50\n\
+             AlternateFLH.OnTurret=yes\nExtraTurretCount=1\n\
+             ExtraTurretOffset0=0,50,0\nBurstPerTurret=1\n\
+             [SHIP_TWO]\nAlternateFLH0=100,0,0\nTurretOffset=50\n\
+             ExtraTurretCount=2\nExtraTurretOffset0=0,40,0\n\
+             ExtraTurretOffset1=0,80,0\nBurstPerTurret=2\n\
+             [SHIP_FORTY]\nAlternateFLH0=100,0,0\nTurretOffset=50\n\
+             ExtraTurretCount=40\nExtraTurretOffset39=0,390,0\nBurstPerTurret=1\n",
+        );
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        rules.replace_art_registry_for_test(ArtRegistry::from_ini(&art));
+        rules
+    }
+
+    fn alternate_flh_rules(general: &str) -> RuleSet {
+        let ini = IniFile::from_str(&format!(
+            "{general}[InfantryTypes]\n0=GI\n\
+             [VehicleTypes]\n0=SHIP_OFF\n1=SHIP_YES\n2=SHIP_NOTURRET\n3=SHIP_BURST\n4=SHIP_TILT\n\
+             [AircraftTypes]\n[BuildingTypes]\n\
+             [GI]\nStrength=100\nArmor=none\n\
+             [SHIP_OFF]\nStrength=300\nArmor=none\nTurret=yes\nPrimary=CANNON\n\
+             [SHIP_YES]\nStrength=300\nArmor=none\nTurret=yes\nPrimary=CANNON\n\
+             [SHIP_NOTURRET]\nStrength=300\nArmor=none\nTurret=no\nPrimary=CANNON\n\
+             [SHIP_BURST]\nStrength=300\nArmor=none\nTurret=yes\nPrimary=CANNON\n\
+             [SHIP_TILT]\nStrength=300\nArmor=none\nTurret=yes\nPrimary=CANNON\n\
+             [CANNON]\nDamage=10\nROF=20\nRange=5\nWarhead=SA\n\
+             [SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+        ));
+        let art = IniFile::from_str(
+            "[SHIP_OFF]\nAlternateFLH0=100,0,0\nTurretOffset=50\n\
+             [SHIP_YES]\nAlternateFLH0=100,0,0\nTurretOffset=50\nAlternateFLH.OnTurret=yes\n\
+             [SHIP_NOTURRET]\nAlternateFLH0=100,0,0\nTurretOffset=50\nAlternateFLH.OnTurret=yes\n\
+             [SHIP_BURST]\nAlternateFLH0=100,20,0\nTurretOffset=50\nAlternateFLH.OnTurret=yes\n\
+             [SHIP_TILT]\nAlternateFLH0=0\nTurretOffset=100,20,30\nAlternateFLH.OnTurret=yes\n",
+        );
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        rules.replace_art_registry_for_test(ArtRegistry::from_ini(&art));
+        rules
+    }
+
+    fn alternate_shot(
+        rules: &RuleSet,
+        type_id: &str,
+        weapon_index: i32,
+        burst_index: i32,
+    ) -> ProjectileCoord {
+        alternate_shot_at(rules, type_id, weapon_index, burst_index, 0x3FFF, 0xBE00)
+    }
+
+    fn alternate_shot_at(
+        rules: &RuleSet,
+        type_id: &str,
+        weapon_index: i32,
+        burst_index: i32,
+        hull_facing: u16,
+        barrel_facing: u16,
+    ) -> ProjectileCoord {
+        let world = Simulation::new();
+        let mut snap = source(EntityCategory::Unit);
+        snap.exact_z_leptons = Some(0);
+        snap.hull_facing = crate::sim::movement::FacingClass::new(hull_facing, 0);
+        snap.barrel_facing = Some(crate::sim::movement::FacingClass::new(barrel_facing, 0));
+        fire_coordinate(
+            &world.substrate.entities,
+            &world.interner,
+            &world.terrain_objects,
+            world.map.resolved_terrain.as_ref(),
+            world.session.binary_frame(),
+            rules,
+            &snap,
+            rules.object(type_id).unwrap(),
+            weapon_index,
+            burst_index,
+            Flh::default(),
+        )
+        .coord
+    }
+
+    /// The target line starts from the same GetFLH pivot, so the selected
+    /// extra turret must move that pivot with the current burst.
+    #[test]
+    fn alternate_flh_burst_moves_the_target_line_pivot() {
+        let rules = extended_flh_rules("[General]\n");
+        let mut world = Simulation::new();
+        let mut entity =
+            crate::sim::game_entity::GameEntity::test_default(1, "SHIP_TWO", "Americans", 10, 10);
+        entity.locomotor = Some(
+            crate::sim::movement::locomotor::LocomotorState::for_test_kind(
+                crate::rules::locomotor_type::LocomotorKind::Drive,
+            ),
+        );
+        entity.body_facing = crate::sim::movement::FacingClass::new(0x3FFF, 0);
+        entity.barrel_facing = Some(crate::sim::movement::FacingClass::new(0xBE00, 0));
+        world.substrate.entities.insert(entity);
+        *world.interner = crate::sim::intern::test_interner();
+        let pivot = |world: &Simulation| {
+            turret_pivot_coordinate(
+                &world.substrate.entities,
+                &world.interner,
+                &world.terrain_objects,
+                world.map.resolved_terrain.as_ref(),
+                world.session.binary_frame(),
+                &rules,
+                world.substrate.entities.get(1).unwrap(),
+                0,
+            )
+            .unwrap()
+        };
+        let stock = pivot(&world);
+        let burst = &mut world
+            .substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .seldom
+            .weapon_burst;
+        burst.complete_shot(8);
+        burst.complete_shot(8);
+        let extra = pivot(&world);
+        assert_ne!(
+            stock, extra,
+            "burst 2 starts the target line on ExtraTurretOffset0"
+        );
+    }
+
+    /// `AlternateFLH.OnTurret` (`Ext/Techno/Hooks.Firing.cpp:1066-1070`) is
+    /// the type's ART `Nullable<bool>`, else `[General]` (default yes). A
+    /// turreted Unit with body 0x3FFF and barrel 0xBE00 rotates the port and
+    /// its `TurretOffset=50` to -49 in turret space; hull space keeps the
+    /// unrotated +100 and drops the pivot. A type without `Turret=yes` stays
+    /// hull-relative even when the key says yes.
+    #[test]
+    fn alternate_flh_on_turret_gates_hull_and_turret_space() {
+        assert!(
+            !rules().phobos(),
+            "missing AlternateFLH keys must leave Phobos off"
+        );
+        let global_no = alternate_flh_rules("[General]\nAlternateFLH.OnTurret=no\n");
+        assert_eq!(
+            alternate_shot(&global_no, "SHIP_OFF", -1, 0),
+            ProjectileCoord::new(X + 100, Y, 0),
+            "the unset type key takes the global no and stays hull-relative"
+        );
+        assert_eq!(
+            alternate_shot(&global_no, "SHIP_YES", -1, 0),
+            ProjectileCoord::new(X - 49, Y, 0),
+            "the type yes overrides the global no and uses turret space"
+        );
+        assert_eq!(
+            alternate_shot(&global_no, "SHIP_NOTURRET", -1, 0),
+            ProjectileCoord::new(X + 100, Y, 0),
+            "GetFLHAbsoluteCoords needs pType->Turret as well as the key"
+        );
+
+        let phobos_default = alternate_flh_rules("[General]\nPhobos=yes\n");
+        assert_eq!(
+            alternate_shot(&phobos_default, "SHIP_OFF", -1, 0),
+            ProjectileCoord::new(X - 49, Y, 0),
+            "the constructor default yes keeps turret space without a type key"
+        );
+        assert_eq!(
+            alternate_shot(&phobos_default, "SHIP_NOTURRET", -1, 0),
+            ProjectileCoord::new(X + 100, Y, 0),
+            "the default yes still requires Turret=yes on a mobile type"
+        );
+        assert_eq!(
+            alternate_shot(&phobos_default, "SHIP_NOTURRET", 0, 0),
+            ProjectileCoord::new(X, Y, 0),
+            "a regular weapon on a turretless type also stays hull-relative under Phobos"
+        );
+
+        let phobos_off = alternate_flh_rules("[General]\nPhobos=no\n");
+        assert_eq!(
+            alternate_shot(&phobos_off, "SHIP_YES", -1, 0),
+            ProjectileCoord::new(X - 49, Y, 0),
+            "Phobos off keeps stock turret space even with the ART key"
+        );
+        assert_eq!(
+            alternate_shot(&phobos_off, "SHIP_NOTURRET", -1, 0),
+            ProjectileCoord::new(X - 49, Y, 0),
+            "stock alternate FLH also transforms through the turret pivot without a turret"
+        );
+        assert_eq!(
+            alternate_shot(&phobos_default, "SHIP_BURST", -1, 0),
+            alternate_shot(&phobos_default, "SHIP_BURST", -1, 1),
+            "Phobos skips the burst-parity mirror for a negative alternate index"
+        );
+        assert_ne!(
+            alternate_shot(&phobos_off, "SHIP_BURST", -1, 0),
+            alternate_shot(&phobos_off, "SHIP_BURST", -1, 1),
+            "stock keeps the burst-parity mirror on that alternate FLH"
+        );
+    }
+
+    /// Phobos reads `TurretOffset` as a three-axis coordinate; stock gamemd
+    /// keeps only X, so authored Y and Z must not move a stock shot.
+    #[test]
+    fn alternate_flh_turret_offset_uses_all_three_axes_under_phobos() {
+        let phobos = alternate_flh_rules("[General]\nPhobos=yes\n");
+        let full = alternate_shot_at(&phobos, "SHIP_TILT", -1, 0, 0x3FFF, 0x3FFF);
+        assert_eq!(full.x, X + 100, "X translates the turret pivot");
+        assert_eq!(full.z, 30, "Z translates the turret pivot");
+
+        let stock = alternate_flh_rules("[General]\nPhobos=no\n");
+        let x_only = alternate_shot_at(&stock, "SHIP_TILT", -1, 0, 0x3FFF, 0x3FFF);
+        assert_eq!(
+            x_only,
+            ProjectileCoord::new(X + 100, Y, 0),
+            "stock keeps the original TurretOffset X scalar"
+        );
+        assert_ne!(
+            full.y, x_only.y,
+            "the authored Y also translates the pivot under Phobos"
+        );
+    }
+
+    /// Phobos reads `AlternateFLH5` as the optional sixth port; the stock five
+    /// remain zero beyond index 4, and the sixth only shifts a negative port.
+    #[test]
+    fn alternate_flh5_is_an_optional_sixth_port() {
+        let rules = extended_flh_rules("[General]\n");
+        assert!(
+            rules.phobos(),
+            "the AlternateFLH5 key alone turns the Phobos extension on"
+        );
+        assert_eq!(
+            alternate_shot(&rules, "SHIP_SIX", -6, 0),
+            ProjectileCoord::new(X + 100, Y - 20, 0),
+            "port six reads AlternateFLH5 in hull space"
+        );
+        assert_eq!(
+            alternate_shot(&rules, "SHIP_SIX", -7, 0),
+            ProjectileCoord::new(X, Y, 0),
+            "a port past the sixth stays the stock zero coordinate"
+        );
+        assert_eq!(
+            alternate_shot(&rules, "SHIP_MULTI", -6, 0),
+            ProjectileCoord::new(X + 50, Y, 0),
+            "a type without AlternateFLH5 has no sixth port; its turret pivot still applies"
+        );
+    }
+
+    /// Phobos `ExtraTurretCount`/`BurstPerTurret`: burst 0 keeps the first
+    /// turret and burst 1 selects `ExtraTurretOffset0`; the selected pivot
+    /// replaces the stock `TurretOffset`.
+    #[test]
+    fn alternate_flh_burst_selects_the_phobos_extra_turret() {
+        let rules = extended_flh_rules("[General]\n");
+        let obj = rules.object("SHIP_MULTI").unwrap();
+        assert_eq!(obj.extra_turret_count(), 1);
+        assert_eq!(obj.burst_per_turret(), 1);
+        assert_eq!(
+            obj.extra_turret_offset(0),
+            Some(Flh {
+                forward: 0,
+                lateral: 50,
+                height: 0
+            })
+        );
+        let first = alternate_shot(&rules, "SHIP_MULTI", -1, 0);
+        let second = alternate_shot(&rules, "SHIP_MULTI", -1, 1);
+        assert_ne!(
+            first, second,
+            "BurstPerTurret moves the second burst to the extra turret pivot"
+        );
+        assert_eq!(
+            alternate_shot(&rules, "SHIP_MULTI", -1, 2),
+            first,
+            "the burst/turret cycle wraps after ExtraTurretCount + 1 turrets"
+        );
+    }
+
+    /// `BurstPerTurret` divides the burst before the extra-turret modulo; a
+    /// caller that truncates the burst to parity would stop on the first pair.
+    #[test]
+    fn alternate_flh_burst_per_turret_divides_and_wraps() {
+        let rules = extended_flh_rules("[General]\n");
+        let base = alternate_shot(&rules, "SHIP_TWO", -1, 0);
+        assert_eq!(
+            alternate_shot(&rules, "SHIP_TWO", -1, 1),
+            base,
+            "two bursts stay on the first turret"
+        );
+        let first_extra = alternate_shot(&rules, "SHIP_TWO", -1, 2);
+        assert_ne!(first_extra, base);
+        assert_eq!(
+            alternate_shot(&rules, "SHIP_TWO", -1, 3),
+            first_extra,
+            "the second pair stays on the first extra turret"
+        );
+        let second_extra = alternate_shot(&rules, "SHIP_TWO", -1, 4);
+        assert_ne!(
+            second_extra, first_extra,
+            "the third pair selects the second extra turret"
+        );
+        assert_eq!(
+            alternate_shot(&rules, "SHIP_TWO", -1, 6),
+            base,
+            "three pairs wrap back to the stock turret"
+        );
+        assert_eq!(
+            alternate_shot(&rules, "SHIP_TWO", -1, 260),
+            first_extra,
+            "the cycle keeps the full signed burst instead of truncating at 255"
+        );
+    }
+
+    /// Phobos does not cap `ExtraTurretCount` at 32; the offset list is
+    /// sparse because only present numbered keys are read.
+    #[test]
+    fn alternate_flh_extra_turret_count_is_not_capped_at_32() {
+        let rules = extended_flh_rules("[General]\n");
+        let object = rules.object("SHIP_FORTY").unwrap();
+        assert_eq!(object.extra_turret_count(), 40);
+        assert_eq!(
+            object.extra_turret_offset(39),
+            Some(Flh {
+                forward: 0,
+                lateral: 390,
+                height: 0,
+            })
+        );
+        assert_ne!(
+            alternate_shot(&rules, "SHIP_FORTY", -1, 40),
+            alternate_shot(&rules, "SHIP_FORTY", -1, 0),
+            "burst 40 selects ExtraTurretOffset39"
+        );
+        assert_eq!(object.extra_turret_offset(1), None);
+        assert_ne!(
+            alternate_shot(&rules, "SHIP_FORTY", -1, 2),
+            alternate_shot(&rules, "SHIP_FORTY", -1, 0),
+            "an unauthored extra-turret slot is zero, not main TurretOffset"
+        );
+    }
+
+    /// skips both the turret offset and every rotation for a no-locomotor
+    /// type, so the alternate FLH stays on world X even when the building's
+    /// authored body heading is not zero.
+    #[test]
+    fn alternate_flh_on_turret_keeps_a_building_on_world_x() {
+        let ini = IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n\
+             [BuildingTypes]\n0=BLD\n\
+             [BLD]\nStrength=500\nTurret=yes\nPrimary=CANNON\n\
+             [CANNON]\nDamage=10\nROF=20\nRange=5\nWarhead=SA\n\
+             [SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        let art = IniFile::from_str(
+            "[BLD]\nAlternateFLH0=100,0,0\nTurretOffset=50\nAlternateFLH.OnTurret=no\n",
+        );
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        rules.replace_art_registry_for_test(ArtRegistry::from_ini(&art));
+        let world = Simulation::new();
+        let mut snap = source(EntityCategory::Structure);
+        snap.exact_z_leptons = Some(0);
+        snap.hull_facing = crate::sim::movement::FacingClass::new(0x2000, 0);
+        let shot = fire_coordinate(
+            &world.substrate.entities,
+            &world.interner,
+            &world.terrain_objects,
+            world.map.resolved_terrain.as_ref(),
+            world.session.binary_frame(),
+            &rules,
+            &snap,
+            rules.object("BLD").unwrap(),
+            -1,
+            0,
+            Flh::default(),
+        )
+        .coord;
+        assert_eq!(
+            shot,
+            ProjectileCoord::new(X - 28, Y - 128, 0),
+            "a no-locomotor hull-space FLH drops TurretOffset and rotation"
+        );
+    }
+
+    /// Rules and ART for the open-topped carrier gate. The carrier types
+    /// differ only in `AlternateFLH.ApplyVehicle` / `OnTurret`; the rider's
+    /// own `AlternateFLH.ApplyVehicle=yes` must never be consulted.
+    fn carried_alternate_flh_rules_with_switch(
+        global_apply_vehicle: Option<bool>,
+        phobos: Option<bool>,
+    ) -> RuleSet {
+        let mut general = String::from("[General]\n");
+        match phobos {
+            Some(true) => general.push_str("Phobos=yes\n"),
+            Some(false) => general.push_str("Phobos=no\n"),
+            None => {}
+        }
+        if let Some(value) = global_apply_vehicle {
+            general.push_str(&format!(
+                "AlternateFLH.ApplyVehicle={}\n",
+                if value { "yes" } else { "no" }
+            ));
+        }
+        let ini = IniFile::from_str(&format!(
+            "{general}[InfantryTypes]\n0=GI\n\
+             [VehicleTypes]\n0=CARRY_YES\n1=CARRY_NO\n2=CARRY_DEF\n3=CARRY_HULL\n4=RIDE\n5=CARRY_BURST\n6=CARRY_SIX\n\
+             [AircraftTypes]\n0=AIR\n[BuildingTypes]\n\
+             [GI]\nStrength=100\nArmor=none\nPrimary=CANNON\n\
+             [CARRY_YES]\nStrength=500\nArmor=none\nTurret=yes\nOpenTopped=yes\nPassengers=1\n\
+             [CARRY_NO]\nStrength=500\nArmor=none\nTurret=yes\nOpenTopped=yes\nPassengers=1\n\
+             [CARRY_DEF]\nStrength=500\nArmor=none\nTurret=yes\nOpenTopped=yes\nPassengers=1\n\
+             [CARRY_HULL]\nStrength=500\nArmor=none\nTurret=yes\nOpenTopped=yes\nPassengers=1\n\
+             [CARRY_BURST]\nStrength=500\nArmor=none\nTurret=yes\nOpenTopped=yes\nPassengers=1\n\
+             [CARRY_SIX]\nStrength=500\nArmor=none\nTurret=yes\nOpenTopped=yes\nPassengers=6\n\
+             [RIDE]\nStrength=100\nArmor=none\nPrimary=CANNON\n\
+             [AIR]\nStrength=100\nArmor=none\nPrimary=CANNON\n\
+             [CANNON]\nDamage=10\nROF=20\nRange=5\nWarhead=SA\n\
+             [SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+        ));
+        let art = IniFile::from_str(
+            "[CARRY_YES]\nAlternateFLH0=100,0,0\nTurretOffset=50\nAlternateFLH.ApplyVehicle=yes\n\
+             [CARRY_NO]\nAlternateFLH0=100,0,0\nTurretOffset=50\nAlternateFLH.ApplyVehicle=no\n\
+             [CARRY_DEF]\nAlternateFLH0=100,0,0\nTurretOffset=50\n\
+             [CARRY_HULL]\nAlternateFLH0=100,0,0\nTurretOffset=50\n\
+             AlternateFLH.ApplyVehicle=yes\nAlternateFLH.OnTurret=no\n\
+             [CARRY_BURST]\nAlternateFLH0=100,20,0\nTurretOffset=50\n\
+             AlternateFLH.ApplyVehicle=yes\n\
+             [CARRY_SIX]\nAlternateFLH5=200,0,0\nTurretOffset=50\n\
+             AlternateFLH.ApplyVehicle=yes\nAlternateFLH.OnTurret=no\n\
+             [RIDE]\nPrimaryFireFLH=0,0,7\nAlternateFLH.ApplyVehicle=yes\n\
+             [AIR]\nPrimaryFireFLH=0,0,9\n",
+        );
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        rules.replace_art_registry_for_test(ArtRegistry::from_ini(&art));
+        rules
+    }
+
+    fn carried_alternate_flh_rules(global_apply_vehicle: Option<bool>) -> RuleSet {
+        carried_alternate_flh_rules_with_switch(global_apply_vehicle, Some(true))
+    }
+
+    /// Rules and ART for a Unit rider inside a Unit carrier that is itself
+    /// inside another open-topped carrier. Both carrier ports are distinct so
+    /// the recursion target is visible.
+    fn nested_carried_rules(outer_apply_vehicle: bool) -> RuleSet {
+        let ini = IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [InfantryTypes]\n0=GI\n[VehicleTypes]\n0=OUTER\n1=INNER\n2=RIDE\n\
+             [AircraftTypes]\n[BuildingTypes]\n\
+             [GI]\nStrength=100\nArmor=none\nPrimary=CANNON\n\
+             [OUTER]\nStrength=500\nArmor=none\nOpenTopped=yes\nPassengers=1\n\
+             [INNER]\nStrength=300\nArmor=none\nOpenTopped=yes\nPassengers=1\n\
+             [RIDE]\nStrength=100\nArmor=none\nPrimary=CANNON\n\
+             [CANNON]\nDamage=10\nROF=20\nRange=5\nWarhead=SA\n\
+             [SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        let outer_gate = if outer_apply_vehicle { "yes" } else { "no" };
+        let art = IniFile::from_str(&format!(
+            "[OUTER]\nAlternateFLH0=300,0,0\nAlternateFLH.OnTurret=no\n\
+             AlternateFLH.ApplyVehicle={outer_gate}\n\
+             [INNER]\nAlternateFLH0=100,0,0\nAlternateFLH.OnTurret=no\n\
+             AlternateFLH.ApplyVehicle=yes\n\
+             [RIDE]\nPrimaryFireFLH=0,0,7\n"
+        ));
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        rules.replace_art_registry_for_test(ArtRegistry::from_ini(&art));
+        rules
+    }
+
+    fn nested_carried_shot(rules: &RuleSet, rider_category: EntityCategory) -> ProjectileCoord {
+        use crate::sim::passenger::{PassengerCargo, PassengerRole};
+        const OUTER_ID: u64 = 1;
+        const INNER_ID: u64 = 2;
+        const RIDER_ID: u64 = 3;
+        let mut world = Simulation::new();
+        for (id, type_id, category) in [
+            (OUTER_ID, "OUTER", EntityCategory::Unit),
+            (INNER_ID, "INNER", EntityCategory::Unit),
+            (
+                RIDER_ID,
+                if rider_category == EntityCategory::Infantry {
+                    "GI"
+                } else {
+                    "RIDE"
+                },
+                rider_category,
+            ),
+        ] {
+            // The outer hull sits in a different cell so a recursive port
+            // proves it also takes the outer hull's live position, not just
+            // the inner carrier's coordinate.
+            let (cell_x, cell_y) = if id == OUTER_ID { (20, 10) } else { (10, 10) };
+            world.substrate.entities.insert(
+                crate::sim::game_entity::GameEntity::test_default_of_category(
+                    id,
+                    type_id,
+                    "Americans",
+                    cell_x,
+                    cell_y,
+                    category,
+                ),
+            );
+            world.substrate.entities.get_mut(id).unwrap().body_facing =
+                crate::sim::movement::FacingClass::new(0x4000, 0);
+        }
+        {
+            let mut outer_cargo = PassengerCargo::new(1, 0.0);
+            outer_cargo.set_passengers_for_test(vec![INNER_ID]);
+            let mut inner_cargo = PassengerCargo::new(1, 0.0);
+            inner_cargo.set_passengers_for_test(vec![RIDER_ID]);
+            let outer = world.substrate.entities.get_mut(OUTER_ID).unwrap();
+            outer.set_passenger_role_for_test(PassengerRole::transport(outer_cargo));
+            let inner = world.substrate.entities.get_mut(INNER_ID).unwrap();
+            inner.set_passenger_role_for_test(PassengerRole::transport(inner_cargo));
+            inner
+                .passenger_role_mut_for_test()
+                .set_inside_transport(OUTER_ID, true);
+        }
+        world
+            .substrate
+            .entities
+            .get_mut(RIDER_ID)
+            .unwrap()
+            .set_passenger_role_for_test(PassengerRole::boarded_for_test(INNER_ID, true));
+        *world.interner = crate::sim::intern::test_interner();
+        let rider = world.substrate.entities.get(RIDER_ID).unwrap();
+        let obj = world.interner.object_type(rider.type_ref(), rules).unwrap();
+        let snap = FireSource::of_entity(rider);
+        fire_coordinate(
+            &world.substrate.entities,
+            &world.interner,
+            &world.terrain_objects,
+            world.map.resolved_terrain.as_ref(),
+            world.session.binary_frame(),
+            rules,
+            &snap,
+            obj,
+            0,
+            0,
+            Flh::default(),
+        )
+        .coord
+    }
+
+    /// A carrier and one rider in the same cell, so the port coordinate and
+    /// the rider's own +7 Z FLH differ without moving either object.
+    fn carried_world(
+        carrier_type: &str,
+        rider_type: &str,
+        rider_category: EntityCategory,
+    ) -> (Simulation, u64) {
+        carried_world_with_slot(carrier_type, rider_type, rider_category, 1, 0)
+    }
+
+    fn carried_world_with_slot(
+        carrier_type: &str,
+        rider_type: &str,
+        rider_category: EntityCategory,
+        rider_count: usize,
+        rider_slot: usize,
+    ) -> (Simulation, u64) {
+        use crate::sim::passenger::{PassengerCargo, PassengerRole};
+        const CARRIER_ID: u64 = 1;
+        const FIRST_RIDER_ID: u64 = 2;
+        let mut world = Simulation::new();
+        world
+            .substrate
+            .entities
+            .insert(crate::sim::game_entity::GameEntity::test_default(
+                CARRIER_ID,
+                carrier_type,
+                "Americans",
+                10,
+                10,
+            ));
+        let rider_ids = (0..rider_count)
+            .map(|offset| FIRST_RIDER_ID + offset as u64)
+            .collect::<Vec<_>>();
+        for &rider_id in &rider_ids {
+            world.substrate.entities.insert(
+                crate::sim::game_entity::GameEntity::test_default_of_category(
+                    rider_id,
+                    rider_type,
+                    "Americans",
+                    10,
+                    10,
+                    rider_category,
+                ),
+            );
+        }
+        let mut cargo = PassengerCargo::new(rider_count as u32, 0.0);
+        cargo.set_passengers_for_test(rider_ids.clone());
+        {
+            let carrier = world.substrate.entities.get_mut(CARRIER_ID).unwrap();
+            carrier.set_passenger_role_for_test(PassengerRole::transport(cargo));
+            carrier.body_facing = crate::sim::movement::FacingClass::new(0x3FFF, 0);
+            carrier.barrel_facing = Some(crate::sim::movement::FacingClass::new(0xBE00, 0));
+        }
+        for &rider_id in &rider_ids {
+            world
+                .substrate
+                .entities
+                .get_mut(rider_id)
+                .unwrap()
+                .set_passenger_role_for_test(PassengerRole::boarded_for_test(CARRIER_ID, true));
+        }
+        *world.interner = crate::sim::intern::test_interner();
+        (world, rider_ids[rider_slot])
+    }
+
+    fn carried_shot_with_burst(
+        rules: &RuleSet,
+        carrier_type: &str,
+        rider_type: &str,
+        burst_index: i32,
+    ) -> ProjectileCoord {
+        let rider_category = match rider_type {
+            "GI" => EntityCategory::Infantry,
+            "AIR" => EntityCategory::Aircraft,
+            _ => EntityCategory::Unit,
+        };
+        let (world, rider_id) = carried_world(carrier_type, rider_type, rider_category);
+        let rider = world.substrate.entities.get(rider_id).unwrap();
+        let obj = world.interner.object_type(rider.type_ref(), rules).unwrap();
+        let snap = FireSource::of_entity(rider);
+        fire_coordinate(
+            &world.substrate.entities,
+            &world.interner,
+            &world.terrain_objects,
+            world.map.resolved_terrain.as_ref(),
+            world.session.binary_frame(),
+            rules,
+            &snap,
+            obj,
+            0,
+            burst_index,
+            Flh::default(),
+        )
+        .coord
+    }
+
+    fn carried_shot(rules: &RuleSet, carrier_type: &str, rider_type: &str) -> ProjectileCoord {
+        carried_shot_with_burst(rules, carrier_type, rider_type, 0)
+    }
+
+    fn carried_sixth_shot(rules: &RuleSet) -> ProjectileCoord {
+        let (world, rider_id) =
+            carried_world_with_slot("CARRY_SIX", "RIDE", EntityCategory::Unit, 6, 5);
+        let rider = world.substrate.entities.get(rider_id).unwrap();
+        let obj = world.interner.object_type(rider.type_ref(), rules).unwrap();
+        let snap = FireSource::of_entity(rider);
+        fire_coordinate(
+            &world.substrate.entities,
+            &world.interner,
+            &world.terrain_objects,
+            world.map.resolved_terrain.as_ref(),
+            world.session.binary_frame(),
+            rules,
+            &snap,
+            obj,
+            0,
+            0,
+            Flh::default(),
+        )
+        .coord
+    }
+
+    /// `AlternateFLH.ApplyVehicle` (`Ext/Techno/Hooks.Firing.cpp:1012`) is
+    /// read from the open-topped carrier's type: yes lets a Unit passenger
+    /// fire from the carrier's `AlternateFLH0`, no (the global default) keeps
+    /// the Unit's own `PrimaryFireFLH`. An Infantry rider keeps the carrier
+    /// port regardless of ApplyVehicle; an Aircraft rider keeps its own FLH.
+    #[test]
+    fn alternate_flh_apply_vehicle_gates_the_open_topped_port() {
+        let rules = carried_alternate_flh_rules(None);
+        let port = ProjectileCoord::new(2639, 2688, 0);
+        let own = ProjectileCoord::new(2688, 2688, 7);
+        assert_eq!(
+            carried_shot(&rules, "CARRY_YES", "RIDE"),
+            port,
+            "the carrier's yes lends AlternateFLH0 in turret space"
+        );
+        assert_eq!(
+            carried_shot(&rules, "CARRY_NO", "RIDE"),
+            own,
+            "the carrier's no keeps the Unit's own weapon FLH"
+        );
+        assert_eq!(
+            carried_shot(&rules, "CARRY_DEF", "RIDE"),
+            own,
+            "the unset carrier key takes the global default no"
+        );
+        assert_eq!(
+            carried_shot(&rules, "CARRY_NO", "GI"),
+            port,
+            "an Infantry rider keeps the carrier port regardless of ApplyVehicle"
+        );
+        assert_eq!(
+            carried_shot(&rules, "CARRY_HULL", "RIDE"),
+            ProjectileCoord::new(2788, 2688, 0),
+            "the carrier's OnTurret=no keeps the port hull-relative"
+        );
+        assert_eq!(
+            carried_shot(&rules, "CARRY_HULL", "GI"),
+            ProjectileCoord::new(2788, 2688, 0),
+            "the carrier's OnTurret=no also gates an Infantry rider's port"
+        );
+        assert_eq!(
+            carried_shot(&rules, "CARRY_YES", "AIR"),
+            ProjectileCoord::new(2688, 2688, 9),
+            "an Aircraft rider keeps its own FLH; UnitClassFake is not installed"
+        );
+        assert_eq!(
+            carried_shot_with_burst(&rules, "CARRY_BURST", "RIDE", 0),
+            carried_shot_with_burst(&rules, "CARRY_BURST", "RIDE", 1),
+            "the Phobos open-topped port skips burst parity"
+        );
+
+        let phobos_off = carried_alternate_flh_rules_with_switch(None, Some(false));
+        assert_eq!(
+            carried_shot(&phobos_off, "CARRY_YES", "RIDE"),
+            own,
+            "Phobos off keeps the Unit passenger's own FLH despite the carrier key"
+        );
+
+        let key_alone = carried_alternate_flh_rules_with_switch(None, None);
+        assert!(
+            key_alone.phobos(),
+            "the carrier's AlternateFLH.ApplyVehicle key alone turns Phobos on"
+        );
+        assert_eq!(
+            carried_shot(&key_alone, "CARRY_YES", "RIDE"),
+            port,
+            "the key-alone game takes the carrier port"
+        );
+
+        let global_yes = carried_alternate_flh_rules(Some(true));
+        assert_eq!(
+            carried_shot(&global_yes, "CARRY_DEF", "RIDE"),
+            port,
+            "the global yes is the fallback for an unset carrier key"
+        );
+        assert_eq!(
+            carried_shot(&global_yes, "CARRY_NO", "RIDE"),
+            own,
+            "the carrier's no overrides the global yes"
+        );
+        let global_no = carried_alternate_flh_rules(Some(false));
+        assert_eq!(
+            carried_shot(&global_no, "CARRY_YES", "RIDE"),
+            port,
+            "the carrier's type yes overrides the global no"
+        );
+    }
+
+    /// Phobos' UnitClass GetFLH override recurses through nested open-topped
+    /// transports: the outer carrier's port replaces the inner carrier's port
+    /// only while the outer `AlternateFLH.ApplyVehicle` gate is on.
+    #[test]
+    fn alternate_flh_apply_vehicle_recurses_through_nested_carriers() {
+        const CARRIED_Y: i32 = 10 * 256 + 128;
+        const OUTER_X: i32 = 20 * 256 + 128;
+        let nested = nested_carried_rules(true);
+        assert_eq!(
+            nested_carried_shot(&nested, EntityCategory::Unit),
+            ProjectileCoord::new(OUTER_X + 300, CARRIED_Y, 0),
+            "a Unit rider inside INNER inside OUTER uses OUTER's port and position"
+        );
+        assert_eq!(
+            nested_carried_shot(&nested, EntityCategory::Infantry),
+            ProjectileCoord::new(OUTER_X + 300, CARRIED_Y, 0),
+            "an Infantry rider reaches OUTER through INNER's own GetFLH"
+        );
+        let stopped = nested_carried_rules(false);
+        assert_eq!(
+            nested_carried_shot(&stopped, EntityCategory::Unit),
+            ProjectileCoord::new(X + 100, CARRIED_Y, 0),
+            "an outer ApplyVehicle=no stops at the immediate carrier"
+        );
+        assert_eq!(
+            nested_carried_shot(&stopped, EntityCategory::Infantry),
+            ProjectileCoord::new(X + 100, CARRIED_Y, 0),
+            "the outer gate also stops an Infantry rider's recursion"
+        );
+    }
+
+    /// The sixth cargo slot maps to Phobos `AlternateFLH5`; the stock five
+    /// ports cannot cover it.
+    #[test]
+    fn alternate_flh5_is_the_sixth_open_topped_port() {
+        let rules = carried_alternate_flh_rules(None);
+        assert_eq!(
+            carried_sixth_shot(&rules),
+            ProjectileCoord::new(X + 200, 10 * 256 + 128, 0),
+            "the sixth rider uses the carrier's AlternateFLH5 in hull space"
+        );
+    }
+
     #[test]
     fn numbered_flh_readers_and_slot_bounds_match_original() {
         let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
@@ -1275,7 +2313,7 @@ mod tests {
                 &shooter,
                 obj,
                 0,
-                row["launch"]["burst_before"].as_u64().unwrap() as u8,
+                row["launch"]["burst_before"].as_u64().unwrap() as i32,
                 Flh::default(),
             );
             let expected = &row["launch"]["position"];
@@ -1336,7 +2374,7 @@ mod tests {
                 &shooter,
                 obj,
                 int(&row["weapon_index"]),
-                int(&row["burst_index"]) as u8,
+                int(&row["burst_index"]) as i32,
                 Flh::from(triple(&row["base"])),
             );
             let [x, y, z] = triple(&row["coordinate"]);
@@ -1428,7 +2466,7 @@ mod tests {
                 &FireSource::of_entity(source),
                 obj,
                 int(&input["weapon_index"]),
-                input["burst"].as_u64().unwrap() as u8,
+                input["burst"].as_u64().unwrap() as i32,
                 Flh::from(triple(&input["base"])),
             );
             assert_eq!(
@@ -1712,7 +2750,7 @@ mod control_link_port_tests {
                 &source,
                 rules.object("DRED").unwrap(),
                 row["weapon_index"].as_i64().unwrap() as i32,
-                row["burst_index"].as_u64().unwrap() as u8,
+                row["burst_index"].as_u64().unwrap() as i32,
                 Flh::default(),
             );
             assert_eq!(

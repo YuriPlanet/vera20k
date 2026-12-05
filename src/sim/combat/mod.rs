@@ -227,6 +227,7 @@ use techno_death::fire_death_weapon_payload;
 use std::collections::BTreeSet;
 
 use self::combat_targeting::{AttackerSnapshot, GarrisonSnapshot};
+#[cfg(test)]
 use self::combat_weapon::WeaponSlot;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;

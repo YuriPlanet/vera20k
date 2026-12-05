@@ -95,12 +95,49 @@ impl Simulation {
         match category {
             EntityCategory::Structure if all => {
                 // Shared BuildingDetach44EBF0 production prelude.
-                crate::sim::production::detach_building_production(
-                    self,
+                crate::sim::production::detach_building_factory(
+                    &mut self.substrate.call_follow_ups,
+                    &self.production,
+                    stable_id,
+                );
+                self.apply_call_follow_ups(context.rules(), context.effects());
+                if let Some(plan) = crate::sim::production::plan_building_production_detach(
+                    &self.substrate.entities,
+                    &self.interner,
                     context.rules(),
                     stable_id,
-                    context.effects(),
-                );
+                ) {
+                    for &category in plan.categories() {
+                        if let Some((prior, cancelled)) =
+                            crate::sim::production::detach_building_category_cancel(
+                                &mut self.substrate.entities,
+                                &mut self.substrate.call_follow_ups,
+                                &mut self.interner,
+                                &self.type_tech_levels,
+                                &mut self.production,
+                                &self.session,
+                                &self.debug_tools,
+                                &mut self.lifecycle_outputs,
+                                &mut self.houses,
+                                &self.trigger_runtime,
+                                &self.ext_modules,
+                                context.rules(),
+                                stable_id,
+                                &plan,
+                                category,
+                            )
+                        {
+                            if cancelled {
+                                self.apply_call_follow_ups(context.rules(), context.effects());
+                            }
+                            super::restore_factory_building_limbo(
+                                &mut self.substrate.entities,
+                                stable_id,
+                                prior,
+                            );
+                        }
+                    }
+                }
                 crate::sim::radio::broadcast_object_message(
                     &mut self.substrate,
                     &self.interner,

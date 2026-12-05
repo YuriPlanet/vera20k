@@ -1476,7 +1476,8 @@ pub(crate) fn shp_visitor<'a>(
                         turret_facing: render_pose.body,
                         barrel_elevation: render_pose.barrel,
                         recoil: render_pose.recoil.0,
-                        turret_offset: art_entry.map_or(0, |art| art.turret_offset),
+                        turret_offset: art_entry
+                            .map_or([0; 3], |art| art.effective_turret_offset(rules.phobos())),
                         anchor: [
                             sx + rules_obj.turret_anim_x as f32,
                             sy + rules_obj.turret_anim_y as f32,
@@ -1501,7 +1502,9 @@ pub(crate) fn shp_visitor<'a>(
                 && building_voxel_turret_visible(entity, rules_obj.artillary)
                 && let Some(unit_atlas) = input.unit_atlas
             {
-                let turret_offset = art_entry.map_or(0, |art| art.turret_offset);
+                let turret_offset = art_entry.map_or([0; 3], |art| {
+                    art.effective_turret_offset(rules.is_some_and(|rules| rules.phobos()))
+                });
                 // TechnoClass::Draw's curtain arm (`0x0070678D..0x007067E2`)
                 // and BuildingClass::Draw's colour word (`0x0043DC1C..
                 // 0x0043DDF1`, DrawBody's) on the voxel cache blit.
@@ -2001,7 +2004,7 @@ fn emit_building_turret_vxl(
     barrel_elevation: u16,
     frame_counter: i32,
     (recoil, recoil_active): ([f32; 2], bool),
-    turret_offset: i32,
+    turret_offset: [i32; 3],
     building_sx: f32,
     building_sy: f32,
     lift_px: i32,

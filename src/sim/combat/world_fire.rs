@@ -2154,17 +2154,18 @@ pub(super) fn emit_admitted_fire(
 
     // Fire one shot!
     //
-    // The burst index is needed twice — the fire coordinate mirrors its lateral
-    // offset on odd shots, and the burst state machine advances on it — so it is
-    // resolved once here.
+    // The burst index is needed twice — the fire coordinate selects an extra
+    // Phobos turret and mirrors its lateral offset on odd shots, while the
+    // burst state machine advances on it — so it is resolved once here.
     let burst = world
         .substrate
         .entities
         .get(snap.stable_id)
         .map(|entity| entity.seldom.weapon_burst)
         .unwrap_or_default();
-    // FLH uses only odd/even parity; retain the signed dword in its owner.
-    let burst_index = (burst.index() & 1) as u8;
+    // Keep the full index: the mirror reduces it to parity inside the owner,
+    // and `BurstPerTurret` needs everything above one.
+    let burst_index = burst.index();
     let tarcom = fireat_tarcom(&world.substrate.entities, snap);
     // One fire coordinate per shot: the bullet origin, the muzzle animation and
     // the report sound all take it (`combat::fire_coord`).

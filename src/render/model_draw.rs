@@ -620,6 +620,7 @@ impl ModelFrame {
             let (texture, color, indices) = batch.create_render_target_page(device, texels, texels);
             let depth = device
                 .create_texture(&wgpu::TextureDescriptor {
+                    texture_binding_view_dimension: None,
                     label: Some("Model page depth"),
                     size: wgpu::Extent3d {
                         width: texels,
@@ -1466,7 +1467,7 @@ fn rgba_texture(
     rgba: &[u8],
     format: wgpu::TextureFormat,
 ) -> wgpu::TextureView {
-    let (chain, mut levels) = mip_chain(width, height, rgba, format.is_srgb());
+    let (chain, mut levels) = mip_chain(width, height, rgba, format.has_srgb_suffix());
     // Embedded and sidecar pictures can be wider than this device allows.
     // Starting at the first mip that fits preserves the full texture in UV space.
     let limit = device.limits().max_texture_dimension_2d;
@@ -1482,6 +1483,7 @@ fn rgba_texture(
         .create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some(label),
                 size: wgpu::Extent3d {
                     width,

@@ -848,6 +848,7 @@ impl TerrainDrawRenderer {
         let scratch = |format| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
+                    texture_binding_view_dimension: None,
                     label: Some("Terrain piece scratch"),
                     size: color.size(),
                     mip_level_count: 1,

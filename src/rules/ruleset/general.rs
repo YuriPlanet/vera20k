@@ -196,6 +196,40 @@ pub struct GeneralRules {
     /// house's unit count (`+0x168`). Ctor6656B0 defaults1;
     /// ReadInt66E740 retains it. Stock5.
     pub self_heal_unit_amount: i32,
+    /// Phobos `[General] InfantryGainSelfHealCap=` — `Nullable<int>`, no cap
+    /// when unset. A set value is clamped to at least 1 at use. Phobos'
+    /// `ApplyGainedSelfHeal` counts every contributing building's
+    /// `InfantryGainSelfHeal=`, not a 0/1 boolean.
+    pub infantry_gain_self_heal_cap: Option<i32>,
+    /// Phobos `[General] UnitsGainSelfHealCap=` — the vehicle counterpart of
+    /// [`Self::infantry_gain_self_heal_cap`].
+    pub units_gain_self_heal_cap: Option<i32>,
+    /// Phobos `[General] GainSelfHealAllowMultiplayPassive=` (default true):
+    /// whether a `MultiplayPassive=yes` owner receives house self-heal and
+    /// draws its pip.
+    pub gain_self_heal_allow_multiplay_passive: bool,
+    /// Phobos `[General] GainSelfHealFromPlayerControl=` (default false):
+    /// in campaign, share buildings owned by every `PlayerControl=yes` or
+    /// human house.
+    pub gain_self_heal_from_player_control: bool,
+    /// Phobos `[General] GainSelfHealFromAllies=` (default false): share
+    /// allied houses' buildings; campaign excludes player-controlled houses.
+    pub gain_self_heal_from_allies: bool,
+    /// Phobos `[AudioVisual] Pips.SelfHeal.Infantry=` — the PIPS.SHP frame
+    /// pair: X is the infantry self-heal arm, Y the vehicle arm.
+    pub self_heal_pips_infantry: [i32; 2],
+    /// Phobos `[AudioVisual] Pips.SelfHeal.Units=` — same pair for vehicles.
+    pub self_heal_pips_units: [i32; 2],
+    /// Phobos `[AudioVisual] Pips.SelfHeal.Buildings=` — same pair for
+    /// buildings.
+    pub self_heal_pips_buildings: [i32; 2],
+    /// Phobos `[AudioVisual] Pips.SelfHeal.Infantry.Offset=` in pixels.
+    pub self_heal_pips_infantry_offset: [i32; 2],
+    /// Phobos `[AudioVisual] Pips.SelfHeal.Units.Offset=` in pixels.
+    pub self_heal_pips_units_offset: [i32; 2],
+    /// Phobos `[AudioVisual] Pips.SelfHeal.Buildings.Offset=` in pixels,
+    /// before the foundation-height and art-`Height` terms.
+    pub self_heal_pips_buildings_offset: [i32; 2],
     /// `[General] VeteranRatio=` — how many times its own cost an object must
     /// destroy to gain one rank. `RulesClass+0x668`, read at `0x0066EEB0`.
     pub veteran_ratio: f64,
@@ -1377,6 +1411,15 @@ pub struct GeneralRules {
     /// ART section `Image=` names its visual SHP/VXL files without changing
     /// the ART keys read from that section.
     pub art_image_swap: bool,
+    /// Phobos `[General] AlternateFLH.OnTurret=` (default **yes**): the
+    /// fallback for an unset TechnoType ART `AlternateFLH.OnTurret`; `no`
+    /// keeps an alternate FLH hull-relative while a turret fires.
+    pub alternate_flh_on_turret: bool,
+    /// Phobos `[General] AlternateFLH.ApplyVehicle=` (default no): the
+    /// fallback for an unset carrier ART `AlternateFLH.ApplyVehicle`; `yes`
+    /// lets a Unit passenger fire from its open-topped carrier's
+    /// `AlternateFLH`.
+    pub alternate_flh_apply_vehicle: bool,
     /// Phobos `[AudioVisual] TimerBlinkColorScheme=`: the runtime ColorScheme
     /// a finished superweapon timer blinks in, `[Colors]` entry `R / 2`, or -1
     /// for `none`. Constructor 5, the third `[Colors]` entry the game uses.
@@ -1970,6 +2013,17 @@ impl Default for GeneralRules {
             self_heal_infantry_amount: 1,
             self_heal_unit_frames: 1000,
             self_heal_unit_amount: 1,
+            infantry_gain_self_heal_cap: None,
+            units_gain_self_heal_cap: None,
+            gain_self_heal_allow_multiplay_passive: true,
+            gain_self_heal_from_player_control: false,
+            gain_self_heal_from_allies: false,
+            self_heal_pips_infantry: [13, 20],
+            self_heal_pips_units: [13, 20],
+            self_heal_pips_buildings: [13, 20],
+            self_heal_pips_infantry_offset: [25, -35],
+            self_heal_pips_units_offset: [33, -32],
+            self_heal_pips_buildings_offset: [15, 10],
             veteran_ratio: VETERAN_RATIO_DEFAULT,
             veteran_cap: VETERAN_CAP_DEFAULT,
             computer_base_defense_response: 3,
@@ -2263,6 +2317,8 @@ impl Default for GeneralRules {
             ai_all_to_hunt: true,
             gather_when_mcv_deploy: true,
             art_image_swap: false,
+            alternate_flh_on_turret: true,
+            alternate_flh_apply_vehicle: false,
             #[cfg(feature = "phobos")]
             timer_blink_color_scheme: 5,
             harvester_too_far_distance: 5,
@@ -2921,6 +2977,74 @@ impl GeneralRules {
                 .read_int("SelfHealUnitFrames", defaults.self_heal_unit_frames),
             self_heal_unit_amount: general
                 .read_int("SelfHealUnitAmount", defaults.self_heal_unit_amount),
+            // Phobos `RulesExt` reads these from `[General]`; the caps are
+            // Nullable<int>, so an absent key has no cap and a set value is
+            // clamped to 1 only at use.
+            infantry_gain_self_heal_cap: phobos_read(|| {
+                general.read_phobos_nullable_int(
+                    "InfantryGainSelfHealCap",
+                    defaults.infantry_gain_self_heal_cap,
+                )
+            }),
+            units_gain_self_heal_cap: phobos_read(|| {
+                general.read_phobos_nullable_int(
+                    "UnitsGainSelfHealCap",
+                    defaults.units_gain_self_heal_cap,
+                )
+            }),
+            gain_self_heal_allow_multiplay_passive: phobos_read(|| {
+                general.read_bool(
+                    "GainSelfHealAllowMultiplayPassive",
+                    defaults.gain_self_heal_allow_multiplay_passive,
+                )
+            }),
+            gain_self_heal_from_player_control: phobos_read(|| {
+                general.read_bool(
+                    "GainSelfHealFromPlayerControl",
+                    defaults.gain_self_heal_from_player_control,
+                )
+            }),
+            gain_self_heal_from_allies: phobos_read(|| {
+                general.read_bool(
+                    "GainSelfHealFromAllies",
+                    defaults.gain_self_heal_from_allies,
+                )
+            }),
+            // Phobos reads these Point2D values from `[AudioVisual]`.
+            self_heal_pips_infantry: phobos_read(|| {
+                audio_visual.read_phobos_int_pair(
+                    "Pips.SelfHeal.Infantry",
+                    defaults.self_heal_pips_infantry,
+                )
+            }),
+            self_heal_pips_units: phobos_read(|| {
+                audio_visual
+                    .read_phobos_int_pair("Pips.SelfHeal.Units", defaults.self_heal_pips_units)
+            }),
+            self_heal_pips_buildings: phobos_read(|| {
+                audio_visual.read_phobos_int_pair(
+                    "Pips.SelfHeal.Buildings",
+                    defaults.self_heal_pips_buildings,
+                )
+            }),
+            self_heal_pips_infantry_offset: phobos_read(|| {
+                audio_visual.read_phobos_int_pair(
+                    "Pips.SelfHeal.Infantry.Offset",
+                    defaults.self_heal_pips_infantry_offset,
+                )
+            }),
+            self_heal_pips_units_offset: phobos_read(|| {
+                audio_visual.read_phobos_int_pair(
+                    "Pips.SelfHeal.Units.Offset",
+                    defaults.self_heal_pips_units_offset,
+                )
+            }),
+            self_heal_pips_buildings_offset: phobos_read(|| {
+                audio_visual.read_phobos_int_pair(
+                    "Pips.SelfHeal.Buildings.Offset",
+                    defaults.self_heal_pips_buildings_offset,
+                )
+            }),
             veteran_ratio: general.read_double("VeteranRatio", VETERAN_RATIO_DEFAULT),
             veteran_cap: general.read_double("VeteranCap", VETERAN_CAP_DEFAULT),
             computer_base_defense_response: ai.read_int(
@@ -3327,6 +3451,15 @@ impl GeneralRules {
             ai_all_to_hunt: phobos_read(|| general.read_bool("AIAllToHunt", true)),
             gather_when_mcv_deploy: phobos_read(|| general.read_bool("GatherWhenMCVDeploy", true)),
             art_image_swap: phobos_read(|| general.read_bool("ArtImageSwap", false)),
+            alternate_flh_on_turret: phobos_read(|| {
+                general.read_bool("AlternateFLH.OnTurret", defaults.alternate_flh_on_turret)
+            }),
+            alternate_flh_apply_vehicle: phobos_read(|| {
+                general.read_bool(
+                    "AlternateFLH.ApplyVehicle",
+                    defaults.alternate_flh_apply_vehicle,
+                )
+            }),
             harvester_too_far_distance: general.read_int("HarvesterTooFarDistance", 5),
             approach_target_reset_multiplier: general.read_int("ApproachTargetResetMultiplier", 1),
             chrono_harv_too_far_distance: general.read_int("ChronoHarvTooFarDistance", 50),

@@ -1054,50 +1054,46 @@ fn exit_bib_busy(
     .map(|_| cell)
 }
 
-impl Simulation {
-    /// The bib clear's neighbours ([`clear_factory_exit_bib`],
-    /// `0x0044962F..0x0044968F`), after the busy head `cell`'s Scatters:
-    /// each of its eight neighbours (`Adjacent_Cell` `0x00481810` from
-    /// North) holding an object other than `producer` scatters away from
-    /// the head's centre at Z 0 (`0x004495AD..0x004495D6`), its Scatters
-    /// made before the next neighbour is read.
-    #[inline(never)]
-    pub(crate) fn scatter_exit_bib_neighbours(
-        &mut self,
-        producer: u64,
-        cell: (u16, u16),
-        rules: &RuleSet,
-        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
-    ) {
-        let head = (cell.0 as i16, cell.1 as i16);
-        let centre = crate::sim::components::DriveCoord::cell(cell.0, cell.1, 0);
-        for (dx, dy) in crate::util::direction::DIRECTION_DELTAS {
-            let Some(neighbour) = exit_bib_busy(
-                &self.substrate.occupancy,
-                &self.substrate.entities,
-                producer,
-                (
-                    head.0.wrapping_add(dx as i16),
-                    head.1.wrapping_add(dy as i16),
-                ),
-            ) else {
-                continue;
-            };
-            scatter_cell_objects(
-                &self.substrate.occupancy,
-                &self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.interner,
-                &self.houses,
-                neighbour,
-                crate::sim::movement::locomotor::MovementLayer::Ground,
-                Some(centre),
-                crate::sim::movement::ScatterFlags::new(true, true),
-                rules,
-            );
-            self.apply_call_follow_ups(rules, frame_effects);
-        }
-    }
+/// Scatter one neighbour of `cell` (direction `(dx, dy)`) away from the head
+/// cell's centre at Z 0 (`0x0044962F..0x0044968F`) if it holds an object other
+/// than `producer`. Returns whether any scatter follow-ups were queued.
+pub(crate) fn scatter_exit_bib_neighbour(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut crate::sim::world::CallFollowUps,
+    interner: &StringInterner,
+    houses: &Houses,
+    producer: u64,
+    cell: (u16, u16),
+    (dx, dy): (i32, i32),
+    rules: &RuleSet,
+) -> bool {
+    let head = (cell.0 as i16, cell.1 as i16);
+    let Some(neighbour) = exit_bib_busy(
+        occupancy,
+        entities,
+        producer,
+        (
+            head.0.wrapping_add(dx as i16),
+            head.1.wrapping_add(dy as i16),
+        ),
+    ) else {
+        return false;
+    };
+    let centre = crate::sim::components::DriveCoord::cell(cell.0, cell.1, 0);
+    scatter_cell_objects(
+        occupancy,
+        entities,
+        call_follow_ups,
+        interner,
+        houses,
+        neighbour,
+        crate::sim::movement::locomotor::MovementLayer::Ground,
+        Some(centre),
+        crate::sim::movement::ScatterFlags::new(true, true),
+        rules,
+    );
+    true
 }
 
 /// `Queue_Mission(mission, false)` then Commence, as both handlers switch
@@ -2424,7 +2420,7 @@ fn prism_arm(
         &fire_coord::FireSource::of_entity(master),
         obj,
         0,
-        (master.seldom.weapon_burst.index() & 1) as u8,
+        master.seldom.weapon_burst.index(),
         crate::rules::flh::Flh::default(),
     )
     .coord;
