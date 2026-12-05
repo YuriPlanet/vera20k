@@ -2782,6 +2782,15 @@ impl App {
             ),
             state.match_state.sim_runtime.simulation_thread_cpu(),
         );
+        // Android: the original sidebar's team buttons and quantity menu.
+        #[cfg(target_os = "android")]
+        if state.frontend.screen == GameScreen::InGame {
+            crate::app::presentation::touch_sidebar_panels::draw(
+                state,
+                &mut encoder,
+                &output.texture,
+            );
+        }
         if state.frontend.screen == GameScreen::InGame
             && let Some(offset_px) = runtime_pass.screen_shake_offset
         {

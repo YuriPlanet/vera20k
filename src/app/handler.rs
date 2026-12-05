@@ -2837,6 +2837,18 @@ impl ApplicationHandler for App {
                     state.platform.window.request_redraw();
                     return;
                 }
+                // The original sidebar's touch controls take their fingers
+                // first (`input::touch_sidebar`).
+                #[cfg(target_os = "android")]
+                if let Some(events) = crate::app::input::touch_sidebar::touch(state, touch) {
+                    state.match_state.input.cursor_from_touch = true;
+                    self.dispatching_touch = true;
+                    for event in events {
+                        self.window_event(event_loop, _id, event);
+                    }
+                    self.dispatching_touch = false;
+                    return;
+                }
                 let in_game = state.frontend.screen == GameScreen::InGame;
                 let scale = state.platform.window.scale_factor();
                 #[cfg(any(

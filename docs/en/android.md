@@ -915,6 +915,22 @@ top-docked row; overlays that do not report rects (such as the browser touch
 HUD) fall back to a 52 dp bottom inset, and compact timer folding limits stay
 the same across platforms.
 
+With Touch Controls off, the original sidebar takes touch too
+(`app::input::touch_sidebar`, drawn by
+`app::presentation::touch_sidebar_panels`). Drag a finger up or down the build
+strip to scroll it a row per cameo height. Swipe a cameo to the left for the
+same 1, 5, 10, endless, hold and cancel menu; tap a row to choose it or
+anywhere else to close it. Swipe a finished building to the left, or put a
+finger on the battlefield while one waits to be placed, and its outline
+follows the finger: lifting the finger places it, and lifting it over the
+sidebar puts it back. A finger on the radar only moves the view, whatever is
+selected. Team buttons down the battlefield's left edge show each team's
+number, size and the cameo of its most frequent unit type: tap to recall
+(twice to centre), hold half a second to assign the selection, and tap **+**
+to put the selection in the first empty team. A tap or long press on a cameo
+stays the left or right click, and a second finger hands the first to the
+touch mapper's two-finger pan.
+
 Residuals:
 
 - The command bar's beacon, planning mode and cheer buttons have no touch

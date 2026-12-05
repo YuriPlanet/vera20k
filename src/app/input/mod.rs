@@ -65,3 +65,5 @@ pub(crate) mod mac_pointer;
 pub(crate) mod multiplayer_setup;
 pub(crate) mod campaign_input;
 pub(crate) mod touch;
+#[cfg(target_os = "android")]
+pub(crate) mod touch_sidebar;
