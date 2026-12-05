@@ -1310,12 +1310,13 @@ pub(super) fn prepare_minimap(
 
 /// Compose the minimap after the sidebar has marked its old viewport border.
 pub(super) fn update_minimap(
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     match_state: &mut MatchState,
     local_owner: Option<&str>,
 ) {
     let full_visibility = match_state.sandbox_full_visibility;
-    let translucent_fog = platform.translucent_fog_enabled();
+    let translucent_fog = config.translucent_fog_enabled();
     let beacon_draws = crate::app::match_runtime::beacons::draws(match_state);
     let presentation = &mut match_state.match_presentation;
     if let (Some(minimap), Some(runtime), Some(frame)) = (

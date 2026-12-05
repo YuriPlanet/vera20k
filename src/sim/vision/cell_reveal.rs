@@ -1182,25 +1182,27 @@ impl FogState {
     pub fn all_cells_object_fogged(
         &self,
         viewer: InternedId,
-        footprint: &[(u16, u16)],
+        footprint: impl IntoIterator<Item = (u16, u16)>,
         native_cells: Option<&NativeCellQuery<'_>>,
     ) -> bool {
         footprint
-            .iter()
-            .all(|&cell| self.is_cell_object_fogged(viewer, cell, native_cells))
+            .into_iter()
+            .all(|cell| self.is_cell_object_fogged(viewer, cell, native_cells))
     }
 
-    /// [`Self::all_cells_object_fogged`] over a building's occupied cells.
+    /// Read-only [`Self::all_cells_object_fogged`] over a building's occupied
+    /// cells, using an isolated cell query so presentation and input reads
+    /// never stamp the simulation's canonical fallback Cell.
     pub fn building_all_fogged(
         &self,
         viewer: InternedId,
         building: &crate::sim::game_entity::GameEntity,
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     ) -> bool {
-        let cells = terrain.map(NativeCellQuery::canonical);
+        let cells = terrain.map(NativeCellQuery::isolated);
         self.all_cells_object_fogged(
             viewer,
-            &crate::sim::occupancy::entity_occupancy_cells(building),
+            crate::sim::occupancy::entity_occupancy_cells(building),
             cells.as_ref(),
         )
     }

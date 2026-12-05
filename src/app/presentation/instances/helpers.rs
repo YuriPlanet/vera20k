@@ -700,18 +700,24 @@ pub(crate) fn translucent_fog_conceals(
     owner: InternedId,
 ) -> bool {
     let interner = sim.interner();
+    let viewer_name = interner.resolve(viewer);
+    let owner_name = interner.resolve(owner);
+    if crate::map::houses::is_allied_with(
+        sim.house_alliances().as_map(),
+        viewer_name,
+        owner_name,
+    ) {
+        return false;
+    }
     let fog_of_war = sim.session().game_options().fog_of_war;
     let building = sim
         .entities()
         .get(id)
         .filter(|entity| fog_of_war && entity.category() == EntityCategory::Structure);
-    let shown = object_shown_to_local_owner(
-        Some(interner.resolve(viewer)),
-        Some(viewer),
-        sim.fog(),
-        sim.house_alliances().as_map(),
-        position,
-        interner.resolve(owner),
+    let shown = sim.fog().shows_objects_to(
+        viewer,
+        position.rx(),
+        position.ry(),
         fog_of_war && building.is_none(),
         sim.resolved_terrain(),
     );
@@ -1448,6 +1454,59 @@ mod tests {
         sim.fog_mut_for_test()
             .set_cell_object_fogged_for_test(viewer, (3, 3), true);
         assert!(hidden(&sim, building));
+
+        // Own and allied buildings are never concealed by FogCell stamps.
+        let ally = sim.intern("French");
+        sim.house_alliances_mut_for_test().insert(
+            "AMERICANS".to_string(),
+            std::collections::BTreeSet::from(["FRENCH".to_string()]),
+        );
+        let own_building = sim.entities_mut_for_test().insert(
+            GameEntity::new_at_frame_zero_for_test(
+                3,
+                3,
+                3,
+                0,
+                0,
+                viewer,
+                Health::new(100),
+                crate::sim::intern::test_intern("GAPOWR"),
+                EntityCategory::Structure,
+                0,
+                0,
+                false,
+            ),
+        );
+        let allied_building = sim.entities_mut_for_test().insert(
+            GameEntity::new_at_frame_zero_for_test(
+                4,
+                3,
+                3,
+                0,
+                0,
+                ally,
+                Health::new(100),
+                crate::sim::intern::test_intern("GAPOWR"),
+                EntityCategory::Structure,
+                0,
+                0,
+                false,
+            ),
+        );
+        assert!(!translucent_fog_conceals(
+            &sim,
+            viewer,
+            own_building,
+            &position,
+            viewer,
+        ));
+        assert!(!translucent_fog_conceals(
+            &sim,
+            viewer,
+            allied_building,
+            &position,
+            ally,
+        ));
     }
 
     #[test]

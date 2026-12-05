@@ -140,7 +140,7 @@ pub(super) fn freeze_building_in_fog(
         return;
     };
     let cells = NativeCellQuery::canonical(terrain);
-    if !fog.all_cells_object_fogged(viewer, &footprint, Some(&cells)) {
+    if !fog.all_cells_object_fogged(viewer, footprint.iter().copied(), Some(&cells)) {
         return;
     }
     let rules = context.rules();
