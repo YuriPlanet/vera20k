@@ -63,22 +63,20 @@ pub(super) fn body_pictures(hd: &HdVoxels, voxel: &LoadedVoxelModel) -> Option<u
 }
 
 /// The pictures of `voxel`'s turret and barrel: the indexed ones of a type
-/// that picks between turrets, else its own. None when a `TurretOffset=`
-/// (`turret_offset`) comes with a barrel: pitched, it also moves from the
-/// turret with the body's heading
-/// (`vxl_raster::barrel_pivot_screen_offset`), which no picture of both shows.
+/// that picks between turrets, else its own. A type with both a `TurretOffset=`
+/// and a barrel (such as `HTK`, Flak Track) draws its combined turret+barrel
+/// picture at the offset turret pivot rather than reproducing the native
+/// pitched-barrel pivot drift (`vxl_raster::barrel_pivot_screen_offset`).
 pub(super) fn gun_pictures(
     hd: &HdVoxels,
     voxel: &LoadedVoxelModel,
     index: Option<i32>,
-    turret_offset: i32,
 ) -> Option<usize> {
     let (turret, barrel) = match index {
         Some(index) => voxel.indexed_parts(usize::try_from(index).ok()?),
         None => (voxel.auxiliary(), voxel.barrel()),
     };
     let barrel = match barrel {
-        Some(_) if turret_offset != 0 => return None,
         Some(barrel) => still(barrel)?,
         None => SmolStr::default(),
     };

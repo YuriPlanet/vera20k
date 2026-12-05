@@ -158,9 +158,10 @@ does every vehicle until all its pictures are read, off the render thread: a
 turret picture without the body's, or the reverse, is not drawn. A vehicle
 whose turret picks between models (an IFV) takes the picture of the one it
 shows. One with both a `TurretOffset=` and a separate barrel (a Flak Track)
-keeps its voxels, since that barrel also moves with the body's heading. The
-place, depth, light, cloaking and shadow are the voxel's, and nothing else
-changes: the type stays a voxel type in the simulation.
+draws its combined turret-and-barrel picture at the offset turret pivot
+(without reproducing the native pitched-barrel pivot drift). The place, depth,
+light, cloaking and shadow are the voxel's, and nothing else changes: the type
+stays a voxel type in the simulation.
 
 The frames stream onto HD pages of their own (512 MiB at most) the way
 `Picture=` frames do (`render::hd_voxel`, `render::picture_stream`). When the
