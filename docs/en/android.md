@@ -884,8 +884,8 @@ without changing the selection. Open **Teams**: hold a team number to assign
 the current selection, then tap to recall it.
 
 **Orders** offers attack move, force fire and the other keyboard orders;
-hold attack move or force fire to leave it armed. Tap **Base** or **Alert**
-to centre the map. The touch controls step aside for the in-game menu, and
+hold attack move or force fire to leave it armed. Tap the **Base** or **Alert**
+icons to centre the map. The touch controls step aside for the in-game menu, and
 mouse and stylus still keep their existing battlefield input.
 
 On wide screens (`smallestScreenWidthDp >= 600`, re-evaluated across foldables
@@ -894,8 +894,8 @@ left (`DockLayout.kt`): holding it for 250 ms drags the dock anchored at the
 grip's centre, and releasing in the upper or lower half snaps it below the top
 row or back to the bottom right (persisted in `SharedPreferences`), moving the
 production drawer below a top-docked row. Phones keep the bottom dock and hide
-the grip; observer and replay modes hide it as well, and aiming, menus or
-cancelled gestures abort a drag. On API 31+, `TouchHud.kt` also queries
+the grip; observer, replay and live-watching modes hide it as well, and aiming,
+menus or cancelled gestures abort a drag. On API 31+, `TouchHud.kt` also queries
 `WindowInsets.getRoundedCorner` alongside `displayCutout`: wide screens clear
 all four corners, while phones keep vertical insets to the cutout alone so
 corner radii do not eat drawer rows. After layout, the overlay reports its
@@ -907,6 +907,73 @@ drawer, above a bottom dock, or in the safe area's bottom right below a
 top-docked row; overlays that do not report rects (such as the browser touch
 HUD) fall back to a 52 dp bottom inset, and compact timer folding limits stay
 the same across platforms.
+
+The top bar, category dock, build tabs and the **Base**/**Alert** controls use 44 dp Material
+Symbols vector drawables (`ic_hud_*.xml`) tinted with the active faction
+palette while keeping localized accessibility labels (`contentDescription` and
+`tooltipText`). Credits and power sit in separate icon blocks (`ic_hud_money`
+for Allied, `ic_hud_ruble` for Soviet and Yuri, with locale-formatted credits;
+`ic_hud_power` with `out / drain`, switching to the warning colour when low),
+and **Repair** and **Sell** sit on the dock beside the category toggles. During
+replay playback and live watching (`"replay"` / `"watching"`), the dock and
+drawer are hidden (replays also hide **Chat**), the top-right **Menu** icon
+switches to **Close** (`ic_hud_close`), and only `Menu`, `Pan`, `Base`, `Event`
+and layout rect reports pass the command filter; tapping **Close** queues a
+`LeaveRequest` (`Replay` or `Watching`) in `app::mobile_hud` for `frame.rs` to
+return to Replays (`ReturnToReplays`) or exit live watching
+(`keep_running_for_exit`).
+
+When a structure, defence or superweapon is ready to place or fire,
+`app::mobile_hud` publishes `"factoryReady"` and `"superReady"` (alongside tab
+`"flash"` flags) and `TouchHud.kt` blinks the corresponding control between
+`PanelColor` and `ActiveColor` on a fixed 1.33 s cycle (665 ms lit, 665 ms
+idle, driven by `SystemClock.uptimeMillis()` independent of simulation speed).
+With its drawer closed, the Build (`ic_hud_factory`) or Powers
+(`ic_hud_powers`) dock key blinks; with Build open, a ready Structures or
+Defences row blinks its own background box, or the inactive tab holding it
+blinks; with Powers open, each ready superweapon row blinks.
+
+| Area | Drawable | Function |
+|---|---|---|
+| Top bar | `ic_hud_money.xml` | Allied credits readout (locale-formatted integer). |
+| Top bar | `ic_hud_ruble.xml` | Soviet and Yuri credits readout (locale-formatted integer). |
+| Top bar | `ic_hud_power.xml` | Power readout (`out / drain`, warning colour when low; hidden without power data). |
+| Top bar | `ic_hud_chat.xml` | Opens the in-match chat dialog (hidden during replay playback). |
+| Top bar | `ic_hud_menu.xml` | Opens the in-game pause menu during normal play (`{"c":"menu"}`). |
+| Top bar | `ic_hud_close.xml` | Replaces `ic_hud_menu.xml` during replay playback and live watching to exit to Replays or leave watching. |
+| Map tools | `ic_hud_base.xml` | Centres the camera on your base (`{"c":"base"}`). |
+| Map tools | `ic_hud_alert.xml` | Centres the camera on the most recent radar alert (`{"c":"event"}`); shown only while the alert exists. |
+| Category dock | `ic_hud_repair.xml` | Toggles building repair mode (`{"c":"repair"}`, highlighted while active). |
+| Category dock | `ic_hud_sell.xml` | Toggles building sell mode (`{"c":"sell"}`, highlighted while active). |
+| Category dock | `ic_hud_factory.xml` | Toggles the **Build** production drawer; blinks while closed if a structure or defence is ready. |
+| Category dock | `ic_hud_orders.xml` | Toggles the **Orders** drawer (attack move, force fire, unit orders, repair/sell and building actions). |
+| Category dock | `ic_hud_teams.xml` | Toggles the **Teams** drawer (hold to assign teams 1–5, tap to recall). |
+| Category dock | `ic_hud_units.xml` | Toggles the **Units** drawer (selected-unit breakdown, select combatants by class, deselect). |
+| Category dock | `ic_hud_powers.xml` | Toggles the **Powers** (superweapons) drawer when available; blinks while closed if a superweapon is ready. |
+| Build tabs | `ic_hud_structures.xml` | Selects the Structures production tab (`tab: 0`); blinks when inactive with a ready structure. |
+| Build tabs | `ic_hud_defences.xml` | Selects the Defences production tab (`tab: 1`); blinks when inactive with a ready defence. |
+| Build tabs | `ic_hud_infantry.xml` | Selects the Infantry production tab (`tab: 2`). |
+| Build tabs | `ic_hud_vehicles.xml` | Selects the Vehicles / Naval / Air production tab (`tab: 3`, composite MD3-aligned icon). |
+
+`DrawerWidth.kt` (`drawerWidthPx`) sizes the drawer from the widest row title
+or detail seen so far in the match, bounded by a 184 dp minimum (the four 44 dp
+icon tabs plus padding) and a 240 dp soft cap scaled by `fontScale` and clamped
+to the safe width. The width grows monotonically so paging or unlocking items
+never makes the drawer jump narrower, and resets on match start, configuration
+change or language change; long row titles wrap up to two lines with balanced
+breaks and normal hyphenation instead of widening past the soft cap. All 48
+touch HUD strings (`touch_hud.xml`) ship in 13 locales (`en`, `zh-CN`, `zh-TW`,
+`de`, `es`, `pt-BR`, `ru`, `ko`, `sv`, `tr`, `ar`, `th`, `vi`). Because the
+engine's language can differ from the system locale and change at runtime,
+`app::mobile_hud` publishes `"lang"` (`i18n::selected_language()`), and
+`TouchHud.kt` builds a localized `Context` (`createConfigurationContext`) to
+refresh `layoutDirection` (RTL for Arabic), every label, icon description,
+camera stick label, chat dialog string, credit format and drawer width without
+a restart. On Android, picking a language in Launcher Options also persists the
+options profile immediately (`persist_options_profile`) while shell titles,
+cached Options labels, language choices and in-game Game Speed/Sound captions
+refresh live (with Back/Escape closing an open Launcher Options dropdown
+first).
 
 Residuals:
 
