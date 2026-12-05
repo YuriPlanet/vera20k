@@ -157,7 +157,7 @@ vera20k_sdk::on_frame!(every = 15, check_waves);   // 每个模块只有一个 o
 vera20k_sdk::on_events!(GI_PANIC => gi_panic);     // 按分派键分发 on_events 的记录
 ```
 
-每套 SDK 都用一条命令构建出 `rules.wasm` 或 `ui.wasm`（Rust SDK：以白名单特性为 wasm32 目标执行 `cargo build --release`）。SDK 的函数（`Techno.setMission`、`Trigger.on`）设计上由附录的表生成；0.1.0 的 Rust SDK 是手写的，由引擎测试把它的属性常量与引擎的属性表核对（第 12 节）。每个包装函数只发起[附录第 3 节](0001-wasm-extension-modules-api.md#3-sdk-对应)列出的宿主调用，大多数恰好一次（第 5a 节）。Rust SDK 的 crate 名为 `vera20k-sdk`；TypeScript 包名为 `@vera20k/sdk`，位于源码树的 `sdk/typescript`。
+每套 SDK 都用一条命令构建出 `rules.wasm` 或 `ui.wasm`（Rust SDK：以白名单特性为 wasm32 目标执行 `cargo build --release`）。SDK 的函数（`Techno.setMission`、`Trigger.on`）设计上由附录的表生成；0.1.0 的 Rust SDK 是手写的，由引擎测试把它的属性常量与引擎的属性表核对（第 12 节）。每个包装函数只发起[附录第 3 节](0001-wasm-extension-modules-api.md#3-sdk-对应)列出的宿主调用，大多数恰好一次（第 5a 节）。Rust SDK 的 crate 名为 `vera20k-sdk`；TypeScript 包名为 `@vera20k/sdk`，位于源码树的 `wasm-sdk/typescript`。
 
 ### 示例：第一个单位开火时扔核弹
 
@@ -390,7 +390,7 @@ MapUIBudget=100000   ; 这个 mod 下地图 ui.wasm 每个渲染帧的额度
   - `i64`、`i32`、`f32` 和各种引用类型（`Techno`、`House`、`Node`……）是 SDK 提供的类型别名；SDK 的 `tsconfig` 不包含 `lib.dom`，所以 `Node` 不会与 DOM 的同名类型冲突；
   - 顶层代码成为初始化函数（第 3 节）。
 
-  这样同一份源码既能用 `tsc` 做类型检查，也能用 AssemblyScript 编译。可直接编译的示例在 `sdk/typescript/examples`。
+  这样同一份源码既能用 `tsc` 做类型检查，也能用 AssemblyScript 编译。可直接编译的示例在 `wasm-sdk/examples/typescript`。
 - **Rust SDK。** 面向想要完全控制和更高性能的作者；引擎自己的兼容性测试用例也用它编写。引用是 newtype，可以带方法（`techno.health()`）。
 - **构建产物。** 两套 SDK 的构建命令保证产出的模块能通过加载检查：TypeScript SDK 用 AssemblyScript 编译时，把顶层代码导出为初始化函数而不生成 `start` 段，也不产生默认的 `env.abort`、`env.trace`、`env.seed` 导入，并在编译后写入 `vera.*` 自定义段；Rust SDK 在使用标准库时，构建后用 wasm-opt 把预编译标准库带入的引用类型编码改写回白名单内的编码，`no_std` 模块不需要这一步。0.1.0 的 Rust SDK 及其示例都是 `no_std`，wasm-opt 这一步未实现。即使在 `no_std` 模块里，`core::fmt` 也会带入加载检查拒绝的编码。
 - **其他模组开发语言。** C、C++、Python、.NET（如 C#）、Go、Ruby、Elixir、Perl 和 Zig 均可按同一 ABI 接入。每种工具链都需要产出符合第 3 节约束的 Wasm 核心模块，按附录签名导入和导出函数。社区可用第 12 节的表生成对应语言的包装函数。需要解释器或运行时的工具链还须把它编入模块，并满足下述导入和体积限制。
@@ -1147,7 +1147,7 @@ SDK 与模板按对象或所属方错开周期任务。读多个对象或属性�
 ## 修订记录
 
 - **0.3.1**（2026-12-03）：客户端模块的额度。mod 的 `ui.wasm` 每个渲染帧默认 500,000 运算，也是上限；地图的仍是 100,000。mod 在 `rulesmd.ini` 里用 `[VeraWasm] UIBudget=`、`MapUIBudget=` 设置，读法和 `Budget=`、`MapBudget=` 相同（低于 20,000 拒绝开局）。
-- **0.3.0**（2026-11-30）：所属方生产控制。所属方可以加修饰器：`BuildTimeMultiplier`（231）缩放它的建造时间。新所属方属性 `IgnorePrerequisites`（232）为该所属方解除科技等级、国家和前提条件检查，`InstantProduction`（233）是立即完成生产的工厂种类掩码。`ProductionAllowed` 回答 2 为一个类型放行这些检查。TechnoType 新视点属性 `ProductionQueued`（234）。对局中 `rules_set` 可写 `[General] BuildSpeed=` 和 `BuildTimeMultiplier=`。客户端模块每个输入事件可以不经 `AutomationAllowed` 发出一条指令。新本地动作 `BeginPlacement`（9）和客户端事件 `PlacementEnded`（8）。开发者训练器的瞬间建造和科技全开走同一条完成生产和 CanBuild 路径；这部分共用代码在每个构建中都有，训练器本身仍是 `debug-tools` 工具。示例 `sdk/examples/house-control`。
+- **0.3.0**（2026-11-30）：所属方生产控制。所属方可以加修饰器：`BuildTimeMultiplier`（231）缩放它的建造时间。新所属方属性 `IgnorePrerequisites`（232）为该所属方解除科技等级、国家和前提条件检查，`InstantProduction`（233）是立即完成生产的工厂种类掩码。`ProductionAllowed` 回答 2 为一个类型放行这些检查。TechnoType 新视点属性 `ProductionQueued`（234）。对局中 `rules_set` 可写 `[General] BuildSpeed=` 和 `BuildTimeMultiplier=`。客户端模块每个输入事件可以不经 `AutomationAllowed` 发出一条指令。新本地动作 `BeginPlacement`（9）和客户端事件 `PlacementEnded`（8）。开发者训练器的瞬间建造和科技全开走同一条完成生产和 CanBuild 路径；这部分共用代码在每个构建中都有，训练器本身仍是 `debug-tools` 工具。示例 `wasm-sdk/examples/rust/house-control`。
 - **0.2.0**（2026-11-27）：战场视觉。可修饰属性 `TintColor`（覆盖 `0xRRGGBB`）和 `TintIntensity`（相加）成为 preview，和 Phobos 染色一起给对象染色，所有观看者一样。`AttachAnim` 支持帧数（负数：直到新动作 `DetachAnim`，1046）。写 `DoorOpen` 可以让战车工厂或大门的门一直画成开或关，门本身照常运行。新增对象属性 `ImageOverride`（230，preview），把单个对象画成同类别的另一个 TechnoType，建筑除外。客户端节点 `Decoration`（8）和 `MapMarker`（9）成为 preview；标记支持 `Items`（线经过的格子）、`Width`（地面圆）和 `Hold`（战场、雷达或两者）；`Palette` 和 `Anim` 仍为 `later`。新增客户端导入 `client_status`（21），以及 `veraui.ini` 和地图里的 `[VeraStatus]` 段，用来注册战场状态模板（[状态模板](../wasm-modules/status-templates.md)）；其 `HideNative=` 可以为 mod 和 `MapUI=full` 的地图隐藏原版的血条、点、标记和编组数字。
 - **0.1.0**（2026-11-26）：第 1 阶段、控制点和第 2 阶段都已合入，本文据此与引擎对齐：两者不一致之处改为以代码为准，尚未实现的设计保留并标为“0.1.0 未实现”。新的事件和动作种类从 1000 起编号（草案的 100000 + n 即 1000 + n，地图动作 `Module` 为 1036）；类型绑定键为 `Wasm.Tags`；附录列出属性 ID、客户端事件、动作和节点种类的编号，以及所属方和超级武器引用的实际编码；第 15.4 节给出引擎实际执行的上限（其中每个模块 256 个触发器、每帧 1,024 条记录、每帧 256 次连锁触发、8,192 个加权栈槽、每个模块 8 MiB）。标为未实现的有：`[VeraVars]`、地图动作 1036、批量内存的限制、`TargetArmor`、若干加载时形状上限、修饰器层数上限、拒绝缺少 `VeraMinVersion` 的模块地图、`ui.wasm` 的 `asset` 命令，以及大厅的 `Api=` 检查和第 6i 节的选项。待定问题 1（浏览器自己的 WebAssembly 引擎）和 5（编号）已定。Rust 示例改用实际的 SDK，并注明 TypeScript SDK 正在实现中。
 - **0.0.22**（2026-11-25）：新增单位控制点事件（附录 4.3、4.5）：只可决定的 `FireAllowed`、`Retaliate`、`DestinationSet`、`CrushAllowed`、`HarvestCell`、`DeployAllowed`（preview），投递的 `Deployed`、`Promoted`、`ExperienceGained`、`Cloaked`、`Decloaked`（v1）和 `MissionChanged`（later），从 100044 起编号。`TargetChanged`、`Detonated`、`Crushed`、`SpiedBy`、`ThievedBy` 升为 v1。`Birth` 覆盖部署、幸存者和乘员，进驻的乘客事件覆盖离开，`FatalDamage` 覆盖没有伤害提交的死亡。`SpeedMultiplier` 也作用于飞行、喷气背包和火箭的移动。

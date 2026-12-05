@@ -8,7 +8,7 @@ lang: zh-CN
 
 [English](../../en/wasm-modules/rust-sdk.md) | [简体中文](rust-sdk.md)
 
-这里列出 Wasm 模块 Rust SDK `vera20k-sdk`（在 VERA20K 源码的 `sdk/rust/vera20k-sdk`）的全部类型、函数和宏。第一部分讲模拟模块（`rules.wasm`），第二部分讲客户端模块（`ui.wasm`）。模块放在哪、有哪些限制，见[模块指南](guide.md)；两份教程分别手把手带你写一个[模拟模块](rust-tutorial.md)和一个[客户端模块](rust-ui-tutorial.md)。
+这里列出 Wasm 模块 Rust SDK `vera20k-sdk`（在 [wasm-sdk](https://github.com/YuriPlanet/wasm-sdk) 仓库的 `rust/vera20k-sdk`）的全部类型、函数和宏。第一部分讲模拟模块（`rules.wasm`），第二部分讲客户端模块（`ui.wasm`）。模块放在哪、有哪些限制，见[模块指南](guide.md)；两份教程分别手把手带你写一个[模拟模块](rust-tutorial.md)和一个[客户端模块](rust-ui-tutorial.md)。
 
 本参考以 SDK 源码为准。文中的编号（属性、事件、动作的 ID）就是 SDK 和本引擎使用的编号；[RFC 附录](../rfcs/0001-wasm-extension-modules-api.md)列出了同样的条目和完整语义。
 
@@ -60,7 +60,7 @@ strip = true
   | `Unsupported` | 这局对局或这个版本里没有，或者是级别为 `later` 的条目 |
 
   调用写错不算 `Err`：无效参数（作用域和变量不符、随机范围是负的、在决定处理函数里写东西……）会直接停掉模块。
-- 模块里不要用 `core::fmt`（`write!`、`format_args!`、`{:?}`）：预编译的 `core` 带有加载检查会拒绝的指令编码（`zero byte expected`）。数字请自己写进字节缓冲区，可以参考 `sdk/examples/panic-triggers` 里的 `write_decimal`。
+- 模块里不要用 `core::fmt`（`write!`、`format_args!`、`{:?}`）：预编译的 `core` 带有加载检查会拒绝的指令编码（`zero byte expected`）。数字请自己写进字节缓冲区，可以参考 `wasm-sdk/examples/rust/panic-triggers` 里的 `write_decimal`。
 
 ---
 
@@ -143,7 +143,7 @@ strip = true
 | `get_many(refs: &[i64], props: &[i32], out: &mut [i64]) -> Result<usize>` | 一次调用读出每个引用的 `props`，按行排列（`out[i * props.len() + j]`）。返回第一个失败的状态，读不到的位置写空值 |
 | `Prop::named(name) -> Result<Prop>` | 按名字取属性 |
 
-每个属性都是一个常量：`Prop::Health`、`Prop::Money`、`Prop::FirepowerMultiplier`……名字里的 `.` 写成 `_`（`Prop::Passable_Foot` 就是 `Passable.Foot`，`Prop::Factory_Vehicle_Ready` 就是 `Factory.Vehicle.Ready`）。完整列表以及值类型、能否写入和级别见[附录第 7 节](../rfcs/0001-wasm-extension-modules-api.md#7-属性)；编号在 `sdk/rust/vera20k-sdk/src/props.rs` 里。
+每个属性都是一个常量：`Prop::Health`、`Prop::Money`、`Prop::FirepowerMultiplier`……名字里的 `.` 写成 `_`（`Prop::Passable_Foot` 就是 `Passable.Foot`，`Prop::Factory_Vehicle_Ready` 就是 `Factory.Vehicle.Ready`）。完整列表以及值类型、能否写入和级别见[附录第 7 节](../rfcs/0001-wasm-extension-modules-api.md#7-属性)；编号在 `wasm-sdk/rust/vera20k-sdk/src/props.rs` 里。
 
 能用 `set` 写的：`Health`（不记击杀；0 或更小是 `Refused`）、`Owner`、`Rank`、`Mission`、`Ammo`、`Online`，触发器的 `Enabled`、`House` 和 `Repeat`，所属方的 `ControlDomains`，超级武器的 `ChargePercent`。可修饰属性（[修饰器](#修饰器)）拒绝 `set`。
 
@@ -482,7 +482,7 @@ vera20k_sdk::on_decide!(HALVE => halve);
 - `ini::EventSlot` 把事件 ID 存在一个 `static` 里（`set`、`get`）；`ModuleEvent::named(name)` 可以查到任何来源注册的事件。
 - 模块动作的记录带着它的目标和文本：`record.target()`、`record.args_text(buf)`（INI 里的 `Wasm:name(target,text)`，或 `ActionDef::module_with`）。
 
-INI 那边的写法见[模块指南](guide.md)；完整的 mod 见 `sdk/examples/ini-shield`、`ini-aura`、`ini-counter` 和 `ini-academy`。
+INI 那边的写法见[模块指南](guide.md)；完整的 mod 见 `wasm-sdk/examples/rust/ini-shield`、`ini-aura`、`ini-counter` 和 `ini-academy`。
 
 ## 通知与消息
 

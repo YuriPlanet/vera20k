@@ -685,7 +685,7 @@
     "de/rfcs/0001-wasm-extension-modules.md": {
       "source": "en/rfcs/0001-wasm-extension-modules.md",
       "sourceHash": "92fae18e9849a71932624d3f0bac50652d76d59309130473c3047c52ab42b477",
-      "translationHash": "f50d822f5d9310d1663b74f7eafe66ae66ddcf3e20f94126371902aea7497e7f"
+      "translationHash": "bc0e90a460751839729e5b29b6b5951c828c266527a5298922cc30fe46c67fb2"
     },
     "de/rfcs/0002-vscr-language.md": {
       "source": "en/rfcs/0002-vscr-language.md",
@@ -1674,12 +1674,12 @@
     },
     "zh-CN/wasm-modules/rust-sdk.md": {
       "source": "en/wasm-modules/rust-sdk.md",
-      "sourceHash": "efb7b572cabcdeba3a41b13d1a503e9ab23524f2f618d481680adee76307647d",
-      "translationHash": "2e153afdf4313d6d1fa896842136fb0297e73eceb6e98ef6295bf5657520ce28"
+      "sourceHash": "cdfabf8a86ad59088d454d958ff3c6c1148c933b001f51689f9abbce0e43b626",
+      "translationHash": "9cc58f8ba60db01f7b95bcfae88e2b5288575c9174a9bdb36c59fe00cfcf50b0"
     },
     "zh-CN/wasm-modules/rust-tutorial.md": {
       "source": "en/wasm-modules/rust-tutorial.md",
-      "sourceHash": "b5e816da69c59b3f08a4b4dceff7442dc28aaabb854055c7b3397176b9cad008",
+      "sourceHash": "ebcdb291617f6184b15d9cdeaeca75051d95658604b20dd55db17545fc5f6258",
       "translationHash": "c08e6670ca5c6ad8564e62724693a9e07b559a938083e7521d7da6a538e41ddf"
     },
     "zh-CN/wasm-modules/rust-ui-tutorial.md": {
@@ -1694,18 +1694,18 @@
     },
     "zh-CN/wasm-modules/status.md": {
       "source": "en/wasm-modules/status.md",
-      "sourceHash": "468d59a80d417b088b107da3a136cbbb161d1232f549e9c97c4f3a45e2cc8bd7",
-      "translationHash": "1eaf13b4310401699a661aeeca774dbf6162e216ea92963fbeec4f02b4942560"
+      "sourceHash": "37e9da255c4e2b796f6bac9041d5047828ae1cb1c90b5d0ce5a51120c6ea30a5",
+      "translationHash": "a59353aac2eba86020ad56d2c24b5516832de6a78a7b8e3822fa2c8a34a82769"
     },
     "zh-CN/wasm-modules/ts-sdk.md": {
       "source": "en/wasm-modules/ts-sdk.md",
-      "sourceHash": "e60a16881756c44b38b739e0075f42c9bf1fb76f7ef372809553e7652bb27709",
-      "translationHash": "7c8dced840b7b938b10ffe39b4f324a55fdc6f5b8da5427ed0bb033a56ba9790"
+      "sourceHash": "dbce50e1375d4f89d8b6a114cbda2d3561633a5fb5d500b5efc8b1132c77ad0a",
+      "translationHash": "9f66f67aa276507a5fac202427f9b35be62aaee8e3a1e337100c765d065b5e4b"
     },
     "zh-CN/wasm-modules/ts-tutorial.md": {
       "source": "en/wasm-modules/ts-tutorial.md",
-      "sourceHash": "7f8b05d287ea4ad371ad035d79766533f0bc5cfe27d4a25ff9d2b62ff10ad05d",
-      "translationHash": "1e398afb4a74a431dace41edab2d295b355e4ee23193b737f310a8d758a0ba4e"
+      "sourceHash": "4f650e69e720dee71c58b0a6f1e543b883ac0bb4dd4a1e7db29f8974c0419667",
+      "translationHash": "2f41be7a913f2a09b655a1ccf13a4690bb3a1d4f6e5e1dda11b631e1a0a56d3a"
     },
     "zh-CN/wasm-modules/ts-ui-tutorial.md": {
       "source": "en/wasm-modules/ts-ui-tutorial.md",

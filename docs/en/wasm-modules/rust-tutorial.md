@@ -78,30 +78,32 @@ Install Rust from <https://rustup.rs>, then add the WebAssembly target:
 rustup target add wasm32-unknown-unknown
 ```
 
-### 2.2 Get the VERA20K source
+### 2.2 Get the SDK
 
-The SDK and the examples are in the VERA20K source:
+The SDK and the examples are in the wasm-sdk repository:
 
 ```sh
-git clone https://github.com/YuriPlanet/vera20k.git
-cd vera20k
+git clone https://github.com/YuriPlanet/wasm-sdk.git
 ```
 
 You will use:
 
 | Path | What |
 | --- | --- |
-| `sdk/rust/vera20k-sdk` | The Rust SDK |
-| `sdk/examples/` | Example modules; this tutorial's complete code is `tutorial-bounty` |
+| `rust/vera20k-sdk` | The Rust SDK |
+| `examples/rust/` | Example modules; this tutorial's complete code is `tutorial-bounty` |
 
 ### 2.3 Build the `asset` tool
 
 The `asset` tool checks modules and puts them into maps. Its Wasm commands need no game
-install:
+install. It is built from the VERA20K source:
 
 ```sh
+git clone https://github.com/YuriPlanet/vera20k.git
+cd vera20k
 cargo build --release --bin asset
-# the program is target/release/asset (asset.exe on Windows)
+# the program is vera20k/target/release/asset (asset.exe on Windows)
+cd ..
 ```
 
 ## 3. A first module: a line in the chat
@@ -109,10 +111,11 @@ cargo build --release --bin asset
 ### 3.1 Make the project
 
 The easy way is to copy an example. This makes `my-bounty` beside the others in
-`sdk/examples`:
+`examples/rust` of your wasm-sdk copy:
 
 ```sh
-cp -R sdk/examples/tutorial-bounty sdk/examples/my-bounty
+cd wasm-sdk
+cp -R examples/rust/tutorial-bounty examples/rust/my-bounty
 ```
 
 The project has three files:
@@ -124,7 +127,7 @@ my-bounty/
 └── src/lib.rs           the module's code
 ```
 
-Change `name` in `Cargo.toml` to your own. If the project is not under `sdk/examples`,
+Change `name` in `Cargo.toml` to your own. If the project is not under `examples/rust`,
 change the dependency's path so it points at the SDK:
 
 ```toml
@@ -158,7 +161,7 @@ What `log` writes appears in the game's chat list and in the game's log file.
 ### 3.3 Build and check
 
 ```sh
-cd sdk/examples/my-bounty
+cd examples/rust/my-bounty
 cargo build --release
 ```
 
@@ -217,7 +220,7 @@ Then play a skirmish. When it starts, the chat shows `Hello from my first module
 ## 5. Real gameplay: a kill bounty
 
 The goal: whoever kills a GI (`E1`) or a conscript (`E2`) gets 200 credits. The complete
-code is `sdk/examples/tutorial-bounty/src/lib.rs`:
+code is `wasm-sdk/examples/rust/tutorial-bounty/src/lib.rs`:
 
 ```rust
 #![no_std]
@@ -285,7 +288,7 @@ conscript killed, the chat shows `Bounty: +200 credits` and the money goes up.
 
 - **Pay every 30 seconds**: write a function `pay()` and register it with
   `vera20k_sdk::on_frame!(every = 450, pay);`. The game runs 15 frames a second, so 450
-  frames are 30 seconds. See `sdk/examples/playtest`.
+  frames are 30 seconds. See `wasm-sdk/examples/rust/playtest`.
 - **Reward only human players**: in `on_kill`, read the house's `IsHuman` first:
   `vera20k_sdk::get(house, Prop::IsHuman) == Ok(1)`.
 - **Half damage for a badly hurt unit**: use a decision; see the next section.
@@ -561,7 +564,7 @@ and the reason. Common reasons:
 | An unsupported feature (reference types, SIMD, …) | `.cargo/config.toml` is missing or changed; copy it again from an example |
 | Imports `env` / `wasi_*` | The standard library or a crate that needs the system. Add `#![no_std]` and use crates that don't |
 | A `start` section | Don't use code that makes a start function; put start-up code in `init!` |
-| `zero byte expected` | `core::fmt` was used (`write!`, `format_args!`, `{:?}`). That part of the precompiled `core` has an instruction encoding the game refuses. Turn numbers into text yourself, as `write_decimal` in `sdk/examples/panic-triggers` does |
+| `zero byte expected` | `core::fmt` was used (`write!`, `format_args!`, `{:?}`). That part of the precompiled `core` has an instruction encoding the game refuses. Turn numbers into text yourself, as `write_decimal` in `wasm-sdk/examples/rust/panic-triggers` does |
 
 **The match won't start**
 
@@ -617,5 +620,5 @@ module code again; the module continues from the moment of the save.
   property
 - [Development status](status.md): what this build implements and what is
   missing
-- Examples in `sdk/examples/`: the [guide's list](guide.md#examples) says what each
+- Examples in `examples/rust/` of the wasm-sdk repository: the [guide's list](guide.md#examples) says what each
   shows; `tutorial-bounty` is this tutorial's.

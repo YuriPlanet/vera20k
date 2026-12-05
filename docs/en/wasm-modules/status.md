@@ -57,9 +57,9 @@ content as work lands; do not append a diary.
 | Map embedding (`[VeraWasm]`, `[VeraWasmRulesPack]`) | `src/map/ext_module_pack.rs` |
 | Loading | `headless_scenario.rs`, `app/loading/init.rs`: `PreparedExtModules::load` (mod folder `rules.wasm`, then map) before the rules load, `install_scenario_ext_modules` after the simulation exists |
 | `asset wasm-check / wasm-embed / wasm-extract` | `src/asset_tools/verb_wasm.rs` |
-| Rust SDK | `sdk/rust/vera20k-sdk` (no_std; `props.rs`, `vars.rs`, `triggers.rs`); examples `sdk/examples/minimal-rules`, `modifier-vars`, `panic-triggers`, `actions-demo`, `orders-rules`, `decide-damage`; the tutorial's `tutorial-bounty`; playtest mods `playtest`, `veteran-fury`, `siege-doctrine`, `meteor-storm`, `trigger-lab` (these four split the API by area without overlap, see `docs/en/wasm-modules/guide.md`); the small game `muster-field` (with its `ui.wasm`); the benchmark `control-bench`; the house production control demo `house-control` (0.3.0, with its `ui.wasm`) |
+| Rust SDK | `wasm-sdk/rust/vera20k-sdk` (no_std; `props.rs`, `vars.rs`, `triggers.rs`); examples `wasm-sdk/examples/rust/minimal-rules`, `modifier-vars`, `panic-triggers`, `actions-demo`, `orders-rules`, `decide-damage`; the tutorial's `tutorial-bounty`; playtest mods `playtest`, `veteran-fury`, `siege-doctrine`, `meteor-storm`, `trigger-lab` (these four split the API by area without overlap, see `docs/en/wasm-modules/guide.md`); the small game `muster-field` (with its `ui.wasm`); the benchmark `control-bench`; the house production control demo `house-control` (0.3.0, with its `ui.wasm`) |
 
-Build an example: `cd sdk/examples/<name> && cargo build --release` (its
+Build an example: `cd wasm-sdk/examples/rust/<name> && cargo build --release` (its
 `.cargo/config.toml` targets wasm32 with the allowlisted features). The engine tests
 `a_rust_built_module_runs`, `a_rust_built_modifier_module_runs`,
 `a_rust_built_trigger_module_receives_its_records`,
@@ -72,11 +72,13 @@ house with each module that `VERA20K_TEST_PLAYTEST_WASM` lists (`:`-separated) a
 checks it keeps running with no trigger refused; `--nocapture` prints the module logs.
 These tests need `RA2_DIR` (the retail install) or they return early and pass
 without running.
-The benchmark mod `sdk/examples/control-bench` reaches nearly every phase-1 control
+The benchmark mod `wasm-sdk/examples/rust/control-bench` reaches nearly every phase-1 control
 point in one module (222 marks in a rules stage, four areas and a finale, all by
 frame ~2900) and runs
 through `control_bench_reaches_every_mark` (`VERA20K_TEST_CONTROL_BENCH` the built
-module, `VERA20K_TEST_CONTROL_BENCH_FRAMES` the frames, 6000 by default): the test
+module, `VERA20K_TEST_CONTROL_BENCH_FRAMES` the frames, 6000 by default;
+the bench's `mod.ini`, `rulesmd.ini` and `map.ini` come from the nearest folder
+above the module that holds a `mod.ini`): the test
 makes a mod folder as a modder ships it (`rules.wasm`; the retail `rulesmd.ini`
 with the bench's merged in, since a mod's `rulesmd.ini` replaces the game's;
 `mod.ini`; `ControlBench.map`, XMP03T4 with the bench's `map.ini` TeamTypes) and
@@ -364,7 +366,7 @@ modders INI names.
 - `EventRecord` is 120 bytes (`args` 108, `target` 112), `DecideRecord` 160; the SDK
   delivery area holds 8 records. Registrations and strings are saved
   (`SavedExtModules::ini`) and in the state hash and checksum.
-- Demo mods, configured only in INI (`sdk/examples/ini-shield`, `ini-aura`,
+- Demo mods, configured only in INI (`wasm-sdk/examples/rust/ini-shield`, `ini-aura`,
   `ini-counter`, `ini-academy`, each with `rulesmd.ini` and a Chinese README):
   `ini_demo_mods_reach_their_marks` plays 3000 frames with each (or the entry's
   optional fourth field) and checks its `DEMO-OK` marks when `VERA20K_TEST_INI_DEMOS`
@@ -420,7 +422,7 @@ seat budgets are separate work).
   not gated; a claimed house's emptied team is not dissolved until the claim goes.
   The lobby does not offer "mod AI" yet (it must send `mod_ai_slots`; an older
   game refuses such a launch, `deny_unknown_fields`).
-- Demo mod `sdk/examples/ai-takeover` (`rulesmd.ini` with `Controller=yes`, Chinese
+- Demo mod `wasm-sdk/examples/rust/ai-takeover` (`rulesmd.ini` with `Controller=yes`, Chinese
   README): claims every computer house and plays it through orders only (MCV deploy,
   a four-building order placed at `Placeable` cells, infantry and tanks let out with
   `TakeProduct`, `AttackMove` at the player's base), hearing `Commanded`,
@@ -695,8 +697,8 @@ map's `ui.wasm` run under `vera:client@1.0` on the presentation side.
   (`<settings>/wasm-storage/<key>/store.bin`, write-through at most once a second).
 - `veraui.ini`: types `Image`, `Bar`, `List`; a button without `Command`; a text
   with `Label` (`docs/en/interface-layout.md`).
-- SDK: `sdk/rust/vera20k-sdk/src/client.rs`, `notify.rs`; example
-  `sdk/examples/ui-reinforcements` (RFC 10's round trip).
+- SDK: `wasm-sdk/rust/vera20k-sdk/src/client.rs`, `notify.rs`; example
+  `wasm-sdk/examples/rust/ui-reinforcements` (RFC 10's round trip).
 - Saves: layout `CLIENT_MESSAGES` `0xF8E3612E` (`snapshot/migration.rs`); older
   worlds hold no waiting message and did not allow automation.
 - Verified: the round trip `ui_reinforcements_round_trip` (message to one Rhino and
@@ -704,7 +706,7 @@ map's `ui.wasm` run under `vera:client@1.0` on the presentation side.
   of 60d988324 and this branch give the same final hashes (skirmish 9000 ticks
   `9d2f3b9e068b45ec`, match 1800 ticks `89503a631feffc5c`) and the same frame times;
   a mixed relay room (`tools/spawn/run.sh browser`, `BROWSERS=1`, `MOD=` the
-  `sdk/examples/ui-ping` mod, desktop built `--no-default-features --features
+  `wasm-sdk/examples/rust/ui-ping` mod, desktop built `--no-default-features --features
   wasm-net`): each player's `ui.wasm` sent its message by itself, both machines'
   `rules.wasm` received both messages (each credits its sender), each player got
   only its own `Pong`, no desync.
@@ -833,7 +835,7 @@ read; a map whose file changed since a save loses its `[VeraUI]` parts on restor
   not simulation state), `ControlGroup` (client only: the local player's groups
   would desync the simulation), `DisguiseType` of a Mirage disguised as terrain
   (no name kind for terrain types), the house's `IsCivilian` (answers `Unsupported`,
-  so a clause on it matches nothing; found by `sdk/examples/veteran-fury`);
+  so a clause on it matches nothing; found by `wasm-sdk/examples/rust/veteran-fury`);
   `Animating` is not writable and reads 1 only for the missile silo's launch (art
   `AnimActive=` is not bound); a `DoorOpen` write holds only the drawn door; `lookup(Armor)`,
   `lookup(Sound)`; `Passable` ignores objects and overlays; `PropertyPoll` reads
@@ -882,7 +884,7 @@ read; a map whose file changed since a save loses its `[VeraUI]` parts on restor
 ```
 export CARGO_TARGET_DIR=<your build directory>
 python3 -m tools.cargo_run -- test -p vera20k-wasm-ext --lib
-# Build each sdk/examples/* with `cargo build --release`, then point the
+# Build each wasm-sdk/examples/rust/* with `cargo build --release`, then point the
 # VERA20K_TEST_*_WASM variables (RULES, MODIFIER, TRIGGERS, ACTIONS, ORDERS, DECIDE)
 # at the .wasm files. VERA20K_TEST_PLAYTEST_WASM takes the four playtest mods
 # (veteran-fury, siege-doctrine, meteor-storm, trigger-lab), `:`-separated, and
@@ -893,8 +895,8 @@ python3 -m tools.cargo_run -- test -p vera20k-wasm-ext --lib
 # VERA20K_TEST_MUSTER_UI_WASM adds its muster_field_ui.wasm and plays a muster from
 # the interface's messages alone (muster_field_plays_from_its_interface).
 # VERA20K_TEST_UI_REINFORCEMENTS takes `rules.wasm|ui.wasm` of
-# sdk/examples/ui-reinforcements (ui_reinforcements_round_trip).
-# VERA20K_TEST_HOUSE_CONTROL takes `rules.wasm|ui.wasm` of sdk/examples/house-control
+# wasm-sdk/examples/rust/ui-reinforcements (ui_reinforcements_round_trip).
+# VERA20K_TEST_HOUSE_CONTROL takes `rules.wasm|ui.wasm` of wasm-sdk/examples/rust/house-control
 # (house_control_demo_switches_its_controls, RFC 0001 0.3.0).
 RA2_DIR=<retail> VERA20K_REQUIRE_RETAIL_ASSETS=1 VERA20K_TEST_..._WASM=... \
   python3 -m tools.cargo_run -- test -p vera20k-core --lib -- sim::ext_modules:: sim::trigger_runtime::

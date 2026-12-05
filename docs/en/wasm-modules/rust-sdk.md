@@ -3,7 +3,7 @@
 [English](rust-sdk.md) | [简体中文](../../zh-CN/wasm-modules/rust-sdk.md)
 
 Every type, function and macro of the Rust SDK for Wasm modules, `vera20k-sdk`
-(`sdk/rust/vera20k-sdk` in the VERA20K source). The first part covers simulation
+(`rust/vera20k-sdk` in the [wasm-sdk](https://github.com/YuriPlanet/wasm-sdk) repository). The first part covers simulation
 modules (`rules.wasm`), the second client modules (`ui.wasm`). The
 [guide](guide.md) says where modules go and what the limits are; the tutorials
 walk through a [simulation module](rust-tutorial.md) and a
@@ -75,7 +75,7 @@ extension, non-trapping float-to-int, bulk memory and multi-value).
 - Don't use `core::fmt` (`write!`, `format_args!`, `{:?}`) in a module: the precompiled
   `core` brings an instruction encoding the load checks refuse (`zero byte expected`).
   Write numbers into a byte buffer yourself, as `write_decimal` in
-  `sdk/examples/panic-triggers` does.
+  `wasm-sdk/examples/rust/panic-triggers` does.
 
 ---
 
@@ -181,7 +181,7 @@ Every property is a constant: `Prop::Health`, `Prop::Money`, `Prop::FirepowerMul
 A `.` in a name is written `_` (`Prop::Passable_Foot` is `Passable.Foot`,
 `Prop::Factory_Vehicle_Ready` is `Factory.Vehicle.Ready`). The full list with value
 types, writability and tiers is [appendix section 7](../rfcs/0001-wasm-extension-modules-api.md#7-properties);
-`sdk/rust/vera20k-sdk/src/props.rs` has the numbers.
+`wasm-sdk/rust/vera20k-sdk/src/props.rs` has the numbers.
 
 Writable with `set`: `Health` (no kill credit; 0 or less is `Refused`), `Owner`, `Rank`,
 `Mission`, `Ammo`, `Online`, a trigger's `Enabled`, `House` and `Repeat`, a house's
@@ -602,7 +602,7 @@ Register in `init!` only; anywhere else stops the module.
   `record.args_text(buf)` (INI `Wasm:name(target,text)`, or `ActionDef::module_with`).
 
 See the [guide](guide.md#ini-names-a-module-registers) for the INI side and
-`sdk/examples/ini-shield`, `ini-aura`, `ini-counter` and `ini-academy` for complete mods.
+`wasm-sdk/examples/rust/ini-shield`, `ini-aura`, `ini-counter` and `ini-academy` for complete mods.
 
 ## Notifications and messages
 
