@@ -458,6 +458,25 @@ impl OwnerVisibility {
         self.lookup_map_cell(cell, cells).key()
     }
 
+    fn readonly_visibility_cell(
+        &self,
+        cell: (u16, u16),
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    ) -> VisibilityCell {
+        let coord = match terrain {
+            Some(terrain) => match terrain.native_fixed_cell_index(cell.0 as i16, cell.1 as i16) {
+                Some(identity) => {
+                    let source = &terrain.cells()[identity];
+                    (source.rx, source.ry)
+                }
+                None => return VisibilityCell::Dummy,
+            },
+            None => cell,
+        };
+        self.index(coord.0, coord.1)
+            .map_or(VisibilityCell::Dummy, VisibilityCell::Real)
+    }
+
     fn lookup_map_cell(
         &self,
         cell: (u16, u16),
@@ -1174,6 +1193,64 @@ impl FogState {
                 .1
                 .objects_fogged
         })
+    }
+
+    /// `BuildingClass::IsAllFogged @ 0x00457A10`: every cell of `footprint`
+    /// carries `viewer`'s FogCell stamp. FreezeInFog admits a building only
+    /// then; VERA's translucent fog conceals a live enemy building by it too.
+    pub fn all_cells_object_fogged(
+        &self,
+        viewer: InternedId,
+        footprint: impl IntoIterator<Item = (u16, u16)>,
+        native_cells: Option<&NativeCellQuery<'_>>,
+    ) -> bool {
+        footprint
+            .into_iter()
+            .all(|cell| self.is_cell_object_fogged(viewer, cell, native_cells))
+    }
+
+    /// Read-only `BuildingClass::IsAllFogged @ 0x00457A10` over a building's
+    /// occupied cells, without allocating or stamping the simulation's
+    /// canonical fallback Cell.
+    pub fn building_all_fogged(
+        &self,
+        viewer: InternedId,
+        building: &crate::sim::game_entity::GameEntity,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    ) -> bool {
+        let vis = self.by_owner.get(&viewer);
+        let is_fogged = |cell: (u16, u16)| {
+            vis.is_some_and(|vis| {
+                let key = vis.readonly_visibility_cell(cell, terrain);
+                vis.map_cell_parts(key).1.objects_fogged
+            })
+        };
+        if building.category() != crate::map::entities::EntityCategory::Structure {
+            return is_fogged((building.position.rx(), building.position.ry()));
+        }
+        building
+            .seldom
+            .type_facts
+            .foundation()
+            .cell_offsets()
+            .filter_map(|(dx, dy)| {
+                Some((
+                    building.position.rx().checked_add_signed(dx)?,
+                    building.position.ry().checked_add_signed(dy)?,
+                ))
+            })
+            .all(is_fogged)
+    }
+
+    /// Client-crate fixtures: stamp or clean one cell as FogCell/CleanFog do.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_cell_object_fogged_for_test(
+        &mut self,
+        viewer: InternedId,
+        cell: (u16, u16),
+        value: bool,
+    ) {
+        self.set_cell_object_fogged(viewer, cell, None, value);
     }
 
     pub(crate) fn set_cell_object_fogged(

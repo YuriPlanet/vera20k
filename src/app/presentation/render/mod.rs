@@ -769,6 +769,7 @@ pub(crate) fn render_game(
         &state.settings,
     );
     build_instances::update_minimap(
+        &state.config,
         &state.renderer,
         &mut state.match_state,
         local_owner.as_deref(),

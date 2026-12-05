@@ -125,6 +125,7 @@ fn prepare_logic_order_updates<'a>(
     projection: RadarProjectionFacts,
     playfield_bounds: Option<PlayfieldBounds>,
     resolved_terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    conceal_unseen: bool,
 ) -> Vec<Option<RadarObjectUpdate>> {
     crate::sim::parallel::map_with(
         logic_order,
@@ -135,9 +136,12 @@ fn prepare_logic_order_updates<'a>(
                 entity,
                 local_owner,
                 full_visibility,
+                rules,
+                interner,
                 projection,
                 playfield_bounds,
                 resolved_terrain,
+                conceal_unseen,
             ) {
                 return None;
             }
@@ -158,6 +162,7 @@ fn prepare_logic_order_updates<'a>(
                 projection,
                 playfield_bounds,
                 cells.as_deref(),
+                conceal_unseen,
             ))
         },
     )
@@ -251,6 +256,9 @@ pub struct MinimapRenderer {
     /// Last relation-colours generation painted, so a toggle while paused still
     /// forces a minimap repaint (see `MatchPresentationState::relation_color_generation`).
     last_relation_color_generation: u64,
+    /// Last `conceal_unseen` flag painted, so toggling translucent fog while
+    /// paused refreshes enemy radar dots immediately.
+    last_conceal_unseen: bool,
     /// The drained simulation radar marks this minimap has not uploaded yet.
     radar_terrain_backlog: RadarTerrainBacklog,
     pub(super) playfield_bounds: Option<PlayfieldBounds>,
@@ -351,6 +359,7 @@ impl MinimapRenderer {
             last_visibility_owner: None,
             last_radar_terrain_dirty_generation: u64::MAX,
             last_relation_color_generation: u64::MAX,
+            last_conceal_unseen: false,
             radar_terrain_backlog: RadarTerrainBacklog::default(),
             playfield_bounds,
             installed_playfield_authority: Some(PlayfieldAuthorityStamp {
@@ -565,6 +574,7 @@ impl MinimapRenderer {
             &[crate::render::beacon_art::BeaconDraw],
         )>,
         relation_color_generation: u64,
+        conceal_unseen: bool,
     ) -> Option<u64> {
         let retain_pixels = self.native_radar_terrain.is_some()
             && fog.radar_regrowth()
@@ -591,6 +601,7 @@ impl MinimapRenderer {
             && visibility_owner == self.last_visibility_owner
             && self.radar_terrain_backlog.generation() == self.last_radar_terrain_dirty_generation
             && relation_color_generation == self.last_relation_color_generation
+            && conceal_unseen == self.last_conceal_unseen
             && same_view
             && self.pending_visibility.is_empty()
             && (!retain_pixels
@@ -656,6 +667,7 @@ impl MinimapRenderer {
                     projection,
                     self.playfield_bounds,
                     cells.as_ref(),
+                    conceal_unseen,
                 );
                 if let Some(event) = self.radar_tracker.update_object(update, true) {
                     self.create_enemy_sensed_event(event, sim_tick, rules);
@@ -675,6 +687,7 @@ impl MinimapRenderer {
             projection,
             self.playfield_bounds,
             resolved_terrain,
+            conceal_unseen,
         );
         for (&stable_id, prepared) in logic_order.iter().zip(prepared) {
             let Some(entity) = frame.object(stable_id) else {
@@ -693,6 +706,7 @@ impl MinimapRenderer {
                     projection,
                     self.playfield_bounds,
                     cells.as_ref(),
+                    conceal_unseen,
                 )
             });
             if let Some(event) = self.radar_tracker.update_object(update, false) {
@@ -946,6 +960,7 @@ impl MinimapRenderer {
         self.last_sim_tick = sim_tick;
         (self.last_fog_generation, self.last_visibility_owner) = (fog_generation, visibility_owner);
         self.last_relation_color_generation = relation_color_generation;
+        self.last_conceal_unseen = conceal_unseen;
         consumed_radar_terrain_generation
     }
 
