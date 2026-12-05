@@ -590,6 +590,12 @@ impl LauncherOptionsLayout {
             .collect();
         let end = page_rows(&mut controls, &settings, first_row, px);
         controls.extend(page_button(category, end, px));
+        // The experimental features' page, beside Check for Updates.
+        if category == Category::General {
+            let x = ROW_X + 90 * i32::from(HAS_CHECK_FOR_UPDATES);
+            let link = Control::Button(LauncherButton::InGameExperimental);
+            controls.push((link, px(dlu_rect(x, end + 6, 83, 15))));
+        }
         if category == Category::GameControls {
             // One row of buttons the size of Check for Updates ends the page:
             // the Esc menu's Set Window Size under its caption, then the
@@ -947,12 +953,16 @@ impl OptionsDialogState {
                 return Cow::Owned(format!("{width}x{height}"));
             }
             LauncherButton::InGameSound => return Cow::Borrowed(&self.in_game_sound_label),
+            LauncherButton::InGameExperimental => Category::Experimental.heading(),
         })
     }
 
-    /// Whether `id` is the column button of the page that shows.
+    /// Whether `id` is the column button of the page that shows. The in-game
+    /// Experimental page, which General links to, keeps General lit.
     pub(crate) fn shell_button_selected(&self, id: LauncherButton) -> bool {
         id == LauncherButton::Category(self.category)
+            || (self.category == Category::Experimental
+                && id == LauncherButton::Category(Category::General))
     }
 
     /// The dialog's heading, the same on every page.
@@ -1162,6 +1172,7 @@ impl OptionsDialogState {
                 IN_GAME_KEYBOARD_HELP
             }
             LauncherButton::InGameSound => "STT:IGGameOptButtonSound",
+            LauncherButton::InGameExperimental => return Category::Experimental.help(),
             LauncherButton::Exit(LauncherParentResult::Keyboard) => COLUMN[0].tooltip_key,
             LauncherButton::Exit(LauncherParentResult::Back | LauncherParentResult::Terminal) => {
                 OPTIONS_PAGE.back.tooltip_key
@@ -1417,6 +1428,9 @@ impl OptionsDialogState {
             LauncherButton::SetWindowSize => LauncherOptionsEvent::SetWindowSizeRequested,
             LauncherButton::InGameKeyboard => LauncherOptionsEvent::InGameKeyboardRequested,
             LauncherButton::InGameSound => LauncherOptionsEvent::InGameSoundRequested,
+            LauncherButton::InGameExperimental => {
+                return self.select_category(Category::Experimental);
+            }
         };
         self.pending_events.push(event);
     }
@@ -1861,7 +1875,8 @@ mod tests {
             ((640, 480), true),
             ((1920, 1080), true),
         ] {
-            for category in [Category::GameControls].into_iter().chain(Category::ALL) {
+            let pages = [Category::GameControls].into_iter().chain(Category::ALL);
+            for category in pages.chain([Category::Experimental]) {
                 let menu = in_game_menu(size, category, internet);
                 let layout = in_game(size, category, internet);
                 for (id, rect) in trackbars(&layout) {
@@ -1966,16 +1981,34 @@ mod tests {
     #[test]
     fn a_greyed_experimental_box_has_a_disabled_caption_colour() {
         let six_tabs = Control::Setting(Setting::Checkbox(LauncherCheckboxId::SidebarSixTabs));
-        let wanted = state().shell_wanted(&page(Category::General));
+        let wanted = state().shell_wanted(&in_game((800, 600), Category::Experimental, false));
         let (_, node) = wanted
             .iter()
             .find(|(control, _)| *control == six_tabs)
-            .expect("on the General page");
+            .expect("on the in-game Experimental page");
         assert!(node.props.contains(&(Prop::Enabled, Value::Bool(false))));
         assert!(
             node.props
                 .iter()
                 .any(|(prop, _)| *prop == Prop::DisabledColor)
         );
+    }
+
+    /// The in-game column has no row for the Experimental page: General links
+    /// to it, and General stays lit there.
+    #[test]
+    fn in_game_general_links_to_the_experimental_page() {
+        use LauncherCheckboxId::SidebarSixTabs;
+        let general = in_game((640, 480), Category::General, false);
+        assert_eq!(general.checkbox_rect(SidebarSixTabs), None);
+        let link = button(&general, LauncherButton::InGameExperimental);
+        let mut dialog = state();
+        dialog.select_category(Category::General);
+        dialog.shell_mouse_down(link.x + 4, link.y + 4, &general);
+        dialog.shell_mouse_up(link.x + 4, link.y + 4, &general);
+        assert_eq!(dialog.category(), Category::Experimental);
+        let page = in_game((640, 480), Category::Experimental, false);
+        assert!(page.checkbox_rect(SidebarSixTabs).is_some());
+        assert!(dialog.shell_button_selected(LauncherButton::Category(Category::General)));
     }
 }

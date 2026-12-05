@@ -281,6 +281,9 @@ pub(crate) enum LauncherButton {
     /// The in-game menu's Sound, which opens gamemd's Sound Controls (`0xB8`)
     /// and its song list.
     InGameSound,
+    /// VERA's link on the in-game General page to the Experimental page: the
+    /// column's seven rows are all a 640x480 sidebar has.
+    InGameExperimental,
 }
 
 impl LauncherButton {
@@ -294,6 +297,7 @@ impl LauncherButton {
                 | Self::SetWindowSize
                 | Self::InGameKeyboard
                 | Self::InGameSound
+                | Self::InGameExperimental
         )
     }
 }
@@ -1311,8 +1315,16 @@ pub(crate) const ROWS: &[Row] = {
         row!(General, Checkbox(VeraIcon), "VeraIcon"),
         row!(General, Checkbox(SkipIntro), "SkipIntro"),
         row!(General, Checkbox(ShowStringKeys), "ShowStringKeys"),
-        row!(General, Checkbox(ExperimentalMaster), "ExperimentalMaster"),
-        row!(General, Checkbox(SidebarSixTabs), "SidebarSixTabs"),
+        // The features that change how the game plays, under their master
+        // switch: the in-game Experimental page, which General links to
+        // (`LauncherButton::InGameExperimental`). The main menu's Experimental
+        // page places them itself (`shell::launcher_pages`).
+        row!(
+            Experimental,
+            Checkbox(ExperimentalMaster),
+            "ExperimentalMaster"
+        ),
+        row!(Experimental, Checkbox(SidebarSixTabs), "SidebarSixTabs"),
         // The caption is the in-game menu's own; the help retail's for the Game
         // Options speed slider.
         row!(
@@ -2293,15 +2305,16 @@ mod tests {
         );
     }
 
-    /// Every control is on exactly one page of the column: one the table
-    /// leaves out could not be reached, and one listed twice would show
-    /// twice. The in-game Game Controls page repeats rows of the column,
+    /// Every control is on exactly one page of the column or the in-game
+    /// Experimental page: one the table leaves out could not be reached, and
+    /// one listed twice would show twice. The in-game Game Controls page repeats rows of the column,
 
     /// Game Speed aside.
     #[test]
     fn every_control_is_on_exactly_one_page() {
         let placed: Vec<Setting> = Category::ALL
             .iter()
+            .chain([&Category::Experimental])
             .flat_map(|page| page.settings())
             .collect();
         let count = |kind: fn(&Setting) -> bool| placed.iter().filter(|s| kind(s)).count();
