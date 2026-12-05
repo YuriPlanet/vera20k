@@ -1343,3 +1343,71 @@ fn check_civilian_garrison_orders(rules: &RuleSet, abilities_claimed: bool) {
     assert_eq!(untouched.health.current(), initial_health);
     assert!(untouched.passenger_role().occupants().is_empty());
 }
+
+#[test]
+fn commander_control_suppresses_native_area_guard_and_base_defense_response() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::mission::MissionType;
+    use crate::sim::world::infantry_idle_guard_pick_for_test;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[General]\nIQGuardArea=0\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [InfantryTypes]\n0=E1\n[Warheads]\n0=SA\n\
+         [E1]\nStrength=125\nSight=5\nPrimary=M60\n\
+         [M60]\nDamage=15\nROF=20\nRange=4\nWarhead=SA\nProjectile=BULLET\n\
+         [BULLET]\nAG=yes\n[SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 7);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let computer = sim.interner.get("Russians").unwrap();
+    let gi = sim.spawn_object("E1", "Russians", 8, 8, 0, &rules).unwrap();
+
+    // Original AI computer house keeps native AreaGuard.
+    {
+        let house = sim.houses.get_mut(&computer).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Original, &rules, 0, 0);
+        assert!(!house.commander_controls_units(&rules));
+    }
+    assert_eq!(
+        infantry_idle_guard_pick_for_test(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.team_script_vm,
+            &sim.houses,
+            &sim.ext_modules,
+            gi,
+            &rules,
+        ),
+        MissionType::AreaGuard,
+        "Original AI infantry keeps native AreaGuard"
+    );
+
+    // Brutal VERA commander computer house suppresses native AreaGuard -> Guard.
+    {
+        let house = sim.houses.get_mut(&computer).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        assert!(house.commander_controls_units(&rules));
+    }
+    assert_eq!(
+        infantry_idle_guard_pick_for_test(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.team_script_vm,
+            &sim.houses,
+            &sim.ext_modules,
+            gi,
+            &rules,
+        ),
+        MissionType::Guard,
+        "Brutal VERA commander infantry idles on Guard, not native AreaGuard"
+    );
+}

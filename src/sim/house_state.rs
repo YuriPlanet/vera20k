@@ -1660,6 +1660,16 @@ impl HouseState {
                 .is_some_and(|tuning| tuning.garrison)
     }
 
+    /// Whether VERA AI's commander owns this house's unit orders and suppresses
+    /// native computer auto-hijacks (`RespondToBaseAttack` and idle `AreaGuard`).
+    pub(crate) fn commander_controls_units(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        self.plays_commander()
+            && self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.commander_control)
+    }
+
     /// VERA improvement: whether VERA AI's commander plays this house
     /// (`Brain=` at its difficulty, docs/en/vera-ai.md): it chooses what the
     /// house's factories build and leads its army, and the house draws none

@@ -395,9 +395,11 @@ const SCOUT_STALE_MOST: u32 = 9000;
 const SCOUT_TRIES: usize = 4;
 /// Cells past the enemy base's farthest known building its watch places lie.
 const SCOUT_BASE_MARGIN: i32 = 10;
+const SCOUT_BASE_MARGIN_SAFE: i32 = 16;
 /// The dearest unit that watches the map, and the fewest units the army has
 /// before one does.
 const WATCH_COST: i32 = 700;
+const WATCH_CHEAP_COST: i32 = 300;
 const WATCH_ARMY: usize = 6;
 /// Gates: the most ways in it finds, how much longer than the shortest a
 /// way in may be, how wide a gate shuts its way for the next search, the
@@ -557,6 +559,7 @@ impl Orders {
                     None | Some(
                         MissionType::Guard
                             | MissionType::AreaGuard
+                            | MissionType::Rescue
                             | MissionType::Sleep
                             | MissionType::Stop
                             | MissionType::None
@@ -1934,7 +1937,7 @@ pub(crate) fn think(
     // Pickets keep watch at the ways in the army does not watch; they leave
     // the army meanwhile.
     let pickets = if tuning.guard {
-        post_pickets(sim, view, profiles, state, orders, &land, home_radius, log)
+        post_pickets(sim, view, profiles, tuning, state, orders, &land, home_radius, log)
     } else {
         state.pickets.clear();
         Vec::new()
@@ -2041,12 +2044,26 @@ pub(crate) fn think(
             let cell = alarm.cell;
             let mut static_defense = Force::default();
             for object in &own_buildings {
-                if distance_sq(object.cell, cell) <= 100
-                    && let Some(profile) = profiles.get(object.type_id)
+                if let Some(profile) = profiles.get(object.type_id)
                     && (object.kind == Kind::Defense
                         || (profile.occupy_fire && !object.cargo.is_empty()))
                 {
-                    static_defense.add_loaded(profiles, object.type_id, object.hp, &object.cargo);
+                    let reach_sq = if tuning.group_forces {
+                        let cargo_range = object
+                            .cargo
+                            .iter()
+                            .filter_map(|&id| profiles.get(id))
+                            .map(|p| p.range)
+                            .max()
+                            .unwrap_or(0);
+                        let reach = profile.range.max(cargo_range) + 1;
+                        reach * reach
+                    } else {
+                        100
+                    };
+                    if distance_sq(object.cell, cell) <= reach_sq {
+                        static_defense.add_loaded(profiles, object.type_id, object.hp, &object.cargo);
+                    }
                 }
             }
             let mut home_force = home_value.clone();
@@ -2092,12 +2109,20 @@ pub(crate) fn think(
             pool.sort_by_key(|unit| (distance_sq(unit.cell, cell), unit.id));
             let mut sent = static_defense.clone();
             let mut chosen: Vec<&Own> = Vec::new();
-            for unit in pool {
+            for &unit in &pool {
                 if ratio(&sent, &alarm.force, profiles) >= i64::from(tuning.defend_percent) {
                     break;
                 }
                 sent.add_loaded(profiles, unit.type_id, unit.hp, &unit.cargo);
                 chosen.push(unit);
+            }
+            if tuning.group_forces
+                && chosen.len() == 1
+                && (alarm.approach.is_some() || alarm.enemies.len() > 1)
+                && let Some(&extra) = pool.get(1)
+            {
+                sent.add_loaded(profiles, extra.type_id, extra.hp, &extra.cargo);
+                chosen.push(extra);
             }
             let noted = frame % 300 < tuning.think_frames.max(1) as u32;
             if let Some((asset, at)) = alarm.approach {
@@ -2106,7 +2131,8 @@ pub(crate) fn think(
                 // it at home.
                 let odds = ratio(&sent, &alarm.force, profiles);
                 let covered = dangers.is_some_and(|dangers| dangers.defended(cell));
-                if odds < i64::from(tuning.defend_percent) || covered {
+                let solo_intercept = tuning.group_forces && chosen.len() == 1;
+                if odds < i64::from(tuning.defend_percent) || covered || solo_intercept {
                     if noted {
                         log.push(format!(
                             "enemy group of {} worth {} heads for its {} at {:?}: not met on its way ({}), its units wait for it",
@@ -2159,7 +2185,7 @@ pub(crate) fn think(
         .filter(|unit| Some(unit.id) != state.scout)
         .collect();
     let hunting = hunt_with_drones(
-        sim, view, memory, profiles, dangers, state, orders, &drones, log,
+        sim, view, memory, profiles, tuning, dangers, state, orders, &drones, log,
     );
     defenders.extend(
         drones
@@ -2275,7 +2301,7 @@ pub(crate) fn think(
         .iter()
         .copied()
         .filter(|unit| !defenders.iter().any(|defender| defender.id == unit.id))
-        .filter(|unit| Some(unit.id) != state.scout)
+        .filter(|unit| tuning.cheap_scout || Some(unit.id) != state.scout)
         .filter(|unit| !boarding.contains(&unit.id))
         .filter(|unit| !dropping.contains(&unit.id))
         .filter(|unit| !crewing.contains(&unit.id))
@@ -2288,37 +2314,66 @@ pub(crate) fn think(
         .filter(|unit| !repairers.contains(&unit.id))
         .collect();
     // Terror drones that hunt nothing keep behind the army (`HoldDrones=`).
-    let (held, main): (Vec<&Own>, Vec<&Own>) = main.into_iter().partition(|unit| {
+    let (held, mut main): (Vec<&Own>, Vec<&Own>) = main.into_iter().partition(|unit| {
         tuning.hold_drones
             && profiles
                 .get(unit.type_id)
                 .is_some_and(|p| p.parasite && !p.naval)
     });
     hold_drones(memory, profiles, state, orders, &held, &main);
-    // Units called away leave the attack.
-    state
-        .wave
-        .retain(|id| main.iter().any(|unit| unit.id == *id));
-    state
-        .relief
-        .retain(|id| main.iter().any(|unit| unit.id == *id));
 
-    // Scouting while no enemy building is known.
-    scout(
-        sim,
-        view,
-        memory,
-        profiles,
-        tuning,
-        state,
-        orders,
-        &land,
-        &enemy_buildings,
-        &unexplored,
-        enemy_home,
-        dangers,
-        log,
-    );
+    if tuning.cheap_scout {
+        // Pick and direct the scout from free units, then remove it from the
+        // main army on the same tick.
+        scout(
+            sim,
+            view,
+            memory,
+            profiles,
+            tuning,
+            state,
+            orders,
+            &main,
+            &enemy_buildings,
+            &unexplored,
+            enemy_home,
+            dangers,
+            log,
+        );
+        main.retain(|unit| Some(unit.id) != state.scout);
+        // Units called away leave the attack.
+        state
+            .wave
+            .retain(|id| main.iter().any(|unit| unit.id == *id));
+        state
+            .relief
+            .retain(|id| main.iter().any(|unit| unit.id == *id));
+    } else {
+        // Units called away leave the attack.
+        state
+            .wave
+            .retain(|id| main.iter().any(|unit| unit.id == *id));
+        state
+            .relief
+            .retain(|id| main.iter().any(|unit| unit.id == *id));
+
+        // Scouting while no enemy building is known.
+        scout(
+            sim,
+            view,
+            memory,
+            profiles,
+            tuning,
+            state,
+            orders,
+            &land,
+            &enemy_buildings,
+            &unexplored,
+            enemy_home,
+            dangers,
+            log,
+        );
+    }
 
     // The land army.
     let main_walkers: Vec<&Own> = main
@@ -3375,7 +3430,15 @@ fn advance(
         if tuning.repulses {
             remember_repulse(sim, state, center, frame, met, log);
         }
-        set_mode(state, Mode::Gather, frame);
+        if tuning.group_forces {
+            set_mode(state, Mode::Retreat, frame);
+            state.retreat_frame = frame;
+            let (back, away) = split_by_rally(sim, profiles, state, &group);
+            orders.move_to(state, &back, state.rally);
+            hold_elsewhere(sim, profiles, state, orders, &away, tuning);
+        } else {
+            set_mode(state, Mode::Gather, frame);
+        }
         return;
     }
     // An attack that breaks nothing near it and comes no closer leaves its
@@ -3516,10 +3579,15 @@ fn advance(
     }
     // Stragglers far behind catch up with the middle; the rest step on.
     let step = state.step;
+    let catchup_sq = if tuning.group_forces {
+        16 * 16
+    } else {
+        25 * 25
+    };
     let (behind, ahead): (Vec<&Own>, Vec<&Own>) = group
         .iter()
         .copied()
-        .partition(|unit| distance_sq(unit.cell, center) > 25 * 25);
+        .partition(|unit| distance_sq(unit.cell, center) > catchup_sq);
     orders.attack_move(state, &behind, center);
     orders.attack_move(state, &ahead, step);
 }
@@ -3722,10 +3790,15 @@ fn find_gates(
 /// Pickets: a cheap armed unit from home keeps watch at each gate the rally
 /// point does not watch, one more each `PICKET_FRAMES`. Returns the units
 /// on watch.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
 fn post_pickets(
     sim: &Simulation,
     view: &View,
     profiles: &Profiles,
+    tuning: &BrainTuning,
     state: &mut ArmyState,
     orders: &mut Orders,
     land: &[&Own],
@@ -3735,6 +3808,16 @@ fn post_pickets(
     let frame = view.frame;
     let gates = state.gates.clone();
     let rally = state.rally;
+    let picket_cost = if tuning.group_forces {
+        WATCH_CHEAP_COST
+    } else {
+        PICKET_COST
+    };
+    let picket_frames = if tuning.group_forces {
+        PICKET_FRAMES * 2
+    } else {
+        PICKET_FRAMES
+    };
     let watched = |gate: (u16, u16)| distance_sq(gate, rally) <= PICKET_SKIP * PICKET_SKIP;
     state.pickets.retain(|(id, gate)| {
         land.iter().any(|unit| unit.id == *id) && gates.contains(gate) && !watched(*gate)
@@ -3743,7 +3826,7 @@ fn post_pickets(
         if watched(gate) || state.pickets.iter().any(|&(_, other)| other == gate) {
             continue;
         }
-        if state.picket_frame != 0 && frame.saturating_sub(state.picket_frame) < PICKET_FRAMES {
+        if state.picket_frame != 0 && frame.saturating_sub(state.picket_frame) < picket_frames {
             break;
         }
         let pick = land
@@ -3758,7 +3841,7 @@ fn post_pickets(
             .filter(|unit| {
                 profiles
                     .get(unit.type_id)
-                    .is_some_and(|p| p.cost <= PICKET_COST && !p.parasite && p.hits_ground())
+                    .is_some_and(|p| p.cost <= picket_cost && !p.parasite && p.hits_ground())
             })
             .filter(|unit| unit_reaches(sim, profiles, unit, gate, 3))
             .min_by_key(|unit| {
@@ -3785,7 +3868,11 @@ fn post_pickets(
                 .and_then(|reach| reach_cell(sim, reach, *gate, 3))
                 .unwrap_or(*gate);
             if distance_sq(unit.cell, cell) > 9 {
-                orders.move_to(state, &[*unit], cell);
+                if tuning.group_forces {
+                    orders.attack_move(state, &[*unit], cell);
+                } else {
+                    orders.move_to(state, &[*unit], cell);
+                }
             }
         }
     }
@@ -3866,9 +3953,11 @@ fn scout_way(
 /// places; and the ground around the enemy base.
 fn watch_places(
     view: &View,
+    memory: &Memory,
     state: &ArmyState,
     buildings: &[(u64, (u16, u16), InternedId)],
     enemy_home: Option<(u16, u16)>,
+    cheap_scout: bool,
 ) -> Vec<((u16, u16), i64)> {
     let mut places: Vec<((u16, u16), i64)> = Vec::new();
     for &gate in &state.gates {
@@ -3884,7 +3973,14 @@ fn watch_places(
     for &start in view.starts.iter().skip(1) {
         places.push((start, 1));
     }
-    if !buildings.is_empty() {
+    let recently_seen_base = cheap_scout
+        && buildings.iter().any(|(id, _, _)| {
+            memory
+                .objects
+                .get(id)
+                .is_some_and(|object| view.frame.saturating_sub(object.seen) < SCOUT_FRESH * 2)
+        });
+    if !buildings.is_empty() && !recently_seen_base {
         let n = buildings.len() as i64;
         let x = buildings
             .iter()
@@ -3897,13 +3993,18 @@ fn watch_places(
             .sum::<i64>()
             / n;
         let middle = (x as u16, y as u16);
+        let margin = if cheap_scout {
+            SCOUT_BASE_MARGIN_SAFE
+        } else {
+            SCOUT_BASE_MARGIN
+        };
         let extent = buildings
             .iter()
             .map(|(_, cell, _)| isqrt(distance_sq(*cell, middle)))
             .max()
             .unwrap_or(0)
             .min(30)
-            + SCOUT_BASE_MARGIN;
+            + margin;
         for (dx, dy) in [
             (10, 0),
             (7, 7),
@@ -4002,6 +4103,12 @@ fn scout(
 ) {
     let frame = view.frame;
     let finding = buildings.is_empty() && !unexplored.is_empty();
+    let alive = state
+        .scout
+        .is_some_and(|id| land.iter().any(|unit| unit.id == id));
+    if tuning.cheap_scout && alive {
+        state.scout_frame = frame.max(1);
+    }
     if !finding && (!tuning.keep_scouting || land.len() < WATCH_ARMY) {
         state.scout = None;
         return;
@@ -4017,52 +4124,133 @@ fn scout(
         }
         state.ore_frame = frame.max(1);
     }
-    let alive = state
-        .scout
-        .is_some_and(|id| land.iter().any(|unit| unit.id == id));
     if !alive {
-        if frame.saturating_sub(state.scout_frame) < tuning.scout_frames as u32
-            && state.scout.is_some()
-        {
-            return;
-        }
-        // The fastest cheap unit: one that reaches a start place not yet
-        // seen while it looks for the enemy, else a cheap one at home that
-        // hunts nothing.
-        let pick = land
-            .iter()
-            .filter(|unit| {
-                !unit.deployed && !state.wave.contains(&unit.id) && unit.cargo.is_empty()
-            })
-            .filter(|unit| {
-                if finding {
-                    unexplored
-                        .iter()
-                        .any(|&cell| unit_reaches(sim, profiles, unit, cell, 5))
-                } else {
-                    profiles
-                        .get(unit.type_id)
-                        .is_some_and(|p| p.cost <= WATCH_COST && !p.parasite)
-                }
-            })
-            .max_by_key(|unit| {
+        if tuning.cheap_scout {
+            state.scout = None;
+            let cooldown = if finding {
+                tuning.scout_frames as u32
+            } else {
+                (tuning.scout_frames as u32).saturating_mul(2)
+            };
+            if state.scout_frame != 0 && frame.saturating_sub(state.scout_frame) < cooldown {
+                return;
+            }
+            let eligible = |unit: &&Own| {
+                !unit.deployed
+                    && !state.wave.contains(&unit.id)
+                    && !state.relief.contains(&unit.id)
+                    && unit.cargo.is_empty()
+            };
+            let cheap_key = |unit: &&Own| {
                 let profile = profiles.get(unit.type_id);
                 let speed = profile.map_or(0, |p| p.speed);
                 let cost = profile.map_or(1000, |p| p.cost);
-                (speed * 100 - cost / 10, std::cmp::Reverse(unit.id))
-            });
-        state.scout = pick.map(|unit| unit.id);
-        state.scout_frame = frame;
-        if let Some(unit) = pick {
-            log.push(format!(
-                "scout {} sent to {}",
-                sim.interner.resolve(unit.type_id),
-                if finding {
-                    "find the enemy"
-                } else {
-                    "watch the map"
-                }
-            ));
+                (
+                    i32::from(speed >= 6),
+                    std::cmp::Reverse(cost),
+                    speed,
+                    std::cmp::Reverse(unit.id),
+                )
+            };
+            let pick = if finding {
+                let reaches_unexplored = |unit: &&Own| {
+                    unexplored
+                        .iter()
+                        .any(|&cell| unit_reaches(sim, profiles, unit, cell, 5))
+                };
+                land.iter()
+                    .filter(|unit| eligible(unit) && reaches_unexplored(unit))
+                    .filter(|unit| {
+                        profiles
+                            .get(unit.type_id)
+                            .is_some_and(|p| p.cost <= WATCH_CHEAP_COST && !p.parasite)
+                    })
+                    .max_by_key(|unit| cheap_key(unit))
+                    .or_else(|| {
+                        if frame > 0 && land.len() < 3 {
+                            return None;
+                        }
+                        land.iter()
+                            .filter(|unit| eligible(unit) && reaches_unexplored(unit))
+                            .filter(|unit| {
+                                profiles.get(unit.type_id).is_some_and(|p| {
+                                    p.cost <= 1000 && !p.flies && !p.parasite
+                                })
+                            })
+                            .max_by_key(|unit| {
+                                let profile = profiles.get(unit.type_id);
+                                let speed = profile.map_or(0, |p| p.speed);
+                                let cost = profile.map_or(1000, |p| p.cost);
+                                (std::cmp::Reverse(cost), speed, std::cmp::Reverse(unit.id))
+                            })
+                    })
+            } else {
+                land.iter()
+                    .filter(|unit| eligible(unit))
+                    .filter(|unit| {
+                        profiles
+                            .get(unit.type_id)
+                            .is_some_and(|p| p.cost <= WATCH_CHEAP_COST && !p.parasite)
+                    })
+                    .max_by_key(|unit| cheap_key(unit))
+            };
+            state.scout = pick.map(|unit| unit.id);
+            if let Some(unit) = pick {
+                state.scout_frame = frame.max(1);
+                log.push(format!(
+                    "scout {} sent to {}",
+                    sim.interner.resolve(unit.type_id),
+                    if finding {
+                        "find the enemy"
+                    } else {
+                        "watch the map"
+                    }
+                ));
+            }
+        } else {
+            if frame.saturating_sub(state.scout_frame) < tuning.scout_frames as u32
+                && state.scout.is_some()
+            {
+                return;
+            }
+            // The fastest cheap unit: one that reaches a start place not yet
+            // seen while it looks for the enemy, else a cheap one at home that
+            // hunts nothing.
+            let pick = land
+                .iter()
+                .filter(|unit| {
+                    !unit.deployed && !state.wave.contains(&unit.id) && unit.cargo.is_empty()
+                })
+                .filter(|unit| {
+                    if finding {
+                        unexplored
+                            .iter()
+                            .any(|&cell| unit_reaches(sim, profiles, unit, cell, 5))
+                    } else {
+                        profiles
+                            .get(unit.type_id)
+                            .is_some_and(|p| p.cost <= WATCH_COST && !p.parasite)
+                    }
+                })
+                .max_by_key(|unit| {
+                    let profile = profiles.get(unit.type_id);
+                    let speed = profile.map_or(0, |p| p.speed);
+                    let cost = profile.map_or(1000, |p| p.cost);
+                    (speed * 100 - cost / 10, std::cmp::Reverse(unit.id))
+                });
+            state.scout = pick.map(|unit| unit.id);
+            state.scout_frame = frame;
+            if let Some(unit) = pick {
+                log.push(format!(
+                    "scout {} sent to {}",
+                    sim.interner.resolve(unit.type_id),
+                    if finding {
+                        "find the enemy"
+                    } else {
+                        "watch the map"
+                    }
+                ));
+            }
         }
     }
     let Some(scout) = state
@@ -4076,31 +4264,56 @@ fn scout(
         _ => Vec::new(),
     };
     let (cell, way) = if finding {
-        let cell = unexplored
-            .iter()
-            .copied()
-            .filter(|&cell| unit_reaches(sim, profiles, scout, cell, 5))
-            .min_by_key(|&cell| distance_sq(cell, scout.cell))
-            .unwrap_or(state.scout_cell);
-        (
-            cell,
-            scout_way(sim, profiles, dangers, &fire, scout, cell).flatten(),
-        )
+        if tuning.cheap_scout {
+            let mut starts: Vec<(u16, u16)> = unexplored
+                .iter()
+                .copied()
+                .filter(|&cell| unit_reaches(sim, profiles, scout, cell, 5))
+                .collect();
+            starts.sort_by_key(|&cell| (distance_sq(cell, scout.cell), cell));
+            let chosen = starts.into_iter().find_map(|cell| {
+                Some((cell, scout_way(sim, profiles, dangers, &fire, scout, cell)?))
+            });
+            let Some((cell, way)) = chosen else {
+                // Every unexplored start is blocked by known fire: wait at rally.
+                orders.move_to(state, &[scout], state.rally);
+                return;
+            };
+            (cell, way)
+        } else {
+            let cell = unexplored
+                .iter()
+                .copied()
+                .filter(|&cell| unit_reaches(sim, profiles, scout, cell, 5))
+                .min_by_key(|&cell| distance_sq(cell, scout.cell))
+                .unwrap_or(state.scout_cell);
+            (
+                cell,
+                scout_way(sim, profiles, dangers, &fire, scout, cell).flatten(),
+            )
+        }
     } else {
-        let mut scored: Vec<(i64, (u16, u16))> = watch_places(view, state, buildings, enemy_home)
-            .into_iter()
-            .filter(|&(cell, _)| unit_reaches(sim, profiles, scout, cell, 4))
-            .filter_map(|(cell, weight)| {
-                let seen = memory.seen_frame(cell);
-                let stale = i64::from(frame.saturating_sub(seen).min(SCOUT_STALE_MOST));
-                if seen > 0 && stale < i64::from(SCOUT_FRESH) {
-                    return None;
-                }
-                let distance = i64::from(isqrt(distance_sq(scout.cell, cell)));
-                let keep = if cell == state.scout_cell { 2 } else { 1 };
-                Some((weight * stale * keep / (distance + 20), cell))
-            })
-            .collect();
+        let mut scored: Vec<(i64, (u16, u16))> = watch_places(
+            view,
+            memory,
+            state,
+            buildings,
+            enemy_home,
+            tuning.cheap_scout,
+        )
+        .into_iter()
+        .filter(|&(cell, _)| unit_reaches(sim, profiles, scout, cell, 4))
+        .filter_map(|(cell, weight)| {
+            let seen = memory.seen_frame(cell);
+            let stale = i64::from(frame.saturating_sub(seen).min(SCOUT_STALE_MOST));
+            if seen > 0 && stale < i64::from(SCOUT_FRESH) {
+                return None;
+            }
+            let distance = i64::from(isqrt(distance_sq(scout.cell, cell)));
+            let keep = if cell == state.scout_cell { 2 } else { 1 };
+            Some((weight * stale * keep / (distance + 20), cell))
+        })
+        .collect();
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         let chosen = scored.iter().take(SCOUT_TRIES).find_map(|&(_, cell)| {
             Some((cell, scout_way(sim, profiles, dangers, &fire, scout, cell)?))

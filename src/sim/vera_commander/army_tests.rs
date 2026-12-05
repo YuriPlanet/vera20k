@@ -271,3 +271,407 @@ fn scouting_learns_ore_and_depletion_only_inside_current_sight() {
     view.sight.add_source(field, 9);
     assert!(ore_fields(&view, &known, |_| false).is_empty());
 }
+
+#[test]
+fn strike_air_batches_two_aircraft_instead_of_staggering_one_by_one() {
+    use crate::map::entities::EntityCategory;
+    use crate::rules::ini_parser::IniFile;
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[AircraftTypes]\n0=JET\n[VehicleTypes]\n0=TANK\n[Warheads]\n0=AP\n\
+         [JET]\nStrength=200\nAmmo=3\nAirportBound=yes\nSpeed=12\nPrimary=Rocket\n\
+         [TANK]\nStrength=300\nCost=800\nSpeed=6\nArmor=heavy\nPrimary=Rocket\n\
+         [Rocket]\nDamage=100\nROF=30\nRange=7\nWarhead=AP\nProjectile=MISSILE\n\
+         [MISSILE]\nAG=yes\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = Simulation::with_seed(5);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(&sim.interner, &rules);
+    let ready_jet = Own {
+        type_id: sim.interner.get("JET").unwrap(),
+        kind: Kind::Air,
+        hp: 200,
+        category: EntityCategory::Aircraft,
+        ammo_full: true,
+        airborne: false,
+        ..engineer_at(1, (10, 10))
+    };
+    let reloading_jet = Own {
+        ammo_full: false,
+        ..ready_jet.clone()
+    };
+    let second_ready = Own {
+        id: 2,
+        ..ready_jet.clone()
+    };
+    let contact = Seen {
+        id: 10,
+        owner: sim.intern("Enemy"),
+        type_id: sim.interner.get("TANK").unwrap(),
+        kind: Kind::Vehicle,
+        cell: (30, 30),
+        hp: 300,
+        on_bridge: false,
+        cargo: Vec::new(),
+    };
+    let mut view = huts_view(130, vec![ready_jet.clone(), reloading_jet.clone()], Vec::new());
+    view.seen.push(contact);
+    let memory = Memory::default();
+
+    // GroupForces=yes waits when only 1 of 2 jets is ready.
+    let mut orders = Orders::new(view.owner, 130, 130);
+    strike_air(
+        &sim,
+        &rules,
+        &view,
+        &memory,
+        &profiles,
+        &BrainTuning::default(),
+        &mut ArmyState::default(),
+        &mut orders,
+        &[&ready_jet, &reloading_jet],
+        &[],
+        &mut Vec::new(),
+    );
+    assert!(orders.groups.is_empty());
+
+    // Once both are ready, both launch together.
+    let mut orders = Orders::new(view.owner, 130, 130);
+    strike_air(
+        &sim,
+        &rules,
+        &view,
+        &memory,
+        &profiles,
+        &BrainTuning::default(),
+        &mut ArmyState::default(),
+        &mut orders,
+        &[&ready_jet, &second_ready],
+        &[],
+        &mut Vec::new(),
+    );
+    assert_eq!(orders.groups.len(), 1);
+    assert_eq!(orders.groups[0].len(), 2);
+
+    // GroupForces=no preserves legacy 1-of-2 staggered launch.
+    let legacy = BrainTuning {
+        group_forces: false,
+        ..BrainTuning::default()
+    };
+    let mut orders = Orders::new(view.owner, 130, 130);
+    strike_air(
+        &sim,
+        &rules,
+        &view,
+        &memory,
+        &profiles,
+        &legacy,
+        &mut ArmyState::default(),
+        &mut orders,
+        &[&ready_jet, &reloading_jet],
+        &[],
+        &mut Vec::new(),
+    );
+    assert_eq!(orders.groups.len(), 1);
+    assert_eq!(orders.groups[0].len(), 1);
+}
+
+#[test]
+fn cheap_scout_refuses_tanks_for_watching_and_keeps_post_death_cooldown() {
+    use crate::map::entities::EntityCategory;
+    use crate::rules::ini_parser::IniFile;
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=MTNK\n[InfantryTypes]\n0=E1\n1=ADOG\n[BuildingTypes]\n0=POWR\n[Warheads]\n0=AP\n\
+         [MTNK]\nStrength=300\nCost=700\nSpeed=7\nPrimary=Gun\n\
+         [E1]\nStrength=125\nCost=200\nSpeed=4\nPrimary=Gun\n\
+         [ADOG]\nStrength=100\nCost=200\nSpeed=8\nPrimary=Gun\n\
+         [POWR]\nStrength=500\nCost=800\n\
+         [Gun]\nDamage=25\nROF=30\nRange=5\nWarhead=AP\nProjectile=BULLET\n\
+         [BULLET]\nAG=yes\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = Simulation::with_seed(9);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(&sim.interner, &rules);
+    let mtnk = sim.interner.get("MTNK").unwrap();
+    let e1 = sim.interner.get("E1").unwrap();
+    let adog = sim.interner.get("ADOG").unwrap();
+    let powr = sim.interner.get("POWR").unwrap();
+    let tuning = BrainTuning::default();
+    let buildings = vec![(99, (120, 120), powr)];
+    let memory = Memory::default();
+
+    let make_unit = |id: u64, type_id: InternedId, kind: Kind, category: EntityCategory| Own {
+        type_id,
+        kind,
+        category,
+        ..engineer_at(id, (20, 20))
+    };
+
+    // 6 tanks only: CheapScout must NOT send a 700-credit tank to watch the map.
+    let tanks: Vec<Own> = (1..=6)
+        .map(|id| make_unit(id, mtnk, Kind::Vehicle, EntityCategory::Unit))
+        .collect();
+    let tank_refs: Vec<&Own> = tanks.iter().collect();
+    let mut state = ArmyState {
+        rally: (20, 20),
+        ..ArmyState::default()
+    };
+    let view = huts_view(1000, tanks.clone(), Vec::new());
+    let mut orders = Orders::new(view.owner, 1000, 1000);
+    scout(
+        &sim,
+        &view,
+        &memory,
+        &profiles,
+        &tuning,
+        &mut state,
+        &mut orders,
+        &tank_refs,
+        &buildings,
+        &[],
+        Some((120, 120)),
+        None,
+        &mut Vec::new(),
+    );
+    assert_eq!(state.scout, None);
+
+    // 5 tanks + 1 GI + 1 Dog: picks the fast cheap Dog (cost 200, speed 8).
+    let gi = make_unit(10, e1, Kind::Infantry, EntityCategory::Infantry);
+    let dog = make_unit(11, adog, Kind::Infantry, EntityCategory::Infantry);
+    let mut mixed: Vec<Own> = tanks.iter().take(5).cloned().collect();
+    mixed.push(gi.clone());
+    mixed.push(dog.clone());
+    let mixed_refs: Vec<&Own> = mixed.iter().collect();
+    let view = huts_view(1000, mixed.clone(), Vec::new());
+    let mut orders = Orders::new(view.owner, 1000, 1000);
+    scout(
+        &sim,
+        &view,
+        &memory,
+        &profiles,
+        &tuning,
+        &mut state,
+        &mut orders,
+        &mixed_refs,
+        &buildings,
+        &[],
+        Some((120, 120)),
+        None,
+        &mut Vec::new(),
+    );
+    assert_eq!(state.scout, Some(11));
+    assert_eq!(state.scout_frame, 1000);
+
+    // Alive at frame 2500: refreshes scout_frame to 2500 (so cooldown counts from death).
+    let view = huts_view(2500, mixed.clone(), Vec::new());
+    let mut orders = Orders::new(view.owner, 2500, 2500);
+    scout(
+        &sim,
+        &view,
+        &memory,
+        &profiles,
+        &tuning,
+        &mut state,
+        &mut orders,
+        &mixed_refs,
+        &buildings,
+        &[],
+        Some((120, 120)),
+        None,
+        &mut Vec::new(),
+    );
+    assert_eq!(state.scout, Some(11));
+    assert_eq!(state.scout_frame, 2500);
+
+    // Dog dies AND army dips below WATCH_ARMY (5 units) at frame 2530.
+    let small: Vec<Own> = tanks.iter().take(5).cloned().collect();
+    let small_refs: Vec<&Own> = small.iter().collect();
+    let view = huts_view(2530, small.clone(), Vec::new());
+    let mut orders = Orders::new(view.owner, 2530, 2530);
+    scout(
+        &sim,
+        &view,
+        &memory,
+        &profiles,
+        &tuning,
+        &mut state,
+        &mut orders,
+        &small_refs,
+        &buildings,
+        &[],
+        Some((120, 120)),
+        None,
+        &mut Vec::new(),
+    );
+    assert_eq!(state.scout, None);
+    assert_eq!(state.scout_frame, 2500);
+
+    // Army returns to 6 units (5 tanks + GI) at frame 2600: still inside 2*ScoutFrames (1800) post-death cooldown!
+    let mut regrown: Vec<Own> = tanks.iter().take(5).cloned().collect();
+    regrown.push(gi);
+    let regrown_refs: Vec<&Own> = regrown.iter().collect();
+    let view = huts_view(2600, regrown.clone(), Vec::new());
+    let mut orders = Orders::new(view.owner, 2600, 2600);
+    scout(
+        &sim,
+        &view,
+        &memory,
+        &profiles,
+        &tuning,
+        &mut state,
+        &mut orders,
+        &regrown_refs,
+        &buildings,
+        &[],
+        Some((120, 120)),
+        None,
+        &mut Vec::new(),
+    );
+    assert_eq!(state.scout, None);
+
+    // After full post-death cooldown (2500 + 1800 = 4300), GI is dispatched.
+    let view = huts_view(4300, regrown.clone(), Vec::new());
+    let mut orders = Orders::new(view.owner, 4300, 4300);
+    scout(
+        &sim,
+        &view,
+        &memory,
+        &profiles,
+        &tuning,
+        &mut state,
+        &mut orders,
+        &regrown_refs,
+        &buildings,
+        &[],
+        Some((120, 120)),
+        None,
+        &mut Vec::new(),
+    );
+    assert_eq!(state.scout, Some(10));
+}
+
+#[test]
+fn cheap_scout_holds_at_rally_when_finding_route_is_lethal() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [InfantryTypes]\n0=E1\n[BuildingTypes]\n0=TOWER\n[Warheads]\n0=AP\n\
+         [E1]\nStrength=100\nCost=200\nSpeed=4\nPrimary=Gun\n\
+         [TOWER]\nStrength=500\nCost=1000\nIsBaseDefense=yes\nPrimary=Laser\n\
+         [Gun]\nDamage=10\nROF=30\nRange=4\nWarhead=AP\nProjectile=BULLET\n\
+         [Laser]\nDamage=500\nROF=10\nRange=12\nWarhead=AP\nProjectile=BULLET\n\
+         [BULLET]\nAG=yes\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 11, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(&sim.interner, &rules);
+    let e1 = sim.interner.get("E1").unwrap();
+    let tower = sim.interner.get("TOWER").unwrap();
+    let gi = Own {
+        type_id: e1,
+        kind: Kind::Infantry,
+        hp: 100,
+        category: EntityCategory::Infantry,
+        ..engineer_at(1, (10, 10))
+    };
+    let mut view = huts_view(100, vec![gi.clone()], Vec::new());
+    view.map_size = (64, 64);
+    let mut memory = Memory::default();
+    // Lethal defense sitting directly on the unexplored start (40, 40).
+    memory.objects.insert(
+        50,
+        super::super::view::Remembered {
+            owner: sim.intern("Enemy"),
+            type_id: tower,
+            cell: (40, 40),
+            hp: 500,
+            seen: 90,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    let dangers = Dangers::new(&view, &memory, &profiles, &[]);
+    let mut state = ArmyState {
+        rally: (12, 12),
+        ..ArmyState::default()
+    };
+    let mut orders = Orders::new(view.owner, 100, 100);
+    scout(
+        &sim,
+        &view,
+        &memory,
+        &profiles,
+        &BrainTuning::default(),
+        &mut state,
+        &mut orders,
+        &[&gi],
+        &[],
+        &[(40, 40)],
+        Some((40, 40)),
+        Some(&dangers),
+        &mut Vec::new(),
+    );
+    assert_eq!(state.scout, Some(1));
+    // Scout holds at rally (12, 12) instead of driving into the lethal tower at (40, 40).
+    assert!(
+        matches!(
+            orders.groups.first().and_then(|g| g.first()).map(|e| &e.payload),
+            Some(Command::Move {
+                entity_id: 1,
+                target_rx: 12,
+                target_ry: 12,
+            })
+        ),
+        "expected Move to rally (12, 12), got {:?}",
+        orders.groups
+    );
+
+    // Legacy CheapScout=no falls back to a straight-line move into (40, 40).
+    let legacy = BrainTuning {
+        cheap_scout: false,
+        ..BrainTuning::default()
+    };
+    let mut legacy_state = ArmyState {
+        rally: (12, 12),
+        ..ArmyState::default()
+    };
+    let mut legacy_orders = Orders::new(view.owner, 100, 100);
+    scout(
+        &sim,
+        &view,
+        &memory,
+        &profiles,
+        &legacy,
+        &mut legacy_state,
+        &mut legacy_orders,
+        &[&gi],
+        &[],
+        &[(40, 40)],
+        Some((40, 40)),
+        Some(&dangers),
+        &mut Vec::new(),
+    );
+    assert!(
+        matches!(
+            legacy_orders
+                .groups
+                .first()
+                .and_then(|g| g.first())
+                .map(|e| &e.payload),
+            Some(Command::Move {
+                entity_id: 1,
+                target_rx: 40,
+                target_ry: 40,
+            })
+        ),
+        "legacy CheapScout=no should preserve straight-line move to (40, 40), got {:?}",
+        legacy_orders.groups
+    );
+}
