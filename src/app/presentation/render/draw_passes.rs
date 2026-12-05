@@ -84,6 +84,9 @@ pub(super) struct DrawPassData<'a> {
     /// `SidebarInstances::smooth_chrome` and `smooth_command_bar`.
     pub smooth_chrome: bool,
     pub smooth_command_bar: bool,
+    /// The sheet of each run of the `module_field_sheets` stream: the
+    /// picture files over the battlefield (`ui_modules::field`).
+    pub module_field_sheets: &'a [(u16, std::ops::Range<u32>)],
 }
 
 /// Draw the sidebar into its own surface, as gamemd draws `g_SidebarSurface`
@@ -1254,10 +1257,35 @@ pub(super) fn dispatch_draw_passes(
         for (texture, key) in [
             (white, "module_field_fill"),
             (pictures, "module_field_art"),
-            (Some(renderer.bit_font.atlas()), "module_field_text"),
         ] {
             draw_pooled_ui_passthrough(&mut pass, &renderer.batch_renderer, pool, texture, key);
         }
+        // The picture files, each run from its sheet.
+        if let (Some(ui), Some((buffer, _))) = (
+            match_state.ui_modules.as_ref(),
+            pool.get("module_field_sheets"),
+        ) {
+            let batch = &renderer.batch_renderer;
+            for (sheet, run) in data.module_field_sheets {
+                if let Some(texture) = ui.picture_sheet(*sheet) {
+                    batch.draw_passthrough_range_bound(
+                        &mut pass,
+                        texture,
+                        buffer,
+                        batch.ui_camera_bind_group(),
+                        run.start,
+                        run.len() as u32,
+                    );
+                }
+            }
+        }
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            Some(renderer.bit_font.atlas()),
+            "module_field_text",
+        );
     }
 
     // TacticalDraw6D4B25->6D4E20 is its last battlefield draw: centred

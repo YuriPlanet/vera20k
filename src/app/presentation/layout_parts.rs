@@ -147,6 +147,10 @@ pub(crate) struct Placed {
     /// A button's picture now, when its `Art=` file was found: frame 0, or
     /// frame 1 while the button is held down.
     pub picture: Option<SidebarChromeEntry>,
+    /// The picture sheet `picture` is on, for a picture file a client node
+    /// names (`render::ui_pictures`); `None`: the named pictures' or the
+    /// layout's atlas.
+    pub sheet: Option<u16>,
     /// Whether the button is held down.
     pub pressed: bool,
     /// Whether the pointer is over the button (a client module's or a map
@@ -388,6 +392,7 @@ pub(crate) fn placed(
                 text,
                 button,
                 picture,
+                sheet: None,
                 pressed,
                 hovered: false,
                 group: matches!(
@@ -695,6 +700,7 @@ impl PartsHud {
                         uv_origin: picture.uv_origin,
                         uv_size: picture.uv_size,
                         pixel_size: picture.pixel_size,
+                        sheet: part.sheet,
                     }),
                     tint: shade,
                     ..Default::default()
@@ -891,6 +897,7 @@ mod tests {
             text: "aaaa".to_owned(),
             button,
             picture: None,
+            sheet: None,
             pressed,
             hovered: false,
             group: false,

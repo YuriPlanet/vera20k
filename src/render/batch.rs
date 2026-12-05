@@ -2633,7 +2633,48 @@ impl BatchRenderer {
             wgpu::util::TextureDataOrder::LayerMajor,
             rgba_data,
         );
+        let batch_tex = self.updatable_batch_texture(device, &texture, width, height, filter);
+        (texture, batch_tex)
+    }
 
+    /// [`Self::create_updatable_texture`] with every texel transparent black
+    /// (wgpu clears a new texture), for a host that writes its parts as they
+    /// come (`render::ui_pictures`) and would otherwise allocate the whole
+    /// picture only to upload zeros.
+    pub(crate) fn create_blank_updatable_texture(
+        &self,
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        filter: wgpu::FilterMode,
+    ) -> (wgpu::Texture, BatchTexture) {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Updatable Batch Texture"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let batch_tex = self.updatable_batch_texture(device, &texture, width, height, filter);
+        (texture, batch_tex)
+    }
+
+    /// The draw binding of an updatable RGBA `texture`, sampled by `filter`.
+    fn updatable_batch_texture(
+        &self,
+        device: &wgpu::Device,
+        texture: &wgpu::Texture,
+        width: u32,
+        height: u32,
+        filter: wgpu::FilterMode,
+    ) -> BatchTexture {
         let view: wgpu::TextureView = texture.create_view(&Default::default());
         let sampler: wgpu::Sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Updatable Batch Sampler"),
@@ -2669,14 +2710,13 @@ impl BatchRenderer {
             ],
         });
 
-        let batch_tex = BatchTexture {
+        BatchTexture {
             bind_group,
             view,
             source_indices: self.default_source_indices.clone(),
             width,
             height,
-        };
-        (texture, batch_tex)
+        }
     }
 
     /// Draw instances using the overlay pipeline (LessEqual, depth write ON).

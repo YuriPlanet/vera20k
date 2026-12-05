@@ -264,6 +264,9 @@ pub(crate) struct UiModules {
     /// The pictures the tree's nodes name, found as they are named
     /// ([`paint`]).
     art: crate::render::sidebar_chrome::NamedPictures,
+    /// The picture files (PNG, APNG, WebP) they name instead, drawn as the
+    /// files show them ([`paint`]).
+    pictures: crate::render::ui_pictures::UiPictures,
     /// The status templates over the battlefield ([`status`]).
     pub(crate) status: status::ModuleStatus,
     /// The decorations' revision the frames' local looks were last made
@@ -298,6 +301,7 @@ impl UiModules {
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     pub(crate) fn forget_art(&mut self) {
         self.art = Default::default();
+        self.pictures.forget();
     }
 
     /// What a module's `ItemTooltips` on cameo grid `grid` adds to type
@@ -315,6 +319,11 @@ impl UiModules {
         self.art.texture()
     }
 
+    /// Picture sheet `sheet`'s texture (`render::ui_pictures`).
+    pub(crate) fn picture_sheet(&self, sheet: u16) -> Option<&crate::render::batch::BatchTexture> {
+        self.pictures.sheet(sheet)
+    }
+
     fn new(map_ui: MapUi) -> Self {
         Self {
             slots: Vec::new(),
@@ -322,6 +331,7 @@ impl UiModules {
             tree: UiTree::new(),
             huds: paint::ModuleHuds::default(),
             art: Default::default(),
+            pictures: Default::default(),
             status: status::ModuleStatus::default(),
             published_looks: None,
             local: LocalState::new(),

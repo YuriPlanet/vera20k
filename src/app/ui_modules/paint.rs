@@ -53,6 +53,7 @@ use crate::render::batch::{InstanceBufferPool, RecordedUploads};
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::sidebar_chrome::{LayoutArt, PictureSource, SidebarChromeEntry};
+use crate::render::ui_pictures::{UiPictures, is_picture_name};
 use crate::ui::added_parts::{Holder, TextValue};
 
 use super::UiModules;
@@ -117,13 +118,19 @@ impl ModuleHuds {
     }
 }
 
+/// A node's picture as drawn: its part of the texture it is on, and that
+/// texture: a picture sheet's number (`render::ui_pictures`), or `None` for
+/// the named pictures' (`NamedPictures`).
+type NodePicture = (SidebarChromeEntry, Option<u16>);
+
 /// What the layout measures with this frame: the match's font, the
-/// string table, the named pictures and the values a map's text parts
-/// show.
+/// string table, the named pictures, the picture files and the values a
+/// map's text parts show.
 struct FrameMeasure<'a> {
     font: &'a BitFont,
     csf: Option<&'a CsfFile>,
     art: Option<&'a LayoutArt<SidebarChromeEntry>>,
+    pictures: Option<&'a UiPictures>,
     /// Each [`TextValue::ALL`]'s text, in that order, when a part shows
     /// one.
     values: Option<&'a [String]>,
@@ -138,6 +145,10 @@ impl Measure for FrameMeasure<'_> {
     }
 
     fn art(&self, art: &str) -> Option<(i32, i32)> {
+        if is_picture_name(art) {
+            let [width, height] = self.pictures?.size(art)?;
+            return Some((width as i32, height as i32));
+        }
         let [up, _] = self.art?.frames(art)?;
         Some((up.pixel_size[0] as i32, up.pixel_size[1] as i32))
     }
@@ -213,8 +224,8 @@ pub(crate) fn build(state: &mut AppState) {
     let Some(ui) = ui_modules.as_mut() else {
         return;
     };
-    // The pictures named since the last frame, drawn as the side's sidebar
-    // draws its own.
+    // The pictures named since the last frame: a picture file as the file
+    // shows it, any other as the side's sidebar draws its own.
     let source = match_presentation.sidebar_chrome.as_ref().and_then(|set| {
         let resolved = set.resolve_side(side)?;
         Some(PictureSource {
@@ -222,33 +233,48 @@ pub(crate) fn build(state: &mut AppState) {
             ares: set.ares(),
         })
     });
-    if let (Some(source), Some(assets)) = (source, process_assets.manager()) {
-        ui.art.ask(
-            &renderer.gpu,
-            &renderer.batch_renderer,
-            assets,
-            source,
-            ui.tree
-                .take_named_art()
-                .into_iter()
-                .chain(ui.status.take_new_art()),
-        );
+    let (files, named): (Vec<String>, Vec<String>) = ui
+        .tree
+        .take_named_art()
+        .into_iter()
+        .chain(ui.status.take_new_art())
+        .partition(|name| is_picture_name(name));
+    if let Some(assets) = process_assets.manager() {
+        if !files.is_empty() {
+            ui.pictures
+                .ask(&renderer.gpu, &renderer.batch_renderer, assets, files);
+        }
+        if let Some(source) = source {
+            ui.art.ask(
+                &renderer.gpu,
+                &renderer.batch_renderer,
+                assets,
+                source,
+                named,
+            );
+        }
     }
     let art = Some(ui.art.art());
+    let pictures = Some(&ui.pictures);
     let font = &renderer.bit_font;
     let csf = strings.table();
     let measure = FrameMeasure {
         font,
         csf,
         art,
+        pictures,
         values: values.as_ref().map(|values| values.as_slice()),
     };
     ui.tree
         .layout(match_presentation.dialog_ui.gui_mut(), screen, &measure);
     let gui = match_presentation.dialog_ui.gui();
-    let picture = |name: &str, pressed: bool| {
+    let picture = |name: &str, pressed: bool| -> Option<NodePicture> {
+        if is_picture_name(name) {
+            let part = pictures?.picture(name)?;
+            return Some((part.entry, Some(part.sheet)));
+        }
         art?.frames(name)
-            .map(|frames| *frames[usize::from(pressed)])
+            .map(|frames| (*frames[usize::from(pressed)], None))
     };
     for layer in ModuleLayer::ALL {
         let parts = placed_nodes(
@@ -271,7 +297,7 @@ fn placed_nodes(
     tree: &UiTree,
     layer: Layer,
     label: impl Fn(&str) -> String,
-    picture: impl Fn(&str, bool) -> Option<SidebarChromeEntry>,
+    picture: impl Fn(&str, bool) -> Option<NodePicture>,
 ) -> Vec<Placed> {
     let mut parts = Vec::new();
     for &root in gui.roots(layer) {
@@ -290,7 +316,7 @@ fn node_part(
     tree: &UiTree,
     node: NodeId,
     label: &impl Fn(&str) -> String,
-    picture: &impl Fn(&str, bool) -> Option<SidebarChromeEntry>,
+    picture: &impl Fn(&str, bool) -> Option<NodePicture>,
 ) -> Option<Placed> {
     let kind = gui.tree().kind(node).ok()?;
     let rect = gui.tree().screen_rect(node).ok()?;
@@ -303,12 +329,17 @@ fn node_part(
             .filter(|name| !name.is_empty())
             .and_then(|name| picture(name, pressed))
     };
+    let show = |part: &mut Placed, found: Option<NodePicture>| {
+        part.picture = found.map(|(entry, _)| entry);
+        part.sheet = found.and_then(|(_, sheet)| sheet);
+    };
     let mut part = Placed {
         holder: Holder::Field,
         rect: [rect.x, rect.y, rect.w, rect.h],
         text: String::new(),
         button: false,
         picture: None,
+        sheet: None,
         pressed: false,
         hovered: false,
         group: false,
@@ -335,9 +366,10 @@ fn node_part(
             part.pressed = look.pressed && !part.disabled;
             part.hovered = look.hovered && !part.disabled;
             part.text = label(text(Prop::Label).unwrap_or_default());
-            part.picture = art(part.pressed);
+            let found = art(part.pressed);
+            show(&mut part, found);
         }
-        NodeKind::Image => part.picture = art(false),
+        NodeKind::Image => show(&mut part, art(false)),
         NodeKind::Bar => {
             part.fill = Some(match gui.get(node, Prop::Fill) {
                 Ok(Some(Value::Int(fill))) => (*fill).clamp(0, 100),
@@ -390,7 +422,7 @@ pub(crate) fn upload(ui: &UiModules, pool: &mut RecordedUploads<'_>) {
 
 /// Draws `layer` into `pass` at the frame's pixels, its runs in their
 /// order: the boxes in one white texel, the text from the font's atlas,
-/// the pictures from the named pictures' texture.
+/// the pictures from the named pictures' texture or their picture sheet.
 pub(crate) fn draw<'a>(
     pass: &mut wgpu::RenderPass<'a>,
     renderer: &'a RendererState,
@@ -416,6 +448,7 @@ pub(crate) fn draw<'a>(
             Material::Solid => solid,
             Material::Glyphs => Some(renderer.bit_font.atlas()),
             Material::Pictures => pictures,
+            Material::Sheet(sheet) => ui.pictures.sheet(*sheet),
             // A layout part's paint has no shell skin.
             Material::Controls
             | Material::Side
@@ -488,6 +521,7 @@ mod tests {
             font: &font,
             csf: Some(&csf),
             art: None,
+            pictures: None,
             values: Some(&values),
         };
         let map = IniFile::from_str(
@@ -583,6 +617,7 @@ mod tests {
             font: &font,
             csf: None,
             art: None,
+            pictures: None,
             values: None,
         };
         let (buy, _) = tree
@@ -606,11 +641,14 @@ mod tests {
         .unwrap();
         tree.layout(&mut gui, Rect::new(0, 0, 800, 600), &measure);
         let frame = |name: &str, pressed: bool| {
-            (name == "buy.shp").then_some(SidebarChromeEntry {
-                uv_origin: [0.0, if pressed { 0.5 } else { 0.0 }],
-                uv_size: [1.0, 0.5],
-                pixel_size: [40.0, 20.0],
-            })
+            (name == "buy.shp").then_some((
+                SidebarChromeEntry {
+                    uv_origin: [0.0, if pressed { 0.5 } else { 0.0 }],
+                    uv_size: [1.0, 0.5],
+                    pixel_size: [40.0, 20.0],
+                },
+                None,
+            ))
         };
         let looks = |tree: &UiTree, gui: &Gui| {
             let parts = placed_nodes(gui, tree, Layer::Panels, |label| label.to_owned(), frame);
@@ -654,6 +692,7 @@ mod tests {
             font: &font,
             csf: None,
             art: None,
+            pictures: None,
             values: None,
         };
         let create = |tree: &mut UiTree, gui: &mut Gui, kind: i32, init: &[NodeInit]| {
@@ -676,11 +715,14 @@ mod tests {
             .unwrap();
         tree.layout(&mut gui, Rect::new(0, 0, 800, 600), &measure);
         let plate = |name: &str, _: bool| {
-            (name == "plate.pcx").then_some(SidebarChromeEntry {
-                uv_origin: [0.0; 2],
-                uv_size: [1.0; 2],
-                pixel_size: [40.0, 20.0],
-            })
+            (name == "plate.pcx").then_some((
+                SidebarChromeEntry {
+                    uv_origin: [0.0; 2],
+                    uv_size: [1.0; 2],
+                    pixel_size: [40.0, 20.0],
+                },
+                None,
+            ))
         };
         let paint = |tree: &UiTree, gui: &Gui| {
             let parts = placed_nodes(gui, tree, Layer::Panels, |label| label.to_owned(), plate);
@@ -731,6 +773,59 @@ mod tests {
         );
     }
 
+    /// A picture file a module names is measured at its own size and drawn
+    /// from its sheet as it is: no tint on an image, whose run samples the
+    /// sheet's texture; a button over it keeps its looks.
+    #[test]
+    fn a_module_picture_file_draws_from_its_sheet() {
+        use crate::render::ui_pictures::{SheetPart, UiPictures};
+        let (mut gui, mut tree, font) = (Gui::new(256), UiTree::new(), font());
+        let part = SheetPart {
+            sheet: 3,
+            entry: SidebarChromeEntry {
+                uv_origin: [0.25, 0.0],
+                uv_size: [0.5, 0.25],
+                pixel_size: [40.0, 20.0],
+            },
+        };
+        let pictures = UiPictures::with_known(&[("window.png", part)]);
+        let measure = FrameMeasure {
+            font: &font,
+            csf: None,
+            art: None,
+            pictures: Some(&pictures),
+            values: None,
+        };
+        let create = |tree: &mut UiTree, gui: &mut Gui, kind: i32| {
+            let (node, _) = tree
+                .create(gui, Source::Mod, MapUi::Overlay, kind, 0, &[])
+                .unwrap();
+            tree.set_bytes(gui, Source::Mod, MapUi::Overlay, node, prop("Art"), b"Window.PNG")
+                .unwrap();
+            node
+        };
+        create(&mut tree, &mut gui, node_kind::IMAGE);
+        assert_eq!(tree.take_named_art(), ["Window.PNG"]);
+        tree.layout(&mut gui, Rect::new(0, 0, 800, 600), &measure);
+        let picture = |name: &str, _: bool| {
+            let part = pictures.picture(name)?;
+            Some((part.entry, Some(part.sheet)))
+        };
+        let parts = placed_nodes(&gui, &tree, Layer::Panels, |label| label.to_owned(), picture);
+        let [image] = &parts[..] else {
+            panic!("one image: {parts:?}");
+        };
+        assert_eq!((image.rect[2], image.rect[3]), (40, 20), "its own size");
+        assert_eq!(image.sheet, Some(3));
+        let mut hud = PartsHud::new(Holder::Field);
+        let paint = hud.paint(&parts, [0.5; 3], [0.0; 2], &font);
+        assert_eq!(paint.runs(), [(Material::Sheet(3), 0..1)]);
+        let quad = paint.instances()[0];
+        assert_eq!(quad.tint, [1.0; 3], "drawn as the file is");
+        assert_eq!((quad.uv_origin, quad.uv_size), ([0.25, 0.0], [0.5, 0.25]));
+        assert_eq!(quad.size, [40.0, 20.0]);
+    }
+
     /// The layers' revision moves with a module's write, a new node, a
     /// removed one and a layout that moved a node, and holds still
     /// otherwise, the chrome's changes included.
@@ -741,6 +836,7 @@ mod tests {
             font: &font,
             csf: None,
             art: None,
+            pictures: None,
             values: None,
         };
         let screen = Rect::new(0, 0, 800, 600);
