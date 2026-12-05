@@ -4918,6 +4918,6 @@ mod techno_constructor_tests;
 #[path = "failed_yard_repack_tests.rs"]
 mod failed_yard_repack_tests;
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world_t_z))]
 #[path = "failed_undeploy_defeat_tests.rs"]
 mod failed_undeploy_defeat_tests;
