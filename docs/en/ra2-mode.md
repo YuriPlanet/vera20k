@@ -17,6 +17,10 @@ A new profile starts in Yuri's Revenge.
   rules are `rules.ini`, `art.ini`, `ai.ini` and the theater INIs without `md`,
   whatever `config.toml`'s `[ini]` says. Its text is `ra2.csf`, with
   `ra2md.csf` for labels it lacks, and its subtitles `subtitle.txt`.
+  When RA2 needs YR artwork, VERA reads updated sprites, PCX images and
+  palettes from the installed YR 1.001 patch (`expandmd01.mix`) before the
+  older YR copies. This includes the oil derrick on New Urban maps. RA2's
+  own artwork and art supplied by a selected mod keep priority.
 - **Menus.** The campaign menu shows Red Alert 2's three emblems: Allied, Boot
   Camp and Soviet. Play Movies lists the Red Alert 2 missions you have reached.
   Each edition remembers its own unlocked movies. The loading screens, the

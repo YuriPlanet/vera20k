@@ -227,3 +227,124 @@ fn missing_configured_media_keeps_the_native_base_fallbacks() {
     assert!(assets.archive("mapsmd03.mix").is_none());
     assert!(assets.archive("movmd03.mix").is_none());
 }
+
+/// YR 1.001 supplies a bare derrick body for the separate pump, as well as
+/// updated score-screen artwork. RA2's own dialog and gameplay files still win.
+#[test]
+fn ra2_uses_patch_graphics_after_base_and_mod_art_even_for_later_theaters() {
+    use crate::map::source::test_support::make_new_format_mix_bytes as mix;
+    let dir = audio_test_install("ra2-patch-art");
+    let mod_dir = super::test_support::TestDirectory::new("ra2-patch-art-mod");
+    let base_urban = mix(&[("later.shp", b"urban")]);
+    let new_urban = mix(&[("cnoild.shp", b"arm painted on body")]);
+    let installed_yr = mix(&[
+        ("dialogn.pal", b"old palette"),
+        ("later.shp", b"old fallback"),
+        ("mod.shp", b"installed fallback"),
+        ("loose.shp", b"installed fallback"),
+        ("map.ini", b"old ini"),
+    ]);
+    let write = |name: &str, data: &[u8]| std::fs::write(dir.path().join(name), data).unwrap();
+    write("ra2.mix", &mix(&[("isourb.mix", &base_urban)]));
+    write(
+        "ra2md.mix",
+        &mix(&[("isoubn.mix", &new_urban), ("genermd.mix", &installed_yr)]),
+    );
+    write("local.mix", &mix(&[("pudlgbgn.shp", b"RA2 dialog")]));
+    write(
+        "expandmd01.mix",
+        &mix(&[
+            ("CNOILD.SHP", b"bare body"),
+            ("dialogn.pal", b"patch palette"),
+            ("pudlgbgn.shp", b"YR dialog"),
+            ("bar.pcx", b"patch only"),
+            ("later.shp", b"patched fallback"),
+            ("mod.shp", b"patched fallback"),
+            ("loose.shp", b"patched fallback"),
+            ("map.ini", b"YR map"),
+            ("rules.ini", b"YR rules"),
+            ("patchonly.yrm", b"YR map"),
+        ]),
+    );
+    mod_dir.write_mix("sidec01md.mix", "mod.shp", b"mod art");
+    std::fs::write(mod_dir.path().join("loose.shp"), b"loose art").unwrap();
+
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            crate::util::ra2_launch::clear_override();
+        }
+    }
+    let _reset = Reset;
+    crate::util::ra2_launch::set_override(true);
+    let mut assets = AssetManager::with_mod(
+        dir.path(),
+        Some(mod_dir.path()),
+        MediaArchiveMode::STOCK_DIGITAL,
+    )
+    .unwrap();
+    let source = |assets: &AssetManager, name: &str| {
+        assets.resolve_ref(name).unwrap().source_archive.to_owned()
+    };
+    assert_eq!(source(&assets, "CnOiLd.ShP"), "expandmd01.mix");
+    assert_eq!(source(&assets, "PUDLGBGN.SHP"), "local.mix");
+    assert_eq!(source(&assets, "DIALOGN.PAL"), "expandmd01.mix");
+    assert_eq!(assets.get_ref("bar.pcx"), Some(b"patch only".as_slice()));
+    assert_eq!(assets.get_ref("loose.shp"), Some(b"loose art".as_slice()));
+    assert_eq!(assets.get_ref("map.ini"), Some(b"old ini".as_slice()));
+    assert!(!assets.contains("rules.ini"));
+    assert!(!assets.contains("patchonly.yrm"));
+    assert_eq!(
+        assets
+            .base_asset_candidates("dialogn.pal", 128)
+            .map(|(data, _)| data)
+            .collect::<Vec<_>>(),
+        [b"patch palette".as_slice(), b"old palette".as_slice()]
+    );
+    assert_eq!(
+        assets.get_ref("later.shp"),
+        Some(b"patched fallback".as_slice())
+    );
+
+    let pending = assets.theater_archives_unmounted(&["isourb.mix"]);
+    assert_eq!(
+        assets
+            .resolve_ref_with_unmounted("later.shp", &pending)
+            .unwrap()
+            .1,
+        b"urban"
+    );
+    drop(pending);
+    assets
+        .activate_theater_archives("URBAN", &["isourb.mix"])
+        .unwrap();
+    assert_eq!(source(&assets, "later.shp"), "ra2.mix -> isourb.mix");
+    assert_eq!(
+        assets
+            .base_asset_candidates("later.shp", 128)
+            .next()
+            .unwrap()
+            .0,
+        b"urban"
+    );
+    assets
+        .activate_theater_archives("NEWURBAN", &["isoubn.mix"])
+        .unwrap();
+    assert_eq!(source(&assets, "CNOILD.SHP"), "expandmd01.mix");
+    assert_eq!(source(&assets, "later.shp"), "expandmd01.mix");
+    assets.load_nested("sidec01md.mix").unwrap();
+    assert_eq!(assets.get_ref("mod.shp"), Some(b"mod art".as_slice()));
+    assert!(assets.mod_supplies("mod.shp"));
+
+    drop(assets);
+    std::fs::remove_file(dir.path().join("expandmd01.mix")).unwrap();
+    let mut without = AssetManager::new(dir.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
+    without
+        .activate_theater_archives("NEWURBAN", &["isoubn.mix"])
+        .unwrap();
+    assert_eq!(
+        without.get_ref("cnoild.shp"),
+        Some(b"arm painted on body".as_slice())
+    );
+    assert!(!without.contains("bar.pcx"));
+}

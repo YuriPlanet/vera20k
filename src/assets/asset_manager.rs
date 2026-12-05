@@ -45,6 +45,21 @@ struct NamedArchive {
     archive: MixArchive,
 }
 
+#[derive(Clone, Copy)]
+struct ArchiveRef<'a> {
+    name: &'a str,
+    archive: &'a MixArchive,
+}
+
+impl NamedArchive {
+    fn as_ref(&self) -> ArchiveRef<'_> {
+        ArchiveRef {
+            name: &self.name,
+            archive: &self.archive,
+        }
+    }
+}
+
 #[cfg_attr(any(test, feature = "test-support"), derive(Clone))]
 struct LooseAsset {
     path: PathBuf,
@@ -417,6 +432,9 @@ pub struct AssetStore<Room> {
     /// original RA2 resources win first-match while the MD members stay
     /// available as fallback for shell art the YR install only ships there.
     deferred_md_archives: Vec<String>,
+    /// In RA2 mode, the installed YR 1.001 patch supplies graphics behind
+    /// base-game art. Its rules and maps never enter the RA2 archive index.
+    ra2_art_patch: Option<NamedArchive>,
     /// Parsed, named nested MIX archives that retail has not registered yet.
     archive_catalog: Vec<NamedArchive>,
     /// Precomputed first-match lookup across all archives.
@@ -485,6 +503,7 @@ impl<Room> Clone for AssetStore<Room> {
         Self {
             archives: self.archives.clone(),
             deferred_md_archives: self.deferred_md_archives.clone(),
+            ra2_art_patch: self.ra2_art_patch.clone(),
             archive_catalog: self.archive_catalog.clone(),
             lookup_index: self.lookup_index.clone(),
             mix_file_cache: Mutex::new(
@@ -907,6 +926,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         Ok(Self {
             archives: Vec::new(),
             deferred_md_archives: Vec::new(),
+            ra2_art_patch: None,
             archive_catalog: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
@@ -1139,6 +1159,22 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         // archives is then filled from these, while the non-md INI roots keep
         // all game data on the original RA2 side.
         manager.mount_deferred_md_archives();
+        if ra2_mode {
+            const PATCH: &str = "expandmd01.mix";
+            if let Some(path) = crate::util::case_insensitive_path::find(ra2_dir, PATCH) {
+                match MixArchive::load(&path) {
+                    Ok(archive) => {
+                        manager.ra2_art_patch = Some(NamedArchive {
+                            name: PATCH.into(),
+                            archive,
+                        })
+                    }
+                    Err(err) => {
+                        log::warn!("Skipping optional RA2 fallback artwork in {PATCH}: {err}")
+                    }
+                }
+            }
+        }
 
         // Loose YRO archives are deliberately absent here. Retail registers
         // each one during SessionClass scenario enumeration, immediately
@@ -1194,7 +1230,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
             let (named, entry_id) = self.lookup_asset_entry(name)?;
             named.archive.get_reread_by_id(entry_id)?;
             Some(SelectedAudioFile {
-                source_archive: named.name.clone(),
+                source_archive: named.name.to_owned(),
                 entry_id,
                 loose_name: None,
             })
@@ -1585,14 +1621,16 @@ impl<Room: RoomIniSources> AssetStore<Room> {
             });
         let entry_id = mix_hash(name);
         let archives = self
-            .archives
-            .iter()
+            .order_patch_art(
+                self.ra2_patch_for(name, entry_id),
+                self.archives.iter().map(NamedArchive::as_ref),
+            )
             .filter(move |named| {
                 named.archive.container_path().is_some_and(from_mod) == from_selected_mod
             })
             .filter_map(move |named| {
                 let bytes = named.archive.get_by_id(entry_id)?;
-                (bytes.len() <= maximum).then_some((bytes, named.name.as_str()))
+                (bytes.len() <= maximum).then_some((bytes, named.name))
             });
         loose.chain(archives)
     }
@@ -1631,7 +1669,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         }
         Ok(Some(ResolvedAssetFile::Mix(AssetResolutionRef {
             bytes,
-            source_archive: &named.name,
+            source_archive: named.name,
             entry_id,
         })))
     }
@@ -1672,7 +1710,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         }
         Ok(Some(UnkeptAssetFile::Mix {
             bytes,
-            source_archive: &named.name,
+            source_archive: named.name,
             entry_id,
         }))
     }
@@ -1712,7 +1750,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
                 // kept by the archive for borrowed lookups.
                 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
                 bytes: named.archive.get_shared_by_id(entry_id)?.into_arc(),
-                source_archive: Arc::from(named.name.as_str()),
+                source_archive: Arc::from(named.name),
                 #[cfg(test)]
                 entry_id,
             }
@@ -2147,21 +2185,8 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         {
             return Some((loose.source_name.as_str(), bytes));
         }
-        if let Some((named, entry_id)) = self.lookup_registered_entry(name) {
-            return named
-                .archive
-                .get_by_id(entry_id)
-                .map(|bytes| (named.name.as_str(), bytes));
-        }
-        let id = mix_hash(name);
-        unmounted.iter().find_map(|unmounted| {
-            let archive = unmounted.archive.as_deref()?;
-            archive.contains_id(id).then(|| {
-                archive
-                    .get_by_id(id)
-                    .map(|bytes| (unmounted.source.as_str(), bytes))
-            })
-        })?
+        let (source, id) = self.lookup_mix(name, unmounted)?;
+        Some((source.name, source.archive.get_by_id(id)?))
     }
 
     /// Return the RA2 installation directory.
@@ -2220,17 +2245,84 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         pinned.names.contains(&id).then_some((pinned, id))
     }
 
-    fn lookup_asset_entry(&self, name: &str) -> Option<(&NamedArchive, i32)> {
+    fn lookup_asset_entry(&self, name: &str) -> Option<(ArchiveRef<'_>, i32)> {
         if let Some((pinned, id)) = self.pinned(name) {
-            return Some((&pinned.archives[*pinned.found.get(&id)?], id));
+            return Some((pinned.archives[*pinned.found.get(&id)?].as_ref(), id));
         }
-        self.lookup_registered_entry(name)
+        self.lookup_mix(name, &[])
     }
 
-    fn lookup_registered_entry(&self, name: &str) -> Option<(&NamedArchive, i32)> {
-        let location = self.lookup_location_for_name(name)?;
-        let archive = self.archives.get(location.archive_index)?;
-        Some((archive, location.entry_id))
+    /// The same winner before and after the given theater archives are mounted.
+    /// RA2 normally uses its first registered match. For YR patch artwork,
+    /// prefer every base-game or mod source, even one mounted after a YR
+    /// archive. Only then consult the patch ahead of the older installed YR art.
+    fn lookup_mix<'a>(
+        &'a self,
+        name: &str,
+        unmounted: &'a [UnmountedArchive<'a>],
+    ) -> Option<(ArchiveRef<'a>, i32)> {
+        let id = mix_hash(name);
+        let first = self.lookup_index.get(&id);
+        let pending = unmounted.iter().filter_map(move |item| {
+            let archive = item.archive.as_deref()?;
+            archive.contains_id(id).then_some(ArchiveRef {
+                name: &item.source,
+                archive,
+            })
+        });
+        let winner = if let Some(patch) = self.ra2_patch_for(name, id) {
+            let registered = first
+                .into_iter()
+                .flat_map(|location| &self.archives[location.archive_index..])
+                .filter(move |named| named.archive.contains_id(id))
+                .map(NamedArchive::as_ref);
+            self.order_patch_art(Some(patch), registered.chain(pending))
+                .next()?
+        } else {
+            first
+                .map(|location| self.archives[location.archive_index].as_ref())
+                .or_else(|| pending.into_iter().next())?
+        };
+        Some((winner, id))
+    }
+
+    fn ra2_patch_for(&self, name: &str, id: i32) -> Option<ArchiveRef<'_>> {
+        let patch = self.ra2_art_patch.as_ref()?;
+        (patch.archive.contains_id(id)
+            && name.rsplit_once('.').is_some_and(|(_, ext)| {
+                ["shp", "pcx", "pal"]
+                    .iter()
+                    .any(|kind| ext.eq_ignore_ascii_case(kind))
+            }))
+        .then(|| patch.as_ref())
+    }
+
+    /// Keep the same order for current lookup, theater preview and UI code
+    /// that can try another candidate after a decode failure.
+    fn order_patch_art<'a>(
+        &'a self,
+        patch: Option<ArchiveRef<'a>>,
+        sources: impl Iterator<Item = ArchiveRef<'a>> + Clone + 'a,
+    ) -> impl Iterator<Item = ArchiveRef<'a>> {
+        // Use the physical container: a mod can supply an identically named
+        // YR archive and must still win over the installation's patch.
+        let yr_install = |source: &ArchiveRef<'_>| {
+            source.archive.container_path().is_some_and(|path| {
+                path.parent() == Some(&self.ra2_dir)
+                    && path
+                        .file_name()
+                        .and_then(OsStr::to_str)
+                        .is_some_and(is_md_startup_archive)
+            })
+        };
+        let primary = sources
+            .clone()
+            .filter(move |source| patch.is_none() || !yr_install(source));
+        primary.chain(patch).chain(
+            patch
+                .into_iter()
+                .flat_map(move |_| sources.clone().filter(yr_install)),
+        )
     }
 
     /// Retail provenance: First-match MIX filename resolution — `MixFileSystem__Resolve_First` @ `0x005B4430`.
@@ -3195,6 +3287,7 @@ mod tests {
             }],
             archive_catalog: Vec::new(),
             deferred_md_archives: Vec::new(),
+            ra2_art_patch: None,
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
             room_inis: None,
@@ -3239,6 +3332,7 @@ mod tests {
                 archive: make_new_format_mix("base-only.shp", b"base"),
             }],
             deferred_md_archives: Vec::new(),
+            ra2_art_patch: None,
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
             room_inis: None,
