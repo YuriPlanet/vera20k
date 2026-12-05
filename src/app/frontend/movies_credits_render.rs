@@ -171,7 +171,8 @@ pub(crate) fn render_playback_list<R>(
                 (id == FAMILY_LIST_ID).then(|| {
                     if replays {
                         frontend
-                            .recent_replays
+                            .replays
+                            .entries()
                             .iter()
                             .enumerate()
                             .map(|(row, replay)| {
@@ -234,7 +235,7 @@ pub(crate) fn render_playback_list<R>(
             frame.list_boxes.push((layout.list, bar));
         }
         if let Some((gui, root)) = frame.buttons
-            && (!replays || frontend.recent_replays.is_empty())
+            && (!replays || frontend.replays.entries().is_empty())
         {
             let prompt = [MOVIE_LIST_PROMPT];
             let style = GuiStyle::default();

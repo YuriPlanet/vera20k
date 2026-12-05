@@ -578,6 +578,13 @@ impl NetworkSetupProtocol {
     }
 }
 
+impl NetworkSetupProtocol {
+    /// A player can retry a map transfer from a visible setup dialog.
+    pub(crate) fn offers_map_retry(&self) -> bool {
+        !self.quick_match && !self.external
+    }
+}
+
 /// The admitted setup is a WOL Quick Match game channel's, with no dialog.
 pub(crate) fn quick_match(protocol: Option<&NetworkSetupProtocol>) -> bool {
     protocol.is_some_and(|protocol| protocol.quick_match)
@@ -1327,22 +1334,21 @@ pub(crate) fn return_after_match(state: &mut AppState) {
 
 /// Finish the old network visit before loading an offline replay from its
 /// result page. The lobby still receives the match result and relay departure.
-pub(crate) fn leave_match_for_replay(state: &mut AppState) {
-    if state.match_state.session.network_return_context().is_none() {
-        return;
+pub(crate) fn leave_match_for_replay(
+    shell_art: &mut crate::app::frontend::shell_art::ShellArt,
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+    maps: &crate::app::maps::Maps,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+) -> bool {
+    if match_state.session.network_return_context().is_none() {
+        return false;
     }
-    let dialog = leave_setup(
-        &mut state.shell_art,
-        &mut state.frontend,
-        &state.shell_layout,
-        &state.maps,
-        &mut state.match_state,
-    );
-    if dialog.wol() {
-        crate::app::shell_wol::leave_match_for_replay(state);
-    } else {
-        crate::app::lan_service::close(&state.frontend, &mut state.match_state);
+    let dialog = leave_setup(shell_art, frontend, shell_layout, maps, match_state);
+    if !dialog.wol() {
+        crate::app::lan_service::close(frontend, match_state);
     }
+    dialog.wol()
 }
 
 /// VERA: the room goes on unshown while its player looks round the public

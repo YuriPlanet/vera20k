@@ -141,6 +141,10 @@ pub(super) struct RulesPassProcessor {
     /// Whether the effective Phobos switch lets the image swap act. The rules
     /// stack sets it before any pass from the launch setting and the final
     /// `[General] Phobos=` master switch; the key alone never overrides either.
+    /// Set the effective Phobos switch for the image swap before the first
+    /// pass. The stack computes it from the launch setting and the final
+    /// `[General] Phobos=` master switch; a later layer cannot undo an image
+    /// swap already applied to a type, so the answer has to be known up front.
     pub(super) phobos_art_image_swap: bool,
     pub(super) rules_mind_control_attack_line_frames: i32,
     pub(super) rules_drain_money_frame_delay: i32,
@@ -186,6 +190,13 @@ impl Default for RulesPassProcessor {
 
 impl RulesPassProcessor {
     pub(super) fn with_registry_state(registry_state: NativeRulesRegistryState) -> Self {
+        Self::with_registry_and_image_swap(registry_state, false)
+    }
+
+    pub(super) fn with_registry_and_image_swap(
+        registry_state: NativeRulesRegistryState,
+        phobos_art_image_swap: bool,
+    ) -> Self {
         Self {
             rules_threat_coefficient_defaults: registry_state.rules_threat_coefficient_defaults,
             image_theater: ImageTheater::Uninitialized,
@@ -247,7 +258,7 @@ impl RulesPassProcessor {
             #[cfg(feature = "phobos")]
             rules_missing_cameo: registry_state.rules_missing_cameo,
             rules_art_image_swap: false,
-            phobos_art_image_swap: false,
+            phobos_art_image_swap,
             rules_mind_control_attack_line_frames: registry_state
                 .rules_mind_control_attack_line_frames,
             rules_drain_money_frame_delay: registry_state.rules_drain_money_frame_delay,
@@ -277,14 +288,6 @@ impl RulesPassProcessor {
             ares_reads: Default::default(),
             npatch_fixes: false,
         }
-    }
-
-    /// Set the effective Phobos switch for the image swap before the first
-    /// pass. The stack computes it from the launch setting and the final
-    /// `[General] Phobos=` master switch; a later layer cannot undo an image
-    /// swap already applied to a type, so the answer has to be known up front.
-    pub(super) fn set_phobos_art_image_swap(&mut self, on: bool) {
-        self.phobos_art_image_swap = on;
     }
 
     /// One `RulesClass::Process @ 0x00668BF0` pass, its reader lookups

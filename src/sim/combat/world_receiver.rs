@@ -3176,7 +3176,7 @@ pub(crate) fn area_routes_to_wall(
     };
     overlay_id
         .and_then(|id| registry.flags(id))
-        .is_some_and(|flags| flags.wall && warhead_damages_wall(warhead, flags))
+        .is_some_and(|flags| flags.wall && super::combat_aoe::warhead_damages_wall(warhead, flags))
 }
 
 /// Apply_area_damage489B49..48A479 (original gamemd.exe). After synchronous
@@ -4992,10 +4992,3 @@ mod building_hit_fire_tests;
 #[cfg(all(test, tests_sim_combat_d_z, feature = "phobos"))]
 #[path = "phobos_bullet_init_tests.rs"]
 mod phobos_bullet_init_tests;
-
-fn warhead_damages_wall(
-    warhead: &WarheadType,
-    wall_flags: &crate::rules::overlay_types::OverlayTypeFlags,
-) -> bool {
-    warhead.wall || warhead.wall_absolute_destroyer || (warhead.wood && wall_flags.armor_is_wood)
-}

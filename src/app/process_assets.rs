@@ -34,6 +34,7 @@ pub(crate) fn transfer_outgoing_simulation_rules(
 }
 
 mod room_inis;
+pub(crate) use room_inis::RoomIniInputs;
 
 /// Gameplay settings the shell needs while the active native rules are leased.
 /// A room overlay and its restoration carry these settings with their rules owner.
@@ -1820,10 +1821,10 @@ mod tests {
                 .accept_network_setup(setup, host, None, false)
                 .unwrap();
             assert!(session.select_lan_inis(Some(official.manifest())).is_err());
-            assert!(!process.official_start_inputs_active(&session));
+            assert!(!process.official_start_inputs_active(session.room_ini_inputs()));
             session.select_official_ruleset(official.clone()).unwrap();
-            assert!(!process.sync_room_inis(&session).unwrap());
-            assert!(!process.official_start_inputs_active(&session));
+            assert!(!process.sync_room_inis(session.room_ini_inputs()).unwrap());
+            assert!(!process.official_start_inputs_active(session.room_ini_inputs()));
             let local = official
                 .local_pack(process.manager().unwrap(), "MPBattleMD.ini")
                 .unwrap();
@@ -1841,9 +1842,9 @@ mod tests {
                     .is_err()
             );
             session.accept_room_inis(std::sync::Arc::new(pack)).unwrap();
-            assert!(!process.official_start_inputs_active(&session));
-            assert!(process.sync_room_inis(&session).unwrap());
-            assert!(process.official_start_inputs_active(&session));
+            assert!(!process.official_start_inputs_active(session.room_ini_inputs()));
+            assert!(process.sync_room_inis(session.room_ini_inputs()).unwrap());
+            assert!(process.official_start_inputs_active(session.room_ini_inputs()));
             digests.push(
                 process
                     .multiplayer_match_rules_digest("MPBattleMD.ini", true)
@@ -1867,7 +1868,7 @@ mod tests {
             let recorded = session.record_room_inis().unwrap().unwrap();
             let saved = serde_json::to_vec(&recorded).unwrap();
             session.leave_network();
-            assert!(process.sync_room_inis(&session).unwrap());
+            assert!(process.sync_room_inis(session.room_ini_inputs()).unwrap());
             assert_eq!(price(&mut process, ""), personal_price);
             assert_eq!(process.playable_countries(), personal_countries);
             assert_eq!(std::fs::read_to_string(&path).unwrap(), personal);
@@ -1956,10 +1957,10 @@ mod tests {
         session
             .select_lan_inis(Some(pack.manifest.clone()))
             .unwrap();
-        assert!(!guest.sync_room_inis(&session).unwrap());
+        assert!(!guest.sync_room_inis(session.room_ini_inputs()).unwrap());
         session.accept_room_inis(pack.clone()).unwrap();
         for process in [&mut host, &mut guest] {
-            assert!(process.sync_room_inis(&session).unwrap());
+            assert!(process.sync_room_inis(session.room_ini_inputs()).unwrap());
             assert_eq!(process.playable_countries(), 13);
             let assets = process.manager().unwrap();
             let ai =
@@ -2005,14 +2006,14 @@ mod tests {
         session.select_lan_inis(Some(different)).unwrap();
         assert!(session.verified_room_inis().is_none());
         assert!(session.accept_room_inis(pack.clone()).is_err());
-        assert!(!guest.sync_room_inis(&session).unwrap());
+        assert!(!guest.sync_room_inis(session.room_ini_inputs()).unwrap());
         session
             .select_lan_inis(Some(pack.manifest.clone()))
             .unwrap();
         session.accept_room_inis(pack.clone()).unwrap();
-        assert!(guest.sync_room_inis(&session).unwrap());
+        assert!(guest.sync_room_inis(session.room_ini_inputs()).unwrap());
         session.leave_network();
-        assert!(guest.sync_room_inis(&session).unwrap());
+        assert!(guest.sync_room_inis(session.room_ini_inputs()).unwrap());
         assert_eq!(guest.playable_countries(), 27);
         assert_eq!(
             guest

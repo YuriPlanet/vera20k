@@ -34,6 +34,8 @@ compile_error!("browser builds require --features wasm");
 // Asset parsers — .mix, .shp, .vxl, .pal, .tmp, .hva, .csf, .aud
 // No dependencies on game modules. Standalone parser library.
 pub mod assets;
+/// The game asset store, including the gameplay INIs bound to an online room.
+pub type GameAssetManager = assets::asset_manager::AssetStore<rules::room_inis::BoundRoomInis>;
 
 // Game data from rules.ini and art.ini.
 // Defines every unit type, building, weapon, warhead.

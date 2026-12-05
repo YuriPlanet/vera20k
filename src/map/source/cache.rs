@@ -361,6 +361,41 @@ fn read_bounded_entry(path: &Path, limit: usize) -> Result<Option<Arc<[u8]>>> {
     .ok())
 }
 
+use crate::rules::room_inis::RoomIniPack;
+
+impl crate::rules::room_inis::OfficialRuleset {
+    pub fn cached_pack(&self, directory: &std::path::Path, mode: &str) -> Option<RoomIniPack> {
+        let bytes = read_bytes(
+            directory,
+            &self.source_sha256,
+            self.byte_length,
+            TransferResource::Rules,
+        )?;
+        self.verify_download(&bytes, mode).ok()
+    }
+
+    /// Once the download passes admission, a cache write failure only affects reuse.
+    pub fn verify_and_cache_download(
+        &self,
+        bytes: &[u8],
+        mode: &str,
+        directory: Option<&std::path::Path>,
+    ) -> Result<RoomIniPack> {
+        let pack = self.verify_download(bytes, mode)?;
+        if let Some(directory) = directory
+            && let Err(error) = store_verified_bytes(
+                directory,
+                &self.source_sha256,
+                bytes,
+                TransferResource::Rules,
+            )
+        {
+            log::debug!("Could not cache official gameplay INIs: {error:#}");
+        }
+        Ok(pack)
+    }
+}
+
 /// Read a bounded buffer for a consumer that verifies and keeps its own copy.
 pub(crate) fn read_bytes(
     directory: &Path,

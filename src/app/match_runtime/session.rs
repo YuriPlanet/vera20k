@@ -895,6 +895,18 @@ impl MatchSession {
         Ok(())
     }
 
+    pub(crate) fn room_ini_inputs(&self) -> crate::app::process_assets::RoomIniInputs<'_> {
+        crate::app::process_assets::RoomIniInputs {
+            mode: self
+                .network_setup()
+                .map(|setup| setup.mode.override_file.as_str()),
+            manifest: self.room_inis(),
+            official: self.official_ruleset(),
+            verified: self.verified_room_inis().map(|pack| pack.as_ref()),
+            computers: self.network_seats_computers(),
+        }
+    }
+
     pub(crate) fn official_ruleset(&self) -> Option<&crate::rules::room_inis::OfficialRuleset> {
         self.network.as_ref()?.official_ruleset.as_ref()
     }

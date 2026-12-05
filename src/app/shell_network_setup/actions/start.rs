@@ -53,7 +53,12 @@ pub(super) fn request_start(
     // Applying a pack can precede the next service poll. Project its Countries
     // before consulting mode rules or consuming any Random assignments.
     if match_state.session.room_inis().is_some() {
-        process_assets.refresh_room_countries(true, shell_rules, frontend);
+        process_assets.refresh_room_countries(
+            true,
+            shell_rules,
+            &mut frontend.skirmish_shell_state,
+            &mut frontend.multiplayer_shell_runtime,
+        );
     }
     if match_state.session.campaign_room().is_some() {
         return request_campaign_start(

@@ -139,7 +139,6 @@ pub(crate) mod scenario_catalog;
 mod shell_campaign;
 pub(crate) mod shell_lan;
 mod shell_load_saved_game;
-mod shell_replays;
 mod shell_main_menu;
 pub(crate) mod shell_maps;
 mod shell_menu;

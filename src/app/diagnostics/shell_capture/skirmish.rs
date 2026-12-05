@@ -624,14 +624,15 @@ impl SkirmishCapture {
 
     /// Where the route presses Create Random Map: the 800x600 point, or the
     /// button's middle in a larger window.
-    fn create_random_map_point(&self, state: &AppState) -> (i32, i32) {
+    fn create_random_map_point(
+        &self,
+        renderer: &crate::app::renderer_state::RendererState,
+        frontend: &crate::app::frontend::state::FrontendState,
+    ) -> (i32, i32) {
         if self.window.is_none() {
             return CREATE_RANDOM_MAP_POINT;
         }
-        let layout = crate::app::frontend::shell_layout::choose_map_layout(
-            &state.renderer,
-            &state.frontend,
-        );
+        let layout = crate::app::frontend::shell_layout::choose_map_layout(renderer, frontend);
         let button = layout.rect(0x583);
         (button.x + button.w / 2, button.y + button.h / 2)
     }
@@ -807,7 +808,19 @@ impl SkirmishCapture {
         // moves one player even when its delta spans several lines.
         let zoom = state.match_state.input.zoom_target;
         for (lines, expected) in [(-3.0, 1), (0.0, 1), (1.0, 0)] {
-            chrome_input::replay_observer_wheel(state, lines);
+            chrome_input::scroll_sidebar(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                &mut state.match_state,
+                &state.shell_rules,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio,
+                &state.settings,
+                chrome_input::SidebarScroll::ObserverWheel(lines),
+            );
             let view = current_sidebar_view(&state.match_state.match_presentation)
                 .context("replay sidebar after using the wheel")?;
             ensure!(
@@ -1822,7 +1835,7 @@ impl SkirmishCapture {
                         if Self::chooser_settled(&state.frontend)
                             && !self.create_random_map_hovered =>
                     {
-                        let point = self.create_random_map_point(state);
+                        let point = self.create_random_map_point(&state.renderer, &state.frontend);
                         Self::set_pointer(&mut state.match_state.input, point);
                         App::handle_skirmish_shell_mouse_move(state);
                         Self::set_pointer(&mut state.match_state.input, self.rest_point());
@@ -1830,7 +1843,7 @@ impl SkirmishCapture {
                     }
                     Some(ChooserTarget::RandomMap(_)) if Self::chooser_settled(&state.frontend) => {
                         // Through the chooser's production press and release.
-                        let point = self.create_random_map_point(state);
+                        let point = self.create_random_map_point(&state.renderer, &state.frontend);
                         click_chooser(state, point);
                         Self::set_pointer(&mut state.match_state.input, self.rest_point());
                         ensure!(
@@ -2311,7 +2324,7 @@ impl SkirmishCapture {
                 } else if self.loading == Some(LoadingTarget::DefeatReplay) {
                     use crate::ui::score_shell::WATCH_REPLAY;
                     ensure!(
-                        state.frontend.result_replay.is_some(),
+                        state.frontend.replays.result().is_some(),
                         "score has no replay"
                     );
                     let layout = crate::app::frontend::shell_layout::score_layout(
@@ -2380,14 +2393,17 @@ impl SkirmishCapture {
                         "observer_houses": visible_houses,
                         "observer_scroll_rows": scrolled,
                     }));
-                    App::leave_shell_replay(state);
+                    App::apply_step(
+                        state,
+                        crate::app::shell_main_menu::ClientStep::ReturnToReplays,
+                    );
                     Self::set_pointer(&mut state.match_state.input, self.rest_point());
                     ensure!(
                         !state.match_state.sandbox_full_visibility,
                         "observer visibility leaked after replay playback"
                     );
                     ensure!(
-                        !state.frontend.recent_replays.is_empty(),
+                        !state.frontend.replays.entries().is_empty(),
                         "replayed match missing from history"
                     );
                     self.phase = if self.phase == Phase::WatchingReplay {
@@ -2423,7 +2439,21 @@ impl SkirmishCapture {
                 let point = (button.x + button.w / 2, button.y + button.h / 2);
                 Self::set_pointer(&mut state.match_state.input, point);
                 for down in [None, Some(true), Some(false)] {
-                    App::handle_replays_mouse(state, down);
+                    {
+                        if let Some(step) = App::handle_replays_mouse(
+                            &state.renderer,
+                            &state.shell_layout,
+                            &mut state.frontend,
+                            &mut state.dialogs,
+                            &state.match_state,
+                            &state.shell_rules,
+                            &state.process_assets,
+                            &mut state.audio,
+                            down,
+                        ) {
+                            App::apply_step(state, step);
+                        }
+                    };
                 }
                 Self::set_pointer(&mut state.match_state.input, self.rest_point());
                 ensure!(

@@ -1572,7 +1572,8 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         state.match_state.session.network_setup().is_some()
             || state.match_state.match_diagnostics.is_replay_playback(),
         &mut state.shell_rules,
-        &mut state.frontend,
+        &mut state.frontend.skirmish_shell_state,
+        &mut state.frontend.multiplayer_shell_runtime,
     );
     let mode = state
         .match_state
