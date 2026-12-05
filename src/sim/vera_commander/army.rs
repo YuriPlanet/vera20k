@@ -1277,6 +1277,18 @@ pub(crate) fn hidden_enemy(
             .max(0)
             * HIDDEN_FIGHT_PERCENT
             / 100;
+        // Early in a match, spotting the enemy's free starting Construction
+        // Yard shouldn't erase their unseen starting army and trigger a blind
+        // rush into their full home force.
+        let opening_floor = if view.frame < 4500
+            && start_army > 0
+            && enemy_units.value * 2 < start_army
+            && memory.destroyed_units * 2 < start_army
+        {
+            ((start_army - enemy_units.value - memory.destroyed_units) / 2).max(0)
+        } else {
+            0
+        };
         let own_army = super::production::own_force(view, profiles).value;
         let seen_base = memory.objects.values().any(|object| object.building);
         let max_hidden = if seen_base {
@@ -1285,7 +1297,7 @@ pub(crate) fn hidden_enemy(
             own_army * i64::from(tuning.enemy_spend_percent) / 100
         };
         let cap = (max_hidden - enemy_units.value).max(0);
-        spent_hidden.min(cap)
+        spent_hidden.max(opening_floor).min(cap)
     } else if tuning.hidden_army {
         // Its own buildings bar the construction yard it may have started
         // with: what it spent on other than units.
@@ -4179,32 +4191,45 @@ fn scout(
                         .iter()
                         .any(|&cell| unit_reaches(sim, profiles, unit, cell, 5))
                 };
-                if state.scout_frame == 0 {
-                    // Opening scout at match start: send one fast reachable unit
-                    // to spot the enemy base and neutral tech buildings quickly.
-                    land.iter()
-                        .filter(|unit| eligible(unit) && reaches_unexplored(unit))
-                        .filter(|unit| {
-                            profiles
-                                .get(unit.type_id)
-                                .is_some_and(|p| p.cost <= 1000 && !p.parasite)
+                // Prefer a cheap fast scout (e.g. attack dog) first; during
+                // early opening search (< 4500 frames) before the enemy base is
+                // found, fall back to a fast reachable unit so large 6-player
+                // maps aren't searched at infantry walking speed.
+                let cheap_fast = land
+                    .iter()
+                    .filter(|unit| eligible(unit) && reaches_unexplored(unit))
+                    .filter(|unit| {
+                        profiles.get(unit.type_id).is_some_and(|p| {
+                            p.cost <= WATCH_CHEAP_COST && p.speed >= 6 && !p.parasite
                         })
-                        .max_by_key(|unit| {
-                            let profile = profiles.get(unit.type_id);
-                            let speed = profile.map_or(0, |p| p.speed);
-                            let cost = profile.map_or(1000, |p| p.cost);
-                            (speed * 100 - cost / 10, std::cmp::Reverse(unit.id))
-                        })
-                } else {
-                    land.iter()
-                        .filter(|unit| eligible(unit) && reaches_unexplored(unit))
-                        .filter(|unit| {
-                            profiles
-                                .get(unit.type_id)
-                                .is_some_and(|p| p.cost <= WATCH_CHEAP_COST && !p.parasite)
-                        })
-                        .max_by_key(|unit| cheap_key(unit))
-                }
+                    })
+                    .max_by_key(|unit| cheap_key(unit));
+                cheap_fast.or_else(|| {
+                    if state.scout_frame == 0 || frame < 4500 {
+                        land.iter()
+                            .filter(|unit| eligible(unit) && reaches_unexplored(unit))
+                            .filter(|unit| {
+                                profiles
+                                    .get(unit.type_id)
+                                    .is_some_and(|p| p.cost <= 1000 && !p.parasite)
+                            })
+                            .max_by_key(|unit| {
+                                let profile = profiles.get(unit.type_id);
+                                let speed = profile.map_or(0, |p| p.speed);
+                                let cost = profile.map_or(1000, |p| p.cost);
+                                (speed * 100 - cost / 10, std::cmp::Reverse(unit.id))
+                            })
+                    } else {
+                        land.iter()
+                            .filter(|unit| eligible(unit) && reaches_unexplored(unit))
+                            .filter(|unit| {
+                                profiles
+                                    .get(unit.type_id)
+                                    .is_some_and(|p| p.cost <= WATCH_CHEAP_COST && !p.parasite)
+                            })
+                            .max_by_key(|unit| cheap_key(unit))
+                    }
+                })
             } else {
                 land.iter()
                     .filter(|unit| eligible(unit))

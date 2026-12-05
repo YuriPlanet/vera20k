@@ -786,4 +786,44 @@ fn smart_macro_caps_hidden_enemy_and_avoids_late_game_phantom_army() {
         "SmartMacro=yes with scouted enemy base should cap unseen army at <= 4000 - 700, got {}",
         smart_seen.value
     );
+
+    // Early in a match (< 4500), spotting a free starting building shouldn't
+    // erase the opponent's unseen starting army.
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .economy_mut()
+        .set_spent_for_test(4_000);
+    let mut early_view = big_view;
+    early_view.frame = 2_400;
+    let mut tiny_seen_units = Force::default();
+    tiny_seen_units.add(mtnk, profiles.get(mtnk).unwrap(), 150);
+    let mut early_memory = Memory::default();
+    early_memory.objects.insert(
+        901,
+        super::super::view::Remembered {
+            owner: early_view.enemies[0],
+            type_id: mtnk,
+            cell: (40, 40),
+            hp: 500,
+            seen: 2_400,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    let early_hidden = hidden_enemy(
+        &sim,
+        &early_view,
+        &early_memory,
+        &profiles,
+        &smart_tuning,
+        &tiny_seen_units,
+        4_500,
+    );
+    assert!(
+        early_hidden.value >= 1_500,
+        "early opening should preserve unseen start_army floor, got {}",
+        early_hidden.value
+    );
 }

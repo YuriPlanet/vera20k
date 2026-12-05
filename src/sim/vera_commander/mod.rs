@@ -526,17 +526,35 @@ fn think(
         && wanted_from(sim, rules, &view, &rules.build_refinery_types)
             .and_then(|idx| rules.building_type_at(idx))
             .is_some_and(|ty| ty.undeploys_into.is_some());
+    let money = crate::sim::credit_income::available_money(&sim.houses, owner);
+    let harvesters = view
+        .own
+        .iter()
+        .filter(|object| object.kind == model::Kind::Harvester)
+        .count() as u32;
+    let own_army_value = production::own_force(&view, profiles).value;
     let refinery_target = if slave_miner_economy {
-        (REFINERIES_FIRST + frame / 5000).min(5)
+        // War Factory builds Slave Miners automatically; only queue extra
+        // YAREFN from the Construction Yard when surplus cash can pay for both
+        // queues without stalling.
+        if factories.war_factories > 0 && money < 2500 {
+            1
+        } else {
+            (REFINERIES_FIRST + frame / 5000).min(5)
+        }
     } else {
         (REFINERIES_FIRST + frame / REFINERY_FRAMES).min(REFINERIES_MOST)
     };
-    let money = crate::sim::credit_income::available_money(&sim.houses, owner);
+    let econ_ready = if slave_miner_economy {
+        refineries >= 1 && (refineries >= 2 || harvesters >= 10 || money >= 1500)
+    } else {
+        refineries >= REFINERIES_FIRST && (harvesters >= 3 || money >= 1500)
+    };
     let tech_time = |frames: i32| {
         frame >= u32::try_from(frames).unwrap_or(0)
             && factories.war_factories > 0
             && if tuning.smart_macro {
-                refineries >= REFINERIES_FIRST
+                econ_ready && (own_army_value >= 4000 || money >= 2000)
             } else {
                 money >= LAB_CREDITS
             }
@@ -546,8 +564,9 @@ fn think(
     } else {
         (true, true)
     };
-    // With money to spare (or under `SmartMacro=`), the radar, battle lab and
-    // economy multipliers go ahead of refineries past the first ones.
+    // With money to spare (or under `SmartMacro=` once economy and defense are
+    // online), the radar, battle lab and economy multipliers go ahead of
+    // refineries past the first ones.
     let refinery = || {
         if refineries < refinery_target {
             wanted_from(sim, rules, &view, &rules.build_refinery_types)
@@ -562,8 +581,13 @@ fn think(
             None
         }
     };
+    let first_refineries = if slave_miner_economy {
+        1
+    } else {
+        REFINERIES_FIRST
+    };
     state.wanted_building =
-        if refineries >= REFINERIES_FIRST && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
+        if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
             tech().or_else(refinery)
         } else {
             refinery().or_else(tech)
