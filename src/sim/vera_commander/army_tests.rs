@@ -897,3 +897,90 @@ fn group_forces_keep_guard_credits_standing_base_defenses() {
         grouped_guard
     );
 }
+
+#[test]
+fn cheap_scout_releases_expensive_opening_tank_once_enemy_is_found() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [Warheads]\n0=AP\n\
+         [MTNK]\nStrength=300\nCost=700\nSpeed=7\nPrimary=Cannon\n\
+         [Cannon]\nDamage=65\nROF=60\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 8, 48);
+    sim.intern_rule_type_ids(&rules);
+    let profiles = Profiles::new(&sim.interner, &rules);
+    let mtnk = sim.interner.get("MTNK").unwrap();
+    let tuning = BrainTuning {
+        cheap_scout: true,
+        keep_scouting: true,
+        ..BrainTuning::default()
+    };
+
+    let tanks: Vec<Own> = (1..=8u64)
+        .map(|id| Own {
+            type_id: mtnk,
+            kind: Kind::Vehicle,
+            hp: 300,
+            category: EntityCategory::Unit,
+            ..engineer_at(id, (10, 10))
+        })
+        .collect();
+    let tank_refs: Vec<&Own> = tanks.iter().collect();
+    let memory = Memory::default();
+    let mut state = ArmyState::default();
+
+    // Opening search (frame=100 < 4500, no known buildings): fast tank may scout.
+    let view_find = huts_view(100, tanks.clone(), Vec::new());
+    let mut orders_find = Orders::new(view_find.owner, 100, 100);
+    scout(
+        &sim,
+        &view_find,
+        &memory,
+        &profiles,
+        &tuning,
+        &mut state,
+        &mut orders_find,
+        &tank_refs,
+        &[],
+        &[(36, 36)],
+        Some((36, 36)),
+        None,
+        &mut Vec::new(),
+    );
+    assert!(
+        state.scout.is_some(),
+        "opening search with only tanks should dispatch one fast tank"
+    );
+
+    // Enemy building spotted (finding -> false): CheapScout=yes must release the
+    // expensive tank back to the main army rather than keeping it on watch duty.
+    let buildings = vec![(900u64, (36, 36), mtnk)];
+    let view_watch = huts_view(1200, tanks.clone(), Vec::new());
+    let mut orders_watch = Orders::new(view_watch.owner, 1200, 1200);
+    scout(
+        &sim,
+        &view_watch,
+        &memory,
+        &profiles,
+        &tuning,
+        &mut state,
+        &mut orders_watch,
+        &tank_refs,
+        &buildings,
+        &[],
+        Some((36, 36)),
+        None,
+        &mut Vec::new(),
+    );
+    assert_eq!(
+        state.scout, None,
+        "CheapScout=yes must release an expensive opening tank once the enemy base is found"
+    );
+}

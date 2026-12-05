@@ -284,18 +284,16 @@ fn water_zone_at(sim: &Simulation, cell: (u16, u16)) -> Option<u32> {
         .filter(|&zone| zone != ZONE_INVALID)
 }
 
-/// Checks whether a Construction Yard deployed at `land_cell` would have a
-/// valid Naval Yard water site within `AINavalYardAdjacency=` (with 2 cells
-/// of safety margin for cell-center/elevation distance).
-fn has_shipyard_water_near(
+/// Returns the nearest valid Naval Yard water site within `AINavalYardAdjacency=`
+/// (with 2 cells of safety margin for cell-center/elevation distance) of `land_cell`.
+fn shipyard_water_near(
     sim: &Simulation,
     rules: &RuleSet,
     land_cell: (u16, u16),
     footprint: (i32, i32),
-    required_water_zone: Option<u32>,
-) -> bool {
+) -> Option<(u16, u16)> {
     let adj = rules.ai_naval_yard_adjacency.saturating_sub(2).max(1);
-    let Some(candidate) = nearby_passable_cell(
+    let candidate = nearby_passable_cell(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &sim.substrate.occupancy,
@@ -317,17 +315,51 @@ fn has_shipyard_water_near(
             },
             NearbyFootprint::new(footprint.0, footprint.1),
         ),
-    ) else {
-        return false;
-    };
-    if candidate == (0, 0) || distance_sq(land_cell, candidate) > adj * adj {
-        return false;
+    )?;
+    (candidate != (0, 0) && distance_sq(land_cell, candidate) <= adj * adj).then_some(candidate)
+}
+
+/// Fast O(1)-grid water prefilter: whether any `MovementZone::Water` cell lies
+/// inside `(center ± radius)` sampled at `step`.
+fn box_has_water(
+    water_map: &crate::sim::pathfinding::zone_map::ZoneMap,
+    width: u16,
+    height: u16,
+    center: (u16, u16),
+    radius: i32,
+    step: u16,
+) -> bool {
+    let x0 = i32::from(center.0).saturating_sub(radius).max(0) as u16;
+    let y0 = i32::from(center.1).saturating_sub(radius).max(0) as u16;
+    let x1 = (i32::from(center.0) + radius).min(i32::from(width.saturating_sub(1))) as u16;
+    let y1 = (i32::from(center.1) + radius).min(i32::from(height.saturating_sub(1))) as u16;
+    let step = step.max(1);
+    let mut y = y0;
+    loop {
+        let mut x = x0;
+        loop {
+            if water_map.zone_at(x, y, MovementLayer::Ground) != ZONE_INVALID {
+                return true;
+            }
+            if x >= x1 {
+                break;
+            }
+            x = x.saturating_add(step).min(x1);
+        }
+        if y >= y1 {
+            break;
+        }
+        y = y.saturating_add(step).min(y1);
     }
-    required_water_zone.is_none_or(|zone| water_zone_at(sim, candidate) == Some(zone))
+    false
 }
 
 /// Finds the nearest reachable deployable land cell within `max_radius` of
 /// `anchor` from which a Construction Yard can place a Naval Yard on water.
+///
+/// Uses a fast `MovementZone::Water` early-exit and outward concentric rings on
+/// a fixed even map lattice (`x % 2 == 0, y % 2 == 0`) so bridge-cut land maps
+/// bail in microseconds and moving MCVs never suffer stride-sampling jitter.
 #[allow(
     clippy::too_many_arguments,
     reason = "explicit world inputs keep the coastal search stateless and deterministic"
@@ -341,11 +373,24 @@ pub(crate) fn coastal_mcv_site(
     building_ty: &ObjectType,
     anchor: (u16, u16),
     max_radius: i32,
+    enemy_home: Option<(u16, u16)>,
 ) -> Option<(u16, u16)> {
     let terrain = sim.map.resolved_terrain.as_ref()?;
     let footprint = shipyard_footprint(sim, rules, view.owner)?;
     let width = terrain.width();
     let height = terrain.height();
+    let adj = rules.ai_naval_yard_adjacency.saturating_sub(2).max(1);
+    let water_map = sim
+        .map
+        .zone_grid
+        .as_ref()
+        .and_then(|grid| grid.map_for(MovementZone::Water));
+    if let Some(water_map) = water_map
+        && !box_has_water(water_map, width, height, anchor, max_radius + adj + 4, 4)
+    {
+        return None;
+    }
+
     let lifted = mcv_id.map(|id| {
         LiftedUnit::read(
             &sim.substrate,
@@ -355,72 +400,116 @@ pub(crate) fn coastal_mcv_site(
         )
     });
 
-    // Prefer water reachable toward the enemy if a water zone near an enemy
-    // start place is known; fall back to any navigable water footprint.
-    let enemy_water_zone = view.starts.get(1).and_then(|&enemy_start| {
-        let water_cell = nearby_passable_cell(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
-            &sim.terrain_objects,
-            sim.map.zone_grid.as_ref(),
-            sim.map.path_grid.as_deref(),
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            sim.session.binary_frame(),
-            (i32::from(enemy_start.0), i32::from(enemy_start.1)),
-            NearbyArgs::plain(
-                PassabilityArgs {
-                    speed_type: SpeedType::Float,
-                    required_zone_id: None,
-                    movement_zone: MovementZone::Normal,
-                    bridge_aware_zone: false,
-                },
-                NearbyFootprint::new(footprint.0, footprint.1),
-            ),
-        )?;
-        water_zone_at(sim, water_cell)
-    });
+    // Prefer water reachable toward the enemy if a water zone near the enemy
+    // base or start place is known; fall back to any navigable water footprint.
+    let enemy_water_zone = enemy_home
+        .or_else(|| view.starts.get(1).copied())
+        .and_then(|enemy_start| {
+            let water_cell = nearby_passable_cell(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
+                (i32::from(enemy_start.0), i32::from(enemy_start.1)),
+                NearbyArgs::plain(
+                    PassabilityArgs {
+                        speed_type: SpeedType::Float,
+                        required_zone_id: None,
+                        movement_zone: MovementZone::Normal,
+                        bridge_aware_zone: false,
+                    },
+                    NearbyFootprint::new(footprint.0, footprint.1),
+                ),
+            )?;
+            water_zone_at(sim, water_cell)
+        });
 
     let max_sq = max_radius * max_radius;
-    let x0 = i32::from(anchor.0).saturating_sub(max_radius).max(2) as u16;
-    let y0 = i32::from(anchor.1).saturating_sub(max_radius).max(2) as u16;
-    let x1 = (i32::from(anchor.0) + max_radius).min(i32::from(width.saturating_sub(3))) as u16;
-    let y1 = (i32::from(anchor.1) + max_radius).min(i32::from(height.saturating_sub(3))) as u16;
+    let min_x = 2i32;
+    let min_y = 2i32;
+    let max_x = i32::from(width.saturating_sub(3));
+    let max_y = i32::from(height.saturating_sub(3));
+    let origin_x = (i32::from(anchor.0) & !1).clamp(min_x, max_x);
+    let origin_y = (i32::from(anchor.1) & !1).clamp(min_y, max_y);
 
     let mut best_matching: Option<(i32, u16, u16)> = None;
     let mut best_any: Option<(i32, u16, u16)> = None;
-    let mut y = y0;
-    while y <= y1 {
-        let mut x = x0;
-        while x <= x1 {
-            let cell = (x, y);
-            let d_sq = distance_sq(cell, anchor);
-            if d_sq <= max_sq {
-                let skip_both = best_matching.is_some_and(|(d, _, _)| d_sq >= d)
-                    && best_any.is_some_and(|(d, _, _)| d_sq >= d);
-                if !skip_both
-                    && reach.is_none_or(|r| reaches(sim, r, cell, 1))
-                    && can_deploy_at(sim, rules, building_ty, cell, lifted.as_ref())
-                {
-                    if let Some(zone) = enemy_water_zone
-                        && best_matching.is_none_or(|(d, _, _)| d_sq < d)
-                        && has_shipyard_water_near(sim, rules, cell, footprint, Some(zone))
-                    {
-                        best_matching = Some((d_sq, y, x));
-                    } else if best_matching.is_none()
-                        && best_any.is_none_or(|(d, _, _)| d_sq < d)
-                        && has_shipyard_water_near(sim, rules, cell, footprint, None)
-                    {
-                        best_any = Some((d_sq, y, x));
-                    }
-                }
-            }
-            x = x.saturating_add(3);
+    let mut ring = 0i32;
+    while ring <= max_radius + 2 {
+        // Once we found a matching site whose squared distance is strictly
+        // closer than the minimum possible distance of this ring, stop early.
+        if let Some((best_d, _, _)) = best_matching
+            && ring > 2
+            && (ring - 2) * (ring - 2) > best_d
+        {
+            break;
         }
-        y = y.saturating_add(3);
+        let mut consider = |cx: i32, cy: i32| {
+            if cx < min_x || cx > max_x || cy < min_y || cy > max_y {
+                return;
+            }
+            let cell = (cx as u16, cy as u16);
+            let d_sq = distance_sq(cell, anchor);
+            if d_sq > max_sq {
+                return;
+            }
+            let better_match = best_matching.is_none_or(|(d, _, _)| d_sq < d);
+            let better_any = best_matching.is_none() && best_any.is_none_or(|(d, _, _)| d_sq < d);
+            if !better_match && !better_any {
+                return;
+            }
+            if let Some(water_map) = water_map
+                && !box_has_water(water_map, width, height, cell, adj + 2, 3)
+            {
+                return;
+            }
+            if reach.is_some_and(|r| !reaches(sim, r, cell, 1))
+                || !can_deploy_at(sim, rules, building_ty, cell, lifted.as_ref())
+            {
+                return;
+            }
+            let Some(water_cell) = shipyard_water_near(sim, rules, cell, footprint) else {
+                return;
+            };
+            if let Some(zone) = enemy_water_zone
+                && water_zone_at(sim, water_cell) == Some(zone)
+            {
+                if better_match {
+                    best_matching = Some((d_sq, cell.1, cell.0));
+                }
+            } else if better_any {
+                best_any = Some((d_sq, cell.1, cell.0));
+            }
+        };
+
+        if ring == 0 {
+            consider(origin_x, origin_y);
+        } else {
+            let top = origin_y - ring;
+            let bottom = origin_y + ring;
+            let left = origin_x - ring;
+            let right = origin_x + ring;
+            let mut x = left;
+            while x <= right {
+                consider(x, top);
+                consider(x, bottom);
+                x += 2;
+            }
+            let mut y = top + 2;
+            while y <= bottom - 2 {
+                consider(left, y);
+                consider(right, y);
+                y += 2;
+            }
+        }
+        ring += 2;
     }
     best_matching.or(best_any).map(|(_, y, x)| (x, y))
 }
@@ -577,8 +666,18 @@ pub(crate) fn wants_expansion_mcv(
         && naval_yards == 0
         && !yard_can_build_naval(sim, rules, view.owner)
         && (money >= 2_000 || view.frame >= 3_000)
-        && coastal_mcv_site(sim, view, rules, reach, None, building_ty, view.base_center, 45)
-            .is_some()
+        && coastal_mcv_site(
+            sim,
+            view,
+            rules,
+            reach,
+            None,
+            building_ty,
+            view.base_center,
+            45,
+            enemy_home,
+        )
+        .is_some()
     {
         return true;
     }
@@ -737,6 +836,7 @@ pub(super) fn manage_mcv(
                 yard_ty,
                 yard.cell,
                 UNDEPLOY_COAST_MAX_DIST,
+                enemy_home,
             ) {
                 log.push(format!(
                     "conyard {} packs up to relocate near water at {:?}",
@@ -747,6 +847,8 @@ pub(super) fn manage_mcv(
             }
         }
     }
+
+    let has_buildings = view.own.iter().any(|object| object.kind.building());
 
     // Steer and deploy each owned MCV.
     for mcv in mcvs {
@@ -762,12 +864,12 @@ pub(super) fn manage_mcv(
         );
         let can_here = can_deploy_at(sim, rules, building_ty, mcv.cell, Some(&lifted));
         let here_reaches_water = shipyard_footprint(sim, rules, view.owner)
-            .is_some_and(|fp| has_shipyard_water_near(sim, rules, mcv.cell, fp, None));
+            .is_some_and(|fp| shipyard_water_near(sim, rules, mcv.cell, fp).is_some());
         let (dest, reason) = if needs_coastal_yard {
-            if yards.is_empty() && can_here && here_reaches_water {
+            if yards.is_empty() && !has_buildings && can_here && here_reaches_water {
                 (Some(mcv.cell), "coastal naval yard")
             } else {
-                let coast_radius = if yards.is_empty() {
+                let coast_radius = if yards.is_empty() && !has_buildings {
                     START_MCV_COAST_MAX_DIST
                 } else {
                     45
@@ -781,6 +883,7 @@ pub(super) fn manage_mcv(
                     building_ty,
                     mcv.cell,
                     coast_radius,
+                    enemy_home,
                 ) {
                     (Some(site), "coastal naval yard")
                 } else if yards.is_empty() {
@@ -794,7 +897,19 @@ pub(super) fn manage_mcv(
                             mcv.cell,
                             0,
                             12,
-                        ),
+                        )
+                        .or_else(|| {
+                            deployable_mcv_cell(
+                                sim,
+                                rules,
+                                reach,
+                                Some(mcv.id),
+                                building_ty,
+                                mcv.cell,
+                                0,
+                                28,
+                            )
+                        }),
                         "home base rebuild",
                     )
                 } else {
@@ -840,7 +955,19 @@ pub(super) fn manage_mcv(
                     mcv.cell,
                     0,
                     12,
-                ),
+                )
+                .or_else(|| {
+                    deployable_mcv_cell(
+                        sim,
+                        rules,
+                        reach,
+                        Some(mcv.id),
+                        building_ty,
+                        mcv.cell,
+                        0,
+                        28,
+                    )
+                }),
                 "home base rebuild",
             )
         };
@@ -849,9 +976,11 @@ pub(super) fn manage_mcv(
             continue;
         };
         let d_sq = distance_sq(mcv.cell, dest);
-        if (d_sq <= 2 * 2 && can_here)
-            || (d_sq <= 6 * 6 && can_here && (!needs_coastal_yard || here_reaches_water))
-        {
+        let ready_to_deploy = can_here
+            && (d_sq == 0
+                || (!needs_coastal_yard && d_sq <= 6 * 6)
+                || (needs_coastal_yard && here_reaches_water && d_sq <= 6 * 6));
+        if ready_to_deploy {
             log.push(format!(
                 "mcv {} deploys at {:?} ({})",
                 mcv.id, mcv.cell, reason

@@ -223,7 +223,8 @@ The commander reevaluates its next actions every `ThinkFrames=` frames.
   `AttackPercent=` (`FullAttackPercent=` once it is worth
   `FullAttackValue=`, default `24000`). With `CommanderControl=yes`, the
   commander owns its forces without native `RespondToBaseAttack` hijacks or
-  idle `Rescue` wander, and with `GroupForces=yes` it keeps units cohesive:
+  building-step `AreaGuard` redirections and treats `MissionType::Rescue` as
+  idle so units stay on commander orders, and with `GroupForces=yes` it keeps units cohesive:
   it batches airfield strikes (`>= 2/3` ready), avoids 1-unit defense/intercept
   peels and solo drone trickles, checks real turret weapon ranges, credits
   standing base defenses when sizing the home guard, retreats spent waves

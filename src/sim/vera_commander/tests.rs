@@ -2190,3 +2190,192 @@ fn commander_expands_bases_is_gated_by_profile_and_ini() {
         "Original AI must never enable commander_expands_bases"
     );
 }
+
+#[test]
+fn expand_bases_packed_up_conyard_drives_past_16_cells_to_coast_without_looping() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
+    use crate::sim::command::Command;
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[General]\nShipyard=NAYARD\nBaseUnit=SMCV\nAINavalYardAdjacency=10\n\
+         [AI]\nBuildConst=NACNST\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [Water]\nFloat=100%\n\
+         [BuildingTypes]\n0=NACNST\n1=NAYARD\n2=NAREFN\n3=NAWEAP\n\
+         [VehicleTypes]\n0=SMCV\n\
+         [NACNST]\nStrength=1000\nCost=2500\nSight=8\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nUndeploysInto=SMCV\nTechLevel=1\n\
+         [NAYARD]\nStrength=1500\nCost=1000\nOwner=Americans,Russians\nPrerequisite=NACNST\nNaval=yes\nWaterBound=yes\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
+         [NAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\n\
+         [NAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
+         [SMCV]\nStrength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\nDeploysInto=NACNST\nTechLevel=1\n",
+    ))
+    .unwrap();
+    // Water starts at x=40; the packed-up ConYard MCV stands at (18, 20) — 22 cells
+    // from water (> START_MCV_COAST_MAX_DIST=16, <= UNDEPLOY_COAST_MAX_DIST=35).
+    // With NAREFN + NAWEAP standing, the MCV must drive east to the coast instead of
+    // re-deploying inland in a loop.
+    let mut sim = rival_arena_with_size(&rules, 5, 64);
+    flood(
+        &mut sim,
+        &rules,
+        64,
+        (0..64).flat_map(|y| (40..64).map(move |x| (x, y))),
+    );
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.set_base_center_for_test(Some((18, 20)));
+    }
+    sim.spawn_object("NAREFN", "Russians", 14, 24, 0, &rules)
+        .unwrap();
+    sim.spawn_object("NAWEAP", "Russians", 22, 24, 0, &rules)
+        .unwrap();
+    let mcv = sim
+        .spawn_object("SMCV", "Russians", 18, 20, 0, &rules)
+        .unwrap();
+
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let tuning = BrainTuning {
+        expand_bases: true,
+        ..BrainTuning::default()
+    };
+    let mut state = CommanderState::default();
+    state.army.land_reach = Some(false);
+    let groups = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert!(
+        !groups
+            .iter()
+            .flatten()
+            .any(|env| matches!(env.payload, Command::DeployMcv { entity_id } if entity_id == mcv)),
+        "packed-up ConYard 22 cells from shore must not re-deploy inland: {:?}",
+        groups
+    );
+    let moved_east = groups.iter().flatten().any(|env| {
+        matches!(
+            env.payload,
+            Command::Move {
+                entity_id,
+                target_rx,
+                ..
+            } if entity_id == mcv && target_rx > 18
+        )
+    });
+    assert!(
+        moved_east,
+        "packed-up ConYard should drive east toward the coast: {:?}",
+        groups
+    );
+}
+
+#[test]
+fn expand_bases_waterless_map_bails_and_strategy_spares_live_mcv() {
+    use crate::rules::rule_policy::RulePolicy;
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::mission::MissionType;
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::sim::world::FrameEffects;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[General]\nShipyard=NAYARD\nBaseUnit=SMCV\nAINavalYardAdjacency=12\n\
+         [AI]\nBuildConst=NACNST\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [Water]\nFloat=100%\n\
+         [BuildingTypes]\n0=NACNST\n1=NAYARD\n\
+         [VehicleTypes]\n0=SMCV\n\
+         [NACNST]\nStrength=1000\nCost=2500\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\n\
+         [NAYARD]\nStrength=1500\nCost=1000\nOwner=Americans,Russians\nPrerequisite=NACNST\nNaval=yes\nWaterBound=yes\nFactory=UnitType\nTechLevel=1\n\
+         [SMCV]\nStrength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\nDeploysInto=NACNST\nTechLevel=1\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 6, 48);
+    sim.session.install_admission(
+        ScenarioGameMode::Skirmish,
+        None,
+        RulePolicy::stock_campaign().with_runs_ai_strategy(true),
+    );
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.set_base_center_for_test(Some((16, 16)));
+    }
+    let mcv = sim
+        .spawn_object("SMCV", "Russians", 16, 16, 0, &rules)
+        .unwrap();
+
+    // All-land map with no water zone: coastal_mcv_site returns None immediately.
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false).unwrap();
+    let yard_ty = rules.object("NACNST").unwrap();
+    assert_eq!(
+        army::expand::coastal_mcv_site(
+            &sim,
+            &view,
+            &rules,
+            None,
+            Some(mcv),
+            yard_ty,
+            (16, 16),
+            45,
+            None,
+        ),
+        None
+    );
+
+    // Past the initial 900-frame state-3 hold, with 0 buildings and a live MCV under
+    // ExpandBases=yes, update_strategy must NOT fire All_To_Hunt (which would hijack
+    // the MCV into deploying inland).
+    sim.session.set_binary_frame_for_test(1_000);
+    let mut effects = FrameEffects::default();
+    crate::sim::house_strategy::update_strategy(&mut sim, &rules, owner, None, &mut effects);
+    assert!(
+        !sim.houses[&owner].strategy_emergency().all_to_hunt_bias(),
+        "ExpandBases=yes with a live MCV must not trigger no_factory all_to_hunt"
+    );
+    assert_ne!(
+        sim.substrate.entities.get(mcv).unwrap().mission.queued().known(),
+        Some(MissionType::Hunt),
+        "ExpandBases=yes starting MCV must not be hijacked by house_strategy all_to_hunt"
+    );
+
+    // Original AI keeps native no_factory -> all_to_hunt behavior unchanged.
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .play_ai_profile(AiProfile::Original, &rules, 0, 0);
+    sim.session.set_binary_frame_for_test(1_500);
+    crate::sim::house_strategy::update_strategy(&mut sim, &rules, owner, None, &mut effects);
+    assert!(
+        sim.houses[&owner].strategy_emergency().all_to_hunt_bias(),
+        "Original AI must keep native no_factory all_to_hunt bias"
+    );
+    assert_eq!(
+        sim.substrate.entities.get(mcv).unwrap().mission.queued().known(),
+        Some(MissionType::Hunt),
+        "Original AI must keep native no_factory all_to_hunt behavior"
+    );
+}

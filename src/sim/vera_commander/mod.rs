@@ -169,7 +169,7 @@ impl Simulation {
                 if let Some(house) = self.houses.get_mut(&owner) {
                     house.ai_production_mut().allow_naval();
                 }
-                self.forgive_failed_sites(rules, owner);
+                self.forgive_failed_sites(rules, owner, tuning.smart_macro);
             }
             let Some(house) = self.houses.get_mut(&owner) else {
                 continue;
@@ -198,7 +198,7 @@ impl Simulation {
                 *saved = state;
             }
             if production && forgive {
-                self.forgive_failed_sites(rules, owner);
+                self.forgive_failed_sites(rules, owner, tuning.smart_macro);
             }
             if production && let Some(wanted) = wanted {
                 self.move_building_ahead(rules, owner, wanted);
@@ -210,13 +210,12 @@ impl Simulation {
         spawned
     }
 
-    /// `owner`'s unbuilt refineries, war factories, naval yards, radars and
-    /// battle labs that failed to find a site `FAILED_SITES` times start
-    /// counting again.
-    fn forgive_failed_sites(&mut self, rules: &RuleSet, owner: InternedId) {
+    /// `owner`'s unbuilt refineries, naval yards, radars and battle labs (plus
+    /// war factories and economy multipliers under `SmartMacro=`) that failed to
+    /// find a site `FAILED_SITES` times start counting again.
+    fn forgive_failed_sites(&mut self, rules: &RuleSet, owner: InternedId, smart_macro: bool) {
         let mut wanted: Vec<i32> = [
             &rules.build_refinery_types,
-            &rules.build_weapons_types,
             &rules.shipyard_types,
             &rules.build_radar_types,
             &rules.build_tech_types,
@@ -226,12 +225,19 @@ impl Simulation {
         .filter_map(|name| rules.object(name))
         .map(|ty| ty.base_plan_type_index)
         .collect();
-        for id in rules.type_array_ids(crate::rules::object_type::ObjectCategory::Building) {
-            if let Some(ty) =
-                rules.object_in_category(crate::rules::object_type::ObjectCategory::Building, id)
-                && (ty.ore_purifier || ty.factory_plant)
-            {
-                wanted.push(ty.base_plan_type_index);
+        if smart_macro {
+            for name in &rules.build_weapons_types {
+                if let Some(ty) = rules.object(name) {
+                    wanted.push(ty.base_plan_type_index);
+                }
+            }
+            for id in rules.type_array_ids(crate::rules::object_type::ObjectCategory::Building) {
+                if let Some(ty) = rules
+                    .object_in_category(crate::rules::object_type::ObjectCategory::Building, id)
+                    && (ty.ore_purifier || ty.factory_plant)
+                {
+                    wanted.push(ty.base_plan_type_index);
+                }
             }
         }
         if let Some(house) = self.houses.get_mut(&owner) {
@@ -340,7 +346,8 @@ fn think(
             view.starts, unexplored
         ));
     }
-    let mut orders = army::Orders::new(owner, sim.session.tick(), frame);
+    let mut orders = army::Orders::new(owner, sim.session.tick(), frame)
+        .with_commander_control(tuning.commander_control);
     if controls_forces {
         army::think(
             sim,

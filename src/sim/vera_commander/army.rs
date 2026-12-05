@@ -511,6 +511,7 @@ pub(crate) struct Orders {
     owner: InternedId,
     tick: u64,
     frame: u32,
+    commander_control: bool,
     pub groups: Vec<Vec<CommandEnvelope>>,
     /// Units that hold where they stand this think: deployed infantry with
     /// an enemy in reach. Other orders pass them by.
@@ -523,9 +524,15 @@ impl Orders {
             owner,
             tick,
             frame,
+            commander_control: true,
             groups: Vec::new(),
             hold: BTreeSet::new(),
         }
+    }
+
+    pub(crate) fn with_commander_control(mut self, enabled: bool) -> Self {
+        self.commander_control = enabled;
+        self
     }
 
     /// The units of `units` that need the order (`kind`, `target`): it is
@@ -557,17 +564,17 @@ impl Orders {
                 continue;
             }
             let idle = !unit.deployed
-                && matches!(
+                && (matches!(
                     unit.mission,
                     None | Some(
                         MissionType::Guard
                             | MissionType::AreaGuard
-                            | MissionType::Rescue
                             | MissionType::Sleep
                             | MissionType::Stop
                             | MissionType::None
                     )
-                );
+                ) || (self.commander_control
+                    && matches!(unit.mission, Some(MissionType::Rescue))));
             let away = destination.is_none_or(|cell| distance_sq(cell, unit.cell) > 9);
             let fresh = state
                 .orders
@@ -4224,9 +4231,21 @@ fn scout(
 ) {
     let frame = view.frame;
     let finding = buildings.is_empty() && !unexplored.is_empty();
-    let alive = state
-        .scout
-        .is_some_and(|id| land.iter().any(|unit| unit.id == id));
+    let alive = state.scout.is_some_and(|id| {
+        land.iter().any(|unit| {
+            unit.id == id
+                && (!tuning.cheap_scout
+                    || finding
+                    || profiles
+                        .get(unit.type_id)
+                        .is_some_and(|p| p.cost <= WATCH_CHEAP_COST && !p.parasite))
+        })
+    });
+    if tuning.cheap_scout && !alive && !finding && state.scout.is_some() {
+        // Release an expensive opening search scout back to the main army once
+        // the enemy base is found, without triggering a death cooldown.
+        state.scout = None;
+    }
     if tuning.cheap_scout && alive {
         state.scout_frame = frame.max(1);
     }
