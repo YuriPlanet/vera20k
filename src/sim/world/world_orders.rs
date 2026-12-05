@@ -3315,7 +3315,7 @@ impl Simulation {
                         .bootstrap()
                         .uses_multiplayer_rules()
                         && old_house.multiplay_passive()
-                        && !building.building_online()
+                        && building.building.building_online.is_derelict()
                         && object.factory_type()
                             == Some(crate::rules::object_type::FactoryType::InfantryType);
                 }

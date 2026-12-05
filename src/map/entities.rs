@@ -156,6 +156,8 @@ pub struct MapEntity {
 /// spawner owns the reader's upgrade slots, which carry over between lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StructureColumns {
+    /// VERA random-map placement, preserved by exported maps in [VeraDerelicts].
+    pub derelict: bool,
     /// Field 10, the upgrade count: CRT `atoi`, 0 when the line stops short
     /// (`0x0044FA39..0x0044FA56`), no clamp.
     pub upgrade_count: i32,
@@ -170,6 +172,7 @@ pub struct StructureColumns {
 impl Default for StructureColumns {
     fn default() -> Self {
         Self {
+            derelict: false,
             upgrade_count: 0,
             light_behaviour: 1,
             upgrade_tokens: [None, None, None],
@@ -213,7 +216,12 @@ pub fn parse_map_entities(ini: &IniFile, signed_new_ini_format: i32) -> Vec<MapE
         parse_infantry_section(section, signed_new_ini_format, &mut entities);
     }
     if let Some(section) = ini.section("Structures") {
-        parse_structures_section(section, signed_new_ini_format, &mut entities);
+        parse_structures_section(
+            section,
+            ini.section("VeraDerelicts"),
+            signed_new_ini_format,
+            &mut entities,
+        );
     }
 
     log::info!(
@@ -359,6 +367,7 @@ fn parse_infantry_section(
 /// Minimum 6 fields needed.
 fn parse_structures_section(
     section: &IniSection,
+    derelicts: Option<&IniSection>,
     signed_new_ini_format: i32,
     entities: &mut Vec<MapEntity>,
 ) {
@@ -377,6 +386,7 @@ fn parse_structures_section(
             continue;
         };
         entity.structure_columns = StructureColumns {
+            derelict: derelicts.is_some_and(|rows| rows.read_bool(key, false)),
             upgrade_count: fields.get(10).map_or(0, |value| crt_atoi(value)),
             light_behaviour: fields.get(11).map_or(1, |value| crt_atoi(value)),
             upgrade_tokens: std::array::from_fn(|slot| {
@@ -595,6 +605,7 @@ mod tests {
         assert_eq!(
             entities[0].structure_columns,
             StructureColumns {
+                derelict: false,
                 upgrade_count: 2,
                 light_behaviour: 0,
                 upgrade_tokens: [

@@ -382,6 +382,9 @@ pub(super) fn hash_entity_owed(
     {
         b"building-online-latch-off-v1".hash(hasher);
     }
+    if entity.building.building_online.is_derelict() {
+        b"vera-derelict-building".hash(hasher);
+    }
     if entity.building.building_online.ares_toggled_off() {
         b"ares-building-toggled-off-v1".hash(hasher);
     }

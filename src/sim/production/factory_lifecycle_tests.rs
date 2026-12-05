@@ -59,6 +59,7 @@ fn world_with(rules: RuleSet, seed: u64) -> (Simulation, RuleSet, InternedId) {
 fn capture_offline_barracks(
     mode: crate::sim::scenario_session::ScenarioGameMode,
     passive: bool,
+    derelict: bool,
 ) -> Option<(crate::sim::runtime::SimRuntime, InternedId, u64, u64)> {
     use crate::map::entities::parse_map_entities;
     use crate::sim::command::Command;
@@ -73,10 +74,11 @@ fn capture_offline_barracks(
     let mut house = HouseState::new(neutral, 1, Some(neutral), false, 0, 10);
     house.set_multiplay_passive_for_test(passive);
     sim.houses.register(house);
-    let structures = parse_map_entities(
-        &IniFile::from_str("[Structures]\n0=Neutral,NAHAND,60,24,23,0,None,0,0,0"),
-        4,
-    );
+    let mut map_ini = String::from("[Structures]\n0=Neutral,NAHAND,60,24,23,0,None,0,0,0\n");
+    if derelict {
+        map_ini.push_str("[VeraDerelicts]\n0=yes");
+    }
+    let structures = parse_map_entities(&IniFile::from_str(&map_ini), 4);
     let captured = sim.next_stable_object_id();
     assert_eq!(sim.spawn_from_map(&structures, Some(rules)), 1);
     assert_eq!(sim.entities().get(captured).unwrap().owner(), neutral);
@@ -112,10 +114,15 @@ fn capture_offline_barracks(
 }
 
 #[test]
-fn capturing_offline_enemy_or_campaign_barracks_preserves_its_power_state() {
+fn offline_authored_enemy_and_campaign_barracks_keep_their_power_state() {
     use crate::sim::scenario_session::ScenarioGameMode::{Campaign, Skirmish};
-    for (mode, passive) in [(Skirmish, false), (Campaign, true)] {
-        let Some((runtime, _, _, captured)) = capture_offline_barracks(mode, passive) else {
+    for (mode, passive, derelict) in [
+        (Skirmish, true, false),
+        (Skirmish, false, true),
+        (Campaign, true, true),
+    ] {
+        let Some((runtime, _, _, captured)) = capture_offline_barracks(mode, passive, derelict)
+        else {
             return;
         };
         assert!(
@@ -125,7 +132,7 @@ fn capturing_offline_enemy_or_campaign_barracks_preserves_its_power_state() {
                 .get(captured)
                 .unwrap()
                 .building_online(),
-            "{mode:?}, passive={passive}"
+            "{mode:?}, passive={passive}, derelict={derelict}"
         );
     }
 }
@@ -138,7 +145,8 @@ fn captured_derelict_primary_barracks_delivers_infantry() {
     use crate::sim::scenario_session::ScenarioGameMode::Skirmish;
     use crate::sim::world::{FrameEffects, TickLane};
 
-    let Some((mut runtime, owner, original, captured)) = capture_offline_barracks(Skirmish, true)
+    let Some((mut runtime, owner, original, captured)) =
+        capture_offline_barracks(Skirmish, true, true)
     else {
         return;
     };
