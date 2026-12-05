@@ -977,14 +977,19 @@ impl crate::sim::world::ObjectSubstrate {
             .as_deref()
     }
 
-    /// Whether `target` is a Structure whose strike owner's manager targets it.
+    /// Whether `target` carries the native Structure Techno+294 pointer or
+    /// Phobos' single `AirstrikeTargetingMe` marker. Native
+    /// `TechnoClass_UpdateAirstrikeTint` (`0x70E92F`) tests the pointer itself,
+    /// not a manager's current target.
     pub(crate) fn airstrike_tint_active(&self, target: u64) -> bool {
         self.entities
             .get(target)
             .filter(|e| e.category() == EntityCategory::Structure)
-            .and_then(GameEntity::airstrike_link)
-            .and_then(|id| self.airstrike_manager(id))
-            .is_some_and(|m| m.target == Some(target))
+            .is_some_and(|e| {
+                e.airstrike_marker()
+                    .or_else(|| e.airstrike_owner())
+                    .is_some()
+            })
     }
 
     pub(crate) fn link_airstrike_aircraft(&mut self, owner: u64, aircraft: u64) {
