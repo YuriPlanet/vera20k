@@ -296,7 +296,6 @@ fn shell_still_frame(
     page: ScreenPage,
     clock: PictureClock,
 ) -> Option<StillFrame> {
-    use crate::app::frontend::shell_transition::{ShellSlideKind, shell_exit_wave};
     if capture || modal || page != ScreenPage::LoadSavedGame {
         return None;
     }
@@ -306,7 +305,7 @@ fn shell_still_frame(
     if shell_art.main_menu_chrome().is_none() || shell_art.skirmish_chrome().is_none() {
         return None;
     }
-    let sliding = shell_exit_wave(&frontend.shell_exit, ShellSlideKind::LoadSavedGame).is_some()
+    let sliding = frontend.shell_exit.is_some()
         || frontend
             .shell_first_paint_slide
             .as_ref()
