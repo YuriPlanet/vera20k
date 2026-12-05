@@ -755,7 +755,7 @@ pub(crate) fn apply_squad_alliances(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) {
-    if session.game_mode() != crate::sim::scenario_session::ScenarioGameMode::Wol {
+    if !session.is_wol_game_mode() {
         return;
     }
     session.set_fixed_alliance(false);
@@ -1035,9 +1035,7 @@ fn make_ally_with(
         house.forget_enemy();
     }
     'live: {
-        if object_placement_scope.active()
-            && session.game_mode() != crate::sim::scenario_session::ScenarioGameMode::Wol
-        {
+        if object_placement_scope.active() && !session.is_wol_game_mode() {
             // 0x004F9C06..0x004F9C31: ordinary initialization skips the
             // live Paranoid, target and announcement tail. GameMode 4
             // skips this bypass (0x004F9C1F..0x004F9C28), so its live
