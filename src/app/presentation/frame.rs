@@ -1786,6 +1786,14 @@ impl ObjectRecord {
         )
     }
 
+    /// Inject the simulation module's tint into a test record, as a module
+    /// modifier or a local look would capture it.
+    pub(crate) fn set_module_tint_for_test(&mut self, tint: Option<([u8; 3], f64)>) {
+        self.module
+            .get_or_insert_with(|| Box::new(ModuleFacts::default()))
+            .tint = tint;
+    }
+
     /// The record of `sim`'s object `id` under `rules`.
     pub(crate) fn of_test_sim(
         sim: &Simulation,

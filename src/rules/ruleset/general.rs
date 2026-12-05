@@ -654,11 +654,24 @@ pub struct GeneralRules {
     /// `[AudioVisual] ForceShieldColor=`, a `[ColorAdd]` index
     /// (`Rules+0x18B0`): ReadInt at `0x0066B877..0x0066B891` over its current
     /// value, constructor 0 (`0x006678C1`). A Force Shielded building's draws
-    /// OR its colour into their pixels (`app/presentation/lighting.rs`).
+    /// OR its colour into their pixels (`app/presentation/lighting.rs`); the
+    /// Phobos building hook converts it through `ColorAddTable::phobos_word`
+    /// and `ColorAddUse8BitRGB`.
     pub force_shield_color: i32,
     /// AudioVisual LaserTargetColor (Rules+18A4), constructor6678AA=0;
     /// ReadInt66B818..66B832 retains the current ColorAdd table index.
     pub laser_target_color: i32,
+    /// Phobos `[AudioVisual] ColorAddUse8BitRGB=`, `RulesExt`'s
+    /// `Valueable<bool>` (constructor `false`, `src/Ext/Rules/Body.h`): makes
+    /// `GeneralUtils::GetColorFromColorAdd` read `[ColorAdd]` channels as
+    /// 8-bit RGB instead of RGB565 magnitudes when it caches the curtain,
+    /// Force Shield and berserk words. Read by `RulesExt::LoadBeforeTypeData`
+    /// from hook `0x00679A15`, before `InitializeAfterAllLoaded` derives those
+    /// words (`src/Ext/Rules/Body.cpp`). This is a presentation-only setting
+    /// read from the `[AudioVisual]` rules INI, so the rules-file digest
+    /// already makes two players with different values disagree; it needs no
+    /// separate multiplayer rules part.
+    pub color_add_use_8bit_rgb: bool,
     /// Phobos `[AudioVisual] AirstrikeLineColor=`, `RulesExt`'s
     /// `Valueable<ColorStruct>` (constructor `255,0,0`, `src/Ext/Rules/Body.h`):
     /// the RGB an airstrike beam and its target dot draw. A TechnoType's own
@@ -669,7 +682,9 @@ pub struct GeneralRules {
     /// end depths, which `TechnoClass_DrawAirstrikeFlare_LineColor`
     /// (`0x007058F6`) then gives the whole beam.
     pub airstrike_line_z_adjust: i32,
-    /// AudioVisual66B832..66B857, Rules+18A8; constructor6678B0=0.
+    /// AudioVisual66B832..66B857, Rules+18A8; constructor6678B0=0. The
+    /// Phobos building hook gives an active Iron Curtain this entry's word when
+    /// the object is not `ForceShielded`; stock building draws do not read it.
     pub iron_curtain_color: i32,
     /// AudioVisual66B857..66B877, Rules+18AC; constructor6678B6=0.
     pub berserk_color: i32,
@@ -1494,6 +1509,17 @@ pub struct GeneralRules {
     pub extra_infantry_light: i32,
     /// Signed `[AudioVisual] ExtraAircraftLight=` draw offset (`1000 == 1.0`).
     pub extra_aircraft_light: i32,
+    /// Phobos `[AudioVisual] AircraftLevelLightMultiplier=`,
+    /// `Valueable<double>` (constructor 1.0): `GetLevelIntensity` scales an
+    /// aircraft's height-in-levels contribution with it. Presentation-only;
+    /// the rules INI digest already covers the value.
+    pub aircraft_level_light_multiplier: f64,
+    /// Phobos `[AudioVisual] JumpjetLevelLightMultiplier=`, `Valueable<double>`
+    /// (constructor 0.0; a percent sign scales by 1/100): `GetLevelIntensity`
+    /// scales a Jumpjet's height-in-levels contribution with it.
+    /// Presentation-only; the rules INI digest already covers a different
+    /// value, so it needs no separate multiplayer rules part.
+    pub jumpjet_level_light_multiplier: f64,
 
     // -- Movement arrival --
     /// `Rules+0x1718`, `[General] CloseEnough=` in leptons: a blocked mover
@@ -2084,6 +2110,7 @@ impl Default for GeneralRules {
             idle_action_frequency: f64::from_bits(0x3fb5_3f7c_ed91_6873),
             force_shield_color: 0,
             laser_target_color: 0,
+            color_add_use_8bit_rgb: false,
             airstrike_line_color: [255, 0, 0],
             airstrike_line_z_adjust: 0,
             iron_curtain_color: 0,
@@ -2267,6 +2294,8 @@ impl Default for GeneralRules {
             extra_unit_light: 0,
             extra_infantry_light: 0,
             extra_aircraft_light: 0,
+            aircraft_level_light_multiplier: 1.0,
+            jumpjet_level_light_multiplier: 0.0,
             // RulesClass constructor 0x00667588.
             close_enough: 0x280,
             stray: 0x200,
@@ -2702,6 +2731,21 @@ impl GeneralRules {
         let extra_aircraft_light = defaults.extra_aircraft_light;
         // Phobos `RulesExt` reads these `[AudioVisual]` keys independently of
         // RulesClass's `[General]` gate.
+        let color_add_use_8bit_rgb = phobos_read(|| {
+            audio_visual.read_bool("ColorAddUse8BitRGB", defaults.color_add_use_8bit_rgb)
+        });
+        let aircraft_level_light_multiplier = phobos_read(|| {
+            audio_visual.read_phobos_double(
+                "AircraftLevelLightMultiplier",
+                defaults.aircraft_level_light_multiplier,
+            )
+        });
+        let jumpjet_level_light_multiplier = phobos_read(|| {
+            audio_visual.read_phobos_double(
+                "JumpjetLevelLightMultiplier",
+                defaults.jumpjet_level_light_multiplier,
+            )
+        });
         let airstrike_line_color = phobos_read(|| {
             audio_visual.read_phobos_color("AirstrikeLineColor", defaults.airstrike_line_color)
         });
@@ -2745,6 +2789,9 @@ impl GeneralRules {
                 extra_unit_light,
                 extra_infantry_light,
                 extra_aircraft_light,
+                aircraft_level_light_multiplier,
+                jumpjet_level_light_multiplier,
+                color_add_use_8bit_rgb,
                 airstrike_line_color,
                 airstrike_line_z_adjust,
                 ..defaults
@@ -3334,6 +3381,8 @@ impl GeneralRules {
             extra_unit_light,
             extra_infantry_light,
             extra_aircraft_light,
+            aircraft_level_light_multiplier,
+            jumpjet_level_light_multiplier,
             close_enough: general.read_range("CloseEnough", defaults.close_enough),
             stray: general.read_range("Stray", defaults.stray),
             relaxed_stray: general.read_range("RelaxedStray", defaults.relaxed_stray),
@@ -3498,6 +3547,7 @@ impl GeneralRules {
             chrono_beam_color: defaults.chrono_beam_color,
             force_shield_color: defaults.force_shield_color,
             laser_target_color: defaults.laser_target_color,
+            color_add_use_8bit_rgb,
             airstrike_line_color,
             airstrike_line_z_adjust,
             iron_curtain_color: defaults.iron_curtain_color,
