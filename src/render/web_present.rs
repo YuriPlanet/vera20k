@@ -3,7 +3,7 @@
 //! sRGB frame offscreen, then load its encoded bytes through an unorm view so
 //! presenting to an unorm canvas does not apply a second color conversion.
 //!
-//! The desktop's OpenGL compatibility mode presents the same way: wgpu-hal 30
+//! The desktop's OpenGL compatibility mode presents the same way: wgpu-hal 31
 //! `gles/adapter.rs::surface_capabilities` gives its window surface
 //! COLOR_TARGET usage only. There the surface is sRGB (`GpuContext::new_async`
 //! requires it), so the view below has the frame's own format and the draw is a

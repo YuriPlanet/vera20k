@@ -338,6 +338,7 @@ impl GpuContext {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends,
             flags: instance_flags(),
+            backend_options: env_backend_options(),
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let adapter = instance
@@ -417,8 +418,13 @@ impl GpuContext {
         // draws to and the adapter that can; `choose_adapter` says how the
         // APIs and DirectX 12's shader compilers are chosen.
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let (instance, surface, adapter, fxc_after_dxc) =
-            choose_adapter(&window, display, backends).await?;
+        let ChosenAdapter {
+            instance,
+            surface,
+            adapter,
+            backend_options: chosen_backend_options,
+            fxc_after_dxc,
+        } = choose_adapter(&window, display, backends).await?;
         // Browsers without a usable WebGPU adapter fall back to WebGL2. A
         // surface-less probe with the adapter options used below decides
         // first: a canvas given a WebGPU context can no longer create WebGL2.
@@ -487,13 +493,21 @@ impl GpuContext {
         if adapter_info.backend == wgpu::Backend::Dx12 {
             log::info!(
                 "DirectX 12 shaders compile with {}",
-                if fxc_after_dxc {
-                    "FXC: the driver has no Shader Model 6 for DXC"
-                } else if dxc_beside_game() {
-                    "DXC (dxcompiler.dll beside the game)"
-                } else {
-                    "FXC: no dxcompiler.dll beside the game"
-                }
+                dx12_compiler_log_label(
+                    fxc_after_dxc,
+                    &chosen_backend_options.dx12.shader_compiler,
+                    dxc_beside_game(),
+                ),
+            );
+        }
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        if cfg!(target_os = "windows")
+            && adapter_info.backend == wgpu::Backend::Vulkan
+            && chosen_backend_options.vulkan.swapchain_kind != wgpu::VulkanSwapchainKind::Native
+        {
+            log::info!(
+                "Requested Vulkan swapchain kind: {:?} (WGPU_VULKAN_SWAPCHAIN_KIND); wgpu-hal falls back to Native if DXGI/D3D12 interop is unavailable",
+                chosen_backend_options.vulkan.swapchain_kind,
             );
         }
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -680,13 +694,13 @@ impl GpuContext {
         } else {
             surface_format
         };
-        // wgpu-hal 30.0.1 Metal acquire_texture returns SurfaceError::Occluded
-        // for any macOS NSWindow without NSWindowOcclusionStateVisible, including
-        // deliberately hidden captures. Render those frames offscreen with the
-        // same format/usages; the normal render, loading, readback and
-        // capture-driver paths remain shared. Ordinary occluded windows retain
-        // swapchain skip/recovery.
-        // https://docs.rs/wgpu-hal/30.0.1/src/wgpu_hal/metal/surface.rs.html#347-371
+        // wgpu-hal 31.0.1 Metal acquire_texture returns SurfaceError::Occluded
+        // once a macOS NSWindow has been visible and loses
+        // NSWindowOcclusionStateVisible. Render deliberately hidden captures
+        // offscreen with the same format/usages; the normal render, loading,
+        // readback and capture-driver paths remain shared. Ordinary occluded
+        // windows retain swapchain skip/recovery.
+        // https://docs.rs/wgpu-hal/31.0.1/src/wgpu_hal/metal/surface.rs.html#369-395
         let capture_target = hidden_capture.then(|| CaptureTarget::new(&device, &config));
         // The timer builds a compute pipeline, and an old driver's shader
         // compiler can fail on one: an Intel Iris Pro's Metal compiler did
@@ -1252,8 +1266,12 @@ async fn request_device(
 /// internal error"): wgpu's indirect-call check (`instance_flags`), then the
 /// surface lines, and the game could not start. Error scopes hold the
 /// refusal, which `watch_device_loss` would make fatal.
+///
+/// In wgpu 31 `create_shader_module` validation errors no longer embed WGSL
+/// compiler diagnostics, so `ShaderModule::get_compilation_info` is appended
+/// when present.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-async fn storage_array_refusal(device: &wgpu::Device) -> Option<wgpu::Error> {
+async fn storage_array_refusal(device: &wgpu::Device) -> Option<String> {
     // A word array and a record array, as the codebook and the operations
     // are, each read in the fragment stage.
     const PROBE: &str = "
@@ -1295,7 +1313,32 @@ struct Record { word: u32, signed: i32 }
         cache: None,
     });
     let (validation, internal) = (validation.pop(), internal.pop());
-    validation.await.or(internal.await)
+    let error = validation.await.or(internal.await)?;
+    let info = module.get_compilation_info().await;
+    Some(format_shader_refusal(&error.to_string(), &info.messages))
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn format_shader_refusal(error: &str, messages: &[wgpu::CompilationMessage]) -> String {
+    if messages.is_empty() {
+        return error.to_owned();
+    }
+    let details: Vec<String> = messages
+        .iter()
+        .map(|message| {
+            let kind = match message.message_type {
+                wgpu::CompilationMessageType::Error => "error",
+                wgpu::CompilationMessageType::Warning => "warning",
+                wgpu::CompilationMessageType::Info => "info",
+            };
+            let text = message.message.trim();
+            match message.location {
+                Some(loc) => format!("{kind} at {}:{}: {text}", loc.line_number, loc.line_position),
+                None => format!("{kind}: {text}"),
+            }
+        })
+        .collect();
+    format!("{error}; shader compilation info: {}", details.join(" | "))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1409,20 +1452,85 @@ fn adapter_options<'a, 'b>(surface: &'a wgpu::Surface<'b>) -> wgpu::RequestAdapt
     }
 }
 
-/// A wgpu instance over `backends` whose DirectX 12 shaders `compiler`
-/// builds. wgpu requires the display at instance creation for Wayland EGL:
-/// https://docs.rs/wgpu-types/30.0.1/wgpu_types/struct.InstanceDescriptor.html
+/// Sanitize `options` for the wgpu features compiled into this binary.
+/// `wgpu` is built without `static-dxc`, so `Dx12Compiler::StaticDxc` would
+/// panic inside `Instance::new` on Windows; downgrade it to `Auto`.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn sanitize_backend_options(mut options: wgpu::BackendOptions) -> (wgpu::BackendOptions, bool) {
+    let downgraded_static_dxc =
+        matches!(options.dx12.shader_compiler, wgpu::Dx12Compiler::StaticDxc);
+    if downgraded_static_dxc {
+        options.dx12.shader_compiler = wgpu::Dx12Compiler::Auto;
+    }
+    (options, downgraded_static_dxc)
+}
+
+/// Backend options from wgpu's environment variables (such as
+/// `WGPU_VULKAN_SWAPCHAIN_KIND` and `WGPU_DX12_COMPILER`), sanitized for this
+/// build's enabled features.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn env_backend_options() -> wgpu::BackendOptions {
+    let (options, downgraded) =
+        sanitize_backend_options(wgpu::BackendOptions::from_env_or_default());
+    if downgraded {
+        log::warn!(
+            "WGPU_DX12_COMPILER=staticdxc is unavailable (static-dxc feature not enabled); using automatic DX12 compiler selection"
+        );
+    }
+    options
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn apply_dx12_compiler_override(
+    mut options: wgpu::BackendOptions,
+    compiler_override: Option<wgpu::Dx12Compiler>,
+) -> wgpu::BackendOptions {
+    if let Some(compiler) = compiler_override {
+        options.dx12.shader_compiler = compiler;
+    }
+    options
+}
+
+/// Human-readable description of the active DirectX 12 shader compiler for
+/// startup logs.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn dx12_compiler_log_label(
+    fxc_after_dxc: bool,
+    compiler: &wgpu::Dx12Compiler,
+    dxc_beside: bool,
+) -> std::borrow::Cow<'static, str> {
+    if fxc_after_dxc {
+        return std::borrow::Cow::Borrowed("FXC: the driver has no Shader Model 6 for DXC");
+    }
+    match compiler {
+        wgpu::Dx12Compiler::Fxc => std::borrow::Cow::Borrowed("FXC (WGPU_DX12_COMPILER)"),
+        wgpu::Dx12Compiler::DynamicDxc { dxc_path } => {
+            std::borrow::Cow::Owned(format!("DXC ({dxc_path}, WGPU_DX12_COMPILER)"))
+        }
+        wgpu::Dx12Compiler::StaticDxc | wgpu::Dx12Compiler::Auto => {
+            if dxc_beside {
+                std::borrow::Cow::Borrowed("DXC (dxcompiler.dll beside the game)")
+            } else {
+                std::borrow::Cow::Borrowed("FXC: no dxcompiler.dll beside the game")
+            }
+        }
+    }
+}
+
+/// A wgpu instance over `backends` with `backend_options`. wgpu requires the
+/// display at instance creation for Wayland EGL:
+/// https://docs.rs/wgpu-types/31.0.1/wgpu_types/struct.InstanceDescriptor.html
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn instance_with(
     backends: wgpu::Backends,
     display: &OwnedDisplayHandle,
-    compiler: wgpu::Dx12Compiler,
+    backend_options: wgpu::BackendOptions,
 ) -> wgpu::Instance {
     let mut descriptor =
         wgpu::InstanceDescriptor::new_with_display_handle(Box::new(display.clone()));
     descriptor.backends = backends;
     descriptor.flags = instance_flags();
-    descriptor.backend_options.dx12.shader_compiler = compiler;
+    descriptor.backend_options = backend_options;
     wgpu::Instance::new(descriptor)
 }
 
@@ -1473,13 +1581,23 @@ fn dxc_beside_game() -> bool {
 /// The second instance costs milliseconds, on a start that was headed for
 /// the processor anyway.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+struct ChosenAdapter {
+    instance: wgpu::Instance,
+    surface: wgpu::Surface<'static>,
+    adapter: wgpu::Adapter,
+    backend_options: wgpu::BackendOptions,
+    fxc_after_dxc: bool,
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 async fn choose_adapter(
     window: &Arc<Window>,
     display: OwnedDisplayHandle,
     backends: wgpu::Backends,
-) -> Result<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter, bool)> {
+) -> Result<ChosenAdapter> {
     let backends = backends.with_env();
-    let instance = instance_with(backends, &display, wgpu::Dx12Compiler::Auto);
+    let base_options = env_backend_options();
+    let instance = instance_with(backends, &display, base_options.clone());
     let surface = instance
         .create_surface(window.clone())
         .context("Failed to create wgpu surface from window")?;
@@ -1489,9 +1607,19 @@ async fn choose_adapter(
         && let Some(info) = &found
         && prefer_dx12_for(info.backend, info.vendor, backends)
     {
-        for compiler in [wgpu::Dx12Compiler::Auto, wgpu::Dx12Compiler::Fxc] {
-            let fxc = matches!(compiler, wgpu::Dx12Compiler::Fxc);
-            if let Some((dx12, dx12_surface, card)) = dx12_card(window, &display, compiler).await {
+        let attempts: &[Option<wgpu::Dx12Compiler>] =
+            if matches!(base_options.dx12.shader_compiler, wgpu::Dx12Compiler::Auto) {
+                &[None, Some(wgpu::Dx12Compiler::Fxc)]
+            } else {
+                &[None]
+            };
+        for compiler_override in attempts {
+            let fxc = matches!(compiler_override, Some(wgpu::Dx12Compiler::Fxc));
+            let options =
+                apply_dx12_compiler_override(base_options.clone(), compiler_override.clone());
+            if let Some((dx12, dx12_surface, card)) =
+                dx12_card(window, &display, options.clone()).await
+            {
                 let card_info = card.get_info();
                 log::warn!(
                     "Vulkan offered {} (driver {} {}), an Intel driver that has hung in the device request; DirectX 12 offers the card as {} (driver {} {}), so the game draws through DirectX 12{}",
@@ -1508,38 +1636,71 @@ async fn choose_adapter(
                     }
                 );
                 log_adapters(&instance, backends).await;
-                return Ok((dx12, dx12_surface, card, fxc));
+                return Ok(ChosenAdapter {
+                    instance: dx12,
+                    surface: dx12_surface,
+                    adapter: card,
+                    backend_options: options,
+                    fxc_after_dxc: fxc,
+                });
             }
         }
     }
     if cfg!(target_os = "windows")
-        && retry_dx12_with_fxc(found.as_ref().map(|info| info.device_type), backends)
-        && let Some((fxc, fxc_surface, adapter)) =
-            dx12_card(window, &display, wgpu::Dx12Compiler::Fxc).await
+        && retry_dx12_with_fxc(
+            found.as_ref().map(|info| info.device_type),
+            backends,
+            &base_options.dx12.shader_compiler,
+        )
     {
-        let info = adapter.get_info();
-        log::warn!(
-            "DirectX 12 with DXC offered {}; {} (driver {} {}) answers with FXC, so its driver has no Shader Model 6 and the game draws through it with FXC. A graphics driver from late 2017 or newer would allow DXC",
-            match found {
-                Some(_) => "only the software renderer",
-                None => "no adapter",
-            },
-            info.name,
-            info.driver,
-            info.driver_info
-        );
-        log_adapters(&fxc, wgpu::Backends::DX12).await;
-        return Ok((fxc, fxc_surface, adapter, true));
+        let fxc_options =
+            apply_dx12_compiler_override(base_options.clone(), Some(wgpu::Dx12Compiler::Fxc));
+        if let Some((fxc, fxc_surface, adapter)) =
+            dx12_card(window, &display, fxc_options.clone()).await
+        {
+            let info = adapter.get_info();
+            log::warn!(
+                "DirectX 12 with DXC offered {}; {} (driver {} {}) answers with FXC, so its driver has no Shader Model 6 and the game draws through it with FXC. A graphics driver from late 2017 or newer would allow DXC",
+                match found {
+                    Some(_) => "only the software renderer",
+                    None => "no adapter",
+                },
+                info.name,
+                info.driver,
+                info.driver_info
+            );
+            log_adapters(&fxc, wgpu::Backends::DX12).await;
+            return Ok(ChosenAdapter {
+                instance: fxc,
+                surface: fxc_surface,
+                adapter,
+                backend_options: fxc_options,
+                fxc_after_dxc: true,
+            });
+        }
     }
     if !first.as_ref().is_ok_and(graphics_card)
-        && let Some((gl, gl_surface, adapter)) = gl_compatibility(window, &display, backends).await
+        && let Some((gl, gl_surface, adapter)) =
+            gl_compatibility(window, &display, backends, &base_options).await
     {
         log_adapters(&instance, backends).await;
-        return Ok((gl, gl_surface, adapter, false));
+        return Ok(ChosenAdapter {
+            instance: gl,
+            surface: gl_surface,
+            adapter,
+            backend_options: base_options,
+            fxc_after_dxc: false,
+        });
     }
     let adapter = first.context("No suitable GPU adapter found — is a GPU available?")?;
     log_adapters(&instance, backends).await;
-    Ok((instance, surface, adapter, false))
+    Ok(ChosenAdapter {
+        instance,
+        surface,
+        adapter,
+        backend_options: base_options,
+        fxc_after_dxc: false,
+    })
 }
 
 /// Whether `adapter` is a graphics card rather than the processor's software
@@ -1549,16 +1710,16 @@ fn graphics_card(adapter: &wgpu::Adapter) -> bool {
     adapter.get_info().device_type != wgpu::DeviceType::Cpu
 }
 
-/// A graphics card through DirectX 12 alone, shaders compiled by `compiler`:
-/// the instance, its window surface and the adapter, or `None` when DirectX
-/// 12 offers no card that way (no adapter, or only the software renderer).
+/// A graphics card through DirectX 12 alone, using `backend_options`: the
+/// instance, its window surface and the adapter, or `None` when DirectX 12
+/// offers no card that way (no adapter, or only the software renderer).
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 async fn dx12_card(
     window: &Arc<Window>,
     display: &OwnedDisplayHandle,
-    compiler: wgpu::Dx12Compiler,
+    backend_options: wgpu::BackendOptions,
 ) -> Option<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter)> {
-    let instance = instance_with(wgpu::Backends::DX12, display, compiler);
+    let instance = instance_with(wgpu::Backends::DX12, display, backend_options);
     let surface = instance.create_surface(window.clone()).ok()?;
     let adapter = instance
         .request_adapter(&adapter_options(&surface))
@@ -1587,7 +1748,7 @@ fn prefer_dx12_for(backend: wgpu::Backend, vendor: u32, backends: wgpu::Backends
 /// found no graphics card: wgpu leaves only the software renderer then,
 /// which draws nothing playable. Older integrated graphics end up there:
 /// Intel's 4th generation has DirectX 12 resource binding tier 1, which
-/// wgpu-hal 30 `dx12/adapter.rs` refuses ("We require Tier 2"), and no
+/// wgpu-hal 31 `dx12/adapter.rs` refuses ("We require Tier 2"), and no
 /// Vulkan driver. Its OpenGL driver is the card's, and the renderers' WebGL2
 /// fallback draws through it (`webgl_fallback`).
 ///
@@ -1601,12 +1762,13 @@ async fn gl_compatibility(
     window: &Arc<Window>,
     display: &OwnedDisplayHandle,
     backends: wgpu::Backends,
+    base_options: &wgpu::BackendOptions,
 ) -> Option<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter)> {
     if backends.contains(wgpu::Backends::GL) {
         return None;
     }
     if backends != wgpu::Backends::PRIMARY
-        && instance_with(wgpu::Backends::PRIMARY, display, wgpu::Dx12Compiler::Auto)
+        && instance_with(wgpu::Backends::PRIMARY, display, base_options.clone())
             .enumerate_adapters(wgpu::Backends::PRIMARY)
             .await
             .iter()
@@ -1614,7 +1776,7 @@ async fn gl_compatibility(
     {
         return None;
     }
-    let gl = instance_with(wgpu::Backends::GL, display, wgpu::Dx12Compiler::Auto);
+    let gl = instance_with(wgpu::Backends::GL, display, base_options.clone());
     let surface = match gl.create_surface(window.clone()) {
         Ok(surface) => surface,
         Err(error) => {
@@ -1649,11 +1811,18 @@ async fn gl_compatibility(
 
 /// Whether a start that found no graphics card through its first instance
 /// asks DirectX 12 again with FXC (`choose_adapter`): it asked for DirectX
-/// 12 and found no adapter, or only the processor's software renderer, which
-/// wgpu sorts last (`request_adapter`), so a card on any API would have won.
+/// 12 with automatic compiler selection and found no adapter, or only the
+/// processor's software renderer, which wgpu sorts last (`request_adapter`),
+/// so a card on any API would have won. An explicit `WGPU_DX12_COMPILER`
+/// override (`Fxc` or `DynamicDxc`) is honored without retrying.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-fn retry_dx12_with_fxc(found: Option<wgpu::DeviceType>, backends: wgpu::Backends) -> bool {
+fn retry_dx12_with_fxc(
+    found: Option<wgpu::DeviceType>,
+    backends: wgpu::Backends,
+    compiler: &wgpu::Dx12Compiler,
+) -> bool {
     backends.contains(wgpu::Backends::DX12)
+        && matches!(compiler, wgpu::Dx12Compiler::Auto)
         && found.is_none_or(|kind| kind == wgpu::DeviceType::Cpu)
 }
 
@@ -1699,13 +1868,32 @@ mod tests {
     fn only_a_start_without_a_card_asks_directx_12_again_with_fxc() {
         use super::retry_dx12_with_fxc;
         use wgpu::DeviceType::{Cpu, IntegratedGpu};
-        assert!(retry_dx12_with_fxc(Some(Cpu), wgpu::Backends::DX12));
-        assert!(retry_dx12_with_fxc(None, wgpu::Backends::PRIMARY));
+        let auto = wgpu::Dx12Compiler::Auto;
+        assert!(retry_dx12_with_fxc(Some(Cpu), wgpu::Backends::DX12, &auto));
+        assert!(retry_dx12_with_fxc(None, wgpu::Backends::PRIMARY, &auto));
         assert!(!retry_dx12_with_fxc(
             Some(IntegratedGpu),
-            wgpu::Backends::DX12
+            wgpu::Backends::DX12,
+            &auto,
         ));
-        assert!(!retry_dx12_with_fxc(Some(Cpu), wgpu::Backends::VULKAN));
+        assert!(!retry_dx12_with_fxc(
+            Some(Cpu),
+            wgpu::Backends::VULKAN,
+            &auto,
+        ));
+        // Explicit WGPU_DX12_COMPILER overrides skip automatic FXC retries.
+        assert!(!retry_dx12_with_fxc(
+            Some(Cpu),
+            wgpu::Backends::DX12,
+            &wgpu::Dx12Compiler::Fxc,
+        ));
+        assert!(!retry_dx12_with_fxc(
+            None,
+            wgpu::Backends::PRIMARY,
+            &wgpu::Dx12Compiler::DynamicDxc {
+                dxc_path: "custom/dxcompiler.dll".to_owned(),
+            },
+        ));
     }
 
     /// A start keeps the native renderers where the storage array probe
@@ -1739,7 +1927,147 @@ mod tests {
         assert_eq!(limits.max_storage_textures_in_vertex_stage, 0);
         assert_eq!(limits.max_storage_textures_in_fragment_stage, 0);
         assert_eq!(limits.max_compute_invocations_per_workgroup, 0);
-        assert!(block_on(super::storage_array_refusal(&fallback)).is_some());
+        let reason = block_on(super::storage_array_refusal(&fallback))
+            .expect("fallback device without storage buffers must refuse storage array probe");
+        assert!(!reason.is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires a wgpu adapter"]
+    fn invalid_shader_module_exposes_compilation_info_messages() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .expect("this test requires a wgpu adapter");
+        let (device, _queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+            .expect("request device for shader compilation info test");
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Invalid WGSL probe"),
+            source: wgpu::ShaderSource::Wgsl("@vertex fn bad() -> u32 { return 1.0; }".into()),
+        });
+        let error = block_on(scope.pop()).expect("invalid WGSL must raise a validation error");
+        let info = block_on(module.get_compilation_info());
+        assert!(
+            !info.messages.is_empty(),
+            "wgpu 31 must report WGSL diagnostics via get_compilation_info"
+        );
+        let formatted = super::format_shader_refusal(&error.to_string(), &info.messages);
+        assert!(formatted.contains("shader compilation info:"), "{formatted}");
+    }
+
+    #[test]
+    fn sanitize_backend_options_downgrades_unavailable_static_dxc() {
+        let mut options = wgpu::BackendOptions::default();
+        options.vulkan.swapchain_kind = wgpu::VulkanSwapchainKind::DxgiFromHwnd;
+        options.dx12.shader_compiler = wgpu::Dx12Compiler::StaticDxc;
+
+        let (sanitized, downgraded) = super::sanitize_backend_options(options);
+        assert!(downgraded);
+        assert!(matches!(
+            sanitized.dx12.shader_compiler,
+            wgpu::Dx12Compiler::Auto
+        ));
+        assert_eq!(
+            sanitized.vulkan.swapchain_kind,
+            wgpu::VulkanSwapchainKind::DxgiFromHwnd
+        );
+
+        let (kept, downgraded) = super::sanitize_backend_options(sanitized);
+        assert!(!downgraded);
+        assert!(matches!(
+            kept.dx12.shader_compiler,
+            wgpu::Dx12Compiler::Auto
+        ));
+    }
+
+    #[test]
+    fn dx12_compiler_override_preserves_other_backend_options() {
+        let mut base = wgpu::BackendOptions::default();
+        base.vulkan.swapchain_kind = wgpu::VulkanSwapchainKind::DxgiFromHwnd;
+        base.dx12.shader_compiler = wgpu::Dx12Compiler::DynamicDxc {
+            dxc_path: "custom/dxcompiler.dll".to_owned(),
+        };
+
+        let kept = super::apply_dx12_compiler_override(base.clone(), None);
+        assert_eq!(
+            kept.vulkan.swapchain_kind,
+            wgpu::VulkanSwapchainKind::DxgiFromHwnd
+        );
+        assert!(matches!(
+            kept.dx12.shader_compiler,
+            wgpu::Dx12Compiler::DynamicDxc { .. }
+        ));
+
+        let overridden =
+            super::apply_dx12_compiler_override(base, Some(wgpu::Dx12Compiler::Fxc));
+        assert_eq!(
+            overridden.vulkan.swapchain_kind,
+            wgpu::VulkanSwapchainKind::DxgiFromHwnd
+        );
+        assert!(matches!(
+            overridden.dx12.shader_compiler,
+            wgpu::Dx12Compiler::Fxc
+        ));
+    }
+
+    #[test]
+    fn dx12_compiler_log_label_reflects_fallback_and_env_override() {
+        use super::dx12_compiler_log_label;
+        assert_eq!(
+            dx12_compiler_log_label(true, &wgpu::Dx12Compiler::Fxc, true),
+            "FXC: the driver has no Shader Model 6 for DXC"
+        );
+        assert_eq!(
+            dx12_compiler_log_label(false, &wgpu::Dx12Compiler::Fxc, true),
+            "FXC (WGPU_DX12_COMPILER)"
+        );
+        assert_eq!(
+            dx12_compiler_log_label(
+                false,
+                &wgpu::Dx12Compiler::DynamicDxc {
+                    dxc_path: "custom/dxcompiler.dll".to_owned(),
+                },
+                false,
+            ),
+            "DXC (custom/dxcompiler.dll, WGPU_DX12_COMPILER)"
+        );
+        assert_eq!(
+            dx12_compiler_log_label(false, &wgpu::Dx12Compiler::Auto, true),
+            "DXC (dxcompiler.dll beside the game)"
+        );
+        assert_eq!(
+            dx12_compiler_log_label(false, &wgpu::Dx12Compiler::Auto, false),
+            "FXC: no dxcompiler.dll beside the game"
+        );
+    }
+
+    #[test]
+    fn format_shader_refusal_appends_compilation_messages() {
+        assert_eq!(
+            super::format_shader_refusal("validation error", &[]),
+            "validation error"
+        );
+        let messages = [
+            wgpu::CompilationMessage {
+                message: "\nstorage buffer not allowed\n".to_owned(),
+                message_type: wgpu::CompilationMessageType::Error,
+                location: Some(wgpu::SourceLocation {
+                    line_number: 3,
+                    line_position: 12,
+                    offset: 42,
+                    length: 7,
+                }),
+            },
+            wgpu::CompilationMessage {
+                message: "deprecated feature".to_owned(),
+                message_type: wgpu::CompilationMessageType::Warning,
+                location: None,
+            },
+        ];
+        assert_eq!(
+            super::format_shader_refusal("validation error", &messages),
+            "validation error; shader compilation info: error at 3:12: storage buffer not allowed | warning: deprecated feature"
+        );
     }
 
     /// An Intel card found through Vulkan is asked for through DirectX 12
