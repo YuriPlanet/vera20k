@@ -89,6 +89,8 @@ wasm-threads = ["wasm", "dep:rayon", "dep:wasm_sync"]
 dev-overlays = []
 # Read-only snapshots and opt-in frame timing for the browser dashboard.
 telemetry = []
+# Per-phase splits of the AI visit, state hash and per-cell arrival, read by sim-bench.
+unit-ai-split = []
 # Offline trainer state and diagnostic event hooks, absent from normal builds.
 debug-tools = ["telemetry"]
 # Test fixtures and helpers that client tests share; the client enables it

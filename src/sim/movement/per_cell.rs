@@ -179,13 +179,27 @@ impl Simulation {
             .map(|entity| entity.category())
         {
             Some(EntityCategory::Unit) => {
+                #[cfg(feature = "unit-ai-split")]
+                let _unit_guard = crate::sim::world::per_cell_profile::Guard::new(
+                    crate::sim::world::per_cell_profile::UNIT,
+                );
+                #[cfg(feature = "unit-ai-split")]
+                crate::sim::world::per_cell_profile::count_arrival();
                 self.unit_per_cell_process(id, reason, rules, registry, effects);
                 Ok(false)
             }
             Some(EntityCategory::Infantry) => {
+                #[cfg(feature = "unit-ai-split")]
+                let _infantry_guard = crate::sim::world::per_cell_profile::Guard::new(
+                    crate::sim::world::per_cell_profile::INFANTRY,
+                );
                 self.infantry_per_cell_process(id, reason, rules, registry, effects)
             }
             Some(_) => {
+                #[cfg(feature = "unit-ai-split")]
+                let _foot_guard = crate::sim::world::per_cell_profile::Guard::new(
+                    crate::sim::world::per_cell_profile::FOOT,
+                );
                 self.foot_per_cell_process(id, reason, rules, registry, effects);
                 Ok(false)
             }
@@ -848,6 +862,10 @@ impl Simulation {
         }
         // 0x0073B08F tests only IsAlive (`+0x90`) before the Foot body.
         if per_cell_owner_alive(&self.substrate.entities, id) {
+            #[cfg(feature = "unit-ai-split")]
+            let _foot_body_guard = crate::sim::world::per_cell_profile::Guard::new(
+                crate::sim::world::per_cell_profile::FOOT_BODY,
+            );
             self.foot_per_cell_process(id, reason, rules, registry, effects);
         }
     }
