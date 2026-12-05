@@ -18,23 +18,23 @@ content as work lands; do not append a diary.
 
 | Piece | Where |
 | --- | --- |
-| Sandbox: load checks, budgets, delivery, saves of memory/globals, one `SimModule` over a runtime | `wasm-ext/src/module.rs` |
-| Load-time rewrite every runtime runs: basic-block metering, bulk-memory charges, weighted call depth, NaN canonicalization, float globals stored as integer bits, memory maximum capped at the limit, exported mutable globals | `wasm-ext/src/instrument.rs` |
-| The `vera:sim` imports, written once over a `Guest` view and linked into both runtimes. A new import is a function here plus one line in `for_each_import!`; neither runtime file changes | `wasm-ext/src/host.rs` |
-| Runtimes: Wasmtime (desktop), wasmi (standalone WASI tools), the browser's own WebAssembly engine through js-sys (browser) | `wasm-ext/src/native.rs`, `wasm-ext/src/browser.rs`; rewrite tests in `rewrite_tests.rs` |
-| ABI types: import table, `Status`, `SimHost` trait, `PROPERTIES`, `Query`/`Clause` parsing | `wasm-ext/src/lib.rs` |
-| Action kind names and numbers (stock 0..149, atomic from 1000), `lookup`/`name_of(ActionKind)` | `wasm-ext/src/action_kinds.rs` |
-| `TriggerDef`/`EventDef`/`ActionDef` parsing, `EventRecord`, event and action numbers | `wasm-ext/src/triggers.rs` |
-| Custom sections `vera.vars`, `vera.actions`, `vera.delivery` (one reader) | `wasm-ext/src/sections.rs` |
-| Sandbox tests with a fake host | `wasm-ext/src/sandbox_tests.rs`, `trigger_tests.rs`, `sections_tests.rs`, `sdk_props_tests.rs` |
+| Sandbox: load checks, budgets, delivery, saves of memory/globals, one `SimModule` over a runtime | `crates/wasm-ext/src/module.rs` |
+| Load-time rewrite every runtime runs: basic-block metering, bulk-memory charges, weighted call depth, NaN canonicalization, float globals stored as integer bits, memory maximum capped at the limit, exported mutable globals | `crates/wasm-ext/src/instrument.rs` |
+| The `vera:sim` imports, written once over a `Guest` view and linked into both runtimes. A new import is a function here plus one line in `for_each_import!`; neither runtime file changes | `crates/wasm-ext/src/host.rs` |
+| Runtimes: Wasmtime (desktop), wasmi (standalone WASI tools), the browser's own WebAssembly engine through js-sys (browser) | `crates/wasm-ext/src/native.rs`, `crates/wasm-ext/src/browser.rs`; rewrite tests in `rewrite_tests.rs` |
+| ABI types: import table, `Status`, `SimHost` trait, `PROPERTIES`, `Query`/`Clause` parsing | `crates/wasm-ext/src/lib.rs` |
+| Action kind names and numbers (stock 0..149, atomic from 1000), `lookup`/`name_of(ActionKind)` | `crates/wasm-ext/src/action_kinds.rs` |
+| `TriggerDef`/`EventDef`/`ActionDef` parsing, `EventRecord`, event and action numbers | `crates/wasm-ext/src/triggers.rs` |
+| Custom sections `vera.vars`, `vera.actions`, `vera.delivery` (one reader) | `crates/wasm-ext/src/sections.rs` |
+| Sandbox tests with a fake host | `crates/wasm-ext/src/sandbox_tests.rs`, `trigger_tests.rs`, `sections_tests.rs`, `sdk_props_tests.rs` |
 | Simulation side: slots, module phase, host (`Host` holds `&mut Simulation`, the overlay registry and the frame effects during a call), saves, hash, checksum | `src/sim/ext_modules.rs`, tests in `ext_modules_tests.rs` and `ext_modules_trigger_tests.rs` (XMP03T4, retail) |
 | Modifier store and the per-object cache the combat and movement owners read; house modifiers (`BuildTimeMultiplier`, 0.3.0) compose into `HouseState::module_build_time_factor`, read by `object_time_to_build` | `src/sim/ext_modules/modifiers.rs` |
 | Declared variables (`vera.vars` values, IDs from 1000) | `src/sim/ext_modules/vars.rs` |
 | Module triggers: raising events, clauses, firing, delivery | `src/sim/ext_modules/triggers.rs`; registry `src/sim/trigger_runtime/module_triggers.rs` |
 | Event coverage: which kinds are raised (`events::raises`), event scopes, stock-event and poll glue | `src/sim/ext_modules/events.rs`; stock predicates shared with map triggers in `src/sim/trigger_runtime/events.rs` (`house_event_holds`, `near_waypoint`), glue in `trigger_runtime/module_events.rs` |
 | Chain caps (depth 8, 256 chained firings per frame, deferred firings) | `src/sim/ext_modules/chains.rs` |
-| Decisions: `on_decide`, `DecideRecord`, decision budget and random substreams | `src/sim/ext_modules/decide.rs`; constants `wasm-ext/src/decide.rs` |
-| INI-declared triggers (`Wasm.Tags`, tag and trigger sections of the mod's `rulesmd.ini`) | `src/sim/ext_modules/ini_triggers.rs`; event names `wasm-ext/src/event_kinds.rs` |
+| Decisions: `on_decide`, `DecideRecord`, decision budget and random substreams | `src/sim/ext_modules/decide.rs`; constants `crates/wasm-ext/src/decide.rs` |
+| INI-declared triggers (`Wasm.Tags`, tag and trigger sections of the mod's `rulesmd.ini`) | `src/sim/ext_modules/ini_triggers.rs`; event names `crates/wasm-ext/src/event_kinds.rs` |
 | Property writes (`Health`, `Owner`, `Rank`, `Mission`, `Ammo`, `Online`) | `src/sim/ext_modules/writes.rs` |
 | Object, type and global property reads beyond the basics; viewpoint reads (`read_in`) | `src/sim/ext_modules/props.rs` |
 | Action state kept across frames: `AllowType` forbids, timed `Convert` reversions, the house production controls `IgnorePrerequisites` and `InstantProduction` (0.3.0) | `src/sim/ext_modules/held.rs`; read in `production::can_build` and `production::step_factories` (`FactoryEdit::complete_now`, shared with the trainer); tests `ext_modules_production_tests.rs` |
@@ -510,7 +510,7 @@ Items 1 and 2 of the control-point plan:
   `MoveFrame` 1063, `PathFound` 1064 and `ApproachPoint` 1065, RFC
   100063..100065; no INI names yet);
   `HarvestCell` is
-  1049 (RFC 100049), asked in every ore scan. Stock events keep 0..88. One name table: `wasm-ext/src/event_kinds.rs`.
+  1049 (RFC 100049), asked in every ore scan. Stock events keep 0..88. One name table: `crates/wasm-ext/src/event_kinds.rs`.
 - `Passable.<SpeedType>` properties are appended to `PROPERTIES` (IDs 173..180).
 - Houses stay on the bit-47 reference: putting them on the shared creation counter
   would renumber every object in every game, modules or not (stock state hash, saves,
@@ -577,7 +577,7 @@ modules, external modders, freeze), and the later items (peer calls,
 
 ## Done (control points, preview, RFC 0.0.23)
 
-- Result areas in `on_decide` (`wasm-ext/src/decide.rs` `ResultArea`,
+- Result areas in `on_decide` (`crates/wasm-ext/src/decide.rs` `ResultArea`,
   `ProjectileSpec`, `PathSpec`, `ProjectileStep`; SDK views `FireDecision`,
   `LaunchDecision`, `ProjectileFrameDecision`).
 - `Fire` decision form, the shot plan: `src/sim/combat/fire_plan.rs`, asked in
@@ -664,7 +664,7 @@ modules, external modders, freeze), and the later items (peer calls,
 PR #5251 (merged). A mod's and a
 map's `ui.wasm` run under `vera:client@1.0` on the presentation side.
 
-- Sandbox: `wasm-ext/src/client.rs` (`ClientHost`, `ClientEvent`, records, kinds),
+- Sandbox: `crates/wasm-ext/src/client.rs` (`ClientHost`, `ClientEvent`, records, kinds),
   `client_module.rs` (`ClientModule`: load checks, `client_init`, `client_on_start`,
   `client_on_events` batches in the delivery area, `client_on_render(dt, alpha)`),
   `client_host.rs` (the 20 imports; the reads both worlds share go through

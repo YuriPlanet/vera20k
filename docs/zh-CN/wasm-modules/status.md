@@ -20,23 +20,23 @@ lang: zh-CN
 
 | 部分 | 位置 |
 | --- | --- |
-| 沙箱：加载检查、预算、投递、内存/全局变量的存档，以及运行在一个 runtime 上的一个 `SimModule` | `wasm-ext/src/module.rs` |
-| 每个 runtime 都执行的加载期改写：基本块计量、批量内存计费、带权调用深度、NaN 规范化、浮点全局变量以整数位存储、内存上限限制在限额内、导出可变全局变量 | `wasm-ext/src/instrument.rs` |
-| `vera:sim` 导入：在一个 `Guest` 视图上编写一次，再链接到两个 runtime。新增导入就是这里的一个函数，加上 `for_each_import!` 中的一行；两个 runtime 文件都不改 | `wasm-ext/src/host.rs` |
-| runtime：Wasmtime（桌面）、wasmi（独立 WASI 工具）、浏览器自己的 WebAssembly 引擎（经 js-sys，浏览器） | `wasm-ext/src/native.rs`、`wasm-ext/src/browser.rs`；改写测试在 `rewrite_tests.rs` |
-| ABI 类型：导入表、`Status`、`SimHost` trait、`PROPERTIES`、`Query`/`Clause` 解析 | `wasm-ext/src/lib.rs` |
-| 动作种类名称和编号（原版 0..149，原子动作从 1000 起）、`lookup`/`name_of(ActionKind)` | `wasm-ext/src/action_kinds.rs` |
-| `TriggerDef`/`EventDef`/`ActionDef` 解析、`EventRecord`、事件和动作编号 | `wasm-ext/src/triggers.rs` |
-| 自定义段 `vera.vars`、`vera.actions`、`vera.delivery`（一个读取器） | `wasm-ext/src/sections.rs` |
-| 带假宿主的沙箱测试 | `wasm-ext/src/sandbox_tests.rs`、`trigger_tests.rs`、`sections_tests.rs`、`sdk_props_tests.rs` |
+| 沙箱：加载检查、预算、投递、内存/全局变量的存档，以及运行在一个 runtime 上的一个 `SimModule` | `crates/wasm-ext/src/module.rs` |
+| 每个 runtime 都执行的加载期改写：基本块计量、批量内存计费、带权调用深度、NaN 规范化、浮点全局变量以整数位存储、内存上限限制在限额内、导出可变全局变量 | `crates/wasm-ext/src/instrument.rs` |
+| `vera:sim` 导入：在一个 `Guest` 视图上编写一次，再链接到两个 runtime。新增导入就是这里的一个函数，加上 `for_each_import!` 中的一行；两个 runtime 文件都不改 | `crates/wasm-ext/src/host.rs` |
+| runtime：Wasmtime（桌面）、wasmi（独立 WASI 工具）、浏览器自己的 WebAssembly 引擎（经 js-sys，浏览器） | `crates/wasm-ext/src/native.rs`、`crates/wasm-ext/src/browser.rs`；改写测试在 `rewrite_tests.rs` |
+| ABI 类型：导入表、`Status`、`SimHost` trait、`PROPERTIES`、`Query`/`Clause` 解析 | `crates/wasm-ext/src/lib.rs` |
+| 动作种类名称和编号（原版 0..149，原子动作从 1000 起）、`lookup`/`name_of(ActionKind)` | `crates/wasm-ext/src/action_kinds.rs` |
+| `TriggerDef`/`EventDef`/`ActionDef` 解析、`EventRecord`、事件和动作编号 | `crates/wasm-ext/src/triggers.rs` |
+| 自定义段 `vera.vars`、`vera.actions`、`vera.delivery`（一个读取器） | `crates/wasm-ext/src/sections.rs` |
+| 带假宿主的沙箱测试 | `crates/wasm-ext/src/sandbox_tests.rs`、`trigger_tests.rs`、`sections_tests.rs`、`sdk_props_tests.rs` |
 | 模拟侧：槽位、模块阶段、宿主（`Host` 在一次调用期间持有 `&mut Simulation`、覆盖层注册表和帧效果）、存档、哈希、校验和 | `src/sim/ext_modules.rs`，测试在 `ext_modules_tests.rs` 和 `ext_modules_trigger_tests.rs`（XMP03T4，零售数据） |
 | 修饰器存储，以及战斗和移动所有者读取的每对象缓存；所属方修饰器（`BuildTimeMultiplier`，0.3.0）合成到 `HouseState::module_build_time_factor`，由 `object_time_to_build` 读取 | `src/sim/ext_modules/modifiers.rs` |
 | 声明的变量（`vera.vars` 值，ID 从 1000 起） | `src/sim/ext_modules/vars.rs` |
 | 模块触发器：触发事件、子句、触发、投递 | `src/sim/ext_modules/triggers.rs`；注册表 `src/sim/trigger_runtime/module_triggers.rs` |
 | 事件覆盖：哪些种类会触发（`events::raises`）、事件作用域、原版事件和轮询胶水 | `src/sim/ext_modules/events.rs`；与地图触发器共享的原版谓词在 `src/sim/trigger_runtime/events.rs`（`house_event_holds`、`near_waypoint`），胶水在 `trigger_runtime/module_events.rs` |
 | 链上限（深度 8，每帧 256 次链式触发，延迟触发） | `src/sim/ext_modules/chains.rs` |
-| 决策：`on_decide`、`DecideRecord`、决策预算和随机子流 | `src/sim/ext_modules/decide.rs`；常量在 `wasm-ext/src/decide.rs` |
-| INI 声明的触发器（`Wasm.Tags`、mod 的 `rulesmd.ini` 中的标签段和触发器段） | `src/sim/ext_modules/ini_triggers.rs`；事件名在 `wasm-ext/src/event_kinds.rs` |
+| 决策：`on_decide`、`DecideRecord`、决策预算和随机子流 | `src/sim/ext_modules/decide.rs`；常量在 `crates/wasm-ext/src/decide.rs` |
+| INI 声明的触发器（`Wasm.Tags`、mod 的 `rulesmd.ini` 中的标签段和触发器段） | `src/sim/ext_modules/ini_triggers.rs`；事件名在 `crates/wasm-ext/src/event_kinds.rs` |
 | 属性写入（`Health`、`Owner`、`Rank`、`Mission`、`Ammo`、`Online`） | `src/sim/ext_modules/writes.rs` |
 | 基础之外的对象、类型和全局属性读取；视角读取（`read_in`） | `src/sim/ext_modules/props.rs` |
 | 跨帧保留的动作状态：`AllowType` 禁止、定时的 `Convert` 回退、所属方生产控制 `IgnorePrerequisites` 和 `InstantProduction`（0.3.0） | `src/sim/ext_modules/held.rs`；在 `production::can_build` 和 `production::step_factories` 中读取（`FactoryEdit::complete_now`，与 trainer 共享）；测试 `ext_modules_production_tests.rs` |
@@ -164,7 +164,7 @@ RFC 0001 第 6i 节的读取面（声明和命令是单独的工作）：
 ## 临时编号（开放问题 5）
 
 - 属性 ID：第 7 节名称按首次出现顺序，重复合并（`vera20k_wasm_ext::PROPERTIES`）。
-- 新事件从 1000 起按附录顺序，先 4.3 再 4.4 再 4.5：`TakeDamage` = 1000，`Killed` = 1004，`Fire` = 1005，`Birth` = 1011，`TransportEntered` = 1012，`PassengerAdded` = 1014，`HouseTransferred` = 1019，`Timer` = 1023，`SuperWeaponLaunched` = 1024，`Commanded` = 1016，`OrderRefused` = 1043；轮询 1026..1030（`PropertyPoll`、`HousePowerPoll`、`ModifierCountPoll`、`DistancePoll`、`VariablePoll`）；仅决策 1031..1036（`ProductionAllowed` 1031、`ProductionQueued` 1032、`Defeat` 1033、`CommandAllowed` 1034、`Launch` 1035、`ProjectileFrame` 1036）；单位级仅决策事件从 1060 起（`IdleMission` 1060，RFC 100060；`MissionStep` 1062，RFC 100062；`MoveFrame` 1063、`PathFound` 1064 和 `ApproachPoint` 1065，RFC 100063..100065；尚无 INI 名称）；`HarvestCell` 是 1049（RFC 100049），在每次矿石扫描中询问。原版事件保留 0..88。名称表：`wasm-ext/src/event_kinds.rs`。
+- 新事件从 1000 起按附录顺序，先 4.3 再 4.4 再 4.5：`TakeDamage` = 1000，`Killed` = 1004，`Fire` = 1005，`Birth` = 1011，`TransportEntered` = 1012，`PassengerAdded` = 1014，`HouseTransferred` = 1019，`Timer` = 1023，`SuperWeaponLaunched` = 1024，`Commanded` = 1016，`OrderRefused` = 1043；轮询 1026..1030（`PropertyPoll`、`HousePowerPoll`、`ModifierCountPoll`、`DistancePoll`、`VariablePoll`）；仅决策 1031..1036（`ProductionAllowed` 1031、`ProductionQueued` 1032、`Defeat` 1033、`CommandAllowed` 1034、`Launch` 1035、`ProjectileFrame` 1036）；单位级仅决策事件从 1060 起（`IdleMission` 1060，RFC 100060；`MissionStep` 1062，RFC 100062；`MoveFrame` 1063、`PathFound` 1064 和 `ApproachPoint` 1065，RFC 100063..100065；尚无 INI 名称）；`HarvestCell` 是 1049（RFC 100049），在每次矿石扫描中询问。原版事件保留 0..88。名称表：`crates/wasm-ext/src/event_kinds.rs`。
 - `Passable.<SpeedType>` 属性追加到 `PROPERTIES`（ID 173..180）。
 - 所属方保留在第 47 位引用上：把它们放到共享创建计数器会重新编号每场游戏中的每个对象，无论有没有模块（原版状态哈希、存档、回放），并会破坏 SDK 的 `const fn House::from_index`。记录在 `HOUSE_REF_BIT`。
 - 原子动作从 1000 起按附录 5.3 顺序（`ATOMIC_ACTIONS`）：`LaunchSuperWeapon` = 1001，`Remove` = 1004，`Kill` = 1005，`Damage` = 1006，`CreateObject` = 1008，`ClearTarget` = 1011，`AddMoney` = 1015，`SetOwner` = 1017，`SetVar` = 1024，`DetonateWarhead` = 1026，`EndFor` = 1030，`Log` = 1033，`Module` = 1036；原版动作保留编号 0..149。一个 wasm-ext 测试对照表检查触发器常量。
@@ -193,7 +193,7 @@ RFC 0001 第 6i 节的读取面（声明和命令是单独的工作）：
 
 ## 已完成（控制点、preview，RFC 0.0.23）
 
-- `on_decide` 中的结果区（`wasm-ext/src/decide.rs` 的 `ResultArea`、`ProjectileSpec`、`PathSpec`、`ProjectileStep`；SDK 视图 `FireDecision`、`LaunchDecision`、`ProjectileFrameDecision`）。
+- `on_decide` 中的结果区（`crates/wasm-ext/src/decide.rs` 的 `ResultArea`、`ProjectileSpec`、`PathSpec`、`ProjectileStep`；SDK 视图 `FireDecision`、`LaunchDecision`、`ProjectileFrameDecision`）。
 - `Fire` 决策形式，射击计划：`src/sim/combat/fire_plan.rs`，在 `BulletClass::Fire`（`0x006FF014`）之前的 `world_fire::emit_admitted_fire` 中询问。
 - `Launch` 和 `ProjectileFrame`、抛射体引用和属性（7.4）、每个抛射体的模块数据和路径：`src/sim/ext_modules/projectiles.rs`；`ProjectileStore::reaches_candidate_step`、`src/sim/projectile.rs` 中的 `ModuleMotion`；从 `combat::projectile_delivery::admit_bullet` 和 `Simulation::visit_logic_bullet` 询问。测试 `ext_modules_flight_tests.rs`。
 - `FatalDamage` 决策形式，死亡计划：`src/sim/combat/death_plan.rs`，在 `world_receiver::handle_death` 入口读取；测试 `ext_modules_death_tests.rs`。第 6 位是 Ares 的 TiberiumRemains（引擎没有残骸对象）：死亡分支只按计划放置残骸（`Simulation::ares_leaves_tiberium_remains` 是其原生值）；其往返在 `death_plan.rs` 中测试（测试台没有 Ares 场景）。
@@ -217,7 +217,7 @@ RFC 0001 第 6i 节的读取面（声明和命令是单独的工作）：
 
 PR #5251（已合并）。mod 和地图的 `ui.wasm` 在表现侧以 `vera:client@1.0` 运行。
 
-- 沙箱：`wasm-ext/src/client.rs`（`ClientHost`、`ClientEvent`、记录、种类）、`client_module.rs`（`ClientModule`：加载检查、`client_init`、`client_on_start`、投递区的 `client_on_events` 批次、`client_on_render(dt, alpha)`）、`client_host.rs`（20 个导入；两个世界共享的读取经 `host.rs` 的 `Reads`）。每个渲染帧一个预算，mod 的 `ui.wasm` 默认 500,000 次操作，地图的默认 100,000 次（`[VeraWasm] UIBudget`、`MapUIBudget`，与模拟预算一起在 `WasmPolicy` 中读取），每个渲染帧 1,024 个事件；`client_init` 和 `client_on_start` 各 5,000,000 次（参照模拟一次性调用的假设）。允许浮点；改写仍会规范化 NaN。`client_random` 是沙箱自己的 xorshift。
+- 沙箱：`crates/wasm-ext/src/client.rs`（`ClientHost`、`ClientEvent`、记录、种类）、`client_module.rs`（`ClientModule`：加载检查、`client_init`、`client_on_start`、投递区的 `client_on_events` 批次、`client_on_render(dt, alpha)`）、`client_host.rs`（20 个导入；两个世界共享的读取经 `host.rs` 的 `Reads`）。每个渲染帧一个预算，mod 的 `ui.wasm` 默认 500,000 次操作，地图的默认 100,000 次（`[VeraWasm] UIBudget`、`MapUIBudget`，与模拟预算一起在 `WasmPolicy` 中读取），每个渲染帧 1,024 个事件；`client_init` 和 `client_on_start` 各 5,000,000 次（参照模拟一次性调用的假设）。允许浮点；改写仍会规范化 NaN。`client_random` 是沙箱自己的 xorshift。
 - 模拟（`src/sim/ext_modules/`）：`Command::ModuleMessage`（VERA 操作码 `0x34`，98 字节主体）经命令流进入 `on_message`（`messages.rs`：96 字节，每个来源每玩家每帧 2 条，15 帧内 16 条，观察者和已结束对局被丢弃，仅在任何等待时保存和哈希）；`send_notify` 和 `vera.notify`（`sections.rs`，FNV-1a ID，加载时冲突检查）；客户端发件箱（`client_outbox.rs`：通知和转发的 `SimEvent`，从不保存或哈希，保留最新 4,096 条）；来自房间规则的全局 `AutomationAllowed`（`HostRules`/`RulesSettings`，默认关闭）。
 - 客户端读取：`sim::ext_modules::client_reads`（在 core crate 中，位于模拟自己的读取器旁边，它在可见性门后调用它们：`object_seen_by`、屏幕所示的伪装、仅盟友的 `seen` 属性、按房间的观察者）。应用重新导出它（`src/app/ui_modules/reads.rs`）。
 - 应用（`src/app/ui_modules/`）：`mod.rs`（在 `MapUI=` 下加载 mod 和地图的模块，新加载和存档恢复都一样；渲染帧顺序；追赶跳过模块并欠下 `client_on_start`；故障禁用一个模块并带走其节点）、`host.rs`（导入路由）、`tree.rs`（节点在对局自己的 `Gui` 上，所有者按 RFC 10，名称、光标、指针路由、地图的 `[VeraUI]` 部分、按钮外观）、`paint.rs`（Panels 和 Overlay 层，图片按名称首次使用时加载）、`local.rs`（客户端动作、热键、选择、`Notify`/`SimEvent` 投递、命令和消息；回放拒绝两者）、`storage.rs`（`<settings>/wasm-storage/<key>/store.bin`，每秒最多写穿一次）。

@@ -359,8 +359,8 @@
     },
     "de/gui-library-impl.md": {
       "source": "en/gui-library-impl.md",
-      "sourceHash": "80b3fa20fa47b038a6a8052c3c3e0499e2608204378200caee20954a62e0d91a",
-      "translationHash": "2d297fb12a4c92527f5d498efd89a7dd0fbb6f19ef5f931dbfc2e3d5f52437fd"
+      "sourceHash": "85143f5d01e322f81a0f860606daecd469518c17a01af84236a6e9178dcbe9e7",
+      "translationHash": "4161a838b3d66f0c5cac41230b2cf72106fd9894c33f15f31d9095897213d818"
     },
     "de/health-bars.md": {
       "source": "en/health-bars.md",
@@ -1224,8 +1224,8 @@
     },
     "zh-CN/gui-library-impl.md": {
       "source": "en/gui-library-impl.md",
-      "sourceHash": "80b3fa20fa47b038a6a8052c3c3e0499e2608204378200caee20954a62e0d91a",
-      "translationHash": "139a7e029179bf4be27017c2f4f6f5172292f413644552a88a894f9f38b86bcc"
+      "sourceHash": "85143f5d01e322f81a0f860606daecd469518c17a01af84236a6e9178dcbe9e7",
+      "translationHash": "2d2a8af45f61a5673581be08e9a6e09b04ef75e6c3fc4715eca6efba1d7acc65"
     },
     "zh-CN/health-bars.md": {
       "source": "en/health-bars.md",
@@ -1694,8 +1694,8 @@
     },
     "zh-CN/wasm-modules/status.md": {
       "source": "en/wasm-modules/status.md",
-      "sourceHash": "37e9da255c4e2b796f6bac9041d5047828ae1cb1c90b5d0ce5a51120c6ea30a5",
-      "translationHash": "a59353aac2eba86020ad56d2c24b5516832de6a78a7b8e3822fa2c8a34a82769"
+      "sourceHash": "6744d6f9388f950898362280af62b93692d24f20d6e9c411f2fdcff8b8928de5",
+      "translationHash": "1dc7a0cc0ed8a93c5a5c0c5889c5dc618a0c70a9dce29944a17c2e886ce717cd"
     },
     "zh-CN/wasm-modules/ts-sdk.md": {
       "source": "en/wasm-modules/ts-sdk.md",
