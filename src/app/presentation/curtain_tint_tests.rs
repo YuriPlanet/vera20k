@@ -8,7 +8,6 @@ use crate::app::presentation::frame::{ObjectRecord, PresentationFrame};
 use crate::map::entities::EntityCategory;
 use crate::render::palette_light::PaletteLight;
 use crate::render::tactical_draw_plan::{BlitPolicy, SpriteEncoding};
-#[cfg(not(feature = "phobos"))]
 use crate::rules::ini_parser::IniFile;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::superweapon::invulnerability::{InvulnKind, InvulnerabilityState};
@@ -207,6 +206,154 @@ fn the_building_colour_word_matches_native() {
         compared += 1;
     }
     assert_eq!(compared, 29);
+}
+
+/// Phobos `BuildingClass_Draw_TintColor` (`0x0043D386`) calls
+/// `TechnoExt::GetTintColor(pThis, true, true, false)`: the active Force Shield
+/// or Iron Curtain word (chosen by `ForceShielded`), then the strike owner's
+/// word, then the custom tint. The stock building word has no Iron Curtain
+/// part and keeps the native multi-format Force Shield conversion.
+#[test]
+fn phobos_building_colour_word_rebuilds_the_curtain_and_airstrike_parts() {
+    fn rules(extra: &str) -> RuleSet {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[ColorAdd]\n0=0,0,0\n1=31,0,0\n2=0,0,31\n3=15,0,15\n\
+             [AudioVisual]\nIronCurtainColor=1\nForceShieldColor=2\nLaserTargetColor=3\n{extra}"
+        )))
+        .unwrap();
+        rules.set_phobos_for_test(true);
+        rules
+    }
+    fn building(kind: InvulnKind, marked: bool) -> GameEntity {
+        let mut entity = GameEntity::test_default_of_category(
+            1,
+            "GAPOWR",
+            "Americans",
+            10,
+            10,
+            EntityCategory::Structure,
+        );
+        entity.invulnerability = Some(InvulnerabilityState::new(
+            CdTimer::from_raw(1000, 100),
+            kind,
+        ));
+        if marked {
+            entity.seldom.airstrike.set_test_link(Some(99));
+        }
+        entity
+    }
+    let mut sim = Simulation::new();
+    sim.session_mut_for_test().set_binary_frame_for_test(1050);
+    let rules = rules("");
+    let word = |kind, marked| {
+        shp_colour_word(
+            &ObjectRecord::of_test_in(&building(kind, marked), None, &rules),
+            &sim,
+            &rules,
+            || false,
+        )
+    };
+    assert_eq!(
+        word(InvulnKind::IronCurtain, false),
+        rules.color_add.phobos_word(1, false)
+    );
+    assert_eq!(
+        word(InvulnKind::ForceShield, false),
+        rules.color_add.phobos_word(2, false)
+    );
+    assert_eq!(
+        word(InvulnKind::IronCurtain, true),
+        rules.color_add.phobos_word(1, false) | rules.color_add.phobos_word(3, false)
+    );
+
+    let mut stock = RuleSet::from_ini(&IniFile::from_str(
+        "[ColorAdd]\n1=31,0,0\n2=0,0,31\n[AudioVisual]\nIronCurtainColor=1\nForceShieldColor=2\n",
+    ))
+    .unwrap();
+    stock.set_phobos_for_test(false);
+    assert_eq!(
+        shp_colour_word(
+            &ObjectRecord::of_test_in(&building(InvulnKind::IronCurtain, false), None, &stock),
+            &sim,
+            &stock,
+            || false
+        ),
+        0,
+        "stock keeps no Iron Curtain colour word"
+    );
+}
+
+/// With `ColorAddUse8BitRGB=yes` Phobos runs `Drawing::RGB_To_Int`, so the
+/// `[ColorAdd]` channels are 0..=255 and the RGB565 shifts downscale them.
+#[test]
+fn phobos_building_colour_word_reads_eight_bit_rgb_entries() {
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[ColorAdd]\n0=0,0,0\n1=248,4,8\n2=4,248,8\n\
+         [AudioVisual]\nIronCurtainColor=1\nForceShieldColor=2\nColorAddUse8BitRGB=yes\n",
+    ))
+    .unwrap();
+    rules.set_phobos_for_test(true);
+    assert!(rules.general.color_add_use_8bit_rgb);
+    let mut sim = Simulation::new();
+    sim.session_mut_for_test().set_binary_frame_for_test(1050);
+    for (kind, index, expected) in [
+        (InvulnKind::IronCurtain, 1, 0xF821),
+        (InvulnKind::ForceShield, 2, 0x07C1),
+    ] {
+        let mut entity = GameEntity::test_default_of_category(
+            1,
+            "GAPOWR",
+            "Americans",
+            10,
+            10,
+            EntityCategory::Structure,
+        );
+        entity.invulnerability = Some(InvulnerabilityState::new(
+            CdTimer::from_raw(1000, 100),
+            kind,
+        ));
+        assert_eq!(
+            shp_colour_word(
+                &ObjectRecord::of_test_in(&entity, None, &rules),
+                &sim,
+                &rules,
+                || false,
+            ),
+            expected,
+            "{kind:?}"
+        );
+        assert_eq!(rules.color_add.phobos_word(index, true), expected);
+    }
+}
+
+/// Phobos `[AudioVisual] ColorAddUse8BitRGB=` is a Phobos reader's key: present
+/// in a game's rules it turns the extension on, and an absent key keeps the
+/// stock RGB565-magnitude path.
+#[test]
+fn phobos_building_colour_word_keeps_stock_for_an_absent_eight_bit_key() {
+    let stock = RuleSet::from_ini(&IniFile::from_str(
+        "[ColorAdd]\n1=31,0,0\n[AudioVisual]\nIronCurtainColor=1\n",
+    ))
+    .unwrap();
+    assert!(!stock.general.color_add_use_8bit_rgb);
+    let mut sim = Simulation::new();
+    sim.session_mut_for_test().set_binary_frame_for_test(1050);
+    let mut entity = GameEntity::test_default_of_category(
+        1,
+        "GAPOWR",
+        "Americans",
+        10,
+        10,
+        EntityCategory::Structure,
+    );
+    entity.invulnerability = Some(InvulnerabilityState::new(
+        CdTimer::from_raw(1000, 100),
+        InvulnKind::IronCurtain,
+    ));
+    assert_eq!(
+        shp_colour_word(&ObjectRecord::of_test(&entity), &sim, &stock, || false),
+        0
+    );
 }
 
 /// Phobos `GetTintColor` applies the strike owner's colour word to every

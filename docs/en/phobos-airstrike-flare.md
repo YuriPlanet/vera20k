@@ -16,6 +16,7 @@ on by itself.
 [AudioVisual]                 ; rulesmd.ini
 AirstrikeLineColor=255,0,0    ; R,G,B, default 255,0,0
 AirstrikeLineZAdjust=0        ; integer, default 0
+ColorAddUse8BitRGB=no         ; boolean, default no
 
 [SOMETECHNO]                  ; a TechnoType
 LaserTargetColor=             ; [ColorAdd] index, defaults to [AudioVisual] LaserTargetColor
@@ -25,6 +26,29 @@ AirstrikeLineColor=           ; R,G,B, defaults to [AudioVisual]
 A colour needs three comma-separated channels from 0 to 255; any other text
 leaves the previous value. The TechnoType keys are Phobos `Nullable`s: an
 empty, `<default>` or `none` value leaves them to `[AudioVisual]`.
+`ColorAddUse8BitRGB=yes` reads `[ColorAdd]` channels as 8-bit RGB;
+the default `no` keeps retail's RGB565-magnitude entries.
+
+## Building tint word
+
+Phobos `BuildingClass_Draw_TintColor` (`0x0043D386`, resuming at
+`0x0043D4EB`) and `BuildingClass_Draw2_TintColor` (`0x0043DC1C`, resuming at
+`0x0043DD8E`) call `TechnoExt::GetTintColor(pThis, true, true, false)` and
+then OR `TechnoExt::GetCustomTintColor`. `GetTintColor` ORs
+`TintColorForceShield` when `ForceShielded`, otherwise
+`TintColorIronCurtain`; it then ORs the strike owner type's
+`TintColorAirstrike`. A building does not take the berserk word.
+`AnimClass_Draw_TintColor` (`0x00423420`, resuming at `0x004235D3`) applies
+the same word to a building's slot animation, again with no berserk part.
+Stock keeps retail's word: `ForceShieldColor` while a Force Shield is active,
+with no Iron Curtain part.
+
+`RulesExt::InitializeAfterAllLoaded` caches all three `TintColor*` words
+through `GeneralUtils::GetColorFromColorAdd`. With
+`[AudioVisual] ColorAddUse8BitRGB=yes`, that helper uses
+`Drawing::RGB_To_Int`; on the retail RGB565 surface `[ColorAdd]` channels
+are 0–255 and the word is `R>>3<<11 | G>>2<<5 | B>>3`. The default `no`
+keeps retail's RGB565 magnitudes (`R<<11 | G<<5 | B`).
 
 ## Test map
 
@@ -57,26 +81,26 @@ name is its documentation URL, not a test map handle.
   `0x0043D386`). Phobos converts the resolved `LaserTargetColor` with
   `GeneralUtils::GetColorFromColorAdd`, which keeps only the RGB565 case of
   retail's fall-through switch: `31,0,0` gives `0xF800`, not retail's
-  `0xFC00`.
+  `0xFC00`. With `ColorAddUse8BitRGB=yes`, `GeneralUtils::GetColorFromColorAdd`
+  takes `Drawing::RGB_To_Int`'s RGB565 shifts instead.
 
-Source: `src/Ext/Techno/Hooks.Airstrike.cpp`, `src/Ext/TechnoType/Body.cpp`,
-`src/Ext/Rules/Body.cpp` and `src/Utilities/GeneralUtils.cpp`, by Starkku.
+Source: `src/Ext/Techno/Hooks.Airstrike.cpp`, `src/Ext/Techno/Hooks.Tint.cpp`,
+`src/Ext/TechnoType/Body.cpp`, `src/Ext/Rules/Body.cpp` and
+`src/Utilities/GeneralUtils.cpp`, by Starkku.
 
 ## Where VERA20K owns it
 
 - `rules/object_type.rs` and `rules/ruleset.rs`: the keys.
+- `rules/ruleset/general.rs`: the `ColorAddUse8BitRGB` Phobos reader and the
+  `[AudioVisual]` colour indexes.
 - `sim/airstrike.rs`: `Simulation::airstrike_line_color` and
   `Simulation::airstrike_laser_target_color`, which fall back from the type to
   `[AudioVisual]`.
 - `app/presentation/airstrike_lines.rs`: the line and the dot.
-- `app/presentation/lighting.rs`: the target's tint word, through
-  `ColorAddTable::phobos_word` (`rules/color_add.rs`).
+- `app/presentation/lighting.rs`: the target's full building word and the
+  non-building airstrike word.
+- `rules/color_add.rs`: `ColorAddTable::phobos_word`, including the 8-bit RGB
+  conversion.
 
-## Residuals
-
-- Phobos's building tint hooks (`src/Ext/Techno/Hooks.Tint.cpp`, from
-  `0x0043D386`) rebuild the whole colour word, including its Iron Curtain and
-  Force Shield parts. VERA20K keeps retail's word for those and ports only the
-  airstrike part.
-- `[AudioVisual] ColorAddUse8BitRGB=` (default no), which makes
-  `GetColorFromColorAdd` read 8-bit RGB, is not read.
+The building word, its Iron Curtain/Force Shield selection and
+`ColorAddUse8BitRGB` are implemented; this page has no residual for them.

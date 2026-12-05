@@ -820,12 +820,18 @@ fn with_intensity(
 /// A building's draws hand their blits the word that
 /// BuildingClass_DrawBody (`0x0043D386..0x0043D544`), BuildingClass::Draw
 /// (`0x0043DC1C..0x0043DDF1`) and AnimClass::DrawIt for the building at a
-/// slot anim's cell (`0x004233EE..0x00423630`) compute it: the
-/// `ForceShieldColor=` `[ColorAdd]` word while time is left on a Force
-/// Shield (`IsIronCurtained`, and IronCurtain's byte `+0x1C4` at 1); an Iron
-/// Curtain contributes no colour word. Neither effect colours a shrouded cell the
-/// draw tests (`0x00487950`; `shrouded`, asked only of a shielded building).
-/// Which blits OR it into their pixels is the blitter's
+/// slot anim's cell (`0x004233EE..0x00423630`) compute it. Without Phobos the
+/// native word is the `ForceShieldColor=` `[ColorAdd]` entry while time is
+/// left on a Force Shield (`IsIronCurtained`, and IronCurtain's byte `+0x1C4`
+/// at 1); an Iron Curtain contributes no colour word. The Phobos hooks
+/// (`BuildingClass_Draw_TintColor`, `0x0043D386`;
+/// `BuildingClass_Draw2_TintColor`, `0x0043DC1C`; `AnimClass_Draw_TintColor`,
+/// `0x00423420`) instead call `TechnoExt::GetTintColor` on the building with
+/// `true, true, false`, ORing the Force Shield or Iron Curtain word selected
+/// by `ForceShielded`, then the strike owner's `TintColorAirstrike`, then
+/// `GetCustomTintColor`. Neither effect colours a
+/// shrouded cell the draw tests (`0x00487950`; `shrouded`, asked only of a
+/// shielded building). Which blits OR it into their pixels is the blitter's
 /// ([`crate::render::tactical_draw_plan::BlitPolicy::ors_colour_word`]).
 ///
 /// Any nonnull Structure Airstrike pointer (`+0x294`) ORs LaserTargetColor too,
@@ -861,25 +867,46 @@ pub(crate) fn shp_colour_word(
         crate::map::entities::EntityCategory::Structure => {}
         _ => return custom_word | airstrike_word,
     }
-    let shielded = entity.invulnerability.as_ref().is_some_and(|curtain| {
+    let curtain = entity.invulnerability.as_ref().filter(|curtain| {
+        crate::sim::superweapon::invulnerability::is_invulnerable(
+            Some(curtain),
+            sim.session().binary_frame(),
+        )
+    });
+    let force_shielded = curtain.is_some_and(|curtain| {
         curtain.kind() == crate::sim::superweapon::invulnerability::InvulnKind::ForceShield
-            && crate::sim::superweapon::invulnerability::is_invulnerable(
-                Some(curtain),
-                sim.session().binary_frame(),
-            )
     });
     let marked = entity.place.airstrike_tint_active;
-    if !(shielded || marked) || shrouded {
+    // Native reads only ForceShieldColor into this word; Phobos's hook also
+    // reads IronCurtainColor for an Iron Curtain that is still active.
+    let iron_curtained = rules.phobos()
+        && curtain.is_some_and(|curtain| {
+            curtain.kind() == crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain
+        });
+    if !(force_shielded || iron_curtained || marked) || shrouded {
         return custom_word;
     }
-    let shield = if shielded {
-        rules
-            .color_add
-            .rgb565_word(rules.general.force_shield_color)
+    let curtain_word = if rules.phobos() {
+        curtain.map_or(0, |curtain| {
+            use crate::sim::superweapon::invulnerability::InvulnKind;
+            let index = match curtain.kind() {
+                InvulnKind::ForceShield => rules.general.force_shield_color,
+                InvulnKind::IronCurtain => rules.general.iron_curtain_color,
+            };
+            rules
+                .color_add
+                .phobos_word(index, rules.general.color_add_use_8bit_rgb)
+        })
     } else {
-        0
+        if force_shielded {
+            rules
+                .color_add
+                .rgb565_word(rules.general.force_shield_color)
+        } else {
+            0
+        }
     };
-    shield | airstrike_word | custom_word
+    curtain_word | airstrike_word | custom_word
 }
 
 /// Phobos `TechnoExt::GetTintColor`'s airstrike colour word for a marked
@@ -894,9 +921,10 @@ fn airstrike_colour_word(
         return 0;
     }
     if rules.phobos() {
-        rules
-            .color_add
-            .phobos_word(entity.place.airstrike_laser_target_color)
+        rules.color_add.phobos_word(
+            entity.place.airstrike_laser_target_color,
+            rules.general.color_add_use_8bit_rgb,
+        )
     } else {
         rules
             .color_add

@@ -12,15 +12,22 @@ lang: zh-CN
 
 ```ini
 [AudioVisual]                 ; rulesmd.ini
-AirstrikeLineColor=255,0,0    ; R,G,B, default 255,0,0
-AirstrikeLineZAdjust=0        ; integer, default 0
+AirstrikeLineColor=255,0,0    ; R,G,B, 默认 255,0,0
+AirstrikeLineZAdjust=0        ; 整数，默认 0
+ColorAddUse8BitRGB=no         ; 布尔值，默认 no
 
 [SOMETECHNO]                  ; a TechnoType
 LaserTargetColor=             ; [ColorAdd] 索引，默认取 [AudioVisual] LaserTargetColor
 AirstrikeLineColor=           ; R,G,B, 默认取 [AudioVisual]
 ```
 
-颜色需要三段以逗号分隔的 0–255 通道值；其他任何文本都会保留原值。科技对象上的键是 Phobos 的 `Nullable`：空值、`<default>` 或 `none` 都回落到 `[AudioVisual]`。
+颜色需要三段以逗号分隔的 0–255 通道值；其他任何文本都会保留原值。科技对象上的键是 Phobos 的 `Nullable`：空值、`<default>` 或 `none` 都回落到 `[AudioVisual]`。`ColorAddUse8BitRGB=yes` 会让 `[ColorAdd]` 的通道按 8 位 RGB 读取；默认 `no` 保留原版 RGB565 量级条目。
+
+## 建筑颜色字
+
+Phobos `BuildingClass_Draw_TintColor`（`0x0043D386`，在 `0x0043D4EB` 续接）与 `BuildingClass_Draw2_TintColor`（`0x0043DC1C`，在 `0x0043DD8E` 续接）调用 `TechnoExt::GetTintColor(pThis, true, true, false)`，再或上 `TechnoExt::GetCustomTintColor`。`GetTintColor` 在 `ForceShielded` 时或上 `TintColorForceShield`，否则或上 `TintColorIronCurtain`；随后或上空袭发起者类型的 `TintColorAirstrike`。建筑不取狂暴字。`AnimClass_Draw_TintColor`（`0x00423420`，在 `0x004235D3` 续接）把同一个字用于建筑的槽位动画，同样不含狂暴部分。未开启 Phobos 时仍保留原版的字：力场护盾生效期间取 `ForceShieldColor`，没有铁幕部分。
+
+`RulesExt::InitializeAfterAllLoaded` 通过 `GeneralUtils::GetColorFromColorAdd` 缓存这三个 `TintColor*` 字。`[AudioVisual] ColorAddUse8BitRGB=yes` 时，该函数改用 `Drawing::RGB_To_Int`；在原版 RGB565 表面上 `[ColorAdd]` 通道为 0–255，字为 `R>>3<<11 | G>>2<<5 | B>>3`。默认 `no` 保留原版 RGB565 量级（`R<<11 | G<<5 | B`）。
 
 ## 测试地图
 
@@ -36,18 +43,17 @@ python -m tools.run_test_map airstrike --interactive
 
 - `TechnoClass::DrawAirstrikeFlare @ 0x00705860` 的红—橙色调取自 `0x00705905` 处主随机流的 `RandomRanged(190,270)`。Phobos 的 `TechnoClass_DrawAirstrikeFlare_LineColor`（`0x007058F6`）在 `0x00705976` 续接，绕过那次绘制：改用同一随机流的 `RandomRanged(745,1000)`，用它缩放绘制方科技对象类型的 `AirstrikeLineColor` 作为线条颜色，目标点则保留未缩放的颜色。它还给整条线取两端深度中较小者再加 `AirstrikeLineZAdjust`，因此指向较低目标的线不再被裁掉。
 - 原版只在目标端为较高一端时才画目标点（`0x0070597E`）；Phobos 的 `TechnoClass_DrawAirstrikeFlare_DotColor`（`0x0070597A`）总是画。
-- 被空袭瞄准的建筑会把空袭发起者类型的 `TintColorAirstrike` 或进自己的颜色字（`BuildingClass_Draw_TintColor`，`0x0043D386`）。Phobos 用 `GeneralUtils::GetColorFromColorAdd` 解析 `LaserTargetColor`，该函数只保留原版 fall-through 分支里的 RGB565 情形：`31,0,0` 得到 `0xF800`，而不是原版的 `0xFC00`。
+- 被空袭瞄准的建筑会把空袭发起者类型的 `TintColorAirstrike` 或进自己的颜色字（`BuildingClass_Draw_TintColor`，`0x0043D386`）。Phobos 用 `GeneralUtils::GetColorFromColorAdd` 解析 `LaserTargetColor`，该函数只保留原版 fall-through 分支里的 RGB565 情形：`31,0,0` 得到 `0xF800`，而不是原版的 `0xFC00`。`ColorAddUse8BitRGB=yes` 时，`GeneralUtils::GetColorFromColorAdd` 改用 `Drawing::RGB_To_Int` 的 RGB565 移位。
 
-来源：`src/Ext/Techno/Hooks.Airstrike.cpp`、`src/Ext/TechnoType/Body.cpp`、`src/Ext/Rules/Body.cpp` 与 `src/Utilities/GeneralUtils.cpp`，作者 Starkku。
+来源：`src/Ext/Techno/Hooks.Airstrike.cpp`、`src/Ext/Techno/Hooks.Tint.cpp`、`src/Ext/TechnoType/Body.cpp`、`src/Ext/Rules/Body.cpp` 与 `src/Utilities/GeneralUtils.cpp`，作者 Starkku。
 
 ## VERA20K 的归属
 
 - `rules/object_type.rs` 与 `rules/ruleset.rs`：这些键。
+- `rules/ruleset/general.rs`：`ColorAddUse8BitRGB` 的 Phobos 读取与 `[AudioVisual]` 颜色索引。
 - `sim/airstrike.rs`：`Simulation::airstrike_line_color` 与 `Simulation::airstrike_laser_target_color`，负责从类型回落到 `[AudioVisual]`。
 - `app/presentation/airstrike_lines.rs`：目标线与目标点。
-- `app/presentation/lighting.rs`：目标的颜色字，经由 `ColorAddTable::phobos_word`（`rules/color_add.rs`）。
+- `app/presentation/lighting.rs`：目标的完整建筑颜色字与非建筑空袭颜色字。
+- `rules/color_add.rs`：`ColorAddTable::phobos_word`，包括 8 位 RGB 转换。
 
-## 残留
-
-- Phobos 的建筑着色钩子（`src/Ext/Techno/Hooks.Tint.cpp`，自 `0x0043D386`）会重建整个颜色字，包括铁幕与力场护盾部分。VERA20K 在这些部分沿用原版的字，只移植空袭那一段。
-- `[AudioVisual] ColorAddUse8BitRGB=`（默认 no）未读取；该键会让 `GetColorFromColorAdd` 改读 8 位 RGB。
+建筑颜色字、铁幕/力场护盾选择以及 `ColorAddUse8BitRGB` 均已实现；本页不再为它们保留残留。

@@ -14,15 +14,22 @@ Phobos spielt, wenn `[General] Phobos=yes` gesetzt ist, die Option im Optionsbil
 
 ```ini
 [AudioVisual]                 ; rulesmd.ini
-AirstrikeLineColor=255,0,0    ; R,G,B, default 255,0,0
-AirstrikeLineZAdjust=0        ; integer, default 0
+AirstrikeLineColor=255,0,0    ; R,G,B, Standard 255,0,0
+AirstrikeLineZAdjust=0        ; Ganzzahl, Standard 0
+ColorAddUse8BitRGB=no         ; Boolean, Standard no
 
 [SOMETECHNO]                  ; a TechnoType
-LaserTargetColor=             ; [ColorAdd] index, defaults to [AudioVisual] LaserTargetColor
-AirstrikeLineColor=           ; R,G,B, defaults to [AudioVisual]
+LaserTargetColor=             ; [ColorAdd]-Index, Standard aus [AudioVisual] LaserTargetColor
+AirstrikeLineColor=           ; R,G,B, Standard aus [AudioVisual]
 ```
 
-Eine Farbe benötigt drei durch Kommas getrennte Kanäle von 0 bis 255; jeder andere Text behält den vorherigen Wert. Die TechnoType-Schlüssel sind Phobos `Nullable`s: Ein leerer Wert, `<default>` oder `none` belässt sie bei `[AudioVisual]`.
+Eine Farbe benötigt drei durch Kommas getrennte Kanäle von 0 bis 255; jeder andere Text behält den vorherigen Wert. Die TechnoType-Schlüssel sind Phobos `Nullable`s: Ein leerer Wert, `<default>` oder `none` belässt sie bei `[AudioVisual]`. `ColorAddUse8BitRGB=yes` liest die `[ColorAdd]`-Kanäle als 8-Bit-RGB; der Standard `no` behält die RGB565-Größenwerte von Retail.
+
+## Gebäude-Farbwort
+
+Phobos `BuildingClass_Draw_TintColor` (`0x0043D386`, Fortsetzung bei `0x0043D4EB`) und `BuildingClass_Draw2_TintColor` (`0x0043DC1C`, Fortsetzung bei `0x0043DD8E`) rufen `TechnoExt::GetTintColor(pThis, true, true, false)` auf und ODERn danach `TechnoExt::GetCustomTintColor` ein. `GetTintColor` ODERt bei `ForceShielded` `TintColorForceShield`, sonst `TintColorIronCurtain`; danach folgt `TintColorAirstrike` des Angriffseigentümers. Ein Gebäude übernimmt das Berserk-Wort nicht. `AnimClass_Draw_TintColor` (`0x00423420`, Fortsetzung bei `0x004235D3`) wendet dasselbe Wort auf die Slot-Animation eines Gebäudes an, ebenfalls ohne Berserk-Teil. Ohne Phobos bleibt das Retail-Wort: `ForceShieldColor` bei aktivem Machtschild, ohne Teil für den Eisernen Vorhang.
+
+`RulesExt::InitializeAfterAllLoaded` zwischenspeichert alle drei `TintColor*`-Wörter über `GeneralUtils::GetColorFromColorAdd`. Bei `[AudioVisual] ColorAddUse8BitRGB=yes` verwendet diese Funktion `Drawing::RGB_To_Int`; auf der RGB565-Oberfläche von Retail sind die `[ColorAdd]`-Kanäle 0–255 und das Wort ist `R>>3<<11 | G>>2<<5 | B>>3`. Der Standard `no` behält die RGB565-Größenwerte (`R<<11 | G<<5 | B`).
 
 ## Testkarte
 
@@ -38,18 +45,17 @@ python -m tools.run_test_map airstrike --interactive
 
 - `TechnoClass::DrawAirstrikeFlare @ 0x00705860` hat seinen roten bis orangen Farbton von einem Haupt-`RandomRanged(190,270)` bei `0x00705905`. Phobos `TechnoClass_DrawAirstrikeFlare_LineColor` (`0x007058F6`) geht nach dieser Auslosung bei `0x00705976` weiter. Stattdessen wird `RandomRanged(745,1000)` aus demselben Stream gezogen, das `AirstrikeLineColor` des Zeichnungs-Technotyps für die Linien skaliert und die unskalierte Farbe für den Punkt beibehalten. Außerdem erhält die gesamte Linie die kleinere ihrer beiden Endtiefen plus `AirstrikeLineZAdjust`, sodass eine Linie zu einem niedrigeren Ziel nicht mehr abgeschnitten wird.
 - Der Retail zeichnet nur dann den Punkt, wenn das Zielende das höhere ist (`0x0070597E`). Phobos `TechnoClass_DrawAirstrikeFlare_DotColor` (`0x0070597A`) zeichnet es immer.
-- Ein Gebäude, auf das ein Luftangriff abzielt, ODER fügt den Typ `TintColorAirstrike` des Angriffseigentümers in sein Farbwort (`BuildingClass_Draw_TintColor`, `0x0043D386`) ein. Phobos wandelt das aufgelöste `LaserTargetColor` in `GeneralUtils::GetColorFromColorAdd` um, wodurch nur der RGB565-Fall des Fall-Through-Schalters von Retail erhalten bleibt: `31,0,0` ergibt `0xF800`, nicht `0xFC00` von Retail.
+- Ein Gebäude, auf das ein Luftangriff abzielt, ODER fügt den Typ `TintColorAirstrike` des Angriffseigentümers in sein Farbwort (`BuildingClass_Draw_TintColor`, `0x0043D386`) ein. Phobos wandelt das aufgelöste `LaserTargetColor` in `GeneralUtils::GetColorFromColorAdd` um, wodurch nur der RGB565-Fall des Fall-Through-Schalters von Retail erhalten bleibt: `31,0,0` ergibt `0xF800`, nicht `0xFC00` von Retail. Bei `ColorAddUse8BitRGB=yes` verwendet `GeneralUtils::GetColorFromColorAdd` stattdessen die RGB565-Verschiebungen von `Drawing::RGB_To_Int`.
 
-Quelle: `src/Ext/Techno/Hooks.Airstrike.cpp`, `src/Ext/TechnoType/Body.cpp`, `src/Ext/Rules/Body.cpp` und `src/Utilities/GeneralUtils.cpp`, von Starkku.
+Quelle: `src/Ext/Techno/Hooks.Airstrike.cpp`, `src/Ext/Techno/Hooks.Tint.cpp`, `src/Ext/TechnoType/Body.cpp`, `src/Ext/Rules/Body.cpp` und `src/Utilities/GeneralUtils.cpp`, von Starkku.
 
 ## Wo VERA20K es besitzt
 
 - `rules/object_type.rs` und `rules/ruleset.rs`: die Schlüssel.
+- `rules/ruleset/general.rs`: der Phobos-Leser für `ColorAddUse8BitRGB` und die `[AudioVisual]`-Farbindizes.
 - `sim/airstrike.rs`: `Simulation::airstrike_line_color` und `Simulation::airstrike_laser_target_color`, die vom Typ auf `[AudioVisual]` zurückfallen.
 - `app/presentation/airstrike_lines.rs`: die Linie und der Punkt.
-- `app/presentation/lighting.rs`: das Tönungswort des Ziels, bis `ColorAddTable::phobos_word` (`rules/color_add.rs`).
+- `app/presentation/lighting.rs`: das vollständige Gebäude-Farbwort und das Luftangriffswort für Nicht-Gebäude.
+- `rules/color_add.rs`: `ColorAddTable::phobos_word`, einschließlich der 8-Bit-RGB-Umwandlung.
 
-## Reste
-
-- Die Gebäudetönungshaken von Phobos (`src/Ext/Techno/Hooks.Tint.cpp`, von `0x0043D386`) bauen die gesamte Farbwelt neu auf, einschließlich der Teile „Eiserner Vorhang“ und „Machtschild“. VERA20K hält das Wort des Retail- für diese und überträgt nur den Luftangriffsteil.
-- `[AudioVisual] ColorAddUse8BitRGB=` (Standardeinstellung nein), wodurch `GetColorFromColorAdd` 8-Bit-RGB liest, wird nicht gelesen.
+Das Gebäude-Farbwort, die Auswahl zwischen Eisernem Vorhang und Machtschild sowie `ColorAddUse8BitRGB` sind umgesetzt; diese Seite führt dafür keinen Rest mehr.

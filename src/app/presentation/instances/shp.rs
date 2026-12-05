@@ -2799,7 +2799,10 @@ fn emit_building_anims(
 /// [`crate::app::presentation::lighting::shp_colour_word`] of the first
 /// building among the ground objects of the cell under its coordinate
 /// (`0x00565730`, `0x0047C520`; off the map, the Dummy, which holds none),
-/// with that cell's shroud; any other anim none. The lookup is read, not
+/// with that cell's shroud; any other anim none. Phobos replaces the block
+/// through `AnimClass_Draw_TintColor` (`0x00423420`, resuming at `0x004235D3`)
+/// with `GetTintColor(building, true, true, false)` plus the custom tint,
+/// which `shp_colour_word` supplies. The lookup is read, not
 /// executed: the oracle's rows stub the cell.
 fn anim_colour_word(
     rules: Option<&crate::rules::ruleset::RuleSet>,
