@@ -1055,3 +1055,116 @@ fn building_animation_retains_the_pre_techno_airstrike_sample() {
         retained.brightness()
     );
 }
+
+/// Phobos `AnimClass_Draw_TintColor` (`0x423420`) checks
+/// `pUnit->DeployAnim == pThis`, not merely an Anim owned by a Unit, and lets
+/// that branch take the Unit's curtain and Berserk words.
+#[test]
+fn phobos_only_the_units_deploy_anim_takes_its_tint_word() {
+    use crate::rules::art_data::ArtRegistry;
+    use crate::sim::anim_class::AnimWorldCoord;
+    use crate::sim::components::AnimClassSpawnDescriptor;
+    use crate::util::fixed_math::SIM_ZERO;
+
+    let art = IniFile::from_str("[DEPLOY]\nEnd=2\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
+        &IniFile::from_str(
+            "[General]\n\
+             [AudioVisual]\nIronCurtainColor=1\nBerserkColor=4\n\
+             [ColorAdd]\n0=0,0,0\n1=31,0,0\n4=0,15,0\n\
+             [Animations]\n0=DEPLOY\n",
+        ),
+        &art,
+        &[],
+    )
+    .unwrap();
+    let mut art_registry = ArtRegistry::from_ini(&art);
+    art_registry.bind_anim_frame_count_for_test("DEPLOY", 2);
+    rules.install_art_fixture(art_registry);
+    rules.set_phobos_for_test(true);
+
+    let mut sim = Simulation::new();
+    sim.session_mut_for_test().set_binary_frame_for_test(1050);
+    let mut unit =
+        GameEntity::test_default_of_category(1, "MTNK", "Americans", 10, 10, EntityCategory::Unit);
+    unit.invulnerability = Some(InvulnerabilityState::new(
+        CdTimer::from_raw(1050, 1000),
+        InvulnKind::IronCurtain,
+    ));
+    unit.berserk.set_active_for_test(true);
+    sim.entities_mut_for_test().insert(unit);
+
+    let type_id = sim.interner_mut_for_test().intern("DEPLOY");
+    let descriptor = AnimClassSpawnDescriptor {
+        owner: Some(1),
+        ..AnimClassSpawnDescriptor::new(type_id, 10, 10, SIM_ZERO, SIM_ZERO, 0)
+    };
+    let anim = sim
+        .spawn_anim_at_world(
+            &rules,
+            descriptor,
+            AnimWorldCoord {
+                x: 10 * 256,
+                y: 10 * 256,
+                z: 0,
+            },
+        )
+        .unwrap();
+    sim.entities_mut_for_test()
+        .get_mut_for_test(1)
+        .unwrap()
+        .retain_deploy_anim_for_test(anim);
+    let frame = PresentationFrame::of_test(&sim, &rules);
+    let object = sim.anim(anim).unwrap();
+    let unit_record = phobos_deploying_anim_unit(object, &frame, &sim, &rules)
+        .expect("the retained DeployAnim is the Unit's");
+    assert_eq!(
+        shp_colour_word(unit_record, &sim, &rules, || false),
+        rules.color_add.phobos_word(1, false) | rules.color_add.phobos_word(4, false)
+    );
+
+    // An owned Anim that is not the Unit's DeployAnim does not enter the
+    // branch even though its Display owner is the same Unit.
+    let other = sim
+        .spawn_anim_at_world(
+            &rules,
+            AnimClassSpawnDescriptor {
+                owner: Some(1),
+                ..AnimClassSpawnDescriptor::new(type_id, 10, 10, SIM_ZERO, SIM_ZERO, 0)
+            },
+            AnimWorldCoord {
+                x: 10 * 256,
+                y: 10 * 256,
+                z: 0,
+            },
+        )
+        .unwrap();
+    assert!(phobos_deploying_anim_unit(sim.anim(other).unwrap(), &frame, &sim, &rules).is_none());
+    rules.set_phobos_for_test(false);
+    assert!(
+        phobos_deploying_anim_unit(sim.anim(anim).unwrap(), &frame, &sim, &rules).is_none(),
+        "stock does not enter the Phobos Unit deployment branch"
+    );
+}
+
+/// The disguise SHP path skips the curtain and airstrike intensity stages;
+/// the native flash stage is not one of them.
+#[test]
+fn disguise_shp_light_skips_only_the_tint_stages() {
+    let mut unit =
+        GameEntity::test_default_of_category(1, "MTNK", "Americans", 10, 10, EntityCategory::Unit);
+    unit.invulnerability = Some(InvulnerabilityState::with_tint(
+        CdTimer::from_raw(1050, 1000),
+        InvulnKind::IronCurtain,
+        2,
+        CdTimer::default(),
+    ));
+    let mut sim = Simulation::new();
+    sim.session_mut_for_test().set_binary_frame_for_test(1050);
+    let input = PaletteLight::color_scheme([1000; 3], 1000);
+    let record = ObjectRecord::of_test(&unit);
+    let (_, normal) = techno_effect_light(&record, TINT, input, &sim, None, TechnoDraw::Shape);
+    let (_, disguise) = techno_effect_light_without_tint(&record, TINT, input, &sim);
+    assert_ne!(normal.brightness(), 1000);
+    assert_eq!(disguise.brightness(), 1000);
+}

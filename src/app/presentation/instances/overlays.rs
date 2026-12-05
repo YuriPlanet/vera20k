@@ -657,6 +657,36 @@ pub(crate) fn build_display_effect_instances(
         } else {
             input.lighting.anim_tint_at((rx, ry), config)
         };
+        // Phobos `AnimClass_Draw_TintColor` (`0x423420`) recognises the Unit
+        // whose `DeployAnim` is this anim. Its Unit branch admits the Berserk
+        // word; with `UseNormalLight=no`, `GetDeployingAnimIntensity` also
+        // replaces the anim's light with the Unit's effect light.
+        let deploy_unit = crate::app::presentation::lighting::phobos_deploying_anim_unit(
+            anim,
+            input.frame,
+            sim,
+            input.rules,
+        );
+        let palette_light = match deploy_unit {
+            Some(unit) => palette_light.with_colour_word(
+                crate::app::presentation::lighting::shp_colour_word(unit, sim, input.rules, || {
+                    false
+                }),
+            ),
+            None => palette_light,
+        };
+        let (tint, palette_light) = match deploy_unit {
+            Some(unit) if config.is_none_or(|config| !config.use_normal_light) => {
+                crate::app::presentation::lighting::unit_deploy_anim_effect_light(
+                    unit,
+                    tint,
+                    palette_light,
+                    sim,
+                    input.rules,
+                )
+            }
+            _ => (tint, palette_light),
+        };
         let Some(flags) = anim_instance_flags(
             config,
             anim.draw_flags(),

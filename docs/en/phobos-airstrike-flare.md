@@ -31,7 +31,7 @@ the default `no` keeps retail's RGB565-magnitude entries.
 
 ## Techno tint word
 
-### Buildings and slot animations
+### Buildings, slot animations and Unit deployment
 
 Phobos `BuildingClass_Draw_TintColor` (`0x0043D386`, resuming at
 `0x0043D4EB`) and `BuildingClass_Draw2_TintColor` (`0x0043DC1C`, resuming at
@@ -40,10 +40,13 @@ then OR `TechnoExt::GetCustomTintColor`. `GetTintColor` ORs
 `TintColorForceShield` when `ForceShielded`, otherwise
 `TintColorIronCurtain`; it then ORs the strike owner type's
 `TintColorAirstrike`. A building does not take the berserk word.
-`AnimClass_Draw_TintColor` (`0x00423420`, resuming at `0x004235D3`) applies
-the same word to a building's slot animation, again with no berserk part.
-Stock keeps retail's word: `ForceShieldColor` while a Force Shield is active,
-with no Iron Curtain part.
+`AnimClass_Draw_TintColor` (`0x00423420`, resuming at `0x004235D3`) first
+checks whether its `OwnerObject` is a Unit whose `DeployAnim` is this anim.
+That Unit branch takes `GetTintColor(unit, true, true, true)`, including
+berserk, and with `UseNormalLight=no` also replaces the anim's intensity with
+`GetDeployingAnimIntensity`. Otherwise it applies the same word to a
+building's slot animation, with no berserk part. Stock keeps retail's word:
+`ForceShieldColor` while a Force Shield is active, with no Iron Curtain part.
 
 ### Infantry and SHP Technos
 
@@ -54,6 +57,14 @@ SHP Aircraft do not (`GetTintColor(..., false)`). The SHP hook also applies
 `GetCustomTintValues`; its custom word ORs after the class word. Stock keeps
 Infantry's native `BerserkColor` word and gives SHP Units and Aircraft no
 class word.
+
+While a SHP Unit or Aircraft draws its disguise,
+`TechnoClass_DrawShapeTemp::DisableTint` (`0x7060D6`) makes the intensity hook
+(`0x70632E`) skip the curtain and airstrike stages, and the colour hook
+(`0x706389`) clears the class and custom word. The native flash stage still
+runs. This context belongs only to the SHP draw: voxel and Infantry draws keep
+their own hooks, and a water-image or UnloadingClass replacement is not the
+disguise body.
 
 ### Voxel Technos
 
@@ -120,11 +131,18 @@ Source: `src/Ext/Techno/Hooks.Airstrike.cpp`, `src/Ext/Techno/Hooks.Tint.cpp`,
   `[AudioVisual]`.
 - `app/presentation/airstrike_lines.rs`: the line and the dot.
 - `app/presentation/lighting.rs`: the target's full building word and every
-  non-building Techno word: Infantry, SHP Unit/Aircraft and voxel Unit/Aircraft,
-  with the berserk part only where the hook admits it.
+  non-building Techno word: Infantry, SHP Unit/Aircraft, voxel Unit/Aircraft,
+  the Unit deployment branch, and the disguise's cleared SHP word, with the
+  berserk part only where the hook admits it.
+- `app/presentation/instances/overlays.rs`: the ordinary Anim path that gives
+  a Unit's `DeployAnim` its word and deployment light.
+- `app/presentation/instances/shp.rs`: the SHP disguise-body decision and the
+  `DisableTint` body path.
 - `rules/color_add.rs`: `ColorAddTable::phobos_word`, including the 8-bit RGB
   conversion.
 
-The building, Infantry, SHP and voxel words, their Iron Curtain/Force Shield
-selection and `ColorAddUse8BitRGB` are implemented; this page has no residual
-for them.
+The building, Infantry, SHP, voxel, Unit deployment and disguise-SHP words,
+their Iron Curtain/Force Shield selection and `ColorAddUse8BitRGB` are
+implemented; this page has no residual for them. `ColorAddUse8BitRGB` stays
+out of the separate multiplayer rules parts because it is a presentation
+setting read from the already-digested `[AudioVisual]` rules INI.

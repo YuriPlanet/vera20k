@@ -25,13 +25,15 @@ AirstrikeLineColor=           ; R,G,B, 默认取 [AudioVisual]
 
 ## 科技对象颜色字
 
-### 建筑与槽位动画
+### 建筑、槽位动画与载具部署
 
-Phobos `BuildingClass_Draw_TintColor`（`0x0043D386`，在 `0x0043D4EB` 续接）与 `BuildingClass_Draw2_TintColor`（`0x0043DC1C`，在 `0x0043DD8E` 续接）调用 `TechnoExt::GetTintColor(pThis, true, true, false)`，再或上 `TechnoExt::GetCustomTintColor`。`GetTintColor` 在 `ForceShielded` 时或上 `TintColorForceShield`，否则或上 `TintColorIronCurtain`；随后或上空袭发起者类型的 `TintColorAirstrike`。建筑不取狂暴字。`AnimClass_Draw_TintColor`（`0x00423420`，在 `0x004235D3` 续接）把同一个字用于建筑的槽位动画，同样不含狂暴部分。未开启 Phobos 时仍保留原版的字：力场护盾生效期间取 `ForceShieldColor`，没有铁幕部分。
+Phobos `BuildingClass_Draw_TintColor`（`0x0043D386`，在 `0x0043D4EB` 续接）与 `BuildingClass_Draw2_TintColor`（`0x0043DC1C`，在 `0x0043DD8E` 续接）调用 `TechnoExt::GetTintColor(pThis, true, true, false)`，再或上 `TechnoExt::GetCustomTintColor`。`GetTintColor` 在 `ForceShielded` 时或上 `TintColorForceShield`，否则或上 `TintColorIronCurtain`；随后或上空袭发起者类型的 `TintColorAirstrike`。建筑不取狂暴字。`AnimClass_Draw_TintColor`（`0x00423420`，在 `0x004235D3` 续接）先检查 `OwnerObject` 是否为 `DeployAnim` 指向本动画的载具；该载具分支取 `GetTintColor(unit, true, true, true)`（含狂暴），且 `UseNormalLight=no` 时还用 `GetDeployingAnimIntensity` 替换动画强度。否则把同一个字用于建筑的槽位动画，不含狂暴部分。未开启 Phobos 时仍保留原版的字：力场护盾生效期间取 `ForceShieldColor`，没有铁幕部分。
 
 ### 步兵与 SHP 科技对象
 
 `InfantryClass_Draw_TintColor`（`0x518FC8`，在 `0x519082` 续接）与 `TechnoClass_DrawObject_TintColor`（`0x706389`）调用同一个 `GetTintColor`。步兵与 SHP 载具取狂暴字（`GetTintColor(..., true)`）；SHP 飞机不取（`GetTintColor(..., false)`）。SHP 钩子还应用 `GetCustomTintValues`，其 custom 字在类字之后或入。未开启 Phobos 时，步兵保留原版 `BerserkColor` 字，SHP 载具与飞机不产生类字。
+
+SHP 载具或飞机绘制伪装时，`TechnoClass_DrawShapeTemp::DisableTint`（`0x7060D6`）令强度钩子（`0x70632E`）跳过铁幕与空袭阶段，颜色钩子（`0x706389`）清掉类字和 custom 字；原版闪光阶段仍然执行。该上下文只属于 SHP 绘制：voxel 与步兵走各自的钩子，水图或 UnloadingClass 替换出的图像也不是伪装本体。
 
 ### Voxel 科技对象
 
@@ -63,7 +65,9 @@ python -m tools.run_test_map airstrike --interactive
 - `rules/ruleset/general.rs`：`ColorAddUse8BitRGB` 的 Phobos 读取与 `[AudioVisual]` 颜色索引。
 - `sim/airstrike.rs`：`Simulation::airstrike_line_color` 与 `Simulation::airstrike_laser_target_color`，负责从类型回落到 `[AudioVisual]`。
 - `app/presentation/airstrike_lines.rs`：目标线与目标点。
-- `app/presentation/lighting.rs`：目标的完整建筑字，以及所有非建筑科技对象的字：步兵、SHP 载具/飞机、voxel 载具/飞机；只有钩子允许时才含狂暴部分。
+- `app/presentation/lighting.rs`：目标的完整建筑字，以及所有非建筑科技对象的字：步兵、SHP 载具/飞机、voxel 载具/飞机、载具部署分支和伪装 SHP 的清零字；只有钩子允许时才含狂暴部分。
+- `app/presentation/instances/overlays.rs`：普通 Anim 路径，为载具 `DeployAnim` 提供字与部署光照。
+- `app/presentation/instances/shp.rs`：SHP 伪装本体的判定与 `DisableTint` 绘制路径。
 - `rules/color_add.rs`：`ColorAddTable::phobos_word`，包括 8 位 RGB 转换。
 
-建筑、步兵、SHP 与 voxel 的颜色字、铁幕/力场护盾选择以及 `ColorAddUse8BitRGB` 均已实现；本页不再为它们保留残留。
+建筑、步兵、SHP、voxel、载具部署与伪装 SHP 的颜色字、铁幕/力场护盾选择以及 `ColorAddUse8BitRGB` 均已实现；本页不再为它们保留残留。`ColorAddUse8BitRGB` 不进入单独的多方规则部分，因为它是表现设置，且读取自已经参与摘要的 `[AudioVisual]` rules INI。

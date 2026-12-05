@@ -667,7 +667,10 @@ pub struct GeneralRules {
     /// 8-bit RGB instead of RGB565 magnitudes when it caches the curtain,
     /// Force Shield and berserk words. Read by `RulesExt::LoadBeforeTypeData`
     /// from hook `0x00679A15`, before `InitializeAfterAllLoaded` derives those
-    /// words (`src/Ext/Rules/Body.cpp`).
+    /// words (`src/Ext/Rules/Body.cpp`). This is a presentation-only setting
+    /// read from the `[AudioVisual]` rules INI, so the rules-file digest
+    /// already makes two players with different values disagree; it needs no
+    /// separate multiplayer rules part.
     pub color_add_use_8bit_rgb: bool,
     /// Phobos `[AudioVisual] AirstrikeLineColor=`, `RulesExt`'s
     /// `Valueable<ColorStruct>` (constructor `255,0,0`, `src/Ext/Rules/Body.h`):

@@ -528,6 +528,94 @@ pub(crate) fn techno_effect_light(
     )
 }
 
+/// `TechnoClass_DrawShapeTemp::DisableTint` (`0x7060D6`, `0x70632E`,
+/// `0x706389`): a disguise's SHP body skips the curtain, airstrike and custom
+/// intensity stages; the caller also clears its class and custom word. The
+/// native flash stage still runs, so it remains here. Only SHP Units and
+/// Aircraft enter this context; voxel and Infantry draws keep their own hooks.
+pub(crate) fn techno_effect_light_without_tint(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    tint: [f32; 3],
+    light: crate::render::palette_light::PaletteLight,
+    sim: &Simulation,
+) -> ([f32; 3], crate::render::palette_light::PaletteLight) {
+    effect_light(
+        tint,
+        light,
+        TintLightState {
+            building: false,
+            custom_before_effects: false,
+            flashed: entity.flashing.flashed(),
+            curtain: None,
+            curtain_extra: 0,
+            airstrike: &entity.airstrike_tint,
+            airstrike_active: false,
+            frame: sim.session().binary_frame(),
+            custom_intensity: 0,
+        },
+    )
+}
+
+/// The Unit whose `DeployAnim` is `anim`, when Phobos' `AnimClass_Draw_TintColor`
+/// (`0x423420`) would take its Unit branch. `pUnit->DeployAnim == pThis` is
+/// the identity check; a Unit's ordinary owned anim is not enough.
+pub(crate) fn phobos_deploying_anim_unit<'a>(
+    anim: &crate::sim::anim_class::AnimObject,
+    frame: &'a crate::app::presentation::frame::PresentationFrame,
+    sim: &Simulation,
+    rules: &RuleSet,
+) -> Option<&'a crate::app::presentation::frame::ObjectRecord> {
+    if !rules.phobos() {
+        return None;
+    }
+    let owner = anim.owner_entity()?;
+    let unit = sim.entities().get(owner)?;
+    if unit.category() != crate::map::entities::EntityCategory::Unit
+        || unit.deploy_anim() != Some(anim.stable_id())
+    {
+        return None;
+    }
+    frame.object(owner)
+}
+
+/// `GetDeployingAnimIntensity` (`Hooks.Tint.cpp`): a deployment animation
+/// whose type leaves `UseNormalLight` off takes the deploying Unit's cell
+/// light, flash, curtain, airstrike and custom intensity instead of the
+/// native Anim light. The caller keeps the current light for
+/// `UseNormalLight=yes`, where the hook discards custom intensity.
+pub(crate) fn unit_deploy_anim_effect_light(
+    unit: &crate::app::presentation::frame::ObjectRecord,
+    tint: [f32; 3],
+    light: crate::render::palette_light::PaletteLight,
+    sim: &Simulation,
+    rules: &RuleSet,
+) -> ([f32; 3], crate::render::palette_light::PaletteLight) {
+    if !rules.phobos() {
+        return (tint, light);
+    }
+    let custom = custom_tint(unit, sim, rules).1;
+    effect_light(
+        tint,
+        light,
+        TintLightState {
+            building: false,
+            custom_before_effects: false,
+            flashed: unit.flashing.flashed(),
+            curtain: unit.invulnerability.as_ref(),
+            curtain_extra: curtain_extra_tint(
+                Some(rules),
+                unit.invulnerability.as_ref().map(|state| state.kind()),
+            ),
+            airstrike: &unit.airstrike_tint,
+            // Unlike an ordinary non-building draw, the deployment hook calls
+            // GetAirstrikeTintIntensity for a marked Unit.
+            airstrike_active: unit.place.airstrike_tint_active,
+            frame: sim.session().binary_frame(),
+            custom_intensity: custom,
+        },
+    )
+}
+
 /// The light BuildingClass::UpdateAnimation gives a building's slot anims
 /// whose type has ShouldUseCellDrawer= (`0x00450A47..0x00450A77`): the cell's
 /// intensity through the building's arm (`0x00456FB0`: the flash arm, then
