@@ -13,14 +13,6 @@
 //! reaches `sim/`, the network, a save or a replay, so clients may differ
 //! without a desync.
 
-/// The wheel zoom a match starts at with HD art on, from below
-/// [`EASE_BELOW`]: the 2x art shows all its pixels there. The HD art key
-/// leaves the zoom as it is.
-pub(crate) const DEFAULT_ZOOM: f32 = 2.0;
-
-/// The wheel zoom below which a match's start eases in to [`DEFAULT_ZOOM`].
-pub(crate) const EASE_BELOW: f32 = 1.5;
-
 /// `VERA20K_HD_ART=0|1|debug` replaces the profile's switch for this process,
 /// so a tactical capture (which runs with a private settings folder) can take
 /// before and after pictures with one build. `debug` is on with the HD art

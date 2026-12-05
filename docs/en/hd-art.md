@@ -52,10 +52,10 @@ before a match. A pack only changes what one player sees.
 Options' **HD art** list (General page; Extensions on the launcher) is Off or
 On, applied to the next frame. In a match, **Page Up** (Keyboard Options,
 VERA category: HD art) flips the same setting at once and saves it; the zoom
-stays where it is. The mouse wheel's view distances go to 150% and 200%, and
-a match starts at 200% while HD art is on. Voxels keep making their HD
-pictures once HD art has been on in a run, so turning it on again shows them
-at once.
+stays where it is. The mouse wheel's view distances go to 150% and 200%; a
+match starts at 100%, as without HD art, and the HD art shows there too.
+Voxels keep making their HD pictures once HD art has been on in a run, so
+turning it on again shows them at once.
 
 ## Settings
 
@@ -75,12 +75,14 @@ captures have no wheel gesture.
 
 The battlefield draws once, at the window's resolution, through a camera
 that carries the wheel zoom (docs/en/zoom-one-pass.md). While that camera
-zooms in (above 100%) with HD art on, the ordinary world blitters sample the
-HD art in place of the 1x art (`render::hd_art::bind_hd_twins`, once a
-frame): the same instances, the same light, Z, palette rows, house ramps and
-silhouettes, only the colour comes from the art. Each HD copy has a 2x and a
-1x level, so a zoom between 100% and 200% blends them and 200% or more
-magnifies the 2x one. HD art shows wherever the 1x frame draws, also under
+is at 100% or zoomed in (`hd_art::HD_MIN_ZOOM`) with HD art on, the
+ordinary world blitters sample the HD art in place of the 1x art
+(`render::hd_art::bind_hd_twins`, once a frame): the same instances, the
+same light, Z, palette rows, house ramps and silhouettes, only the colour
+comes from the art. Each HD copy has a 2x and a
+1x level, so 100% reads the art averaged to 1x, a zoom between 100% and 200%
+blends the levels and 200% or more magnifies the 2x one. Zoomed out below
+100%, the 1x art draws. HD art shows wherever the 1x frame draws, also under
 units, effects and fog edges. Not on the WebGL2 fallback.
 
 The art lives in a pack folder ([Install an HD art pack](#install-an-hd-art-pack)). It holds `reference.pal` and one `<hash>.png` per
@@ -172,9 +174,9 @@ for, with the file name it looked for. Not in the browser build.
 `render::hd_terrain` does for the ground what the HD art does for
 buildings. With a pack, the tile atlas and the overlay atlas each make a
 copy of their page at twice the resolution in the same layout
-(`hd_terrain::RgbaTwin`) the first frame they are zoomed in: every picture
+(`hd_terrain::RgbaTwin`) the first frame HD art draws: every picture
 doubled at first, then the pack's picture where it has one, with the 1x
-picture's coverage. While zoomed in, the tile and overlay draws read that
+picture's coverage. While HD art draws, the tile and overlay draws read that
 copy in place of their page; cell lighting, shadows and Z stay the draw's
 own. A copy past the GPU's texture limit is left out, and its page stays 1x.
 
