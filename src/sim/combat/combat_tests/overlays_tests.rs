@@ -620,3 +620,110 @@ fn a_drive_crusher_without_crusherall_leaves_a_plain_wall_standing() {
         "the Battle Fortress is CrusherAll, so the same wall falls to it"
     );
 }
+
+#[test]
+fn collapse_isolated_fences_rule_controls_tank_crush_and_aoe_destruction() {
+    let mut config_hashes = Vec::new();
+    for (general_line, collapse) in [("", true), ("CollapseIsolatedFences=no\n", false)] {
+        let ini = IniFile::from_str(&format!(
+            "[General]\n{general_line}\
+             [InfantryTypes]\n\
+             [VehicleTypes]\n0=HTNK\n\
+             [AircraftTypes]\n\
+             [BuildingTypes]\n\
+             [Warheads]\n0=WADWH\n\
+             [WADWH]\nWallAbsoluteDestroyer=yes\nCellSpread=0\n\
+             [OverlayTypes]\n0=CAFNCP\n\
+             [CAFNCP]\nStrength=100\nWall=yes\nCrushable=yes\n\
+             [HTNK]\nCrusher=yes\nMovementZone=Destroyer\nLocomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n",
+        ));
+        let rules = RuleSet::from_ini(&ini).expect("fence collapse rules");
+        assert_eq!(rules.general.collapse_isolated_fences, collapse);
+        config_hashes.push(rules.simulation_config_hash());
+        let registry = OverlayTypeRegistry::from_ini(&ini, None);
+        let cafncp = registry.id_for_name("CAFNCP").unwrap();
+
+        // 1. Tank crush via per_cell_process on a 3-cell fence line (5,5)-(6,5)-(7,5).
+        let mut sim = vehicle_on_overlay(&rules, "HTNK", cafncp);
+        {
+            let grid = sim.map.overlay_grid.as_mut().unwrap();
+            grid.place_overlay(5, 5, cafncp, 0x02);
+            grid.place_overlay(6, 5, cafncp, 0x0A);
+            grid.place_overlay(7, 5, cafncp, 0x08);
+        }
+        sim.per_cell_process(
+            2,
+            crate::sim::movement::PerCellReason::TurnComplete,
+            &rules,
+            Some(&registry),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+        assert_eq!(sim.map.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id, None);
+        assert_eq!(
+            sim.map.overlay_grid.as_ref().unwrap().cell(6, 5).overlay_id,
+            Some(cafncp),
+            "middle post stays while still connected to (7,5)"
+        );
+        sim.substrate
+            .entities
+            .get_mut(2)
+            .unwrap()
+            .position
+            .set_rx_for_test(6);
+        sim.per_cell_process(
+            2,
+            crate::sim::movement::PerCellReason::TurnComplete,
+            &rules,
+            Some(&registry),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+        let remaining = sim.map.overlay_grid.as_ref().unwrap().cell(7, 5);
+        if collapse {
+            assert_eq!(remaining.overlay_id, None, "lone fence post should collapse by default");
+            assert_eq!(remaining.overlay_data, 0);
+        } else {
+            assert_eq!(remaining.overlay_id, Some(cafncp), "CollapseIsolatedFences=no leaves lone fence post");
+            assert_eq!(remaining.overlay_data, 0x00);
+        }
+
+        // 2. AoE / weapon destruction on a 2-cell fence line (5,5)-(6,5).
+        let mut grid = OverlayGrid::new(10, 10);
+        grid.place_overlay(5, 5, cafncp, 0x02);
+        grid.place_overlay(6, 5, cafncp, 0x08);
+        let mut terrain = crate::sim::tiberium::test_support::flat_terrain(10, 10);
+        let mut rng = SimRng::new(7);
+        let mut entities = EntityStore::new();
+        let mut interner = StringInterner::new();
+        let warhead = rules.warhead("WADWH").unwrap();
+        let _ = combat_aoe::apply_aoe_damage(
+            &mut entities,
+            5,
+            5,
+            100,
+            warhead,
+            &rules,
+            &mut interner,
+            "Test",
+            combat_aoe::AoELayerContext {
+                terrain: Some(&mut terrain),
+                overlay_grid: Some(&mut grid),
+                overlay_registry: Some(&registry),
+                scenario_rng: Some(&mut rng),
+                ..combat_aoe::AoELayerContext::default()
+            },
+        );
+        assert_eq!(grid.cell(5, 5).overlay_id, None);
+        if collapse {
+            assert_eq!(grid.cell(6, 5).overlay_id, None, "AoE should collapse lone neighbor by default");
+        } else {
+            assert_eq!(grid.cell(6, 5).overlay_id, Some(cafncp));
+            assert_eq!(grid.cell(6, 5).overlay_data, 0x00);
+        }
+    }
+    assert_ne!(
+        config_hashes[0], config_hashes[1],
+        "explicit CollapseIsolatedFences=no must hash differently from default"
+    );
+}

@@ -943,6 +943,7 @@ pub(crate) fn apply_wall_damage(
     let Some(grid) = overlay_grid_owner.as_mut() else {
         return;
     };
+    let collapse_isolated_fences = buildings.rules.general.collapse_isolated_fences;
     let mut host = SimulationWallRuntimeHost {
         buildings,
         dirty_cells: &mut *dirty_cells,
@@ -959,5 +960,6 @@ pub(crate) fn apply_wall_damage(
         damage,
         &mut *rng,
         Some(&mut host),
+        collapse_isolated_fences,
     );
 }
