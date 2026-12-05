@@ -467,7 +467,7 @@ fn a_detonated_bridge_huts_collapse_reaches_the_frames_end() {
     let (mut sim, rules, registry, hut) = bridge_hut_scene(true);
     let russians = sim.interner.get("Russians").unwrap();
     let record = crate::sim::world::encode_detonate_record(
-        &sim.substrate.entities,
+        &sim.bombs,
         &sim.session,
         &sim.houses,
         hut,

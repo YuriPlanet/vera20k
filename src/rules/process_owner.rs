@@ -1987,6 +1987,7 @@ mod tests {
         assert_eq!(load(&mut game, None, &cue).as_deref(), Some("LocalDrop"));
         let previous = save_codec::PreviousLayout {
             absent_fields: &[("GlobalSoundReferences", &["building_drop"])],
+            removed_fields: &[],
             absent_variants: &[],
         };
         let old = save_codec::serialize_previous(game.saved_scenario_rules().unwrap(), &previous)

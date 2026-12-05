@@ -516,6 +516,7 @@ fn retained_health_one_ship_is_illegal_as_firer_and_target() {
         FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
             terrain_objects: &sim.terrain_objects,

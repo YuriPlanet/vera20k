@@ -87,6 +87,23 @@ pub(crate) fn sidebar_percent(
     Some(((frame_px / RADAR_SIDEBAR_W * 100.0).round() as u32).max(50))
 }
 
+/// The bottom of the touch HUD's dock in frame pixels: the timer lines stack
+/// from the battlefield's bottom right and would otherwise sit under the dock
+/// (52 dp, its buttons and margin).
+pub(crate) fn dock_bottom_inset(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+) -> u32 {
+    if !active() {
+        return 0;
+    }
+    let dpr = platform.window.scale_factor().max(0.5);
+    let window_h = f64::from(platform.window.inner_size().height.max(1));
+    let frame_h = f64::from(renderer.render_size(screen).1.max(1));
+    (52.0 * dpr * frame_h / window_h).round() as u32
+}
+
 /// Whether an overlay plays: attached, and on for this battle
 /// (`touch_hud::set_enabled`).
 pub(crate) fn active() -> bool {
@@ -149,6 +166,41 @@ enum Command {
     Confirm,
     /// Stop aiming a building or a superweapon.
     CancelAim,
+    /// The category dock's window-fraction rect while it is shown.
+    Dock {
+        open: bool,
+        #[serde(default)]
+        x: f32,
+        #[serde(default)]
+        y: f32,
+        #[serde(default)]
+        w: f32,
+        #[serde(default)]
+        h: f32,
+    },
+    /// The safe area's window-fraction rect (cutout and rounded corners).
+    Safe {
+        #[serde(default)]
+        x: f32,
+        #[serde(default)]
+        y: f32,
+        #[serde(default)]
+        w: f32,
+        #[serde(default)]
+        h: f32,
+    },
+    /// The production drawer's window-fraction rect while it is open.
+    Drawer {
+        open: bool,
+        #[serde(default)]
+        x: f32,
+        #[serde(default)]
+        y: f32,
+        #[serde(default)]
+        w: f32,
+        #[serde(default)]
+        h: f32,
+    },
     CloseInfo,
     /// Every own unit of the info card's type, across the map.
     SelectAllType {
@@ -239,6 +291,7 @@ fn hud<T>(f: impl FnOnce(&mut Hud) -> T) -> T {
 /// per pass of the app's frame service.
 pub(crate) fn tick(state: &mut AppState) {
     if !active() {
+        state.match_state.match_presentation.touch_hud_rects.clear();
         return;
     }
     let in_game = state.frontend.screen == GameScreen::InGame
@@ -249,11 +302,16 @@ pub(crate) fn tick(state: &mut AppState) {
         if !in_game {
             continue;
         }
-        #[cfg(target_os = "android")]
-        if !gestures(state) {
-            continue;
-        }
         match serde_json::from_str::<Command>(&line) {
+            // Pure overlay geometry reports keep presentation rects in sync
+            // across menu opens and replays so Kotlin's dedup cache never goes stale.
+            Ok(
+                command @ (Command::Dock { .. } | Command::Drawer { .. } | Command::Safe { .. }),
+            ) => {
+                apply(state, command);
+            }
+            #[cfg(target_os = "android")]
+            Ok(_) if !gestures(state) => {}
             #[cfg(target_os = "android")]
             Ok(command)
                 if replay
@@ -273,6 +331,7 @@ pub(crate) fn tick(state: &mut AppState) {
         keep_modes(state);
     } else {
         hud(|hud| *hud = Hud::default());
+        state.match_state.match_presentation.touch_hud_rects.clear();
     }
     let now = crate::app::match_runtime::frame_pacer::wall_clock_ms() as f64;
     // Only Android's overlay moves its keys with `aimAt`; the browser page
@@ -479,6 +538,27 @@ fn apply(state: &mut AppState, command: Command) {
             if state.match_state.input.targeting_mode.is_some() {
                 click(state, winit::event::MouseButton::Left);
             }
+        }
+        Command::Drawer { open, x, y, w, h } => {
+            state
+                .match_state
+                .match_presentation
+                .touch_hud_rects
+                .set_drawer(open, x, y, w, h);
+        }
+        Command::Dock { open, x, y, w, h } => {
+            state
+                .match_state
+                .match_presentation
+                .touch_hud_rects
+                .set_dock(open, x, y, w, h);
+        }
+        Command::Safe { x, y, w, h } => {
+            state
+                .match_state
+                .match_presentation
+                .touch_hud_rects
+                .set_safe(x, y, w, h);
         }
         Command::CancelAim => {
             if state.match_state.input.targeting_mode.is_some() {
@@ -1161,6 +1241,14 @@ fn snapshot(state: &mut AppState) -> Value {
     let input = &match_state.input;
     let presentation = &match_state.match_presentation;
     let csf = state.strings.table();
+    let side = crate::app::presentation::sidebar_render::touch_hud_side(
+        match_state,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
+            &state.shell_rules,
+            &match_state.sim_runtime,
+        ),
+    );
 
     let aim = input.targeting_mode.as_ref().map(|mode| match mode {
         crate::app::types::TargetingMode::BuildingPlacement(_) => "building",
@@ -1172,6 +1260,7 @@ fn snapshot(state: &mut AppState) -> Value {
     });
     let mut out = json!({
         "v": crate::touch_hud::PROTOCOL,
+        "side": side,
         "inGame": true,
         "menu": presentation.in_game_menu.is_open(),
         "aim": aim,

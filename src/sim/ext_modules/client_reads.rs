@@ -218,6 +218,7 @@ impl ClientView<'_> {
             occupancy: &self.runtime.simulation.substrate.occupancy,
             raw_occupation: &self.runtime.simulation.substrate.raw_cell_occupation,
             entities: &self.runtime.simulation.substrate.entities,
+            bombs: &self.runtime.simulation.bombs,
             voxel_anims: &self.runtime.simulation.substrate.voxel_anims,
             interner: &self.runtime.simulation.interner,
             type_tech_levels: &self.runtime.simulation.type_tech_levels,
