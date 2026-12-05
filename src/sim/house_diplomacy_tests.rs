@@ -203,6 +203,7 @@ fn ra2_a_computer_on_the_humans_team_stays_its_ally() {
         difficulty: crate::sim::house_state::HouseDifficulty::Normal,
         commander: None,
         original_ai: false,
+        previous_vera: false,
     };
     let mut sim = Simulation::with_seed(9);
     sim.session
