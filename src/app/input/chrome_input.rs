@@ -1047,7 +1047,7 @@ pub(crate) fn mouse_button(
     ) {
         return ChromeRoute::NotConsumed;
     }
-    let button = match button {
+    let gui_button = match button {
         MouseButton::Left => GuiButton::Left,
         MouseButton::Right => GuiButton::Right,
         _ => return ChromeRoute::NotConsumed,
@@ -1073,8 +1073,8 @@ pub(crate) fn mouse_button(
         None
     };
     let event = match pressed {
-        true => InputEvent::PointerDown { x, y, button },
-        false => InputEvent::PointerUp { x, y, button },
+        true => InputEvent::PointerDown { x, y, button: gui_button },
+        false => InputEvent::PointerUp { x, y, button: gui_button },
     };
     let Some((result, events, hovered, held)) =
         route(&mut state.match_state.match_presentation, event)
@@ -1099,6 +1099,9 @@ pub(crate) fn mouse_button(
     kept.last_fired = fired;
     let routed = classify(&state.match_state.match_presentation, result);
     if let Some((arrow, down)) = replay_arrow {
+        if routed == ChromeRoute::Consumed {
+            state.match_state.input.tactical_mouse.record_viewer_button(button, pressed);
+        }
         if fired.is_some_and(|(node, _)| node == arrow) {
             scroll_arrow(state, down);
         }

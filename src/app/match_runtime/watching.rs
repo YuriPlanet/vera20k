@@ -101,11 +101,8 @@ pub(crate) fn mouse(
     pressed: bool,
 ) {
     let tactical = &mut match_state.input.tactical_mouse;
-    tactical.record_physical_button(button, pressed);
+    tactical.record_viewer_button(button, pressed);
     if !pressed {
-        if button == MouseButton::Right {
-            let _ = tactical.end_right_press();
-        }
         return;
     }
     if crate::app::presentation::sidebar_render::is_cursor_over_minimap(

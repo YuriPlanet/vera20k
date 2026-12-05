@@ -746,7 +746,9 @@ impl SkirmishCapture {
     /// actual arrows to reach every row and then return to the first one.
     fn check_replay_scroll(state: &mut AppState) -> Result<usize> {
         use crate::app::input::chrome_input::{self, ChromeRoute};
+        use crate::app::match_runtime::watching;
         use crate::app::presentation::sidebar_render::current_sidebar_view;
+        use winit::event::MouseButton;
         let presentation = &state.match_state.match_presentation;
         let view = current_sidebar_view(presentation).context("replay sidebar for scroll test")?;
         let last = view.max_scroll_rows;
@@ -760,17 +762,37 @@ impl SkirmishCapture {
             &state.frontend.screen,
             &presentation.sidebar_layout_spec,
         );
-        for (down, rect) in [(true, view.scroll_down_button.rect), (false, view.scroll_up_button.rect)] {
+        let arrows = [(true, view.scroll_down_button.rect), (false, view.scroll_up_button.rect)];
+        let (x, y, width, height) = sidebar_frame.tactical_rect();
+        state.match_state.input.cursor_x = (x + width / 2) as f32;
+        state.match_state.input.cursor_y = (y + height / 2) as f32;
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
+        watching::mouse(
+            &state.platform, &mut state.renderer, &state.frontend, &mut state.match_state,
+            rules_source, &state.shell_rules, &state.settings, MouseButton::Right, true,
+        );
+        ensure!(state.match_state.input.tactical_mouse.captured, "right pan did not start");
+        for (down, rect) in arrows {
             let rect = sidebar_frame.rect_to_frame(rect);
             state.match_state.input.cursor_x = rect.x + rect.w / 2.0;
             state.match_state.input.cursor_y = rect.y + rect.h / 2.0;
             for step in 1..=last {
-                for pressed in [true, false] {
+                // Release the pan button while the first scroll arrow is
+                // held. The chrome consumes it and the camera must let go.
+                let release = if down && step == 1 { MouseButton::Right } else { MouseButton::Left };
+                for (button, pressed) in [(MouseButton::Left, true), (release, false)] {
                     ensure!(
-                        chrome_input::mouse_button(state, winit::event::MouseButton::Left, pressed)
-                            == ChromeRoute::Consumed,
+                        chrome_input::mouse_button(state, button, pressed) == ChromeRoute::Consumed,
                         "replay sidebar did not handle the scroll arrow"
                     );
+                }
+                if release == MouseButton::Right {
+                    let mouse = &mut state.match_state.input.tactical_mouse;
+                    ensure!(!mouse.captured && !mouse.right_held(), "replay camera kept a released pan");
+                    mouse.record_viewer_button(MouseButton::Left, false);
                 }
                 let view = current_sidebar_view(&state.match_state.match_presentation)
                     .context("replay sidebar after scrolling")?;
