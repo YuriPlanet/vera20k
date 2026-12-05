@@ -176,6 +176,7 @@ impl IonBlastGpu {
             depth_or_array_layers: FRAME_COUNT as u32,
         };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
             label: Some("IonBlast ripple frames"),
             size,
             mip_level_count: 1,

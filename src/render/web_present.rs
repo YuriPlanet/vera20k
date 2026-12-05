@@ -23,6 +23,7 @@ impl WebPresent {
         config: &wgpu::SurfaceConfiguration,
     ) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Browser composed frame"),
             size: wgpu::Extent3d {
                 width: config.width,
@@ -105,7 +106,7 @@ impl WebPresent {
     pub fn present(&self, surface: &wgpu::SurfaceTexture) {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         self.encode(&mut encoder, surface);
-        self.queue.submit([encoder.finish()]);
+        let _ = self.queue.submit([encoder.finish()]);
     }
 
     fn encode(&self, encoder: &mut wgpu::CommandEncoder, output: &wgpu::SurfaceTexture) {

@@ -177,6 +177,7 @@ impl CaptureTarget {
     fn new(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> Self {
         Self {
             texture: device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("Hidden Capture Frame"),
                 size: wgpu::Extent3d {
                     width: config.width,
@@ -633,13 +634,13 @@ impl GpuContext {
         let surface_format: wgpu::TextureFormat = surface_caps
             .formats
             .iter()
-            .find(|f| f.is_srgb())
+            .find(|f| f.has_srgb_suffix())
             .copied()
             .unwrap_or(surface_caps.formats[0]);
         // Desktop OpenGL has no reinterpreting views, so `web_present` can
         // only copy the sRGB frame to an sRGB window surface.
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        if gl_fallback && !surface_format.is_srgb() {
+        if gl_fallback && !surface_format.has_srgb_suffix() {
             bail!(
                 "OpenGL presentation requires an sRGB window surface, adapter offers {:?}",
                 surface_caps.formats
@@ -992,7 +993,7 @@ impl GpuContext {
     /// drawn: `AutoNoVsync` takes `Immediate`, else `Mailbox`, else `Fifo`, so
     /// a surface without the first two keeps syncing. The Options page's
     /// VSync box (`[VERA] VSync=`).
-    /// https://docs.rs/wgpu/30.0.1/wgpu/enum.PresentMode.html
+    /// https://docs.rs/wgpu/31.0.1/wgpu/enum.PresentMode.html
     pub fn set_vsync(&mut self, vsync: bool) {
         let (mode, latency) = present_settings(vsync);
         if self.config.present_mode == mode && self.config.desired_maximum_frame_latency == latency
@@ -1019,7 +1020,7 @@ impl GpuContext {
     /// A stale or suboptimal swapchain is reconfigured once and asked again;
     /// a lost surface is recreated first, as wgpu requires. Timeout and
     /// occlusion skip this redraw. Validation failures remain errors.
-    /// https://docs.rs/wgpu/30.0.1/wgpu/enum.CurrentSurfaceTexture.html
+    /// https://docs.rs/wgpu/31.0.1/wgpu/enum.CurrentSurfaceTexture.html
     pub fn acquire_frame(&self) -> Result<Option<GpuFrame>> {
         // The canvas has no context to draw into until the graphics are built
         // again on a new device (`web::graphics_loss`).
@@ -1079,6 +1080,7 @@ impl GpuContext {
     /// Uses Depth32Float format matching the batch pipeline's depth_stencil state.
     pub fn create_depth_texture(&self) -> wgpu::TextureView {
         let texture: wgpu::Texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Depth Texture"),
             size: wgpu::Extent3d {
                 width: self.config.width.max(1),
@@ -1196,7 +1198,14 @@ async fn request_device(
         wgpu::Limits {
             max_texture_dimension_2d: texture_dim,
             max_storage_buffers_per_shader_stage: webgl2.max_storage_buffers_per_shader_stage,
+            // wgpu 31 normalizes the aggregate to the largest per-stage limit.
+            // Inheriting any of these from the adapter would restore storage
+            // support and make webgl_fallback select the native renderers.
+            max_storage_buffers_in_vertex_stage: webgl2.max_storage_buffers_in_vertex_stage,
+            max_storage_buffers_in_fragment_stage: webgl2.max_storage_buffers_in_fragment_stage,
             max_storage_textures_per_shader_stage: webgl2.max_storage_textures_per_shader_stage,
+            max_storage_textures_in_vertex_stage: webgl2.max_storage_textures_in_vertex_stage,
+            max_storage_textures_in_fragment_stage: webgl2.max_storage_textures_in_fragment_stage,
             max_dynamic_storage_buffers_per_pipeline_layout: webgl2
                 .max_dynamic_storage_buffers_per_pipeline_layout,
             max_storage_buffer_binding_size: webgl2.max_storage_buffer_binding_size,
@@ -1378,7 +1387,7 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
 /// starts once per picture, the game itself slows to half speed. Without VSync
 /// a present never waits for the screen, so one queued picture only cuts the
 /// input delay.
-/// https://docs.rs/wgpu/30.0.1/wgpu/struct.SurfaceConfiguration.html#structfield.desired_maximum_frame_latency
+/// https://docs.rs/wgpu/31.0.1/wgpu/struct.SurfaceConfiguration.html#structfield.desired_maximum_frame_latency
 fn present_settings(vsync: bool) -> (wgpu::PresentMode, u32) {
     if vsync {
         (wgpu::PresentMode::Fifo, 2)
@@ -1624,7 +1633,7 @@ async fn gl_compatibility(
         .get_capabilities(&adapter)
         .formats
         .iter()
-        .any(|format| format.is_srgb());
+        .any(|format| format.has_srgb_suffix());
     let name = adapter.get_info().name;
     if !graphics_card(&adapter) || !srgb {
         log::info!(
@@ -1717,8 +1726,19 @@ mod tests {
             adapter.limits().max_texture_dimension_2d,
         );
         let (native, _queue) = block_on(super::request_device(&adapter, dim, false)).unwrap();
+        assert!(native.limits().max_storage_buffers_per_shader_stage > 0);
         assert!(block_on(super::storage_array_refusal(&native)).is_none());
         let (fallback, _queue) = block_on(super::request_device(&adapter, dim, true)).unwrap();
+        let limits = fallback.limits();
+        // Check the production fallback discriminator, not webgl_fallback's
+        // test-only environment override, and all inputs to normalization.
+        assert_eq!(limits.max_storage_buffers_per_shader_stage, 0);
+        assert_eq!(limits.max_storage_buffers_in_vertex_stage, 0);
+        assert_eq!(limits.max_storage_buffers_in_fragment_stage, 0);
+        assert_eq!(limits.max_storage_textures_per_shader_stage, 0);
+        assert_eq!(limits.max_storage_textures_in_vertex_stage, 0);
+        assert_eq!(limits.max_storage_textures_in_fragment_stage, 0);
+        assert_eq!(limits.max_compute_invocations_per_workgroup, 0);
         assert!(block_on(super::storage_array_refusal(&fallback)).is_some());
     }
 

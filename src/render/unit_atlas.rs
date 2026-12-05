@@ -593,6 +593,7 @@ impl UnitAtlas {
                 };
                 let view = device
                     .create_texture(&wgpu::TextureDescriptor {
+                        texture_binding_view_dimension: None,
                         label: Some("HD unit atlas page"),
                         size: wgpu::Extent3d {
                             width,

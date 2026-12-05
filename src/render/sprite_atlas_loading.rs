@@ -120,7 +120,7 @@ impl BrowserPictureUpload {
         if !submits_textures {
             return Ok(false);
         }
-        queue.submit(std::iter::empty());
+        let _ = queue.submit(std::iter::empty());
         let complete = Arc::new(AtomicBool::new(false));
         let callback = complete.clone();
         queue.on_submitted_work_done(move || callback.store(true, Ordering::Release));
@@ -326,7 +326,7 @@ impl SpriteAtlasLoadingJob {
                 bytes,
             }) => {
                 atlas_growth::write_texels(queue, &upload.indices[page], origin, size, 1, &bytes);
-                queue.submit(std::iter::empty());
+                let _ = queue.submit(std::iter::empty());
                 let complete = Arc::new(AtomicBool::new(false));
                 let callback = complete.clone();
                 queue.on_submitted_work_done(move || callback.store(true, Ordering::Release));

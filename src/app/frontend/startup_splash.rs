@@ -275,7 +275,7 @@ pub(crate) fn render_and_present(
     // The splash presents outside the frame loop, so it uses the shared
     // frame-output filter too.
     gpu.encode_color_vision(&mut encoder, &output.texture);
-    gpu.queue().submit(std::iter::once(encoder.finish()));
+    let _ = gpu.queue().submit(std::iter::once(encoder.finish()));
     output.present(gpu.queue());
     Ok(true)
 }

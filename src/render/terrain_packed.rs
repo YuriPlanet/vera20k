@@ -316,6 +316,7 @@ impl PackedSpriteGpu {
         let create = |format| {
             self.device
                 .create_texture(&wgpu::TextureDescriptor {
+                    texture_binding_view_dimension: None,
                     label: Some("Packed composite source stencil"),
                     size,
                     mip_level_count: 1,
