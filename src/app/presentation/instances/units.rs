@@ -1111,13 +1111,14 @@ pub(crate) fn unit_visitor<'a>(
                 // VERA-only: HD art's pictures of a level unit (`hd_units`).
                 let level =
                     ground_pose.is_none() && matches!(slope_state, UnitRenderSlopeState::Stable(0));
-                let picture = |pictures: Option<usize>, step| {
+                let picture = |pictures: Option<usize>, step, frame| {
                     let (hd, pictures) = hd_voxels.zip(pictures).filter(|_| level)?;
-                    hd.entry(pictures, step, hc)
+                    hd.entry(pictures, step, frame, hc)
                 };
                 let body_picture = picture(
                     model.body_pictures,
                     crate::render::vxl_raster::voxel_facing_step(body_facing),
+                    anim_frame,
                 );
                 if let Some(declared) = declared_model {
                     let (turret_facing, barrel_elevation) = match body {
@@ -1247,7 +1248,8 @@ pub(crate) fn unit_visitor<'a>(
                     };
                     // Turret unit: emit body, turret, and barrel as separate sprites.
                     let gun_step = crate::render::vxl_raster::voxel_facing_step_u16(turret_facing);
-                    let pictures = body_picture.zip(picture(model.gun_pictures, gun_step));
+                    let pictures =
+                        body_picture.zip(picture(model.gun_pictures, gun_step, turret_frame));
                     emit_turret_unit_sprites(
                         pictures,
                         no_shadow,
