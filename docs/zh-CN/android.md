@@ -298,9 +298,37 @@ Android 上战场填满窗口，因此屏幕的挖孔与圆角弧覆盖游戏绘
 
 单指在战场上拖动框选，双击自己的某个单位选中同类型的可见单位，按住单位查看。双指拖动移图，捏合缩放；无论鼠标滚轮缩放是否开启，捏合都缩放。左下的摇杆也能移动镜头且不改变选择。打开 **Teams**：按住队伍编号分配当前选择，再点按召回。
 
-**Orders** 提供攻击移动、强制攻击与其他键盘命令；按住攻击移动或强制攻击可让其保持待发。点 **Base** 或 **Alert** 居中地图。触摸控制在游戏内菜单前让位，鼠标与触控笔仍保留各自的战场输入。
+**Orders** 提供攻击移动、强制攻击与其他键盘命令；按住攻击移动或强制攻击可让其保持待发。点 **Base** 或 **Alert** 图标居中地图。触摸控制在游戏内菜单前让位，鼠标与触控笔仍保留各自的战场输入。
 
-在宽屏设备上（`smallestScreenWidthDp >= 600`，折叠屏展开合盖与分屏缩放时动态重算），底部分类栏左侧会显示拖动手柄（`⋮⋮`，`DockLayout.kt`）：长按 250 ms 即可以手柄中心为锚点拖动分类栏，松手在上半屏或下半屏时分别吸附到顶部信息栏下方或右下角默认位置（偏好保存在 `SharedPreferences`），分类栏贴靠顶部时生产抽屉同步下移至其下方。手机端保持底部固定并隐藏手柄；观战与回放模式同样隐藏手柄，瞄准、菜单或手势取消会中止拖动。在 API 31+ 上，`TouchHud.kt` 会同时查询 `displayCutout` 与 `WindowInsets.getRoundedCorner`：宽屏避开四角圆角，手机端仅在左右避开圆角而垂直方向保持原挖孔内边距，避免圆角挤压抽屉行数。布局完成后，覆盖层以窗口比例上报打开的 `drawer`、`dock` 与完整 `safe` 安全区（`{"c":"drawer"}`、`{"c":"dock"}`、`{"c":"safe"}`，在菜单与回放期间照常放行、关闭触摸控制时清零），供 `app::presentation::super_timers` 将超武计时条保持在打开抽屉的左侧、底部分类栏的上方，或贴顶分类栏下方的安全区右下角；未上报矩形的覆盖层（如浏览器触摸 HUD）回退到 52 dp 底部抬升，紧凑计时条的折叠行数上限与各平台保持一致。
+在宽屏设备上（`smallestScreenWidthDp >= 600`，折叠屏展开合盖与分屏缩放时动态重算），底部分类栏左侧会显示拖动手柄（`⋮⋮`，`DockLayout.kt`）：长按 250 ms 即可以手柄中心为锚点拖动分类栏，松手在上半屏或下半屏时分别吸附到顶部信息栏下方或右下角默认位置（偏好保存在 `SharedPreferences`），分类栏贴靠顶部时生产抽屉同步下移至其下方。手机端保持底部固定并隐藏手柄；观战、回放与实时观战模式同样隐藏手柄，瞄准、菜单或手势取消会中止拖动。在 API 31+ 上，`TouchHud.kt` 会同时查询 `displayCutout` 与 `WindowInsets.getRoundedCorner`：宽屏避开四角圆角，手机端仅在左右避开圆角而垂直方向保持原挖孔内边距，避免圆角挤压抽屉行数。布局完成后，覆盖层以窗口比例上报打开的 `drawer`、`dock` 与完整 `safe` 安全区（`{"c":"drawer"}`、`{"c":"dock"}`、`{"c":"safe"}`，在菜单与回放期间照常放行、关闭触摸控制时清零），供 `app::presentation::super_timers` 将超武计时条保持在打开抽屉的左侧、底部分类栏的上方，或贴顶分类栏下方的安全区右下角；未上报矩形的覆盖层（如浏览器触摸 HUD）回退到 52 dp 底部抬升，紧凑计时条的折叠行数上限与各平台保持一致。
+
+顶部栏、分类栏、建造标签页与 **Base**、**Alert** 按钮采用 44 dp 的 Material Symbols 矢量图标（`ic_hud_*.xml`），随当前阵营配色板着色并保留本地化的无障碍标签（`contentDescription` 与 `tooltipText`）。资金与电力拆分为独立图标块（盟军用 `ic_hud_money`，苏军与尤里用 `ic_hud_ruble`，资金按区域格式显示；电力用 `ic_hud_power` 显示 `out / drain`，低电时切为警告色），**Repair** 与 **Sell** 也置于分类栏中各分类切换键旁。在回放播放与实时观战期间（`"replay"` / `"watching"`），分类栏与抽屉都会隐藏（回放时同时隐藏 **Chat**），右上角 **Menu** 图标切为 **Close**（`ic_hud_close`），命令过滤器仅放行 `Menu`、`Pan`、`Base`、`Event` 及布局矩形上报；点按 **Close** 会在 `app::mobile_hud` 中记下 `LeaveRequest`（`Replay` 或 `Watching`），由 `frame.rs` 消费以返回回放列表（`ReturnToReplays`）或退出实时观战（`keep_running_for_exit`）。
+
+当建筑、防御或超级武器就绪可放置或释放时，`app::mobile_hud` 会发布 `"factoryReady"` 与 `"superReady"`（以及标签页的 `"flash"` 标志），`TouchHud.kt` 按固定 1.33 秒周期（亮 665 ms、暗 665 ms，基于 `SystemClock.uptimeMillis()`，不受模拟倍速影响）在 `PanelColor` 与 `ActiveColor` 之间闪烁对应控件。抽屉关闭时，分类栏中的建造（`ic_hud_factory`）或超武（`ic_hud_powers`）键闪烁；建造抽屉打开时，就绪的建筑/防御行闪烁自身背景框，若就绪项在另一标签页则对应未激活标签页闪烁；超武抽屉打开时，每个就绪的超武行闪烁。
+
+| 区域 | 图标资源 | 对应功能 |
+|---|---|---|
+| 顶部栏 | `ic_hud_money.xml` | 盟军资金显示块（按当前语言区域格式化整数）。 |
+| 顶部栏 | `ic_hud_ruble.xml` | 苏军与尤里资金显示块（按当前语言区域格式化整数）。 |
+| 顶部栏 | `ic_hud_power.xml` | 电力显示块（`out / drain`，低电时切换警告色；无电力数据时隐藏）。 |
+| 顶部栏 | `ic_hud_chat.xml` | 打开对局内聊天对话框（回放播放期间隐藏）。 |
+| 顶部栏 | `ic_hud_menu.xml` | 正常对局中打开暂停菜单（`{"c":"menu"}`）。 |
+| 顶部栏 | `ic_hud_close.xml` | 在回放播放与实时观战期间替换 `ic_hud_menu.xml`，用于返回回放列表或退出实时观战。 |
+| 地图工具 | `ic_hud_base.xml` | 将镜头居中到己方基地（`{"c":"base"}`）。 |
+| 地图工具 | `ic_hud_alert.xml` | 将镜头居中到最近的雷达警报（`{"c":"event"}`）；仅在警报存在时显示。 |
+| 分类栏 | `ic_hud_repair.xml` | 切换建筑维修模式（`{"c":"repair"}`，激活时高亮）。 |
+| 分类栏 | `ic_hud_sell.xml` | 切换建筑变卖模式（`{"c":"sell"}`，激活时高亮）。 |
+| 分类栏 | `ic_hud_factory.xml` | 打开/关闭 **Build** 生产抽屉；抽屉关闭且有建筑或防御就绪时闪烁。 |
+| 分类栏 | `ic_hud_orders.xml` | 打开/关闭 **Orders** 命令抽屉（攻击移动、强制攻击、单位指令、维修/变卖及选中建筑操作）。 |
+| 分类栏 | `ic_hud_teams.xml` | 打开/关闭 **Teams** 编队抽屉（长按分配 1–5 队，点按召回）。 |
+| 分类栏 | `ic_hud_units.xml` | 打开/关闭 **Units** 单位抽屉（已选单位统计、按兵种选中作战单位、取消选择）。 |
+| 分类栏 | `ic_hud_powers.xml` | 存在超级武器时打开/关闭 **Powers** 超武抽屉；抽屉关闭且有超武就绪时闪烁。 |
+| 建造标签页 | `ic_hud_structures.xml` | 切换到建筑生产标签页（`tab: 0`）；未激活且有建筑就绪时闪烁。 |
+| 建造标签页 | `ic_hud_defences.xml` | 切换到防御生产标签页（`tab: 1`）；未激活且有防御就绪时闪烁。 |
+| 建造标签页 | `ic_hud_infantry.xml` | 切换到步兵生产标签页（`tab: 2`）。 |
+| 建造标签页 | `ic_hud_vehicles.xml` | 切换到载具/海军/空军生产标签页（`tab: 3`，符合 MD3 规范的复合图标）。 |
+
+`DrawerWidth.kt`（`drawerWidthPx`）按本局已显示过的最宽行标题或详情测量抽屉宽度，下限 184 dp（四个 44 dp 图标标签页加内边距），软上限 240 dp（随 `fontScale` 缩放且不超过可用安全宽度）。宽度单调增长，翻页或解锁新项目时抽屉不会突然变窄，并在新对局、配置变化或语言切换时重置；较长的行标题最多折成两行（均衡换行并启用常规连字符），而不是突破软上限拉宽抽屉。全部 48 条触摸 HUD 字符串（`touch_hud.xml`）已提供 13 种语言本地化（`en`、`zh-CN`、`zh-TW`、`de`、`es`、`pt-BR`、`ru`、`ko`、`sv`、`tr`、`ar`、`th`、`vi`）。由于引擎所选语言可与 Android 系统语言不同且能在对局暂停菜单中实时切换，`app::mobile_hud` 会发布 `"lang"`（`i18n::selected_language()`），`TouchHud.kt` 据此构建本地化 `Context`（`createConfigurationContext`），无需重启即可即时刷新 `layoutDirection`（阿拉伯语切为 RTL）、所有按钮文本、图标说明、镜头摇杆标签、聊天对话框、资金数字格式与抽屉宽度。在 Android 上，于启动器选项页选择语言还会立即将选项配置落盘（`persist_options_profile`），外壳页面标题、缓存的选项标签、语言下拉项以及对局内游戏速度/音量标题也随之实时刷新（按返回键/Escape 会先关闭打开的启动器选项下拉列表）。
 
 残留：
 
