@@ -43,7 +43,7 @@ VERA20K делают игроки для игроков, и последнее �
 вносить изменения, которые двигают VERA20K вперёд.
 
 Мейнтейнеры помогут с ревью, интеграцией и слиянием. Авторство вклада полностью остаётся
-за тобой.
+за тобой. Условия участия см. в [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Администраторы: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
 
@@ -180,8 +180,8 @@ Yuri's Revenge. Исходный код VERA20K распространяется
 Проект также включает сторонние компоненты с открытым исходным кодом под их собственными
 лицензиями, включая указанные ниже.
 
-Для игры нужны файлы из собственной копии Red Alert 2: Yuri's Revenge. Command & Conquer и
-Red Alert — товарные знаки Electronic Arts Inc. Файлы оригинальной игры остаются собственностью
+Для игры нужны файлы из собственной копии Red Alert 2: Yuri's Revenge. Command & Conquer,
+Red Alert и Yuri's Revenge — товарные знаки Electronic Arts Inc. Файлы оригинальной игры остаются собственностью
 Electronic Arts, а на скриншотах и значке приложения (красной звезде из Red Alert 2) показана
 игровая графика, принадлежащая Electronic Arts. VERA20K не связан с Electronic Arts и не одобрен
 компанией.
@@ -200,11 +200,10 @@ This product includes software developed by the [Kratos Authors](docs/en/kratos.
 - [Предварительная версия на WebAssembly](docs/en/wasm.md): необязательная однопользовательская сборка, которая работает в браузере.
 - [Руководство по созданию модов](docs/en/modding.md): что моды могут и чего не могут и чем VERA20K отличается от оригинальной игры.
 - [Профили INI](docs/en/ini-roots.md): выбор файлов правил, графики и ИИ.
-- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) и [NPatch](docs/en/npatch.md): поддержка расширений и её ограничения.
+- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [Kratos](docs/en/kratos.md), [NPatch](docs/en/npatch.md) и [VeraX](docs/en/verax.md): поддержка расширений и её ограничения.
 - [Обзор движка](docs/en/index.md): структура кода и то, как части движка работают вместе.
 - [Инструменты разработчика](tools/README.md): сборки, тесты и изучение игровых ресурсов.
 - [Тестирование карт](tools/map_observation.md): сценарии на скриптах, скриншоты и наблюдения за матчами.
 - [Сравнение с оригиналом](tools/native_oracle.md): сравнение поведения с оригинальной игрой.
-- [Работа с Ghidra](docs/en/ghidra-workflow.md): исследование оригинального движка.
 
 Перевод [README.md](README.md); поддерживайте его в соответствии с английской версией.

@@ -44,7 +44,7 @@ Contributors can take responsibility for engine areas, with broad freedom to mak
 move VERA20K forward.
 
 Maintainers will help with review, integration and merging. You'll keep full credit for your
-contribution.
+contribution. See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution terms.
 
 Admins: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
 
@@ -180,8 +180,8 @@ files. VERA20K's source code is licensed under the [GPLv3](LICENSE-GPL) with
 project also includes third-party open-source components under their respective licenses, including
 those credited below.
 
-Players supply their own Yuri's Revenge game files. Command & Conquer and Red Alert are
-trademarks of Electronic Arts Inc. The retail game files remain the property of Electronic Arts,
+Players supply their own Yuri's Revenge game files. Command & Conquer, Red Alert and Yuri's Revenge
+are trademarks of Electronic Arts Inc. The retail game files remain the property of Electronic Arts,
 and the screenshots and the app icon (Red Alert 2's red star) show game art owned by Electronic
 Arts. VERA20K is not affiliated with or endorsed by Electronic Arts.
 
@@ -205,4 +205,3 @@ This product includes software developed by the [Kratos Authors](docs/en/kratos.
 - [Developer tools](tools/README.md): builds, tests and asset inspection.
 - [Map testing](tools/map_observation.md): scripted scenarios, screenshots and match observations.
 - [Native comparisons](tools/native_oracle.md): comparing behavior with the original game.
-- [Ghidra workflow](docs/en/ghidra-workflow.md): inspecting the original engine.

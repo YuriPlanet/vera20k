@@ -43,7 +43,7 @@ Los colaboradores pueden hacerse cargo de áreas del motor, con amplia libertad 
 cambios que hagan avanzar VERA20K.
 
 Los mantenedores te ayudarán con la revisión, la integración y la fusión. Conservarás todo el
-mérito de tu contribución.
+mérito de tu contribución. Consulta [CONTRIBUTING.md](CONTRIBUTING.md) para los términos de contribución.
 
 Administradores: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
 
@@ -183,7 +183,7 @@ con [términos adicionales](LEGAL.md#additional-terms) cuando correspondan (cons
 sus respectivas licencias, incluidos los acreditados más abajo.
 
 Cada jugador debe aportar los archivos de su propia copia de Red Alert 2: Yuri's Revenge.
-Command & Conquer y Red Alert son marcas comerciales de Electronic Arts Inc. Los archivos del juego
+Command & Conquer, Red Alert y Yuri's Revenge son marcas comerciales de Electronic Arts Inc. Los archivos del juego
 comercial siguen siendo propiedad de Electronic Arts, y las capturas de pantalla y el icono de la
 aplicación (la estrella roja de Red Alert 2) muestran arte del juego propiedad de Electronic Arts.
 VERA20K no está afiliado a Electronic Arts ni cuenta con su respaldo.
@@ -202,11 +202,10 @@ This product includes software developed by the [Kratos Authors](docs/en/kratos.
 - [Vista previa en WebAssembly](docs/en/wasm.md): una compilación opcional para un jugador que se ejecuta en el navegador.
 - [Guía de modding](docs/en/modding.md): qué pueden hacer los mods y qué no, y en qué se diferencia VERA20K del juego original.
 - [Perfiles INI](docs/en/ini-roots.md): elegir los archivos de reglas, arte e IA.
-- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) y [NPatch](docs/en/npatch.md): compatibilidad con las extensiones y sus limitaciones.
+- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [Kratos](docs/en/kratos.md), [NPatch](docs/en/npatch.md) y [VeraX](docs/en/verax.md): compatibilidad con las extensiones y sus limitaciones.
 - [Visión general del motor](docs/en/index.md): organización del código y cómo encajan las piezas del motor.
 - [Herramientas para desarrolladores](tools/README.md): compilaciones, pruebas e inspección de recursos.
 - [Pruebas de mapas](tools/map_observation.md): escenarios con scripts, capturas de pantalla y observación de partidas.
 - [Comparaciones con el original](tools/native_oracle.md): comparar el comportamiento con el juego original.
-- [Flujo de trabajo con Ghidra](docs/en/ghidra-workflow.md): inspeccionar el motor original.
 
 Traducción de [README.md](README.md); mantenla al día con la versión en inglés.

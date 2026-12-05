@@ -41,7 +41,7 @@ Nintendo Switch를 사용 중이라면 chumenzuoguai가 만든 비공식 [홈브
 
 기여자는 엔진의 특정 영역을 맡을 수 있으며, VERA20K를 발전시키기 위해 폭넓은 재량으로 변경할 수 있습니다.
 
-메인테이너가 리뷰, 통합, 병합을 도와드립니다. 기여에 대한 공로는 모두 본인에게 귀속됩니다.
+메인테이너가 리뷰, 통합, 병합을 도와드립니다. 기여에 대한 공로는 모두 본인에게 귀속됩니다. 기여 약관은 [CONTRIBUTING.md](CONTRIBUTING.md)를 참고하세요.
 
 관리자: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
 
@@ -156,13 +156,13 @@ OpenRA, XCC Mixer, ModEnc 위키, Project Perfect Mod, EA가 GPL로 공개한 Co
 저작권 © 2026 Halvor Nikolai Rusten 및 VERA20K 기여자.
 VERA20K는 정품 레드얼럿 2: 유리의 복수 게임 파일과 호환되도록 만든 독립적인 Rust 재구현 프로젝트입니다. `gamemd.exe`나 기타 정품 유리의 복수 파일은 배포하지 않습니다. VERA20K의 소스 코드는 [GPLv3](LICENSE-GPL) 라이선스에 따라 배포되며, 해당하는 경우 [추가 약관](LEGAL.md#additional-terms)이 적용됩니다([LEGAL.md](LEGAL.md) 참고). 이 프로젝트에는 아래에 명시된 프로젝트를 포함하여 각자의 라이선스가 적용되는 서드파티 오픈 소스 구성 요소도 포함되어 있습니다.
 
-플레이어는 직접 유리의 복수 게임 파일을 준비해야 합니다. Command & Conquer 및 Red Alert는 Electronic Arts Inc.의 상표입니다. 정품 게임 파일의 소유권은 Electronic Arts에 있으며, 스크린샷과 앱 아이콘(Red Alert 2의 붉은 별)에는 Electronic Arts가 소유한 게임 아트가 포함되어 있습니다. VERA20K는 Electronic Arts와 제휴 관계가 아니며 그 승인을 받은 것도 아닙니다.
+플레이어는 직접 유리의 복수 게임 파일을 준비해야 합니다. Command & Conquer, Red Alert 및 Yuri's Revenge는 Electronic Arts Inc.의 상표입니다. 정품 게임 파일의 소유권은 Electronic Arts에 있으며, 스크린샷과 앱 아이콘(Red Alert 2의 붉은 별)에는 Electronic Arts가 소유한 게임 아트가 포함되어 있습니다. VERA20K는 Electronic Arts와 제휴 관계가 아니며 그 승인을 받은 것도 아닙니다.
 
-본 제품에는 [Ares 기여자](LICENSES/Ares.txt)가 개발한 소프트웨어가 포함되어 있습니다.
+This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
-본 제품에는 [Phobos 개발자](docs/en/phobos.md#original-project-and-authors)가 개발한 소프트웨어가 포함되어 있습니다.
+This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
 
-본 제품에는 [Kratos 작성자](docs/en/kratos.md#original-project-and-authors)가 개발한 소프트웨어가 포함되어 있습니다.
+This product includes software developed by the [Kratos Authors](docs/en/kratos.md#original-project-and-authors).
 
 **VERA20K를 공유, 판매 또는 포크하기 전에 [법적 고지](LEGAL.md)를 읽어보세요.**
 
@@ -177,6 +177,5 @@ VERA20K는 정품 레드얼럿 2: 유리의 복수 게임 파일과 호환되도
 - [개발자 도구](tools/README.md): 빌드, 테스트, 게임 리소스 분석.
 - [맵 테스트](tools/map_observation.md): 스크립트 시나리오, 스크린샷, 대전 관찰.
 - [원작 엔진과의 비교](tools/native_oracle.md): 원작 게임과의 동작 비교.
-- [Ghidra 워크플로](docs/en/ghidra-workflow.md): 원작 엔진 분석.
 
 이 문서는 [README.md](README.md)를 번역한 것입니다. 영문판에 맞춰 최신 상태로 유지해 주세요.

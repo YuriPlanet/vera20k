@@ -2,6 +2,7 @@
 name = "vera20k"
 version = "0.4.7"
 edition = "2024"
+license.workspace = true
 description = "Vera20k Engine — a from-scratch Rust engine for Red Alert 2: Yuri's Revenge"
 autobins = false
 # Shipped as release builds (.github/workflows/release.yml), never on crates.io.
@@ -16,6 +17,10 @@ publish = false
 members = ["src", "gui", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic", "wasm-ext"]
 # Plain `cargo build`/`cargo test --lib` cover both crates.
 default-members = [".", "src"]
+
+[workspace.package]
+# GPLv3 with Section 7 additional terms where applicable (see LEGAL.md).
+license = "GPL-3.0-only"
 
 # Main game client
 [[bin]]
