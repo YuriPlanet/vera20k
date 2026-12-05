@@ -557,3 +557,28 @@ fn a_cleared_infantry_plane_leaves_no_owner_behind() {
         "an unoccupied cell keeps its single representation: the entry is pruned"
     );
 }
+
+/// End to end: the pass runs at the frame's settle point, from `master_frame`,
+/// so a plane left behind by any turn is gone by the time the frame ends.
+#[test]
+fn a_frame_clears_the_orphan_plane_it_was_handed() {
+    let rules = runtime_rules("[GENDEATH]\nRate=900\nEnd=1\nLoopCount=1\n", &[]);
+    let mut sim = Simulation::new();
+    sim.substrate.raw_cell_occupation.mark_ground(5, 6, 0x20);
+    assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(5, 6), 0x20);
+
+    sim.advance_app_frame(
+        &[],
+        &rules,
+        67,
+        crate::sim::world::TickLane::Ordinary,
+        &mut crate::sim::world::FrameEffects::default(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        sim.substrate.raw_cell_occupation.ground_bits(5, 6),
+        0,
+        "the frame's settle point runs the pass"
+    );
+}
