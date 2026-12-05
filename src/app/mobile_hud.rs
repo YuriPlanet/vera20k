@@ -551,8 +551,11 @@ fn apply(state: &mut AppState, command: Command) {
         Command::Event => dispatch_hud_hotkey(state, HotkeyCommand::CenterOnRadarEvent),
         Command::Menu => {
             if state.match_state.match_diagnostics.is_replay_playback() {
-                if state.frontend.replay_from_shell {
-                    crate::app::App::leave_shell_replay(state);
+                if state.frontend.replays.playing() {
+                    crate::app::App::apply_step(
+                        state,
+                        crate::app::shell_main_menu::ClientStep::ReturnToReplays,
+                    );
                 }
             } else if crate::app::match_runtime::watching::active(&state.match_state) {
                 if let Some(live) = state.match_state.live_network.as_mut() {
@@ -1555,8 +1558,19 @@ fn snapshot(state: &mut AppState) -> Value {
         OrderLock::AttackMove => "attackMove",
         OrderLock::ForceFire => "forceFire",
     });
+    let factory_ready = items.iter().any(|item| {
+        item.get("tab")
+            .and_then(Value::as_u64)
+            .is_some_and(|tab| tab <= 1)
+            && item.get("ready") == Some(&Value::Bool(true))
+    });
+    let super_ready = supers
+        .iter()
+        .any(|item| item.get("ready") == Some(&Value::Bool(true)));
     let mut out = json!({
         "v": crate::touch_hud::PROTOCOL,
+        "factoryReady": factory_ready,
+        "superReady": super_ready,
         "lang": crate::i18n::selected_language(),
         "side": side,
         "inGame": true,
@@ -1601,7 +1615,13 @@ fn snapshot(state: &mut AppState) -> Value {
         out["tabs"] = Value::Array(
             view.tabs
                 .iter()
-                .map(|tab| json!({ "active": tab.active, "disabled": tab.disabled }))
+                .map(|tab| {
+                json!({
+                    "active": tab.active,
+                    "disabled": tab.disabled,
+                    "flash": tab.frame_index >= 3,
+                })
+            })
                 .collect(),
         );
     }
