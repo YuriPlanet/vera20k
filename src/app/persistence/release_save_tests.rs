@@ -61,6 +61,7 @@ released_saves! {
     current_npatch_side: "current-npatch-side", 0xE1B2_6E8B, Skirmish;
     brutal_queues_e54fc3786: "brutal-queues-e54fc3786", 0xCBE3_C4AD, Skirmish;
     brutal_queues_a4464d4c8: "brutal-queues-a4464d4c8", 0x9528_E5DF, Skirmish;
+    derelicts_d544daedb: "derelicts-d544daedb", 0xDF56_0DF7, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
