@@ -15,7 +15,8 @@ lang: zh-CN
 AirstrikeLineColor=255,0,0    ; R,G,B, 默认 255,0,0
 AirstrikeLineZAdjust=0        ; 整数，默认 0
 ColorAddUse8BitRGB=no         ; 布尔值，默认 no
-JumpjetLevelLightMultiplier=0.0 ; 浮点，默认 0.0；仅 Jumpjet 部署光照
+AircraftLevelLightMultiplier=1.0 ; 浮点，默认 1.0；普通飞机等级光照
+JumpjetLevelLightMultiplier=0.0 ; 浮点，默认 0.0；普通与部署 Jumpjet 光照
 
 [SOMETECHNO]                  ; a TechnoType
 LaserTargetColor=             ; [ColorAdd] 索引，默认取 [AudioVisual] LaserTargetColor
@@ -38,6 +39,16 @@ Phobos `BuildingClass_Draw_TintColor`（`0x0043D386`，在 `0x0043D4EB` 续接�
 - 其他 locomotor 只取 `GetCell()->Intensity_Normal`，没有高度等级项。
 
 `IsOnBridge` 检查的是格标志，不是对象的 `OnBridge` 标志：自身格的 `BridgeHead`（`0x100`）或 `BridgeDir`（`0x800`）成立，或北侧邻居的 `BridgeHead` 成立，就认为在桥上；但自身 `BridgeHead` 成立时，还要求西侧邻居也是 `BridgeHead`。随后依次套用原版闪光、铁幕/力场、空袭与 custom 强度。
+
+### 普通飞机与 Jumpjet 等级光照
+
+另外三个 Phobos 钩子在普通绘制中替换同一个等级项，不只作用于载具部署动画：
+
+- `AircraftClass_DrawIt_LevelIntensity`（`0x4148F4`，在 `0x414925` 续接）对所有飞机生效。等级先取 `NormalLighting.Level`；闪电风暴生效时取 `Ion`；PsyDom 生效时改为 `Dominator`，否则核弹闪光淡入时改为 `Nuke`。`GetLevelIntensity` 使用 `GetHeight() / 104 * level * [AudioVisual] AircraftLevelLightMultiplier`（默认 `1.0`），没有桥加成。原生绘制续接后仍会加 `ExtraAircraftLight`。
+- `InfantryClass_DrawIt_LevelIntensity`（`0x51933B`，在 `0x51944D` 续接）只对 Jumpjet 步兵生效。它使用 `GetLevelIntensity`，乘 `JumpjetLevelLightMultiplier`，按 `GetHeight() / 104` 折算，`IsOnBridge` 时减四级并加 `4 * level` 桥加成；原生随后加 `ExtraInfantryLight`。格子项取 `GetMapCoords()->Intensity_Normal`，因此 VERA 对 Jumpjet 步兵的调色板顶值使用物理 Location 格，而不是导航格。
+- `UnitClass_DrawIt_LevelIntensity`（`0x73CFA7`，在 `0x73D0C3` 续接）只对 Jumpjet 载具生效，取 `GetJumpjetIntensity`，其中包含场景档位等级、桥项和物理格强度；原生随后加 `ExtraUnitLight`。
+
+这些钩子生效时，载具/步兵分支不再走原版的桥、侧格与高度分支。非 Jumpjet 步兵/载具以及未开启 Phobos 的游戏保留原有等级光照。普通绘制的本体调色板把结果加到所在格的 `Intensity_Normal` 上；原生 shroud 清零仍在所有 tint 钩子之后执行，会清空整个颜色字。
 
 ### 步兵与 SHP 科技对象
 
@@ -72,12 +83,12 @@ python -m tools.run_test_map airstrike --interactive
 ## VERA20K 的归属
 
 - `rules/object_type.rs` 与 `rules/ruleset.rs`：这些键。
-- `rules/ruleset/general.rs`：`ColorAddUse8BitRGB` 与 `JumpjetLevelLightMultiplier` 的 Phobos 读取，以及 `[AudioVisual]` 颜色索引。
+- `rules/ruleset/general.rs`：`ColorAddUse8BitRGB`、`AircraftLevelLightMultiplier` 与 `JumpjetLevelLightMultiplier` 的 Phobos 读取，以及 `[AudioVisual]` 颜色索引。
 - `sim/airstrike.rs`：`Simulation::airstrike_line_color` 与 `Simulation::airstrike_laser_target_color`，负责从类型回落到 `[AudioVisual]`。
 - `app/presentation/airstrike_lines.rs`：目标线与目标点。
-- `app/presentation/lighting.rs`：目标的完整建筑字，以及所有非建筑科技对象的字：步兵、SHP 载具/飞机、voxel 载具/飞机、载具部署分支和伪装 SHP 的清零字；只有钩子允许时才含狂暴部分。载具部署光照含 Jumpjet 的等级项、所在格 `Intensity_Normal` 与 `IsOnBridge` 桥加成。
+- `app/presentation/lighting.rs`：目标的完整建筑字，以及所有非建筑科技对象的字：步兵、SHP 载具/飞机、voxel 载具/飞机、载具部署分支和伪装 SHP 的清零字；只有钩子允许时才含狂暴部分。普通等级光照含飞机、Jumpjet 步兵与 Jumpjet 载具三个钩子；载具部署光照含 Jumpjet 的等级项、所在格 `Intensity_Normal` 与 `IsOnBridge` 桥加成。
 - `app/presentation/instances/overlays.rs`：普通 Anim 路径，为载具 `DeployAnim` 提供字与部署光照。
-- `app/presentation/instances/shp.rs`：SHP 伪装本体的判定与 `DisableTint` 绘制路径。
+- `app/presentation/instances/shp.rs`：SHP 伪装本体的判定、Jumpjet 步兵的物理 Location 光照格与 `DisableTint` 绘制路径。
 - `rules/color_add.rs`：`ColorAddTable::phobos_word`，包括 8 位 RGB 转换。
 
-建筑、步兵、SHP、voxel、载具部署（含 Jumpjet 等级/桥光照）与伪装 SHP 的颜色字、铁幕/力场护盾选择以及 `ColorAddUse8BitRGB` 均已实现；本页不再为它们保留残留。`ColorAddUse8BitRGB` 与 `JumpjetLevelLightMultiplier` 不进入单独的多方规则部分，因为它们是表现设置，且读取自已经参与摘要的 `[AudioVisual]` rules INI。
+建筑、步兵、SHP、voxel、普通等级光照（飞机、Jumpjet 步兵与 Jumpjet 载具）、载具部署（含 Jumpjet 等级/桥光照）与伪装 SHP 的颜色字、铁幕/力场护盾选择以及 `ColorAddUse8BitRGB` 均已实现；本页不再为它们保留残留。`ColorAddUse8BitRGB`、`AircraftLevelLightMultiplier` 与 `JumpjetLevelLightMultiplier` 不进入单独的多方规则部分，因为它们是表现设置，且读取自已经参与摘要的 `[AudioVisual]` rules INI。

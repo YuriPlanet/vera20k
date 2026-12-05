@@ -17,7 +17,8 @@ on by itself.
 AirstrikeLineColor=255,0,0    ; R,G,B, default 255,0,0
 AirstrikeLineZAdjust=0        ; integer, default 0
 ColorAddUse8BitRGB=no         ; boolean, default no
-JumpjetLevelLightMultiplier=0.0 ; float, default 0.0; Jumpjet deployment light only
+AircraftLevelLightMultiplier=1.0 ; float, default 1.0; ordinary aircraft level light
+JumpjetLevelLightMultiplier=0.0 ; float, default 0.0; ordinary and deployment Jumpjet light
 
 [SOMETECHNO]                  ; a TechnoType
 LaserTargetColor=             ; [ColorAdd] index, defaults to [AudioVisual] LaserTargetColor
@@ -71,6 +72,36 @@ cell's `BridgeHead` (`0x100`) or `BridgeDir` (`0x800`), or the north
 neighbour's `BridgeHead`, admits the bridge, but an own `BridgeHead` also
 requires the west neighbour's `BridgeHead`. The native flash, curtain,
 airstrike and custom intensity stages follow.
+
+### Ordinary aircraft and Jumpjet level light
+
+Three further Phobos hooks replace the same level term on ordinary draws,
+not only on a Unit's deployment animation:
+
+- `AircraftClass_DrawIt_LevelIntensity` (`0x4148F4`, resuming at `0x414925`)
+  runs for every Aircraft. Its level starts as `NormalLighting.Level`, or
+  `Ion` while a Lightning Storm is active; an active PsyDom replaces it with
+  `Dominator`, otherwise a fading-in Nuke flash replaces it with `Nuke`.
+  `GetLevelIntensity` uses `GetHeight() / 104 * level * [AudioVisual]
+  AircraftLevelLightMultiplier` (default `1.0`) and no bridge bonus. The
+  native draw resumes and still adds `ExtraAircraftLight`.
+- `InfantryClass_DrawIt_LevelIntensity` (`0x51933B`, resuming at `0x51944D`)
+  runs only for a Jumpjet Infantry. It uses `GetLevelIntensity` with
+  `JumpjetLevelLightMultiplier`, `GetHeight() / 104`, the `IsOnBridge`
+  four-level subtraction and `4 * level` bridge bonus. Native then adds
+  `ExtraInfantryLight`. The cell term is `GetMapCoords()->Intensity_Normal`;
+  VERA uses that physical Location cell for the Jumpjet Infantry palette top,
+  not the navigation Cell.
+- `UnitClass_DrawIt_LevelIntensity` (`0x73CFA7`, resuming at `0x73D0C3`)
+  runs only for a Jumpjet Unit and takes `GetJumpjetIntensity`, including its
+  scenario-profile level, bridge term and physical-cell intensity. Native
+  then adds `ExtraUnitLight`.
+
+The Unit and Infantry branches no longer take the stock bridge/side/height
+arm while these hooks apply. A non-Jumpjet Infantry or Unit and any stock
+game keep their existing level light. The ordinary body palette adds the
+result to its cell's `Intensity_Normal`; the native shroud clear still runs
+after every tint hook and drops the whole colour word.
 
 ### Infantry and SHP Technos
 
@@ -148,9 +179,9 @@ Source: `src/Ext/Techno/Hooks.Airstrike.cpp`, `src/Ext/Techno/Hooks.Tint.cpp`,
 ## Where VERA20K owns it
 
 - `rules/object_type.rs` and `rules/ruleset.rs`: the keys.
-- `rules/ruleset/general.rs`: the `ColorAddUse8BitRGB` and
-  `JumpjetLevelLightMultiplier` Phobos readers and the `[AudioVisual]` colour
-  indexes.
+- `rules/ruleset/general.rs`: the `ColorAddUse8BitRGB`,
+  `AircraftLevelLightMultiplier` and `JumpjetLevelLightMultiplier` Phobos
+  readers and the `[AudioVisual]` colour indexes.
 - `sim/airstrike.rs`: `Simulation::airstrike_line_color` and
   `Simulation::airstrike_laser_target_color`, which fall back from the type to
   `[AudioVisual]`.
@@ -158,19 +189,23 @@ Source: `src/Ext/Techno/Hooks.Airstrike.cpp`, `src/Ext/Techno/Hooks.Tint.cpp`,
 - `app/presentation/lighting.rs`: the target's full building word and every
   non-building Techno word: Infantry, SHP Unit/Aircraft, voxel Unit/Aircraft,
   the Unit deployment branch, and the disguise's cleared SHP word, with the
-  berserk part only where the hook admits it. Unit deployment light includes
-  the Jumpjet level term, the cell's `Intensity_Normal` and the `IsOnBridge`
-  bridge bonus.
+  berserk part only where the hook admits it. Ordinary level light includes
+  the Aircraft, Jumpjet Infantry and Jumpjet Unit hooks; Unit deployment light
+  includes the Jumpjet level term, the cell's `Intensity_Normal` and the
+  `IsOnBridge` bridge bonus.
 - `app/presentation/instances/overlays.rs`: the ordinary Anim path that gives
   a Unit's `DeployAnim` its word and deployment light.
-- `app/presentation/instances/shp.rs`: the SHP disguise-body decision and the
-  `DisableTint` body path.
+- `app/presentation/instances/shp.rs`: the SHP disguise-body decision, the
+  Jumpjet Infantry's physical Location light cell, and the `DisableTint` body
+  path.
 - `rules/color_add.rs`: `ColorAddTable::phobos_word`, including the 8-bit RGB
   conversion.
 
-The building, Infantry, SHP, voxel, Unit deployment (including Jumpjet
-level/bridge light) and disguise-SHP words, their Iron Curtain/Force Shield
-selection and `ColorAddUse8BitRGB` are implemented; this page has no residual
-for them. `ColorAddUse8BitRGB` and `JumpjetLevelLightMultiplier` stay out of
-the separate multiplayer rules parts because they are presentation settings
-read from the already-digested `[AudioVisual]` rules INI.
+The building, Infantry, SHP, voxel, ordinary level-light (Aircraft, Jumpjet
+Infantry and Jumpjet Unit), Unit deployment (including Jumpjet level/bridge
+light) and disguise-SHP words, their Iron Curtain/Force Shield selection and
+`ColorAddUse8BitRGB` are implemented; this page has no residual for them.
+`ColorAddUse8BitRGB`, `AircraftLevelLightMultiplier` and
+`JumpjetLevelLightMultiplier` stay out of the separate multiplayer rules parts
+because they are presentation settings read from the already-digested
+`[AudioVisual]` rules INI.

@@ -938,13 +938,22 @@ pub(crate) fn shp_visitor<'a>(
             sim,
             cells.as_ref(),
         );
-        // Infantry5192C9 retains Object5F69C0 -> Foot4DBDF0's navigation
+        // Stock Infantry5192C9 retains Object5F69C0 -> Foot4DBDF0's navigation
         // Cell for both top-light arms51940A/51943F. A destination alone
         // does not change it: the active locomotor's head/null-current
-        // projection (or Tube exit) owns this read. Physical position still
-        // owns shroud, depth and the extra's side/ground/height queries.
+        // projection (or Tube exit) owns this read. A Phobos Jumpjet
+        // Infantry takes GetLevelIntensity's physical GetMapCoords Cell
+        // instead. Physical position still owns shroud, depth and the extra's
+        // side/ground/height queries.
         let light_cell = match (entity.category(), entity.scene.radar.navigation_cell_words) {
-            (EntityCategory::Infantry, Some((x, y))) => (x as u16, y as u16),
+            (EntityCategory::Infantry, Some((x, y)))
+                if !crate::app::presentation::lighting::phobos_jumpjet_level_light(
+                    entity,
+                    &runtime.resources.rules,
+                ) =>
+            {
+                (x as u16, y as u16)
+            }
             _ => (pos.rx(), pos.ry()),
         };
         let tint = shp_body_tint(input.lighting, light_cell, entity.category(), extra_light);

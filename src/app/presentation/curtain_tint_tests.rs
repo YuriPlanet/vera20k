@@ -1154,6 +1154,133 @@ fn phobos_only_the_units_deploy_anim_takes_its_tint_word() {
     );
 }
 
+/// The native shroud clear runs after every Phobos tint hook, so a shrouded
+/// SHP draw drops the whole colour word, including a module's custom tint.
+/// Before that fix the Unit/Aircraft branch returned `class | custom` and the
+/// Structure branch returned `custom` even while shrouded.
+#[test]
+fn shrouded_shp_draw_drops_custom_tint() {
+    let rules = RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n")).unwrap();
+    let unit =
+        GameEntity::test_default_of_category(1, "MTNK", "Americans", 10, 10, EntityCategory::Unit);
+    let mut record = ObjectRecord::of_test(&unit);
+    record.set_module_tint_for_test(Some(([255, 0, 0], 1.0)));
+    let sim = Simulation::new();
+    assert_ne!(
+        shp_colour_word(&record, &sim, &rules, || false),
+        0,
+        "the fixture's module tint must reach the unshrouded word"
+    );
+    assert_eq!(
+        shp_colour_word(&record, &sim, &rules, || true),
+        0,
+        "native clears the whole word after the Phobos hook"
+    );
+}
+
+/// Ordinary Jumpjet and aircraft draws take the Phobos level-light hooks, not
+/// only a deploying animation: Unit/Infantry use GetJumpjetIntensity with the
+/// Jumpjet multiplier and bridge bonus, Aircraft uses GetLevelIntensity with
+/// AircraftLevelLightMultiplier (default 1.0, not the stock /208 divisor).
+#[test]
+fn ordinary_phobos_level_lights_reach_the_body_palette() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [AudioVisual]\nJumpjetLevelLightMultiplier=50%\n\
+         AircraftLevelLightMultiplier=50%\n",
+    ))
+    .unwrap();
+    assert_eq!(
+        RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n"))
+            .unwrap()
+            .general
+            .aircraft_level_light_multiplier,
+        1.0
+    );
+
+    let mut sim = Simulation::new();
+    let mut profile = ScenarioLightProfileUnits::normal_default();
+    profile.level_units = 10;
+    sim.session_mut_for_test()
+        .lighting_mut()
+        .set_normal_for_test(profile);
+    let mut lighting = CellLightGrid::new();
+    lighting.insert_profiled_light((10, 10), [1.0, 1.0, 1.0], 0.8);
+
+    let mut unit =
+        GameEntity::test_default_of_category(1, "MTNK", "Americans", 10, 10, EntityCategory::Unit);
+    unit.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Jumpjet));
+    unit.position.put_location(DriveCoord {
+        x: 10 * 256,
+        y: 10 * 256,
+        z: 800,
+    });
+    sim.entities_mut_for_test().insert(unit);
+    let record = ObjectRecord::of_test_sim(&sim, &rules, 1);
+    assert_eq!(
+        body_palette_light(
+            &lighting,
+            (10, 10),
+            body_extra_light(&record, &rules, &sim, None)
+        )
+        .brightness(),
+        838,
+        "Unit's ordinary Jumpjet draw uses 10 * 800/104 * .5 + cell 800"
+    );
+
+    let mut infantry = GameEntity::test_default_of_category(
+        2,
+        "E1",
+        "Americans",
+        10,
+        10,
+        EntityCategory::Infantry,
+    );
+    infantry.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Jumpjet));
+    infantry.position.put_location(DriveCoord {
+        x: 10 * 256,
+        y: 10 * 256,
+        z: 800,
+    });
+    let infantry_record = ObjectRecord::of_test_in(&infantry, None, &rules);
+    assert!(phobos_jumpjet_level_light(&infantry_record, &rules));
+    assert_eq!(
+        body_palette_light(
+            &lighting,
+            (10, 10),
+            body_extra_light(&infantry_record, &rules, &sim, None)
+        )
+        .brightness(),
+        838,
+        "Infantry's ordinary Jumpjet draw uses GetLevelIntensity plus ExtraInfantryLight"
+    );
+
+    let mut aircraft = GameEntity::test_default_of_category(
+        3,
+        "ORCA",
+        "Americans",
+        10,
+        10,
+        EntityCategory::Aircraft,
+    );
+    aircraft.position.put_location(DriveCoord {
+        x: 10 * 256,
+        y: 10 * 256,
+        z: 1600,
+    });
+    let aircraft_record = ObjectRecord::of_test_in(&aircraft, None, &rules);
+    assert_eq!(
+        body_palette_light(
+            &lighting,
+            (10, 10),
+            body_extra_light(&aircraft_record, &rules, &sim, None)
+        )
+        .brightness(),
+        876,
+        "Aircraft uses 10 * 1600/104 * .5 + cell 800, not the stock /208 term"
+    );
+}
+
 /// Phobos `GetDeployingAnimIntensity` (`Hooks.Tint.cpp` 47-65) applies
 /// `GetJumpjetIntensity` only to a Jumpjet Locomotor: the level term uses the
 /// active scenario profile and `JumpjetLevelLightMultiplier`, the cell term
@@ -1242,6 +1369,16 @@ fn jumpjet_deploy_anim_intensity_uses_level_cell_and_bridge() {
     );
     // 8 * (1600 / 104 - 4) * .5 + (800 + 4 * 8), truncated to 45 + 832.
     assert_eq!(bridge_light.brightness(), 877);
+    assert_eq!(
+        body_palette_light(
+            &lighting,
+            (10, 10),
+            body_extra_light(&bridge_record, &rules, &bridge_sim, Some(&bridge_cells))
+        )
+        .brightness(),
+        877,
+        "the ordinary Unit draw takes the same bridge bonus"
+    );
 
     // A Drive deployment takes no level term: its cell's top scalar is the
     // whole base.

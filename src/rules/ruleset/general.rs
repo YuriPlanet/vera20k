@@ -1509,9 +1509,14 @@ pub struct GeneralRules {
     pub extra_infantry_light: i32,
     /// Signed `[AudioVisual] ExtraAircraftLight=` draw offset (`1000 == 1.0`).
     pub extra_aircraft_light: i32,
+    /// Phobos `[AudioVisual] AircraftLevelLightMultiplier=`,
+    /// `Valueable<double>` (constructor 1.0): `GetLevelIntensity` scales an
+    /// aircraft's height-in-levels contribution with it. Presentation-only;
+    /// the rules INI digest already covers the value.
+    pub aircraft_level_light_multiplier: f64,
     /// Phobos `[AudioVisual] JumpjetLevelLightMultiplier=`, `Valueable<double>`
     /// (constructor 0.0; a percent sign scales by 1/100): `GetLevelIntensity`
-    /// scales a deploying Jumpjet's height-in-levels contribution with it.
+    /// scales a Jumpjet's height-in-levels contribution with it.
     /// Presentation-only; the rules INI digest already covers a different
     /// value, so it needs no separate multiplayer rules part.
     pub jumpjet_level_light_multiplier: f64,
@@ -2289,6 +2294,7 @@ impl Default for GeneralRules {
             extra_unit_light: 0,
             extra_infantry_light: 0,
             extra_aircraft_light: 0,
+            aircraft_level_light_multiplier: 1.0,
             jumpjet_level_light_multiplier: 0.0,
             // RulesClass constructor 0x00667588.
             close_enough: 0x280,
@@ -2728,6 +2734,12 @@ impl GeneralRules {
         let color_add_use_8bit_rgb = phobos_read(|| {
             audio_visual.read_bool("ColorAddUse8BitRGB", defaults.color_add_use_8bit_rgb)
         });
+        let aircraft_level_light_multiplier = phobos_read(|| {
+            audio_visual.read_phobos_double(
+                "AircraftLevelLightMultiplier",
+                defaults.aircraft_level_light_multiplier,
+            )
+        });
         let jumpjet_level_light_multiplier = phobos_read(|| {
             audio_visual.read_phobos_double(
                 "JumpjetLevelLightMultiplier",
@@ -2777,6 +2789,7 @@ impl GeneralRules {
                 extra_unit_light,
                 extra_infantry_light,
                 extra_aircraft_light,
+                aircraft_level_light_multiplier,
                 jumpjet_level_light_multiplier,
                 color_add_use_8bit_rgb,
                 airstrike_line_color,
@@ -3368,6 +3381,7 @@ impl GeneralRules {
             extra_unit_light,
             extra_infantry_light,
             extra_aircraft_light,
+            aircraft_level_light_multiplier,
             jumpjet_level_light_multiplier,
             close_enough: general.read_range("CloseEnough", defaults.close_enough),
             stray: general.read_range("Stray", defaults.stray),

@@ -52,6 +52,19 @@ pub(crate) fn body_extra_light(
             use crate::sim::movement::{air_movement, ground_pose};
 
             let extra = rules.general.extra_unit_light;
+            if rules.phobos() && is_jumpjet_locomotor(entity) {
+                // Hooks.Tint.cpp UnitClass_DrawIt_LevelIntensity 0x73CFA7:
+                // replace the stock bridge/side/height arm with
+                // GetJumpjetIntensity, then resume at 0x73D0C3, where the
+                // native draw still adds ExtraUnitLight.
+                return phobos_jumpjet_level_intensity(
+                    entity,
+                    sim,
+                    cells,
+                    rules.general.jumpjet_level_light_multiplier,
+                )
+                .wrapping_add(extra);
+            }
             let Some(cells) = cells else {
                 return extra;
             };
@@ -121,6 +134,20 @@ pub(crate) fn body_extra_light(
             use crate::sim::movement::ground_pose;
 
             let extra = rules.general.extra_infantry_light;
+            if rules.phobos() && is_jumpjet_locomotor(entity) {
+                // Hooks.Tint.cpp InfantryClass_DrawIt_LevelIntensity 0x51933B:
+                // the Jumpjet arm skips the side-cell subtraction and replaces
+                // the stock height arm with GetLevelIntensity; 0x51944D still
+                // adds ExtraInfantryLight. The cell term is the palette's own
+                // top scalar at the physical Location cell.
+                return phobos_jumpjet_level_intensity(
+                    entity,
+                    sim,
+                    cells,
+                    rules.general.jumpjet_level_light_multiplier,
+                )
+                .wrapping_add(extra);
+            }
             let Some(cells) = cells else {
                 return extra;
             };
@@ -158,6 +185,24 @@ pub(crate) fn body_extra_light(
                 extra
             }
         }
+        EntityCategory::Aircraft if rules.phobos() => {
+            // Hooks.Tint.cpp AircraftClass_DrawIt_LevelIntensity 0x4148F4:
+            // GetLevelIntensity replaces the stock height/(2 * LevelHeight)
+            // term with level * height/LevelHeight * AircraftMultiplier,
+            // without a bridge bonus. The draw that resumes at 0x414925
+            // still adds ExtraAircraftLight.
+            let level = phobos_aircraft_level(sim);
+            let level_intensity = phobos_level_intensity(
+                level,
+                entity.place.flight_height,
+                0,
+                rules.general.aircraft_level_light_multiplier,
+            );
+            rules
+                .general
+                .extra_aircraft_light
+                .wrapping_add(level_intensity)
+        }
         EntityCategory::Aircraft => aircraft_extra_light(
             rules.general.extra_aircraft_light,
             entity.place.flight_height,
@@ -166,6 +211,80 @@ pub(crate) fn body_extra_light(
         ),
         _ => 0,
     }
+}
+
+/// Whether this Techno's current Locomotor is the Jumpjet class, the test
+/// Phobos' ordinary and deploying-anim hooks use (`locomotion_cast<
+/// JumpjetLocomotionClass*>`). The active kind is the locomotor object's
+/// identity, not a movement-mode flag.
+fn is_jumpjet_locomotor(entity: &crate::app::presentation::frame::ObjectRecord) -> bool {
+    entity.locomotor.as_ref().is_some_and(|loco| {
+        loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
+    })
+}
+
+/// Whether the ordinary draw takes Phobos' Jumpjet level-light hook. Used by
+/// the SHP draw to choose the physical Location cell for an Infantry Jumpjet,
+/// whose `GetLevelIntensity` reads `GetMapCoords`, not the navigation Cell.
+pub(crate) fn phobos_jumpjet_level_light(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    rules: &RuleSet,
+) -> bool {
+    rules.phobos() && is_jumpjet_locomotor(entity)
+}
+
+/// `GetLevelIntensity` (`Hooks.Tint.cpp` 20-27): the level term truncates
+/// `level * currentLevel * multiplier` toward zero. The caller supplies the
+/// bridge height in levels and adds the separate cell term.
+fn phobos_level_intensity(level: i32, height: i32, bridge_height: i32, multiplier: f64) -> i32 {
+    let current_level = f64::from(height)
+        / f64::from(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
+        - f64::from(bridge_height);
+    (f64::from(level) * current_level * multiplier) as i32
+}
+
+/// `GetJumpjetIntensity` (`Hooks.Tint.cpp` 29-45): the scenario's active
+/// profile level, the bridge test's four-level bonus, and the truncated
+/// height term. The cell term is supplied by the caller's palette top scalar.
+fn phobos_jumpjet_level_intensity(
+    unit: &crate::app::presentation::frame::ObjectRecord,
+    sim: &Simulation,
+    cells: Option<&NativeCellQuery<'_>>,
+    multiplier: f64,
+) -> i32 {
+    let level = i32::from(
+        sim.session()
+            .lighting()
+            .profile(sim.lighting_cell_profile())
+            .level_units,
+    );
+    let bridge_height = if cells.is_some_and(|cells| phobos_is_on_bridge(unit, cells)) {
+        crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS
+    } else {
+        0
+    };
+    let level_intensity =
+        phobos_level_intensity(level, unit.place.flight_height, bridge_height, multiplier);
+    level_intensity.wrapping_add(bridge_height.wrapping_mul(level))
+}
+
+/// `AircraftClass_DrawIt_LevelIntensity` (`Hooks.Tint.cpp` 330-350) selects
+/// the level after the native Ion/Normal choice: an active Dominator replaces
+/// it, otherwise a fading-in Nuke does. This is not the cell profile order.
+fn phobos_aircraft_level(sim: &Simulation) -> i32 {
+    use crate::sim::scenario_session::ScenarioLightingProfile;
+    let level = |profile| i32::from(sim.session().lighting().profile(profile).level_units);
+    let mut selected = if crate::sim::superweapon::lightning_storm::raging(sim.lightning_storm()) {
+        level(ScenarioLightingProfile::Ion)
+    } else {
+        level(ScenarioLightingProfile::Normal)
+    };
+    if sim.psychic_dominator_active() {
+        selected = level(ScenarioLightingProfile::Dominator);
+    } else if sim.session().lighting().nuke_flash_fading_in() {
+        selected = level(ScenarioLightingProfile::Nuke);
+    }
+    selected
 }
 
 /// What AircraftClass::Draw_It (`0x004148D1..0x0041493C`) adds to the
@@ -632,30 +751,14 @@ fn deploying_anim_intensity(
     cells: Option<&NativeCellQuery<'_>>,
     rules: &RuleSet,
 ) -> i32 {
-    if unit.locomotor.as_ref().is_some_and(|loco| {
-        loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
-    }) {
-        let level = i32::from(
-            sim.session()
-                .lighting()
-                .profile(sim.lighting_cell_profile())
-                .level_units,
-        );
-        let bridge = cells.is_some_and(|cells| phobos_is_on_bridge(unit, cells));
-        let bridge_height = if bridge {
-            crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS
-        } else {
-            0
-        };
-        let bridge_bonus = bridge_height * level;
-        let cell_intensity = unit_cell_intensity(unit, lighting) + bridge_bonus;
-        let current_level = f64::from(unit.place.flight_height)
-            / f64::from(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
-            - f64::from(bridge_height);
-        let level_intensity = (f64::from(level)
-            * current_level
-            * rules.general.jumpjet_level_light_multiplier) as i32;
-        level_intensity.saturating_add(cell_intensity)
+    if is_jumpjet_locomotor(unit) {
+        phobos_jumpjet_level_intensity(
+            unit,
+            sim,
+            cells,
+            rules.general.jumpjet_level_light_multiplier,
+        )
+        .saturating_add(unit_cell_intensity(unit, lighting))
     } else {
         unit_cell_intensity(unit, lighting)
     }
@@ -1088,16 +1191,17 @@ pub(crate) fn shp_colour_word(
     rules: &RuleSet,
     shrouded: impl FnOnce() -> bool,
 ) -> u16 {
-    // Shield and AttachEffect tint are the custom tint those hooks OR in after
-    // their class word, including for a shrouded draw (the hooks replace the
-    // native shroud clear).
-    let custom_word = custom_tint(entity, sim, rules).0;
+    // The Phobos hooks return to the native draw before its shroud clear:
+    // Building 0x43D539->0x43D542, Infantry 0x5190D1->0x5190DA and SHP
+    // Techno 0x7063D7->0x7063E0 each zero the whole colour word afterwards.
+    // A shrouded draw therefore keeps neither the class word nor any shield,
+    // AttachEffect or module tint the hooks ORed in.
     let shrouded = shrouded();
-    let airstrike_word = if shrouded {
-        0
-    } else {
-        airstrike_colour_word(entity, rules)
-    };
+    if shrouded {
+        return 0;
+    }
+    let custom_word = custom_tint(entity, sim, rules).0;
+    let airstrike_word = airstrike_colour_word(entity, rules);
     match entity.category() {
         crate::map::entities::EntityCategory::Infantry => {
             let class_word = if rules.phobos() {
@@ -1109,7 +1213,7 @@ pub(crate) fn shp_colour_word(
                     sim.session().binary_frame(),
                 )
             } else {
-                let berserk = if entity.berserk.is_active() && !shrouded {
+                let berserk = if entity.berserk.is_active() {
                     rules.color_add.rgb565_word(rules.general.berserk_color)
                 } else {
                     0
@@ -1145,7 +1249,7 @@ pub(crate) fn shp_colour_word(
         && curtain.is_some_and(|curtain| {
             curtain.kind() == crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain
         });
-    if !(force_shielded || iron_curtained || marked) || shrouded {
+    if !(force_shielded || iron_curtained || marked) {
         return custom_word;
     }
     let curtain_word = if rules.phobos() {

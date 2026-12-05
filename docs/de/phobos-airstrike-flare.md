@@ -17,7 +17,8 @@ Phobos spielt, wenn `[General] Phobos=yes` gesetzt ist, die Option im Optionsbil
 AirstrikeLineColor=255,0,0    ; R,G,B, Standard 255,0,0
 AirstrikeLineZAdjust=0        ; Ganzzahl, Standard 0
 ColorAddUse8BitRGB=no         ; Boolean, Standard no
-JumpjetLevelLightMultiplier=0.0 ; Fließkommazahl, Standard 0.0; nur Jumpjet-Entfaltungslicht
+AircraftLevelLightMultiplier=1.0 ; Fließkommazahl, Standard 1.0; gewöhnliches Flugzeug-Stufenlicht
+JumpjetLevelLightMultiplier=0.0 ; Fließkommazahl, Standard 0.0; gewöhnliches und Entfaltungs-Jumpjet-Licht
 
 [SOMETECHNO]                  ; a TechnoType
 LaserTargetColor=             ; [ColorAdd]-Index, Standard aus [AudioVisual] LaserTargetColor
@@ -40,6 +41,16 @@ Phobos `BuildingClass_Draw_TintColor` (`0x0043D386`, Fortsetzung bei `0x0043D4EB
 - Jeder andere Locomotor verwendet nur `GetCell()->Intensity_Normal`, ohne Höhenstufenterm.
 
 `IsOnBridge` prüft Zellflags, nicht das `OnBridge`-Flag des Objekts: das eigene `BridgeHead` (`0x100`) oder `BridgeDir` (`0x800`) oder das `BridgeHead` des Nordnachbarn lässt die Brücke gelten; bei eigenem `BridgeHead` muss zusätzlich der Westnachbar `BridgeHead` haben. Danach folgen die nativen Flash-, Curtain-, Airstrike- und Custom-Intensitätsstufen.
+
+### Gewöhnliches Flugzeug- und Jumpjet-Stufenlicht
+
+Drei weitere Phobos-Hooks ersetzen denselben Stufenterm auch im gewöhnlichen Zeichnen, nicht nur in der Entfaltungsanimation einer Einheit:
+
+- `AircraftClass_DrawIt_LevelIntensity` (`0x4148F4`, Fortsetzung bei `0x414925`) gilt für jedes Flugzeug. Die Stufe beginnt als `NormalLighting.Level` oder `Ion` bei aktivem Lightning Storm; ein aktives PsyDom ersetzt sie durch `Dominator`, andernfalls ersetzt ein einblendender Nuke-Flash sie durch `Nuke`. `GetLevelIntensity` nutzt `GetHeight() / 104 * level * [AudioVisual] AircraftLevelLightMultiplier` (Standard `1.0`) ohne Brückenbonus. Danach setzt das native Zeichnen fort und addiert weiterhin `ExtraAircraftLight`.
+- `InfantryClass_DrawIt_LevelIntensity` (`0x51933B`, Fortsetzung bei `0x51944D`) gilt nur für Jumpjet-Infanterie. Es nutzt `GetLevelIntensity` mit `JumpjetLevelLightMultiplier`, `GetHeight() / 104`, der `IsOnBridge`-Subtraktion von vier Stufen und dem `4 * level`-Brückenbonus; native addiert danach `ExtraInfantryLight`. Der Zellterm ist `GetMapCoords()->Intensity_Normal`; VERA verwendet für den Palettenscheitel der Jumpjet-Infanterie daher die physische Location-Zelle, nicht die Navigationszelle.
+- `UnitClass_DrawIt_LevelIntensity` (`0x73CFA7`, Fortsetzung bei `0x73D0C3`) gilt nur für Jumpjet-Einheiten und nimmt `GetJumpjetIntensity` mit Szenario-Stufe, Brückenterm und physischer Zellintensität; native addiert danach `ExtraUnitLight`.
+
+Solange diese Hooks gelten, nehmen die Einheiten- und Infanteriezweige nicht mehr den alten Brücken-/Seiten-/Höhenzweig. Nicht-Jumpjet-Infanterie/-Einheiten und Spiele ohne Phobos behalten ihr bisheriges Stufenlicht. Die gewöhnliche Körperpalette addiert das Ergebnis auf `Intensity_Normal` ihrer Zelle; die native Shroud-Löschung läuft weiterhin nach jedem Tint-Hook und verwirft das ganze Farbwort.
 
 ### Infanterie und SHP-Technos
 
@@ -74,12 +85,12 @@ Quelle: `src/Ext/Techno/Hooks.Airstrike.cpp`, `src/Ext/Techno/Hooks.Tint.cpp`, `
 ## Wo VERA20K es besitzt
 
 - `rules/object_type.rs` und `rules/ruleset.rs`: die Schlüssel.
-- `rules/ruleset/general.rs`: der Phobos-Leser für `ColorAddUse8BitRGB` und `JumpjetLevelLightMultiplier` sowie die `[AudioVisual]`-Farbindizes.
+- `rules/ruleset/general.rs`: der Phobos-Leser für `ColorAddUse8BitRGB`, `AircraftLevelLightMultiplier` und `JumpjetLevelLightMultiplier` sowie die `[AudioVisual]`-Farbindizes.
 - `sim/airstrike.rs`: `Simulation::airstrike_line_color` und `Simulation::airstrike_laser_target_color`, die vom Typ auf `[AudioVisual]` zurückfallen.
 - `app/presentation/airstrike_lines.rs`: die Linie und der Punkt.
-- `app/presentation/lighting.rs`: das vollständige Gebäude-Farbwort und jedes Nicht-Gebäude-Techno-Wort: Infanterie, SHP-Einheiten/-Flugzeuge, Voxel-Einheiten/-Flugzeuge, der Einheiten-Entfaltungszweig und das gelöschte SHP-Wort der Tarnung, mit Berserk-Teil nur dort, wo der Hook ihn zulässt. Das Entfaltungslicht enthält den Jumpjet-Stufenterm, `Intensity_Normal` der Zelle und den `IsOnBridge`-Brückenbonus.
+- `app/presentation/lighting.rs`: das vollständige Gebäude-Farbwort und jedes Nicht-Gebäude-Techno-Wort: Infanterie, SHP-Einheiten/-Flugzeuge, Voxel-Einheiten/-Flugzeuge, der Einheiten-Entfaltungszweig und das gelöschte SHP-Wort der Tarnung, mit Berserk-Teil nur dort, wo der Hook ihn zulässt. Das gewöhnliche Stufenlicht enthält die Hooks für Flugzeuge, Jumpjet-Infanterie und Jumpjet-Einheiten; das Entfaltungslicht enthält den Jumpjet-Stufenterm, `Intensity_Normal` der Zelle und den `IsOnBridge`-Brückenbonus.
 - `app/presentation/instances/overlays.rs`: der gewöhnliche Anim-Pfad, der dem `DeployAnim` einer Einheit Wort und Entfaltungslicht gibt.
-- `app/presentation/instances/shp.rs`: die Entscheidung über den SHP-Tarnungskörper und der `DisableTint`-Pfad.
+- `app/presentation/instances/shp.rs`: die Entscheidung über den SHP-Tarnungskörper, die physische Location-Lichtzelle der Jumpjet-Infanterie und der `DisableTint`-Pfad.
 - `rules/color_add.rs`: `ColorAddTable::phobos_word`, einschließlich der 8-Bit-RGB-Umwandlung.
 
-Die Wörter für Gebäude, Infanterie, SHP, Voxel, Einheiten-Entfaltung (einschließlich Jumpjet-Stufen- und Brückenlicht) und getarnte SHP, ihre Auswahl zwischen Eisernem Vorhang und Machtschild sowie `ColorAddUse8BitRGB` sind umgesetzt; diese Seite führt dafür keinen Rest mehr. `ColorAddUse8BitRGB` und `JumpjetLevelLightMultiplier` bleiben aus den separaten Mehrspieler-Regelteilen heraus, weil sie Darstellungseinstellungen aus der bereits zusammengefassten `[AudioVisual]`-Rules-INI sind.
+Die Wörter für Gebäude, Infanterie, SHP, Voxel, gewöhnliches Stufenlicht (Flugzeuge, Jumpjet-Infanterie und Jumpjet-Einheiten), Einheiten-Entfaltung (einschließlich Jumpjet-Stufen- und Brückenlicht) und getarnte SHP, ihre Auswahl zwischen Eisernem Vorhang und Machtschild sowie `ColorAddUse8BitRGB` sind umgesetzt; diese Seite führt dafür keinen Rest mehr. `ColorAddUse8BitRGB`, `AircraftLevelLightMultiplier` und `JumpjetLevelLightMultiplier` bleiben aus den separaten Mehrspieler-Regelteilen heraus, weil sie Darstellungseinstellungen aus der bereits zusammengefassten `[AudioVisual]`-Rules-INI sind.
