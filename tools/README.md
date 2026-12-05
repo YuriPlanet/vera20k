@@ -11,6 +11,7 @@ oracle families index their own fixtures and producers.
 | Observe match data or explicitly enable offline trainer/event tools | [Telemetry dashboard and debug build](telemetry-dashboard/README.md) |
 | Give a new worktree its ignored `ini/` and `config.toml`, or a clone its `config.toml`; report what the game, retail tests and oracles still need | `python -m tools.prepare_checkout` |
 | Run all Python tool and source-skill tests | `python -m tools.run_tests` (below) |
+| Plan the fast PR CI gate's Rust, Python and diff-scoped test groups | `.github/workflows/pr-fast.yml`, `python -m tools.pr_fast_plan` |
 | Play a client built on the relay protocol crate of every build the lobby admits against a relay change (CI only) | `.github/workflows/relay-compat.yml`, `tools/relay_compat.py` |
 | Play a launcher's (`-SPAWN`) match on loopback: direct, through a local relay with a stand-in lobby, or with browser players | [spawn runs](spawn/README.md), `tools/spawn/run.sh` |
 | Inspect process audio definitions, sample sources and retention evidence | [Process audio catalog owner](audio_catalog_owner.md), `asset sound` |

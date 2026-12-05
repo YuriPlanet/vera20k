@@ -928,7 +928,7 @@ fn mission_factory_unload(
                     sim.apply_call_follow_ups(rules, &mut ctx.effects);
                 } else {
                     //44DF1C: any other locomotor takes the Cell beyond the bay.
-                    let cell = crate::sim::movement::war_factory_exit_cell(location);
+                    let cell = crate::sim::movement::war_factory_exit_cell(location, rules.ra2());
                     sim.set_unit_destination(
                         product,
                         crate::sim::components::NavTargetRef::cell(cell.0, cell.1),
@@ -1451,6 +1451,7 @@ fn mission_attack(
     let mut code = fire_error_at(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
         &sim.terrain_objects,
@@ -1483,6 +1484,7 @@ fn mission_attack(
         code = fire_error_at(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,
@@ -2560,6 +2562,7 @@ pub(super) fn process_delayed_fire(
     } else if let Some(shot) = stock_delayed_fire(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+        &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
         &sim.terrain_objects,
@@ -2585,6 +2588,7 @@ pub(super) fn process_delayed_fire(
 fn stock_delayed_fire(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -2615,6 +2619,7 @@ fn stock_delayed_fire(
             let fires = fire_error_at(
                 occupancy,
                 entities,
+                bombs,
                 voxel_anims,
                 interner,
                 terrain_objects,
@@ -2776,6 +2781,7 @@ fn aim_turret(
 pub(super) fn range_drop(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -2816,6 +2822,7 @@ pub(super) fn range_drop(
     if can_fire_at(
         occupancy,
         entities,
+        bombs,
         voxel_anims,
         interner,
         terrain_objects,
@@ -2875,6 +2882,7 @@ pub(super) fn range_drop(
 pub(crate) fn building_admits_target(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -2929,6 +2937,7 @@ pub(crate) fn building_admits_target(
     can_fire_at(
         occupancy,
         entities,
+        bombs,
         voxel_anims,
         interner,
         terrain_objects,

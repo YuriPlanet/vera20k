@@ -1,7 +1,7 @@
 //! A release pin is published by the lobby outside host-controlled settings.
 //! A matching local installation and a Cloudflare download build identical inputs.
 use super::{
-    Content, RoomIniManifest, RoomIniPack, Sources, MAX_INPUT_BYTES, MAX_ROOM_INI_BYTES, ini_name,
+    Content, MAX_INPUT_BYTES, MAX_ROOM_INI_BYTES, RoomIniManifest, RoomIniPack, Sources, ini_name,
 };
 use crate::assets::asset_manager::AssetManager;
 use crate::rules::retail_sources::ShippedInis;
@@ -61,7 +61,7 @@ impl OfficialRuleset {
                         && file.name == name
                         && !(name.contains('/') || name.contains('\\'))
                         && (1..=MAX_ROOM_INI_BYTES).contains(&file.byte_length)
-                        && crate::map::source::valid_source_sha256(&file.source_sha256),
+                        && crate::util::transfer_digest::valid_source_sha256(&file.source_sha256),
                     "invalid official gameplay INI"
                 );
                 size += file.byte_length;

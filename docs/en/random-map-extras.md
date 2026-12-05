@@ -32,7 +32,8 @@ code; a code from before they existed reads back with all three at 0.
 
 The Tech Buildings slider keeps the seed's original placements and adds buildings on open
 ground toward the requested total. On a crowded map fewer may fit. Derelicts start powered
-down; tech buildings and towns keep their usual power.
+down; tech buildings and towns keep their usual power. An Engineer who captures a derelict
+barracks brings it online, so infantry can exit there when it is set as Primary.
 
 ## Advanced — neutral foot sliders
 

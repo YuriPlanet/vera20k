@@ -493,7 +493,21 @@ impl App {
                 }
             }
             ScreenPage::Mods if left => Self::handle_mods_mouse(state, down),
-            ScreenPage::Replays if left => Self::handle_replays_mouse(state, down),
+            ScreenPage::Replays if left => {
+                if let Some(step) = Self::handle_replays_mouse(
+                    &state.renderer,
+                    &state.shell_layout,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.match_state,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &mut state.audio,
+                    down,
+                ) {
+                    Self::apply_step(state, step);
+                }
+            }
             ScreenPage::Campaign if left => match down {
                 None => {
                     let rules = crate::app::shell_rules::active_rules(
@@ -1245,7 +1259,7 @@ impl App {
     /// finishes the task on BACK (`input::android_back`).
     #[cfg(target_os = "android")]
     fn android_back_consumes(state: &AppState) -> bool {
-        if state.frontend.replay_from_shell
+        if state.frontend.replays.playing()
             || state.frontend.shell_message_box.is_some()
             || state.frontend.screen == GameScreen::InGame
         {
@@ -1324,8 +1338,11 @@ impl App {
             Self::resolve_shell_message_box(state, 1);
             return;
         }
-        if state.frontend.replay_from_shell {
-            Self::leave_shell_replay(state);
+        if state.frontend.replays.playing() {
+            Self::apply_step(
+                state,
+                crate::app::shell_main_menu::ClientStep::ReturnToReplays,
+            );
             return;
         }
         if state.frontend.screen == GameScreen::InGame {
@@ -1405,7 +1422,9 @@ impl App {
                     )
                 })
             }
-            ScreenPage::Replays => Self::close_replays(state),
+            ScreenPage::Replays => {
+                Self::apply_step(state, crate::app::shell_main_menu::ClientStep::CloseReplays)
+            }
             ScreenPage::Mods => Self::leave_shell_dialog(state, ShellSlideKind::Mods, |state| {
                 Self::close_mods_page(&mut state.frontend, &mut state.dialogs);
                 Self::open_launcher_options_dialog(
@@ -1969,8 +1988,16 @@ impl App {
             ScreenPage::Replays => {
                 if fresh_press {
                     match code {
-                        KeyCode::Escape => Self::close_replays(state),
-                        KeyCode::Enter | KeyCode::NumpadEnter => Self::watch_selected_replay(state),
+                        KeyCode::Escape => Self::apply_step(
+                            state,
+                            crate::app::shell_main_menu::ClientStep::CloseReplays,
+                        ),
+                        KeyCode::Enter | KeyCode::NumpadEnter => Self::apply_step(
+                            state,
+                            crate::app::shell_main_menu::ClientStep::WatchReplay(
+                                crate::app::frontend::shell_transition::ShellSlideKind::Replays,
+                            ),
+                        ),
                         _ => {}
                     }
                 }
@@ -2159,7 +2186,13 @@ impl App {
                 &state.shell_layout,
                 lines,
             ),
-            ScreenPage::Replays => Self::handle_replays_wheel(state, lines),
+            ScreenPage::Replays => Self::handle_replays_wheel(
+                &state.renderer,
+                &state.shell_layout,
+                &state.frontend,
+                &mut state.dialogs,
+                lines,
+            ),
             ScreenPage::Skirmish => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
@@ -2938,10 +2971,11 @@ impl ApplicationHandler for App {
         let in_game = state.frontend.screen == GameScreen::InGame;
         let watching =
             !replay && in_game && crate::app::match_runtime::watching::active(&state.match_state);
-        let observer_mouse = watching || (replay && in_game && state.frontend.replay_from_shell);
+        let replay_observer = replay && in_game && state.frontend.replays.playing();
+        let observer_mouse = watching || replay_observer;
         if replay || watching {
             match &event {
-                WindowEvent::CloseRequested if replay && !state.frontend.replay_from_shell => {
+                WindowEvent::CloseRequested if replay && !state.frontend.replays.playing() => {
                     event_loop.exit();
                     return;
                 }
@@ -2969,9 +3003,12 @@ impl ApplicationHandler for App {
                             // Esc dismissed a client module's node before
                             // the viewer's own Esc (RFC 0001 section 10).
                         } else if replay && code == KeyCode::Escape {
-                            if pressed && !event.repeat && state.frontend.replay_from_shell {
-                                Self::leave_shell_replay(state);
-                            } else if pressed && !state.frontend.replay_from_shell {
+                            if pressed && !event.repeat && state.frontend.replays.playing() {
+                                Self::apply_step(
+                                    state,
+                                    crate::app::shell_main_menu::ClientStep::ReturnToReplays,
+                                );
+                            } else if pressed && !state.frontend.replays.playing() {
                                 event_loop.exit();
                             }
                         } else if watching
@@ -3048,7 +3085,7 @@ impl ApplicationHandler for App {
                         button_state.is_pressed(),
                     ) && observer_mouse
                     {
-                        if state.frontend.replay_from_shell
+                        if state.frontend.replays.playing()
                             && crate::app::input::chrome_input::mouse_button(
                                 state,
                                 *button,
@@ -3082,7 +3119,23 @@ impl ApplicationHandler for App {
                             (position.y as f32 / 30.0).clamp(-3.0, 3.0)
                         }
                     };
-                    crate::app::input::camera::wheel_zoom(&mut state.match_state.input, lines);
+                    if replay_observer {
+                        crate::app::input::chrome_input::scroll_sidebar(
+                            &state.platform,
+                            &state.renderer,
+                            &state.diag,
+                            &state.frontend,
+                            &mut state.match_state,
+                            &state.shell_rules,
+                            &state.process_assets,
+                            &state.strings,
+                            &mut state.audio,
+                            &state.settings,
+                            crate::app::input::chrome_input::SidebarScroll::ObserverWheel(lines),
+                        );
+                    } else {
+                        crate::app::input::camera::wheel_zoom(&mut state.match_state.input, lines);
+                    }
                     return;
                 }
                 // A watcher or a replay opened from the shell uses the normal

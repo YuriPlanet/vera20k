@@ -55,6 +55,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::trigger_runtime::TriggerRuntime;
+#[cfg(test)]
 use crate::sim::world::Simulation;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::cost_of;
@@ -185,7 +186,8 @@ impl HouseAiUnitChoices {
 /// buildable for it — and the harvester's TechLevel is within the house's
 /// (unsigned). Without one, it takes the unit the first buildable refinery
 /// undeploys into while it has fewer gatherers than `AISlaveMinerNumber=`.
-/// Otherwise it asks the teams.
+/// Otherwise it asks the teams. Original RA2 counts differently
+/// ([`ra2_harvester_decision`]).
 pub(crate) fn choose(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -311,29 +313,38 @@ pub(crate) fn choose(
 
 /// After an actual order refusal, try the next payable type in the plan.
 pub(crate) fn advance_refused_choice(
-    sim: &mut Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    houses: &mut Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
     rules: &RuleSet,
     owner: InternedId,
     kind: UnitChoiceKind,
 ) {
-    let refused = sim.houses[&owner].ai_unit_choices().get(kind);
+    let refused = houses[&owner].ai_unit_choices().get(kind);
     let next = commander_choice(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.type_tech_levels,
-        &sim.production,
-        &sim.session,
-        &sim.debug_tools,
-        &mut sim.scenario_rng,
-        &sim.houses,
-        &sim.trigger_runtime,
-        &sim.ext_modules,
+        entities,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        rng,
+        houses,
+        triggers,
+        ext_modules,
         rules,
         owner,
         kind,
         Some(refused),
     );
-    if let Some(house) = sim.houses.get_mut(&owner) {
+    if let Some(house) = houses.get_mut(&owner) {
         house.ai_unit_choices_mut().set(kind, next.unwrap_or(-1));
     }
 }
@@ -466,6 +477,37 @@ fn harvester_choice(
     let country_name = interner.resolve(house.house_type_id());
     let country_bit = rules.country_owner_mask(country_name);
     let unit_index = |id: &str| rules.type_array_index(ObjectCategory::Vehicle, id);
+    if rules.ra2() {
+        // A missing harvester reads through null natively (`0x004E9CF5`);
+        // VERA asks the teams.
+        let harvester =
+            crate::sim::ai_buildable::first_owner_compatible_harvester(rules, country_bit)?;
+        let active = |category, id: &str| {
+            interner
+                .get(id)
+                .map_or(0, |id| house.tracking().active_count(category, id))
+        };
+        // `[AI] BuildRefinery=` items 0 and 1, read without the count
+        // (residual: a shorter list adds 0 for each missing item).
+        let refineries = rules
+            .build_refinery_types
+            .iter()
+            .take(2)
+            .fold(0_i32, |sum, id| {
+                sum.wrapping_add(active(EntityCategory::Structure, id))
+            });
+        return ra2_harvester_decision(&Ra2HarvesterFacts {
+            harvester: (unit_index(&harvester.id)?, type_tech_levels.get(harvester)),
+            harvesters: active(EntityCategory::Unit, &harvester.id),
+            refineries,
+            harvesters_per_refinery: rules.ra2_harvesters_per_refinery,
+            current_iq: house.current_iq(),
+            iq_harvester: rules.general.iq_harvester,
+            no_ore: house.harvester_no_ore(),
+            human: house.is_controlled_by_human(session.rule_policy()),
+            tech_level: house.tech_level(),
+        });
+    }
     let refinery = crate::sim::ai_buildable::first_buildable_from_array(
         rules,
         &rules.build_refinery_types,
@@ -553,6 +595,50 @@ fn harvester_decision(facts: &HarvesterFacts, ares: bool) -> Option<i32> {
         && !facts.human
         && facts.gatherers < limit
         && tech_admits(harvester_tech, facts.tech_level, ares);
+    admitted.then_some(harvester)
+}
+
+/// What original RA2's harvester branch reads (game.exe `0x004E9C90`,
+/// `0x004E9CAD..0x004E9E75`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Ra2HarvesterFacts {
+    /// The first `[General] HarvesterUnit=` type the house's country owns:
+    /// its vehicle index (`+0xB90`) and TechLevel (`+0x55C`).
+    harvester: (i32, i32),
+    /// The house's on-map harvesters of that type (`+0x5470`).
+    harvesters: i32,
+    /// Its on-map buildings of the first two `[AI] BuildRefinery=` types
+    /// (`+0x5460`), summed.
+    refineries: i32,
+    /// `[General] HarvestersPerRefinery=` (`Rules+0x1414`).
+    harvesters_per_refinery: i32,
+    /// `+0x194`.
+    current_iq: i32,
+    /// `[IQ] Harvester=` (`Rules+0x10C0`).
+    iq_harvester: i32,
+    /// `+0x189`.
+    no_ore: bool,
+    /// A human controls the house (`+0x134`, `+0x135` in a campaign).
+    human: bool,
+    /// `+0x11C`.
+    tech_level: i32,
+}
+
+/// Original RA2's harvester branch (game.exe `0x004E9C90`,
+/// `0x004E9CAD..0x004E9E75`): the harvester while the IQ reaches `[IQ]
+/// Harvester=`, no harvester found no ore, no human controls the house, it
+/// has fewer of that harvester on the map than `HarvestersPerRefinery=`
+/// times its refineries (signed `IMUL`, wrapping) and the harvester's
+/// TechLevel is within the house's (unsigned). No buildable-refinery test
+/// and no `AISlaveMinerNumber=` limit, unlike gamemd's
+/// ([`harvester_decision`]).
+fn ra2_harvester_decision(facts: &Ra2HarvesterFacts) -> Option<i32> {
+    let (harvester, harvester_tech) = facts.harvester;
+    let admitted = facts.current_iq >= facts.iq_harvester
+        && !facts.no_ore
+        && !facts.human
+        && facts.harvesters < facts.harvesters_per_refinery.wrapping_mul(facts.refineries)
+        && (harvester_tech as u32) <= (facts.tech_level as u32);
     admitted.then_some(harvester)
 }
 

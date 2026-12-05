@@ -38,28 +38,26 @@ use crate::sim::world::{FrameEffects, LifecycleOutput, SimFrameOutput, TickLane}
 use crate::ui::game_screen::GameScreen;
 
 /// Directory for Rust-only deterministic diagnostic logs.
-pub(crate) const REPLAYS_DIR: &str = "replays";
+pub(crate) use crate::app::recent_replays::REPLAYS_DIR;
 
 /// A score page only needs an early flush when it can offer Watch Replay.
 /// Other diagnostic segments still flush when their match is retired.
-pub(crate) fn flush_results_replay(state: &mut AppState) -> Option<std::path::PathBuf> {
-    if state.external_launch.is_external() {
-        return None;
-    }
-    let startup = state
-        .match_state
-        .match_diagnostics
-        .replay_log
-        .as_ref()?
-        .startup
-        .as_deref()?;
-    recent_replay_map(startup)?;
-    flush_replay_log(state)
+pub(crate) fn offers_result_replay(
+    external: bool,
+    diagnostics: &crate::app::match_diagnostics::MatchDiagnosticsState,
+) -> bool {
+    !external
+        && diagnostics
+            .replay_log
+            .as_ref()
+            .and_then(|log| log.startup.as_deref())
+            .and_then(recent_replay_map)
+            .is_some()
 }
 
 fn recent_replay_map(startup: &ReplayStartup) -> Option<&str> {
     (!cfg!(all(target_arch = "wasm32", target_os = "unknown"))
-        && crate::app::recent_replays::records_mode(startup.game_mode()))
+        && crate::app::recent_replays::records_mode(startup.recorded_game_mode()))
     .then(|| startup.map_name())
 }
 
@@ -3011,7 +3009,7 @@ fn advance_one_simulation_frame(
                 Err(error) => {
                     let message = format!("Replay failed: {error:#}");
                     log::error!("{message}");
-                    if !state.frontend.replay_from_shell {
+                    if !state.frontend.replays.playing() {
                         state.external_launch.replace_failure(message);
                     }
                     return false;

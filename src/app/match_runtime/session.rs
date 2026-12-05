@@ -890,12 +890,21 @@ impl MatchSession {
             // Authored online starts publish and freeze the stock Battle mode.
             *local = published.clone();
         } else if local.id == published.id {
-            local.allies_allowed = published.allies_allowed;
-            local.must_ally = published.must_ally;
-            local.map_filter.clone_from(&published.map_filter);
-            local.random_maps_allowed = published.random_maps_allowed;
+            local.apply_official_settings(published);
         }
         Ok(())
+    }
+
+    pub(crate) fn room_ini_inputs(&self) -> crate::app::process_assets::RoomIniInputs<'_> {
+        crate::app::process_assets::RoomIniInputs {
+            mode: self
+                .network_setup()
+                .map(|setup| setup.mode.override_file.as_str()),
+            manifest: self.room_inis(),
+            official: self.official_ruleset(),
+            verified: self.verified_room_inis().map(|pack| pack.as_ref()),
+            computers: self.network_seats_computers(),
+        }
     }
 
     pub(crate) fn official_ruleset(&self) -> Option<&crate::rules::room_inis::OfficialRuleset> {
@@ -1409,7 +1418,9 @@ fn native_network_row_defaults(
         color_index: 0,
         color_random: true,
         start_position: crate::skirmish_launch::LaunchStartPosition::Auto,
-        team: if ai && mode.allies_allowed {
+        // RA2 Mode's computers start on no team, as in its skirmish shell
+        // (`inactive_ai_team_default`): game.exe's lobbies have no teams.
+        team: if ai && mode.allies_allowed && !crate::util::ra2_launch::enabled() {
             crate::skirmish_launch::LaunchTeam::Team(3)
         } else if !ai && mode.must_ally {
             crate::skirmish_launch::LaunchTeam::Team(0)

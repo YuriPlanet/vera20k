@@ -893,6 +893,10 @@ impl ReplayStartup {
     }
 
     pub fn game_mode(&self) -> crate::sim::scenario_session::ScenarioGameMode {
+        self.recorded_game_mode()
+    }
+
+    pub fn recorded_game_mode(&self) -> crate::sim::scenario_session::ScenarioGameMode {
         self.session().game_mode()
     }
 
@@ -1230,7 +1234,7 @@ impl ReplayLog {
         startup.validate_header(&file.header)?;
         file.ending
             .context("diagnostic replay has no completed endpoint")?;
-        Ok((file.header.map_name, startup.game_mode()))
+        Ok((file.header.map_name, startup.recorded_game_mode()))
     }
 
     pub(crate) fn decode_json(bytes: &[u8]) -> Result<Self> {

@@ -154,10 +154,32 @@ impl LiveService {
             .is_some_and(|sent| sent.request_id == id)
     }
 
-    pub(super) fn complete_room_publication(&mut self, id: u64) {
-        if self.is_room_publication(id) {
-            self.room.published_options = None;
+    /// A successful publication of the lobby's existing settings gets no new
+    /// options event. Reapply the confirmed snapshot if the host retired its pin.
+    pub(super) fn complete_room_publication(
+        &mut self,
+        id: u64,
+        session: &super::MatchSession,
+    ) -> Option<Value> {
+        let mut sent = self
+            .room
+            .published_options
+            .take_if(|sent| sent.request_id == id)?;
+        if !session.host() || session.official_ruleset().is_some() {
+            return None;
         }
+        let event = self.room.accepted_event.as_ref()?;
+        let snapshot = event.get("options")?;
+        let mut proposed: wire::Options = decode(sent.payload["options"].take()).ok()?;
+        if !proposed.matches_host_selection(session) {
+            return None;
+        }
+        let confirmed_mode = decode(snapshot["launch"]["mode"].clone()).ok()?;
+        proposed
+            .launch
+            .mode
+            .apply_official_settings(&confirmed_mode);
+        (super::canonical_options(&proposed).ok().as_ref() == Some(snapshot)).then(|| event.clone())
     }
 
     /// Only the latest room snapshot can retry. A delayed transient refusal

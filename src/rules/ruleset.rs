@@ -975,13 +975,21 @@ pub struct RuleSet {
     pub allied_base_defense_counts: Vec<i32>,
     pub soviet_base_defense_counts: Vec<i32>,
     pub third_base_defense_counts: Vec<i32>,
-    /// Original-RA2 `[AI] TiberiumNearScan=` (cell radius to scan for ore in a
-    /// single patch, game.exe RulesClass+0x13E0). Absent in YR; default 0
-    /// matches the native constructor. Consumed when the RA2 profile is active.
+    /// Original-RA2 `[AI] TiberiumNearScan=` in leptons (game.exe
+    /// RulesClass+0x13E0, ReadLepton `0x00469AE0` at `0x0064D00D` over the
+    /// constructor's `0x600`): RA2 Mode's `TiberiumShortScan`, through
+    /// [`RuleSet::tiberium_short_scan`]. Retail `6` is 1536.
     pub tiberium_near_scan: i32,
-    /// Original-RA2 `[AI] TiberiumFarScan=` (cell radius to find a new ore
-    /// patch, game.exe RulesClass+0x13E4). Absent in YR; default 0.
+    /// Original-RA2 `[AI] TiberiumFarScan=` in leptons (RulesClass+0x13E4,
+    /// read at `0x0064D02D` over `0x2000`): RA2 Mode's `TiberiumLongScan`,
+    /// through [`RuleSet::tiberium_long_scan`]. Retail `48` is 12288.
     pub tiberium_far_scan: i32,
+    /// Original-RA2 `[General] HarvestersPerRefinery=` (game.exe
+    /// RulesClass+0x1414, constructor 2), one number for every difficulty;
+    /// gamemd reads a difficulty list instead
+    /// ([`GeneralRules::harvesters_per_refinery`]). Read in RA2 Mode only;
+    /// otherwise 2.
+    pub ra2_harvesters_per_refinery: i32,
     /// Signed `[General] AINavalYardAdjacency=` in cells. Native constructor
     /// default is 20 and the consumer shifts it left by eight without clamping.
     pub ai_naval_yard_adjacency: i32,

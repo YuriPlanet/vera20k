@@ -57,6 +57,7 @@ pub(crate) use command_bar::{places as command_bar_places, tooltips as command_b
 use crate::app::AppState;
 use crate::app::PlatformState;
 use crate::app::frontend::state::FrontendState;
+use crate::app::input::dispatch::{WheelAction, wheel_notch};
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -1014,7 +1015,7 @@ pub(crate) fn mouse_button(
     button: MouseButton,
     pressed: bool,
 ) -> ChromeRoute {
-    let replay = state.frontend.replay_from_shell;
+    let replay = state.frontend.replays.playing();
     if !replay && crate::app::input::campaign_input::is_locked(&state.match_state) {
         return ChromeRoute::Consumed;
     }
@@ -1103,7 +1104,19 @@ pub(crate) fn mouse_button(
             state.match_state.input.tactical_mouse.record_viewer_button(button, pressed);
         }
         if fired.is_some_and(|(node, _)| node == arrow) {
-            scroll_arrow(state, down);
+            scroll_sidebar(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                &mut state.match_state,
+                &state.shell_rules,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio,
+                &state.settings,
+                SidebarScroll::Arrow(down),
+            );
         }
         state.platform.window.request_redraw();
     } else if let Some((node, right)) = fired
@@ -1282,39 +1295,89 @@ fn apply_cameo_hover_tooltip(presentation: &mut MatchPresentationState, before: 
     }
 }
 
-fn scroll_arrow(state: &mut AppState, down: bool) {
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
-    );
-    let presentation = &mut state.match_state.match_presentation;
-    let rows = current_sidebar_view(presentation).map_or(0, |view| view.layout.side2_tile_count);
+pub(crate) enum SidebarScroll {
+    Arrow(bool),
+    ObserverWheel(f32),
+}
+
+/// The arrows scroll one page and play a button sound. In shell replays the
+/// wheel scrolls one player or zooms over the battlefield.
+pub(crate) fn scroll_sidebar(
+    platform: &crate::app::state::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    diag: &crate::app::diagnostics::state::DiagnosticsState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
+    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    input: SidebarScroll,
+) {
+    let visible_rows = current_sidebar_view(&match_state.match_presentation)
+        .map_or(0, |view| view.layout.side2_tile_count);
+    let (down, amount) = match input {
+        SidebarScroll::Arrow(down) => (down, visible_rows),
+        SidebarScroll::ObserverWheel(lines) => {
+            if settings.mouse_wheel_zoom()
+                && crate::app::input::camera::cursor_over_battlefield(
+                    platform,
+                    renderer,
+                    &frontend.screen,
+                    match_state,
+                    settings,
+                )
+            {
+                crate::app::input::camera::wheel_zoom(&mut match_state.input, lines);
+                return;
+            }
+            let Some(action) = wheel_notch(lines) else {
+                return;
+            };
+            (action == WheelAction::SidebarDown, 1)
+        }
+    };
+    let rules_source =
+        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+    let presentation = &mut match_state.match_presentation;
     let model = &mut presentation.sidebar_projection.model;
-    let queued = model.queue_scroll(presentation.active_sidebar_tab, down, rows, rows);
-    if queued && state.frontend.replay_from_shell {
+    let queued = model.queue_scroll(presentation.active_sidebar_tab, down, visible_rows, amount);
+    if queued && frontend.replays.playing() {
         // The final replay frame can remain on screen without another tick.
-        model.step_pending_scroll(rows, 1);
+        model.step_pending_scroll(visible_rows, 1);
         crate::app::presentation::sidebar_render::republish_sidebar_projection(
-            &state.platform,
-            &state.renderer,
-            &state.diag,
-            &state.frontend,
-            &mut state.match_state,
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
             rules_source,
-            &state.shell_rules,
-            &state.process_assets,
-            &state.strings,
-            &mut state.audio,
-            &state.settings,
+            shell_rules,
+            process_assets,
+            strings,
+            audio,
+            settings,
+        );
+        platform.window.request_redraw();
+    }
+    if matches!(input, SidebarScroll::Arrow(_)) {
+        let sound = if queued {
+            UiSound::GuiTab
+        } else {
+            UiSound::Scold
+        };
+        play_ui_sounds(
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets.audio_catalog(),
+            &mut audio.sfx_player,
+            sound.into(),
         );
     }
-    let sound = if queued { UiSound::GuiTab } else { UiSound::Scold };
-    play_ui_sounds(
-        crate::app::shell_rules::active_rules(rules_source, &state.shell_rules, &state.match_state.sim_runtime),
-        state.process_assets.audio_catalog(),
-        &mut state.audio.sfx_player,
-        sound.into(),
-    );
 }
 
 /// Map a fired control id onto the existing app actions; `right` is the
@@ -1554,7 +1617,19 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
         // Sidebar Action 0x006A7780 queues the page on the active strip while
         // that direction has rows left and plays GUITabSound; at an end it
         // plays ScoldSound and queues nothing. StripClass::AI rolls the queue.
-        ID_SCROLL_DOWN | ID_SCROLL_UP => scroll_arrow(state, id == ID_SCROLL_DOWN),
+        ID_SCROLL_DOWN | ID_SCROLL_UP => scroll_sidebar(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend,
+            &mut state.match_state,
+            &state.shell_rules,
+            &state.process_assets,
+            &state.strings,
+            &mut state.audio,
+            &state.settings,
+            SidebarScroll::Arrow(id == ID_SCROLL_DOWN),
+        ),
         // Cameo press (A2): map the fired id back to its SidebarItem and run the
         // cameo action. The right marker selects the right button and Shift
         // the ABANDON_ALL variant (`SelectClass::Action` reads modifier bit 0

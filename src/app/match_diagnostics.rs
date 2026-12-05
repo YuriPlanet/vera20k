@@ -781,19 +781,7 @@ const KEPT_SEGMENTS: usize = 20;
 /// ones are gzipped in place of being dropped straight away.
 const KEPT_PLAIN_SEGMENTS: usize = 5;
 
-/// The `(unix_secs, tick, n)` order key of a
-/// `replay_tick{tick}_{secs}[_{n}].json[.gz]` name; None for any other file.
-pub(super) fn segment_age(name: &str) -> Option<(u64, u64, u64)> {
-    let stem = name.strip_prefix("replay_tick")?;
-    let stem = stem
-        .strip_suffix(".json.gz")
-        .or_else(|| stem.strip_suffix(".json"))?;
-    let mut parts = stem.split('_').map(|part| part.parse::<u64>().ok());
-    let tick = parts.next()??;
-    let secs = parts.next()??;
-    let n = parts.next().unwrap_or(Some(0))?;
-    parts.next().is_none().then_some((secs, tick, n))
-}
+use crate::app::recent_replays::segment_age;
 
 /// Keep the newest `keep_plain` segments as JSON, gzip the ones before them,
 /// and delete all but the newest `keep` segments overall. Other files in the

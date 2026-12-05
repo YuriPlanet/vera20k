@@ -273,6 +273,66 @@ fn an_order_before_the_factory_door_opens_goes_at_once_or_is_dropped() {
     }
 }
 
+/// game.exe's WeaponsFactory arm (`0x00706601..0x007066E4`, executed in
+/// `tools/ra2_ai_oracle/war_factory_exit.json`) lets an order to the
+/// factory's Location Cell + (5, 1) through and lists one to + (4, 1);
+/// gamemd's (`0x00742D98..0x00742DFD`) the reverse.
+#[test]
+fn ra2_the_factory_arm_lets_the_order_to_its_exit_cell_through() {
+    let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/ra2_ai_oracle/war_factory_exit.json",
+    ))
+    .unwrap();
+    let arm = fixture["cases"][0]["arm"].as_array().unwrap();
+    assert_eq!(arm.len(), 2);
+    for ra2 in [true, false] {
+        for row in arm {
+            let offset = (
+                row[0][0].as_i64().unwrap() as i32,
+                row[0][1].as_i64().unwrap() as i32,
+            );
+            let passes = (row[1] == "passes") == ra2;
+            let Some((mut sim, mut rules)) = retail_world(true) else {
+                return;
+            };
+            rules.set_ra2_for_test(ra2);
+            let factory = sim
+                .spawn_object("GAWEAP", "Americans", 20, 20, 0, &rules)
+                .unwrap();
+            let location = crate::sim::movement::ground_pose::position_world_coord(
+                &sim.substrate.entities.get(factory).unwrap().position,
+            );
+            let exit = NavTargetRef::Cell {
+                rx: (location.x / 256 + offset.0) as u16,
+                ry: (location.y / 256 + offset.1) as u16,
+            };
+            let tank = sim
+                .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+                .unwrap();
+            set_mission(&mut sim, tank, MissionType::Guard);
+            let unit = sim.substrate.entities.get_mut(tank).unwrap();
+            unit.seldom.radio_contacts.insert(factory);
+            sim.assign_destination_represented(
+                tank,
+                Some(exit),
+                &rules,
+                &mut FrameEffects::default(),
+            )
+            .unwrap();
+            let expected = if passes {
+                (vec![], Some(exit))
+            } else {
+                (vec![exit], None)
+            };
+            assert_eq!(
+                (list(&sim, tank).0, nav_com(&sim, tank)),
+                expected,
+                "ra2 {ra2}, offset {offset:?}"
+            );
+        }
+    }
+}
+
 /// PointerExpired removes each entry naming the expiring object
 /// (`0x004D9B43..0x004D9B95`), and the expiry broadcast reaches a Foot that
 /// names it only there.

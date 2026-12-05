@@ -481,7 +481,7 @@ fn viewer(state: &AppState) -> Viewer {
         spectator: true,
         sees_whole_map,
     };
-    if state.frontend.replay_from_shell {
+    if state.frontend.replays.playing() {
         return spectator(true);
     }
     if crate::app::match_runtime::watching::active(&state.match_state) {

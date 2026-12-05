@@ -32,7 +32,7 @@ fn picture_decode_chunks(bytes: &[u64], budget: u64) -> Vec<std::ops::Range<usiz
     chunks
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_render_s_z))]
 mod chunk_tests {
     use super::picture_decode_chunks;
 

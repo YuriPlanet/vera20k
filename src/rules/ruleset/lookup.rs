@@ -944,6 +944,28 @@ impl RuleSet {
         self.ra2
     }
 
+    /// The harvester's short ore-scan ring in leptons: `[General]
+    /// TiberiumShortScan=`, or in RA2 Mode `[AI] TiberiumNearScan=`, which
+    /// game.exe's Mission_Harvest reads in its place (`0x00702988..`).
+    pub fn tiberium_short_scan(&self) -> i32 {
+        if self.ra2 {
+            self.tiberium_near_scan
+        } else {
+            self.general.tiberium_short_scan
+        }
+    }
+
+    /// The harvester's long ore-scan ring in leptons: `[General]
+    /// TiberiumLongScan=`, or in RA2 Mode `[AI] TiberiumFarScan=`
+    /// (`0x0070270C`, `0x007027E9`).
+    pub fn tiberium_long_scan(&self) -> i32 {
+        if self.ra2 {
+            self.tiberium_far_scan
+        } else {
+            self.general.tiberium_long_scan
+        }
+    }
+
     /// Whether this game's Rules were read the Ares way
     /// (`ares_switch::ares_way`). The game's readers after the projection (its
     /// fixed ART, the asset closures) open the same mode with

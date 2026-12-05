@@ -1302,7 +1302,7 @@ impl LiveRoundFlow {
                 self.current_round.as_mut().context("completed round")?["terminal_simulation"] =
                     terminal_simulation_receipt(
                         &state.match_state,
-                        state.frontend.result_replay.as_deref(),
+                        state.frontend.replays.result(),
                     )?;
                 let check_replay = self
                     .config
@@ -1311,8 +1311,9 @@ impl LiveRoundFlow {
                 let button = if check_replay {
                     let path = state
                         .frontend
-                        .result_replay
-                        .clone()
+                        .replays
+                        .result()
+                        .map(std::path::Path::to_path_buf)
                         .context("online score has no saved replay")?;
                     ensure!(
                         ReplayLog::inspect(&path)?.1 == ScenarioGameMode::Wol,
@@ -1361,7 +1362,7 @@ impl LiveRoundFlow {
                     bail!("online results replay failed: {error}");
                 }
                 ensure!(
-                    state.frontend.replay_from_shell || state.frontend.shell_exit.is_some(),
+                    state.frontend.replays.playing() || state.frontend.shell_exit.is_some(),
                     "online results replay closed before playback finished"
                 );
                 if state.frontend.screen == GameScreen::InGame {
@@ -1383,7 +1384,10 @@ impl LiveRoundFlow {
                             "final_state_hash":verified.final_state_hash,
                         });
                         self.record(frame, "Results replay verified through its recorded ending");
-                        App::leave_shell_replay(state);
+                        App::apply_step(
+                            state,
+                            crate::app::shell_main_menu::ClientStep::ReturnToReplays,
+                        );
                         MoviesCapture::restore_neutral_pointer(
                             &state.renderer.gpu,
                             &mut state.match_state.input,
@@ -1397,11 +1401,11 @@ impl LiveRoundFlow {
                     && MoviesCapture::slide_settled(&state.frontend, ShellSlideKind::Replays) =>
             {
                 if self.phase == RoundPhase::ReplayReturn {
-                    App::close_replays(state);
+                    App::apply_step(state, crate::app::shell_main_menu::ClientStep::CloseReplays);
                     self.phase = RoundPhase::MainReturn;
                 } else {
                     let path = self.replay_path.as_ref().context("online replay path")?;
-                    let row = state.frontend.recent_replays.iter().position(|entry| &entry.path == path)
+                    let row = state.frontend.replays.entries().iter().position(|entry| &entry.path == path)
                         .context("the online match is missing from the Replays list opened from the main menu")?;
                     let mut round = self.current_round.take().context("completed round")?;
                     round["replay"]["history_row"] = json!(row + 1);

@@ -150,6 +150,82 @@ fn ai_nearest_enemy_keeps_the_computers_from_banding_against_the_human() {
     assert!(sim.houses[&ids[1]].grudge_scores().is_empty());
 }
 
+/// Original RA2's gate (game.exe `0x004EC5E0..0x004EC602`) is Yuri's
+/// Revenge's: Cooperative's vt+4 or Rules `AlliesAllowed=`, which Free For
+/// All turns off and Battle on.
+#[test]
+fn ra2_computer_paranoid_needs_allies_allowed() {
+    let mut rules = rules();
+    rules.set_ra2_for_test(true);
+    let houses = [
+        ("Player", "Americans", true),
+        ("Computer1", "Russians", false),
+        ("Computer2", "Russians", false),
+    ];
+    for allies_allowed in [false, true] {
+        rules.general.allies_allowed = allies_allowed;
+        let (mut sim, ids) = sim_with(&rules, &houses);
+        paranoid(&mut sim, &rules);
+        assert_eq!(
+            allies(&sim, "Computer1") == set(&["Computer2"]),
+            allies_allowed,
+            "AlliesAllowed={allies_allowed}"
+        );
+        assert_eq!(
+            sim.houses[&ids[1]].enemy_house(),
+            allies_allowed.then_some(ids[0])
+        );
+    }
+}
+
+/// VERA's RA2 Mode lobby has teams, which game.exe's lacks: a computer
+/// slot on a team closes the gate as in Yuri's Revenge
+/// (`0x00501668..0x00501675`), so a computer on the human's team stays its
+/// ally and the other computer its enemy.
+#[test]
+fn ra2_a_computer_on_the_humans_team_stays_its_ally() {
+    use crate::sim::scenario_bootstrap::{
+        NormalizedSkirmishSlot, launch_alliance_map, populate_launch_houses,
+    };
+    use crate::skirmish_launch::{LaunchCountry, LaunchStartPosition, LaunchTeam};
+    let mut rules = rules();
+    rules.set_ra2_for_test(true);
+    let slot = |name: &str, human, team| NormalizedSkirmishSlot {
+        owner_name: name.to_string(),
+        country: LaunchCountry::from_country_index(if human { 0 } else { 1 }),
+        color_index: 0,
+        start_position: LaunchStartPosition::Auto,
+        team: LaunchTeam::Team(team),
+        is_human: human,
+        observer: false,
+        controllers: Vec::new(),
+        handle: None,
+        difficulty: crate::sim::house_state::HouseDifficulty::Normal,
+        commander: None,
+        original_ai: false,
+        previous_vera: false,
+    };
+    let mut sim = Simulation::with_seed(9);
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    let slots = [
+        slot("Player", true, 0),
+        slot("Computer1", false, 0),
+        slot("Computer2", false, 1),
+    ];
+    populate_launch_houses(&mut sim, &slots, &rules);
+    // The launch's team alliances (`apply_skirmish_launch_alliances`).
+    let alliances = launch_alliance_map(&slots, sim.session.rule_policy());
+    sim.install_house_alliances(
+        crate::sim::house_diplomacy::HouseAllianceAdmission::Admitted(alliances),
+        &rules,
+    );
+    paranoid(&mut sim, &rules);
+    assert_eq!(allies(&sim, "Player"), set(&["Computer1"]));
+    assert_eq!(allies(&sim, "Computer1"), set(&["Player"]));
+    assert!(allies(&sim, "Computer2").is_empty());
+}
+
 /// The gate (`0x00501640..0x00501675`): the mode's vt+4 (Cooperative only)
 /// or Rules `AlliesAllowed=`, and no computer slot with a team, which
 /// `Create_Houses` records (`0x006881F5..0x00688209`).

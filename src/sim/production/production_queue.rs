@@ -1445,6 +1445,7 @@ fn exit_post(
         binary_frame,
         producer.house,
         spawned,
+        rules.ra2(),
     )
     .filter(|_| producer.factory)
     .map(|(x, y)| crate::sim::components::NavTargetRef::cell(x, y));

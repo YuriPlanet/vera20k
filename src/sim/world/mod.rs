@@ -663,6 +663,7 @@ pub(crate) use house_defeat::flag_house_to_lose;
 pub(crate) use house_defeat::flag_house_to_win;
 pub(crate) use house_defeat::house_kind;
 pub(crate) use house_defeat::house_type_is_civilian;
+pub(crate) use house_defeat::last_civilian_side_house;
 pub(crate) use house_defeat::local_player_defeated;
 pub(crate) use house_defeat::network_ai_alone;
 pub(crate) use house_defeat::request_player_outcome;
@@ -1263,8 +1264,8 @@ pub struct Simulation {
     #[serde(default)]
     pub(crate) radiation: Forked<crate::sim::radiation::RadiationState>,
     /// `BombListClass`: authoritative carrier→BombClass records and the
-    /// BombVisible countdown, owned by `bomb`. Entity bomb boxes are derived
-    /// read/save caches; a load rebuilds this table from them.
+    /// BombVisible countdown, owned by `bomb`. Entity bomb boxes are no longer
+    /// retained; a load rebuilds this table from the saved records.
     #[serde(skip)]
     pub(crate) bombs: Forked<crate::sim::bomb::BombList>,
     /// The kamikaze tracker (`0x00ABC5F8`): missiles out of their launcher's

@@ -148,6 +148,18 @@ control back. Layout `0x9528E5DF` also stores the NPatch side rules from
 layout `0xE1B26E8B`. Both earlier layouts can resume their original factory
 orders and progress.
 
+Layout `0xE4D8B70C` combines the random-map derelict marker from `0xDF560DF7`
+with the manager tables from `0xA98C3390`. Both layouts can be converted. Earlier saves keep their original online or offline setting when
+converted. Regenerating a map from its seed records its derelicts for capture.
+
+The `7f10b24a6` writer's layout `0xB7E15F39` adds each BuildingType's base
+defense values, which RA2 Mode derives from its weapons after every Rules
+pass (`ProcessedType::ra2_base_defense`, [RA2 Mode](ra2-mode.md)). Layout
+`0xAF527369` combines `ProcessedType::ra2_base_defense` with the derelict
+power latch and envelope manager tables from `0xE4D8B70C`. Every older save
+converts with zeros for the base defense values, the values those games read. A
+build before this writer cannot load its saves.
+
 Run the menu and compatibility tests with this command.
 
 ```sh

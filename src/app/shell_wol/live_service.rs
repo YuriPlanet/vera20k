@@ -26,8 +26,8 @@ use anyhow::{Context, Result, anyhow, ensure};
 use serde_json::Value;
 
 use super::{
-    NET_STATUS_LOST, WolPage, WolVisit, in_match, lobby, lobby_phrases, lobby_watches, quick_match,
-    service, translation,
+    NET_STATUS_LOST, WolPage, WolVisit, in_match, lobby, lobby_phrases, quick_match, service,
+    translation,
 };
 use super::{
     WolApiStatus, WolLoginAccepted, WolProvider, WolServer, WolServerList, WolServiceEvent,
@@ -61,7 +61,7 @@ use match_start::{
     poll_spawned_exit, poll_watch, prepare_watch, spawned_visit_mut,
 };
 pub(crate) use match_start::{begin_spawned_match, end_spawned_match};
-pub(crate) use requests::local_choices_agreed;
+pub(crate) use requests::local_options_ready;
 use requests::{
     MapTooSmall, accepted_choices_match, canonical_options, local_agreement, local_map_status,
     options, poll_start_preparation, request_service, request_setup, restore_accepted_options,
@@ -528,8 +528,8 @@ impl RetryingCommand {
 /// each start it afresh.
 #[derive(Default)]
 struct RoomAgreement {
-    /// Canonical received options only; MatchSession remains the editable owner.
-    accepted_options: Option<Value>,
+    /// Latest lobby options event, including its revision and official rules pin.
+    accepted_event: Option<Value>,
     /// The latest ordinary host publication. A legacy refusal may only change
     /// the editable room while this exact snapshot is still current.
     published_options: Option<RetryingCommand>,
@@ -539,6 +539,10 @@ struct RoomAgreement {
 }
 
 impl RoomAgreement {
+    fn accepted_options(&self) -> Option<&Value> {
+        self.accepted_event.as_ref()?.get("options")
+    }
+
     /// This game is done with the room before its `channel_left`: its
     /// publication and choices wait for no answer. The accepted options
     /// stay, so a late options echo still compares with them.
@@ -1378,7 +1382,7 @@ pub(crate) fn keep_network_report(
     }
 }
 
-pub(super) fn match_returned(
+pub(in crate::app) fn match_returned(
     frontend: &mut FrontendState,
     external_launch: &ExternalLaunch,
     session: &MatchSession,

@@ -206,7 +206,11 @@ impl Simulation {
     /// Set the replay's local observer view while keeping its recorded House
     /// and command stream.
     pub fn set_replay_observer(&mut self, shown: bool) {
-        self.session.set_replay_observer(shown);
+        if shown {
+            self.session.enter_replay_observer_view();
+        } else {
+            self.session.leave_replay_observer_view();
+        }
     }
 }
 

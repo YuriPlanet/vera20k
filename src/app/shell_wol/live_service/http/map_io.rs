@@ -140,6 +140,14 @@ macro_rules! map_driver {
                     completed: replies,
                 } = job;
                 let result = match io {
+                    MapIo::OfficialRulesPack { pin, mode, directory, downloaded } => {
+                        let directory = directory.as_deref();
+                        let pack = match downloaded {
+                            Some(bytes) => pin.verify_and_cache_download(&bytes, &mode, directory).map(Some),
+                            None => Ok(directory.and_then(|dir| pin.cached_pack(dir, &mode))),
+                        };
+                        WorkResult::Ready(Response::OfficialRulesPack { transfer, pin, mode, pack })
+                    }
                     MapIo::ReadMapUpload {
                         source,
                         digest,
@@ -302,6 +310,110 @@ map_driver!(async);
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
+    use crate::rules::room_inis::OfficialRuleset;
+
+    // A fresh worker has no session or usable lobby URL. A hit must come from disk.
+    fn rules_job(
+        pin: &OfficialRuleset,
+        directory: &std::path::Path,
+        downloaded: Option<Vec<u8>>,
+    ) -> anyhow::Result<Option<crate::rules::room_inis::RoomIniPack>> {
+        let mut client = Client::new(
+            Arc::new(AtomicBool::new(false)),
+            ureq::Agent::new_with_defaults(),
+            String::new(),
+        );
+        let active = Arc::new(());
+        let visit = Arc::new(());
+        let (completed, replies) = mpsc::channel();
+        let job = Job {
+            transfer: 1,
+            active: Arc::downgrade(&active),
+            after: 0,
+            completed,
+            io: MapIo::OfficialRulesPack {
+                pin: Box::new(pin.clone()),
+                mode: "MPBattleMD.ini".into(),
+                directory: Some(directory.to_owned()),
+                downloaded,
+            },
+        };
+        client.map_job(job, &Arc::downgrade(&visit));
+        let Request::MapFinished(reply) = replies.try_recv().unwrap() else {
+            panic!("expected cache result")
+        };
+        let (sender, received) = mpsc::channel();
+        client.finish_map(reply, &sender);
+        let Response::OfficialRulesPack {
+            pin: checked, pack, ..
+        } = received.try_recv().unwrap()
+        else {
+            panic!("expected verified rules response")
+        };
+        assert_eq!(*checked, *pin);
+        pack
+    }
+
+    #[test]
+    fn another_room_reuses_the_verified_download_and_recovers_from_a_damaged_copy() {
+        let fixture = crate::test_fixture::json("tests/fixtures/lobby/official_ruleset.json");
+        let pin: OfficialRuleset = serde_json::from_value(fixture["pin"].clone()).unwrap();
+        let bytes = fixture["pack"].as_str().unwrap().as_bytes();
+        let mode = "MPBattleMD.ini";
+        let profile = tempfile::tempdir().unwrap();
+        let directory = profile.path().join("OfficialRules");
+        let personal = profile.path().join("rulesmd.ini");
+        std::fs::write(&personal, b"[TESTTANK]\nCost=411\n").unwrap();
+
+        assert!(rules_job(&pin, &directory, None).unwrap().is_none());
+        let installed = rules_job(&pin, &directory, Some(bytes.to_vec()))
+            .unwrap()
+            .unwrap();
+        let next_room: OfficialRuleset = serde_json::from_value(fixture["pin"].clone()).unwrap();
+        let saved = rules_job(&next_room, &directory, None).unwrap().unwrap();
+        assert_eq!(saved, installed);
+        assert_eq!(saved.bytes.as_ref(), bytes);
+        assert_eq!(saved.manifest, next_room.manifest());
+
+        let mut other_release = next_room.clone();
+        other_release.source_sha256 = "11".repeat(32);
+        assert!(other_release.cached_pack(&directory, mode).is_none());
+        let mut wrong_file = next_room.clone();
+        wrong_file.files[0].as_mut().unwrap().source_sha256 = "22".repeat(32);
+        assert!(wrong_file.cached_pack(&directory, mode).is_none());
+        assert!(next_room.cached_pack(&directory, "mpcoopmd.ini").is_none());
+
+        let object = directory.join(format!("{}.vri", pin.source_sha256));
+        let mut damaged = bytes.to_vec();
+        damaged[0] ^= 1;
+        std::fs::write(&object, &damaged).unwrap();
+        assert!(rules_job(&next_room, &directory, None).unwrap().is_none());
+        assert!(rules_job(&next_room, &directory, Some(damaged)).is_err());
+        assert_eq!(
+            rules_job(&next_room, &directory, Some(bytes.to_vec()))
+                .unwrap()
+                .unwrap(),
+            saved
+        );
+        assert_eq!(next_room.cached_pack(&directory, mode).unwrap(), saved);
+        assert_eq!(std::fs::read(personal).unwrap(), b"[TESTTANK]\nCost=411\n");
+    }
+
+    #[test]
+    fn a_valid_download_can_play_when_the_cache_cannot_be_written() {
+        let fixture = crate::test_fixture::json("tests/fixtures/lobby/official_ruleset.json");
+        let pin: OfficialRuleset = serde_json::from_value(fixture["pin"].clone()).unwrap();
+        let bytes = fixture["pack"].as_str().unwrap().as_bytes();
+        let directory = tempfile::tempdir().unwrap();
+        let blocked = directory.path().join("OfficialRules");
+        std::fs::write(&blocked, b"existing file").unwrap();
+        let verified = pin
+            .verify_and_cache_download(bytes, "mpbattlemd.ini", Some(&blocked))
+            .unwrap();
+        assert_eq!(verified.bytes.as_ref(), bytes);
+        assert!(pin.cached_pack(&blocked, "mpbattlemd.ini").is_none());
+        assert_eq!(std::fs::read(blocked).unwrap(), b"existing file");
+    }
 
     #[test]
     fn a_replaced_maps_upload_still_delivers_room_events_without_advancing_the_new_transfer() {

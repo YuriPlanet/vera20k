@@ -138,6 +138,15 @@ struct AssetLocation {
     entry_id: i32,
 }
 
+/// The game composes this store with its bound room INIs. Archive lookup only
+/// needs their physical bytes and optional replacement root names.
+pub trait RoomIniSources {
+    fn raw(&self, name: &str) -> Option<Option<&[u8]>>;
+    fn gameplay_roots(&self) -> Option<&crate::util::ini_roots::IniRoots>;
+}
+
+pub use crate::GameAssetManager as AssetManager;
+
 /// Where a named archive comes from (`AssetManager::locate_named_archive`).
 enum NamedArchiveLocation {
     Registered,
@@ -400,8 +409,8 @@ pub struct MixFileLoad {
 /// Pick by invalidation semantics, not convenience: provenance/evidence reads
 /// and theater-dependent assets want current-resolution; anything mirroring
 /// the native `LoadFileFromMIX` contract wants the sticky path.
-pub struct AssetManager {
-    pub room_inis: Option<Arc<crate::rules::room_inis::BoundRoomInis>>,
+pub struct AssetStore<Room> {
+    pub room_inis: Option<Arc<Room>>,
     /// Loaded MIX archives in search priority order.
     archives: Vec<NamedArchive>,
     /// `-ra2`: MD archives deferred until after the base stack is mounted, so
@@ -471,7 +480,7 @@ pub struct AssetManager {
 /// snapshots as the original. Production code holds one manager and never
 /// copies it.
 #[cfg(any(test, feature = "test-support"))]
-impl Clone for AssetManager {
+impl<Room> Clone for AssetStore<Room> {
     fn clone(&self) -> Self {
         Self {
             archives: self.archives.clone(),
@@ -683,7 +692,7 @@ pub fn mod_resources_for_media(
     Ok(resources)
 }
 
-impl AssetManager {
+impl<Room: RoomIniSources> AssetStore<Room> {
     pub fn client_install(&self) -> Option<&ClientInstall> {
         self.client_install.as_deref()
     }
@@ -730,7 +739,7 @@ impl AssetManager {
     pub fn ini_roots(&self) -> &crate::util::ini_roots::IniRoots {
         self.room_inis
             .as_ref()
-            .and_then(|room| room.gameplay_roots.as_ref())
+            .and_then(|room| room.gameplay_roots())
             .unwrap_or(&self.ini_roots)
     }
 
@@ -1542,7 +1551,7 @@ impl AssetManager {
         &'a self,
         name: &str,
         maximum: usize,
-    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a> {
+    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a, Room> {
         self.presentation_asset_candidates(name, maximum, true)
     }
 
@@ -1551,7 +1560,7 @@ impl AssetManager {
         &'a self,
         name: &str,
         maximum: usize,
-    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a> {
+    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a, Room> {
         self.presentation_asset_candidates(name, maximum, false)
     }
 
@@ -1560,7 +1569,7 @@ impl AssetManager {
         name: &str,
         maximum: usize,
         from_selected_mod: bool,
-    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a> {
+    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a, Room> {
         let from_mod = |path: &Path| self.mod_dir().is_some_and(|root| path.starts_with(root));
         let loose = self
             .loose_asset(name)

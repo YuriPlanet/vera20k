@@ -35,6 +35,7 @@ mod pass_references;
 mod pass_techno;
 mod processed_layers;
 mod processed_type;
+mod ra2_base_defense;
 mod registry_state;
 mod type_projections;
 
@@ -626,8 +627,10 @@ impl RulesLayerStack {
                 ),
             };
         let _ares_way = crate::rules::ares_switch::read_ares_way(registry_state.reads_ares_way);
-        let mut processor = RulesPassProcessor::with_registry_state(registry_state);
-        processor.set_phobos_art_image_swap(self.phobos_art_image_swap());
+        let mut processor = RulesPassProcessor::with_registry_and_image_swap(
+            registry_state,
+            self.phobos_art_image_swap(),
+        );
         processor.npatch_fixes = self.npatch_fixes();
         processor.npatch_side_extensions = self.npatch_side_extensions();
         processor.image_theater = theater;
@@ -957,9 +960,9 @@ pub(crate) fn process_native_campaign_rules_prepass(
     phobos_art_image_swap: bool,
 ) -> Result<NativeTypeConstructionTrace, NativeRulesProcessingFailure> {
     let _ares_way = crate::rules::ares_switch::read_ares_way(registry_state.reads_ares_way);
-    let mut processor = RulesPassProcessor::with_registry_state(registry_state);
+    let mut processor =
+        RulesPassProcessor::with_registry_and_image_swap(registry_state, phobos_art_image_swap);
     processor.npatch_fixes = npatch_fixes;
-    processor.set_phobos_art_image_swap(phobos_art_image_swap);
     if let Some(ini) = scenario_named_ini
         && let Err(error) = processor.apply_pass(ini, fixed_art, fixed_eva, false, fixed_sounds)
     {

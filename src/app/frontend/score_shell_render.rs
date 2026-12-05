@@ -109,7 +109,7 @@ pub(crate) fn render_score_page<R>(
         .score_page
         .as_ref()
         .is_some_and(|page| page.page_count() > 1);
-    let has_replay = frontend.result_replay.is_some();
+    let has_replay = frontend.replays.result().is_some();
     let rect_of = |id| layout.control_or_static(id, paged, has_replay);
     let mut tree = page_tree(dialogs, dialog, crate::ui::score_shell::nodes, rect_of, &[]);
     // Only Continue has status help; the paging pair has none.

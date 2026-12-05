@@ -779,7 +779,11 @@ impl ObjectType {
             },
             movement_zone: section
                 .read_name("MovementZone", 0x20)
-                .map(MovementZone::from_ini)
+                .map(if crate::util::ra2_launch::enabled() {
+                    MovementZone::from_ra2_ini
+                } else {
+                    MovementZone::from_ini
+                })
                 .unwrap_or_default(),
             movement_restricted_to: section.read_name("MovementRestrictedTo", 0x80).and_then(
                 |value| {
