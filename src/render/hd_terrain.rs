@@ -1,6 +1,6 @@
 //! VERA's HD art terrain: 2x upscaled theater tiles, overlays, smudges and
 //! terrain objects, sampled by the tile and overlay blitters while the camera
-//! zooms in.
+//! is at zoom 1 or in (`hd_art::HD_MIN_ZOOM`).
 //!
 //! VERA-only presentation extension, part of HD art (`[VERA] HdArt=`,
 //! `render::hd_switch`, off by default), experimental

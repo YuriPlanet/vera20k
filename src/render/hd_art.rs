@@ -1,13 +1,13 @@
 //! VERA's HD art: 2x upscaled SHP frames, theater tiles and overlays,
-//! sampled by the ordinary world blitters while the camera zooms in.
+//! sampled by the ordinary world blitters while the camera is at zoom 1 or in.
 //!
 //! VERA-only presentation extension (HD art, `[VERA] HdArt=`,
 //! `render::hd_switch`, off by default), experimental
 //! (`docs/en/zoom-one-pass.md`, phase 2). The battlefield draws once, at the
 //! window's resolution, through a camera whose zoom may be above 1; while it
-//! is and HD art is on ([`bind_hd_twins`]), the atlases bind HD twins of
-//! their pages in place of the 1x ones, and the same instances read them:
-//! SHP frames from [`ShpHd`]'s pages (`sprite_source.wgsl`
+//! is at 1 or above ([`HD_MIN_ZOOM`]) and HD art is on ([`bind_hd_twins`]),
+//! the atlases bind HD twins of their pages in place of the 1x ones, and the
+//! same instances read them: SHP frames from [`ShpHd`]'s pages (`sprite_source.wgsl`
 //! `shp_hd_color`), tiles and overlays from their atlases' twins
 //! (`render::hd_terrain::RgbaTwin`). The 1x index plane, palette row, light,
 //! Z and silhouette stay the 1x pixel's; only the colour comes from the art.
@@ -137,18 +137,25 @@ pub(crate) fn debug_tint(rgb: [u8; 3], colour: [u8; 3]) -> [u8; 3] {
 /// The colour the HD art of an indexed SHP frame tints with in debug.
 const SHP_DEBUG: [u8; 3] = [0, 255, 0];
 
-/// Whether this frame's world reads HD twins: the camera zooms in and HD
-/// art is on. Not on the WebGL2 fallback.
+/// Whether this frame's world reads HD twins: HD art is on and the camera
+/// is at its own scale or zoomed in ([`HD_MIN_ZOOM`]). Not on the WebGL2
+/// fallback.
 pub(crate) fn twins_on(device: &wgpu::Device, camera_zoom: f32, hd_art_on: bool) -> bool {
-    camera_zoom > 1.0 && hd_art_on && !super::gpu::webgl_fallback(device)
+    camera_zoom >= HD_MIN_ZOOM && hd_art_on && !super::gpu::webgl_fallback(device)
 }
+
+/// The least camera zoom HD art draws at: 1, so the middle button's reset
+/// (`input::camera::middle_press_resets_view_distance`) keeps it. At 1 a
+/// twin's level 1 (its art averaged to 1x) is what the camera samples;
+/// zoomed out, the twins' two levels would shimmer, and the 1x art draws.
+pub(crate) const HD_MIN_ZOOM: f32 = 1.0;
 
 /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): the frame's one HD art
 /// hook, called once per frame before the world's instances are built and
-/// drawn (and after the unit atlas uploads). While the camera zooms in
-/// (`camera_zoom`, the world camera's zoom) with HD art on (`hd_art_on`,
-/// `app::state::hd_art_on`), the SHP atlas hands out its HD page entries
-/// ([`SpriteAtlas::bind_hd_art`]) and the tile and overlay atlases bind their
+/// drawn (and after the unit atlas uploads). While the camera is at zoom 1
+/// or in (`camera_zoom`, the world camera's zoom, [`twins_on`]) with HD art
+/// on (`hd_art_on`, `app::state::hd_art_on`), the SHP atlas hands out its HD
+/// page entries ([`SpriteAtlas::bind_hd_art`]) and the tile and overlay atlases bind their
 /// twins ([`TileAtlas::bind_hd_twin`], [`OverlayAtlas::bind_hd_twin`]); each
 /// reads a few more pack files a frame until it has them all. Otherwise
 /// every page has its 1x binding back. Voxels need no call: their HD pages

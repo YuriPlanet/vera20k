@@ -1228,7 +1228,6 @@ impl SpriteAtlas {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
-        camera_zoom: f32,
         on: bool,
         vxl: impl Fn(&str) -> Option<SharedBytes>,
         ramps: impl FnOnce() -> Option<Vec<u8>>,
@@ -1245,7 +1244,6 @@ impl SpriteAtlas {
             batch,
             &mut self.pages,
             &mut self.picture_pages,
-            camera_zoom,
             on,
             vxl,
         );
@@ -1299,7 +1297,7 @@ impl SpriteAtlas {
             &mut self.pages,
             &mut self.picture_pages,
             &self.entries,
-            camera_zoom,
+            camera_zoom > 1.0,
         );
     }
 

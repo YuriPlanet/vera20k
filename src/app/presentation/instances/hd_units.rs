@@ -1,6 +1,7 @@
 //! HD art's pictures of voxel units (`render::hd_voxel`, docs/en/hd-art.md
 //! "Voxel pictures"): what a level voxel unit draws in place of its voxel
-//! images while the camera zooms in with HD art on, a picture of its body
+//! images while the camera is at zoom 1 or in with HD art on (`hd_art::twins_on`),
+//! a picture of its body
 //! and, on one with a turret, a picture of the turret and barrel.
 //!
 //! A picture is on an RGBA page of the sprite atlas, so it draws through the
@@ -43,7 +44,6 @@ pub(crate) fn load_hd_voxels(state: &mut AppState, camera_zoom: f32, hd_art_on: 
         gpu.device(),
         gpu.queue(),
         &state.renderer.batch_renderer,
-        camera_zoom,
         crate::render::hd_art::twins_on(gpu.device(), camera_zoom, hd_art_on),
         |image| assets?.get_shared(&crate::rules::art_data::voxel_asset_names(image).0),
         || rules.map(|rules| crate::render::picture_atlas::ramp_strip(&rules.house_color_ramps)),
