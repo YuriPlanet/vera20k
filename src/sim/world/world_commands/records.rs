@@ -263,7 +263,7 @@ impl Simulation {
     /// without a bomb. Delegated control carries the issuing source.
     pub fn encode_detonate_record(&self, carrier: u64) -> Option<CommandRecord> {
         encode_detonate_record(
-            &self.substrate.entities,
+            &self.bombs,
             &self.session,
             &self.houses,
             carrier,
@@ -276,12 +276,12 @@ impl Simulation {
 /// house byte is its bomb's house (`bomb+0x28`, its ArrayIndex). `None`
 /// without a bomb. Delegated control carries the issuing source.
 pub fn encode_detonate_record(
-    entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     session: &ScenarioSession,
     houses: &Houses,
     carrier: u64,
 ) -> Option<CommandRecord> {
-    let house = entities.get(carrier)?.bomb()?.house();
+    let house = bombs.record(carrier)?.house();
     let typed = crate::sim::command::DetonateRecord {
         house_id: subject_command_sender(session, houses, house, CommandCapability::Tactical)?,
         frame: session.binary_frame() as i32,
@@ -973,6 +973,7 @@ impl Simulation {
             self.playfield_size_height(),
             &self.substrate.occupancy,
             &self.substrate.entities,
+            &self.bombs,
             &self.substrate.voxel_anims,
             &self.interner,
             &self.terrain_objects,
@@ -997,6 +998,7 @@ pub fn area_guard_key_command(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -1061,6 +1063,7 @@ pub fn area_guard_key_command(
         playfield_size_height,
         occupancy,
         entities,
+        bombs,
         interner,
         session,
         houses,

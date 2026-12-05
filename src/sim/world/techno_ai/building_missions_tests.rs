@@ -233,6 +233,7 @@ fn set_target_matches_the_original() {
             building_admits_target(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
+                &sim.bombs,
                 &sim.substrate.voxel_anims,
                 &sim.interner,
                 &sim.terrain_objects,
@@ -405,6 +406,7 @@ fn the_update_tail_drops_a_target_out_of_range() {
     range_drop(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.bombs,
         &mut sim.substrate.call_follow_ups,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -436,6 +438,7 @@ fn the_update_tail_drops_a_target_out_of_range() {
     range_drop(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.bombs,
         &mut sim.substrate.call_follow_ups,
         &sim.substrate.voxel_anims,
         &sim.interner,

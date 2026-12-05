@@ -13,6 +13,7 @@ use crate::map::map_file::MapFile;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::waypoints::Waypoint;
 use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
@@ -77,6 +78,8 @@ pub struct NormalizedSkirmishSlot {
     /// every other computer slot plays the match's choice
     /// (`[General] VeraAI=`). Always false for a human.
     pub original_ai: bool,
+    /// A replay or comparison may seat the earlier VERA team AI.
+    pub(crate) previous_vera: bool,
 }
 
 /// One human controlling a launch House.
@@ -308,18 +311,6 @@ pub fn initialize_skirmish_launch_houses(
     sim.session
         .install_game_options(session.options.to_game_options(session.ai_player_count));
     populate_launch_houses(sim, &slots, rules);
-    for (index, opponent) in session.opponents.iter().enumerate() {
-        if session
-            .previous_vera_slots
-            .contains(&opponent.raw_slot_index)
-            && let Some(owner) = sim
-                .interner
-                .get(&crate::skirmish_launch::computer_house_name(index))
-            && let Some(house) = sim.houses.get_mut(&owner)
-        {
-            house.keep_team_ai();
-        }
-    }
     // 688109 installs the original participant-array index0. These normalized
     // slots retain that launch identity; later MCV placement/viewer choice
     // cannot clear or replace the current house.
@@ -930,6 +921,7 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
             difficulty: HouseDifficulty::Normal,
             commander: None,
             original_ai: false,
+            previous_vera: false,
         });
     }
     for (leader, controller) in members {
@@ -955,6 +947,9 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
                 .expect("native AI difficulty"),
             commander: None,
             original_ai: session.original_ai_slots.contains(&opponent.raw_slot_index),
+            previous_vera: session
+                .previous_vera_slots
+                .contains(&opponent.raw_slot_index),
         });
     }
     slots
@@ -1139,6 +1134,17 @@ pub fn populate_launch_houses(
                 sim.houses.order().len() as i32,
                 sim.session.binary_frame() as i32,
             );
+            if slot.previous_vera {
+                house.keep_team_ai();
+            }
+            if house.commander_uses_player_rules(sim.session.rule_policy()) {
+                house.set_difficulty_multipliers(
+                    HouseDifficulty::Normal,
+                    &rules.general,
+                    rules.country_difficulty_biases(country_name),
+                    sim.session.rule_policy(),
+                );
+            }
             house.stamp_computer_iq(rules.general.max_iq_levels);
             // `0x006881F5..0x00688209`: a computer slot's team marks the
             // Scenario, which turns Computer_Paranoid off.
@@ -1222,16 +1228,24 @@ pub(crate) fn native_ai_opening_grant(coefficient: i32, money: i32) -> i32 {
 /// empty for generated Battle houses so this is the current balance), then
 /// computes [`native_ai_opening_grant`] and passes the result to
 /// `HouseClass__Add_Credits @ 0x004F9950`. Stock `MultiplayerAICM=400,0,0`
-/// therefore gives a Hard AI 5x its balance and leaves Normal/Easy unchanged.
+/// therefore gives a retail Hard AI 5x its balance and leaves Normal/Easy
+/// unchanged. A Brutal VERA commander on player rules skips the grant.
 ///
 /// Sequencing: `Generate_Starting_Units @ 0x005D6D80` is called earlier in the
 /// same function (`0x00686937`), so the balance multiplied here already carries
 /// the leftover starting-unit budget credited by `seed_starting_extra_units`
 /// (pure integer arithmetic on the native side: `CDQ/SAR/IDIV` budget thirds
 /// and integer cost subtraction, no x87 involvement).
-pub fn apply_skirmish_ai_opening_credits(houses: &mut crate::sim::houses::Houses, rules: &RuleSet) {
+pub fn apply_skirmish_ai_opening_credits(
+    houses: &mut crate::sim::houses::Houses,
+    rules: &RuleSet,
+    policy: RulePolicy,
+) {
     for house in houses.values_mut() {
-        if house.is_human() || house.multiplay_passive() {
+        if house.is_human()
+            || house.multiplay_passive()
+            || house.commander_uses_player_rules(policy)
+        {
             continue;
         }
         let coefficient = rules

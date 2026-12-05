@@ -3745,6 +3745,7 @@ dependencies = [
  "smol_str",
  "swash",
  "sys-locale",
+ "tempfile",
  "thiserror 2.0.18",
  "tungstenite",
  "ureq",

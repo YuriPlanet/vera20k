@@ -128,11 +128,9 @@ impl Factories {
     }
 }
 
-/// Whether `owner`'s player could build `object` now: what a human is
-/// asked, its prerequisites included (`production::buildable_by_player`),
-/// with a factory of the house whose `Owner=` admits the type
-/// (`production::find_factory`). A computer house's own CanBuild asks
-/// neither; the commander keeps a player's rules.
+/// A player-rules commander needs an online producer and permission to start
+/// another copy. Historical commanders keep their recorded prerequisite and
+/// factory checks, including the sidebar's treatment of a type at its limit.
 pub(crate) fn player_can_build(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -147,6 +145,26 @@ pub(crate) fn player_can_build(
     owner: InternedId,
     object: &ObjectType,
 ) -> bool {
+    if houses
+        .get(&owner)
+        .is_some_and(|house| house.commander_uses_player_rules(session.rule_policy()))
+    {
+        return crate::sim::production::player_factory_for_new_order(
+            entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            houses,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            object,
+        )
+        .is_some();
+    }
     buildable_by_player(
         entities,
         interner,

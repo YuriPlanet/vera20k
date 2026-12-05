@@ -138,6 +138,15 @@ struct AssetLocation {
     entry_id: i32,
 }
 
+/// The game composes this store with its bound room INIs. Archive lookup only
+/// needs their physical bytes and optional replacement root names.
+pub trait RoomIniSources {
+    fn raw(&self, name: &str) -> Option<Option<&[u8]>>;
+    fn gameplay_roots(&self) -> Option<&crate::util::ini_roots::IniRoots>;
+}
+
+pub use crate::GameAssetManager as AssetManager;
+
 /// Where a named archive comes from (`AssetManager::locate_named_archive`).
 enum NamedArchiveLocation {
     Registered,
@@ -400,7 +409,8 @@ pub struct MixFileLoad {
 /// Pick by invalidation semantics, not convenience: provenance/evidence reads
 /// and theater-dependent assets want current-resolution; anything mirroring
 /// the native `LoadFileFromMIX` contract wants the sticky path.
-pub struct AssetManager {
+pub struct AssetStore<Room> {
+    pub room_inis: Option<Arc<Room>>,
     /// Loaded MIX archives in search priority order.
     archives: Vec<NamedArchive>,
     /// `-ra2`: MD archives deferred until after the base stack is mounted, so
@@ -470,7 +480,7 @@ pub struct AssetManager {
 /// snapshots as the original. Production code holds one manager and never
 /// copies it.
 #[cfg(any(test, feature = "test-support"))]
-impl Clone for AssetManager {
+impl<Room> Clone for AssetStore<Room> {
     fn clone(&self) -> Self {
         Self {
             archives: self.archives.clone(),
@@ -483,6 +493,7 @@ impl Clone for AssetManager {
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .clone(),
             ),
+            room_inis: self.room_inis.clone(),
             loose_files: self.loose_files.clone(),
             audio_pairs: self.audio_pairs.clone(),
             ini_roots: self.ini_roots.clone(),
@@ -681,7 +692,7 @@ pub fn mod_resources_for_media(
     Ok(resources)
 }
 
-impl AssetManager {
+impl<Room: RoomIniSources> AssetStore<Room> {
     pub fn client_install(&self) -> Option<&ClientInstall> {
         self.client_install.as_deref()
     }
@@ -726,6 +737,14 @@ impl AssetManager {
     }
 
     pub fn ini_roots(&self) -> &crate::util::ini_roots::IniRoots {
+        self.room_inis
+            .as_ref()
+            .and_then(|room| room.gameplay_roots())
+            .unwrap_or(&self.ini_roots)
+    }
+
+    /// The configured installation, including while a network match is using an official release.
+    pub fn installed_ini_roots(&self) -> &crate::util::ini_roots::IniRoots {
         &self.ini_roots
     }
 
@@ -891,6 +910,7 @@ impl AssetManager {
             archive_catalog: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
+            room_inis: None,
             loose_files,
             audio_pairs: Vec::new(),
             ini_roots: Default::default(),
@@ -1389,6 +1409,9 @@ impl AssetManager {
 
     /// Look up a file by name across all loaded archives.
     pub fn get(&self, name: &str) -> Option<Vec<u8>> {
+        if let Some(file) = self.room_inis.as_ref().and_then(|room| room.raw(name)) {
+            return file.map(<[u8]>::to_vec);
+        }
         if let Some((loose, bytes)) = self.loose_bytes(name) {
             log::trace!("Found loose '{}' at {}", name, loose.path.display());
             return Some(bytes.to_vec());
@@ -1408,6 +1431,9 @@ impl AssetManager {
 
     /// Look up a file by name without copying the asset bytes.
     pub fn get_ref(&self, name: &str) -> Option<&[u8]> {
+        if let Some(file) = self.room_inis.as_ref().and_then(|room| room.raw(name)) {
+            return file;
+        }
         if let Some((loose, bytes)) = self.loose_bytes(name) {
             log::trace!("Found loose '{}' at {}", name, loose.path.display());
             return Some(bytes);
@@ -1468,6 +1494,13 @@ impl AssetManager {
 
     /// Resolve one file through the normal first-match archive lookup.
     pub fn resolve_ref(&self, name: &str) -> Option<AssetResolutionRef<'_>> {
+        if let Some(file) = self.room_inis.as_ref().and_then(|room| room.raw(name)) {
+            return file.map(|bytes| AssetResolutionRef {
+                bytes,
+                source_archive: "room",
+                entry_id: mix_hash(name),
+            });
+        }
         self.resolve_file(name).map(ResolvedAssetFile::entry)
     }
 
@@ -1484,6 +1517,29 @@ impl AssetManager {
         name: &str,
         maximum: usize,
     ) -> Result<Option<AssetResolutionRef<'_>>, AssetError> {
+        if let Some(file) = self.room_inis.as_ref().and_then(|room| room.raw(name)) {
+            if let Some(bytes) = file
+                && bytes.len() > maximum
+            {
+                return Err(AssetError::ReadLimitExceeded {
+                    maximum,
+                    actual: bytes.len() as u64,
+                });
+            }
+            return Ok(file.map(|bytes| AssetResolutionRef {
+                bytes,
+                source_archive: "room",
+                entry_id: mix_hash(name),
+            }));
+        }
+        self.local_ref_bounded(name, maximum)
+    }
+
+    pub(crate) fn local_ref_bounded(
+        &self,
+        name: &str,
+        maximum: usize,
+    ) -> Result<Option<AssetResolutionRef<'_>>, AssetError> {
         Ok(self
             .resolve_file_with_limit(name, Some(maximum))?
             .map(ResolvedAssetFile::entry))
@@ -1495,7 +1551,7 @@ impl AssetManager {
         &'a self,
         name: &str,
         maximum: usize,
-    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a> {
+    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a, Room> {
         self.presentation_asset_candidates(name, maximum, true)
     }
 
@@ -1504,7 +1560,7 @@ impl AssetManager {
         &'a self,
         name: &str,
         maximum: usize,
-    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a> {
+    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a, Room> {
         self.presentation_asset_candidates(name, maximum, false)
     }
 
@@ -1513,7 +1569,7 @@ impl AssetManager {
         name: &str,
         maximum: usize,
         from_selected_mod: bool,
-    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a> {
+    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a, Room> {
         let from_mod = |path: &Path| self.mod_dir().is_some_and(|root| path.starts_with(root));
         let loose = self
             .loose_asset(name)
@@ -3141,6 +3197,7 @@ mod tests {
             deferred_md_archives: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
+            room_inis: None,
             loose_files: HashMap::new(),
             audio_pairs: Vec::new(),
             ini_roots: Default::default(),
@@ -3184,6 +3241,7 @@ mod tests {
             deferred_md_archives: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
+            room_inis: None,
             loose_files: HashMap::new(),
             audio_pairs: Vec::new(),
             ini_roots: Default::default(),

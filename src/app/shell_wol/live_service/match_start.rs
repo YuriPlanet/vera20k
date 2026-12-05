@@ -91,6 +91,12 @@ pub(super) fn begin_start(
                 .is_some_and(|request| request.submitted_request.is_some()),
         "host start was not submitted for this preparation"
     );
+    ensure!(
+        start.official_ruleset.is_some()
+            && start.official_ruleset.as_ref() == state.match_state.session.official_ruleset()
+            && state.match_state.session.verified_room_inis().is_some(),
+        StartDataMismatch("official online rules differ")
+    );
     let agreement = local_agreement(
         &state.frontend,
         state.config.game_config(),
@@ -245,6 +251,9 @@ pub(super) fn prepare_watch(
             clan: false,
         },
     )?;
+    match_state
+        .session
+        .select_official_ruleset(started.official_ruleset)?;
     match_state.session.canonicalize_online_roster(&names)?;
     if let Some(room) = room {
         match_state

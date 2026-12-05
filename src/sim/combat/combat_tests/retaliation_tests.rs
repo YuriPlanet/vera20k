@@ -242,6 +242,7 @@ fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
     assert!(!combat_targeting::should_retaliate(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
         &sim.terrain_objects,
@@ -278,6 +279,7 @@ fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
     assert!(combat_targeting::should_retaliate(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
         &sim.terrain_objects,

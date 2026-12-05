@@ -521,6 +521,7 @@ fn native_tiberium_cargo_identity_roundtrips_and_changes_miner_and_slave_hashes(
             entity.install_miner(Box::new(miner));
         }
         sim.substrate.entities.insert(entity);
+        super::super::adopt_manager_caches_for_test(&mut sim);
         // Native loading resets Scenario RNG to Seed(0). Keep that
         // independent rule out of this cargo persistence/hash comparison.
         *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
@@ -580,6 +581,7 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
         *slave.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(Some(1), cargo);
         sim.substrate.entities.insert(slave);
     }
+    super::super::adopt_manager_caches_for_test(&mut sim);
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let source_rng = sim.scenario_rng.logical_state();
     let source_hash = sim.state_hash();
@@ -1594,6 +1596,7 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         .unwrap()
         .reverse_nodes_for_test();
 
+    super::super::adopt_manager_caches_for_test(&mut sim);
     let bytes = GameSnapshot::save(&sim, 0, 0, "gsi_04_07_air_spatial", 0);
     assert_eq!(
         GameSnapshot::read_header(&bytes).unwrap().layout,

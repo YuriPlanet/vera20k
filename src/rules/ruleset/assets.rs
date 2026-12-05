@@ -283,6 +283,21 @@ impl RuleSet {
         object.voice_select_enslaved = enslaved;
     }
 
+    /// Write a BuildingType's three defense values (air, armor, infantry), as
+    /// a native fixture writes `+0x11D8..+0x11E0` past the derivation.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_base_defense_values_for_test(&mut self, type_id: &str, values: [i32; 3]) {
+        let handle = self
+            .type_handle(type_id)
+            .expect("native fixture type exists");
+        let object = &mut self.object_list[handle.0 as usize];
+        [
+            object.anti_air_value,
+            object.anti_armor_value,
+            object.anti_infantry_value,
+        ] = values;
+    }
+
     /// Apply a native post-reader TechnoType Size override to a test fixture.
     /// The fixture owns the exact binary64 value written to `Type+0x380`;
     /// this does not model INI parsing or change the production Rules reader.
