@@ -1465,12 +1465,12 @@ fn smart_macro_wants_ore_purifier_without_starving_opening_infantry() {
     // After Radar + Battle Lab stand, SmartMacro wants GAOREP (OrePurifier).
     let gaorep_idx = rules.object("GAOREP").unwrap().base_plan_type_index;
     assert_eq!(
-        wanted_building(&sim, &rules, &view, false, true, true),
+        wanted_building(&sim, &rules, &view, false, true, true, false, 0),
         Some(gaorep_idx),
         "SmartMacro=yes should select GAOREP (OrePurifier) once Battle Lab stands"
     );
     assert_eq!(
-        wanted_building(&sim, &rules, &view, false, true, false),
+        wanted_building(&sim, &rules, &view, false, true, false, false, 0),
         None,
         "SmartMacro=no keeps legacy wanted_building without OrePurifier"
     );
@@ -2377,5 +2377,494 @@ fn expand_bases_waterless_map_bails_and_strategy_spares_live_mcv() {
         sim.substrate.entities.get(mcv).unwrap().mission.queued().known(),
         Some(MissionType::Hunt),
         "Original AI must keep native no_factory all_to_hunt behavior"
+    );
+}
+
+#[test]
+fn multi_tactics_is_gated_by_profile_and_ini_and_roundtrips_state() {
+    assert!(
+        !BrainTuning::default().multi_tactics,
+        "BrainTuning::default() must keep MultiTactics off for legacy saves and default configs"
+    );
+    let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::empty()).unwrap();
+    assert!(
+        rules.vera_ai().brain_tuning().multi_tactics,
+        "built-in vera_ai.ini must enable MultiTactics=yes for Brutal VERA AI"
+    );
+
+    // Older serialized CommanderState JSON without new MultiTactics fields must deserialize cleanly.
+    let default_state = CommanderState::default();
+    let json = serde_json::to_string(&default_state).unwrap();
+    let roundtrip: CommanderState = serde_json::from_str(&json).unwrap();
+    assert_eq!(default_state, roundtrip);
+
+    // Populated MultiTactics fields roundtrip and produce deterministic hashes.
+    let mut populated = CommanderState::default();
+    populated.army.flank_wing = Some(army::tactics::FlankWing {
+        units: vec![1, 2, 3],
+        target: 99,
+        target_cell: (40, 20),
+        via: Some((25, 35)),
+        frame: 500,
+    });
+    populated.army.flank_cooldown_until = 2300;
+    populated.army.chrono_squad = vec![7, 8, 9];
+    populated.army.chrono_target = Some((88, (30, 30), 600));
+    populated.army.spy_cooldown_until = 5100;
+    populated.army.had_spy = true;
+    populated.army.siege_idle_since.insert(12, 420);
+    let json2 = serde_json::to_string(&populated).unwrap();
+    let back: CommanderState = serde_json::from_str(&json2).unwrap();
+    assert_eq!(populated, back);
+}
+
+#[test]
+fn multi_tactics_iron_curtain_shields_armor_and_spares_friendly_infantry() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::command::Command;
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::superweapon::SuperWeaponInstance;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Russians\n1=Americans\n\
+         [Russians]\nSide=Nod\n[Americans]\nSide=GDI\n\
+         [SuperWeaponTypes]\n0=IronCurtainSpecial\n\
+         [IronCurtainSpecial]\nType=IronCurtain\nRechargeTime=1\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Gun]\nDamage=80\nROF=40\nRange=6\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [VehicleTypes]\n0=APOC\n\
+         [APOC]\nStrength=800\nCost=1750\nSpeed=4\nPrimary=Gun\n\
+         [InfantryTypes]\n0=E2\n\
+         [E2]\nStrength=125\nCost=100\nSpeed=4\nPrimary=Gun\n\
+         [BuildingTypes]\n0=NACNST\n1=GAPOWR\n\
+         [NACNST]\nStrength=1000\nCost=2500\nConstructionYard=yes\n\
+         [GAPOWR]\nStrength=600\nCost=800\nPower=200\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 8, 48);
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(48, 48);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+
+    let owner = sim.interner.get("Russians").unwrap();
+    let enemy = sim.interner.get("Americans").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.set_base_center_for_test(Some((10, 10)));
+    }
+    let ic_id = sim.interner.get("IronCurtainSpecial").unwrap();
+    let mut ic = SuperWeaponInstance::new(ic_id, owner, 0);
+    ic.set_is_active_for_test(true);
+    ic.set_is_ready_for_test(true);
+    sim.super_weapons
+        .map_mut_for_test()
+        .entry(owner)
+        .or_default()
+        .insert(ic_id, ic);
+
+    let _yard = sim.spawn_object("NACNST", "Russians", 10, 10, 0, &rules).unwrap();
+    let t1 = sim.spawn_object("APOC", "Russians", 24, 24, 0, &rules).unwrap();
+    let t2 = sim.spawn_object("APOC", "Russians", 25, 24, 0, &rules).unwrap();
+    let e_powr = sim.spawn_object("GAPOWR", "Americans", 30, 24, 0, &rules).unwrap();
+
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let tuning = BrainTuning {
+        multi_tactics: true,
+        ..BrainTuning::default()
+    };
+
+    // Case 1: Friendly infantry standing inside the 3x3 box MUST block Iron Curtain.
+    let inf = sim.spawn_object("E2", "Russians", 24, 25, 0, &rules).unwrap();
+    let mut state = CommanderState::default();
+    state.army.mode = army::Mode::Advance;
+    state.army.target = Some(e_powr);
+    state.army.target_cell = (30, 24);
+    state.army.wave = vec![t1, t2];
+    state.memory.objects.insert(
+        e_powr,
+        view::Remembered {
+            owner: enemy,
+            type_id: sim.interner.get("GAPOWR").unwrap(),
+            cell: (30, 24),
+            hp: 600,
+            seen: 100,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    let groups_with_inf = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert!(
+        !groups_with_inf
+            .iter()
+            .flatten()
+            .any(|env| matches!(env.payload, Command::LaunchSuperWeapon { .. })),
+        "Iron Curtain must NEVER fire on a 3x3 cell containing friendly infantry"
+    );
+
+    // Case 2: Remove the friendly infantry -> Iron Curtain fires on the advancing Apocalypse pair!
+    sim.substrate.entities.remove(inf);
+    let groups_clear = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert!(
+        groups_clear.iter().flatten().any(|env| matches!(
+            env.payload,
+            Command::LaunchSuperWeapon { sw_type_id, .. } if sw_type_id == ic_id
+        )),
+        "Iron Curtain must fire on advancing heavy armor once friendly infantry is clear"
+    );
+
+    // Case 3: Wasm DOMAIN_SUPER_WEAPONS claim suppresses commander superweapon launch.
+    assert_eq!(
+        crate::sim::ext_modules::claim_for_test(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.ext_modules,
+            sim.session.binary_frame(),
+            "Russians",
+            vera20k_wasm_ext::DOMAIN_SUPER_WEAPONS as u8,
+            &rules,
+        ),
+        vera20k_wasm_ext::Status::Ok
+    );
+    let groups_wasm = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert!(
+        !groups_wasm
+            .iter()
+            .flatten()
+            .any(|env| matches!(env.payload, Command::LaunchSuperWeapon { .. })),
+        "Wasm DOMAIN_SUPER_WEAPONS claim must suppress commander superweapon launches"
+    );
+}
+
+#[test]
+fn multi_tactics_chronosphere_drops_friendly_armor_and_sinks_enemy_tanks() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::command::Command;
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::superweapon::SuperWeaponInstance;
+    use crate::sim::world::FrameEffects;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [Water]\nFloat=100%\n\
+         [SuperWeaponTypes]\n0=Dummy0\n1=Dummy1\n2=Dummy2\n3=ChronoSphereSpecial\n4=ChronoWarpSpecial\n\
+         [Dummy0]\nType=NoEffect\n[Dummy1]\nType=NoEffect\n[Dummy2]\nType=NoEffect\n\
+         [ChronoSphereSpecial]\nType=ChronoSphere\nRechargeTime=1\nPreClick=yes\n\
+         [ChronoWarpSpecial]\nType=ChronoWarp\nRechargeTime=1\nPostClick=yes\nPreDependent=ChronoSphere\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Gun]\nDamage=80\nROF=40\nRange=6\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [InfantryTypes]\n0=E1\n\
+         [E1]\nStrength=100\nCost=200\nSpeed=4\nPrimary=Gun\n\
+         [VehicleTypes]\n0=MTNK\n1=APOC\n\
+         [MTNK]\nStrength=400\nCost=900\nSpeed=7\nSight=12\nPrimary=Gun\n\
+         [APOC]\nStrength=800\nCost=1750\nSpeed=4\nPrimary=Gun\n\
+         [BuildingTypes]\n0=GACNST\n1=NACNST\n\
+         [GACNST]\nStrength=1000\nCost=2500\nConstructionYard=yes\n\
+         [NACNST]\nStrength=1000\nCost=2500\nConstructionYard=yes\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 8, 48);
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(48, 48);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+
+    let owner = sim.interner.get("Americans").unwrap();
+    let enemy = sim.interner.get("Russians").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.set_base_center_for_test(Some((10, 10)));
+    }
+    let sphere_id = sim.interner.get("ChronoSphereSpecial").unwrap();
+    let warp_id = sim.interner.get("ChronoWarpSpecial").unwrap();
+    let arm_chrono = |sim: &mut Simulation| {
+        for sw_id in [sphere_id, warp_id] {
+            let mut inst = SuperWeaponInstance::new(sw_id, owner, 0);
+            inst.set_is_active_for_test(true);
+            inst.set_is_ready_for_test(true);
+            sim.super_weapons
+                .map_mut_for_test()
+                .entry(owner)
+                .or_default()
+                .insert(sw_id, inst);
+        }
+    };
+    arm_chrono(&mut sim);
+
+    let _own_yard = sim.spawn_object("GACNST", "Americans", 10, 10, 0, &rules).unwrap();
+    let t1 = sim.spawn_object("MTNK", "Americans", 14, 14, 0, &rules).unwrap();
+    let _t2 = sim.spawn_object("MTNK", "Americans", 15, 14, 0, &rules).unwrap();
+    let _t3 = sim.spawn_object("MTNK", "Americans", 14, 15, 0, &rules).unwrap();
+    let e_yard = sim.spawn_object("NACNST", "Russians", 28, 28, 0, &rules).unwrap();
+
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let tuning = BrainTuning {
+        multi_tactics: true,
+        ..BrainTuning::default()
+    };
+    let mut state = CommanderState::default();
+    state.memory.explored_width = 7;
+    state.memory.explored = vec![u64::MAX; 4];
+    state.memory.objects.insert(
+        e_yard,
+        view::Remembered {
+            owner: enemy,
+            type_id: sim.interner.get("NACNST").unwrap(),
+            cell: (28, 28),
+            hp: 1000,
+            seen: 100,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+
+    // Case A: Friendly infantry inside the 3x3 source box MUST refuse friendly Chrono drop.
+    let inf = sim.spawn_object("E1", "Americans", 15, 15, 0, &rules).unwrap();
+    let groups_with_inf = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert!(
+        !groups_with_inf
+            .iter()
+            .flatten()
+            .any(|env| matches!(env.payload, Command::LaunchSuperWeapon { .. })),
+        "Chronosphere must NEVER warp a 3x3 box containing friendly infantry"
+    );
+
+    // Case B: Remove friendly infantry -> emits [ChronoSphere, ChronoWarp] AND live execution succeeds!
+    sim.substrate.entities.remove(inf);
+    let groups = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    let sw_launches: Vec<(InternedId, (u16, u16))> = groups
+        .iter()
+        .flatten()
+        .filter_map(|env| match env.payload {
+            Command::LaunchSuperWeapon {
+                sw_type_id,
+                target_rx,
+                target_ry,
+            } => Some((sw_type_id, (target_rx, target_ry))),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sw_launches.len(),
+        2,
+        "Chronosphere must emit both ChronoSphere and ChronoWarp commands"
+    );
+    assert_eq!(sw_launches[0].0, sphere_id);
+    assert_eq!(sw_launches[1].0, warp_id);
+    assert_eq!(
+        state.army.chrono_squad.len(),
+        3,
+        "Chrono-dropped tanks must be tracked in chrono_squad"
+    );
+    assert!(state.army.chrono_target.is_some());
+
+    // Prove live same-frame two-step execution through apply_house_order_groups!
+    let mut effects = FrameEffects::default();
+    sim.apply_house_order_groups(groups, &rules, &mut effects);
+    assert!(
+        !sim.super_weapons
+            .get(&owner)
+            .and_then(|sws| sws.get(&sphere_id))
+            .is_some_and(|inst| inst.is_ready()),
+        "ChronoSphereSpecial must discharge when ChronoSphere + ChronoWarp execute in sequence"
+    );
+    assert!(
+        sim.substrate
+            .entities
+            .get(t1)
+            .is_some_and(|e| e.chrono_warp().is_some()),
+        "warped friendly tank must enter active chrono_warp state"
+    );
+
+    // Case C: Enemy armor water-sink when explored water exists and enemy armor cluster is visible.
+    crate::sim::arena_fixture::flood(
+        &mut sim,
+        &rules,
+        48,
+        (0..48).flat_map(|y| (36..48).map(move |x| (x, y))),
+    );
+    arm_chrono(&mut sim);
+    let _spotter = sim.spawn_object("MTNK", "Americans", 20, 12, 0, &rules).unwrap();
+    let _e1 = sim.spawn_object("APOC", "Russians", 22, 16, 0, &rules).unwrap();
+    let _e2 = sim.spawn_object("APOC", "Russians", 23, 16, 0, &rules).unwrap();
+    let mut sink_state = CommanderState::default();
+    sink_state.memory.explored_width = 7;
+    sink_state.memory.explored = vec![u64::MAX; 4];
+    let sink_groups = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut sink_state,
+        Dice::new(2),
+        true,
+    );
+    let sink_launches: Vec<(InternedId, (u16, u16))> = sink_groups
+        .iter()
+        .flatten()
+        .filter_map(|env| match env.payload {
+            Command::LaunchSuperWeapon {
+                sw_type_id,
+                target_rx,
+                target_ry,
+            } => Some((sw_type_id, (target_rx, target_ry))),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sink_launches.len(), 2, "Chrono-sink must emit sphere + warp");
+    assert_eq!(sink_launches[0].0, sphere_id);
+    assert_eq!(sink_launches[1].0, warp_id);
+    assert!(
+        sink_launches[1].1.0 >= 36,
+        "Chrono-sink destination {:?} must lie in deep water (x >= 36)",
+        sink_launches[1].1
+    );
+}
+
+#[test]
+fn multi_tactics_production_boosts_siege_under_pressure_and_queues_spy() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [Warheads]\n0=AP\n1=Snap\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Snap]\nVerses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\nMakesDisguise=yes\n\
+         [ShortGun]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [LongPrism]\nDamage=100\nROF=45\nRange=10\nWarhead=AP\nProjectile=SHELL\n\
+         [MakeupKit]\nDamage=1\nROF=100\nRange=-2\nWarhead=Snap\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [InfantryTypes]\n0=E1\n1=SPY\n\
+         [E1]\nStrength=100\nCost=200\nSpeed=4\nOwner=Americans\nPrerequisite=GAPILE\nTechLevel=1\nPrimary=ShortGun\n\
+         [SPY]\nStrength=100\nCost=1000\nSpeed=4\nOwner=Americans\nPrerequisite=GAPILE\nTechLevel=1\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\nPermaDisguise=yes\nPrimary=MakeupKit\n\
+         [VehicleTypes]\n0=MTNK\n1=SREF\n\
+         [MTNK]\nStrength=300\nCost=700\nSpeed=7\nOwner=Americans\nPrerequisite=GAWEAP\nTechLevel=1\nPrimary=ShortGun\n\
+         [SREF]\nStrength=180\nCost=1200\nSpeed=4\nOwner=Americans\nPrerequisite=GAWEAP\nTechLevel=1\nPrimary=LongPrism\n\
+         [BuildingTypes]\n0=GAPILE\n1=GAWEAP\n2=ATESLA\n3=GAPOWR\n\
+         [GAPILE]\nStrength=500\nCost=500\nFactory=InfantryType\nOwner=Americans\nTechLevel=1\n\
+         [GAWEAP]\nStrength=1000\nCost=2000\nFactory=UnitType\nOwner=Americans\nTechLevel=1\n\
+         [ATESLA]\nStrength=600\nCost=1500\nIsBaseDefense=yes\nPrimary=ShortGun\n\
+         [GAPOWR]\nStrength=600\nCost=800\nPower=200\nSpyable=yes\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 8, 40);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Americans").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.economy_mut().add_credits(3000);
+    }
+    sim.spawn_object("GAPILE", "Americans", 10, 10, 0, &rules).unwrap();
+    sim.spawn_object("GAWEAP", "Americans", 14, 10, 0, &rules).unwrap();
+    for i in 0..4u16 {
+        sim.spawn_object("MTNK", "Americans", 10 + i, 14, 0, &rules).unwrap();
+    }
+
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false).unwrap();
+    let factories = production::Factories::of(&view, &profiles, &rules, &sim);
+    let tesla = sim.interner.get("ATESLA").unwrap();
+    let tesla_p = profiles.get(tesla).unwrap();
+    let mut enemy_static = model::Force::default();
+    for _ in 0..4 {
+        enemy_static.add(tesla, tesla_p, tesla_p.hp);
+    }
+    let mtnk = sim.interner.get("MTNK").unwrap();
+    let mtnk_p = profiles.get(mtnk).unwrap();
+    let mut enemy_units = model::Force::default();
+    enemy_units.add(mtnk, mtnk_p, mtnk_p.hp);
+    let mut enemy_all = enemy_units.clone();
+    enemy_all.merge(&enemy_static);
+
+    let situation = production::Situation {
+        enemy: enemy_all,
+        enemy_units,
+        enemy_static,
+        land_reach: true,
+        balance: true,
+        siege_pressure: true,
+        wants_spy: true,
+        ..production::Situation::default()
+    };
+    let tuning = BrainTuning {
+        multi_tactics: true,
+        ..BrainTuning::default()
+    };
+    let (plan, _) = production::plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning);
+    // Spy (index 1 in InfantryTypes) must be in the lead infantry slot.
+    assert_eq!(plan.infantry.first().copied(), Some(1), "Spy must be queued first when wants_spy");
+    assert!(plan.lead[2] >= 1);
+    // Long-range Prism Tank (index 1 in VehicleTypes) must be preferred against heavy static defenses.
+    assert_eq!(
+        plan.unit.first().copied(),
+        Some(1),
+        "siege_pressure must prioritize long-range Prism Tank against heavy base defenses"
     );
 }

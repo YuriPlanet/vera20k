@@ -146,9 +146,13 @@ pub(crate) struct Own {
     /// a dock. An order would pull it off the factory's exit track and leave
     /// it stuck inside, so it gets none until it is free.
     pub docked: bool,
-    /// Infantry deployed to fire its deployed weapon, or deploying or
-    /// undeploying.
+    /// Infantry or simple deployer deployed to fire its deployed weapon, or
+    /// deploying or undeploying.
     pub deployed: bool,
+    /// Disguised as another house (e.g. an Allied Spy wearing an enemy uniform).
+    pub disguised_as_enemy: bool,
+    /// Currently invulnerable (Iron Curtain or Force Shield).
+    pub invulnerable: bool,
 }
 
 /// One enemy object the commander sees now.
@@ -365,7 +369,19 @@ impl View {
                         || entity
                             .mission_leaf
                             .as_infantry()
-                            .is_some_and(|leaf| leaf.doing() == UNDEPLOY_DOING),
+                            .is_some_and(|leaf| leaf.doing() == UNDEPLOY_DOING)
+                        || (crate::sim::unit_simple_deploy::is_simple_deployer(
+                            interner, entity, rules,
+                        ) && (entity.is_fully_deployed()
+                            || entity.unit_deploying()
+                            || entity.landing_for_deploy())),
+                    disguised_as_enemy: entity.seldom.disguise.as_ref().is_some_and(|d| {
+                        d.is_disguised() && d.house().is_some_and(|house| house != owner)
+                    }),
+                    invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
+                        entity.invulnerability.as_ref(),
+                        sim.session.binary_frame(),
+                    ),
                 });
             } else {
                 if satellite

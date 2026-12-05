@@ -101,7 +101,14 @@ pub(super) fn strike_air(
         // What the anti-air around it would take of the strike.
         let risk = (anti_air * STRIKE_EXPOSURE_FRAMES / 1000 * 100 / air.hp.max(1)).min(100);
         let distance = i64::from(isqrt(distance_sq(object.cell, view.base_center)));
-        let score = taken * (100 - risk) / 100 * 100 / (60 + distance);
+        let mut score = taken * (100 - risk) / 100 * 100 / (60 + distance);
+        if tuning.multi_tactics
+            && state.mode == Mode::Advance
+            && (profile.kind == Kind::Defense || profile.power > 0)
+            && distance_sq(object.cell, state.target_cell) <= 16 * 16
+        {
+            score = score * 3 / 2;
+        }
         if best.is_none_or(|(s, other)| score > s || score == s && id < other.id) {
             best = Some((score, object));
         }

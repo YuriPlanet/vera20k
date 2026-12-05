@@ -100,6 +100,8 @@ fn engineer_at(id: u64, cell: (u16, u16)) -> Own {
         cargo: Vec::new(),
         docked: false,
         deployed: false,
+        disguised_as_enemy: false,
+        invulnerable: false,
     }
 }
 
@@ -982,5 +984,583 @@ fn cheap_scout_releases_expensive_opening_tank_once_enemy_is_found() {
     assert_eq!(
         state.scout, None,
         "CheapScout=yes must release an expensive opening tank once the enemy base is found"
+    );
+}
+
+#[test]
+fn multi_tactics_two_prong_splits_fast_flank_wing_to_secondary_target() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::vera_commander::view::Remembered;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [General]\nBuildRefinery=GAREFN\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Weapon]\nDamage=60\nROF=40\nRange=6\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [MTNK]\nStrength=400\nCost=1200\nSpeed=7\nPrimary=Weapon\n\
+         [BuildingTypes]\n0=GAREFN\n1=GAPOWR\n\
+         [GAREFN]\nStrength=1000\nCost=2000\nRefinery=yes\n\
+         [GAPOWR]\nStrength=600\nCost=800\nPower=200\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 8, 64);
+    sim.intern_rule_type_ids(&rules);
+    let profiles = Profiles::new(&sim.interner, &rules);
+    let mtnk = sim.interner.get("MTNK").unwrap();
+    let refn = sim.interner.get("GAREFN").unwrap();
+    let powr = sim.interner.get("GAPOWR").unwrap();
+    let enemy = sim.interner.intern("Enemy");
+
+    let tanks: Vec<Own> = (1..=12u64)
+        .map(|id| Own {
+            type_id: mtnk,
+            kind: Kind::Vehicle,
+            hp: 400,
+            category: EntityCategory::Unit,
+            ..engineer_at(id, (10, 10))
+        })
+        .collect();
+    let tank_refs: Vec<&Own> = tanks.iter().collect();
+    let mut memory = Memory::default();
+    memory.objects.insert(
+        900,
+        Remembered {
+            owner: enemy,
+            type_id: powr,
+            cell: (50, 10),
+            hp: 600,
+            seen: 100,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    memory.objects.insert(
+        901,
+        Remembered {
+            owner: enemy,
+            type_id: refn,
+            cell: (50, 40),
+            hp: 1000,
+            seen: 100,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    let buildings = vec![(900u64, (50, 10), powr), (901u64, (50, 40), refn)];
+    let mut state = ArmyState {
+        mode: Mode::Advance,
+        target: Some(900),
+        target_cell: (50, 10),
+        rally: (10, 10),
+        wave: (1..=12u64).collect(),
+        ..ArmyState::default()
+    };
+    let tuning = BrainTuning {
+        multi_tactics: true,
+        min_attack_value: 6000,
+        ..BrainTuning::default()
+    };
+    let view = huts_view(1200, tanks.clone(), Vec::new());
+    let mut orders = Orders::new(view.owner, 1200, 1200);
+    let mut log = Vec::new();
+    let taken = tactics::manage_flank_wing(
+        &sim,
+        &rules,
+        &view,
+        &memory,
+        &profiles,
+        &tuning,
+        None,
+        &mut state,
+        &mut orders,
+        &tank_refs,
+        &buildings,
+        &mut log,
+    );
+    assert!(
+        (3..=6).contains(&taken.len()),
+        "flank wing must split 3..=6 cohesive fast units, got {}",
+        taken.len()
+    );
+    let wing = state.flank_wing.as_ref().expect("flank wing created");
+    assert_eq!(wing.target, 901, "flank wing should target secondary outer refinery");
+    assert!(
+        state.wave.len() >= 6,
+        "main wave must remain strong after splitting flank wing"
+    );
+
+    // If the wing drops to 1 survivor, it cleans up and returns instead of trickling 1-by-1.
+    let survivor: Vec<&Own> = tanks.iter().filter(|u| u.id == taken[0]).collect();
+    let mut orders2 = Orders::new(view.owner, 1230, 1230);
+    let taken2 = tactics::manage_flank_wing(
+        &sim,
+        &rules,
+        &huts_view(1230, survivor.iter().copied().cloned().collect(), Vec::new()),
+        &memory,
+        &profiles,
+        &tuning,
+        None,
+        &mut state,
+        &mut orders2,
+        &survivor,
+        &buildings,
+        &mut log,
+    );
+    assert!(taken2.is_empty());
+    assert!(state.flank_wing.is_none());
+    assert!(state.flank_cooldown_until > 1230);
+}
+
+#[test]
+fn multi_tactics_siege_chopper_deploys_at_standoff_and_undeploys_on_retreat() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Gun]\nDamage=30\nROF=40\nRange=6\nWarhead=AP\nProjectile=SHELL\n\
+         [Arty]\nDamage=90\nROF=100\nRange=12\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [VehicleTypes]\n0=SCHP\n\
+         [SCHP]\nStrength=300\nCost=1100\nSpeed=12\nConsideredAircraft=yes\nIsSimpleDeployer=yes\nDeployFire=yes\nPrimary=Gun\nSecondary=Arty\n\
+         [BuildingTypes]\n0=ATESLA\n\
+         [ATESLA]\nStrength=600\nCost=1500\nIsBaseDefense=yes\nPrimary=Gun\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 8, 40);
+    sim.intern_rule_type_ids(&rules);
+    let profiles = Profiles::new(&sim.interner, &rules);
+    let schp = sim.interner.get("SCHP").unwrap();
+    let tesla = sim.interner.get("ATESLA").unwrap();
+    let enemy = sim.interner.intern("Enemy");
+
+    let profile = profiles.get(schp).unwrap();
+    assert!(profile.simple_deployer);
+    assert_eq!(profile.deployed_range, 12);
+
+    let chopper = Own {
+        type_id: schp,
+        kind: Kind::Air,
+        hp: 300,
+        category: EntityCategory::Unit,
+        deployed: false,
+        ..engineer_at(1, (10, 10))
+    };
+    let defense = Seen {
+        id: 500,
+        owner: enemy,
+        type_id: tesla,
+        kind: Kind::Defense,
+        cell: (20, 10),
+        hp: 600,
+        on_bridge: false,
+        cargo: Vec::new(),
+    };
+    let mut state = ArmyState {
+        mode: Mode::Advance,
+        ..ArmyState::default()
+    };
+    let tuning = BrainTuning {
+        multi_tactics: true,
+        ..BrainTuning::default()
+    };
+    let mut view = huts_view(500, vec![chopper.clone()], Vec::new());
+    view.seen.push(defense);
+    let mut orders = Orders::new(view.owner, 500, 500);
+    tactics::manage_siege_choppers(
+        &sim,
+        &view,
+        &profiles,
+        &tuning,
+        &mut state,
+        &mut orders,
+        &mut Vec::new(),
+    );
+    let deployed_cmd = orders
+        .groups
+        .iter()
+        .flatten()
+        .any(|env| matches!(env.payload, Command::DeployMcv { entity_id: 1 }));
+    assert!(
+        deployed_cmd,
+        "undeployed Siege Chopper over clear land within artillery range must deploy"
+    );
+
+    // On Retreat, a deployed Siege Chopper must pack back up.
+    state.mode = Mode::Retreat;
+    let mut deployed_chopper = chopper;
+    deployed_chopper.deployed = true;
+    let view_retreat = huts_view(620, vec![deployed_chopper], Vec::new());
+    let mut orders_retreat = Orders::new(view_retreat.owner, 620, 620);
+    tactics::manage_siege_choppers(
+        &sim,
+        &view_retreat,
+        &profiles,
+        &tuning,
+        &mut state,
+        &mut orders_retreat,
+        &mut Vec::new(),
+    );
+    let undeploy_cmd = orders_retreat
+        .groups
+        .iter()
+        .flatten()
+        .any(|env| matches!(env.payload, Command::DeployMcv { entity_id: 1 }));
+    assert!(
+        undeploy_cmd,
+        "deployed Siege Chopper must undeploy on Retreat"
+    );
+}
+
+#[test]
+fn multi_tactics_floating_disc_drains_safe_power_plant_and_skips_heavy_aa() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::vera_commander::view::Remembered;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [DiskLaser]\nDamage=90\nROF=80\nRange=7\nWarhead=AP\nProjectile=SHELL\n\
+         [DiskDrain]\nDamage=1\nROF=50\nRange=2\nWarhead=AP\nProjectile=SHELL\nDrainWeapon=yes\n\
+         [AA]\nDamage=200\nROF=10\nRange=10\nWarhead=AP\nProjectile=AAPROJ\n\
+         [SHELL]\nAG=yes\n\
+         [AAPROJ]\nAA=yes\nAG=no\n\
+         [VehicleTypes]\n0=DISK\n\
+         [DISK]\nStrength=600\nCost=1750\nSpeed=15\nConsideredAircraft=yes\nPrimary=DiskLaser\nSecondary=DiskDrain\n\
+         [BuildingTypes]\n0=GAPOWR\n1=NASAM\n\
+         [GAPOWR]\nStrength=600\nCost=800\nPower=200\n\
+         [NASAM]\nStrength=600\nCost=1000\nIsBaseDefense=yes\nPrimary=AA\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 8, 40);
+    sim.intern_rule_type_ids(&rules);
+    let profiles = Profiles::new(&sim.interner, &rules);
+    let disk = sim.interner.get("DISK").unwrap();
+    let powr = sim.interner.get("GAPOWR").unwrap();
+    let sam = sim.interner.get("NASAM").unwrap();
+    let enemy = sim.interner.intern("Enemy");
+
+    assert!(profiles.get(disk).unwrap().drains_buildings);
+    let discs: Vec<Own> = (1..=2u64)
+        .map(|id| Own {
+            type_id: disk,
+            kind: Kind::Air,
+            hp: 600,
+            category: EntityCategory::Unit,
+            ..engineer_at(id, (10, 10))
+        })
+        .collect();
+    let disc_refs: Vec<&Own> = discs.iter().collect();
+    let mut memory = Memory::default();
+    // Safe power plant at (22, 10)
+    memory.objects.insert(
+        700,
+        Remembered {
+            owner: enemy,
+            type_id: powr,
+            cell: (22, 10),
+            hp: 600,
+            seen: 100,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    // Heavily AA-defended power plant at (22, 30)
+    memory.objects.insert(
+        701,
+        Remembered {
+            owner: enemy,
+            type_id: powr,
+            cell: (22, 30),
+            hp: 600,
+            seen: 100,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    for aa_id in 800..806u64 {
+        memory.objects.insert(
+            aa_id,
+            Remembered {
+                owner: enemy,
+                type_id: sam,
+                cell: (22, 30),
+                hp: 600,
+                seen: 100,
+                building: true,
+                lost: false,
+                cargo: Vec::new(),
+            },
+        );
+    }
+    let buildings = vec![(700u64, (22, 10), powr), (701u64, (22, 30), powr)];
+    let mut view = huts_view(300, discs.clone(), Vec::new());
+    view.seen.push(Seen {
+        id: 700,
+        owner: enemy,
+        type_id: powr,
+        kind: Kind::Building,
+        cell: (22, 10),
+        hp: 600,
+        on_bridge: false,
+        cargo: Vec::new(),
+    });
+    let mut state = ArmyState::default();
+    let tuning = BrainTuning {
+        multi_tactics: true,
+        ..BrainTuning::default()
+    };
+    let mut orders = Orders::new(view.owner, 300, 300);
+    let assigned = tactics::manage_drain_fliers(
+        &sim,
+        &view,
+        &memory,
+        &profiles,
+        &tuning,
+        None,
+        &mut state,
+        &mut orders,
+        &disc_refs,
+        &buildings,
+        &mut Vec::new(),
+    );
+    assert_eq!(assigned.len(), 2);
+    assert!(
+        orders
+            .groups
+            .iter()
+            .flatten()
+            .any(|env| matches!(env.payload, Command::Attack { target_id: 700, .. })),
+        "Floating Discs must attack the AA-safe Power Plant"
+    );
+
+    // If ONLY the AA-heavy Power Plant exists, discs refuse the suicide drain.
+    memory.objects.remove(&700);
+    let mut orders_aa = Orders::new(view.owner, 330, 330);
+    let assigned_aa = tactics::manage_drain_fliers(
+        &sim,
+        &view,
+        &memory,
+        &profiles,
+        &tuning,
+        None,
+        &mut state,
+        &mut orders_aa,
+        &disc_refs,
+        &[(701u64, (22, 30), powr)],
+        &mut Vec::new(),
+    );
+    assert!(
+        assigned_aa.is_empty(),
+        "Floating Discs must refuse power plant covered by overwhelming AA"
+    );
+}
+
+#[test]
+fn multi_tactics_spy_disguises_then_infiltrates_and_c4_sabotages_building() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Warheads]\n0=AP\n1=Snap\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Snap]\nVerses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\nMakesDisguise=yes\n\
+         [MakeupKit]\nDamage=1\nROF=100\nRange=-2\nWarhead=Snap\nProjectile=SHELL\n\
+         [Pistols]\nDamage=100\nROF=20\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [InfantryTypes]\n0=SPY\n1=E1\n2=DOG\n3=TANY\n\
+         [SPY]\nStrength=100\nCost=1000\nSpeed=4\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\nPermaDisguise=yes\nPrimary=MakeupKit\n\
+         [E1]\nStrength=100\nCost=200\nSpeed=4\nPrimary=Pistols\n\
+         [DOG]\nStrength=100\nCost=200\nSpeed=8\nDetectDisguise=yes\nPrimary=Pistols\n\
+         [TANY]\nStrength=200\nCost=1500\nSpeed=6\nC4=yes\nPrimary=Pistols\n\
+         [BuildingTypes]\n0=GAPOWR\n\
+         [GAPOWR]\nStrength=600\nCost=800\nPower=200\nSpyable=yes\nCanC4=yes\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 8, 40);
+    sim.intern_rule_type_ids(&rules);
+    let profiles = Profiles::new(&sim.interner, &rules);
+    let spy_ty = sim.interner.get("SPY").unwrap();
+    let e1_ty = sim.interner.get("E1").unwrap();
+    let dog_ty = sim.interner.get("DOG").unwrap();
+    let tany_ty = sim.interner.get("TANY").unwrap();
+    let powr_ty = sim.interner.get("GAPOWR").unwrap();
+    let enemy = sim.interner.intern("Enemy");
+
+    assert!(profiles.get(spy_ty).unwrap().spy);
+    assert_eq!(profiles.get(spy_ty).unwrap().kind, Kind::Other);
+    assert!(profiles.get(tany_ty).unwrap().c4);
+    assert!(profiles.get(powr_ty).unwrap().spyable);
+    assert!(profiles.get(powr_ty).unwrap().can_c4);
+    assert!(profiles.get(dog_ty).unwrap().detect_disguise);
+
+    let spy_raw = Own {
+        type_id: spy_ty,
+        kind: Kind::Other,
+        hp: 100,
+        category: EntityCategory::Infantry,
+        disguised_as_enemy: false,
+        ..engineer_at(10, (8, 8))
+    };
+    let enemy_inf = Seen {
+        id: 200,
+        owner: enemy,
+        type_id: e1_ty,
+        kind: Kind::Infantry,
+        cell: (25, 25),
+        hp: 100,
+        on_bridge: false,
+        cargo: Vec::new(),
+    };
+    let enemy_powr = Seen {
+        id: 300,
+        owner: enemy,
+        type_id: powr_ty,
+        kind: Kind::Building,
+        cell: (25, 10),
+        hp: 600,
+        on_bridge: false,
+        cargo: Vec::new(),
+    };
+    let buildings = vec![(300u64, (25, 10), powr_ty)];
+    let tuning = BrainTuning {
+        multi_tactics: true,
+        ..BrainTuning::default()
+    };
+    let mut state = ArmyState {
+        mode: Mode::Advance,
+        rally: (8, 8),
+        ..ArmyState::default()
+    };
+
+    // Undisguised Spy must disguise as visible enemy infantry first (Attack).
+    let mut view1 = huts_view(400, vec![spy_raw.clone()], Vec::new());
+    view1.seen.push(enemy_inf);
+    let mut orders1 = Orders::new(view1.owner, 400, 400);
+    tactics::manage_spies(
+        &sim,
+        &rules,
+        &view1,
+        &Memory::default(),
+        &profiles,
+        &tuning,
+        &mut state,
+        &mut orders1,
+        &buildings,
+        &mut Vec::new(),
+    );
+    assert!(
+        orders1.groups.iter().flatten().any(|env| matches!(
+            env.payload,
+            Command::Attack {
+                attacker_id: 10,
+                target_id: 200
+            }
+        )),
+        "undisguised Spy must disguise as visible enemy infantry first"
+    );
+
+    // Disguised Spy with no detector near target must infiltrate via CaptureBuilding.
+    let mut spy_disguised = spy_raw;
+    spy_disguised.disguised_as_enemy = true;
+    let view2 = huts_view(430, vec![spy_disguised.clone()], Vec::new());
+    let mut orders2 = Orders::new(view2.owner, 430, 430);
+    tactics::manage_spies(
+        &sim,
+        &rules,
+        &view2,
+        &Memory::default(),
+        &profiles,
+        &tuning,
+        &mut state,
+        &mut orders2,
+        &buildings,
+        &mut Vec::new(),
+    );
+    assert!(
+        orders2.groups.iter().flatten().any(|env| matches!(
+            env.payload,
+            Command::CaptureBuilding {
+                engineer_id: 10,
+                target_building_id: 300
+            }
+        )),
+        "disguised Spy must infiltrate spyable enemy Power Plant"
+    );
+
+    // Disguised Spy with an Attack Dog camping right beside the Power Plant must NOT walk in.
+    let mut view3 = huts_view(460, vec![spy_disguised], Vec::new());
+    view3.seen.push(Seen {
+        id: 201,
+        owner: enemy,
+        type_id: dog_ty,
+        kind: Kind::Infantry,
+        cell: (25, 12),
+        hp: 100,
+        on_bridge: false,
+        cargo: Vec::new(),
+    });
+    let mut orders3 = Orders::new(view3.owner, 460, 460);
+    tactics::manage_spies(
+        &sim,
+        &rules,
+        &view3,
+        &Memory::default(),
+        &profiles,
+        &tuning,
+        &mut state,
+        &mut orders3,
+        &buildings,
+        &mut Vec::new(),
+    );
+    assert!(
+        !orders3
+            .groups
+            .iter()
+            .flatten()
+            .any(|env| matches!(env.payload, Command::CaptureBuilding { .. })),
+        "Spy must hold off when a disguise detector camps beside the target"
+    );
+
+    // C4 commando adjacent to CanC4 building during Advance emits PlantC4.
+    let tanya = Own {
+        type_id: tany_ty,
+        kind: Kind::Infantry,
+        hp: 200,
+        category: EntityCategory::Infantry,
+        ..engineer_at(20, (22, 10))
+    };
+    let mut view4 = huts_view(500, vec![tanya.clone()], Vec::new());
+    view4.seen.push(enemy_powr);
+    let mut orders4 = Orders::new(view4.owner, 500, 500);
+    tactics::manage_c4(
+        &sim,
+        &rules,
+        &view4,
+        &profiles,
+        &tuning,
+        &mut state,
+        &mut orders4,
+        &[&tanya],
+        &mut Vec::new(),
+    );
+    assert!(
+        orders4.groups.iter().flatten().any(|env| matches!(
+            env.payload,
+            Command::PlantC4 {
+                attacker_id: 20,
+                target_building_id: 300
+            }
+        )),
+        "C4 commando must plant C4 on adjacent CanC4 enemy building"
     );
 }

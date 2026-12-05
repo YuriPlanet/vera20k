@@ -86,6 +86,8 @@ fn refinery(interner: &StringInterner, id: u64, cell: (u16, u16)) -> Own {
         cargo: Vec::new(),
         docked: false,
         deployed: false,
+        disguised_as_enemy: false,
+        invulnerable: false,
     }
 }
 

@@ -169,7 +169,7 @@ impl Simulation {
                 if let Some(house) = self.houses.get_mut(&owner) {
                     house.ai_production_mut().allow_naval();
                 }
-                self.forgive_failed_sites(rules, owner, tuning.smart_macro);
+                self.forgive_failed_sites(rules, owner, tuning.smart_macro, tuning.multi_tactics);
             }
             let Some(house) = self.houses.get_mut(&owner) else {
                 continue;
@@ -198,7 +198,7 @@ impl Simulation {
                 *saved = state;
             }
             if production && forgive {
-                self.forgive_failed_sites(rules, owner, tuning.smart_macro);
+                self.forgive_failed_sites(rules, owner, tuning.smart_macro, tuning.multi_tactics);
             }
             if production && let Some(wanted) = wanted {
                 self.move_building_ahead(rules, owner, wanted);
@@ -211,9 +211,16 @@ impl Simulation {
     }
 
     /// `owner`'s unbuilt refineries, naval yards, radars and battle labs (plus
-    /// war factories and economy multipliers under `SmartMacro=`) that failed to
-    /// find a site `FAILED_SITES` times start counting again.
-    fn forgive_failed_sites(&mut self, rules: &RuleSet, owner: InternedId, smart_macro: bool) {
+    /// war factories and economy multipliers under `SmartMacro=`, and tactical
+    /// superweapons/airfields under `MultiTactics=`) that failed to find a site
+    /// `FAILED_SITES` times start counting again.
+    fn forgive_failed_sites(
+        &mut self,
+        rules: &RuleSet,
+        owner: InternedId,
+        smart_macro: bool,
+        multi_tactics: bool,
+    ) {
         let mut wanted: Vec<i32> = [
             &rules.build_refinery_types,
             &rules.shipyard_types,
@@ -235,6 +242,20 @@ impl Simulation {
                 if let Some(ty) = rules
                     .object_in_category(crate::rules::object_type::ObjectCategory::Building, id)
                     && (ty.ore_purifier || ty.factory_plant)
+                {
+                    wanted.push(ty.base_plan_type_index);
+                }
+            }
+        }
+        if multi_tactics {
+            for id in rules.type_array_ids(crate::rules::object_type::ObjectCategory::Building) {
+                let Some(ty) = rules
+                    .object_in_category(crate::rules::object_type::ObjectCategory::Building, id)
+                else {
+                    continue;
+                };
+                if is_tactical_superweapon_building(rules, ty)
+                    || ty.factory_type() == Some(crate::rules::object_type::FactoryType::AircraftType)
                 {
                     wanted.push(ty.base_plan_type_index);
                 }
@@ -542,6 +563,39 @@ fn think(
                 money,
                 own_army_value,
             ));
+    let (_, enemy_defenses_seen) = view.known_enemy(&state.memory, profiles);
+    let siege_pressure = tuning.multi_tactics
+        && (enemy_defenses_seen.value >= 3000
+            || !state.army.stalled.is_empty()
+            || state.army.doubt > 0
+            || state.army.distrust >= 20);
+    let has_live_spy = view.own.iter().any(|object| {
+        !object.in_team
+            && profiles
+                .get(object.type_id)
+                .is_some_and(|profile| profile.spy)
+    });
+    let has_known_spyable = state.memory.objects.values().any(|object| {
+        object.building
+            && profiles
+                .get(object.type_id)
+                .is_some_and(|profile| profile.spyable)
+    });
+    let wants_spy = tuning.multi_tactics
+        && !tuning.turtle
+        && factories.barracks > 0
+        && land_reach
+        && frame >= state.army.spy_cooldown_until
+        && own_army_value >= 5000
+        && money >= 1500
+        && !has_live_spy
+        && has_known_spyable
+        && !module_claims(
+            &sim.houses,
+            &sim.ext_modules,
+            owner,
+            vera20k_wasm_ext::DOMAIN_ABILITIES,
+        );
     let situation = production::Situation {
         enemy: planned.whole,
         enemy_units: planned.units,
@@ -573,6 +627,8 @@ fn think(
         repair_carrier,
         lift_wanted: state.army.lift_wanted,
         balance: tuning.balance_fronts,
+        siege_pressure,
+        wants_spy,
     };
     // More refineries as the match goes on, what an island base needs, and
     // a radar, battle lab and economy multipliers once the base has its
@@ -684,9 +740,24 @@ fn think(
             None
         }
     };
+    let wants_tactical_buildings = tuning.multi_tactics
+        && wants_lab
+        && factories.war_factories > 0
+        && econ_ready
+        && own_army_value >= 8000
+        && (money >= 2500 || frame >= 15000);
     let tech = || {
         if wants_radar {
-            wanted_building(sim, rules, &view, !land_reach, wants_lab, tuning.smart_macro)
+            wanted_building(
+                sim,
+                rules,
+                &view,
+                !land_reach,
+                wants_lab,
+                tuning.smart_macro,
+                wants_tactical_buildings,
+                factories.airfields,
+            )
         } else {
             None
         }
@@ -909,10 +980,31 @@ fn wanted_from(
     production::buildable(sim, rules, view.owner, building).then_some(building.base_plan_type_index)
 }
 
+fn is_tactical_superweapon_building(
+    rules: &RuleSet,
+    building: &crate::rules::object_type::ObjectType,
+) -> bool {
+    building
+        .super_weapon
+        .as_deref()
+        .and_then(|name| rules.super_weapon(name))
+        .is_some_and(|sw| {
+            matches!(
+                sw.kind,
+                crate::rules::superweapon_type::SuperWeaponKind::IronCurtain
+                    | crate::rules::superweapon_type::SuperWeaponKind::ChronoSphere
+            )
+        })
+}
+
 /// The next of a naval yard (where `naval`), a radar and a battle lab
 /// (where `lab`) the house lacks, while its player could build it; none
 /// once it lacks one it cannot build yet. A building that twice found no
 /// place to stand, or a naval one the house may not build, is passed over.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "base tech priority inputs, kept explicit"
+)]
 fn wanted_building(
     sim: &Simulation,
     rules: &RuleSet,
@@ -920,6 +1012,8 @@ fn wanted_building(
     naval: bool,
     lab: bool,
     smart_macro: bool,
+    tactical_buildings: bool,
+    airfields: i32,
 ) -> Option<i32> {
     let house = sim.houses.get(&view.owner)?;
     let country = sim.interner.resolve(house.house_type_id());
@@ -990,6 +1084,68 @@ fn wanted_building(
             }
             if production::buildable(sim, rules, view.owner, building) {
                 return Some(index);
+            }
+        }
+    }
+    if tactical_buildings {
+        if super_weapons {
+            for id in rules.type_array_ids(crate::rules::object_type::ObjectCategory::Building) {
+                let Some(building) = rules.object_in_category(
+                    crate::rules::object_type::ObjectCategory::Building,
+                    id,
+                ) else {
+                    continue;
+                };
+                if !is_tactical_superweapon_building(rules, building) {
+                    continue;
+                }
+                let owned = view.own.iter().any(|object| {
+                    sim.interner
+                        .resolve(object.type_id)
+                        .eq_ignore_ascii_case(&building.id)
+                });
+                if owned {
+                    continue;
+                }
+                let index = building.base_plan_type_index;
+                let failed = house
+                    .base_plan()
+                    .nodes()
+                    .iter()
+                    .any(|node| node.type_or_control == index && node.retry_count >= FAILED_SITES);
+                if failed || (building.naval && !house.ai_production().naval_allowed()) {
+                    continue;
+                }
+                if production::buildable(sim, rules, view.owner, building) {
+                    return Some(index);
+                }
+            }
+        }
+        if airfields == 0 {
+            for id in rules.type_array_ids(crate::rules::object_type::ObjectCategory::Building) {
+                let Some(building) = rules.object_in_category(
+                    crate::rules::object_type::ObjectCategory::Building,
+                    id,
+                ) else {
+                    continue;
+                };
+                if building.factory_type()
+                    != Some(crate::rules::object_type::FactoryType::AircraftType)
+                {
+                    continue;
+                }
+                let index = building.base_plan_type_index;
+                let failed = house
+                    .base_plan()
+                    .nodes()
+                    .iter()
+                    .any(|node| node.type_or_control == index && node.retry_count >= FAILED_SITES);
+                if failed || (building.naval && !house.ai_production().naval_allowed()) {
+                    continue;
+                }
+                if production::buildable(sim, rules, view.owner, building) {
+                    return Some(index);
+                }
             }
         }
     }

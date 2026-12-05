@@ -297,6 +297,20 @@ The commander reevaluates its next actions every `ThinkFrames=` frames.
   bridge still standing. `AirDrops=` has its Nighthawks drop infantry by enemy
   buildings, and `DropLessons=` has it shun a landing where a drop failed; drops
   are off, since in matches between VERA AIs they cost more than they won.
+- **Coordinates multi-tactic play (`MultiTactics=`).** During large advances it
+  splits a fast 3–6 unit flanking wing onto an outer secondary target away from
+  the main front and varies main-army flanking routes even with `Routes=yes`;
+  against heavy defenses or stalled pushes it shifts production toward long-range
+  siege units, deploys Siege Choppers into artillery mode over clear land,
+  focuses defenses/power plants at standoff range, sends Floating Discs to drain
+  enemy Power Plants or Refineries away from heavy anti-air, synchronizes
+  airstrikes onto the primary attack point, and routes harvester hunters around
+  known defenses. When superweapons are enabled it actively fires Iron Curtain
+  (shielding advancing armored spearheads or threatened key buildings, never
+  hitting friendly infantry) and Chronosphere (sinking enemy armor clusters into
+  water or warping friendly armored strike groups onto clear backdoor landing
+  zones). For Allies it also disguises and infiltrates a Spy around enemy
+  detectors and orders `C4=` commandos to sabotage adjacent buildings.
 - **Varies its play.** Where two choices are about as good (the target, the
   way there, when to set out, where to gather, which unit to build), it rolls
   between them with the match's own random numbers, so the same match
@@ -398,8 +412,9 @@ All eight undecided games against the previous VERA AI were played as Yuri.
 - `src/sim/vera_commander/`: Brutal VERA AI's commander. `view.rs` gathers what
   the house sees, `model.rs` weighs forces (`Profile`, `Force`, `ratio`),
   `production.rs` chooses what to build, `army.rs` (with `army/strikes.rs`,
-  `army/bridges.rs`, `army/transports.rs`, and `army/expand.rs`) leads the
-  army, fliers, ships, engineers and MCV expansion/coastal relocation,
+  `army/bridges.rs`, `army/transports.rs`, `army/scouting.rs`, `army/expand.rs`,
+  `army/tactics.rs`, and `army/superweapons.rs`) leads the
+  army, fliers, ships, engineers, superweapons, spies, and MCV expansion/coastal relocation,
   `groups.rs` follows the enemy groups it sees and leads its hunts, and
   `mod.rs` runs each think and keeps its `CommanderState` in the house, so a
   save keeps it. `BrainTuning` in `vera_ai.rs` reads `[VeraAIBrain]`.
