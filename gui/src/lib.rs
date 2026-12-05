@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 //! A retained-mode, game-agnostic GUI (docs/en/gui-library-api.md).
 //!
 //! The host owns the window, the GPU and the game; this crate owns the node

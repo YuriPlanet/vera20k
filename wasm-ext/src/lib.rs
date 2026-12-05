@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 //! The sandbox for Wasm extension modules ([RFC 0001](../../docs/en/rfcs/0001-wasm-extension-modules.md)).
 //!
 //! A simulation module (`rules.wasm`) is checked, compiled and called under

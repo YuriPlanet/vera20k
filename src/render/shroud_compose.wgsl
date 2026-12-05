@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Tactical A composition into the shared R8 plane: the cell loop
 // (6D7312..6D7532 -> 4801F0 -> 47EFE0 copy / 47F250 fog blend) and then
 // AlphaShapeClass::DrawAll_NoMask 421350. Integer math only; the plane holds
