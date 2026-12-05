@@ -1176,6 +1176,27 @@ fn shrouded_shp_draw_drops_custom_tint() {
         0,
         "native clears the whole word after the Phobos hook"
     );
+
+    let building = GameEntity::test_default_of_category(
+        2,
+        "GAPOWR",
+        "Americans",
+        10,
+        10,
+        EntityCategory::Structure,
+    );
+    let mut building_record = ObjectRecord::of_test(&building);
+    building_record.set_module_tint_for_test(Some(([255, 0, 0], 1.0)));
+    assert_ne!(
+        shp_colour_word(&building_record, &sim, &rules, || false),
+        0,
+        "the Structure branch must also expose its custom tint before shroud"
+    );
+    assert_eq!(
+        shp_colour_word(&building_record, &sim, &rules, || true),
+        0,
+        "the Structure branch drops the custom tint while shrouded"
+    );
 }
 
 /// Ordinary Jumpjet and aircraft draws take the Phobos level-light hooks, not
