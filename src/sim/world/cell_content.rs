@@ -16,6 +16,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawPlanes;
 use crate::sim::overlay_grid::OverlayCell;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -121,6 +122,92 @@ pub(crate) fn cell_overlay(
 }
 
 impl Simulation {
+    const STRUCTURAL_OCCUPATION_BITS: u8 = 0xA0;
+    /// The infantry sub-cell bits: `0x01`, `0x02`, `0x04`, `0x08` and `0x10`.
+    const INFANTRY_OCCUPATION_BITS: u8 = 0x1F;
+
+    /// The bits this plane may drop: none while any content member holds the
+    /// cell, otherwise vehicles and buildings, plus the infantry sub-cells when
+    /// the plane records the Infantry that wrote them.
+    ///
+    /// The owner is one slot per plane (`RawCellOccupation::write` overwrites
+    /// it), so the infantry half is a heuristic, not a per-bit proof: a plane
+    /// that mixed an anim's MakeInfantry reservation (`None`) with a real
+    /// Infantry owner reads as owned and loses the anim's bits with the stale
+    /// one's. That errs towards the anim, which re-marks on its next frame, and
+    /// it is the only signal the byte carries.
+    pub(crate) fn orphan_mask(bits: u8, owned: bool, occupied: bool) -> u8 {
+        if occupied {
+            return 0;
+        }
+        let structural = bits & Self::STRUCTURAL_OCCUPATION_BITS;
+        let infantry = if owned {
+            bits & Self::INFANTRY_OCCUPATION_BITS
+        } else {
+            0
+        };
+        structural | infantry
+    }
+
+    /// VERA: a raw occupation byte is a derived fact, so a plane may never claim
+    /// an occupant the cell's content list does not hold. Native keeps the two
+    /// as independent writes and several paths leave them apart for good - the
+    /// invisible "air wall" that refuses vehicles and building placement while
+    /// nothing stands there. Clearing orphans once per frame, after every
+    /// object turn, keeps the invariant without each path remembering it.
+    /// VERA-only by design: the wall is a defect, not behaviour.
+    ///
+    /// Deliberately conservative, because the byte and the lists do not agree
+    /// on which plane they mean (`raw_occupation_plane` picks by Z,
+    /// `cell_list_layer_for_entity` by `on_bridge`):
+    ///
+    /// * A member on **either** layer keeps the whole cell: a plane mismatch
+    ///   must never read as an orphan.
+    /// * `0x40`, a landed aircraft's ObjectClass mark, is never touched: an
+    ///   airborne object is no cell-list member either.
+    /// * The shared dummy cell lives beside the grid, not in it, so it is not
+    ///   swept here.
+    ///
+    /// The clear goes through [`RawCellOccupationGrid::write_occupant`], the
+    /// Unmark semantics that also resets the Infantry owner once the functional
+    /// sub-cells (`0x1C`) are clear - otherwise the entry could never be pruned
+    /// and an unoccupied cell would gain a second representation in the grid
+    /// and in the state hash.
+    pub(crate) fn reconcile_cell_occupation(&mut self) {
+        use MovementLayer as Layer;
+        let planes: Vec<((u16, u16), RawPlanes)> =
+            self.substrate.raw_cell_occupation.planes().collect();
+        let mut orphans: Vec<((u16, u16), Layer, u8)> = Vec::new();
+        for (cell, raw) in planes {
+            let occupied = self.cell_objects(cell, Layer::Ground).next().is_some()
+                || self.cell_objects(cell, Layer::Bridge).next().is_some();
+            let ground =
+                Self::orphan_mask(raw.ground, raw.ground_infantry_owner.is_some(), occupied);
+            let deck = Self::orphan_mask(raw.deck, raw.deck_infantry_owner.is_some(), occupied);
+            if ground != 0 {
+                orphans.push((cell, Layer::Ground, ground));
+            }
+            if deck != 0 {
+                orphans.push((cell, Layer::Bridge, deck));
+            }
+        }
+        for &((x, y), layer, bits) in &orphans {
+            self.substrate.raw_cell_occupation.write_occupant(
+                crate::sim::occupancy::RawCellKey::Real(x, y),
+                layer,
+                bits,
+                None,
+                false,
+            );
+        }
+        if let Some(&(cell, layer, bits)) = orphans.first() {
+            log::warn!(
+                "occupation: cleared {count} orphan plane(s) this frame, e.g. {cell:?} {layer:?} bit=0x{bits:02X}",
+                count = orphans.len()
+            );
+        }
+    }
+
     pub fn cell_objects(
         &self,
         cell: (u16, u16),

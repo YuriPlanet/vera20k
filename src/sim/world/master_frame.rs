@@ -416,6 +416,10 @@ impl Simulation {
                 clock.stamp(slot);
             }
         }
+        // Every object turn has run, so each mark and clear for this frame has
+        // landed. Clear the raw planes no content list explains (the "air
+        // wall") before the tail reads them.
+        self.reconcile_cell_occupation();
         let tail_result = self.run_late_region(inputs, &mut frame, None)?;
         if let Some(clock) = frame_clock.as_mut() {
             clock.stamp(crate::sim::frame_profile::phase::LATE_AI);

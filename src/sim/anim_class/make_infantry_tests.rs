@@ -420,3 +420,165 @@ fn a_make_infantry_anim_writes_owner_minus_one_on_a_real_or_dummy_cell() {
     assert_eq!(raw.bits_at(RawCellKey::Dummy, ground), 0x08);
     assert_eq!(raw.occupant_at(RawCellKey::Dummy, ground).1, None);
 }
+
+/// `AnimClass`'s MakeInfantry reservation writes a raw infantry sub-cell while
+/// no content list holds a member. The frame-end reconcile must leave it alone:
+/// an anim records no Infantry owner, which is what tells it apart from a stale
+/// infantry plane.
+#[test]
+fn make_infantry_reservation_survives_the_occupation_reconcile() {
+    let rules = runtime_rules(
+        "[GENDEATH]\nRate=900\nEnd=1\nLoopCount=1\nMakeInfantry=0\n",
+        &[("GENDEATH", 1)],
+    );
+    let mut sim = Simulation::new();
+    let type_id = sim.interner.intern("GENDEATH");
+    let mut descriptor = runtime_descriptor(type_id, 0);
+    descriptor.rx = 3;
+    descriptor.ry = 4;
+    descriptor.sub_x = SimFixed::from_num(192);
+    descriptor.sub_y = SimFixed::from_num(64);
+    let id = spawn_anim_object(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        descriptor,
+    )
+    .unwrap();
+    sim.visit_anim(
+        id,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    )
+    .unwrap();
+    assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(3, 4), 0x04);
+
+    sim.reconcile_cell_occupation();
+
+    assert_eq!(
+        sim.substrate.raw_cell_occupation.ground_bits(3, 4),
+        0x04,
+        "an anim's sub-cell reservation is not an orphan"
+    );
+}
+
+/// A vehicle plane that no content list explains is what an "air wall" is: the
+/// cell refuses vehicles and building placement while nothing stands there.
+#[test]
+fn an_orphan_vehicle_plane_is_cleared_by_the_reconcile() {
+    let mut sim = Simulation::new();
+    sim.substrate.raw_cell_occupation.mark_ground(5, 6, 0x20);
+    assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(5, 6), 0x20);
+
+    sim.reconcile_cell_occupation();
+
+    assert_eq!(
+        sim.substrate.raw_cell_occupation.ground_bits(5, 6),
+        0,
+        "a vehicle bit with no occupant is the air wall"
+    );
+}
+
+/// The reconcile's decision table, including every "must not clear" case the
+/// pass could silently regress into (which would make occupied cells passable).
+#[test]
+fn the_orphan_mask_keeps_every_claimed_occupant_it_cannot_explain() {
+    let mask = Simulation::orphan_mask;
+    // A member on either layer keeps the whole cell.
+    for bits in [0x20, 0x80, 0x04, 0x40, 0xFF] {
+        assert_eq!(mask(bits, true, true), 0, "occupied cell kept for {bits:#04X}");
+        assert_eq!(mask(bits, false, true), 0, "occupied cell kept for {bits:#04X}");
+    }
+    // Vehicles and buildings with no member: the air wall.
+    assert_eq!(mask(0x20, false, false), 0x20);
+    assert_eq!(mask(0x80, false, false), 0x80);
+    assert_eq!(mask(0xA0, false, false), 0xA0);
+    // A landed aircraft's mark is never touched.
+    assert_eq!(mask(0x40, false, false), 0);
+    assert_eq!(mask(0x40, true, false), 0);
+    assert_eq!(mask(0x60, false, false), 0x20, "vehicle yes, aircraft no");
+    // Infantry sub-cells: only with the Infantry that wrote them.
+    assert_eq!(mask(0x04, true, false), 0x04);
+    assert_eq!(mask(0x1F, true, false), 0x1F);
+    assert_eq!(mask(0x04, false, false), 0, "an anim's reservation stays");
+    assert_eq!(mask(0x10, false, false), 0);
+    // Every bit is either cleared or explicitly excluded (`0x40`).
+    for bits in 0..=0xFFu8 {
+        assert_eq!(
+            mask(bits, true, false) | 0x40,
+            bits | 0x40,
+            "no bit may survive unreported: {bits:#04X}"
+        );
+    }
+}
+
+/// Clearing an owned infantry plane must go through the Unmark semantics, or
+/// the owner stays behind and the cell keeps a second representation in the
+/// grid (and in the state hash) for good.
+#[test]
+fn a_cleared_infantry_plane_leaves_no_owner_behind() {
+    let mut sim = Simulation::new();
+    let owner = sim.interner.intern("Americans");
+    sim.substrate.raw_cell_occupation.write_occupant(
+        crate::sim::occupancy::RawCellKey::Real(7, 8),
+        crate::sim::movement::locomotor::MovementLayer::Ground,
+        0x04,
+        Some(owner),
+        true,
+    );
+    assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(7, 8), 0x04);
+
+    sim.reconcile_cell_occupation();
+
+    assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(7, 8), 0);
+    assert!(
+        !sim.substrate
+            .raw_cell_occupation
+            .planes()
+            .any(|(cell, _)| cell == (7, 8)),
+        "an unoccupied cell keeps its single representation: the entry is pruned"
+    );
+}
+
+/// End to end: the pass runs at the frame's settle point, from `master_frame`,
+/// so a plane left behind by any turn is gone by the time the frame ends.
+#[test]
+fn a_frame_clears_the_orphan_plane_it_was_handed() {
+    let rules = runtime_rules("[GENDEATH]\nRate=900\nEnd=1\nLoopCount=1\n", &[]);
+    let mut sim = Simulation::new();
+    sim.substrate.raw_cell_occupation.mark_ground(5, 6, 0x20);
+    assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(5, 6), 0x20);
+
+    sim.advance_app_frame(
+        &[],
+        &rules,
+        67,
+        crate::sim::world::TickLane::Ordinary,
+        &mut crate::sim::world::FrameEffects::default(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        sim.substrate.raw_cell_occupation.ground_bits(5, 6),
+        0,
+        "the frame's settle point runs the pass"
+    );
+}
