@@ -513,6 +513,9 @@ pub(crate) struct AoECollector {
     /// Whether Ares plays in this game, read once at the entry: the cells
     /// walked and the record limit must not change under the collector.
     ares: bool,
+    /// VERA improvement (`[General] CollapseIsolatedFences=`, default true):
+    /// post-destruction collapse of newly isolated crushable wall/fence posts.
+    collapse_isolated_fences: bool,
     /// [`crate::sim::scenario_session::ScenarioSession::truce_harvester_types`]:
     /// the `HarvesterUnit=` types while ScenarioFlags bit 0x800 is set.
     truce_harvesters: Vec<crate::sim::intern::InternedId>,
@@ -704,6 +707,7 @@ impl AoECollector {
             exact_impact,
             native_occupancy: native_occupancy.is_some(),
             ares: rules.ares(),
+            collapse_isolated_fences: rules.general.collapse_isolated_fences,
             truce_harvesters,
             result,
         })
@@ -767,6 +771,7 @@ impl AoECollector {
             self.base_damage,
             warhead,
             buildings,
+            self.collapse_isolated_fences,
             layer_context,
             cell_prelude,
             &mut self.result,
@@ -1062,6 +1067,7 @@ fn route_wall_before_cell_objects(
     raw_damage: i32,
     warhead: &WarheadType,
     buildings: Option<crate::sim::cell_kernel::WallBuildings<'_>>,
+    collapse_isolated_fences: bool,
     context: &mut AoELayerContext<'_>,
     cell_prelude: &mut Option<&mut dyn AoECellPrelude>,
     _result: &mut AoEDamageResult,
@@ -1100,6 +1106,7 @@ fn route_wall_before_cell_objects(
             routed_damage,
             rng,
             Some(&mut host),
+            collapse_isolated_fences,
         )
     };
     #[cfg(any(test, feature = "test-support"))]

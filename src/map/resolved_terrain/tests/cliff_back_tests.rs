@@ -248,6 +248,56 @@ fn gsi_04_04_normal_cliff_back_reclass_filter_includes_ice() {
 }
 
 #[test]
+fn recalc_land_decision_keeps_branch_order_and_lazy_cliff_probe() {
+    use crate::rules::terrain_rules::LandType;
+
+    let mut probes = 0;
+    let road = LandType::Road.as_index();
+    assert_eq!(
+        recalc_land_decision(0, Some(road), 0, || {
+            probes += 1;
+            true
+        }),
+        road,
+        "disabled CliffBack must not replace an early overlay's land"
+    );
+    assert_eq!(probes, 0, "a disabled reclass must not probe neighbours");
+
+    assert_eq!(
+        recalc_land_decision(0, Some(road), 2, || {
+            probes += 1;
+            true
+        }),
+        LandType::Rock.as_index(),
+        "an early overlay behind a cliff becomes Rock"
+    );
+    assert_eq!(probes, 1);
+
+    assert_eq!(
+        recalc_land_decision(0, None, 2, || {
+            probes += 1;
+            true
+        }),
+        LandType::Rock.as_index(),
+        "Clear terrain behind a cliff becomes Rock"
+    );
+    assert_eq!(probes, 2);
+
+    assert_eq!(
+        recalc_land_decision(0, None, 0, || {
+            probes += 1;
+            true
+        }),
+        LandType::Clear.as_index(),
+        "normal land keeps its TMP land when CliffBack is disabled"
+    );
+    assert_eq!(
+        probes, 2,
+        "normal disabled reclass must not probe neighbours"
+    );
+}
+
+#[test]
 fn destroyable_cliff_a_collapses_old_sparse_footprint_then_stamps_two_halves() {
     let mut cells = Vec::new();
     for ry in 0..4 {

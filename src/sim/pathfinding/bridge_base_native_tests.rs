@@ -48,12 +48,7 @@ fn native_bridge_base_edges_match_original_executable() {
             case["width"].as_u64().unwrap() as u16,
             Some(size),
         );
-        let actual: Vec<_> = buckets
-            .buckets
-            .iter()
-            .flatten()
-            .map(|&(a, b)| [a, b])
-            .collect();
+        let actual: Vec<_> = buckets.pairs().map(|(a, b)| [a, b]).collect();
         assert_eq!(serde_json::json!(actual), case["pairs"], "{}", case["name"]);
         let adjacency = buckets.into_adjacency(*zones.iter().max().unwrap());
         for pair in actual {

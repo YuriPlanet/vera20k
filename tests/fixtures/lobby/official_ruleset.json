@@ -1,13 +1,13 @@
 {
   "pin": {
     "version": "test-yr-1",
-    "source_sha256": "1368a80f1dba0d796124edfca9e3c9d302af1a01b6dac9db87f38ec26dd60326",
-    "byte_length": 339,
+    "source_sha256": "9c686eb5140368bace0862144024312d9724b768269491938d3f8ad534bd1cca",
+    "byte_length": 463,
     "files": [
       {
         "name": "rulesmd.ini",
-        "source_sha256": "ca2dae0cabb004b02de15f10dbcfeea2908f531a5655239c148076070da9f751",
-        "byte_length": 46
+        "source_sha256": "36ee004b1c16fe42f7e4dda4e880094b6c1ba4eacd0b73e46dd8a908d83df466",
+        "byte_length": 141
       },
       {
         "name": "artmd.ini",
@@ -27,5 +27,5 @@
       null
     ]
   },
-  "pack": "{\"version\":1,\"names\":[\"rulesmd.ini\",\"artmd.ini\",\"aimd.ini\",\"mpbattlemd.ini\",\"langrule.ini\"],\"roots\":[{\"file\":\"W1ZlaGljbGVUeXBlc10KMD1URVNUVEFOSwpbVEVTVFRBTktdCkNvc3Q9OTAwCg==\"},{\"file\":\"W1RFU1RUQU5LXQpWb3hlbD15ZXMK\"},{\"file\":\"W0FJXQpWYWx1ZT0xCg==\"},{\"file\":\"W0dlbmVyYWxdCk1heGltdW1DaGVlclJhdGU9MTIK\"},null],\"includes\":{},\"mod_rules\":false}"
+  "pack": "{\"version\":1,\"names\":[\"rulesmd.ini\",\"artmd.ini\",\"aimd.ini\",\"mpbattlemd.ini\",\"langrule.ini\"],\"roots\":[{\"file\":\"W1ZlaGljbGVUeXBlc10KMD1URVNUVEFOSwpbVEVTVFRBTktdCkNvc3Q9OTAwCltDb3VudHJpZXNdCjA9QW1lcmljYW5zCjE9RnJlbmNoCltBbWVyaWNhbnNdCk5hbWU9Rmlyc3Qgb2ZmaWNpYWwKW0ZyZW5jaF0KTmFtZT1TZWNvbmQgb2ZmaWNpYWwK\"},{\"file\":\"W1RFU1RUQU5LXQpWb3hlbD15ZXMK\"},{\"file\":\"W0FJXQpWYWx1ZT0xCg==\"},{\"file\":\"W0dlbmVyYWxdCk1heGltdW1DaGVlclJhdGU9MTIK\"},null],\"includes\":{},\"mod_rules\":false}"
 }
