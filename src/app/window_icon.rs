@@ -19,6 +19,10 @@ use winit::window::{Icon, WindowAttributes};
 const ICON_SOURCES: [&str; 2] = ["GAME.EXE", "RA2.EXE"];
 
 /// VERA's own artwork, the VERA Icon box's choice.
+///
+/// This VERA20K branding PNG is All Rights Reserved (not licensed under the
+/// GPLv3; see `LEGAL.md#vera20k-branding`). Forks and modified builds must
+/// remove or replace it before distributing.
 const VERA_ICON_PNG: &[u8] = include_bytes!("vera_icon.png");
 
 /// The window, taskbar and Dock icon: Red Alert 2's red star or VERA's artwork.

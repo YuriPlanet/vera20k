@@ -86,19 +86,48 @@ our servers. You may use them for free to play VERA20K, under these rules:
 - Don't cheat, and don't attack or overload the servers.
 - We may block any client, account or address that breaks these rules or this notice.
 
+## VERA20K branding
+
+VERA20K's own logos, emblems, icons, banners and splash artwork are **All Rights Reserved** and
+are **not** licensed under the GPLv3 (or CC BY-NC-SA 4.0). Copyright © 2026 Halvor Nikolai Rusten
+(and, for `src/app/vera_icon.png`, contributor jamesulip alongside VERA20K's brand artwork). This
+covers:
+
+- `src/app/title_bar_logo.png` and `src/app/title_bar_logo@2x.png` (macOS title-bar logo);
+- `src/app/vera_icon.png` (VERA desktop icon);
+- `android/vera-activity/src/main/res/mipmap-*/ic_launcher_vera*.png` (Android VERA launcher icons);
+- `android/vera-activity/src/main/res/drawable-nodpi/splash_hero.jpg` (Android splash hero image);
+- `docs/images/new-conscirpt-hero-image.png` and `docs/images/social-preview.jpg` (project banners);
+- any future VERA20K branding artwork placed in `art/branding/`.
+
+Without asking, you may:
+
+- keep these files in verbatim copies of this repository and in unchanged official VERA20K builds
+  shared free of charge;
+- display them in news, reviews, videos, streams, guides and mod pages that refer truthfully to
+  VERA20K.
+
+Unless Halvor Nikolai Rusten agrees in writing, you may not reuse, redistribute or modify VERA20K
+branding artwork in any fork, modified build, repack, commercial product, store listing, website
+or third-party service. **Forks and modified builds must remove or replace these branding files
+with their own artwork before distributing.**
+
 ## VERA20K's own art
 
-Art made for VERA20K, such as its own logo, music, sound effects and maps, goes in the `art/`
-folder. Unless a file there says otherwise, it is licensed under
-[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), not the GPLv3:
+Other original art made for VERA20K outside branding — such as original music, sound effects and
+maps — goes in the `art/` folder (outside `art/branding/`). Unless a file there says otherwise, it
+is licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), not the
+GPLv3:
 
 - You may share and change it in non-commercial projects if you credit the artist and VERA20K
   and share your changes under the same license.
 - You may not use it commercially, for example by selling it or anything that includes it.
 - It gives you no right to the VERA20K name or logo as trademarks.
 
-Art you contribute to that folder is licensed on the same terms. There is no such art yet: the
-current icon and screenshots show Electronic Arts' game art.
+Art you contribute to `art/` (outside `art/branding/`) is licensed on the same terms. The retail
+red-star app icon (`.github/release/icon.png`, `.github/release/windows/vera20k.ico` and Android's
+`ic_launcher_retail*.png`) and game screenshots show Electronic Arts' game art and are separate
+from VERA20K's own branding and art.
 
 ## Code from Ares
 

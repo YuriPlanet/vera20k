@@ -175,6 +175,8 @@ Red Alert 2: Yuri's Revenge. لا يوزّع المشروع ملف `gamemd.exe` 
 التجارية لـ Yuri's Revenge. الكود المصدري الخاص بـ VERA20K مرخّص بموجب [GPLv3](LICENSE-GPL) مع
 [شروط إضافية](LEGAL.md#additional-terms) حيثما تنطبق (راجع [LEGAL.md](LEGAL.md)). يضم المشروع
 أيضًا مكونات مفتوحة المصدر تابعة لأطراف ثالثة بموجب تراخيصها الخاصة، بما في ذلك المذكورة أدناه.
+تخضع شعارات VERA20K وأيقوناته وأعماله الفنية الخاصة بالهوية البصرية لنظام جميع الحقوق محفوظة
+(All Rights Reserved) وليست مرخّصة بموجب GPLv3 (راجع [LEGAL.md](LEGAL.md#vera20k-branding)).
 
 على اللاعبين توفير ملفات اللعبة من نسختهم الخاصة من Red Alert 2: Yuri's Revenge. تُعد
 Command & Conquer وRed Alert وYuri's Revenge علامات تجارية لشركة Electronic Arts Inc. تبقى ملفات النسخة

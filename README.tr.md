@@ -180,7 +180,9 @@ geliştirilen bağımsız bir Rust yeniden uygulamasıdır. `gamemd.exe` veya di
 Yuri's Revenge dosyalarını dağıtmaz. VERA20K'nin kaynak kodu, geçerli olduğu yerlerde
 [ek koşullarla](LEGAL.md#additional-terms) birlikte [GPLv3](LICENSE-GPL) altında lisanslanmıştır
 (bkz. [LEGAL.md](LEGAL.md)). Proje ayrıca, aşağıda belirtilenler dâhil olmak üzere, kendi
-lisanslarına tabi üçüncü taraf açık kaynaklı bileşenler de içerir.
+lisanslarına tabi üçüncü taraf açık kaynaklı bileşenler de içerir. VERA20K'nin kendi logoları,
+simgeleri ve marka görsellerinin tüm hakları saklıdır (All Rights Reserved) ve GPLv3 altında
+lisanslanmamıştır (bkz. [LEGAL.md](LEGAL.md#vera20k-branding)).
 
 Oyuncular Red Alert 2: Yuri's Revenge dosyalarını kendi oyun kopyalarından sağlar.
 Command & Conquer, Red Alert ve Yuri's Revenge, Electronic Arts Inc. şirketinin ticari markalarıdır.

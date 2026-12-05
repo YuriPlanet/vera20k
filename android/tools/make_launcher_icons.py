@@ -9,7 +9,10 @@ once and checked in:
   .github/release/icon.png       the red star the release packages ship
   src/app/title_bar_logo@2x.png  the macOS title bar's logo, whose VERA emblem
                                  is drawn here on a radar: Android's default
-                                 icon, the one the VERA Icon box selects
+                                 icon, the one the VERA Icon box selects.
+                                 Both the source logo and generated `ic_launcher_vera*`
+                                 PNGs are VERA20K branding (All Rights Reserved, not
+                                 GPLv3; see `LEGAL.md#vera20k-branding`).
 
 Run from the repository root with Pillow available:
 
