@@ -51,6 +51,7 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::radar_jammer::update_ares_radar_jammer;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::self_heal::{SelfHealArm, contributor_count, gain_arm};
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -168,10 +169,28 @@ pub(super) fn house_self_heal_step(
     session: &ScenarioSession,
     substrate: &mut ObjectSubstrate,
     houses: &Houses,
+    alliances: &HouseAlliances,
     resolved_terrain: &Option<ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
 ) {
+    // Phobos TechnoClass_AI_SelfHealGain (hook 0x6FA793) replaces both stock
+    // arms with one ApplyGainedSelfHeal call; stock play keeps the exact two
+    // arms below.
+    if rules.phobos() {
+        phobos_house_self_heal_step(
+            interner,
+            session,
+            substrate,
+            houses,
+            alliances,
+            resolved_terrain,
+            id,
+            rules,
+        );
+        return;
+    }
+
     house_heal_arm(
         interner,
         session,
@@ -192,6 +211,87 @@ pub(super) fn house_self_heal_step(
         rules,
         true,
     );
+}
+
+/// `TechnoExt::ApplyGainedSelfHeal` (`Body.Update.cpp`), the one pulse Phobos
+/// installs at hook `0x6FA793` in place of both stock arms. Unlike the stock
+/// gate it applies to any Techno whose `SelfHealGainType` selects an arm,
+/// counts every contributing building (not 0/1), and clamps through the
+/// optional `[General] …GainSelfHealCap` values.
+fn phobos_house_self_heal_step(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    substrate: &mut ObjectSubstrate,
+    houses: &Houses,
+    alliances: &HouseAlliances,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    let Some(arm) = gain_arm(object) else {
+        return;
+    };
+    let health = entity.health.current();
+    if health <= 0 {
+        return;
+    }
+    let deficit = object.strength.wrapping_sub(health);
+    if deficit <= 0 {
+        return;
+    }
+    // `CurrentFrame % …Frames`: a zero or MIN/-1 period traps in native; VERA
+    // treats such authored data as never due, as the stock path does.
+    if (session.binary_frame() as i32).checked_rem(arm.frames(rules)) != Some(0) {
+        return;
+    }
+    let cap = match arm {
+        SelfHealArm::Infantry => rules.general.infantry_gain_self_heal_cap,
+        SelfHealArm::Units => rules.general.units_gain_self_heal_cap,
+    }
+    .map(|value| value.max(1));
+    let count = contributor_count(
+        interner,
+        session,
+        houses,
+        alliances,
+        entity.owner(),
+        arm,
+        rules,
+        cap,
+    );
+    let mut amount = arm.amount(rules).wrapping_mul(count);
+    if amount == 0 {
+        return;
+    }
+    if amount >= deficit {
+        amount = deficit;
+    }
+    let was_damaged = entity
+        .health
+        .compare_ratio(object.strength, rules.general.condition_yellow)
+        != crate::util::native_x87::MaskedX87Ordering::Greater;
+    if let Some(entity) = substrate.entities.get_mut(id) {
+        entity.health.heal(amount);
+    }
+    if was_damaged {
+        // The tail retires smoke once health rises above ConditionYellow or
+        // the object is below -10 leptons. Building damaged-animation refresh
+        // is a separate art owner and stays a recorded residual until its
+        // long owner list is wired to this pulse.
+        Simulation::retire_damage_smoke_after_self_heal(
+            interner,
+            substrate,
+            resolved_terrain,
+            id,
+            rules,
+        );
+    }
 }
 
 /// One arm of [`house_self_heal_step`]. `infantry` selects the hospital arm:
@@ -327,12 +427,37 @@ pub(in crate::sim::world) fn house_heal_frame(frame: u32, rules: &RuleSet) -> bo
 /// `object`) at `frame`. It only reads, so a steady object's visit asks it
 /// too (`world::steady_ai`).
 pub(in crate::sim::world) fn house_heals(
+    interner: &StringInterner,
+    session: &ScenarioSession,
     houses: &Houses,
+    alliances: &HouseAlliances,
     entity: &GameEntity,
     object: &crate::rules::object_type::ObjectType,
     frame: u32,
     rules: &RuleSet,
 ) -> bool {
+    if rules.phobos() {
+        let Some(arm) = gain_arm(object) else {
+            return false;
+        };
+        if (frame as i32).checked_rem(arm.frames(rules)) != Some(0) {
+            return false;
+        }
+        let health = entity.health.current();
+        if health == 0 || health >= object.strength {
+            return false;
+        }
+        return contributor_count(
+            interner,
+            session,
+            houses,
+            alliances,
+            entity.owner(),
+            arm,
+            rules,
+            None,
+        ) > 0;
+    }
     [false, true]
         .into_iter()
         .any(|infantry| house_heal_count(houses, entity, object, frame, rules, infantry).is_some())
@@ -1700,6 +1825,7 @@ pub(super) fn techno_after_acquisition(
             &sim.session,
             &mut sim.substrate,
             &sim.houses,
+            &sim.house_alliances,
             &sim.map.resolved_terrain,
             id,
             rules,
