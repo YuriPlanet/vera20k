@@ -507,6 +507,10 @@ pub struct ExtModules {
     /// (frame, lines shown) for [`MAX_SHOWN_LOG_LINES`]; not saved, it
     /// only limits what the players see.
     shown_log: (u32, u32),
+    /// The last line a module logged since [`Simulation::init_ext_slot`]
+    /// cleared it, for the stop reason when that `vera_init` faults; not
+    /// saved.
+    last_log: Option<String>,
     /// How deep the module trigger chain on the stack is and how many
     /// chained firings this frame ran ([`chains`]). Zero between frames;
     /// not saved.
@@ -1338,6 +1342,7 @@ impl SimHost for Host<'_, '_> {
     fn log(&mut self, line: &str) {
         log::info!(target: "ext_module", "{:?}: {line}", self.source);
         self.sim.ext_modules.keep_log(line.to_owned());
+        self.sim.ext_modules.last_log = Some(line.to_owned());
         let frame = self.sim.session.binary_frame();
         let shown = &mut self.sim.ext_modules.shown_log;
         if shown.0 != frame {
@@ -2642,6 +2647,7 @@ fn insert_ext_slot(
 impl Simulation {
     /// Runs a new slot's `vera_init`; a fault removes the slot.
     fn init_ext_slot(&mut self, rules: &RuleSet, position: usize) -> Result<(), String> {
+        self.ext_modules.last_log = None;
         let result = self.call_ext_module(
             rules,
             Some(rules.overlay_registry()),
@@ -2650,12 +2656,16 @@ impl Simulation {
             Export::Init,
             ONCE_BUDGET,
         );
+        let last_log = self.ext_modules.last_log.take();
         match result {
             Ok(_) => Ok(()),
             Err(fault) => {
                 self.ext_modules.slots.remove(position);
                 self.ext_modules.declare_vars();
-                Err(format!("vera_init {fault}"))
+                Err(stop_reason(
+                    format!("vera_init {fault}"),
+                    last_log.as_deref(),
+                ))
             }
         }
     }
@@ -3083,6 +3093,27 @@ impl Simulation {
         self.ext_modules.rules_ini = rules_ini;
         result
     }
+}
+
+/// Why a module stopped before the match started, with `last_log`, the last
+/// line it logged in the call that stopped. The TypeScript SDK logs
+/// `abort: <message> at <file>:<line>:<column>` just before it traps, and
+/// this text is all the players see: no log line reaches their message list
+/// before the match starts. The line is quoted with its control characters
+/// escaped, at most [`SHOWN_LOG_CHARS`] characters once escaped.
+fn stop_reason(reason: String, last_log: Option<&str>) -> String {
+    let Some(line) = last_log else {
+        return reason;
+    };
+    let mut width = 0;
+    let cut: String = line
+        .chars()
+        .take_while(|c| {
+            width += c.escape_debug().len();
+            width <= SHOWN_LOG_CHARS
+        })
+        .collect();
+    format!("{reason}; its last log line: {cut:?}")
 }
 
 /// Stops a module for good. Its completed effects stay (RFC section 3).
