@@ -174,9 +174,10 @@ många andra.
 Copyright © 2026 Halvor Nikolai Rusten och VERA20K:s bidragsgivare.
 VERA20K är en fristående nyimplementation i Rust byggd för kompatibilitet med originalfilerna
 till Red Alert 2: Yuri's Revenge. Projektet distribuerar inte `gamemd.exe` eller andra
-originalspelfiler. All källkod i VERA20K är licensierad under [GPLv3](LICENSE-GPL) med
-[ytterligare villkor](LEGAL.md#additional-terms), tillsammans med de angivna tredjepartskomponenterna
-med öppen källkod nedan.
+originalfiler från Yuri's Revenge. VERA20K:s källkod är licensierad under [GPLv3](LICENSE-GPL) med
+[ytterligare villkor](LEGAL.md#additional-terms) där de gäller (se [LEGAL.md](LEGAL.md)).
+Projektet innehåller även tredjepartskomponenter med öppen källkod under sina respektive licenser,
+inklusive de som anges nedan.
 
 Du behöver spelfilerna från ditt eget exemplar av Red Alert 2: Yuri's Revenge. Command & Conquer
 och Red Alert är varumärken som tillhör Electronic Arts Inc. Originalspelfilerna förblir
@@ -187,6 +188,8 @@ Electronic Arts.
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
 This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
+
+This product includes software developed by the [Kratos Authors](docs/en/kratos.md#original-project-and-authors).
 
 **Läs [den juridiska informationen](LEGAL.md) innan du delar, säljer eller forkar VERA20K.**
 

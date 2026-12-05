@@ -178,9 +178,10 @@ Final Alert, YRpp, Ares, Phobos und viele andere.
 Copyright © 2026 Halvor Nikolai Rusten und die Mitwirkenden an VERA20K.
 VERA20K ist eine unabhängige Rust-Neuimplementierung für die Kompatibilität mit den
 Originaldateien von Red Alert 2: Yuri's Revenge. Es werden weder `gamemd.exe` noch andere
-Spieldateien der Kaufversion verteilt. Der gesamte VERA20K-Quellcode steht unter der
-[GPLv3](LICENSE-GPL) mit [zusätzlichen Bedingungen](LEGAL.md#additional-terms), neben den unten
-genannten Open-Source-Komponenten Dritter.
+Originaldateien von Yuri's Revenge verteilt. Der Quellcode von VERA20K steht unter der
+[GPLv3](LICENSE-GPL) mit [zusätzlichen Bedingungen](LEGAL.md#additional-terms), soweit anwendbar
+(siehe [LEGAL.md](LEGAL.md)). Das Projekt enthält außerdem Open-Source-Komponenten Dritter unter
+ihren jeweiligen Lizenzen, einschließlich der unten genannten.
 
 Die Spieldateien für Red Alert 2: Yuri's Revenge stammen aus deiner eigenen Installation.
 Command & Conquer und Red Alert sind Marken von Electronic Arts Inc. Die Dateien der Kaufversion
@@ -191,6 +192,8 @@ zu Electronic Arts und wird nicht von Electronic Arts unterstützt.
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
 This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
+
+This product includes software developed by the [Kratos Authors](docs/en/kratos.md#original-project-and-authors).
 
 **Lies den [rechtlichen Hinweis](LEGAL.md), bevor du VERA20K weitergibst, verkaufst oder forkst.**
 

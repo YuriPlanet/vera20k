@@ -90,7 +90,7 @@ cargo run --release --bin vera20k
 
 ## كيف نعمل
 
-يبني المساهمون VERA20K ويصونونه بمساعدة وكلاء برمجة بالذكاء الاصطناعي تحت توجيه بشري ومراجعة بشرية.
+يبني المساهمون VERA20K ويقومون بصيانته بمساعدة وكلاء برمجة بالذكاء الاصطناعي تحت توجيه بشري ومراجعة بشرية.
 ندرس كيفية عمل اللعبة الأصلية، ونعيد تنفيذ الآليات وصيغ الملفات المتوافقة بلغة Rust، ونتحقق من
 التوافق باستخدام [أدوات المقارنة](tools/native_oracle.md) واختبارات اللعب. يتبع الوكلاء [AGENTS.md](AGENTS.md).
 
@@ -172,9 +172,9 @@ cargo run --release --bin vera20k
 حقوق النشر © 2026 Halvor Nikolai Rusten والمساهمون في VERA20K.
 يُعد VERA20K إعادة تنفيذ مستقلة بلغة Rust صُممت للتوافق مع ملفات النسخة التجارية من
 Red Alert 2: Yuri's Revenge. لا يوزّع المشروع ملف `gamemd.exe` أو أي ملفات أخرى من النسخة
-التجارية للعبة. جميع الشيفرات المصدرية الخاصة بـ VERA20K مرخّصة بموجب [GPLv3](LICENSE-GPL) مع
-[شروط إضافية](LEGAL.md#additional-terms)، إلى جانب المكونات مفتوحة المصدر التابعة لأطراف
-ثالثة المذكورة أدناه.
+التجارية لـ Yuri's Revenge. الكود المصدري الخاص بـ VERA20K مرخّص بموجب [GPLv3](LICENSE-GPL) مع
+[شروط إضافية](LEGAL.md#additional-terms) حيثما تنطبق (راجع [LEGAL.md](LEGAL.md)). يضم المشروع
+أيضًا مكونات مفتوحة المصدر تابعة لأطراف ثالثة بموجب تراخيصها الخاصة، بما في ذلك المذكورة أدناه.
 
 على اللاعبين توفير ملفات اللعبة من نسختهم الخاصة من Red Alert 2: Yuri's Revenge. تُعد
 Command & Conquer وRed Alert علامتين تجاريتين لشركة Electronic Arts Inc. تبقى ملفات النسخة
@@ -185,6 +185,8 @@ Command & Conquer وRed Alert علامتين تجاريتين لشركة Electro
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
 This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
+
+This product includes software developed by the [Kratos Authors](docs/en/kratos.md#original-project-and-authors).
 
 **اقرأ [الإشعار القانوني](LEGAL.md) قبل أن تشارك VERA20K أو تبيعه أو تنشئ نسخة متفرعة منه.**
 

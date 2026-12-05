@@ -160,7 +160,7 @@ Command & Conquer และ Red Alert ภายใต้ GPL, World-Altering Edi
 
 ลิขสิทธิ์ © 2026 Halvor Nikolai Rusten และผู้ร่วมพัฒนา VERA20K
 VERA20K เป็นการสร้างเอนจินขึ้นใหม่อย่างอิสระด้วยภาษา Rust เพื่อให้ทำงานร่วมกับไฟล์เกมฉบับวางจำหน่ายของ Red Alert 2: Yuri's Revenge ได้
-โครงการไม่ได้แจกจ่าย `gamemd.exe` หรือไฟล์เกมฉบับวางจำหน่ายอื่น ๆ ซอร์สโค้ดทั้งหมดของ VERA20K เผยแพร่ภายใต้สัญญาอนุญาต [GPLv3](LICENSE-GPL) พร้อม[ข้อกำหนดเพิ่มเติม](LEGAL.md#additional-terms) ควบคู่กับองค์ประกอบโอเพนซอร์สของบุคคลที่สามที่ระบุเครดิตไว้ด้านล่าง
+โครงการไม่ได้แจกจ่าย `gamemd.exe` หรือไฟล์เกมฉบับวางจำหน่ายอื่น ๆ ของ Yuri's Revenge ซอร์สโค้ดของ VERA20K เผยแพร่ภายใต้สัญญาอนุญาต [GPLv3](LICENSE-GPL) พร้อม[ข้อกำหนดเพิ่มเติม](LEGAL.md#additional-terms) ในส่วนที่มีผลบังคับใช้ (ดู [LEGAL.md](LEGAL.md)) นอกจากนี้ โครงการยังมีองค์ประกอบโอเพนซอร์สของบุคคลที่สามภายใต้สัญญาอนุญาตของแต่ละโครงการ รวมถึงที่ระบุเครดิตไว้ด้านล่าง
 
 ผู้เล่นต้องใช้ไฟล์เกมจาก Red Alert 2: Yuri's Revenge ฉบับที่ตนเป็นเจ้าของ Command & Conquer และ Red Alert เป็นเครื่องหมายการค้าของ Electronic Arts Inc.
 ไฟล์เกมฉบับวางจำหน่ายยังคงเป็นทรัพย์สินของ Electronic Arts และภาพหน้าจอรวมถึงไอคอนแอป (ดาวแดงของ Red Alert 2) แสดงงานภาพจากเกมที่เป็นของ Electronic Arts
@@ -169,6 +169,8 @@ VERA20K ไม่มีความเกี่ยวข้องกับ Elect
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
 This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
+
+This product includes software developed by the [Kratos Authors](docs/en/kratos.md#original-project-and-authors).
 
 **โปรดอ่าน[ประกาศทางกฎหมาย](LEGAL.md)ก่อนแชร์ ขาย หรือ fork VERA20K**
 

@@ -92,7 +92,7 @@ Giờ thì trò chơi sẽ khởi động. Chúc bạn phát triển và thử n
 ## Cách chúng tôi làm việc
 
 Những người đóng góp xây dựng và duy trì VERA20K với sự hỗ trợ của các AI coding agent dưới sự định
-hướng và kiểm duyệt của con người. Chúng tôi nghiên cứu cách trò chơi gốc vận hành, tái triển khai
+hướng và xem xét của con người. Chúng tôi nghiên cứu cách trò chơi gốc vận hành, tái triển khai
 các cơ chế và định dạng tệp tương thích bằng Rust, rồi kiểm chứng độ tương thích bằng
 [công cụ so sánh](tools/native_oracle.md) và chơi thử. Các agent tuân theo [AGENTS.md](AGENTS.md).
 
@@ -174,10 +174,11 @@ nhiều dự án khác.
 
 Copyright © 2026 Halvor Nikolai Rusten và những người đóng góp cho VERA20K.
 VERA20K là bản tái triển khai độc lập bằng Rust được xây dựng để tương thích với các tệp trò chơi
-bản thương mại của Red Alert 2: Yuri's Revenge. Dự án không phân phối `gamemd.exe` hay các tệp trò
-chơi bản thương mại khác. Toàn bộ mã nguồn VERA20K được cấp phép theo [GPLv3](LICENSE-GPL) kèm
-[các điều khoản bổ sung](LEGAL.md#additional-terms), bên cạnh các thành phần mã nguồn mở của bên
-thứ ba được ghi công bên dưới.
+bản thương mại của Red Alert 2: Yuri's Revenge. Dự án không phân phối `gamemd.exe` hay các tệp
+Yuri's Revenge bản thương mại khác. Mã nguồn của VERA20K được cấp phép theo [GPLv3](LICENSE-GPL)
+kèm [các điều khoản bổ sung](LEGAL.md#additional-terms) trong phạm vi áp dụng (xem
+[LEGAL.md](LEGAL.md)). Dự án cũng bao gồm các thành phần mã nguồn mở của bên thứ ba theo giấy phép
+tương ứng của chúng, bao gồm các thành phần được ghi công bên dưới.
 
 Người chơi phải tự cung cấp tệp trò chơi từ bản Red Alert 2: Yuri's Revenge của mình. Command &
 Conquer và Red Alert là thương hiệu của Electronic Arts Inc. Các tệp trò chơi bản thương mại vẫn
@@ -188,6 +189,8 @@ kết với Electronic Arts và không được Electronic Arts chứng thực.
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
 This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
+
+This product includes software developed by the [Kratos Authors](docs/en/kratos.md#original-project-and-authors).
 
 **Hãy đọc [thông báo pháp lý](LEGAL.md) trước khi chia sẻ, bán hoặc fork VERA20K.**
 

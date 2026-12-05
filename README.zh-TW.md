@@ -166,13 +166,15 @@ VERA20K 預設使用《尤里的復仇》原版規則。你可以在 **Options**
 以及其他為此做出貢獻的專案和社群。
 
 版權所有 © 2026 Halvor Nikolai Rusten 及 VERA20K 貢獻者。
-VERA20K 是一個使用 Rust 編寫的獨立重新實現，旨在相容零售版《紅色警戒2：尤里的復仇》的遊戲檔案。本專案不分發 `gamemd.exe` 或其他零售版遊戲檔案。VERA20K 的全部原始碼均採用 [GPLv3](LICENSE-GPL) 許可證並附有[附加條款](LEGAL.md#additional-terms)，並與下方署名的第三方開源元件一併釋出。
+VERA20K 是一個使用 Rust 編寫的獨立重新實現，旨在相容零售版《紅色警戒2：尤里的復仇》的遊戲檔案。本專案不分發 `gamemd.exe` 或其他零售版《尤里的復仇》檔案。VERA20K 的原始碼採用 [GPLv3](LICENSE-GPL) 許可證，並在適用範圍內附帶[附加條款](LEGAL.md#additional-terms)（參見 [LEGAL.md](LEGAL.md)）。本專案還包含各自遵循其對應許可證的第三方開源元件，包括下方署名的專案。
 
-玩家需自行提供《紅色警戒2：尤里的復仇》的遊戲檔案。Command & Conquer 和 Red Alert 是 Electronic Arts Inc. 的商標。零售版遊戲檔案的所有權仍歸 Electronic Arts 所有，截圖和應用圖示（《紅色警戒2》的紅星）中展示了 Electronic Arts 所有的遊戲美術資源。VERA20K 與 Electronic Arts 無隸屬關係，也未獲其認可。
+玩家需自行提供《紅色警戒2：尤里的復仇》的遊戲檔案。Command & Conquer 和 Red Alert 是 Electronic Arts Inc. 的商標。零售版遊戲檔案仍歸 Electronic Arts 所有，截圖和應用圖示（《紅色警戒2》的紅星）中展示了 Electronic Arts 所有的遊戲美術資源。VERA20K 與 Electronic Arts 無隸屬關係，也未獲其認可。
 
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
 This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
+
+This product includes software developed by the [Kratos Authors](docs/zh-CN/kratos.md).
 
 **在分享、出售或復刻（fork）VERA20K 之前，請先閱讀[法律宣告](LEGAL.md)。**
 

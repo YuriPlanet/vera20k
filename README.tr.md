@@ -176,10 +176,11 @@ Ares, Phobos ve daha nicelerine teşekkürler.
 
 Telif hakkı © 2026 Halvor Nikolai Rusten ve VERA20K'ya katkıda bulunanlar.
 VERA20K, perakende Red Alert 2: Yuri's Revenge oyun dosyalarıyla uyumlu olacak şekilde
-geliştirilen bağımsız bir Rust yeniden uygulamasıdır. `gamemd.exe` veya diğer perakende oyun
-dosyalarını dağıtmaz. Tüm VERA20K kaynak kodu, aşağıda belirtilen üçüncü taraf açık kaynaklı
-bileşenlerle birlikte, [ek koşullarla](LEGAL.md#additional-terms) [GPLv3](LICENSE-GPL)
-altında lisanslanmıştır.
+geliştirilen bağımsız bir Rust yeniden uygulamasıdır. `gamemd.exe` veya diğer perakende
+Yuri's Revenge dosyalarını dağıtmaz. VERA20K'nin kaynak kodu, geçerli olduğu yerlerde
+[ek koşullarla](LEGAL.md#additional-terms) birlikte [GPLv3](LICENSE-GPL) altında lisanslanmıştır
+(bkz. [LEGAL.md](LEGAL.md)). Proje ayrıca, aşağıda belirtilenler dâhil olmak üzere, kendi
+lisanslarına tabi üçüncü taraf açık kaynaklı bileşenler de içerir.
 
 Oyuncular Red Alert 2: Yuri's Revenge dosyalarını kendi oyun kopyalarından sağlar.
 Command & Conquer ve Red Alert, Electronic Arts Inc. şirketinin ticari markalarıdır.
@@ -191,6 +192,8 @@ desteklenmemektedir.
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
 This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
+
+This product includes software developed by the [Kratos Authors](docs/en/kratos.md#original-project-and-authors).
 
 **VERA20K'yı paylaşmadan, satmadan veya fork'lamadan önce [yasal bildirimi](LEGAL.md) okuyun.**
 
