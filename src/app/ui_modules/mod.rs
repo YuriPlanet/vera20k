@@ -328,6 +328,26 @@ impl UiModules {
         u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
+    /// What the shown animations show on the interface's clock as last set
+    /// (`UiTree::set_clock`): the nodes' (`UiTree::art_phase`), and the
+    /// decorations', markers' and status templates', which play from the
+    /// clock's start. Folded into one number for the redraw gate
+    /// (`paint::layers_key`).
+    pub(crate) fn art_phase(&self, gui: &vera20k_gui::Gui) -> u64 {
+        let mut phase = self.tree.art_phase(gui, &self.pictures);
+        if !self.pictures.animates() {
+            return phase;
+        }
+        let now = self.tree.clock();
+        for name in self.tree.attached_art().chain(self.status.art_names()) {
+            if let Some(timeline) = self.pictures.timeline(name).filter(|t| t.total() > 0) {
+                let frame = timeline.frame_at(now, true) as u64;
+                phase = phase.wrapping_mul(0x100_0000_01b3).wrapping_add(frame + 1);
+            }
+        }
+        phase
+    }
+
     /// Picture sheet `sheet`'s texture (`render::ui_pictures`).
     pub(crate) fn picture_sheet(&self, sheet: u16) -> Option<&crate::render::batch::BatchTexture> {
         self.pictures.sheet(sheet)
@@ -787,6 +807,12 @@ pub(crate) fn render_frame(state: &mut AppState) {
     {
         return;
     }
+    // The animations step on the interface's clock, set on every pass so a
+    // probe judges the picture by the frames due now (`paint::layers_key`).
+    if let Some(ui) = state.match_state.ui_modules.as_mut() {
+        let now = ui.clock_ms();
+        ui.tree.set_clock(now);
+    }
     let pending = state
         .match_state
         .ui_modules
@@ -828,9 +854,8 @@ pub(crate) fn render_frame(state: &mut AppState) {
             return;
         };
         let gui = match_state.match_presentation.dialog_ui.gui_mut();
-        // The animations step on the interface's clock; the ones played once
-        // to their end say so before the modules hear this frame's events.
-        ui.tree.set_clock(ui.clock_ms());
+        // The animations played once to their end say so before the modules
+        // hear this frame's events.
         ui.tree.end_art(gui, &ui.pictures);
         if ui.slots.is_empty() {
             // Static map parts only: the tree's events have no reader, but

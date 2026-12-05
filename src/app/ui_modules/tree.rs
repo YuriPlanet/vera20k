@@ -647,6 +647,11 @@ impl UiTree {
         self.now_ms = now_ms;
     }
 
+    /// The interface's clock as last set.
+    pub(crate) fn clock(&self) -> u64 {
+        self.now_ms
+    }
+
     /// How node `node` plays its picture file's animation, when a module
     /// holds it.
     pub(crate) fn art_play(&self, node: NodeId) -> Option<ArtPlay> {
@@ -678,13 +683,16 @@ impl UiTree {
         }
     }
 
-    /// The frames the shown nodes' animations show at time `now`, folded
-    /// into one number for the redraw gate (`paint::layers_key`): it moves
-    /// when one of them steps to its next frame, and holds while none does.
-    pub(crate) fn art_phase(&self, gui: &Gui, pictures: &UiPictures, now: u64) -> u64 {
+    /// The frames the shown nodes' animations show on the tree's clock
+    /// ([`UiTree::set_clock`]), folded into one number for the redraw gate
+    /// (`paint::layers_key`): it moves when one of them steps to its next
+    /// frame, and holds while none does. On the tree's clock, not the live
+    /// one, so the picture a frame drew is judged by the frames it drew.
+    pub(crate) fn art_phase(&self, gui: &Gui, pictures: &UiPictures) -> u64 {
         if !pictures.animates() {
             return 0;
         }
+        let now = self.now_ms;
         let mut phase = 0u64;
         for (serial, record) in &self.table.records {
             if !record.plays_art() || !gui.shown(record.node) {
@@ -1184,10 +1192,14 @@ impl UiTree {
                 record.art_play.set_speed(value, now);
                 Status::Ok
             }
+            // After an `ArtEnded`, from the first frame again.
             NodeProp::ArtLoop if record.plays_art() => {
                 let timeline = art_name(gui, node)
                     .zip(pictures)
                     .and_then(|(name, pictures)| pictures.timeline(name));
+                if record.art_ended {
+                    record.art_play.seek(0, now);
+                }
                 record.art_play.set_looped(value != 0, timeline, now);
                 record.art_ended = false;
                 Status::Ok
@@ -1375,6 +1387,22 @@ impl UiTree {
     /// finds before it draws (`paint::build`). Empty on most frames.
     pub(crate) fn take_named_art(&mut self) -> Vec<String> {
         std::mem::take(&mut self.named_art)
+    }
+
+    /// Picture names taken that could not be looked for yet, to be taken
+    /// again by the next [`UiTree::take_named_art`].
+    pub(crate) fn requeue_art(&mut self, names: Vec<String>) {
+        self.named_art.extend(names);
+    }
+
+    /// The pictures the decorations and markers show over the battlefield.
+    pub(crate) fn attached_art(&self) -> impl Iterator<Item = &str> {
+        self.table
+            .records
+            .values()
+            .filter_map(|record| record.attached.as_deref())
+            .map(|attached| attached.art.as_str())
+            .filter(|art| !art.is_empty())
     }
 
     /// How button `node` looks now: hovered, pressed (see [`ButtonLook`]).

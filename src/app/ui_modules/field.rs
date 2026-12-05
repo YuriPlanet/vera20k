@@ -72,10 +72,11 @@ impl FieldInstances {
 
 /// Art `name`'s frame now and the sheet it is on: a picture file's
 /// (`render::ui_pictures`), its animation played from the interface clock's
-/// start, else the named pictures' first (`None`).
+/// start (as last set, as the redraw gate judges it), else the named
+/// pictures' first (`None`).
 fn picture_of(ui: &UiModules, name: &str) -> Option<(SidebarChromeEntry, Option<u16>)> {
     if is_picture_name(name) {
-        let part = ui.pictures.shown(name, None, ui.clock_ms())?;
+        let part = ui.pictures.shown(name, None, ui.tree.clock())?;
         return Some((part.entry, Some(part.sheet)));
     }
     ui.art.art().frames(name).map(|[up, _]| (*up, None))

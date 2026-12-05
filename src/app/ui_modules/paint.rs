@@ -42,6 +42,8 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use std::ops::Range;
+
 use vera20k_gui::{Gui, Layer, NodeId, NodeKind, Prop, Rect, Value};
 
 use crate::app::AppState;
@@ -241,25 +243,29 @@ pub(crate) fn build(state: &mut AppState) {
             ares: set.ares(),
         })
     });
-    let (files, named): (Vec<String>, Vec<String>) = ui
-        .tree
-        .take_named_art()
-        .into_iter()
-        .chain(ui.status.take_new_art())
-        .partition(|name| is_picture_name(name));
     if let Some(assets) = process_assets.manager() {
-        if !files.is_empty() {
+        let (files, named): (Vec<String>, Vec<String>) = ui
+            .tree
+            .take_named_art()
+            .into_iter()
+            .chain(ui.status.take_new_art())
+            .partition(|name| is_picture_name(name));
+        // A lost device's pictures are found again with nothing new named.
+        if !files.is_empty() || ui.pictures.has_pending() {
             ui.pictures
                 .ask(&renderer.gpu, &renderer.batch_renderer, assets, files);
         }
-        if let Some(source) = source {
-            ui.art.ask(
+        match source {
+            Some(source) => ui.art.ask(
                 &renderer.gpu,
                 &renderer.batch_renderer,
                 assets,
                 source,
                 named,
-            );
+            ),
+            // The side's archives are not known yet: looked for once they
+            // are.
+            None => ui.tree.requeue_art(named),
         }
     }
     let art = Some(ui.art.art());
@@ -440,10 +446,11 @@ fn node_part(
 /// (`match_runtime::redraw_gate`): their [`layers_revision`], the tree's
 /// buttons' looks ([`UiTree::looks`]), which live beside the GUI, the
 /// status templates' revision (`status::ModuleStatus::revision`), and the
-/// frames the shown animations show now (`UiTree::art_phase`), so a
-/// picture that stands still draws again when one of them steps.
+/// frames the shown animations show on the interface's clock as the pass
+/// set it (`UiModules::art_phase`), so a picture that stands still draws
+/// again when one of them steps.
 pub(crate) fn layers_key(gui: &Gui, ui: &UiModules) -> ((usize, u64), u64, u64, u64) {
-    let phase = ui.tree.art_phase(gui, &ui.pictures, ui.clock_ms());
+    let phase = ui.art_phase(gui);
     (layers_revision(gui), ui.tree.looks(), ui.status.revision(), phase)
 }
 
@@ -472,33 +479,44 @@ pub(crate) fn upload(ui: &UiModules, pool: &mut RecordedUploads<'_>) {
     }
 }
 
-/// Whether `layer` shows a picture file this frame: the frame then draws it
-/// in a pass of its own on the composition's encoded view ([`draw`] with
-/// `encoded`), where the file's partly covered pixels blend as its editor
-/// showed them, when the device has one
-/// (`BatchRenderer::draws_ui_encoded`). A layer without one draws as
-/// before, in the frame's pass.
-pub(crate) fn shows_picture_files(match_state: &MatchState, layer: ModuleLayer) -> bool {
-    match_state.ui_modules.as_ref().is_some_and(|ui| {
-        ui.huds
-            .painted(layer)
-            .runs()
-            .iter()
-            .any(|(material, _)| matches!(material, Material::Sheet(_)))
-    })
+/// `layer`'s runs as the frame draws them, in their order: with `exact`
+/// (the device has the composition's encoded view,
+/// `BatchRenderer::draws_ui_encoded`) each stretch of picture-file runs
+/// (`true`) goes in a pass of its own on that view, where the files'
+/// partly covered pixels blend as their editor showed them, and each
+/// stretch of the rest (`false`) in the frame's pass, which blends them as
+/// before; without, one stretch of all. A layer without a picture file is
+/// one stretch in the frame's pass.
+pub(crate) fn stretches(
+    match_state: &MatchState,
+    layer: ModuleLayer,
+    exact: bool,
+) -> Vec<(bool, Range<usize>)> {
+    let Some(ui) = match_state.ui_modules.as_ref() else {
+        return Vec::new();
+    };
+    let mut stretches: Vec<(bool, Range<usize>)> = Vec::new();
+    for (at, (material, _)) in ui.huds.painted(layer).runs().iter().enumerate() {
+        let encoded = exact && matches!(material, Material::Sheet(_));
+        match stretches.last_mut() {
+            Some((last, runs)) if *last == encoded => runs.end = at + 1,
+            _ => stretches.push((encoded, at..at + 1)),
+        }
+    }
+    stretches
 }
 
-/// Draws `layer` into `pass` at the frame's pixels, its runs in their
+/// Draws `layer`'s runs `runs` into `pass` at the frame's pixels, in their
 /// order: the boxes in one white texel, the text from the font's atlas,
 /// the pictures from the named pictures' texture or their picture sheet.
-/// `encoded`: `pass` is on the composition's encoded view
-/// ([`shows_picture_files`]).
+/// `encoded`: `pass` is on the composition's encoded view ([`stretches`]).
 pub(crate) fn draw<'a>(
     pass: &mut wgpu::RenderPass<'a>,
     renderer: &'a RendererState,
     match_state: &'a MatchState,
     pool: &'a InstanceBufferPool,
     layer: ModuleLayer,
+    runs: Range<usize>,
     encoded: bool,
 ) {
     let Some(ui) = match_state.ui_modules.as_ref() else {
@@ -514,7 +532,8 @@ pub(crate) fn draw<'a>(
         .as_ref()
         .map(|overlay| overlay.white_texture());
     let pictures = ui.art.texture();
-    for (material, run) in ui.huds.painted(layer).runs() {
+    let painted = ui.huds.painted(layer).runs();
+    for (material, run) in painted.get(runs).unwrap_or_default() {
         let texture = match material {
             Material::Solid => solid,
             Material::Glyphs => Some(renderer.bit_font.atlas()),
@@ -984,9 +1003,13 @@ mod tests {
         assert_eq!(set(&mut tree, &mut gui, "ArtFrames", 1), Status::Refused);
         assert_eq!(set(&mut tree, &mut gui, "ArtFrame", 0), Status::Ok);
         assert_eq!(set(&mut tree, &mut gui, "ArtLoop", 0), Status::Ok);
-        let key = tree.art_phase(&gui, &pictures, 1_200);
-        assert_eq!(tree.art_phase(&gui, &pictures, 1_240), key, "still frame 0");
-        assert_ne!(tree.art_phase(&gui, &pictures, 1_260), key, "frame 1");
+        let phase = |tree: &mut UiTree, now| {
+            tree.set_clock(now);
+            tree.art_phase(&gui, &pictures)
+        };
+        let key = phase(&mut tree, 1_200);
+        assert_eq!(phase(&mut tree, 1_240), key, "still frame 0");
+        assert_ne!(phase(&mut tree, 1_260), key, "frame 1");
         let mut events = Vec::new();
         tree.set_clock(1_340);
         tree.end_art(&gui, &pictures);
@@ -1000,6 +1023,14 @@ mod tests {
         assert_eq!(ended, [(client_event::ART_ENDED, image)], "once");
         tree.set_clock(5_000);
         assert_eq!(get(&tree, &gui, "ArtFrame"), (2, Status::Ok), "the last held");
+        // `ArtLoop` written after the end plays it once more from the start.
+        assert_eq!(set(&mut tree, &mut gui, "ArtLoop", 0), Status::Ok);
+        assert_eq!(get(&tree, &gui, "ArtFrame"), (0, Status::Ok));
+        tree.set_clock(5_200);
+        tree.end_art(&gui, &pictures);
+        events.clear();
+        tree.take_events(&mut events);
+        assert_eq!(events.len(), 1, "ended again");
         // A text has no animation.
         let (text, _) = tree
             .create(&mut gui, Source::Mod, MapUi::Overlay, node_kind::TEXT, 0, &[])

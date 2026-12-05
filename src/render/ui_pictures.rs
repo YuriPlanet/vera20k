@@ -54,6 +54,9 @@ pub(crate) const SHEET_BYTES_MAX: u64 = 128 << 20;
 const GAP: u32 = 2;
 /// The frames of an animation that play at most.
 pub(crate) const FRAMES_MAX: usize = 1024;
+/// The decoded bytes one animation's frames may take at most (each frame
+/// its canvas): past them it plays the frames within.
+pub(crate) const ANIMATION_BYTES_MAX: u64 = 64 << 20;
 /// The fastest an animation plays, in percent of its file's speed.
 pub(crate) const SPEED_MAX: u32 = 1000;
 
@@ -247,6 +250,7 @@ struct Limits {
     sheet_side: u32,
     picture_side: u32,
     sheet_bytes: u64,
+    animation_bytes: u64,
 }
 
 impl Limits {
@@ -255,6 +259,7 @@ impl Limits {
             sheet_side: SHEET_SIDE.min(max_texture),
             picture_side: PICTURE_SIDE_MAX.min(max_texture),
             sheet_bytes: SHEET_BYTES_MAX,
+            animation_bytes: ANIMATION_BYTES_MAX,
         }
     }
 }
@@ -402,6 +407,12 @@ impl UiPictures {
     pub(crate) fn size(&self, name: &str) -> Option<[u32; 2]> {
         let pixels = self.picture(name)?.entry.pixel_size;
         Some(pixels.map(|side| side as u32))
+    }
+
+    /// Whether names wait to be looked for again ([`Self::forget`]): the
+    /// next [`Self::ask`] finds them even when nothing new is named.
+    pub(crate) fn has_pending(&self) -> bool {
+        !self.again.is_empty()
     }
 
     /// Sheet `sheet`'s texture, once a picture was written on it.
@@ -580,9 +591,23 @@ impl UiPictures {
             ));
         }
         let count = stream.frame_count();
-        let wanted = if animated { count.min(FRAMES_MAX) } else { 1 };
-        let mut note = (animated && count > FRAMES_MAX)
-            .then(|| format!("it plays its first {FRAMES_MAX} of {count} frames"));
+        let frame_bytes = u64::from(width) * u64::from(height) * 4;
+        let within = usize::try_from(limits.animation_bytes / frame_bytes).unwrap_or(usize::MAX);
+        let wanted = if animated {
+            count.min(FRAMES_MAX).min(within.max(1))
+        } else {
+            1
+        };
+        let mut note = (animated && count > wanted)
+            .then(|| format!("it plays its first {wanted} of {count} frames"));
+        // Where this picture's places begin, to give them back when its
+        // frames do not all fit.
+        let shelves_before: Vec<Shelves> = self
+            .sheets
+            .iter()
+            .map(|sheet| sheet.shelves.clone())
+            .collect();
+        let writes_before = writes.len();
         let mut frames: Vec<SheetPart> = Vec::new();
         let mut delays: Vec<u32> = Vec::new();
         // Where in `writes` the last frame placed is, to tell a repeat.
@@ -615,8 +640,25 @@ impl UiPictures {
                     "its frames do not fit the interface pictures' memory; it shows its first"
                         .to_owned(),
                 );
-                frames.truncate(1);
+                // Give back every place its frames took, then place its
+                // first frame alone again: the room it found before.
+                let first = std::mem::take(&mut writes[writes_before].rgba);
+                writes.truncate(writes_before);
+                self.sheets.truncate(shelves_before.len());
+                for (sheet, shelves) in self.sheets.iter_mut().zip(shelves_before) {
+                    sheet.shelves = shelves;
+                }
+                let (sheet, origin) = self
+                    .place(own, limits)
+                    .ok_or("the interface pictures' memory is full")?;
+                frames = vec![self.part(sheet, origin, own)];
                 delays.truncate(1);
+                writes.push(Write {
+                    sheet,
+                    origin,
+                    size: own,
+                    rgba: first,
+                });
                 break;
             };
             frames.push(self.part(sheet, origin, own));
@@ -708,6 +750,7 @@ fn frame_delay(delay_ms: Option<u32>) -> u32 {
 /// A sheet's free room, filled shelf by shelf: rows of pictures from the
 /// top, each as tall as its tallest picture, every picture [`GAP`] texels
 /// from the next and from the row under it.
+#[derive(Clone)]
 struct Shelves {
     size: [u32; 2],
     /// `(top, height, next free column)` of each row, top to bottom.
@@ -764,6 +807,7 @@ mod tests {
         picture_side: 128,
         // One sheet, and less than a 100x10 picture's own sheet more.
         sheet_bytes: 64 * 64 * 4 + 1_000,
+        animation_bytes: 1 << 20,
     };
 
     /// A picture whose every pixel differs: red and green its place, blue
@@ -1007,18 +1051,45 @@ mod tests {
         assert_eq!(timeline.frame_at(play.position(20_000), play.looped()), 1);
     }
 
-    /// Frames that do not all fit leave the animation its first frame.
+    /// Frames that do not all fit leave the animation its first frame, and
+    /// give back the room the others took.
     #[test]
     fn an_animation_too_large_for_the_sheets_shows_its_first_frame() {
-        let frames: Vec<Vec<u8>> = (0..4u8).map(|n| vec![n; 40 * 40 * 4]).collect();
+        // Nine 20x20 frames fill the one 64x64 sheet; the tenth finds none.
+        let frames: Vec<Vec<u8>> = (0..12u8).map(|n| vec![n; 20 * 20 * 4]).collect();
         let file =
-            crate::assets::picture_file::encode_timed_frames(40, 40, &frames, &[50; 4]).unwrap();
+            crate::assets::picture_file::encode_timed_frames(20, 20, &frames, &[50; 12]).unwrap();
         let lookup = |name: &str| (name == "big.png").then_some(file.as_slice());
         let mut pictures = UiPictures::default();
-        pictures.find(["big.png".to_owned()], LIMITS, lookup);
+        let writes = pictures.find(["big.png".to_owned()], LIMITS, lookup);
         assert_eq!(pictures.frame_count("big.png"), 1);
         assert_eq!(pictures.timeline("big.png").unwrap().total(), 0);
         assert!(!pictures.animates());
+        assert_eq!(writes.len(), 1, "its first frame alone");
+        assert_eq!(writes[0].rgba, frames[0]);
+        // The room beside the first frame is free for the next picture.
+        let small = png(20, 20);
+        let next = |name: &str| (name == "next.png").then_some(small.as_slice());
+        let writes = pictures.find(["next.png".to_owned()], LIMITS, next);
+        assert_eq!((writes[0].sheet, writes[0].origin), (0, [22, 0]));
+    }
+
+    /// An animation plays the frames its decoded bytes allow.
+    #[test]
+    fn an_animation_plays_the_frames_its_bytes_allow() {
+        // 8x8 frames, 256 bytes each: four within 1 KiB.
+        let frames: Vec<Vec<u8>> = (0..6u8).map(|n| vec![n; 8 * 8 * 4]).collect();
+        let file =
+            crate::assets::picture_file::encode_timed_frames(8, 8, &frames, &[50; 6]).unwrap();
+        let lookup = |name: &str| (name == "spin.png").then_some(file.as_slice());
+        let limits = Limits {
+            animation_bytes: 1024,
+            ..LIMITS
+        };
+        let mut pictures = UiPictures::default();
+        pictures.find(["spin.png".to_owned()], limits, lookup);
+        assert_eq!(pictures.frame_count("spin.png"), 4);
+        assert_eq!(pictures.timeline("spin.png").unwrap().total(), 200);
     }
 
     /// A lost device's pictures are looked for again on the next ask.
@@ -1028,7 +1099,9 @@ mod tests {
         let lookup = |name: &str| (name == "w.png").then_some(file.as_slice());
         let mut pictures = UiPictures::default();
         assert_eq!(pictures.find(["w.png".to_owned()], LIMITS, lookup).len(), 1);
+        assert!(!pictures.has_pending());
         pictures.forget();
+        assert!(pictures.has_pending(), "asked again with nothing new named");
         assert!(pictures.picture("w.png").is_none());
         let writes = pictures.find(std::iter::empty(), LIMITS, lookup);
         assert_eq!(writes.len(), 1);
