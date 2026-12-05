@@ -123,6 +123,41 @@ fn the_airstrike_flare_keys_are_phobos_inputs() {
     assert_eq!(off.general.airstrike_line_color, [0, 64, 0]);
 }
 
+/// `AllowAirstrike` and `AirstrikeTargets` are Phobos keys: either turns
+/// Phobos on, and `[General] Phobos=no` keeps both dormant while the parsed
+/// values stay available.
+#[test]
+fn the_airstrike_target_keys_are_phobos_inputs() {
+    let allow_only = rules_with("[VehicleTypes]\n0=TGT\n[TGT]\nAllowAirstrike=no\n");
+    assert!(allow_only.phobos(), "AllowAirstrike turns Phobos on");
+
+    let targets_only =
+        rules_with("[Warheads]\n0=AWH\n[AWH]\nAirstrike=yes\nAirstrikeTargets=units\n");
+    assert!(targets_only.phobos(), "AirstrikeTargets turns Phobos on");
+
+    let source = "[VehicleTypes]\n0=TGT\n\
+                  [TGT]\nAllowAirstrike=no\n\
+                  [Warheads]\n0=AWH\n\
+                  [AWH]\nAirstrike=yes\nAirstrikeTargets=units\n";
+    let rules = rules_with(source);
+    assert_eq!(rules.object("TGT").unwrap().allow_airstrike, Some(false));
+    assert_eq!(
+        rules.warhead("AWH").unwrap().airstrike_targets,
+        crate::rules::airstrike_targets::AirstrikeTargets::UNIT
+    );
+
+    let off = rules_with_phobos(
+        &format!("[General]\nPhobos=no\n{source}"),
+        PhobosSetting::Auto,
+    );
+    assert!(!off.phobos(), "[General] Phobos=no keeps the chain off");
+    assert_eq!(off.object("TGT").unwrap().allow_airstrike, Some(false));
+    assert_eq!(
+        off.warhead("AWH").unwrap().airstrike_targets,
+        crate::rules::airstrike_targets::AirstrikeTargets::UNIT
+    );
+}
+
 /// The launch setting is the stronger, outer answer: On plays an extension the
 /// data keeps off, Off plays none of one the data turns on, and the processed
 /// rules carry it into a save, so a loaded game reaches the same answer.

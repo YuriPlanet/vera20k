@@ -875,29 +875,26 @@ pub(crate) fn what_weapon_should_i_use<'r>(
 /// Phobos gates it twice (`TechnoClass_WhatWeaponShouldIUse_Airstrike`,
 /// `0x6F348F`): the warhead's `AirstrikeTargets` must admit the kind, and the
 /// target type's `AllowAirstrike` must permit the type, defaulting to `CanC4`
-/// for a building and to targetable for every other kind. Without the feature
-/// this is the vanilla arm: a C4-able building that is not both a resource
+/// for a building and to targetable for every other kind. With Phobos off this
+/// is the vanilla arm: a C4-able building that is not both a resource
 /// destination and a resource gatherer.
 fn airstrike_secondary_selected(
+    phobos: bool,
     warhead: &WarheadType,
     target_obj: &ObjectType,
     kind: TechnoKind,
 ) -> bool {
-    #[cfg(feature = "phobos")]
-    {
+    if phobos {
         use crate::rules::airstrike_targets::AirstrikeKind;
         let target_kind = match kind {
             TechnoKind::Infantry => AirstrikeKind::Infantry,
             TechnoKind::Unit => AirstrikeKind::Unit,
             TechnoKind::Aircraft => AirstrikeKind::Aircraft,
-            TechnoKind::Building => AirstrikeKind::Building,
+            TechnoKind::Building => AirstrikeKind::for_building(target_obj.is_1x1_with_undeploy()),
         };
         warhead.airstrike_targets.allows(target_kind)
             && target_obj.allows_airstrike_weapon(kind == TechnoKind::Building)
-    }
-    #[cfg(not(feature = "phobos"))]
-    {
-        let _ = warhead;
+    } else {
         kind == TechnoKind::Building
             && target_obj.can_c4
             && (!target_obj.resource_destination || !target_obj.resource_gatherer)
@@ -966,7 +963,12 @@ fn techno_what_weapon_should_i_use<'r>(
         else {
             return 0;
         };
-        return i32::from(airstrike_secondary_selected(warhead, target_obj, *kind));
+        return i32::from(airstrike_secondary_selected(
+            rules.phobos(),
+            warhead,
+            target_obj,
+            *kind,
+        ));
     }
     // J @ 0x006F3528: IsLocomotor primary (Magnetron) vs a building.
     if primary_warhead.is_some_and(|warhead| warhead.is_locomotor)
