@@ -138,7 +138,7 @@ fn a_module_pays_a_house_and_sets_a_variable_identically_on_every_run() {
 }
 
 /// Runs a `rules.wasm` built by a real toolchain when
-/// `VERA20K_TEST_RULES_WASM` names one (`sdk/examples/minimal-rules`).
+/// `VERA20K_TEST_RULES_WASM` names one (`wasm-sdk/examples/rust/minimal-rules`).
 #[test]
 fn a_rust_built_module_runs() {
     let Some(path) = std::env::var_os("VERA20K_TEST_RULES_WASM") else {
@@ -265,7 +265,7 @@ fn check_typescript_module_restore(half: u32, whole_game: bool) {
     }
 }
 
-/// Smoke-runs the playtest mods (`sdk/examples/veteran-fury`,
+/// Smoke-runs the playtest mods (`wasm-sdk/examples/rust/veteran-fury`,
 /// `siege-doctrine`, `meteor-storm`, `trigger-lab`) when
 /// `VERA20K_TEST_PLAYTEST_WASM` lists their modules, `:`-separated: each
 /// plays 2000 frames of a Battle against one computer house and must still
@@ -303,7 +303,7 @@ fn playtest_modules_keep_running() {
     }
 }
 
-/// The INI demo mods (`sdk/examples/ini-*`) when `VERA20K_TEST_INI_DEMOS`
+/// The INI demo mods (`wasm-sdk/examples/rust/ini-*`) when `VERA20K_TEST_INI_DEMOS`
 /// lists them, `;`-separated, each `module.wasm|rulesmd.ini|MARK1,MARK2`
 /// with an optional `|FRAMES` (3000 by default):
 /// the module installs (its `vera_init` registers its INI names), the mod's
@@ -371,9 +371,12 @@ fn ini_demo_mods_reach_their_marks() {
     }
 }
 
-/// The Control Bench (`sdk/examples/control-bench`) played as a mod when
-/// `VERA20K_TEST_CONTROL_BENCH` names its built module
-/// (`VERA20K_TEST_CONTROL_BENCH_FRAMES` frames, 6000 by default). The test
+/// The Control Bench (YuriPlanet/wasm-sdk `examples/rust/control-bench`, or
+/// its TypeScript port) played as a mod when `VERA20K_TEST_CONTROL_BENCH`
+/// names its built module (`VERA20K_TEST_CONTROL_BENCH_FRAMES` frames, 6000
+/// by default). The bench's `mod.ini`, `rulesmd.ini` and `map.ini` come from
+/// the nearest folder above the module that holds a `mod.ini`: the bench's
+/// own, when the module is built there. The test
 /// makes the mod's folder as a modder ships it (docs/en/modding.md): the module
 /// as `rules.wasm`; `rulesmd.ini`, the retail file with the bench's
 /// `rulesmd.ini` merged in, since a mod's `rulesmd.ini` takes the place of
@@ -401,9 +404,17 @@ fn control_bench_reaches_every_mark() {
             .parse()
             .expect("VERA20K_TEST_CONTROL_BENCH_FRAMES is a number")
     });
-    let bench = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("sdk/examples/control-bench");
+    let wasm = std::path::PathBuf::from(wasm);
+    let bench = wasm
+        .ancestors()
+        .skip(1)
+        .find(|dir| dir.join("mod.ini").is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "no folder above {} holds the bench's mod.ini: build the bench in its folder",
+                wasm.display()
+            )
+        });
     let read = |name: &str| {
         std::fs::read_to_string(bench.join(name))
             .unwrap_or_else(|e| panic!("{}: {e}", bench.join(name).display()))
@@ -639,7 +650,7 @@ fn play_until(scene: &mut HeadlessScenario, wanted: &str, frames: usize) -> Vec<
     log
 }
 
-/// Plays `sdk/examples/muster-field`: a muster that waits for the player,
+/// Plays `wasm-sdk/examples/rust/muster-field`: a muster that waits for the player,
 /// hire, redraw, improve, a merge and its supply, then the first wave, all
 /// from player orders.
 #[test]
@@ -1005,7 +1016,7 @@ pub(super) fn spawn_for_computer(
     panic!("no free cell beside the computer base");
 }
 
-/// Runs the `sdk/examples/orders-rules` module when
+/// Runs the `wasm-sdk/examples/rust/orders-rules` module when
 /// `VERA20K_TEST_ORDERS_WASM` names its build.
 #[test]
 fn a_rust_built_orders_module_runs() {
@@ -1450,7 +1461,7 @@ fn declared_variables_keep_their_scopes_defaults_and_saves() {
 }
 
 /// Runs the SDK's `modifier-vars` example when `VERA20K_TEST_MODIFIER_WASM`
-/// names its build (`sdk/examples/modifier-vars`).
+/// names its build (`wasm-sdk/examples/rust/modifier-vars`).
 #[test]
 fn a_rust_built_modifier_module_runs() {
     let Some(path) = std::env::var_os("VERA20K_TEST_MODIFIER_WASM") else {
@@ -1500,7 +1511,7 @@ pub(super) fn params_wat(at: u32, id: i32, arg: i32, value: i64, house: i64) -> 
     )
 }
 
-/// Runs `sdk/examples/actions-demo` when `VERA20K_TEST_ACTIONS_WASM` names
+/// Runs `wasm-sdk/examples/rust/actions-demo` when `VERA20K_TEST_ACTIONS_WASM` names
 /// its `rules.wasm`: SDK actions reach the owners.
 #[test]
 fn a_rust_built_actions_module_runs() {
