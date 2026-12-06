@@ -2769,6 +2769,33 @@ impl EntityStore {
         })
     }
 
+    /// [`Self::par_filter_map`] over the entities whose owner `keep` takes,
+    /// chosen by the owner column without loading the others. Both run on
+    /// worker threads, so they only read. Debug builds check each taken
+    /// owner against its entity (the live-read check).
+    pub(crate) fn par_filter_map_of_owners<'a, R: Send>(
+        &'a self,
+        keep: impl Fn(InternedId) -> bool + Sync,
+        pick: impl Fn(u64, &'a GameEntity) -> Option<R> + Sync,
+    ) -> Vec<R> {
+        let cols = self.columns();
+        let overlay = self.written_overlay();
+        crate::sim::parallel::filter_map_indices(cols.ids.len(), |slot| {
+            if !keep(cols.owners[slot]) {
+                return None;
+            }
+            let entity = cols.entities[slot].as_deref()?;
+            let id = cols.ids[slot];
+            let entity = overlay.map_or(entity, |overlay| overlay.entity_of(id, entity));
+            debug_assert!(
+                !crate::sim::touch_log::live_read_check_enabled()
+                    || entity.owner() == cols.owners[slot],
+                "the owner column disagrees with entity {id}"
+            );
+            pick(id, entity)
+        })
+    }
+
     /// Action14's full Techno array, independent of Logic and Display order.
     /// Read length/slot afresh after callbacks; append/removal is visible.
     pub(crate) fn techno_registry_at(&self, index: usize) -> Option<u64> {
@@ -4001,6 +4028,36 @@ mod tests {
 
     fn make_entity(id: u64) -> GameEntity {
         GameEntity::test_default(id, "HTNK", "Americans", 10, 10)
+    }
+
+    /// The owner walk on the worker pool picks what the owner walk on this
+    /// thread selects, in the same ascending order: only the owners kept,
+    /// an owner change seen, removed entities passed over.
+    #[test]
+    fn par_filter_map_of_owners_picks_as_values_of_owners() {
+        let mut store = EntityStore::new();
+        for id in 1..=40 {
+            store.insert(make_entity(id));
+        }
+        let russians = crate::sim::intern::test_intern("Russians");
+        for id in (3..=40).step_by(3) {
+            store.change_owner(id, russians);
+        }
+        store.remove(9);
+        store.remove(10);
+        let here: Vec<u64> = store
+            .values_of_owners(|_, owner| owner == russians)
+            .map(GameEntity::stable_id)
+            .collect();
+        let pooled = store.par_filter_map_of_owners(
+            |owner| owner == russians,
+            |id, entity| {
+                assert_eq!(entity.owner(), russians);
+                Some(id)
+            },
+        );
+        assert_eq!(pooled, here);
+        assert_eq!(pooled, [3, 6, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39]);
     }
 
     /// A save writes the store as the former `BTreeMap` storage did, so the

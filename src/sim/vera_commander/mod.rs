@@ -288,10 +288,12 @@ pub(crate) fn witness_kill(
 /// For each of `witnesses`, in its order, whether it has a live object
 /// outside limbo whose `Sight=` reaches `death_cell`.
 ///
-/// One walk of the objects answers every witness (VERA-only, sim-scale;
-/// answers unchanged): a kill in the scale battle has some 27 witnesses, and
-/// a walk of its 23,000 objects for each of them took a quarter of the
-/// simulation thread's frame.
+/// One walk of the objects answers every witness, and the worker pool shares
+/// it (VERA-only, sim-scale; answers unchanged): a kill in the scale battle
+/// has some 27 witnesses, a walk of its 23,000 objects for each of them took
+/// a quarter of the simulation thread's frame, and one walk on that thread
+/// alone still took a twelfth. Whether a witness sees does not depend on
+/// which of its objects is found first, so neither does the answer.
 fn witnesses_with_sight(
     entities: &crate::sim::entity_store::EntityStore,
     interner: &crate::sim::intern::StringInterner,
@@ -309,32 +311,30 @@ fn witnesses_with_sight(
         by_owner.windows(2).all(|pair| pair[0].0 != pair[1].0),
         "a house witnesses a death once"
     );
-    let mut sees = vec![false; witnesses.len()];
-    let mut unseen = witnesses.len();
-    for entity in entities.values() {
-        if !entity.is_alive() || entity.in_limbo() {
-            continue;
-        }
-        let Ok(found) = by_owner.binary_search_by_key(&entity.owner(), |&(owner, _)| owner) else {
-            continue;
-        };
-        let index = by_owner[found].1;
-        if sees[index] {
-            continue;
-        }
-        let sight = interner
-            .object_type(entity.type_ref(), rules)
-            .map_or(0, |ty| ty.sight.max(0));
-        if sight > 0
-            && model::distance_sq((entity.position.rx(), entity.position.ry()), death_cell)
-                <= sight * sight
-        {
-            sees[index] = true;
-            unseen -= 1;
-            if unseen == 0 {
-                break;
+    let witness = |owner: InternedId| {
+        by_owner
+            .binary_search_by_key(&owner, |&(owner, _)| owner)
+            .ok()
+            .map(|found| by_owner[found].1)
+    };
+    let seeing = entities.par_filter_map_of_owners(
+        |owner| witness(owner).is_some(),
+        |_, entity| {
+            if !entity.is_alive() || entity.in_limbo() {
+                return None;
             }
-        }
+            let sight = interner
+                .object_type(entity.type_ref(), rules)
+                .map_or(0, |ty| ty.sight.max(0));
+            let reaches = sight > 0
+                && model::distance_sq((entity.position.rx(), entity.position.ry()), death_cell)
+                    <= sight * sight;
+            reaches.then(|| witness(entity.owner())).flatten()
+        },
+    );
+    let mut sees = vec![false; witnesses.len()];
+    for index in seeing {
+        sees[index] = true;
     }
     sees
 }

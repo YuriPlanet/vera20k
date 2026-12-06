@@ -439,6 +439,18 @@ impl SimRng {
         hash
     }
 
+    /// Whether [`Self::state`] reads the same for both streams: the disabled
+    /// byte, both cursors, the table and a running turn's generator alike.
+    /// It compares them where `state` hashes the whole table byte by byte, so
+    /// a turn asks whether it drew for the cost of a copy of the stream.
+    pub fn same_state_as(&self, other: &SimRng) -> bool {
+        self.disabled == other.disabled
+            && self.index_a == other.index_a
+            && self.index_b == other.index_b
+            && self.turns.turn.map(|turn| turn.state) == other.turns.turn.map(|turn| turn.state)
+            && self.state == other.state
+    }
+
     /// Whether this stream is `other` but for a running turn's generator:
     /// the disabled byte, both cursors, the table and the pass's key alike.
     /// A turn never changes anything else ([`Self::leave_turn`] checks it in

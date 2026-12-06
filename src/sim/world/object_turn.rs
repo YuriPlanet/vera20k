@@ -2745,7 +2745,7 @@ impl Simulation {
         // every answer unchanged).
         sim.substrate.entities.focus(stable_id);
         let full_salted = matches!(stage, TurnStage::Full) && *sim.turn_streams;
-        let phase1_entry_rng = full_salted.then(|| sim.scenario_rng.state());
+        let phase1_entry_rng = full_salted.then(|| sim.scenario_rng.clone());
         let mut full_drew_scenario_rng = false;
         let mut full_switched_phase = false;
         let entered_quiet = match stage {
@@ -3044,7 +3044,9 @@ impl Simulation {
                 // An entry-active TubeMovement leaf runs in place of the Foot AI and
                 // its Process.
                 let phase2_entry_rng = if full_salted && !tube_active_at_entry {
-                    full_drew_scenario_rng |= Some(sim.scenario_rng.state()) != phase1_entry_rng;
+                    full_drew_scenario_rng |= phase1_entry_rng
+                        .as_ref()
+                        .is_none_or(|entry| !sim.scenario_rng.same_state_as(entry));
                     enter_turn_stream_phase(
                         &mut sim.scenario_rng,
                         *sim.turn_streams,
@@ -3052,7 +3054,7 @@ impl Simulation {
                         PHASE_MOVEMENT_RNG_SALT,
                     );
                     full_switched_phase = true;
-                    Some(sim.scenario_rng.state())
+                    Some(sim.scenario_rng.clone())
                 } else {
                     None
                 };
@@ -3074,7 +3076,7 @@ impl Simulation {
                     sim.process_active_locomotor(stable_id, rules, object_ctx)?
                 };
                 if let Some(before) = phase2_entry_rng {
-                    full_drew_scenario_rng |= sim.scenario_rng.state() != before;
+                    full_drew_scenario_rng |= !sim.scenario_rng.same_state_as(&before);
                 }
                 outcome.movement.merge(process.movement);
                 outcome.bridge_state_changed |= process.bridge_state_changed;
@@ -3188,7 +3190,7 @@ impl Simulation {
                 stable_id,
                 PHASE_POST_MOVE_RNG_SALT,
             );
-            Some(sim.scenario_rng.state())
+            Some(sim.scenario_rng.clone())
         } else {
             None
         };
@@ -3548,7 +3550,7 @@ impl Simulation {
             }
         }
         if let Some(before) = phase3_entry_rng {
-            full_drew_scenario_rng |= sim.scenario_rng.state() != before;
+            full_drew_scenario_rng |= !sim.scenario_rng.same_state_as(&before);
             if !full_drew_scenario_rng {
                 enter_turn_stream(&mut sim.scenario_rng, *sim.turn_streams, stable_id);
             }
