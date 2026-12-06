@@ -239,6 +239,56 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertEqual(crlf["bytes"], lf["bytes"])
             self.assertEqual(lf["bytes"], len(page.encode("utf-8")))
 
+    def test_a_translation_is_not_stale_on_a_checkout_with_other_line_endings(self):
+        """The baseline holds the English page's hash as the recording host
+        read it: an LF checkout must accept a CRLF hash and the reverse, and a
+        real edit still makes the translation stale."""
+        import hashlib
+
+        page = "# Page\n\nText.\n"
+        lf_hash = hashlib.sha256(page.encode("utf-8")).hexdigest()
+        crlf_hash = hashlib.sha256(page.replace("\n", "\r\n").encode("utf-8")).hexdigest()
+        for checkout, recorded, edited, stale in [
+            ("\n", crlf_hash, False, False),
+            ("\r\n", lf_hash, False, False),
+            ("\n", lf_hash, True, True),
+            ("\n", crlf_hash, True, True),
+        ]:
+            with self.subTest(checkout=repr(checkout), edited=edited), \
+                    tempfile.TemporaryDirectory() as tmp:
+                docs = Path(tmp) / "docs"
+                (docs / "en").mkdir(parents=True)
+                (docs / "de").mkdir()
+                (docs / "atlas").mkdir()
+                (docs / "index.md").write_text("# Docs\n", encoding="utf-8")
+                text = page + ("More.\n" if edited else "")
+                (docs / "en" / "page.md").write_bytes(
+                    text.replace("\n", checkout).encode("utf-8")
+                )
+                (docs / "de" / "page.md").write_text("# Seite\n\nText.\n", encoding="utf-8")
+                (docs / "atlas" / "translation-baseline.json").write_text(
+                    json.dumps({"translations": {"de/page.md": {
+                        "source": "en/page.md", "sourceHash": recorded,
+                    }}}),
+                    encoding="utf-8",
+                )
+                env = os.environ.copy()
+                env["VERA_DOCS_ROOT"] = str(docs)
+                subprocess.run(
+                    [sys.executable, "-m", "tools.build_docs_atlas"],
+                    cwd=ROOT,
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                data = json.loads(
+                    (docs / "atlas" / "atlas-data.json").read_text(encoding="utf-8")
+                )
+                german = next(f for f in data["files"] if f["path"] == "de/page.md")
+                self.assertTrue(german["health"]["baseline"])
+                self.assertEqual(german["health"]["stale"], stale)
+
 
 if __name__ == "__main__":
     unittest.main()

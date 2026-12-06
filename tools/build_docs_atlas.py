@@ -143,6 +143,13 @@ def file_sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
+def crlf_sha(path: Path) -> str:
+    """A text file's hash with CRLF line endings: a baseline recorded on a
+    Windows checkout holds this, so an LF checkout must accept it too."""
+    lf = path.read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha256(lf.replace(b"\n", b"\r\n")).hexdigest()
+
+
 def text_bytes(path: Path) -> int:
     """A page's size with line endings normalized, for the same reason as
     ``file_sha``: a CRLF checkout publishes the lengths an LF checkout does."""
@@ -634,7 +641,11 @@ def main():
         stale = False
         if entry and src_path:
             src_file = ROOT / "en" / src_path
-            stale = entry.get("sourceHash") not in (sha(src_file), file_sha(src_file))
+            stale = entry.get("sourceHash") not in (
+                sha(src_file),
+                file_sha(src_file),
+                crlf_sha(src_file),
+            )
         issues = []
         if not meta["fm"]:
             issues.append("无 front matter")
