@@ -92,6 +92,15 @@ impl BinkMovieSurface {
         looping: bool,
         filter: wgpu::FilterMode,
     ) -> Result<Self, crate::assets::error::AssetError> {
+        if !crate::render::gpu::texture_fits(gpu.device(), [media.width(), media.height()]) {
+            return Err(crate::assets::error::AssetError::WebmMovieError {
+                reason: format!(
+                    "movie {}x{} exceeds GPU texture limit",
+                    media.width(),
+                    media.height()
+                ),
+            });
+        }
         let mut decoder = VideoDecoder::new(&media)?;
         decoder.decode(media.video_packet(0)?)?;
         let rgba = frame_to_rgba(decoder.current());

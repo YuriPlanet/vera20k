@@ -114,10 +114,13 @@ fn vint(data: &[u8], at: usize, max_len: usize) -> Result<(u64, usize, bool), As
 }
 
 fn element(data: &[u8], at: usize, limit: usize) -> Result<Element, AssetError> {
-    let (id_value, id_len, _) = vint(data, at, 4)?;
+    let scoped = data
+        .get(..limit)
+        .ok_or_else(|| invalid("element limit out of range"))?;
+    let (id_value, id_len, _) = vint(scoped, at, 4)?;
     // Element ids keep their length marker.
     let id = (id_value | 1 << (7 * id_len)) as u32;
-    let (size, size_len, unknown) = vint(data, at + id_len, 8)?;
+    let (size, size_len, unknown) = vint(scoped, at + id_len, 8)?;
     let start = at + id_len + size_len;
     let end = if unknown {
         None
@@ -407,8 +410,11 @@ impl WebmMovie {
             .ok_or_else(|| invalid("video track has no frame duration"))?;
         let width = u32::try_from(video_track.width).unwrap_or(0);
         let height = u32::try_from(video_track.height).unwrap_or(0);
-        if width == 0 || height == 0 || width > 16_384 || height > 16_384 {
+        if width == 0 || height == 0 || width > 7680 || height > 4800 {
             return Err(invalid(format!("unusable picture size {width}x{height}")));
+        }
+        if scale_ns == 0 {
+            return Err(invalid("zero timestamp scale"));
         }
         let audio_track = tracks
             .iter()
@@ -431,7 +437,9 @@ impl WebmMovie {
             } else if let Some((number, track)) = audio.as_mut()
                 && block.track == *number
             {
-                let time = i64::try_from(i128::from(block.time) * scale).unwrap_or(i64::MAX);
+                let time = (i128::from(block.time) * scale)
+                    .clamp(i128::from(i64::MIN), i128::from(i64::MAX))
+                    as i64;
                 track.packets.push((time, block.frame));
             }
         }
@@ -617,5 +625,18 @@ mod tests {
         assert_eq!(frame_rate(40_000_000), Some((25, 1)));
         assert_eq!(frame_rate(33_366_667), Some((30_000, 1001)));
         assert_eq!(frame_rate(0), None);
+    }
+
+    #[test]
+    fn trailing_padding_obu_and_flush_do_not_stall_av1_decoder() {
+        let movie = fixture();
+        let mut decoder = crate::assets::av1_decode::Av1Decoder::new(32, 16).unwrap();
+        let mut padded = movie.video_packet(0).unwrap().to_vec();
+        // OBU_PADDING (type 15, has_size_field = 1, size = 0).
+        padded.extend_from_slice(&[0x7A, 0x00]);
+        decoder.decode_frame(&padded).unwrap();
+        decoder.decode_frame(movie.video_packet(1).unwrap()).unwrap();
+        decoder.flush();
+        decoder.decode_frame(movie.video_packet(0).unwrap()).unwrap();
     }
 }

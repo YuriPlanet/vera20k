@@ -14,28 +14,16 @@
 //! decoder: [`Av1Decoder::new`] refuses there, and `assets::movie_media`
 //! never opens a replacement, so the Bink movie plays.
 
-use crate::assets::bink_decode::{BinkFrame, ColorRange};
+use crate::assets::bink_decode::BinkFrame;
 use crate::assets::error::AssetError;
+
+/// Maximum picture dimensions accepted (matching `BinkFile`).
+const MAX_WIDTH: u32 = 7680;
+const MAX_HEIGHT: u32 = 4800;
 
 fn invalid(reason: impl Into<String>) -> AssetError {
     AssetError::WebmMovieError {
         reason: reason.into(),
-    }
-}
-
-/// An empty frame of the movie's size, black in limited range.
-fn black_frame(width: u32, height: u32) -> BinkFrame {
-    let (w, h) = (width as usize, height as usize);
-    let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
-    BinkFrame {
-        width,
-        height,
-        color_range: ColorRange::Mpeg,
-        y: vec![16; w * h].into_boxed_slice(),
-        stride_y: w,
-        u: vec![128; cw * ch].into_boxed_slice(),
-        stride_uv: cw,
-        v: vec![128; cw * ch].into_boxed_slice(),
     }
 }
 
@@ -53,7 +41,34 @@ mod native {
         dav1d_get_picture, dav1d_open, dav1d_picture_unref, dav1d_send_data,
     };
 
-    use super::{AssetError, BinkFrame, ColorRange, black_frame, invalid};
+    use crate::assets::bink_decode::ColorRange;
+
+    use super::{AssetError, BinkFrame, MAX_HEIGHT, MAX_WIDTH, invalid};
+
+    /// An empty frame of the movie's size, black in limited range.
+    fn black_frame(width: u32, height: u32) -> Result<BinkFrame, AssetError> {
+        if width == 0 || height == 0 || width > MAX_WIDTH || height > MAX_HEIGHT {
+            return Err(invalid(format!("unusable picture size {width}x{height}")));
+        }
+        let (w, h) = (width as usize, height as usize);
+        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+        let y_len = w
+            .checked_mul(h)
+            .ok_or_else(|| invalid("picture size overflow"))?;
+        let uv_len = cw
+            .checked_mul(ch)
+            .ok_or_else(|| invalid("picture size overflow"))?;
+        Ok(BinkFrame {
+            width,
+            height,
+            color_range: ColorRange::Mpeg,
+            y: vec![16; y_len].into_boxed_slice(),
+            stride_y: w,
+            u: vec![128; uv_len].into_boxed_slice(),
+            stride_uv: cw,
+            v: vec![128; uv_len].into_boxed_slice(),
+        })
+    }
 
     /// dav1d's `DAV1D_ERR(EAGAIN)`: the call needs the other half first.
     fn is_again(code: i32) -> bool {
@@ -73,6 +88,7 @@ mod native {
 
     impl Av1Decoder {
         pub fn new(width: u32, height: u32) -> Result<Self, AssetError> {
+            let cur = black_frame(width, height)?;
             let mut settings = MaybeUninit::<Dav1dSettings>::uninit();
             let mut context: Option<Dav1dContext> = None;
             // SAFETY: `dav1d_default_settings` writes every field of the
@@ -82,16 +98,16 @@ mod native {
                 let mut settings = settings.assume_init();
                 settings.n_threads = 1;
                 settings.max_frame_delay = 1;
+                // Reject crafted bitstreams claiming huge dimensions before
+                // rav1d allocates picture planes.
+                settings.frame_size_limit = width.saturating_mul(height).max(1);
                 settings.logger = Dav1dLogger::new(None, None);
                 dav1d_open(NonNull::new(&mut context), NonNull::new(&mut settings))
             };
             if result.0 != 0 || context.is_none() {
                 return Err(invalid(format!("AV1 decoder did not open ({})", result.0)));
             }
-            Ok(Self {
-                context,
-                cur: black_frame(width, height),
-            })
+            Ok(Self { context, cur })
         }
 
         /// Decode one temporal unit; on success `cur` holds its picture.
@@ -109,22 +125,35 @@ mod native {
             // SAFETY: `buffer` holds `packet.len()` writable bytes.
             unsafe { std::ptr::copy_nonoverlapping(packet.as_ptr(), buffer, packet.len()) };
             let mut shown = false;
-            let result = loop {
+            let mut drained_once = false;
+            let result = 'feed: loop {
                 // SAFETY: the context is open; `data` is a valid dav1d buffer.
                 let sent = unsafe { dav1d_send_data(self.context, NonNull::new(&mut data)) };
                 if sent.0 != 0 && !is_again(sent.0) {
                     break Err(invalid(format!("AV1 packet rejected ({})", sent.0)));
                 }
-                match self.take_picture() {
-                    Ok(true) => shown = true,
-                    Ok(false) => {}
-                    Err(err) => break Err(err),
+                let mut got_any = false;
+                loop {
+                    match self.take_picture() {
+                        Ok(true) => {
+                            got_any = true;
+                            shown = true;
+                        }
+                        Ok(false) => break,
+                        Err(err) => break 'feed Err(err),
+                    }
                 }
                 if sent.0 == 0 {
                     break Ok(());
                 }
-                if !shown {
-                    // EAGAIN with no picture to drain would loop forever.
+                if got_any {
+                    drained_once = false;
+                } else if !drained_once {
+                    // First `take_picture` after EAGAIN may have drained a
+                    // trailing non-display OBU from an earlier packet; retry once.
+                    drained_once = true;
+                } else {
+                    // Repeated EAGAIN with no picture or input drained would loop forever.
                     break Err(invalid("AV1 decoder stalled"));
                 }
             };

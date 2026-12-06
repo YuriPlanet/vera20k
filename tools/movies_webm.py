@@ -89,6 +89,9 @@ def resolve_names(wanted: set[int], folder: Path) -> dict[int, list[str]]:
         offer(f"{word}.BIK")
     for name in EXTRA_NAMES:
         offer(name)
+    remaining = wanted - set(found)
+    if not remaining:
+        return {crc: names for crc, names in found.items() if names}
     letters = string.ascii_uppercase.encode()
     suffixes = [b""] + [bytes([c]) for c in letters]
     for first in letters:
@@ -101,10 +104,11 @@ def resolve_names(wanted: set[int], folder: Path) -> dict[int, list[str]]:
                         name = body + suffix + b".BIK"
                         r = len(name) % 4
                         padded = name + (bytes([r]) + bytes([name[-r]]) * (3 - r) if r else b"")
-                        if zlib.crc32(padded) in wanted:
+                        crc = zlib.crc32(padded)
+                        if crc in remaining:
                             text = name.decode()
-                            if text not in found.setdefault(zlib.crc32(padded), []):
-                                found[zlib.crc32(padded)].append(text)
+                            if text not in found.setdefault(crc, []):
+                                found[crc].append(text)
     return {crc: names for crc, names in found.items() if names}
 
 
@@ -141,7 +145,8 @@ def webm_video_frames(path: Path) -> int:
 
 
 def encode(movie: Movie, cache: Path, preset: int, crf: int, audio_rate: str) -> Path:
-    target = cache / f"{movie.digest[:24]}.webm"
+    rate_tag = re.sub(r"[^A-Za-z0-9_-]", "_", audio_rate)
+    target = cache / f"{movie.digest[:24]}_p{preset}_c{crf}_{rate_tag}.webm"
     if target.exists():
         return target
     with tempfile.TemporaryDirectory(dir=cache) as work:
@@ -211,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
                 unmatched.append(f"{movie.archive}:{movie.entry_id & 0xFFFFFFFF:08X}")
 
     binks = [movie for movies in archives.values() for movie in movies
-             if movie.is_bink and movie.name]
+             if movie.is_bink and movie.name and movie.name.endswith(".BIK")]
     if args.names_only:
         for movie in binks:
             print(f"{movie.archive}\t{movie.name}\t{len(movie.data)}\t{movie.frames}")
@@ -247,7 +252,7 @@ def main(argv: list[str] | None = None) -> int:
     for archive_name, movies in archives.items():
         entries = []
         for movie in movies:
-            if movie.is_bink and movie.name:
+            if movie.is_bink and movie.name and movie.name.endswith(".BIK"):
                 entries.append((mix_id(replacement_name(movie.name)),
                                 encoded[movie.digest].read_bytes()))
             else:
