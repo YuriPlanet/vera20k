@@ -8,7 +8,7 @@ lang: zh-CN
 
 [English](../../en/wasm-modules/ts-ui-tutorial.md) | [简体中文](ts-ui-tutorial.md)
 
-这份教程在对局画面上做一个按钮：“Reinforcements: Rhino tank, $2000”（增援：犀牛坦克，2000 块）。点一下就买一辆犀牛坦克，每个玩家只能买一次；买完按钮消失，EVA 播报增援已到达。它要两个模块配合完成：客户端模块（`ui.wasm`）负责按钮，模拟模块（`rules.wasm`）负责坦克。完整代码在 VERA20K 源码的 `sdk/typescript/examples/ui-reinforcements` 里。
+这份教程在对局画面上做一个按钮：“Reinforcements: Rhino tank, $2000”（增援：犀牛坦克，2000 块）。点一下就买一辆犀牛坦克，每个玩家只能买一次；买完按钮消失，EVA 播报增援已到达。它要两个模块配合完成：客户端模块（`ui.wasm`）负责按钮，模拟模块（`rules.wasm`）负责坦克。完整代码在 [wasm-sdk](https://github.com/YuriPlanet/wasm-sdk) 仓库的 `examples/typescript/ui-reinforcements` 里。
 
 - 写给谁：做过[模拟模块教程](ts-tutorial.md)，并且按它的第 2 节装好了 Node.js 和 SDK。
 - 参考资料：[TypeScript SDK 参考](ts-sdk.md#客户端模块)、[模块指南](guide.md)；用界面布局摆放按钮见[界面布局](../../en/interface-layout.md)。
@@ -38,11 +38,11 @@ ui.wasm（你的机器）                  rules.wasm（每台机器）
 
 ## 2. 建项目
 
-每个模块一个项目。在 VERA20K 文件夹里：
+每个模块一个项目。在 wasm-sdk 文件夹里：
 
 ```sh
-node sdk/typescript/bin/vera20k.js init my-reinforcements/rules
-node sdk/typescript/bin/vera20k.js init my-reinforcements/ui --ui
+node typescript/bin/vera20k.js init my-reinforcements/rules
+node typescript/bin/vera20k.js init my-reinforcements/ui --ui
 cd my-reinforcements/rules
 npm install
 cd ../ui
@@ -404,4 +404,4 @@ onStart((): void => {
 - 地图的客户端模块在 mod 默认的 `[VeraWasm] MapUI=overlay` 下，只能改它自己的节点；`MapUI=no` 则不加载它。
 - 目前请把客户端模块放在 mod 里发布：`asset wasm-embed` 还不能写入地图的 `ui.wasm`。
 
-限制、调试和其他事件见[模块指南](guide.md#限制)和 [SDK 参考](ts-sdk.md#客户端模块)。`sdk/typescript/examples/ui-ping` 是最小的一对模块；`sdk/typescript/examples/muster-field/ui` 是一个完整界面，带面板、卡片和图片。
+限制、调试和其他事件见[模块指南](guide.md#限制)和 [SDK 参考](ts-sdk.md#客户端模块)。`wasm-sdk/examples/typescript/ui-ping` 是最小的一对模块；`wasm-sdk/examples/typescript/muster-field/ui` 是一个完整界面，带面板、卡片和图片。

@@ -1,5 +1,6 @@
 //! Explicit conversions between audited player-save layouts.
 
+use super::manager_stores::ManagerStores;
 use super::{
     GameSnapshot, GameSnapshotHeader, GameSnapshotPreamble, SNAPSHOT_ENVELOPE_VERSION,
     SNAPSHOT_PRODUCT_MAGIC, SnapshotError, save_codec, snapshot_layout,
@@ -111,7 +112,7 @@ const HOUSE_PRODUCTION_AND_SENSOR_CENTERS: u32 = 0x990D_EC1E;
 // they convert with it off, as they played when saved.
 const NO_HARVESTER_AUTO_ATTACK: u32 = 0xD9EF_86C1;
 // The sparse building-facts writer nests the six structure-only TypeFacts
-// fields at the same positional bytes as the inline writers above, so their
+// fields at the same positional bytes as the inline writers above, so its
 // saves convert with no field edits.
 const SPARSE_BUILDING_FACTS: u32 = 0xE033_4F41;
 // The map owner's writer nests the world's MapClass fields, the zone grid
@@ -129,6 +130,64 @@ const NPATCH_SENSOR_DEPOSIT: u32 = 0xC2DC_4080;
 // VERA AI stores the AI each House plays (docs/en/vera-ai.md). Older worlds hold
 // none: every House converts to Original AI, the AI those matches played.
 const VERA_AI_PROFILE: u32 = 0xE1C5_4EBA;
+// The bunker air-target writer appended WeaponSlot::BunkerAir. Its house
+// still uses the earlier VERA team AI and has no commander fields.
+const BUNKER_AIR: u32 = 0xC85F_82C5;
+// Brutal VERA AI's commander stores its plan in each House
+// (`HouseState::vera_commander`), beside sim-bench's test handicap
+// (`HouseState::bench_handicap`). Older worlds hold neither: every House
+// retains its team AI and has no benchmark handicap.
+const VERA_AI_COMMANDER: u32 = 0xCB17_F74B;
+// The MCV sound writer before the commander joined it stored BuildingDrop
+// and the BunkerAir selector. Its Houses still used the team AI.
+const RA2_BUILDING_DROP: u32 = 0xDD5A_65C7;
+// The combined writer retains the RA2 Voc ID alongside the commander.
+// A converted save recovers a missing ID from its saved AudioVisual layers.
+const COMMANDER_AND_BUILDING_DROP: u32 = 0xBB2B_A4EA;
+// The extension-switch writer stores the Phobos pass reads and launch setting
+// (`ProcessedRulesLayers::phobos_inputs`) beside the fields above. Older worlds
+// read no Phobos key and played under the setting Auto.
+const PHOBOS_INPUTS: u32 = 0xC6F9_1C13;
+// The next writer stores NPatch's side-indexed gate lists, `OverlayWalls=` and
+// `PlayableCountries=` in the rules registry, and the extra-Side reader flag.
+// Older worlds hold none: no side-indexed gate, the stock wall overlays, the
+// stock Random bound and no Ares SideExt read under NPatch.
+const NPATCH_SIDE_FEATURES: u32 = 0xE1B2_6E8B;
+// The first player-queue writer predates the NPatch side fields. It already
+// stored the commander-order bit alongside the local completion flag.
+const COMMANDER_FACTORY_ORDERS: u32 = 0xCBE3_C4AD;
+const COMMANDER_ORDERS_AND_NPATCH_SIDES: u32 = 0x9528_E5DF;
+// RA2 Mode keeps each BuildingType's base defense values, derived from its
+// weapons after every Rules pass, with the processed type
+// (`ProcessedType::ra2_base_defense`, docs/en/ra2-mode.md). Older worlds hold
+// none: every type converts with zeros, the values those matches read.
+const RA2_BASE_DEFENSE: u32 = 0xB7E1_5F39;
+// The next writer stores the six manager tables in the snapshot envelope
+// instead of the entity caches, on top of the NPatch side features.
+const NPATCH_MANAGER_STORES: u32 = 0xA98C_3390;
+// The derelict branch used the same manager caches as the commander writer.
+const DERELICT_POWER_LATCH: u32 = 0xDF56_0DF7;
+const DERELICT_MANAGER_STORES: u32 = 0xE4D8_B70C;
+// The combined writer stores RA2 Mode's derived base defense values alongside
+// the derelict power latch and the envelope manager tables.
+const RA2_BASE_DEFENSE_AND_MANAGER_STORES: u32 = 0xAF52_7369;
+// The Phobos airstrike-target writer stores the single manager that owns a
+// target's `TechnoExt::AirstrikeTargetingMe` marker. Older worlds kept no such
+// pointer: their airstrike markers were the Structure-only Techno+294 link,
+// and a converted non-building target has no marker to colour.
+const PHOBOS_AIRSTRIKE_MARKER: u32 = 0xFA6F_5E61;
+// The Phobos AlternateFLH writer stores the sixth AlternateFLH5 port, UnitType
+// multi-turret counts/offsets and BurstPerTurret, and the AlternateFLH.OnTurret
+// and AlternateFLH.ApplyVehicle ART gates in `WeaponOffsets` (PR #5731). Older
+// worlds hold none of these fields: they convert with zero/None/empty defaults,
+// matching how those matches played when saved.
+const PHOBOS_ALTERNATE_FLH: u32 = 0x9F61_3D16;
+// The custom-radiation writer keys active sites by identity and records each
+// Phobos cell contribution per site. Retail's center-keyed `sites` and
+// `creation_order` keep their positions in the wire form, so an older save
+// restores its stock sites and gains identities on conversion. The identity
+// maps, per-site cells and `RadSite.id` are absent before this writer.
+const RADIATION_SITE_IDS: u32 = 0x8AE7_3344;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -146,6 +205,12 @@ pub enum MigrationError {
     AlreadyCurrent,
     #[error("unexpected bytes after the saved world")]
     TrailingBytes,
+    #[error("the older factory record contains an invalid completion flag")]
+    InvalidFactoryCompletion,
+    #[error("the older save contains an invalid building power latch")]
+    InvalidBuildingPower,
+    #[error("converted save edits overlap or overflow")]
+    OverlappingEdits,
     #[error("entity {0} has an invalid saved map tunnel or path cursor")]
     InvalidTunnelTransit(u64),
     #[error(transparent)]
@@ -162,10 +227,10 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == VERA_AI_PROFILE
+        && snapshot_layout() == RADIATION_SITE_IDS
 }
 
-fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
+pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
     const IMAGE_FLAGS: (&str, &[&str]) = ("ObjectImageState", &["alternate_theater_art"]);
     const ALPHA_LISTENER: (&str, &[&str]) = ("AlphaShape", &["anim_listener"]);
     const DECK: (&str, &[&str]) = ("BridgeCellFacts", &["fixed_deck_level"]);
@@ -194,6 +259,9 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
     // Worlds older than the NPatch switch stored no key reads either: their
     // rules kept the switch off, which the all-zero empty read list restores.
     const NPATCH_KEYS: (&str, &[&str]) = ("ProcessedRulesLayers", &["npatch_inputs"]);
+    // Worlds older than the Phobos switch stored no Phobos key reads either:
+    // their rules kept Phobos off, which the empty read list restores.
+    const PHOBOS_KEYS: (&str, &[&str]) = ("ProcessedRulesLayers", &["phobos_inputs"]);
     // The NPatch branch writer added the launch setting; earlier saves decode
     // it as Auto.
     const NPATCH_SETTING_FIELD: (&str, &[&str]) = ("NPatchInputs", &["setting"]);
@@ -220,6 +288,55 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
     const NPATCH_DEPOSIT: (&str, &[&str]) = ("FogState", &["npatch_sensor_deposits"]);
     // VERA AI's per-House AI choice.
     const HOUSE_AI: (&str, &[&str]) = ("HouseState", &["ai_profile"]);
+    // Brutal VERA AI's commander and sim-bench's handicap.
+    const HOUSE_COMMANDER: (&str, &[&str]) = ("HouseState", &["vera_commander", "bench_handicap"]);
+    const BUILDING_DROP: (&str, &[&str]) = ("GlobalSoundReferences", &["building_drop"]);
+    // The side-feature writer's rules fields, absent from every earlier world.
+    const NPATCH_SIDE_FIELDS: (&str, &[&str]) = (
+        "GeneralBuildingTypes",
+        &[
+            "side_gate_one",
+            "side_gate_two",
+            "overlay_walls",
+            "playable_countries",
+        ],
+    );
+    // NPatch's extra-Side reader flag joined the retained rules registry with
+    // the same writer; earlier worlds read no Ares SideExt under NPatch.
+    const NPATCH_SIDE_EXTENSION_FLAG: (&str, &[&str]) =
+        ("NativeRulesRegistryState", &["npatch_side_extensions"]);
+    // RA2 Mode's derived base defense values.
+    const RA2_DEFENSE: (&str, &[&str]) = ("ProcessedType", &["ra2_base_defense"]);
+    // Phobos' single marker owner, absent from every world written before this
+    // branch. Its field sits between the Techno+294 link and the manager.
+    const AIRSTRIKE_MARKER: (&str, &[&str]) = ("AirstrikeState", &["marker_owner"]);
+    // Phobos' sixth AlternateFLH port, UnitType multi-turret fields and
+    // AlternateFLH ART gates, absent from every world written before PR #5731.
+    const PHOBOS_ALTERNATE_FLH_OFFSETS: (&str, &[&str]) = (
+        "WeaponOffsets",
+        &[
+            "alternate5",
+            "extra_turret_count",
+            "extra_turret_offsets",
+            "burst_per_turret",
+            "alternate_flh_on_turret",
+            "alternate_flh_apply_vehicle",
+        ],
+    );
+    // Custom radiation stores its identity-keyed site registry and per-site
+    // cell contributions after retail's center-keyed fields.
+    const RADIATION_WIRE_FIELDS: (&str, &[&str]) = (
+        "RadiationStateWire",
+        &[
+            "site_cells",
+            "sites_by_id",
+            "creation_order_by_id",
+            "next_site_id",
+        ],
+    );
+    // The per-site identity joined `RadSite` with this writer; the type,
+    // owner and invoker already existed in the previous layout.
+    const RADIATION_SITE_ID_FIELD: (&str, &[&str]) = ("RadSite", &["id"]);
     let absent_fields: &'static [_] = match source {
         V0_3_8_AND_0_3_9 | V0_4_0 => &[
             STORM_MORE,
@@ -257,6 +374,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         ALPHA_SHAPE_LISTENER => &[
             STORM_MORE,
@@ -293,6 +420,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         ALTERNATE_THEATER_ART => &[
             STORM_MORE,
@@ -328,6 +465,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         BRIDGE_DECK_AND_FLY_SPIN => &[
             STORM_MORE,
@@ -360,6 +507,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         HOUSE_DEGRADES => &[
             STORM_MORE,
@@ -391,6 +548,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         TS_ICE => &[
             STORM_MORE,
@@ -419,6 +586,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         TERRAIN_DENT => &[
             STORM_MORE,
@@ -446,6 +623,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         TS_LIMPETS => &[
             STORM_MORE,
@@ -471,6 +658,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         TS_ANIM_SOUNDS => &[
             STORM_MORE,
@@ -495,6 +692,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         KRATOS_FLH => &[
             STORM_MORE,
@@ -517,6 +724,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         TS_WEBS => &[
             STORM_MORE,
@@ -535,6 +752,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         WASM_MODULES => &[
             STORM_MORE,
@@ -554,6 +781,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         ART_IMAGE_SWAP => &[
             STORM_MORE,
@@ -571,6 +808,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         MODULES_AND_IMAGE_SWAP => &[
             STORM_MORE,
@@ -589,6 +836,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         CONTROL_POINTS => &[
             STORM_MORE,
@@ -606,6 +863,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         NPATCH_INPUTS => &[
             STORM_MORE,
@@ -624,6 +891,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         MODULES_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -642,6 +919,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         CONTROL_POINTS_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -658,6 +945,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         CLIENT_MESSAGES => &[
             STORM_MORE,
@@ -673,6 +970,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         HELD_ANIMS => &[
             STORM_MORE,
@@ -688,6 +995,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         HELD_DOORS => &[
             STORM_MORE,
@@ -703,6 +1020,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         HELD_IMAGES => &[
             STORM_MORE,
@@ -717,6 +1044,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         DRIVER_POLICY => &[
             STORM_MORE,
@@ -730,6 +1067,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -742,6 +1089,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         NPATCH_SETTING => &[
             STORM_MORE,
@@ -758,6 +1115,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         NPATCH_SETTING_AND_SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -768,22 +1135,213 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
-        HOUSE_PRODUCTION_AND_SENSOR_CENTERS => {
-            &[STORM_MORE, HARVESTER_OPTION, NPATCH_DEPOSIT, HOUSE_AI]
-        }
-        NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => {
-            &[STORM_MORE, NPATCH_DEPOSIT, HOUSE_AI]
-        }
-        STORM_INSTANCES => &[NPATCH_DEPOSIT, HOUSE_AI],
-        NPATCH_SENSOR_DEPOSIT => &[HOUSE_AI],
+        HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[
+            STORM_MORE,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+        ],
+        NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => &[
+            STORM_MORE,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+        ],
+        STORM_INSTANCES => &[
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+        ],
+        NPATCH_SENSOR_DEPOSIT => &[
+            HOUSE_AI,
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+        ],
+        VERA_AI_PROFILE | BUNKER_AIR => &[
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+        ],
+        VERA_AI_COMMANDER => &[
+            PHOBOS_KEYS,
+            BUILDING_DROP,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+        ],
+        RA2_BUILDING_DROP => &[
+            HOUSE_COMMANDER,
+            PHOBOS_KEYS,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+        ],
+        COMMANDER_AND_BUILDING_DROP => &[
+            PHOBOS_KEYS,
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+        ],
+        PHOBOS_INPUTS | COMMANDER_FACTORY_ORDERS => &[
+            NPATCH_SIDE_FIELDS,
+            NPATCH_SIDE_EXTENSION_FLAG,
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+        ],
+        NPATCH_SIDE_FEATURES
+        | COMMANDER_ORDERS_AND_NPATCH_SIDES
+        | DERELICT_POWER_LATCH
+        | NPATCH_MANAGER_STORES
+        | DERELICT_MANAGER_STORES => &[
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+        ],
+        RA2_BASE_DEFENSE_AND_MANAGER_STORES => &[
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+        ],
+        RA2_BASE_DEFENSE => &[
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+        ],
+        PHOBOS_AIRSTRIKE_MARKER => &[
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+        ],
+        PHOBOS_ALTERNATE_FLH => &[RADIATION_WIRE_FIELDS, RADIATION_SITE_ID_FIELD],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
         absent_fields,
-        // v0.4.0 appended Mech without changing the earlier discriminants.
-        absent_variant: (source == V0_3_8_AND_0_3_9).then_some(("LocomotorKind", "Mech")),
+        // Six manager caches lived on GameEntity until the manager-store
+        // writer moved them into the envelope block.
+        removed_fields: match source {
+            NPATCH_MANAGER_STORES
+            | DERELICT_MANAGER_STORES
+            | RA2_BASE_DEFENSE_AND_MANAGER_STORES
+            | PHOBOS_AIRSTRIKE_MARKER => &[],
+            _ => &[(
+                "GameEntity",
+                &[
+                    "miner",
+                    "slave_manager",
+                    "cloak",
+                    "capture_manager",
+                    "spawn_manager",
+                    "bomb",
+                ],
+            )],
+        },
+        // Each appended variant kept the older tags in place.
+        absent_variants: match source {
+            V0_3_8_AND_0_3_9 => &[("LocomotorKind", "Mech"), ("WeaponSlot", "BunkerAir")],
+            BUNKER_AIR
+            | VERA_AI_COMMANDER
+            | RA2_BUILDING_DROP
+            | COMMANDER_AND_BUILDING_DROP
+            | PHOBOS_INPUTS
+            | COMMANDER_FACTORY_ORDERS
+            | COMMANDER_ORDERS_AND_NPATCH_SIDES
+            | RA2_BASE_DEFENSE
+            | DERELICT_POWER_LATCH
+            | NPATCH_MANAGER_STORES
+            | DERELICT_MANAGER_STORES
+            | RA2_BASE_DEFENSE_AND_MANAGER_STORES
+            | PHOBOS_AIRSTRIKE_MARKER
+            | NPATCH_SIDE_FEATURES => &[],
+            _ => &[("WeaponSlot", "BunkerAir")],
+        },
     })
+}
+
+fn validate_old_power_latches(snapshot: &GameSnapshot) -> Result<(), MigrationError> {
+    if snapshot
+        .sim
+        .substrate
+        .entities
+        .iter_sorted()
+        .any(|(_, entity)| entity.building.building_online.is_derelict())
+    {
+        return Err(MigrationError::InvalidBuildingPower);
+    }
+    Ok(())
 }
 
 /// Decode the entire historical world, then publish only the audited wire
@@ -791,8 +1349,12 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
 /// Anim expiry. Before alternate-theater art support, each retained image had
 /// only its stock Arctic setting and latch. Keep both exactly as saved.
 pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
+    // A failed earlier conversion can leave bombs decoded from its entity
+    // caches in the thread-local compatibility map. Every conversion starts
+    // from its own bytes, so drop that state before this decode can add to it.
+    crate::sim::game_entity::clear_legacy_bomb_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != VERA_AI_PROFILE {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != RADIATION_SITE_IDS {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -806,16 +1368,55 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     GameSnapshot::read_compatible_header(bytes)?;
 
     let mut missing_fields = Vec::new();
+    let mut removed_fields = Vec::new();
+    let mut snapshot;
     {
-        let (mut snapshot, remainder): (GameSnapshot, _) =
-            save_codec::deserialize_previous(bytes, previous, &mut missing_fields)?;
+        let (mut decoded, remainder): (GameSnapshot, _) =
+            save_codec::deserialize_previous_with_removals(
+                bytes,
+                previous,
+                &mut missing_fields,
+                &mut removed_fields,
+            )?;
         if !remainder.is_empty() {
             return Err(MigrationError::TrailingBytes);
         }
-        GameSnapshot::validate_admitted(&mut snapshot)?;
-        let resources = snapshot.require_player_resources()?;
+        if !matches!(
+            preamble.layout,
+            DERELICT_POWER_LATCH
+                | DERELICT_MANAGER_STORES
+                | RA2_BASE_DEFENSE_AND_MANAGER_STORES
+                | PHOBOS_AIRSTRIKE_MARKER
+        ) {
+            validate_old_power_latches(&decoded)?;
+        }
+        if !matches!(
+            preamble.layout,
+            COMMANDER_FACTORY_ORDERS
+                | COMMANDER_ORDERS_AND_NPATCH_SIDES
+                | RA2_BASE_DEFENSE
+                | DERELICT_POWER_LATCH
+                | NPATCH_MANAGER_STORES
+                | DERELICT_MANAGER_STORES
+                | RA2_BASE_DEFENSE_AND_MANAGER_STORES
+                | PHOBOS_AIRSTRIKE_MARKER
+        ) && decoded
+            .sim
+            .production
+            .factories()
+            .holders_insertion_ordered()
+            .any(|(_, factory)| {
+                factory
+                    .object()
+                    .is_some_and(|object| object.commander_order)
+            })
+        {
+            return Err(MigrationError::InvalidFactoryCompletion);
+        }
+        GameSnapshot::validate_admitted(&mut decoded)?;
+        let resources = decoded.require_player_resources()?;
         if preamble.layout == V0_3_8_AND_0_3_9 {
-            for (id, entity) in snapshot.sim.substrate.entities.iter_sorted() {
+            for (id, entity) in decoded.sim.substrate.entities.iter_sorted() {
                 if let Some(transit) = entity.low_bridge_tube_state
                     && !valid_old_transit(transit, resources.terrain())
                 {
@@ -823,32 +1424,72 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
                 }
             }
         }
+        snapshot = decoded;
     }
+
+    let manager_block = if !previous.uses_legacy_entity_manager_caches() {
+        Vec::new()
+    } else {
+        // The old entity caches are the only copies of the six manager records in
+        // this save. Move them into their stores, then write the current block.
+        let stores = ManagerStores::from_entity_caches(&snapshot.sim);
+        stores.install(&mut snapshot.sim);
+        snapshot.manager_stores = ManagerStores::capture(&snapshot.sim);
+        save_codec::serialize(&snapshot.manager_stores)?
+    };
 
     let target_preamble = save_codec::serialize(&GameSnapshotPreamble {
         layout: target,
         ..preamble
     })?;
-    // Offsets are produced by the successful sequential decoder. Back-fill
-    // in a single pass so each original byte moves at most once.
+    // Both edit lists are produced by the successful sequential decoder, in
+    // wire order. Copy every surviving byte once, supplying the new fields'
+    // zeros and dropping the old manager caches, then append the stores block.
     let added: usize = missing_fields.iter().map(|&(_, width)| width).sum();
-    let mut end = bytes.len();
-    bytes
-        .try_reserve_exact(added)
-        .map_err(|error| save_codec::Error::Custom(error.to_string()))?;
-    bytes.resize(end + added, 0);
-    // `shift` is the width inserted at or before the current field.
-    let mut shift = added;
-    for &(offset, width) in missing_fields.iter().rev() {
-        bytes.copy_within(offset..end, offset + shift);
-        shift -= width;
-        bytes[offset + shift..offset + shift + width].fill(0);
-        end = offset;
+    let removed: usize = removed_fields.iter().map(|&(_, width)| width).sum();
+    if missing_fields.iter().any(|&(offset, _)| {
+        removed_fields
+            .iter()
+            .any(|&(start, width)| offset > start && offset < start + width)
+    }) {
+        return Err(MigrationError::OverlappingEdits);
     }
-    bytes
+    missing_fields.sort_by_key(|&(offset, _)| offset);
+    removed_fields.sort_by_key(|&(offset, _)| offset);
+    let capacity = bytes
+        .len()
+        .checked_sub(removed)
+        .and_then(|length| length.checked_add(added))
+        .and_then(|length| length.checked_add(manager_block.len()))
+        .ok_or(MigrationError::OverlappingEdits)?;
+    let mut converted = Vec::with_capacity(capacity);
+    let mut cursor = 0;
+    let mut missing = missing_fields.iter().peekable();
+    let mut removed = removed_fields.iter().peekable();
+    loop {
+        let next_missing = missing.peek().map_or(usize::MAX, |&&(offset, _)| offset);
+        let next_removed = removed.peek().map_or(usize::MAX, |&&(offset, _)| offset);
+        if next_missing == usize::MAX && next_removed == usize::MAX {
+            break;
+        }
+        if next_missing <= next_removed {
+            let &(offset, width) = missing.next().expect("peeked missing field");
+            converted.extend_from_slice(&bytes[cursor..offset]);
+            converted.resize(converted.len() + width, 0);
+            cursor = offset;
+        } else {
+            let &(offset, width) = removed.next().expect("peeked removed field");
+            converted.extend_from_slice(&bytes[cursor..offset]);
+            cursor = offset + width;
+        }
+    }
+    converted.extend_from_slice(&bytes[cursor..]);
+    converted.extend_from_slice(&manager_block);
+    converted
         .get_mut(..target_preamble.len())
         .ok_or(save_codec::Error::UnexpectedEnd)?
         .copy_from_slice(&target_preamble);
+    *bytes = converted;
     Ok(())
 }
 
@@ -914,7 +1555,122 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), VERA_AI_PROFILE);
+        assert_eq!(snapshot_layout(), RADIATION_SITE_IDS);
+    }
+
+    #[test]
+    fn the_previous_airstrike_marker_writer_needs_only_alternate_flh() {
+        let previous = previous_layout(PHOBOS_AIRSTRIKE_MARKER).unwrap();
+        assert_eq!(
+            previous.absent_fields,
+            &[
+                (
+                    "WeaponOffsets",
+                    &[
+                        "alternate5",
+                        "extra_turret_count",
+                        "extra_turret_offsets",
+                        "burst_per_turret",
+                        "alternate_flh_on_turret",
+                        "alternate_flh_apply_vehicle",
+                    ][..]
+                ),
+                (
+                    "RadiationStateWire",
+                    &[
+                        "site_cells",
+                        "sites_by_id",
+                        "creation_order_by_id",
+                        "next_site_id",
+                    ][..]
+                ),
+                ("RadSite", &["id"][..]),
+            ]
+        );
+        assert!(previous.removed_fields.is_empty());
+    }
+
+    #[test]
+    fn pre_derelict_manager_store_save_retains_the_original_world_bytes() {
+        crate::test_fixture::on_game_stack(|| {
+            let stored = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/main-manager-stores.sav",
+            );
+            let original = super::super::storage::decode(&stored).unwrap();
+            let preamble = GameSnapshot::read_preamble(&original).unwrap();
+            assert_eq!(preamble.layout, NPATCH_MANAGER_STORES);
+            // Only RA2 Mode's base defense values, the airstrike marker and
+            // Phobos' AlternateFLH weapon offsets are back-filled; every other
+            // byte, including the envelope manager stores, stays unchanged.
+            let previous = previous_layout(NPATCH_MANAGER_STORES).unwrap();
+            assert_eq!(
+                previous.absent_fields,
+                &[
+                    ("ProcessedType", &["ra2_base_defense"][..]),
+                    ("AirstrikeState", &["marker_owner"][..]),
+                    (
+                        "WeaponOffsets",
+                        &[
+                            "alternate5",
+                            "extra_turret_count",
+                            "extra_turret_offsets",
+                            "burst_per_turret",
+                            "alternate_flh_on_turret",
+                            "alternate_flh_apply_vehicle",
+                        ][..]
+                    ),
+                    (
+                        "RadiationStateWire",
+                        &[
+                            "site_cells",
+                            "sites_by_id",
+                            "creation_order_by_id",
+                            "next_site_id",
+                        ][..]
+                    ),
+                    ("RadSite", &["id"][..]),
+                ]
+            );
+            assert!(previous.removed_fields.is_empty());
+            let mut missing = Vec::new();
+            save_codec::deserialize_previous::<GameSnapshot>(&original, previous, &mut missing)
+                .unwrap();
+            let prefix = save_codec::serialize(&preamble).unwrap().len();
+            let mut converted = original.clone();
+            migrate(&mut converted).unwrap();
+            let mut kept = Vec::with_capacity(original.len());
+            let mut cursor = 0;
+            let mut shift = 0;
+            for &(offset, width) in &missing {
+                kept.extend_from_slice(&converted[cursor + shift..offset + shift]);
+                assert!(
+                    converted[offset + shift..offset + shift + width]
+                        .iter()
+                        .all(|&b| b == 0)
+                );
+                cursor = offset;
+                shift += width;
+            }
+            kept.extend_from_slice(&converted[cursor + shift..]);
+            assert_eq!(&kept[prefix..], &original[prefix..]);
+            GameSnapshot::load_with_resources(&converted).unwrap();
+        });
+    }
+
+    #[test]
+    fn previous_factory_completion_bytes_migrate_without_a_factory_error() {
+        crate::test_fixture::on_game_stack(|| {
+            let original = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/current-npatch-side.sav",
+            );
+            let preamble = GameSnapshot::read_preamble(&original).unwrap();
+            assert_eq!(preamble.layout, NPATCH_SIDE_FEATURES);
+            let mut updated = original.to_vec();
+            migrate(&mut updated).unwrap();
+            let migrated = GameSnapshot::read_preamble(&updated).unwrap();
+            assert_eq!(migrated.layout, RADIATION_SITE_IDS);
+            GameSnapshot::load_with_resources(&updated).unwrap();
+        });
     }
 
     #[test]
@@ -924,14 +1680,34 @@ mod tests {
 
         let previous =
             previous_layout(NO_HARVESTER_AUTO_ATTACK).expect("the last inline-facts writer");
-        // Only the later storm, sensor-deposit and AI-profile fields are
-        // absent; the facts take no edit.
+        // Later saves added the storm, sensor deposit, AI profile, commander,
+        // Phobos key reads, deployment cue, NPatch's side rules fields, its
+        // extra-Side reader flag, RA2 Mode's base defense values, the single
+        // airstrike marker and Phobos' AlternateFLH weapon offsets. The
+        // building facts keep their original bytes.
         let owners: Vec<_> = previous
             .absent_fields
             .iter()
             .map(|(owner, _)| *owner)
             .collect();
-        assert_eq!(owners, ["LightningStorm", "FogState", "HouseState"]);
+        assert_eq!(
+            owners,
+            [
+                "LightningStorm",
+                "FogState",
+                "HouseState",
+                "HouseState",
+                "ProcessedRulesLayers",
+                "GlobalSoundReferences",
+                "GeneralBuildingTypes",
+                "NativeRulesRegistryState",
+                "ProcessedType",
+                "AirstrikeState",
+                "WeaponOffsets",
+                "RadiationStateWire",
+                "RadSite"
+            ]
+        );
         // A Building stamps all six facts; nesting them one struct deeper
         // writes the same positional bytes.
         let facts = TypeFacts::new(EntityCategory::Structure);
@@ -962,7 +1738,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != VERA_AI_PROFILE
+            || snapshot_layout() != RADIATION_SITE_IDS
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -987,12 +1763,16 @@ mod tests {
         bytes[..old_preamble.len()].copy_from_slice(&old_preamble);
         let before = bytes.clone();
         assert!(supports(&GameSnapshot::read_metadata(&before).unwrap()));
-        assert!(matches!(
-            migrate(&mut bytes),
-            Err(MigrationError::HeaderOrState(
-                SnapshotError::MissingScenarioResources
-            ))
-        ));
+        let error = migrate(&mut bytes).err();
+        assert!(
+            matches!(
+                error,
+                Some(MigrationError::HeaderOrState(
+                    SnapshotError::MissingScenarioResources
+                ))
+            ),
+            "{error:?}"
+        );
         assert_eq!(bytes, before);
 
         bytes.push(0);
@@ -1032,6 +1812,30 @@ mod tests {
     }
 
     #[test]
+    fn an_older_brutal_vera_house_keeps_its_team_ai() {
+        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet, vera_ai::AiProfile};
+        use crate::sim::house_state::{HouseDifficulty, HouseState};
+
+        let rules = RuleSet::from_ini(&IniFile::from_str("[General]\nVeraAI=yes\n")).unwrap();
+        let mut house = HouseState::new(Default::default(), 0, None, false, 500, 10);
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        assert!(house.plays_commander());
+        let saved = save_codec::serialize(&house).unwrap();
+        let current: HouseState = save_codec::deserialize(&saved).unwrap();
+        assert!(current.plays_commander());
+
+        let previous = previous_layout(VERA_AI_PROFILE).unwrap();
+        let old = save_codec::serialize_previous(&house, &previous).unwrap();
+        let (legacy, rest) =
+            save_codec::deserialize_previous::<HouseState>(&old, previous, &mut Vec::new())
+                .unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(legacy.ai_profile(), AiProfile::Vera);
+        assert!(!legacy.plays_commander());
+    }
+
+    #[test]
     fn retired_driver_saves_resume_with_ordinary_computer_control() {
         use crate::sim::house_state::HouseState;
 
@@ -1047,9 +1851,12 @@ mod tests {
             &mut added,
         )
         .unwrap();
-        // The AI profile sits before the policy and is the later addition.
-        let &[(_, 4), (policy_offset, 4)] = added.as_slice() else {
-            panic!("the old house lacks only its AI profile and its four neutral policy bytes");
+        // The AI profile, then the commander and the bench handicap, sit
+        // before the policy and are the later additions.
+        let &[(_, 4), (_, 1), (_, 3), (policy_offset, 4)] = added.as_slice() else {
+            panic!(
+                "the old house lacks only its AI profile, commander, bench handicap and four neutral policy bytes"
+            );
         };
         // The preceding byte was the external controller's ownership flag.
         old[policy_offset - 1] = 1;
@@ -1084,6 +1891,24 @@ mod tests {
             assert_eq!(restored.economy().credits(), 500);
             assert_eq!(save_codec::serialize(&restored).unwrap(), neutral);
         }
+    }
+
+    #[test]
+    fn bunker_air_targets_load_from_the_writer_that_introduced_them() {
+        use crate::sim::combat::combat_weapon::WeaponSlot;
+        let bytes = save_codec::serialize(&WeaponSlot::BunkerAir).unwrap();
+        let decode = |layout| {
+            save_codec::deserialize_previous::<WeaponSlot>(
+                &bytes,
+                previous_layout(layout).unwrap(),
+                &mut Vec::new(),
+            )
+        };
+        assert!(decode(VERA_AI_PROFILE).is_err());
+        assert_eq!(
+            decode(BUNKER_AIR).unwrap(),
+            (WeaponSlot::BunkerAir, &[][..])
+        );
     }
 
     #[test]

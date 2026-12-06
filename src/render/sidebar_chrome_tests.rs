@@ -442,3 +442,16 @@ fn retail_radar_histories_match_original_4912b0_stores() {
         }
     }
 }
+
+#[test]
+fn fourth_side_gets_its_sidebar_without_ares() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::ruleset::RuleSet;
+    let ini = IniFile::from_str("[Sides]\nGDI=x\nNod=x\nThirdSide=x\nFourth=x\n");
+    let processed = RulesLayerStack::new(ini).process().unwrap();
+    let rules = RuleSet::from_processed_rules(&processed).unwrap();
+    assert!(!rules.ares());
+    assert_eq!(super::ares_sidebar_config(&rules, 3), Some((1, false)));
+    assert_eq!(super::ares_sidebar_config(&rules, 0), None);
+}

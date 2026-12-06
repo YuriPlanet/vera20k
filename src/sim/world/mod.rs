@@ -52,10 +52,13 @@ mod frame_effects;
 pub(crate) mod gated;
 mod ice;
 mod idle_sleep;
+pub(crate) use idle_sleep::infantry_sleep;
+pub(crate) use object_turn::ground_building_in_cell;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod idle_sleep_tests;
 mod network_commands;
 mod object_entry;
+mod parallel_ai;
 mod queued_command;
 mod quiet_units;
 #[cfg(all(test, tests_sim_world_p_s))]
@@ -90,7 +93,7 @@ pub(crate) use type_tech_levels::TypeTechLevels;
 mod unit_follows_tests;
 #[cfg(all(test, tests_sim_world_t_z))]
 mod unit_unlimbo_tests;
-pub(crate) use sinking::{LivingSinkTrigger, SinkingState};
+pub(crate) use sinking::{LivingSinkTrigger, SinkingState, begin_ice_sinking};
 pub mod edge_cell;
 mod gap_generator;
 pub(crate) use gap_generator::GapGeneratorRuntime;
@@ -143,7 +146,7 @@ mod move_sound;
 mod object_sound;
 pub use object_sound::{ambient_sound_owner, object_sound_object};
 mod turret_rotate_sound;
-pub(crate) use move_sound::MoveSoundState;
+pub(crate) use move_sound::{MoveSoundPlan, MoveSoundState, plan_move_sound};
 pub(crate) use playfield_membership::PlayfieldMembership;
 pub(crate) use selection_voice::DeployVoiceSuppression;
 pub(crate) use turret_rotate_sound::TurretRotateLatch;
@@ -643,6 +646,7 @@ pub(crate) use follow_ups::{
 pub(crate) use gap_generator::building_operational_state;
 pub(crate) use gap_generator::building_operational_state_ignoring_construction;
 pub(crate) use gap_generator::building_power_outage;
+pub(crate) use gap_generator::hostile_gap_for_viewer;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use house_base::append_house_base_building_for_test;
 pub(crate) use house_base::cost_of;
@@ -663,12 +667,14 @@ pub(crate) use house_defeat::flag_house_to_lose;
 pub(crate) use house_defeat::flag_house_to_win;
 pub(crate) use house_defeat::house_kind;
 pub(crate) use house_defeat::house_type_is_civilian;
+pub(crate) use house_defeat::last_civilian_side_house;
 pub(crate) use house_defeat::local_player_defeated;
 pub(crate) use house_defeat::network_ai_alone;
 pub(crate) use house_defeat::request_player_outcome;
 #[cfg(test)]
 pub(crate) use house_defeat::techno_original_owner;
 pub(crate) use ice::explosion_ice;
+pub(crate) use ice::unit_arrival_ice_start;
 pub(crate) use infantry_death::leave_dead_body;
 pub(crate) use lifecycle::ObjectPlacementScope;
 pub(crate) use lifecycle::base_reservation_house_index;
@@ -690,6 +696,7 @@ pub(crate) use move_cell_input::cell_click_destination;
 pub(crate) use move_cell_input::cell_move_action;
 pub(crate) use move_cell_input::object_coords_cell;
 pub(crate) use object_entry::foot_can_enter;
+pub(crate) use object_entry::foot_can_enter_with_facts;
 pub(crate) use object_entry::foot_entry_receiver;
 pub(crate) use object_entry::infantry_can_enter;
 pub(crate) use object_entry::mover_can_enter;
@@ -698,14 +705,18 @@ pub(crate) use object_sound::trigger_play_sound_at_random_waypoint;
 #[cfg(test)]
 pub(crate) use planning::encode_planning_order_record;
 pub(crate) use playfield_membership::promote_entity_playfield_membership_after_move;
+pub(crate) use projectile_collision::ProjectileCollisionWorld;
 pub(crate) use projectile_collision::map_coordinates_legal;
 pub(crate) use selection_voice::deploy_voice_request;
 #[cfg(test)]
 pub(crate) use selection_voice::selection_voice_request;
+pub(crate) use shroud_refresh::add_module_seats;
 pub(crate) use shroud_refresh::admit_alliance_sight;
+pub(crate) use shroud_refresh::admit_module_seat_sight;
 pub(crate) use shroud_refresh::allocated_map_cells;
 pub(crate) use shroud_refresh::apply_reveal_map_cell;
 pub(crate) use shroud_refresh::close_alliance_walks;
+pub(crate) use shroud_refresh::computer_seat_map;
 pub(crate) use shroud_refresh::deselect_over_player_shroud;
 pub(crate) use shroud_refresh::each_represented_player_map;
 pub(crate) use shroud_refresh::fog_viewers;
@@ -760,6 +771,8 @@ pub use sim_events::TriggerSoundTarget;
 pub(crate) use sim_frame_upkeep::announce_super_weapon_building_complete;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use sim_frame_upkeep::install_fixture_path_grid;
+pub(crate) use sim_house_ownership::begin_house_removed_from_game;
+pub(crate) use sim_house_ownership::finish_house_removed_from_game;
 pub(crate) use sim_house_ownership::grant_house_self_heal;
 pub(crate) use sim_house_ownership::house_added_to_game;
 pub(crate) use sim_house_ownership::house_by_country_index;
@@ -866,9 +879,9 @@ pub(crate) use techno_ai::greatest_threat_represented;
 pub(crate) use techno_ai::infantry_idle_guard_pick_for_test;
 pub(crate) use techno_ai::note_disguise_blink_started;
 pub(crate) use techno_ai::object_ai_post_movement_promote_one;
-pub(crate) use techno_ai::object_seen_by;
 pub(crate) use techno_ai::selected_weapon_fire_error;
 pub(crate) use techno_ai::target_check;
+pub(crate) use techno_ai::{object_seen_by, object_visible_on_known_cell};
 pub(crate) use terrain_deformation::dig_meteor_craters;
 pub(crate) use terrain_deformation::roll_terrain_deformation;
 pub(crate) use track_cell_recalc::recalculate_track_cell;
@@ -1263,8 +1276,8 @@ pub struct Simulation {
     #[serde(default)]
     pub(crate) radiation: Forked<crate::sim::radiation::RadiationState>,
     /// `BombListClass`: authoritative carrier→BombClass records and the
-    /// BombVisible countdown, owned by `bomb`. Entity bomb boxes are derived
-    /// read/save caches; a load rebuilds this table from them.
+    /// BombVisible countdown, owned by `bomb`. Entity bomb boxes are no longer
+    /// retained; a load rebuilds this table from the saved records.
     #[serde(skip)]
     pub(crate) bombs: Forked<crate::sim::bomb::BombList>,
     /// The kamikaze tracker (`0x00ABC5F8`): missiles out of their launcher's
@@ -1693,6 +1706,7 @@ pub(crate) fn repair_zone_after_recalc(
 /// Wall map callbacks over the installed presentation and navigation owners.
 /// Native Cell expiry7258D0 has no Techno listener broadcast.
 pub(crate) struct SimulationWallRuntimeHost<'a> {
+    pub(crate) buildings: crate::sim::cell_kernel::WallBuildings<'a>,
     pub(crate) dirty_cells: &'a mut crate::sim::dirty_cells::DirtyCells,
     pub(crate) zone_grid: &'a mut Option<ZoneGrid>,
     pub(crate) path_grid: &'a mut Option<Arc<PathGrid>>,
@@ -1701,6 +1715,10 @@ pub(crate) struct SimulationWallRuntimeHost<'a> {
 }
 
 impl WallDamageTransactionHost for SimulationWallRuntimeHost<'_> {
+    fn wall_buildings(&self) -> Option<crate::sim::cell_kernel::WallBuildings<'_>> {
+        Some(self.buildings)
+    }
+
     fn dirty_step(&mut self, step: WallDirtyStep, packed_coord: (u16, u16)) {
         match step {
             WallDirtyStep::Tactical => self.dirty_cells.mark_tactical(packed_coord),

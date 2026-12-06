@@ -8,35 +8,49 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-VERA20K 可以为某些 Phobos 扩展构建部分 Rust 原生支持。它不加载 Phobos DLL，并且不支持一般 mod。
+VERA20K 为一部分 Phobos 扩展提供 Rust 原生行为。它不加载 Phobos DLL，并且不支持一般 mod。
+
+本页和扩展页标题里的“可选”只表示运行时可由 Phobos 开关关闭，不是移植状态。
 
 <a id="the-phobos-switch"></a>
 ## Phobos开关
 
-每个受支持的扩展都属于每个构建，发布构建也不例外，并且在其规则、模式或地图持有其键之一的游戏中生效。这样的键会为该游戏打开 Phobos，就像加载 Phobos.dll 一样，并且游戏的日志将其命名为，例如`Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`。 `AllowParallelAIQueues`（Ares也读取该内容）不会打开这两个扩展。原版数据没有这样的键，因此原版游戏就像原始游戏一样进行。一次保存、一次回放以及在线比赛中的每个玩家都从相同的规则、模式和地图中得出相同的答案（[Networking](Networking.md)）。已经这样生效的链：
+这些扩展存在于每个构建中，发布构建也不例外；当游戏规则、模式或地图含有它们的某个键时，它们就会参与。这样的键会为该游戏开启 Phobos，如同加载 Phobos.dll；游戏日志会点名它，例如 `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`。`AllowParallelAIQueues`（Ares 也会读取）不会开启这两个扩展中的任何一个。原版数据不含这样的键，因此原版游戏按原版运行。存档、回放和在线对局中的每个玩家都从相同的规则、模式和地图得到同一答案（[Networking](Networking.md)）。由键打开 Phobos 的部分包括：
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
 - [AI spare power](phobos-power-surplus.md)
 - [Target zone scan](phobos-target-zone.md)
+- 图像交换（`[General] ArtImageSwap`）
+- [Airstrike flare](phobos-airstrike-flare.md)
+- [Airstrike 目标资格](phobos-airstrike-targets.md)
+- [AlternateFLH 空间选择](phobos-alternate-flh.md)
+- [建筑提供的自愈](phobos-self-heal.md)
 
-其余部分属于同一套支持。它们的代码在搬进每个构建的过程中仍位于 `phobos` 构建门之后；带着这道门，构建会在每场游戏中启用 Phobos：
+其余部分尚未移植，因此没有构建包含它。它的代码仍位于 `cfg(feature = "phobos")` 之后，而它已不再是 Cargo 特性；每个部分在移植时都会进入所有构建，并位于 Phobos 开关之后。该开关沿用 NPatch 的三层：上面的键、游戏数据总开关，以及启动设置。
 
-```sh
-cargo run --release --bin vera20k --features phobos
+```ini
+[General]
+Phobos=yes
 ```
 
-该功能独立于 Ares 和 NPatch：Phobos 构建两者都不需要。每个版本都包含 Ares，游戏数据会打开它 ([Ares](ares.md))，Phobos 与 NPatch 结合为 `--features phobos,npatch`。当 Ares 运行或编译其他功能时，每个已实现的 Phobos 链都必须保持工作 — 兼容性规则和接触一个本机站点的两个扩展的模式位于 [NPatch placeholder](npatch.md#cross-extension-compatibility) 中。
+`[General] Phobos=` 是数据总开关。`yes` 即使没有 Phobos 键，也会启用每个构建都包含的 Phobos 部分及其默认值；`no` 即使有键也保持关闭；缺省时由键决定。该键只是普通读取，因此它本身的存在从不会开启 Phobos；当它作出决定时，日志会点名决定的输入。
 
-Phobos 版本在比赛期间的窗口标题、启动日志和战术视图右上角绘制的版本描述中标识自己。该描述是 Phobos 自己的文本：产品名称、版本和构建类型警告与 `Phobos.version.h` 派生它们完全相同，因此 Phobos 构建会打印
+**选项 → 游戏选项 → 扩展 → Phobos**（VERA.INI 的 `[VERA] Phobos=`）是整个启动更强、更外层的答案：**开启**会启用每个这样的部分及其默认值，**关闭**一律不启用，因此 Phobos 模组会按原版游戏读取，**自动**（默认）把答案留给数据。处理后的规则会携带该设置及读取结果，因此存档、回放和每个对端都会得到同一答案，实际生效的开关也属于联网协议的一部分（`settings.phobos`、约定 INI 中的 `[VERA] Phobos=`）。开启只会作用于每个构建都编译的部分：仍位于构建特性之后的代码不会询问该开关。
+
+Phobos 独立于 Ares 和 NPatch，两者都不需要，因为它们都存在于每个构建中，并由游戏数据开启（[Ares](ares.md)、[NPatch](npatch.md)）。每个已实现的 Phobos 链在 Ares 或 NPatch 参与、或其他功能被编译进来时都必须继续工作——兼容性规则和两个扩展触及同一原生位点的模式见 [NPatch](npatch.md#cross-extension-compatibility)。
+
+构建描述会在 Phobos 参与游戏时绘制在战术视图右上角。该描述是 Phobos 自己的文本：产品名称、版本和构建类型警告与 `Phobos.version.h` 派生它们完全相同，因此 Phobos 游戏会打印
 
 ```
 Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 ```
 
-黑底红字，距离视图右边缘十个像素 — 与 Phobos 的 `GScreenClass::DrawText` 钩子相同的字符串、位置和颜色。保存保留构建功能，并且无法在其他模式下加载，即使具有相同的原版 INI。
+黑底红字，距离视图右边缘十个像素 — 与 Phobos 的 `GScreenClass::DrawText` 钩子相同的字符串、位置和颜色。窗口标题和启动日志仍来自未移植代码；Phobos 关闭的游戏保留原版画面。保存保留构建功能，并且无法在其他模式下加载，即使具有相同的原版 INI。
 
-支持的扩展：
+## 扩展页面索引
+
+下面的页面按 Phobos 功能索引。只有上面列出的八项已经进入每个构建；未列入这八项的页面记录尚未移植的键、原生位置和残留，暂不随构建提供。
 
 - [Custom radiation types](phobos-custom-radiation.md)
 - [Shields](phobos-shields.md)（伤害吸收、护盾条、护盾色调、破坏、重生和自我修复）
@@ -71,6 +85,8 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Selection flash](phobos-selection-flash.md)（`[AudioVisual] SelectionFlashDuration`在`[Phobos] ShowFlashOnSelecting`后面）
 - [Semantic locomotor aliases](phobos-locomotor-aliases.md)（`Locomotor=Drive` 和带括号的 CLSID 旁边的朋友）
 - [Airstrike target eligibility](phobos-airstrike-targets.md)（每个TechnoType`AllowAirstrike`，每个弹头`AirstrikeTargets`，以及非建筑物的物体目标）
+- [AlternateFLH 空间选择](phobos-alternate-flh.md)（`AlternateFLH5` 第六端口、`AlternateFLH.OnTurret` 与 `AlternateFLH.ApplyVehicle`、Unit `ExtraTurretCount`/`ExtraTurretOffsetN`/`BurstPerTurret`，以及嵌套开顶运输递归）
+- [建筑提供的自愈](phobos-self-heal.md)（上限、玩家控制/盟友共享、`SelfHealGainType` 和自定义 `Pips.SelfHeal.*` 帧/偏移）
 
 ## 原始项目和作者
 
@@ -119,12 +135,14 @@ Phobos 由 **Belonit** (Gluk-v48) 和 **Kerbiter** (Metadorius) 于 2020 年创�
 - 空袭照明弹视觉定制和修复 - **Starkku**。
 - AttachEffect - **Starkku**，具有目标过滤 **Flactine** 和附加事件 606 **FS-21**。
 - 暴击 - **Starkku**（逻辑）、**AutoGavy**（弹头暴击）和 **Trsdy**（护盾`ImmuneToCrit`）。
+- AlternateFLH 空间选择（`AlternateFLH.OnTurret`）- **Starkku**；`AlternateFLH.ApplyVehicle` - **Trsdy**、**NetsuNegi**。
+- 建筑提供的自愈定制 - **Starkku**；与盟友或 `PlayerControl` 房屋共享 - **Ollerus**。
 
 ## VERA20K 移植积分
 
 Rust 移植是个人 VERA20K 的贡献； GitHub 用户名命名承载每个链的合并拉取请求：
 
-- **1372704087** — 此处命名的Phobos链：护盾、自定义辐射类型、三个矿石链、超级武器技术门、数字显示、放置预览、侧边栏 GDI/NOD 位置、步兵自动部署、`FlyNoWobbles`、居中暂停菜单背景、建筑生产队列、小规模冲突 AI 解硬编码、并行 AI 队列禁止、无限小规模冲突颜色、超级武器侧边栏、俯卧速度、建筑物的类型选择、计时器闪烁颜色、缺少图标、发电厂增强器、语义运动别名、选择闪光、`AllowDamageOnSelf`、`DecloakDamagedTargets`、射弹重力、空袭照明弹颜色、带有暴击链的 AttachEffect 以及 `$Include`/`$Inherits` 原生钩子。
+- **1372704087** — 此处命名的Phobos链：护盾、自定义辐射类型、三个矿石链、超级武器技术门、数字显示、放置预览、侧边栏 GDI/NOD 位置、步兵自动部署、`FlyNoWobbles`、居中暂停菜单背景、建筑生产队列、小规模冲突 AI 解硬编码、并行 AI 队列禁止、无限小规模冲突颜色、超级武器侧边栏、俯卧速度、建筑物的类型选择、计时器闪烁颜色、缺少图标、发电厂增强器、语义运动别名、选择闪光、`AllowDamageOnSelf`、`DecloakDamagedTargets`、射弹重力、空袭照明弹颜色、带有暴击链的 AttachEffect、建筑提供的自愈链以及 `$Include`/`$Inherits` 原生钩子。
 - **Krisztiaan** — 护盾伤害/恢复钩子排序修复。
 - **CCDawn** — Phobos构建描述绘制在战术视图的右上角。
 

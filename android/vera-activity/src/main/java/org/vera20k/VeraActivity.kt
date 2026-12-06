@@ -30,6 +30,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PointerIcon
 import android.view.RoundedCorner
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -109,6 +110,48 @@ class VeraActivity : GameActivity() {
         getSystemService(InputMethodManager::class.java)?.restartInput(view)
     }
 
+    private var autofillOverlay: AutofillOverlayView? = null
+
+    // ---- Virtual Autofill bridge (WOL account fields) ----
+
+    fun jniBeginAutofillFields() {
+        runOnUiThread { autofillOverlay?.beginFields() }
+    }
+
+    fun jniAddAutofillField(
+        id: Int,
+        hint: String,
+        inputType: Int,
+        left: Int,
+        top: Int,
+        width: Int,
+        height: Int,
+        visible: Boolean,
+        text: String,
+    ) {
+        runOnUiThread {
+            autofillOverlay?.addField(id, hint, inputType, left, top, width, height, visible, text)
+        }
+    }
+
+    fun jniEndAutofillFields(focused: Int) {
+        runOnUiThread { autofillOverlay?.endFields(focused) }
+    }
+
+    fun jniHoldAutofill() {
+        runOnUiThread { autofillOverlay?.holdSession() }
+    }
+
+    fun jniCommitAutofill() {
+        runOnUiThread { autofillOverlay?.commitSession() }
+    }
+
+    fun jniCancelAutofill() {
+        runOnUiThread { autofillOverlay?.cancelSession() }
+    }
+
+    private external fun nativeAutofillBatch(ids: IntArray, texts: Array<String>)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // GameActivity defaults to TYPE_NULL (0), which puts its InputConnection
         // into raw-key mode (fullEditor = false, mForwardKeyEvents = true). Its
@@ -135,6 +178,17 @@ class VeraActivity : GameActivity() {
                 }
             },
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val overlay = AutofillOverlayView(this) { ids, texts -> nativeAutofillBatch(ids, texts) }
+            addContentView(
+                overlay,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                ),
+            )
+            autofillOverlay = overlay
+        }
         window.decorView.setOnApplyWindowInsetsListener { _, insets ->
             updateDisplayInsets(insets)
             if (gestureExcluded) setBackGestureExcluded(true)
@@ -473,6 +527,8 @@ class VeraActivity : GameActivity() {
         val dir = if (explicit) RunDir.validate(raw, filesDir) else null
         if (dir == null) {
             android.util.Log.w("Vera20k", "refused the SPAWN launch: explicit=$explicit dir=$raw")
+            // `android_main` handles `RunDir.REJECTED` immediately via `finishWithExitCode`,
+            // which sets `RESULT_OK` + `EXTRA_EXIT_CODE=2` and removes a stale task from recents.
             return RunDir.REJECTED
         }
         return "dir:${dir.path}"
@@ -480,16 +536,19 @@ class VeraActivity : GameActivity() {
 
     /**
      * Ends a launcher-started match: the result is [RESULT_OK] with
-     * [RunDir.EXTRA_EXIT_CODE], then the activity finishes. Called from the
-     * game thread just before the process ends; it waits for the UI thread to
-     * post the result, because the process is gone right after this returns.
+     * [RunDir.EXTRA_EXIT_CODE], then the activity finishes (and removes its own
+     * task from recents when it is the task root). Called from the game thread
+     * just before the process ends; it waits for the UI thread to post the
+     * result, because the process is gone right after this returns.
      */
     fun finishWithExitCode(code: Int) {
         val posted = CountDownLatch(1)
         runOnUiThread {
             try {
                 setResult(RESULT_OK, Intent().putExtra(RunDir.EXTRA_EXIT_CODE, code))
-                finish()
+                // The task goes with the match: a plain finish() leaves its card in the recents, and tapping it
+                // makes Android start the engine again from the old SPAWN intent, whose run folder is gone.
+                if (isTaskRoot) finishAndRemoveTask() else finish()
             } finally {
                 posted.countDown()
             }
@@ -527,6 +586,32 @@ class VeraActivity : GameActivity() {
         android.util.Log.w("Vera20k", "no picker for a game ZIP: $error")
         false
     }
+
+    private var wolCredentials: WolCredentials? = null
+
+    private fun ensureWolCredentials(): WolCredentials? {
+        if (isFinishing || isDestroyed) return null
+        return wolCredentials ?: WolCredentials(this) { requestId, name, password, error ->
+            nativeWolCredential(requestId, name, password, error)
+        }.also { wolCredentials = it }
+    }
+
+    /** Ask the system credential provider for a saved WOL password. */
+    fun requestWolCredential(requestId: Long) {
+        runOnUiThread { ensureWolCredentials()?.request(requestId) }
+    }
+
+    /** Cancel any in-flight WOL saved-password request. */
+    fun cancelWolCredential() {
+        runOnUiThread { wolCredentials?.cancelRequest() }
+    }
+
+    /** Offer a successful WOL sign-in to the system credential provider. */
+    fun saveWolCredential(name: String, password: String) {
+        runOnUiThread { ensureWolCredentials()?.save(name, password) }
+    }
+
+    private external fun nativeWolCredential(requestId: Long, name: String?, password: String?, error: String?)
 
     private val stylusInput = StylusInput(
         this,
@@ -792,6 +877,7 @@ class VeraActivity : GameActivity() {
      * means the activity is really going away.
      */
     override fun onDestroy() {
+        wolCredentials?.cancelRequest()
         zipDialog?.cancel()
         zipDialog = null
         super.onDestroy()

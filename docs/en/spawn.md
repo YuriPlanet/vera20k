@@ -79,16 +79,21 @@ only the digest. The parts never decide a match: games play together when their 
 agree.
 
 ```json
-{"v":1,"digest":"<16 hex>",
+{"v":2,"digest":"<16 hex>",
  "files":[{"id":"rules","name":"rulesmd.ini","digest":"<16 hex>","source":"retail","changed":false},
           {"id":"art","name":"artmd.ini","digest":"<16 hex>","source":"loose","changed":true,
            "sections":["General","NUKE"],"sections_more":0}],
  "settings":{"terrain_deformation":false,"superweapon_limit":0,"ares":"auto","ares_mix":false,
              "ini_roots_stock":true,"mod":null,
-             "ini":{"VERA":{"Ares":"Auto","Kratos":"Auto","RA2Mode":"no","SuperweaponLimit":"0",
+             "ini":{"VERA":{"Ares":"Auto","Kratos":"Auto","NPatch":"Auto","Phobos":"Auto",
+                            "RA2Mode":"no","SuperweaponLimit":"0",
                             "TerrainDeformation":"no","WasmBudget":"0"}}},
  "mod_check":null}
 ```
+
+`v` is 2: the agreed INI always names `VERA.Phobos`, including when Phobos is off.
+A launcher that reads the fields needs no change; this is a later form, not a new
+decision.
 
 - `digest`: the first 16 hex digits of the SHA-256 of the object as compact JSON without `digest`,
   keys in the order shown. The same parts give the same digest on every platform.
@@ -108,9 +113,9 @@ agree.
   section they leave empty, as their digests do: an art pack's INI that only adds them is
   `changed: false` and its digest is the retail one's. A changed INI names in
   `sections` the sections that differ from the retail copy (added, removed or changed), sorted, at
-  most 20, and counts the rest in `sections_more`, those keys left out alike. A launcher's
-  `src/lib/rulesDiff.ts` needs no change: it compares `digest`, `changed` and `sections` as
-  before, and a build without this reads such an INI as changed (its digest differs too).
+  most 20, and counts the rest in `sections_more`, those keys left out alike. A launcher
+  that compares `digest`, `changed` and `sections` as before needs no change: a build
+  without this reads such an INI as changed (its digest differs too).
   The `ai` part and `rules_digest` name the game folder's AI INI. A network match that seats no
   computer reads the retail copy instead ([Networking](Networking.md)), so two games that differ
   only in `ai` would play such a match together, though their digests differ: a launcher that
@@ -121,7 +126,10 @@ agree.
   computers play [VERA AI](vera-ai.md)), the Ares setting as the digest
   counts it (`on` or `off` where the setting decides which game opens; `auto` for Auto and for a
   setting that opens the game Auto opens, such as Off without a mod), whether
-  `ares.mix` is mounted, `kratos: true` when the startup rules enable Kratos (omitted while off), whether the INI roots listed under `resources` and the theater suffix are
+  `ares.mix` is mounted, `kratos: true` when the startup rules enable Kratos,
+  `npatch: true` when any NPatch feature or fix plays and `npatch_fixes: true`
+  when its fix chains play, `phobos: true` when the startup rules play Phobos
+  (each omitted while off), whether the INI roots listed under `resources` and the theater suffix are
   all YR's (`ini_roots_stock`), `ra2: true` when [RA2 Mode](ra2-mode.md) is on (left out while
   off), and the mod (`title` and `version`, from its `mod.ini`, else its folder's
   name; `version` is empty without one). When a mod requires Ares or the game reads one of these INI roots
@@ -136,8 +144,9 @@ agree.
   `settings.automation_allowed: true`. The player-facing label is “Allow automation”.
   While the switch is off, the field is omitted.
   `settings.ini` lists the effective launch settings in VERA.INI form, including defaults.
-  The `[VERA]` keys are `Ares`, `Kratos`, `RA2Mode`, `TerrainDeformation`, `SuperweaponLimit`
-  and `WasmBudget`. A launcher can show a difference by section and key.
+  The `[VERA]` keys are `Ares`, `Kratos`, `NPatch`, `Phobos`, `RA2Mode`,
+  `TerrainDeformation`, `SuperweaponLimit` and `WasmBudget`. A launcher can show
+  a difference by section and key.
   To apply the host's settings, use the player's own probe to determine which section and key
   pairs may be written. Ignore unknown pairs. Accept only single-line scalar strings in the
   format the game writes for that key, and assign each value through an INI writer. Probe

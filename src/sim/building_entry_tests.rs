@@ -758,6 +758,41 @@ fn a_seeking_foot_is_not_recruited() {
     );
 }
 
+/// Original RA2's Can_Add (game.exe `0x006B8DC0`) has no
+/// Is_Seeking_Building_Entry test: the seeking Foot is recruited.
+#[test]
+fn ra2_recruits_a_seeking_foot() {
+    let mut rules = rules();
+    rules.set_ra2_for_test(true);
+    let (mut sim, _) = arena(&rules);
+    let infantry = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
+    let team = seek_team(&mut sim, 62, Vec::new());
+    set_should_enter_absorber_for_test(sim.substrate.entities.get_mut(infantry).unwrap(), true);
+    assert!(
+        sim.substrate
+            .entities
+            .get(infantry)
+            .unwrap()
+            .seldom
+            .building_entry
+            .seeking()
+    );
+
+    assert_eq!(
+        team_can_add(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.team_script_vm,
+            team,
+            infantry,
+            true,
+            &rules
+        ),
+        Some(0)
+    );
+}
+
 /// Mission_Unload pops the cargo head before scanning; when all eight
 /// adjacent cells fail it restores that same head, spends only the shared
 /// Unload cadence draw, and retries successfully after a legal exit opens.

@@ -167,6 +167,18 @@ pub(super) struct Options {
 }
 
 impl Options {
+    pub(super) fn matches_host_selection(
+        &self,
+        session: &crate::app::match_runtime::session::MatchSession,
+    ) -> bool {
+        let authored = session.campaign_room().is_some();
+        authored == self.campaign.is_some()
+            && (authored
+                || session
+                    .network_setup()
+                    .is_some_and(|setup| setup.mode.same_rules_entry(&self.launch.mode)))
+    }
+
     pub fn into_options(mut self, local: &str) -> anyhow::Result<HostOptions> {
         self.launch.local_player_index = self
             .launch
@@ -357,6 +369,7 @@ pub(super) struct Joined {
 
 #[derive(Deserialize)]
 pub(super) struct OptionsEvent {
+    pub official_ruleset: crate::rules::room_inis::OfficialRuleset,
     pub revision: u64,
     pub options: Options,
 }
@@ -385,6 +398,8 @@ pub(super) struct RelayGrant {
 
 #[derive(Deserialize)]
 pub(super) struct Start {
+    #[serde(default)]
+    pub official_ruleset: Option<crate::rules::room_inis::OfficialRuleset>,
     pub match_id: String,
     pub revision: u64,
     pub version: String,
@@ -398,6 +413,7 @@ pub(super) struct Start {
 /// player's game got, with the timing it agreed, and this watcher's grant.
 #[derive(Deserialize)]
 pub(super) struct WatchStarted {
+    pub official_ruleset: crate::rules::room_inis::OfficialRuleset,
     pub match_id: String,
     pub version: String,
     pub rules_digest: String,

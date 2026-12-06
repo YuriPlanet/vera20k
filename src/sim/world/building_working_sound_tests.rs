@@ -312,6 +312,7 @@ fn limbo_keeps_the_handle_and_the_destructor_releases_it() {
     assert_eq!(
         looping_sound_owner_coord(
             &sim.substrate.entities,
+            &sim.bombs,
             &sim.substrate.anims,
             sim.map.resolved_terrain.as_ref(),
             working_sound_owner(id)

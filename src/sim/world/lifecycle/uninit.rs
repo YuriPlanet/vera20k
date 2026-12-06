@@ -57,13 +57,16 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::LoadObjectLifecycle;
 use crate::sim::world::LogicVector;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
 use crate::sim::world::alpha_shape::delete_alpha_shape;
 use crate::sim::world::alpha_shape::delete_anim_alpha_shape;
 use crate::sim::world::crash::kill_passengers;
 use crate::sim::world::disk_laser::destroy_disk_laser;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::gated::PhobosLimboControl;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::detach::run_represented_uninit_pre_hook;
 use crate::sim::world::lifecycle::logic_objects::begin_terrain_limbo;
 use crate::sim::world::lifecycle::logic_objects::classify_object;
@@ -678,132 +681,174 @@ impl Simulation {
     ) -> (bool, bool) {
         self.destroy_spotlight_for_parent(stable_id, context.reborrow());
         let (foot, infantry) = if kind == Some(ObjectKind::Entity) {
-            self.run_entity_destructor_pre_tracking(stable_id, context, game_state)
+            let (foot, infantry, killed_passengers) = entity_destructor_pre_passengers(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.type_tech_levels,
+                &self.production,
+                &self.session,
+                &self.debug_tools,
+                &mut self.houses,
+                &self.trigger_runtime,
+                &self.ext_modules,
+                stable_id,
+                context.reborrow(),
+                game_state,
+            );
+            if killed_passengers {
+                self.apply_call_follow_ups(context.rules(), context.effects());
+            }
+            if foot && (game_state as u8) != 0 {
+                entity_destructor_leave_team(
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &self.object_placement_scope,
+                    &mut self.team_script_vm,
+                    &mut self.houses,
+                    &mut self.trigger_runtime,
+                    stable_id,
+                    context.rules(),
+                );
+                self.apply_call_follow_ups(context.rules(), context.effects());
+            }
+            // Infantry destructor517E22 removes its slave node after Team leave
+            // and before RemoveTracking517E2E, only under GameState's low byte.
+            if infantry && (game_state as u8) != 0 {
+                Self::remove_slave(&self.session, &mut self.substrate, stable_id);
+            }
+            (foot, infantry)
         } else {
             (false, false)
         };
         self.run_non_entity_destructor_expiry(stable_id, context, game_state, kind);
         (foot, infantry)
     }
+}
 
-    fn run_entity_destructor_pre_tracking(
-        &mut self,
-        stable_id: u64,
-        context: &mut UninitContext<'_>,
-        game_state: i32,
-    ) -> (bool, bool) {
-        let foot = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.category() != EntityCategory::Structure);
-        let infantry = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Infantry);
-        // Unit7357D6..7357EF, Infantry517DDB..517DEB and Aircraft
-        // 4140C3..4140DC ask the existing House CanBuild4F7870 before
-        // Team/Slave/Tracking removal. AtLimit(-1) requests the child's
-        // current owner's House+1FC tech-tree refresh. The direct scalar
-        // paths can arrive without an earlier UnInit.
-        let rules = context.rules();
-        if (game_state as u8) != 0
-            && let Some(owner) = self.substrate.entities.get(stable_id).and_then(|entity| {
-                matches!(
-                    entity.category(),
-                    EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-                )
-                .then(|| entity_object_type(&self.interner, entity, rules))
-                .flatten()
-                .filter(|object| {
-                    crate::sim::production::can_build(
-                        &self.substrate.entities,
-                        &self.interner,
-                        &self.type_tech_levels,
-                        &self.production,
-                        &self.session,
-                        &self.debug_tools,
-                        &self.houses,
-                        &self.trigger_runtime,
-                        &self.ext_modules,
-                        rules,
-                        entity.owner(),
-                        object,
-                        false,
-                        false,
-                    ) == crate::sim::production::CanBuild::AtLimit
-                })
-                .map(|_| entity.owner())
+fn entity_destructor_pre_passengers(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &mut Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    stable_id: u64,
+    mut context: UninitContext<'_>,
+    game_state: i32,
+) -> (bool, bool, bool) {
+    let foot = entities
+        .get(stable_id)
+        .is_some_and(|entity| entity.category() != EntityCategory::Structure);
+    let infantry = entities
+        .get(stable_id)
+        .is_some_and(|entity| entity.category() == EntityCategory::Infantry);
+    // Unit7357D6..7357EF, Infantry517DDB..517DEB and Aircraft
+    // 4140C3..4140DC ask the existing House CanBuild4F7870 before
+    // Team/Slave/Tracking removal. AtLimit(-1) requests the child's
+    // current owner's House+1FC tech-tree refresh. The direct scalar
+    // paths can arrive without an earlier UnInit.
+    let rules = context.rules();
+    if (game_state as u8) != 0
+        && let Some(owner) = entities.get(stable_id).and_then(|entity| {
+            matches!(
+                entity.category(),
+                EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
+            )
+            .then(|| entity_object_type(interner, entity, rules))
+            .flatten()
+            .filter(|object| {
+                crate::sim::production::can_build(
+                    entities,
+                    interner,
+                    type_tech_levels,
+                    production,
+                    session,
+                    debug_tools,
+                    houses,
+                    triggers,
+                    ext_modules,
+                    rules,
+                    entity.owner(),
+                    object,
+                    false,
+                    false,
+                ) == crate::sim::production::CanBuild::AtLimit
             })
-        {
-            self.houses.request_house_tech_tree_recheck(owner);
-        }
-        // Constructor-complete Unit7357F6..735809, Infantry517DF2..517E05
-        // and Aircraft4140EB..4140FE leave their Team before Remove_Tracking.
-        // Their gate is the low byte of GameState[A8E9A0], independently of
-        // ScenarioStarted[A8ED5C]. Foot4D3597..4D35C8 repeats the same shared
-        // RemoveMember6EA870 when a class destructor retained the reference.
-        // Source: original gamemd;
-        // executed composed action7 cleanup: spatial_oracle/team_creation.
-        // `AircraftClass::~AircraftClass @ 0x00414080` kills its passengers
-        // with no attacker (`KillPassengers(NULL)`, `0x004140E3..0x004140E6`)
-        // after the CanBuild test and before its Team leave. Ordinary UnInit
-        // already emptied the cargo; a carrier destroyed without one has not.
-        if (game_state as u8) != 0
-            && self
-                .substrate
-                .entities
-                .get(stable_id)
-                .is_some_and(|entity| entity.category() == EntityCategory::Aircraft)
-        {
-            kill_passengers(
-                &mut self.substrate.call_follow_ups,
-                stable_id,
-                None,
-                context.reborrow(),
-            );
-            self.apply_call_follow_ups(context.rules(), context.effects());
-        }
-        if foot && (game_state as u8) != 0 {
-            // Ares3.0's Unit7357F6/Infantry517DF2/Aircraft4140EB hooks
-            // run after the existing GameState/type/build-limit gates and
-            // before LeaveTeam/RemoveTracking. Every declared alternate
-            // requests a pass, even while another copy remains tracked.
-            let rules = context.rules();
-            if context.rules.ares()
-                && let Some(owner) = self.substrate.entities.get(stable_id).and_then(|entity| {
-                    rules
-                        .is_ares_prerequisite_alternate(
-                            entity.category().into(),
-                            self.interner.resolve(entity.type_ref()),
-                        )
-                        .then_some(entity.owner())
-                })
-            {
-                self.houses.request_house_tech_tree_recheck(owner);
-            }
-            leave_team(
-                self.object_placement_scope_depth(),
-                &mut self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.session,
-                &mut self.team_script_vm,
-                &self.houses,
-                &mut self.trigger_runtime,
-                stable_id,
-                false,
-            );
-            self.apply_call_follow_ups(context.rules(), context.effects());
-        }
-        // Infantry destructor517E22 removes its slave node after Team leave
-        // and before RemoveTracking517E2E, only under GameState's low byte.
-        if infantry && (game_state as u8) != 0 {
-            Self::remove_slave(&self.session, &mut self.substrate, stable_id);
-        }
-        (foot, infantry)
+            .map(|_| entity.owner())
+        })
+    {
+        houses.request_house_tech_tree_recheck(owner);
     }
+    // Constructor-complete Unit7357F6..735809, Infantry517DF2..517E05
+    // and Aircraft4140EB..4140FE leave their Team before Remove_Tracking.
+    // Their gate is the low byte of GameState[A8E9A0], independently of
+    // ScenarioStarted[A8ED5C]. Foot4D3597..4D35C8 repeats the same shared
+    // RemoveMember6EA870 when a class destructor retained the reference.
+    // Source: original gamemd;
+    // executed composed action7 cleanup: spatial_oracle/team_creation.
+    // `AircraftClass::~AircraftClass @ 0x00414080` kills its passengers
+    // with no attacker (`KillPassengers(NULL)`, `0x004140E3..0x004140E6`)
+    // after the CanBuild test and before its Team leave. Ordinary UnInit
+    // already emptied the cargo; a carrier destroyed without one has not.
+    let killed_passengers = (game_state as u8) != 0
+        && entities
+            .get(stable_id)
+            .is_some_and(|entity| entity.category() == EntityCategory::Aircraft);
+    if killed_passengers {
+        kill_passengers(call_follow_ups, stable_id, None, context.reborrow());
+    }
+    (foot, infantry, killed_passengers)
+}
 
+fn entity_destructor_leave_team(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    teams: &mut TeamScriptVm,
+    houses: &mut Houses,
+    triggers: &mut TriggerRuntime,
+    stable_id: u64,
+    rules: &RuleSet,
+) {
+    // Ares3.0's Unit7357F6/Infantry517DF2/Aircraft4140EB hooks
+    // run after the existing GameState/type/build-limit gates and
+    // before LeaveTeam/RemoveTracking. Every declared alternate
+    // requests a pass, even while another copy remains tracked.
+    if rules.ares()
+        && let Some(owner) = entities.get(stable_id).and_then(|entity| {
+            rules
+                .is_ares_prerequisite_alternate(
+                    entity.category().into(),
+                    interner.resolve(entity.type_ref()),
+                )
+                .then_some(entity.owner())
+        })
+    {
+        houses.request_house_tech_tree_recheck(owner);
+    }
+    leave_team(
+        object_placement_scope.depth(),
+        entities,
+        call_follow_ups,
+        session,
+        teams,
+        houses,
+        triggers,
+        stable_id,
+        false,
+    );
+}
+
+impl Simulation {
     fn run_non_entity_destructor_expiry(
         &mut self,
         stable_id: u64,
@@ -928,7 +973,9 @@ impl Simulation {
             // settled; it is not ported. After UnInit this call is itself
             // that repeat; a building destroyed while placed leaves its
             // cells here.
-            self.techno_limbo_with_context(stable_id, context.reborrow());
+            let mut limbo = context.reborrow();
+            limbo.limbo_game_active = game_state as u8 != 0;
+            self.techno_limbo_with_context(stable_id, limbo);
             // Building43BDC5 -> ClearAnimSlot451E40(-2) synchronously deletes
             // ordinary21slots, then43BDE0 destroys the distinct eight fire
             // Anims, before Techno tracking removal43BF34. Whole original

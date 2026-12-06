@@ -990,7 +990,7 @@ pub(super) fn choose_unit_crate_type<'r>(
     if chosen.is_some() {
         return chosen;
     }
-    let human = house.is_controlled_by_human(session.rule_policy());
+    let player_rules = house.uses_player_rules(session.rule_policy());
     let bases = session.game_options().bases;
     let ids = rules.type_array_ids(ObjectCategory::Vehicle);
     let eligible = |candidate: &crate::rules::object_type::ObjectType| {
@@ -999,7 +999,7 @@ pub(super) fn choose_unit_crate_type<'r>(
             .base_unit_types
             .iter()
             .any(|base| base.eq_ignore_ascii_case(&candidate.id));
-        candidate.crate_goodie && (!is_base_unit || (bases && (human || preempted)))
+        candidate.crate_goodie && (!is_base_unit || (bases && (player_rules || preempted)))
     };
     let any_eligible = ids.iter().any(|id| {
         rules

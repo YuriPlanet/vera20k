@@ -242,7 +242,7 @@ fn building_identity_matrix_matches_original_get_flh() {
             &source,
             rules.object("BLD").unwrap(),
             0,
-            input["burst"].as_u64().unwrap() as u8,
+            input["burst"].as_u64().unwrap() as i32,
             Flh::from(triple(&input["base"])),
         );
         assert_eq!(shot.coord, native_coord(&row["source"]), "{input}");
@@ -378,7 +378,7 @@ fn building_voxel_turret_shot_origin_matches_the_original_flh() {
             &FireSource::of_entity(building),
             obj,
             input["weapon_index"].as_i64().unwrap() as i32,
-            input["burst"].as_u64().unwrap() as u8,
+            input["burst"].as_u64().unwrap() as i32,
             Flh::from(triple(&input["base"])),
         );
         assert_eq!(shot.coord, native_coord(&row["source"]), "{name}");

@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 //! Retail process-start splash composition and presentation.
 //!
 //! This is intentionally separate from `app::loading`: the native GLS splash is
@@ -275,7 +279,7 @@ pub(crate) fn render_and_present(
     // The splash presents outside the frame loop, so it uses the shared
     // frame-output filter too.
     gpu.encode_color_vision(&mut encoder, &output.texture);
-    gpu.queue().submit(std::iter::once(encoder.finish()));
+    let _ = gpu.queue().submit(std::iter::once(encoder.finish()));
     output.present(gpu.queue());
     Ok(true)
 }

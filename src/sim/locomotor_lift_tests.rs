@@ -199,7 +199,7 @@ fn pull_sensor_ship_across_cell(
         "the real beam must lift and pull the ship: {:?}",
         (
             entity(&runtime.simulation, ship).position,
-            entity(&runtime.simulation, ship).lift
+            *entity(&runtime.simulation, ship).lift
         )
     );
 }

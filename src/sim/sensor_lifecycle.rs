@@ -24,6 +24,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::vision::FogState;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
+#[cfg(all(test, tests_sim_p_s))]
 use crate::sim::world::Simulation;
 use crate::sim::world::building_operational_state;
 use crate::sim::world::building_operational_state_ignoring_construction;
@@ -218,7 +219,7 @@ pub(crate) fn add_unit_sensors_at_current(
 /// even when the circle was last added elsewhere (a unit between cells,
 /// a Magnetron-lifted ship). An airborne Jumpjet unit has its circle
 /// here: VERA moves it in flight
-/// ([`Simulation::refresh_airborne_sensor_at_cell_change`]), where gamemd leaves
+/// ([`refresh_airborne_sensor_at_cell_change`]), where gamemd leaves
 /// it behind.
 pub(crate) fn remove_unit_sensors_at_current(
     occupancy: &OccupancyGrid,
@@ -972,74 +973,73 @@ fn is_jumpjet_unit(entity: &GameEntity) -> bool {
         .is_some_and(|locomotor| locomotor.effective_kind() == LocomotorKind::Jumpjet)
 }
 
-impl Simulation {
-    /// `JumpjetLocomotionClass` runs PerCell(2) only at touchdown
-    /// (`tools/spatial_oracle/jumpjet_states.md`), so in gamemd a flying
-    /// Jumpjet's `SensorsSight=` circle stays where it last unlimboed or
-    /// landed; one that stays airborne (`BalloonHover=yes`) keeps it at its
-    /// unlimbo cell, and a Limbo or ChangeOwner in flight then removes at the
-    /// wrong cell and leaves it behind for good. A deliberate difference from
-    /// gamemd for a Jumpjet unit ([`is_jumpjet_unit`]): VERA moves its circle
-    /// on every airborne cell change, from the cell it recorded (high flight
-    /// leaves +55C alone). A Magnetron-lifted ship keeps gamemd's circle
-    /// where it was. Everything else about PerCell (sight, threat, crush,
-    /// crates) stays native.
-    pub(crate) fn refresh_airborne_sensor_at_cell_change(
-        &mut self,
-        stable_id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) {
-        if !self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| !entity.lifecycle.in_limbo() && is_jumpjet_unit(entity))
-        {
-            return;
-        }
-        let Some((_, current, _)) =
-            unit_sensor_parameters(&self.substrate.entities, &self.interner, stable_id, rules)
-        else {
-            return;
-        };
-        let Some(old) = unit_sensor_deposit_cell(&self.substrate.entities, &self.fog, stable_id)
-        else {
-            return;
-        };
-        if old == (current.0 as i16, current.1 as i16) {
-            return;
-        }
-        remove_unit_sensors_at(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.interner,
-            &self.session,
-            &mut self.fog,
-            &mut self.lifecycle_outputs,
-            &self.houses,
-            stable_id,
-            Some(old),
-            rules,
-            registry,
-        );
-        self.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
-        add_unit_sensors_at_current(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.interner,
-            &self.session,
-            &mut self.fog,
-            &mut self.lifecycle_outputs,
-            &self.houses,
-            stable_id,
-            rules,
-            registry,
-        );
-        self.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
+/// `JumpjetLocomotionClass` runs PerCell(2) only at touchdown
+/// (`tools/spatial_oracle/jumpjet_states.md`), so in gamemd a flying
+/// Jumpjet's `SensorsSight=` circle stays where it last unlimboed or
+/// landed; one that stays airborne (`BalloonHover=yes`) keeps it at its
+/// unlimbo cell, and a Limbo or ChangeOwner in flight then removes at the
+/// wrong cell and leaves it behind for good. A deliberate difference from
+/// gamemd for a Jumpjet unit ([`is_jumpjet_unit`]): VERA moves its circle
+/// on every airborne cell change, from the cell it recorded (high flight
+/// leaves +55C alone). A Magnetron-lifted ship keeps gamemd's circle
+/// where it was. Everything else about PerCell (sight, threat, crush,
+/// crates) stays native.
+pub(crate) fn refresh_airborne_sensor_at_cell_change(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    houses: &Houses,
+    stable_id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    if !entities
+        .get(stable_id)
+        .is_some_and(|entity| !entity.lifecycle.in_limbo() && is_jumpjet_unit(entity))
+    {
+        return;
     }
+    let Some((_, current, _)) = unit_sensor_parameters(entities, interner, stable_id, rules)
+    else {
+        return;
+    };
+    let Some(old) = unit_sensor_deposit_cell(entities, fog, stable_id) else {
+        return;
+    };
+    if old == (current.0 as i16, current.1 as i16) {
+        return;
+    }
+    remove_unit_sensors_at(
+        occupancy,
+        entities,
+        call_follow_ups,
+        interner,
+        session,
+        fog,
+        lifecycle_outputs,
+        houses,
+        stable_id,
+        Some(old),
+        rules,
+        registry,
+    );
+    add_unit_sensors_at_current(
+        occupancy,
+        entities,
+        call_follow_ups,
+        interner,
+        session,
+        fog,
+        lifecycle_outputs,
+        houses,
+        stable_id,
+        rules,
+        registry,
+    );
 }
 
 /// Foot4D8611/4D8621 executes both receivers for PerCellProcess(2),
@@ -1048,7 +1048,7 @@ impl Simulation {
 /// circle elsewhere (it keeps +55C, `0x004DBF37..0x004DBF53`), whose add
 /// then stays with the new owner. A Jumpjet unit ([`is_jumpjet_unit`])
 /// has its circle where VERA recorded it, which
-/// [`Self::refresh_airborne_sensor_at_cell_change`] moves in flight: VERA
+/// [`refresh_airborne_sensor_at_cell_change`] moves in flight: VERA
 /// removes it there and leaves one already in the current cell alone, so
 /// it is not credited twice. What the two walks leave is left for the
 /// world caller, which applies it when this call returns.
@@ -1169,7 +1169,20 @@ mod tests {
             entity.position.set_rx_for_test(x);
         };
         move_to(&mut sim, 23);
-        sim.refresh_airborne_sensor_at_cell_change(ship, &rules, None);
+        refresh_airborne_sensor_at_cell_change(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.lifecycle_outputs,
+            &sim.houses,
+            ship,
+            &rules,
+            None,
+        );
+        sim.apply_call_follow_ups_for_test(&rules);
         assert!(
             sim.fog.has_sensor_for_house(americans, 13, 40),
             "the circle stays around the spawn cell"

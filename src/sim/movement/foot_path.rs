@@ -1770,6 +1770,7 @@ pub(crate) fn find_path_failure_tail(
             session.binary_frame(),
             owner,
             id,
+            rules.ra2(),
         )
     {
         crate::sim::mission::authority::leave_destination_represented(
@@ -2656,7 +2657,7 @@ pub(crate) fn foot_path_zone_precheck(
 /// Shared Foot navigation/layer producers followed by Map56D100. The
 /// direct Walk75B163 caller has neither Foot4D3810's invalid-MZ bypass
 /// nor its null-cell rejection; those remain in the wrapper above.
-pub(super) fn foot_can_reach_navigation_cell(
+pub(crate) fn foot_can_reach_navigation_cell(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     entities: &EntityStore,
@@ -2941,6 +2942,7 @@ mod tests {
                 twin.session.binary_frame(),
                 owner,
                 twin_id,
+                false,
             )
             .expect("a post near the base");
             let (mut sim, rules, _, id) = world();

@@ -11,7 +11,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, PoisonError};
 
-use crate::util::sync::Mutex;
+use crate::util::sync::RwLock;
 
 use super::passability;
 use super::search_table::SearchTable;
@@ -295,6 +295,16 @@ impl ZoneLevelGraph {
             .get_mut(zone as usize)
             .map(std::mem::take)
             .unwrap_or_default()
+    }
+
+    /// RemoveBridgeZoneEdges (0x584E50) searches from the front by destination
+    /// alone (0x5892D0), then shifts the surviving connections (0x589290).
+    pub(crate) fn remove_first_edge_to(&mut self, zone: ZoneId, neighbor: ZoneId) {
+        if let Some(edges) = self.edges.get_mut(zone as usize)
+            && let Some(index) = edges.iter().position(|edge| edge.neighbor == neighbor)
+        {
+            edges.remove(index);
+        }
     }
 
     /// Remove the last reciprocal occurrence while preserving every surviving
@@ -748,11 +758,14 @@ struct PrecheckLevelResult {
 /// and the top level, which no corridor confines, searches much of its graph
 /// each time. The answers are exact, so the memo changes no result;
 /// [`ZoneHierarchy::levels_mut`] clears it. Each level's answers are split
-/// over [`PRECHECK_MEMO_SHARDS`] locks by start zone, so a path batch's
-/// workers seldom wait on each other; a kept answer, route and marked zones,
-/// is shared with every precheck it answers, never copied.
+/// over [`PRECHECK_MEMO_SHARDS`] locks by start and goal zone, and a lookup
+/// only reads its lock, so a path batch's workers wait on each other only
+/// while one keeps a new answer (the coarse levels' few corridors are asked
+/// for by nearly every search, and a lock each lookup held made the workers
+/// queue on them); a kept answer, route and marked zones, is shared with
+/// every precheck it answers, never copied.
 #[derive(Default)]
-struct PrecheckMemo([[Mutex<PrecheckAnswers>; PRECHECK_MEMO_SHARDS]; ZONE_PRECHECK_LEVELS]);
+struct PrecheckMemo([[RwLock<PrecheckAnswers>; PRECHECK_MEMO_SHARDS]; ZONE_PRECHECK_LEVELS]);
 
 type PrecheckAnswers = LookupMap<PrecheckKey, Option<Arc<PrecheckLevelResult>>>;
 
@@ -773,8 +786,12 @@ struct PrecheckKey {
 const PRECHECK_MEMO_ANSWERS: usize = (1 << 16) / PRECHECK_MEMO_SHARDS;
 
 impl PrecheckMemo {
-    fn shard(&self, level: usize, key: &PrecheckKey) -> &Mutex<PrecheckAnswers> {
-        &self.0[level][key.start as usize % PRECHECK_MEMO_SHARDS]
+    fn shard(&self, level: usize, key: &PrecheckKey) -> &RwLock<PrecheckAnswers> {
+        let pair = (u64::from(key.start) << 32) | u64::from(key.goal);
+        // The product's top byte, which every bit of the goal and all but
+        // the start's top four reach.
+        let spread = pair.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56;
+        &self.0[level][spread as usize % PRECHECK_MEMO_SHARDS]
     }
 
     /// The memoized answer for `key` at `level`, else `search`'s, kept for
@@ -786,7 +803,11 @@ impl PrecheckMemo {
         search: impl FnOnce() -> Result<Option<PrecheckLevelResult>, String>,
     ) -> Result<Option<Arc<PrecheckLevelResult>>, String> {
         let shard = self.shard(level, &key);
-        let kept = lock(shard).get(&key).cloned();
+        let kept = shard
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+            .cloned();
         if let Some(answer) = kept {
             // Every test that prechecks also checks the memo against a new
             // search, including after production hierarchy repairs.
@@ -799,7 +820,7 @@ impl PrecheckMemo {
             return Ok(answer);
         }
         let answer = search()?.map(Arc::new);
-        let mut answers = lock(shard);
+        let mut answers = shard.write().unwrap_or_else(PoisonError::into_inner);
         if answers.len() >= PRECHECK_MEMO_ANSWERS {
             answers.clear();
         }
@@ -818,12 +839,12 @@ impl PrecheckMemo {
 
     #[cfg(any(test, feature = "test-support"))]
     fn len(&self) -> usize {
-        self.0.iter().flatten().map(|shard| lock(shard).len()).sum()
+        self.0
+            .iter()
+            .flatten()
+            .map(|shard| shard.read().unwrap_or_else(PoisonError::into_inner).len())
+            .sum()
     }
-}
-
-fn lock(shard: &Mutex<PrecheckAnswers>) -> std::sync::MutexGuard<'_, PrecheckAnswers> {
-    shard.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// A copy answers its own searches.

@@ -14,7 +14,7 @@ use crate::sim::projectile::{
 #[cfg(all(test, tests_sim_world_p_s))]
 use crate::sim::terrain_object::TerrainObjectStore;
 
-pub(super) struct ProjectileCollisionWorld<'a> {
+pub(crate) struct ProjectileCollisionWorld<'a> {
     pub terrain: Option<&'a ResolvedTerrainGrid>,
     pub dummy: &'a SharedCellDummy,
     pub occupancy: &'a OccupancyGrid,
@@ -346,6 +346,9 @@ impl ProjectileCollisionWorld<'_> {
                             -1,
                             Some(self.rules.overlay_registry()),
                             self.rules.ares_form(),
+                            self.rules
+                                .npatch()
+                                .then_some(&self.rules.general.building_types),
                         ),
                         crate::sim::cell_kernel::WallConnectionStep::Return(true)
                     );
@@ -701,7 +704,7 @@ impl ProjectileCollisionWorld<'_> {
     /// Bullet AI466B95 uses Object+A4 for guidance (Building4500A0), while
     /// Fire468707, shared Flak and final snap467CA9..467E4D retain their own queries.
     /// Native building inputs/getter evidence: tools/projectile_oracle/shipyard_offsets.json.
-    pub(super) fn target_coordinate(
+    pub(crate) fn target_coordinate(
         &self,
         target: ProjectileTarget,
         query: ProjectileTargetQuery,

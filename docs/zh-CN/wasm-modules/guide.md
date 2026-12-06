@@ -17,7 +17,7 @@ mod 或地图可以带上小程序，也就是 WebAssembly 模块，用来实现
 | [教程：客户端模块](rust-ui-tutorial.md)（[English](../../en/wasm-modules/rust-ui-tutorial.md)） | 第一个 `ui.wasm`：一个购买援军的按钮 |
 | [Rust SDK 参考](rust-sdk.md)（[English](../../en/wasm-modules/rust-sdk.md)） | Rust SDK 的每个函数、事件、动作和限制 |
 | [RFC 0001](../rfcs/0001-wasm-extension-modules.md) 及其[附录](../rfcs/0001-wasm-extension-modules-api.md) | 设计说明，以及每个导入、事件、动作、属性和枚举及其编号 |
-| [开发状态](../../en/wasm-modules/status.md) | 当前版本实现了什么，写给贡献者 |
+| [开发状态](status.md) | 当前版本实现了什么，写给贡献者 |
 
 这是预览版。在接口 1.0 版之前，名字和编号还可能变；模块需要更新的接口时，游戏会告诉你。可以使用 [Rust SDK](rust-sdk.md) 或 [TypeScript SDK](ts-sdk.md) 编写模块。
 
@@ -80,8 +80,8 @@ mod 的 `rulesmd.ini` 会替换游戏的整个文件。只加模块的 mod 不�
 
 你需要装好 Rust 和 WebAssembly 编译目标：`rustup target add wasm32-unknown-unknown`。
 
-1. 从 VERA20K 源码的 `sdk/examples/` 里复制一个示例：模拟模块用 `minimal-rules` 或 `tutorial-bounty`，一对模块用 `ui-reinforcements`。保留它的 `.cargo/config.toml`：它把编译目标设为 Wasm，并关掉游戏会拒绝的 WebAssembly 特性（引用类型、SIMD 等）。
-2. 把 `Cargo.toml` 里的依赖指向 `sdk/rust/vera20k-sdk`。
+1. 从 [wasm-sdk](https://github.com/YuriPlanet/wasm-sdk) 仓库的 `examples/rust/` 里复制一个示例：模拟模块用 `minimal-rules` 或 `tutorial-bounty`，一对模块用 `ui-reinforcements`。保留它的 `.cargo/config.toml`：它把编译目标设为 Wasm，并关掉游戏会拒绝的 WebAssembly 特性（引用类型、SIMD 等）。
+2. 把 `Cargo.toml` 里的依赖指向该仓库的 `rust/vera20k-sdk`。
 3. 写代码。一个最小的模拟模块：
 
    ```rust
@@ -235,7 +235,7 @@ vera20k_sdk::on_events!(SHIELD_TYPES => load_shield_type, SHIELD => attach_shiel
 - 顺序：mod 的 `init` 和 `on_rules`，地图的规则，地图的 `init` 和 `on_rules`，然后读取 INI 触发器（未注册的 `Event=Wasm:name` 会让对局开不了）。每个模块在 `on_scenario_start` 之前，先收到它所有的 `IniEntry` 记录，再收到所有的 `IniKey` 记录。值是最终合并后的规则文本（mod 和地图），引擎不做检查：你自己解析，值不对时用 `fail(...)` 停下，并写明是哪个段、哪个键。
 - 读档时不会再投递一遍：处理函数建好的东西在模块内存里，存档会保存它。
 
-`sdk/examples/ini-shield`、`ini-aura`、`ini-counter` 和 `ini-academy` 都是用这种方式配置的完整 mod，每个都带一份 `rulesmd.ini` 和一份中文 README。
+`wasm-sdk/examples/rust/ini-shield`、`ini-aura`、`ini-counter` 和 `ini-academy` 都是用这种方式配置的完整 mod，每个都带一份 `rulesmd.ini` 和一份中文 README。
 
 ## 调试
 
@@ -306,7 +306,7 @@ vera20k_sdk::on_events!(SHIELD_TYPES => load_shield_type, SHIELD => attach_shiel
 
 ## 示例
 
-都在 VERA20K 源码的 `sdk/examples/` 里；每个都用 `cargo build --release` 编译。
+都在 [wasm-sdk](https://github.com/YuriPlanet/wasm-sdk) 仓库的 `examples/rust/` 里；每个都用 `cargo build --release` 编译。
 
 | 示例 | 展示 |
 | --- | --- |

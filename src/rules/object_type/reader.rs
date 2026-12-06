@@ -9,12 +9,14 @@ use crate::rules::ini_parser::IniSection;
 use crate::rules::ini_parser::ini_value::TechnoTypeCategory;
 use crate::rules::jumpjet_params::JumpjetParams;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
+use crate::rules::phobos_switch::phobos_read;
 use crate::rules::terrain_rules::LandType;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF64Bits;
 
 #[cfg(feature = "phobos")]
 use super::PhobosOreGathering;
+use super::SelfHealGainType;
 use super::{AbilityFlags, BarrelVoxelOffsets, BuildCategory, BuildingHiddenOccupancyProfile};
 use super::{DEBRIS_LIMIT, DEFAULT_LEPTON_MIND_CONTROL_OFFSET, DEFAULT_TECH_LEVEL, HouseMasks};
 use super::{InfantryPips, ObjectCategory, ObjectType};
@@ -48,6 +50,13 @@ impl ObjectType {
     /// `RuleSet::from_processed_rules` publishes that owner's retained result.
     pub fn from_ini_section(id: &str, section: &IniSection, category: ObjectCategory) -> Self {
         let armor = section.read_string("Armor", "none", 0x80);
+        // `TechnoTypeClass::ReadINI` reads `Organic=` into `+0xD97`; the
+        // InfantryType constructor stores 1 and the other classes 0.
+        let organic = section.read_bool("Organic", category == ObjectCategory::Infantry);
+        // Phobos `TechnoTypeExt::SelfHealGainType`, a Nullable enum. Resolve
+        // its unset default only at use: `SelfHealGainType::NoHeal` must stay
+        // distinct from an absent key.
+        let self_heal_gain_type = phobos_read(|| SelfHealGainType::read_ini(section, None));
         // BuildingType45FE50: Hospital, Armory460B03, then the three
         // barracks readers460B1D/37/51. Each starts at constructor0 and folds
         // reached layer values with the live byte as the next pass's default.
@@ -325,10 +334,12 @@ impl ObjectType {
             } else {
                 None
             },
-            #[cfg(feature = "phobos")]
-            laser_target_color: section.read_phobos_nullable_int("LaserTargetColor", None),
-            #[cfg(feature = "phobos")]
-            airstrike_line_color: section.read_phobos_nullable_color("AirstrikeLineColor", None),
+            laser_target_color: phobos_read(|| {
+                section.read_phobos_nullable_int("LaserTargetColor", None)
+            }),
+            airstrike_line_color: phobos_read(|| {
+                section.read_phobos_nullable_color("AirstrikeLineColor", None)
+            }),
             voxel_shadow_index: 0,
             pitch_speed: section.read_double_bits(
                 "PitchSpeed",
@@ -776,7 +787,11 @@ impl ObjectType {
             },
             movement_zone: section
                 .read_name("MovementZone", 0x20)
-                .map(MovementZone::from_ini)
+                .map(if crate::util::ra2_launch::enabled() {
+                    MovementZone::from_ra2_ini
+                } else {
+                    MovementZone::from_ini
+                })
                 .unwrap_or_default(),
             movement_restricted_to: section.read_name("MovementRestrictedTo", 0x80).and_then(
                 |value| {
@@ -1026,7 +1041,8 @@ impl ObjectType {
             naval_targeting: section.read_int("NavalTargeting", 0),
             land_targeting: section.read_int("LandTargeting", 0),
             underwater: section.read_bool("Underwater", false),
-            organic: section.read_bool("Organic", category == ObjectCategory::Infantry),
+            organic,
+            self_heal_gain_type,
             parasiteable: section.read_bool(
                 "Parasiteable",
                 matches!(
@@ -1076,8 +1092,9 @@ impl ObjectType {
             sabotage_cursor: section.read_bool("SabotageCursor", false),
             c4: category != ObjectCategory::Infantry && section.read_bool("C4", false),
             can_c4: section.read_bool("CanC4", category == ObjectCategory::Building),
-            #[cfg(feature = "phobos")]
-            allow_airstrike: section.read_bool_value("AllowAirstrike"),
+            allow_airstrike: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool_value("AllowAirstrike")
+            }),
             eligible_for_delay_kill: section.read_bool("EligibleForDelayKill", false),
             invisible: section.read_bool("Invisible", false),
             legal_target: section.read_bool("LegalTarget", true),

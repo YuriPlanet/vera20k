@@ -239,7 +239,7 @@ pub(crate) fn process_mech_head(
     if actor.body_facing.is_rotating(frame) {
         return Some(MechHead::Paid);
     }
-    if actor.foot_occupation_enabled() {
+    if substrate.entities.foot_occupation_enabled(id) {
         Simulation::object_raw_receiver_at(
             substrate,
             &map.path_grid,
@@ -249,8 +249,8 @@ pub(crate) fn process_mech_head(
             false,
             rules.ares_form(),
         );
+        substrate.entities.suspend_foot_occupation(id);
         if let Some(actor) = substrate.entities.get_mut(id) {
-            actor.foot_occupation_enabled.suspend();
             actor.navigation.path_runtime_mut().clear_blockage();
         }
     }

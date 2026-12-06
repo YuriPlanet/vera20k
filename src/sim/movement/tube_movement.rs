@@ -1771,7 +1771,7 @@ mod tests {
         assert!(!vehicle.lifecycle.cell_marked());
         assert!(!sim.substrate.occupancy.contains_entity(0, 0, 1));
         assert_eq!(vehicle_bits(&sim.substrate.raw_cell_occupation, 0), 0);
-        assert!(vehicle.foot_occupation_enabled.get());
+        assert!(sim.substrate.entities.foot_occupation_enabled(1));
         assert_eq!(vehicle.navigation.path_replay().remaining_directions(), [2]);
         assert_eq!(
             vehicle.navigation.path_replay().reference_cell(),

@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // The WebGL2 fallback's read-only intervals (terrain_draw.rs
 // `reduce_read_only`). Bullet leaves 00494B60/00497FD0 overwrite an admitted
 // body pixel; 00492D20/00496820 halve an admitted shadow pixel. Neither changes

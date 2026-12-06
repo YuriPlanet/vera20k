@@ -7,6 +7,8 @@ use crate::sim::trigger_runtime::ThemeRequest;
 use crate::util::time::Instant;
 use std::sync::Arc;
 
+use crate::app::frontend::{shell_layout, shell_transition::ShellSlideKind};
+use crate::ui::replays_shell::{self, DIALOG as REPLAYS_DIALOG, WATCH};
 use super::{App, AppState};
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::frontend::credits_roll::{
@@ -22,8 +24,9 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_route::ShellRoute;
 use crate::app::state::PlatformState;
-use crate::app::ui_sound::UiSounds;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::render::gpu::GpuContext;
+use crate::ui::movies_credits_shell::find_family_list;
 use crate::ui::movies_credits_shell::{
     MOVIE_LIST_DIALOG, MOVIES_CREDITS_PAGE, MovieCatalog, MoviesCreditsAction, family_list_node,
     family_list_selected,
@@ -183,25 +186,41 @@ impl App {
         wide_main_menu: bool,
     ) -> crate::ui::movies_credits_shell::MovieListLayout {
         let layout = crate::app::frontend::shell_layout::movie_list_layout(gpu, wide_main_menu);
-        let controller = dialogs;
-        controller.ensure_active(MOVIE_LIST_DIALOG);
-        controller.set_scale(layout.page.scale);
         if let Some((rows, retained)) = movies.list_rows() {
-            // The buttons and the prompt first: the list's id counts as built.
-            if let Some(root) = controller.root_in(MOVIE_LIST_DIALOG) {
-                let nodes = crate::ui::movies_credits_shell::movie_list_nodes;
-                crate::ui::shell::page::ensure_built(controller.gui_mut(), root, nodes);
-            }
-            let list = (rows, retained, 0);
-            if let Some(node) = family_list_node(controller, MOVIE_LIST_DIALOG, layout.list, list) {
-                // Its rows draw top-left (`Shell__DrawTextAligned`, flags 0).
-                let gui = controller.gui_mut();
-                let id = crate::ui::movies_credits_shell::FAMILY_LIST_ID;
-                let _ = gui.set(node, vera20k_gui::Prop::Id, vera20k_gui::Value::Int(id));
-                let _ = gui.set(node, vera20k_gui::Prop::Align, vera20k_gui::Value::Int(0));
-            }
+            Self::sync_family_list(
+                dialogs,
+                MOVIE_LIST_DIALOG,
+                &layout,
+                crate::ui::movies_credits_shell::movie_list_nodes,
+                (rows, retained, 0),
+            );
         }
         layout
+    }
+
+    pub(super) fn sync_family_list(
+        dialogs: &mut DialogController,
+        dialog: crate::ui::shell::descriptor::DialogResourceId,
+        layout: &crate::ui::movies_credits_shell::MovieListLayout,
+        nodes: impl FnOnce() -> vera20k_gui::NodeSpec,
+        list: (usize, Option<usize>, usize),
+    ) {
+        use vera20k_gui::{Prop, Value};
+        dialogs.ensure_active(dialog);
+        dialogs.set_scale(layout.page.scale);
+        // Build the buttons and prompt first; the list's id counts as built.
+        if let Some(root) = dialogs.root_in(dialog) {
+            crate::ui::shell::page::ensure_built(dialogs.gui_mut(), root, nodes);
+        }
+        if let Some(node) = family_list_node(dialogs, dialog, layout.list, list) {
+            let gui = dialogs.gui_mut();
+            let _ = gui.set(
+                node,
+                Prop::Id,
+                Value::Int(crate::ui::movies_credits_shell::FAMILY_LIST_ID),
+            );
+            let _ = gui.set(node, Prop::Align, Value::Int(0));
+        }
     }
 
     /// The movie or Mods list's scrollbar arrow repeat
@@ -699,5 +718,119 @@ mod tests {
         player.play(playing(open(damaged.into()).unwrap()));
         wait_for_return(&mut player, &mut audio);
         assert!(!player.is_playing());
+    }
+}
+
+// The recent-replays page shares the shell family list and pointer controls.
+impl App {
+    pub(super) fn open_replays(
+        renderer: &crate::app::renderer_state::RendererState,
+        shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+        frontend: &mut crate::app::frontend::state::FrontendState,
+        dialogs: &mut crate::ui::shell::controller::DialogController,
+    ) {
+        Self::destroy_current_shell_dialog(frontend, dialogs);
+        frontend.replays.open();
+        Self::show_shell_page(frontend, dialogs, ShellRoute::Replays, REPLAYS_DIALOG);
+        Self::sync_replays_list(renderer, shell_layout, frontend, dialogs);
+    }
+
+    fn sync_replays_list(
+        renderer: &crate::app::renderer_state::RendererState,
+        shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+        frontend: &crate::app::frontend::state::FrontendState,
+        dialogs: &mut crate::ui::shell::controller::DialogController,
+    ) -> crate::ui::movies_credits_shell::MovieListLayout {
+        let layout = shell_layout::replays_layout(&renderer.gpu, shell_layout.wide());
+        let rows = frontend.replays.entries().len();
+        Self::sync_family_list(
+            dialogs,
+            REPLAYS_DIALOG,
+            &layout,
+            replays_shell::nodes,
+            (rows, (rows != 0).then_some(0), 0),
+        );
+        layout
+    }
+
+    pub(super) fn handle_replays_mouse(
+        renderer: &crate::app::renderer_state::RendererState,
+        shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+        frontend: &mut crate::app::frontend::state::FrontendState,
+        dialogs: &mut crate::ui::shell::controller::DialogController,
+        match_state: &crate::app::match_runtime::state::MatchState,
+        shell_rules: &crate::app::shell_rules::ShellRules,
+        process_assets: &crate::app::process_assets::ProcessAssets,
+        audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+        down: Option<bool>,
+    ) -> Option<ClientStep> {
+        let layout = Self::sync_replays_list(renderer, shell_layout, frontend, dialogs);
+        let has_selection = family_list_selected(dialogs, REPLAYS_DIALOG).is_some();
+        let mut sounds = UiSounds::default();
+        let pressed = Self::screen_page_pointer(
+            frontend,
+            dialogs,
+            match_state,
+            &mut sounds,
+            REPLAYS_DIALOG,
+            replays_shell::nodes,
+            |id| layout.rect_of(id),
+            &[(WATCH, has_selection)],
+            down,
+        );
+        play_ui_sounds(
+            shell_rules.rules(),
+            process_assets.audio_catalog(),
+            &mut audio.sfx_player,
+            sounds,
+        );
+        match pressed {
+            Some(WATCH) => Some(ClientStep::WatchReplay(ShellSlideKind::Replays)),
+            Some(replays_shell::BACK) => Some(ClientStep::CloseReplays),
+            _ => None,
+        }
+    }
+
+    pub(super) fn handle_replays_wheel(
+        renderer: &crate::app::renderer_state::RendererState,
+        shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+        frontend: &crate::app::frontend::state::FrontendState,
+        dialogs: &mut crate::ui::shell::controller::DialogController,
+        lines: f32,
+    ) {
+        Self::sync_replays_list(renderer, shell_layout, frontend, dialogs);
+        if let Some(node) = find_family_list(dialogs, REPLAYS_DIALOG) {
+            let now = dialogs.now();
+            let gui = dialogs.gui_mut();
+            gui.wheel_list(node, (lines * 3.0) as i32, now);
+            gui.drain_events();
+        }
+    }
+
+    pub(crate) fn replay_error(
+        platform: &crate::app::state::PlatformState,
+        renderer: &crate::app::renderer_state::RendererState,
+        shell_art: &mut crate::app::frontend::shell_art::ShellArt,
+        frontend: &mut crate::app::frontend::state::FrontendState,
+        dialogs: &mut crate::ui::shell::controller::DialogController,
+        process_assets: &crate::app::process_assets::ProcessAssets,
+        strings: &crate::app::strings::Strings,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+        error: &anyhow::Error,
+    ) {
+        log::warn!("Could not watch replay: {error:#}");
+        let detail: String = format!("{error:#}").chars().take(240).collect();
+        let text = crate::i18n::tr_fill("VERA:ReplayUnavailable", &[("error", &detail)]);
+        Self::open_shell_notice(
+            &platform.window,
+            renderer,
+            shell_art,
+            frontend,
+            dialogs,
+            process_assets,
+            strings,
+            settings,
+            text,
+        );
     }
 }

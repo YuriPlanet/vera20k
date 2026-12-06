@@ -126,6 +126,40 @@ The `96902ab33` writer's layout `0xE1C54EBA` adds the AI each House plays
 (`HouseState::ai_profile`, [VERA AI](vera-ai.md)). Every older save converts
 with every House on Original AI, as those games played.
 
+The Battle Bunker air-target writer used layout `0xC85F82C5`. Its saved
+weapon selections carry over. Layout `0xCB17F74B` stores the Brutal VERA commander's memory and orders.
+Earlier saves resume their existing team AI. New Brutal VERA games resume
+scouting and production from the saved plan.
+
+The `a37147b3f` writer's layout `0xC6F91C13` adds each processed rules
+layer's [`PhobosInputs`](../../src/rules/phobos_switch.rs) — the `[General]`
+keys the passes read — and the launch setting. Older saves kept neither, and
+they also predate the new `[General] Ares`, `[General] Kratos` and
+`[General] Phobos` master switches: conversion restores the empty read list and
+the setting Auto, and keeps those older games on the answer their own keys
+decided instead of letting a master key in their saved INI turn an extension
+on. A saved world keeps the answer those decided (`RuleSet::phobos`), so a game
+resumed under a different `[VERA] Phobos=` keeps playing the one it saved.
+
+Layout `0xCBE3C4AD` records which controller ordered a factory product. A
+Brutal VERA commander can deliver its own order after a map script takes
+over production. A script can still place its building after it gives
+control back. Layout `0x9528E5DF` also stores the NPatch side rules from
+layout `0xE1B26E8B`. Both earlier layouts can resume their original factory
+orders and progress.
+
+Layout `0xE4D8B70C` combines the random-map derelict marker from `0xDF560DF7`
+with the manager tables from `0xA98C3390`. Both layouts can be converted. Earlier saves keep their original online or offline setting when
+converted. Regenerating a map from its seed records its derelicts for capture.
+
+The `7f10b24a6` writer's layout `0xB7E15F39` adds each BuildingType's base
+defense values, which RA2 Mode derives from its weapons after every Rules
+pass (`ProcessedType::ra2_base_defense`, [RA2 Mode](ra2-mode.md)). Layout
+`0xAF527369` combines `ProcessedType::ra2_base_defense` with the derelict
+power latch and envelope manager tables from `0xE4D8B70C`. Every older save
+converts with zeros for the base defense values, the values those games read. A
+build before this writer cannot load its saves.
+
 Run the menu and compatibility tests with this command.
 
 ```sh

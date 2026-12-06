@@ -334,8 +334,11 @@ pub(crate) fn engineer_repair(
         return false;
     };
     entity.health.set(strength);
-    entity.estimated_health.reset(strength);
-    if entity.category() != EntityCategory::Structure {
+    let is_structure = entity.category() == EntityCategory::Structure;
+    if let Some(est) = substrate.entities.estimated_health_mut(id) {
+        est.reset(strength);
+    }
+    if !is_structure {
         return true;
     }
     toggle_repair(
@@ -904,7 +907,7 @@ pub(crate) fn repair_step(
             && !rules.ares_repair_stop_on_insufficient_funds()
             && houses
                 .get(&owner)
-                .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
+                .is_some_and(|house| house.uses_player_rules(session.rule_policy()));
         if !keeps_repairing && let Some(entity) = substrate.entities.get_mut(id) {
             entity.building.repairing.on = false;
         }
@@ -916,11 +919,16 @@ pub(crate) fn repair_step(
         return;
     };
     entity.health.heal(step);
-    entity.estimated_health.add_repair(step);
-    if entity.health.current() >= strength {
+    let full = entity.health.current() >= strength;
+    if full {
         entity.health.set(strength);
-        entity.estimated_health.reset(strength);
         entity.building.repairing.on = false;
+    }
+    if let Some(est) = substrate.entities.estimated_health_mut(id) {
+        est.add_repair(step);
+        if full {
+            est.reset(strength);
+        }
     }
     refresh_building_damage_state(
         object_placement_scope_depth,

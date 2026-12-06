@@ -84,12 +84,12 @@ types and shows completions and errors as you type.
 
 ### 2.2 Get the SDK
 
-The SDK is in the VERA20K source, in `sdk/typescript`. Until the `@vera20k/sdk` package
-is published on npm, use it from a copy of the source:
+The SDK is in the wasm-sdk repository, in `typescript`. Until the `@vera20k/sdk` package
+is published on npm, use it from a copy of that repository:
 
 ```sh
-git clone https://github.com/YuriPlanet/vera20k.git
-cd vera20k/sdk/typescript
+git clone https://github.com/YuriPlanet/wasm-sdk.git
+cd wasm-sdk/typescript
 npm install          # the SDK's own compiler, AssemblyScript 0.28.20
 cd ../..
 ```
@@ -98,36 +98,40 @@ You will use:
 
 | Path | What |
 | --- | --- |
-| `sdk/typescript` | The TypeScript SDK and its `vera20k` command |
-| `sdk/typescript/examples/` | Example modules; this tutorial's complete code is `tutorial-bounty` |
+| `typescript` | The TypeScript SDK and its `vera20k` command |
+| `examples/typescript/` | Example modules; this tutorial's complete code is `tutorial-bounty` |
 
 ### 2.3 The `asset` tool (optional)
 
 The `asset` tool runs the game's load checks on a module and puts modules into maps. You
 need it only for those two jobs; `vera20k build` already refuses the most common
-mistakes. It is part of the VERA20K source and needs Rust to build once
+mistakes. It is built from the VERA20K source and needs Rust to build once
 (<https://rustup.rs>):
 
 ```sh
+git clone https://github.com/YuriPlanet/vera20k.git
+cd vera20k
 cargo build --release --bin asset
-# the program is target/release/asset (asset.exe on Windows)
+# the program is vera20k/target/release/asset (asset.exe on Windows)
+cd ..
 ```
 
 ## 3. A first module: a line in the chat
 
 ### 3.1 Make the project
 
-From the VERA20K folder, make a new project with `vera20k init` and install it:
+In the wasm-sdk folder, make a new project with `vera20k init` and install it:
 
 ```sh
-node sdk/typescript/bin/vera20k.js init my-bounty
+cd wasm-sdk
+node typescript/bin/vera20k.js init my-bounty
 cd my-bounty
 npm install
 ```
 
 The project can be anywhere; `init` makes it depend on the SDK in your copy of the
-source. Once `@vera20k/sdk` is published, `npx -p @vera20k/sdk vera20k init my-bounty`
-will do the same without a copy of the source.
+wasm-sdk repository. Once `@vera20k/sdk` is published, `npx -p @vera20k/sdk vera20k init my-bounty`
+will do the same without a copy of the repository.
 
 The project:
 
@@ -252,7 +256,7 @@ Then play a skirmish. When it starts, the chat shows `Hello from my first module
 
 The goal: whoever kills a GI (`E1`) or a conscript (`E2`) gets 200 credits. Replace
 `src/index.ts` with this; the same code is
-`sdk/typescript/examples/tutorial-bounty/src/index.ts`:
+`wasm-sdk/examples/typescript/tutorial-bounty/src/index.ts`:
 
 ```ts
 import {
@@ -314,7 +318,7 @@ Part by part:
 Build, copy (or build with `--out`) and play again: for every GI or conscript killed, the
 chat shows `Bounty: +200 credits` and the money goes up.
 
-> The Rust version of this mod, `sdk/examples/tutorial-bounty`, makes the same calls to
+> The Rust version of this mod, `wasm-sdk/examples/rust/tutorial-bounty`, makes the same calls to
 > the game. If what you see in a match differs, please report it.
 
 ### Want more?
@@ -790,7 +794,7 @@ INI triggers use the module event as `Event=Wasm:Demo.ShieldBroken`; code raises
 text, unchecked: parse them with `Ini.int`, `Ini.ints`, `Ini.yesNo`, `Ini.split`, and stop
 with `fail(...)` naming the section and key when one is wrong. See the
 [guide](guide.md#ini-names-a-module-registers) and
-`sdk/typescript/examples/ini-counter` for a complete mod.
+`wasm-sdk/examples/typescript/ini-counter` for a complete mod.
 
 ### Put the module in a map
 
@@ -903,5 +907,5 @@ the save, with its top-level variables as they were.
 - [RFC 0001](../rfcs/0001-wasm-extension-modules.md): the design (the TypeScript SDK is
   section 5a); the [appendix](../rfcs/0001-wasm-extension-modules-api.md): every import,
   event, action and property
-- Examples in `sdk/typescript/examples/`: ports of the Rust examples; `tutorial-bounty` is
+- Examples in `examples/typescript/` of the wasm-sdk repository: ports of the Rust examples; `tutorial-bounty` is
   this tutorial's.

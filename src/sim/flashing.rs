@@ -21,7 +21,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::vision::FogState;
 use crate::sim::world::ObjectSubstrate;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Flashing {
     frames: i32,
 }
@@ -101,18 +101,13 @@ impl crate::sim::world::Simulation {
                         interner,
                     )
                 });
-                if !hidden {
-                    substrate
-                        .entities
-                        .get_mut(id)
-                        .unwrap()
-                        .flashing
-                        .start(frames);
+                if !hidden && let Some(flashing) = substrate.entities.flashing_mut(id) {
+                    flashing.start(frames);
                 }
                 return;
             }
         }
-        substrate.entities.get_mut(id).unwrap().flash_base(frames);
+        substrate.entities.flash_base(id, frames);
     }
 
     /// Phobos "Flashing Technos on selecting": the `ObjectClass_Select` hooks

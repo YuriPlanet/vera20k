@@ -87,6 +87,14 @@ pub(super) fn enter_turn_stream(rng: &mut SimRng, turn_streams: bool, id: u64) {
     }
 }
 
+/// `id`'s ECS phase `phase` begins: its draws come from an independent
+/// per-object, per-phase deterministic stream.
+pub(super) fn enter_turn_stream_phase(rng: &mut SimRng, turn_streams: bool, id: u64, phase: u64) {
+    if turn_streams {
+        rng.enter_turn_phase(id, phase);
+    }
+}
+
 /// `id`'s Logic slot is over. Debug builds panic when its turn changed
 /// the Scenario stream beyond its own generator.
 pub(super) fn leave_turn_stream(rng: &mut SimRng, turn_streams: bool, id: u64) {

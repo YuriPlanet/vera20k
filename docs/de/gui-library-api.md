@@ -10,7 +10,7 @@ lang: de
 
 Status: Entwurf v6. Zu Änderungen gegenüber Version 5 siehe §18. v6 füllt die Lücken in der Typ- und Attributtabelle, die durch die Blindprüfung von v5 entstanden sind, und trifft eine Entscheidung für jede Regel- und Designlücke.
 
-Die aktuelle Implementierung finden Sie unter [`vera20k-gui`](../../gui/src/lib.rs). Das Spiel wird von `Gui` verwaltet: Von ihm stammen der Knotenbaum und das Layout jeder Ebene. Der Host verwendet [`HudPaint`](../../src/render/hud_paint.rs), um Zeichenbefehle in Rendering-Instanzen umzuwandeln. Einheitenstatusleisten werden von [Statusvorlagen](../../gui/src/status.rs) und [spielseitige Datenadapter](../../src/app/presentation/health_templates.rs) generiert. Siehe §8.10 für Treffer und Zeigerrouting für Spielsteuerungen. Die übrigen Kapitel geben den Entwurf wieder; die eigentliche Rust-Schnittstelle unterliegt dem Quellcode.
+Die aktuelle Implementierung finden Sie unter [`vera20k-gui`](../../crates/gui/src/lib.rs). Das Spiel wird von `Gui` verwaltet: Von ihm stammen der Knotenbaum und das Layout jeder Ebene. Der Host verwendet [`HudPaint`](../../src/render/hud_paint.rs), um Zeichenbefehle in Rendering-Instanzen umzuwandeln. Einheitenstatusleisten werden von [Statusvorlagen](../../crates/gui/src/status.rs) und [spielseitige Datenadapter](../../src/app/presentation/health_templates.rs) generiert. Siehe §8.10 für Treffer und Zeigerrouting für Spielsteuerungen. Die übrigen Kapitel geben den Entwurf wieder; die eigentliche Rust-Schnittstelle unterliegt dem Quellcode.
 
 Diese Bibliothek wird aus vera20k extrahiert und verwendet einen beibehaltenen Knotenbaum zur Beschreibung der Schnittstelle, der alle Schnittstellenfunktionen der aktuellen Engine abdeckt. Sie steht im Einklang mit zwei bestehenden Designs:
 
@@ -705,7 +705,7 @@ Routing (nur wenn kein Dialog die Chrome-Ebene überschreibt):
 - Rad: an den Knoten bei `(x, y)` übergeben; der Knoten `Passthrough` wird an den Host zurückgegeben und von anderen Knoten genutzt. Das Scrollrad im Dialogfeld wird weiterhin dem Hover-Knoten zugewiesen (§8.8).
 - Tasten und Text gehen nicht durch die Chromschicht.
 
-Die Drückreihenfolge der Seitenleiste und der Befehlsleiste wird vom Host beibehalten, sodass das richtige Steuerelement ausgewählt wird, wenn sich die Schaltflächenbilder überlappen. Siehe [Eingaberouting im Match](../../src/app/input/chrome_input.rs) und [Treffertests](../../gui/src/chrome_tests.rs).
+Die Drückreihenfolge der Seitenleiste und der Befehlsleiste wird vom Host beibehalten, sodass das richtige Steuerelement ausgewählt wird, wenn sich die Schaltflächenbilder überlappen. Siehe [Eingaberouting im Match](../../src/app/input/chrome_input.rs) und [Treffertests](../../crates/gui/src/chrome_tests.rs).
 
 ## 9. Animation und Zeit
 

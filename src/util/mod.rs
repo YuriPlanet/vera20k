@@ -15,8 +15,13 @@ pub mod archive_names;
 pub mod base64;
 pub mod android_ime;
 pub mod android_memory;
+pub mod android_credentials;
+pub mod android_autofill;
+pub mod android_editable;
+pub mod extension_setting;
 pub mod kratos_launch;
 pub mod npatch_launch;
+pub mod phobos_launch;
 #[cfg(target_os = "android")]
 pub mod app_icon;
 #[cfg(target_os = "android")]
@@ -66,8 +71,10 @@ pub mod retail_trig;
 pub mod save_codec;
 pub(crate) mod sha1;
 pub mod sha256;
+pub mod transfer_digest;
 pub mod synced;
 pub mod single_instance;
+pub(crate) mod small_ids;
 pub mod sparse;
 pub mod version;
 // Portable state hashing; `rules` and `sim` both fold identities through it.

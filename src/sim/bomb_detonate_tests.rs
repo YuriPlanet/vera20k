@@ -52,7 +52,7 @@ pub(crate) fn own_bombed_tank(patch: &str) -> Option<BombScene> {
         .unwrap();
     assert!(
         !bomb_detonate_action(
-            &sim.substrate.entities,
+            &sim.bombs,
             &sim.interner,
             &sim.session,
             &sim.houses,
@@ -93,18 +93,14 @@ impl BombScene {
     }
 
     pub(crate) fn armed(&self) -> bool {
-        self.sim
-            .substrate
-            .entities
-            .get(self.tank)
-            .is_some_and(|tank| tank.bomb().is_some())
+        self.sim.bombs.has_bomb(self.tank)
     }
 
     /// The player's click on the lone selected tank over itself: the
     /// DETONATE event the input layer sends.
     pub(crate) fn click_detonate(&mut self) {
         let record = encode_detonate_record(
-            &self.sim.substrate.entities,
+            &self.sim.bombs,
             &self.sim.session,
             &self.sim.houses,
             self.tank,
@@ -138,7 +134,7 @@ fn a_player_detonates_a_timed_bomb_on_click() {
         return;
     };
     assert!(bomb_detonate_action(
-        &scene.sim.substrate.entities,
+        &scene.sim.bombs,
         &scene.sim.interner,
         &scene.sim.session,
         &scene.sim.houses,
@@ -161,7 +157,7 @@ fn retail_rules_offer_no_detonate() {
     };
     assert!(!scene.rules.combat_damage.can_detonate_time_bomb);
     assert!(!bomb_detonate_action(
-        &scene.sim.substrate.entities,
+        &scene.sim.bombs,
         &scene.sim.interner,
         &scene.sim.session,
         &scene.sim.houses,
@@ -183,7 +179,7 @@ fn the_planting_weapons_key_offers_detonate() {
     };
     assert!(!scene.rules.combat_damage.can_detonate_time_bomb);
     assert!(bomb_detonate_action(
-        &scene.sim.substrate.entities,
+        &scene.sim.bombs,
         &scene.sim.interner,
         &scene.sim.session,
         &scene.sim.houses,
@@ -210,7 +206,7 @@ fn online_only_the_bombs_house_detonates_it() {
     scene.sim.change_owner(scene.tank, russians);
     let detonate = Command::SynchronizedRecord {
         record: encode_detonate_record(
-            &scene.sim.substrate.entities,
+            &scene.sim.bombs,
             &scene.sim.session,
             &scene.sim.houses,
             scene.tank,

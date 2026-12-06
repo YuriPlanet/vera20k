@@ -56,6 +56,7 @@ impl ChronoScreenRenderer {
         let encoded_format = super::webgl::encoded_format(gpu.device(), format);
         let webgl = super::gpu::webgl_fallback(gpu.device());
         let snapshot = gpu.device().create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Chrono native retained scene"),
             size: extent,
             mip_level_count: 1,

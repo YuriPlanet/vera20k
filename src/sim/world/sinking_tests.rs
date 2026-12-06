@@ -330,10 +330,11 @@ fn native_sinking_sound_readers_and_reachable_edges_match() {
         let hull = sim.substrate.entities.get_mut(id).unwrap();
         hull.sinking.active = input["sinking"].as_u64().unwrap() != 0;
         hull.sinking.sound_edge_seen = input["seen"].as_u64().unwrap() != 0;
-        hull.move_sound = crate::sim::world::MoveSoundState::from_raw_for_test(
-            input["move_sound"].as_u64().unwrap_or(0) != 0,
-            0,
-        );
+        *sim.substrate.entities.move_sound_mut_for_test(id).unwrap() =
+            crate::sim::world::MoveSoundState::from_raw_for_test(
+                input["move_sound"].as_u64().unwrap_or(0) != 0,
+                0,
+            );
         *sim.main_rng = SimRng::new(1);
         *sim.scenario_rng = SimRng::new(1);
         *sim.mapgen_rng = SimRng::new(1);
@@ -428,10 +429,11 @@ fn load_preserves_sinking_edge_and_resets_shared_foot_sound_bytes() {
         sim.session.set_map_name_for_test("SINK.MAP".to_owned());
         let hull = sim.substrate.entities.get_mut(id).unwrap();
         hull.sinking.sound_edge_seen = seen;
-        hull.move_sound = crate::sim::world::MoveSoundState::from_raw_for_test(
-            input["saved_move_sound"].as_i64().unwrap() != 0,
-            i32::try_from(input["saved_move_countdown"].as_i64().unwrap()).unwrap(),
-        );
+        *sim.substrate.entities.move_sound_mut_for_test(id).unwrap() =
+            crate::sim::world::MoveSoundState::from_raw_for_test(
+                input["saved_move_sound"].as_i64().unwrap() != 0,
+                i32::try_from(input["saved_move_countdown"].as_i64().unwrap()).unwrap(),
+            );
         let bytes = GameSnapshot::save_validated(&sim, 17, 18, "sound edge", 0);
         let mut loaded = GameSnapshot::load_validated(&bytes, 17, 18, "SINK.MAP")
             .unwrap()
@@ -450,12 +452,10 @@ fn load_preserves_sinking_edge_and_resets_shared_foot_sound_bytes() {
         let hull = loaded.substrate.entities.get(id).unwrap();
         assert_eq!(hull.sinking.is_active(), row["after_noinit"][0] == 1);
         assert_eq!(hull.sinking.sound_edge_seen, row["after_noinit"][1] == 1);
+        let sound = loaded.substrate.entities.move_sound(id).unwrap();
+        assert_eq!(sound.is_active(), row["after_tail"]["move_sound"] == 1);
         assert_eq!(
-            hull.move_sound.is_active(),
-            row["after_tail"]["move_sound"] == 1
-        );
-        assert_eq!(
-            i64::from(hull.move_sound.countdown()),
+            i64::from(sound.countdown()),
             row["after_tail"]["move_countdown"].as_i64().unwrap()
         );
         let rng = rng_state(&loaded.scenario_rng, &loaded.main_rng, &loaded.mapgen_rng);
@@ -516,6 +516,7 @@ fn retained_health_one_ship_is_illegal_as_firer_and_target() {
         FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
             terrain_objects: &sim.terrain_objects,
@@ -624,6 +625,13 @@ fn retained_ship_skips_process_but_keeps_its_head_and_runs_sinking_ai() {
     );
     assert_eq!(position_world_coord(&hull.position).z, 203);
     assert_eq!((hull.position.rx(), hull.position.ry()), (113, 59));
-    assert_eq!(hull.body_frame_counter.get(), 0);
+    assert_eq!(
+        sim.substrate
+            .entities
+            .body_frame_counter(hull.stable_id())
+            .unwrap()
+            .get(),
+        0
+    );
     assert!(hull.sinking.sound_edge_seen());
 }

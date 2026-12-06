@@ -8,7 +8,7 @@ lang: en
 
 *Machine first translation; terms, code and paths are kept as-is. The Chinese source is authoritative where wording differs.*
 
-This article describes the API and behavior currently provided by `gui/` (crate `vera20k-gui`). See `docs/en/gui-library-api.md` for the design draft (v6); this article records the implemented parts and actual differences, and the unimplemented parts of the draft are listed in §9.
+This article describes the API and behavior currently provided by `crates/gui/` (crate `vera20k-gui`). See `docs/en/gui-library-api.md` for the design draft (v6); this article records the implemented parts and actual differences, and the unimplemented parts of the draft are listed in §9.
 
 The library is only responsible for the node tree, input routing, dialog stack and control state. **Drawing is all done by the host**: The host reads the tree (properties, `list_view`, `combo_drop_down`, `caret_visible`, etc.) and draws it with its own renderer. Curry has no `Renderer`, `Theme`, resources or literal measurements.
 
@@ -29,7 +29,7 @@ The control behavior is transplanted from the shell owner-draw control of gamemd
 
 The layout knowledge of Yuri's Revenge front-end is not in the library, but in the engine's `src/ui/shell/`: `geom` (800×600 benchmark `SHELL_BASE_W/H`, `RETAIL_SCALE`, `shell_scale`, only 800×600 and 640×480 maintain the original layout `shell_scale_for_window` (`AllowModeToggle`), `fit_window`, DLU→pixel, right panel with SDBTNANM button column), `checkbox` (`CheckboxFace`: `cue_i`/`cce_i*.pcx` appearance of checkbox with `0x4E5` two-state rule), `descriptor` (dialog resource id `DialogResourceId` and anchoring rules), `layout` (layout process and status lines), `paging`, `static_reveal`, `warning_monitor`.
 
-The library tests only use things in `gui/`. Testing of native execution results with `tools/storage_oracle/` (dialog reflow, static timers, and native controls for button frames, list slider heights, and sliders) in the `src/ui/shell/native_fixtures.rs` (`tests_ui` group) of the engine.
+The library tests only use things in `crates/gui/`. Testing of native execution results with `tools/storage_oracle/` (dialog reflow, static timers, and native controls for button frames, list slider heights, and sliders) in the `src/ui/shell/native_fixtures.rs` (`tests_ui` group) of the engine.
 
 ## 2. Trees and nodes
 

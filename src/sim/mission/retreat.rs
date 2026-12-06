@@ -6,7 +6,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::ground_pose::object_center_xy;
-use crate::sim::world::edge_cell::Edge;
+use crate::sim::world::edge_cell::{Edge, pick_retreat_edge_cell};
 use crate::sim::world::{FrameEffects, Simulation, entity_object_type};
 
 pub(crate) fn mission_retreat(
@@ -44,10 +44,22 @@ pub(crate) fn mission_retreat(
                             .waypoint_cell(sim.team_script_vm.team_type_waypoint(team.id))
                     })
                     .filter(|&cell| cell != (0, 0));
+                let bounds = sim.playfield_bounds();
+                let mut pick_edge = |reference| {
+                    pick_retreat_edge_cell(
+                        bounds,
+                        &sim.map,
+                        &sim.substrate,
+                        &mut sim.scenario_rng,
+                        edge,
+                        reference,
+                        speed,
+                    )
+                };
                 let destination = team_origin
-                    .and_then(|origin| sim.pick_retreat_edge_cell(edge, origin, speed))
+                    .and_then(&mut pick_edge)
                     .filter(|&cell| cell != (0, 0))
-                    .or_else(|| sim.pick_retreat_edge_cell(edge, current, speed));
+                    .or_else(|| pick_edge(current));
                 if let Some((rx, ry)) = destination
                     && let Some(terrain) = sim.map.resolved_terrain.as_ref()
                 {

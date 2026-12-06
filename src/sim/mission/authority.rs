@@ -1676,9 +1676,6 @@ mod tests {
                 actor
                     .mission_leaf
                     .set_foot_firing_sequence(before["firing_latch"].as_u64().unwrap() as u8);
-                actor.passive_scan.set_passively_acquired_target_for_test(
-                    before["passive"].as_u64().unwrap() != 0,
-                );
                 let prior_target =
                     (before["target"] == "new_target").then_some(TargetKind::Entity(2));
                 actor
@@ -1712,6 +1709,13 @@ mod tests {
                     ),
                 );
                 sim.substrate.entities.insert(actor);
+                sim.substrate
+                    .entities
+                    .passive_scan_mut_for_test(1)
+                    .unwrap()
+                    .set_passively_acquired_target_for_test(
+                        before["passive"].as_u64().unwrap() != 0,
+                    );
                 sim.substrate
                     .entities
                     .insert(GameEntity::new_at_frame_zero_for_test(
@@ -1798,7 +1802,7 @@ mod tests {
                     "{name}",
                 );
                 assert_eq!(
-                    actor.passive_scan.acquired(),
+                    sim.substrate.entities.passive_scan(1).unwrap().acquired(),
                     after["passive"].as_u64().unwrap() != 0,
                     "{name}",
                 );

@@ -1,13 +1,13 @@
 //! HD pictures of voxel units: one picture for each of the 32 headings.
 //!
 //! VERA-only presentation extension, part of HD art (`render::hd_switch`,
-//! docs/en/hd-art.md "Voxel pictures"). While the camera zooms in with HD art
-//! on, a level voxel body is drawn from the pack's `voxels/<hash>.png` in
-//! place of its voxel raster, and the turret and barrel on it from one
-//! picture of both (`app::presentation::instances::hd_units`). The
-//! simulation, the shadow, the light and the depth stay the voxel's. A
-//! tilted unit keeps its voxel rasters, as does every unit until all its
-//! pictures are ready.
+//! docs/en/hd-art.md "Voxel pictures"). While the camera is at zoom 1 or in
+//! (`hd_art::HD_MIN_ZOOM`) with HD art on, a level voxel body is drawn from
+//! the pack's `voxels/<hash>.png` in place of its voxel raster, and the
+//! turret and barrel on it from one picture of both
+//! (`app::presentation::instances::hd_units`). The simulation, the shadow,
+//! the light and the depth stay the voxel's. A tilted unit keeps its voxel
+//! rasters, as does every unit until all its pictures are ready.
 //!
 //! The picture is an APNG (or animated WebP) of [`HEADINGS`] frames at
 //! [`SCALE`] pixels a game pixel, its centre on the voxel's draw point, with
@@ -47,10 +47,11 @@ const SCALE: u32 = 4;
 /// A picture's game pixels per side at most.
 const MAX_SIDE: u32 = 256;
 
-/// An HD page's mip levels: 4x and 2x. The pictures draw only above zoom 1,
-/// where a target pixel spans at most two texels of the 2x level, so linear
-/// filtering still reads them all. With the 1x level of a declared picture's
-/// pages, the zooms just above 1 would magnify that level and look blurred.
+/// An HD page's mip levels: 4x and 2x. The pictures draw only at zoom 1 or
+/// above (`hd_art::HD_MIN_ZOOM`), where a target pixel spans at most two
+/// texels of the 2x level, so linear filtering still reads them all. With
+/// the 1x level of a declared picture's pages, the zooms just above 1 would
+/// magnify that level and look blurred.
 const PAGE_LEVELS: u32 = 2;
 
 /// The HD pages' byte budget, about two models a page.
@@ -263,7 +264,6 @@ impl HdVoxels {
         batch: &BatchRenderer,
         pages: &mut Vec<SpriteAtlasPage>,
         picture_pages: &mut HashSet<usize>,
-        camera_zoom: f32,
         on: bool,
         vxl: impl Fn(&str) -> Option<SharedBytes>,
     ) -> bool {
@@ -275,7 +275,7 @@ impl HdVoxels {
                 added |= self.add(looked, max_side);
             }
         }
-        let zoom = if on { camera_zoom } else { 1.0 };
+        // `on` already holds the camera's zoom (`hd_art::twins_on`).
         self.stream.frame(
             device,
             queue,
@@ -283,7 +283,7 @@ impl HdVoxels {
             pages,
             picture_pages,
             &self.entries,
-            zoom,
+            on,
         );
         added
     }

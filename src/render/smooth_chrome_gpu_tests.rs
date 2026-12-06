@@ -48,6 +48,7 @@ impl Renderer {
     ) -> Vec<[u8; 4]> {
         let target = |format, usage| {
             self.device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: None,
                 size: wgpu::Extent3d {
                     width: window[0],

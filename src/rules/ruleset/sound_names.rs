@@ -286,6 +286,7 @@ impl super::GeneralRules {
             &self.gui_checkbox_sound,
             &self.gui_build_sound,
             &self.building_slam,
+            &self.building_drop,
             &self.gui_tab_sound,
             &self.incoming_message_sound,
             &self.message_char_typed_sound,

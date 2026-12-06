@@ -4,6 +4,101 @@
 use super::*;
 
 #[test]
+fn phobos_airstrike_colors_read_from_audio_visual() {
+    let ini =
+        IniFile::from_str("[AudioVisual]\nAirstrikeLineColor=0,64,0\nAirstrikeLineZAdjust=-5\n");
+    let rules = GeneralRules::from_ini(&ini);
+    assert_eq!(rules.airstrike_line_color, [0, 64, 0]);
+    assert_eq!(rules.airstrike_line_z_adjust, -5);
+}
+
+#[test]
+fn phobos_self_heal_pips_read_from_audio_visual() {
+    let ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [AudioVisual]\n\
+         Pips.SelfHeal.Infantry=1,2\n\
+         Pips.SelfHeal.Units=3,4\n\
+         Pips.SelfHeal.Buildings=5,6\n\
+         Pips.SelfHeal.Infantry.Offset=-1,2\n\
+         Pips.SelfHeal.Units.Offset=-3,4\n\
+         Pips.SelfHeal.Buildings.Offset=-5,6\n",
+    );
+    let audio_visual = ini.section("AudioVisual").expect("AudioVisual");
+    assert_eq!(
+        audio_visual.get_for_test("Pips.SelfHeal.Infantry"),
+        Some("1,2")
+    );
+    assert_eq!(
+        audio_visual.read_phobos_int_pair("Pips.SelfHeal.Infantry", [13, 20]),
+        [1, 2]
+    );
+    let rules = GeneralRules::from_ini(&ini);
+    assert_eq!(rules.self_heal_pips_infantry, [1, 2]);
+    assert_eq!(rules.self_heal_pips_units, [3, 4]);
+    assert_eq!(rules.self_heal_pips_buildings, [5, 6]);
+    assert_eq!(rules.self_heal_pips_infantry_offset, [-1, 2]);
+    assert_eq!(rules.self_heal_pips_units_offset, [-3, 4]);
+    assert_eq!(rules.self_heal_pips_buildings_offset, [-5, 6]);
+}
+
+#[test]
+fn phobos_self_heal_pip_defaults_match_phobos_body() {
+    let rules = GeneralRules::default();
+    assert_eq!(rules.self_heal_pips_infantry, [13, 20]);
+    assert_eq!(rules.self_heal_pips_units, [13, 20]);
+    assert_eq!(rules.self_heal_pips_buildings, [13, 20]);
+    assert_eq!(rules.self_heal_pips_infantry_offset, [25, -35]);
+    assert_eq!(rules.self_heal_pips_units_offset, [33, -32]);
+    assert_eq!(rules.self_heal_pips_buildings_offset, [15, 10]);
+}
+
+#[test]
+fn phobos_self_heal_caps_are_nullable_and_share_defaults() {
+    let defaults = GeneralRules::default();
+    assert_eq!(defaults.infantry_gain_self_heal_cap, None);
+    assert_eq!(defaults.units_gain_self_heal_cap, None);
+    assert!(defaults.gain_self_heal_allow_multiplay_passive);
+    assert!(!defaults.gain_self_heal_from_player_control);
+    assert!(!defaults.gain_self_heal_from_allies);
+
+    let rules = GeneralRules::from_ini(&IniFile::from_str(
+        "[General]\nInfantryGainSelfHealCap=0\nUnitsGainSelfHealCap=-3\n\
+         GainSelfHealAllowMultiplayPassive=no\nGainSelfHealFromPlayerControl=yes\n\
+         GainSelfHealFromAllies=yes\n",
+    ));
+    assert_eq!(rules.infantry_gain_self_heal_cap, Some(0));
+    assert_eq!(rules.units_gain_self_heal_cap, Some(-3));
+    assert!(!rules.gain_self_heal_allow_multiplay_passive);
+    assert!(rules.gain_self_heal_from_player_control);
+    assert!(rules.gain_self_heal_from_allies);
+}
+
+#[test]
+fn phobos_self_heal_caps_and_sharing_enter_the_config_hash() {
+    let mut rules =
+        RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n")).expect("Phobos rules");
+    let original = rules.simulation_config_hash();
+    rules.general.infantry_gain_self_heal_cap = Some(1);
+    assert_ne!(original, rules.simulation_config_hash());
+    rules.general.infantry_gain_self_heal_cap = None;
+    assert_eq!(original, rules.simulation_config_hash());
+
+    rules.general.gain_self_heal_from_allies = true;
+    assert_ne!(original, rules.simulation_config_hash());
+    rules.general.gain_self_heal_from_allies = false;
+
+    rules.general.gain_self_heal_from_player_control = true;
+    assert_ne!(original, rules.simulation_config_hash());
+    rules.general.gain_self_heal_from_player_control = false;
+
+    rules.general.gain_self_heal_allow_multiplay_passive = false;
+    assert_ne!(original, rules.simulation_config_hash());
+    rules.general.gain_self_heal_allow_multiplay_passive = true;
+    assert_eq!(original, rules.simulation_config_hash());
+}
+
+#[test]
 fn retail_battle_hills_retains_empulse_warhead_from_rulesmd() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("Hills.mmx")
     else {

@@ -73,13 +73,12 @@ fn check_surface_conversion(ares: bool) {
         // the existing damage reservation with actual health.
         sim.substrate
             .entities
-            .get_mut(id)
+            .estimated_health_mut_for_test(id)
             .unwrap()
-            .estimated_health
             .reset(7);
         sim.session.set_binary_frame_for_test(104); // no stock recovery pulse
         sim.object_ai_stage(Some(&rules));
-        assert_eq!(sim.entities().get(id).unwrap().estimated_health.get(), 7);
+        assert_eq!(sim.entities().estimated_health(id).unwrap().get(), 7);
     }
     // OnBridge overrides the water beneath; Beach is water off the bridge.
     // Finish on actual land, exercising the reverse binding once more.

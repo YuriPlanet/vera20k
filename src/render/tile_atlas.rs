@@ -64,8 +64,8 @@ pub struct TileAtlas {
 
 impl TileAtlas {
     /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): whether the tile
-    /// draws read the atlas's HD twin this frame (`on`: the camera zooms in
-    /// with HD art on, `render::hd_art::bind_hd_twins`), which
+    /// draws read the atlas's HD twin this frame (`on`: the camera is at 100%
+    /// or zoomed in with HD art on, `render::hd_art::bind_hd_twins`), which
     /// `zdepth_bind_group` then binds; the twin is made the first time and
     /// takes a few more pack pictures each frame.
     pub(crate) fn bind_hd_twin(
@@ -256,6 +256,7 @@ fn create_r8_texture(
     let texture = device.create_texture_with_data(
         queue,
         &wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Tile Depth Atlas R8"),
             size: wgpu::Extent3d {
                 width,

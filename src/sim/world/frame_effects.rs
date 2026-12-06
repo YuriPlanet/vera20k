@@ -300,7 +300,7 @@ pub trait FrameClient {
 /// nested receiver context, a replay's own network owner) for one call.
 #[derive(Default)]
 pub struct FrameEffects<'a> {
-    pub(crate) hold_for_trigger_movie: bool,
+    hold_for_trigger_movie: bool,
     sound: Option<&'a mut dyn SoundBoundary>,
     tactical_radar: Option<&'a mut dyn TacticalRadarBoundary>,
     outcome_wait: Option<&'a mut dyn OutcomeWaitBoundary>,
@@ -368,6 +368,10 @@ impl<'a> FrameEffects<'a> {
         }
     }
 
+    pub(crate) fn holds_for_trigger_movie(&self) -> bool {
+        self.hold_for_trigger_movie
+    }
+
     /// The frame's client can service action 10 and return to the same
     /// simulation frame. Headless callers have no wait and play through.
     pub fn with_trigger_movie_hold(self, enabled: bool) -> Self {
@@ -397,6 +401,13 @@ impl<'a> FrameEffects<'a> {
             Some(sound) => Some(sound),
             None => self.client.as_deref_mut().and_then(FrameClient::sound),
         }
+    }
+
+    /// True when a direct sound boundary or client facade is bound for this
+    /// frame. Headless callers, sim-bench and servers leave both absent.
+    #[inline]
+    pub(crate) fn has_sound_boundary(&self) -> bool {
+        self.sound.is_some() || self.client.is_some()
     }
 
     fn tactical_radar(&mut self) -> Option<&mut dyn TacticalRadarBoundary> {

@@ -235,7 +235,7 @@ fn automation_allowed_reads_the_room_switch() {
 }
 
 /// RFC 0001 section 10's round trip with the SDK example
-/// (`sdk/examples/ui-reinforcements`), when `VERA20K_TEST_UI_REINFORCEMENTS`
+/// (`wasm-sdk/examples/rust/ui-reinforcements`), when `VERA20K_TEST_UI_REINFORCEMENTS`
 /// names its `rules.wasm|ui.wasm`: the client module loads; the button's
 /// message travels the command stream to the map's `on_message`, which
 /// creates one Rhino for the sender at waypoint 3 and notifies its player;
@@ -346,7 +346,7 @@ fn ui_reinforcements_round_trip() {
     assert_eq!(notified, 1);
 }
 
-/// The house-control demo (`sdk/examples/house-control`, RFC 0001 0.3.0),
+/// The house-control demo (`wasm-sdk/examples/rust/house-control`, RFC 0001 0.3.0),
 /// when `VERA20K_TEST_HOUSE_CONTROL` names its `rules.wasm|ui.wasm`: the
 /// client module loads, and each panel message switches its control for
 /// the sender. The Kirov grant opens the ZEP past the sender's side; the

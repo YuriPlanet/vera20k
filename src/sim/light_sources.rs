@@ -12,6 +12,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::radiation::RadSiteId;
 use crate::sim::scenario_session::{ScenarioLightingProfile, ScenarioLightingState};
 use crate::sim::superweapon::lightning_storm::LightningStorm;
 use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
@@ -50,6 +51,9 @@ pub enum LightingEvent {
         source: Option<PointLight>,
     },
     Radiation {
+        /// Stable site identity, not the center: Phobos can hold several
+        /// independently lit sites on one center.
+        site: RadSiteId,
         center: (u16, u16),
         source: Option<PointLight>,
     },

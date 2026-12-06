@@ -1415,6 +1415,21 @@ mod tests {
         }
     }
 
+    /// The quick-team preset that takes every seat off its team says only
+    /// what it does, "No teams": the old label named a mode the preset is
+    /// not, and said two things at once.
+    #[test]
+    fn free_for_all_preset_says_no_teams() {
+        let english = language("en", shipped::FILES[0].1);
+        assert_eq!(
+            english
+                .strings
+                .get("VERA:FREEFORALL")
+                .map(String::as_str),
+            Some("No teams")
+        );
+    }
+
     /// A value is never read for names: a player called `{count}` keeps the
     /// name, and a name with no value stays as it is, or leaves no text where
     /// every name needs one. A `{` with no `}` is text.

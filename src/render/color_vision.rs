@@ -183,6 +183,7 @@ impl ColorVisionPass {
         }
 
         let scratch = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Color vision snapshot"),
             size: extent,
             mip_level_count: 1,

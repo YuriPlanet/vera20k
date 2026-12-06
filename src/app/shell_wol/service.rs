@@ -90,6 +90,7 @@ pub(crate) struct WolLoginAccepted {
     pub(crate) lobby_visits: bool,
     /// VERA: the lobby offers `campaign_rooms` (docs/en/lobby-protocol.md).
     pub(crate) campaign_rooms: bool,
+    pub(crate) official_rulesets: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -668,6 +669,8 @@ impl WolVisit {
     /// silent limit): the dialog path shows `[0xB77AD0]` and returns 0;
     /// the silent path goes on to `0x10F`.
     fn connect_failed(&mut self) -> WolStep {
+        crate::util::android_autofill::cancel();
+        crate::util::android_credentials::clear_loaded();
         match self.flow.take() {
             Some(flow) if flow.auto => WolStep::AutoLoginFailed,
             _ => self.failed_login_box(),
@@ -744,6 +747,7 @@ impl WolVisit {
                 self.motd = Some(accepted.motd);
                 self.lobby_visits = accepted.lobby_visits;
                 self.lobby_campaign_rooms = accepted.campaign_rooms;
+                self.lobby_official_rulesets = accepted.official_rulesets;
                 self.authenticated = true;
                 // The connect clears [0xB77DC0] (0x007867E6) and the login
                 // sink [0xB77DC2] (0x007A559D).
@@ -1041,7 +1045,7 @@ pub(super) fn begin_connect(state: &mut AppState) {
         Some(server) => connect(&mut state.frontend, server, false, persona.locale),
         None => {
             visit.flow = None;
-            visit.failed_login_box()
+            visit.connect_failed()
         }
     };
     apply(state, step);
@@ -1566,6 +1570,7 @@ fn connected_persona(
 /// `0x007864C0`'s success continuation (`0x00786795..0x00786A48`), up to
 /// the locale wait.
 fn connect_succeeded(state: &mut AppState) {
+    crate::util::android_autofill::commit();
     // 0xC4 closes. API+0xD4(0x10010) has no service request.
     if let Some(visit) = state.frontend.wol.as_mut() {
         visit.page = WolPage::Backdrop { wait: None };
@@ -2082,6 +2087,7 @@ mod tests {
                 motd: "Welcome".into(),
                 lobby_visits: false,
                 campaign_rooms: true,
+                official_rulesets: false,
             }))),
             WolStep::Accepted
         );

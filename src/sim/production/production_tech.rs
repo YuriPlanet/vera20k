@@ -270,13 +270,32 @@ pub(super) fn build_option_for_owner(
     )
 }
 
+impl Simulation {
+    pub(super) fn strip_keeps(&self, rules: &RuleSet, owner: InternedId, obj: &ObjectType) -> bool {
+        strip_keeps(
+            &self.substrate.entities,
+            &self.interner,
+            &self.type_tech_levels,
+            &self.production,
+            &self.session,
+            &self.debug_tools,
+            &self.houses,
+            &self.trigger_runtime,
+            &self.ext_modules,
+            rules,
+            owner,
+            obj,
+        )
+    }
+}
+
 /// Whether the player's strip keeps a cameo of `obj` (`StripClass::Recalculate
 /// @ 0x006AA600`, `0x006AA74D..0x006AA78C`): a building of the house could
 /// build it (`FindFactory(1, 0, 0)`) and that building's house may
 /// (`HouseClass::CanBuild(type, 0, 1)` is not 0). `BuildingClass::
 /// UpdateConstructionOptions @ 0x004456D0` adds the cameos with the same
 /// CanBuild call.
-pub(super) fn strip_keeps(
+fn strip_keeps(
     entities: &EntityStore,
     interner: &crate::sim::intern::StringInterner,
     type_tech_levels: &TypeTechLevels,
