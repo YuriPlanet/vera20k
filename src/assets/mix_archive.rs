@@ -239,6 +239,25 @@ impl SharedBytes {
     }
 }
 
+#[cfg(not(any(
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+    target_os = "wasi"
+)))]
+impl SharedBytes {
+    /// The file at `path`, mapped: its pages are read from the disk as they
+    /// are touched and, being clean, may be dropped again under memory
+    /// pressure, so a large loose file a reader keeps (an HD art picture it
+    /// streams frames from) is not held in the process's own memory.
+    pub fn map_file(path: &Path) -> std::io::Result<Self> {
+        let file = File::open(path)?;
+        // SAFETY: as `MixArchive::load`'s map: nothing in the game writes a
+        // file it reads this way; a file changed outside it mid-game is the
+        // residual memmap2 documents, taken for reads without copies.
+        let data = unsafe { memmap2::MmapOptions::new().map(&file)? };
+        Ok(Self(MixData::from_mapped(data)))
+    }
+}
+
 // The browser build's (and its host tests').
 #[cfg(any(
     all(test, feature = "wasm"),
