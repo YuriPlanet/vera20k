@@ -37,13 +37,15 @@
 //! - An off-map cell of either block reads the shared dummy cell's
 //!   coordinates natively; VERA reads the requested cell's.
 //! - VERA deviation from gamemd (#5751): case 4 never tests the playfield,
-//!   so natively a Foot whose destination lies past the map edge lands in
-//!   the margin, where the Teleport's arrival (`0x00719A99`) clears
-//!   IsInPlayfield: no selection, auto-targeting or sight until it drives
-//!   back in. VERA shifts the destination block inward by the smallest
-//!   shift that keeps every warped Foot in the playfield
-//!   (`shift_target_into_playfield`), and moves single Foots inward when
-//!   no shift fits (`clamp_unit_cell_into_playfield`).
+//!   so natively a Foot whose destination lies outside the height-aware
+//!   playfield lands in the map's margin, where the Teleport's arrival
+//!   (`0x00719A99`) clears IsInPlayfield: no selection, auto-targeting or
+//!   sight until it drives back in. VERA moves the destination block (the
+//!   Ares area too, buildings and all) inward by the nearest shift that
+//!   keeps every warped Foot inside (`shift_target_into_playfield`), and
+//!   when no shift fits moves single Foots inward, onto cells no other Foot
+//!   lands on (`clamp_unit_cell_into_playfield`). The shift tests the
+//!   playfield only, not what stands on or covers the new cells.
 //!
 //! The other warp-latch writers, Foot4DF7F0 and Infantry522FE0, share the
 //! same Teleport state through `Simulation::foot_chrono_warp_to`; House
@@ -328,7 +330,7 @@ pub(super) fn launch_warp(
     else {
         return;
     };
-    let target = stock_warp_target_in_playfield(sim, rules, source, target);
+    let (target, mut claimed) = stock_warp_target_in_playfield(sim, rules, source, target);
     for (rx, ry) in [source, target] {
         sim.sound_events.emit(SimSoundEvent::RadarEvent {
             radar: RadarEventRequest::new(RadarEventType::ImpactSilent, rx, ry),
@@ -386,7 +388,6 @@ pub(super) fn launch_warp(
         [sx, sy, sz.wrapping_add(CHRONO_ANIM_Z_LIFT)],
     );
     let blocks = native_cells_3x3(source.0, source.1).zip(native_cells_3x3(target.0, target.1));
-    let mut claimed = BTreeSet::new();
     for ((x, y), destination_cell) in blocks {
         let Some(((rx, ry), layer)) = selected_cell_list(
             sim.map.resolved_terrain.as_ref(),
@@ -966,7 +967,7 @@ pub(super) fn ares_launch_warp(
         range,
         source,
     );
-    let target = ares_warp_target_in_playfield(
+    let (target, mut claimed) = ares_warp_target_in_playfield(
         sim, rules, owner, source, target, chrono, targeting, &technos,
     );
     if launch.radar_event() {
@@ -1026,7 +1027,6 @@ pub(super) fn ares_launch_warp(
         target,
     };
     let mut buildings = Vec::new();
-    let mut claimed = BTreeSet::new();
     for id in technos {
         ares_chronoport(
             sim,
@@ -2001,27 +2001,13 @@ fn shift_target_into_playfield(
             .then_some((tx, ty))
     };
 
-    // Check the immediate 3x3 around the analytic shift first and pick the
-    // valid shift closest to the player's clicked target.
-    let mut best: Option<((i64, i32, i32, i32), (u16, u16))> = None;
-    for oy in -1..=1 {
-        for ox in -1..=1 {
-            let sx = base_sx.saturating_add(ox);
-            let sy = base_sy.saturating_add(oy);
-            if let Some(shifted) = candidate_target(sx, sy) {
-                let key = (
-                    i64::from(sx) * i64::from(sx) + i64::from(sy) * i64::from(sy),
-                    sx.abs().saturating_add(sy.abs()),
-                    sx,
-                    sy,
-                );
-                if best.is_none_or(|(best_key, _)| key < best_key) {
-                    best = Some((key, shifted));
-                }
-            }
-        }
-    }
-    if let Some((_, shifted)) = best {
+    // The estimate reads each destination's height before the shift, so it
+    // overshoots where the margin stands higher than the cells inside. Try
+    // every shift out to just past it, nearest the clicked target first.
+    if let Some(shifted) = nearest_shifts(shift_reach(base_sx, base_sy))
+        .into_iter()
+        .find_map(|(sx, sy)| candidate_target(sx, sy))
+    {
         return shifted;
     }
 
@@ -2037,10 +2023,65 @@ fn shift_target_into_playfield(
     target
 }
 
+/// How far [`nearest_shifts`] looks: just past the analytic estimate, and no
+/// farther than the spiral that follows it.
+fn shift_reach(base_sx: i32, base_sy: i32) -> i32 {
+    base_sx
+        .unsigned_abs()
+        .max(base_sy.unsigned_abs())
+        .saturating_add(3)
+        .min(16) as i32
+}
+
+/// Every shift with both steps within `reach`, nearest no shift first: by
+/// squared distance, then by steps, then by `sx` and `sy`, so a tie falls the
+/// same way on every peer.
+fn nearest_shifts(reach: i32) -> Vec<(i32, i32)> {
+    let mut shifts: Vec<(i32, i32)> = (-reach..=reach)
+        .flat_map(|sy| (-reach..=reach).map(move |sx| (sx, sy)))
+        .collect();
+    shifts.sort_unstable_by_key(|&(sx, sy)| {
+        (
+            i64::from(sx) * i64::from(sx) + i64::from(sy) * i64::from(sy),
+            sx.abs() + sy.abs(),
+            sx,
+            sy,
+        )
+    });
+    shifts
+}
+
+/// The cells the pre-scanned Foots land on inside the playfield once `target`
+/// has moved to `shifted`. The walk starts its `claimed` set from them, so a
+/// Foot the clamp moves inward never takes the cell of a Foot that lands where
+/// it was sent, whichever of the two the walk reaches first.
+pub(super) fn destinations_in_playfield(
+    playfield_bounds: Option<PlayfieldBounds>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    target: (u16, u16),
+    shifted: (u16, u16),
+    dest_cells: &[(i32, i32)],
+) -> BTreeSet<(i32, i32)> {
+    let Some(bounds) = playfield_bounds else {
+        return BTreeSet::new();
+    };
+    let query = terrain.map(NativeCellQuery::isolated);
+    let sx = i32::from(shifted.0) - i32::from(target.0);
+    let sy = i32::from(shifted.1) - i32::from(target.1);
+    dest_cells
+        .iter()
+        .filter_map(|&(x, y)| {
+            let (nx, ny) = (x.checked_add(sx)?, y.checked_add(sy)?);
+            cell_in_playfield_isolated(bounds, terrain, query.as_ref(), nx, ny).then_some((nx, ny))
+        })
+        .collect()
+}
+
 /// Per-unit fallback when a single rigid shift could not fit every warped Foot
 /// simultaneously (for example, an oversized Ares `SW.Range` larger than the
-/// playfield). Returns `None` when `cell` is already inside `PlayfieldBounds`.
-fn clamp_unit_cell_into_playfield(
+/// playfield). Returns `None` when `cell` is already inside `PlayfieldBounds`;
+/// otherwise the nearest cell inside that is not `claimed`.
+pub(super) fn clamp_unit_cell_into_playfield(
     playfield_bounds: Option<PlayfieldBounds>,
     terrain: Option<&ResolvedTerrainGrid>,
     cell: (i32, i32),
@@ -2054,15 +2095,23 @@ fn clamp_unit_cell_into_playfield(
     if cell_in_playfield_isolated(bounds, terrain, query.as_ref(), cell.0, cell.1) {
         return None;
     }
+    let free = |nx: i32, ny: i32| {
+        !claimed.contains(&(nx, ny))
+            && cell_in_playfield_isolated(bounds, terrain, query.as_ref(), nx, ny)
+    };
     let (base_sx, base_sy) = initial_playfield_shift(bounds, terrain, query.as_ref(), &[cell]);
+    for (sx, sy) in nearest_shifts(shift_reach(base_sx, base_sy)) {
+        let (nx, ny) = (cell.0.saturating_add(sx), cell.1.saturating_add(sy));
+        if free(nx, ny) {
+            return Some((nx as i16, ny as i16));
+        }
+    }
     let anchor_x = cell.0.saturating_add(base_sx);
     let anchor_y = cell.1.saturating_add(base_sy);
     for (ox, oy) in crate::sim::cell_rect::cell_spread_offsets(16) {
         let nx = anchor_x.saturating_add(i32::from(ox));
         let ny = anchor_y.saturating_add(i32::from(oy));
-        if !claimed.contains(&(nx, ny))
-            && cell_in_playfield_isolated(bounds, terrain, query.as_ref(), nx, ny)
-        {
+        if free(nx, ny) {
             return Some((nx as i16, ny as i16));
         }
     }
@@ -2071,14 +2120,16 @@ fn clamp_unit_cell_into_playfield(
 
 /// Pre-scan the stock Chronosphere 3x3 source block and shift `target` inward
 /// if any Foot that will be warped would otherwise land outside the playfield.
+/// Also answers the walk's first `claimed` cells
+/// ([`destinations_in_playfield`]).
 fn stock_warp_target_in_playfield(
     sim: &Simulation,
     rules: &RuleSet,
     source: (u16, u16),
     target: (u16, u16),
-) -> (u16, u16) {
+) -> ((u16, u16), BTreeSet<(i32, i32)>) {
     if sim.playfield_bounds().is_none() {
-        return target;
+        return (target, BTreeSet::new());
     }
     let terrain = sim.map.resolved_terrain.as_ref();
     let query = terrain.map(NativeCellQuery::isolated);
@@ -2160,11 +2211,16 @@ fn stock_warp_target_in_playfield(
             dest_cells.push(dest);
         }
     }
-    shift_target_into_playfield(sim.playfield_bounds(), terrain, target, &dest_cells)
+    let shifted = shift_target_into_playfield(sim.playfield_bounds(), terrain, target, &dest_cells);
+    let claimed =
+        destinations_in_playfield(sim.playfield_bounds(), terrain, target, shifted, &dest_cells);
+    (shifted, claimed)
 }
 
 /// Pre-scan the Ares Chronosphere source selection and shift `target` inward if
 /// any Foot that will be warped would otherwise land outside the playfield.
+/// Also answers the walk's first `claimed` cells
+/// ([`destinations_in_playfield`]).
 fn ares_warp_target_in_playfield(
     sim: &Simulation,
     rules: &RuleSet,
@@ -2174,9 +2230,9 @@ fn ares_warp_target_in_playfield(
     chrono: &crate::rules::superweapon_type::AresChronosphereRules,
     targeting: crate::rules::superweapon_targeting::AresSuperWeaponTargetingState,
     technos: &[u64],
-) -> (u16, u16) {
+) -> ((u16, u16), BTreeSet<(i32, i32)>) {
     if sim.playfield_bounds().is_none() {
-        return target;
+        return (target, BTreeSet::new());
     }
     let terrain = sim.map.resolved_terrain.as_ref();
     let frame = sim.session.binary_frame();
@@ -2255,5 +2311,8 @@ fn ares_warp_target_in_playfield(
             i32::from(entity.position.ry() as i16) + dy,
         ));
     }
-    shift_target_into_playfield(sim.playfield_bounds(), terrain, target, &dest_cells)
+    let shifted = shift_target_into_playfield(sim.playfield_bounds(), terrain, target, &dest_cells);
+    let claimed =
+        destinations_in_playfield(sim.playfield_bounds(), terrain, target, shifted, &dest_cells);
+    (shifted, claimed)
 }

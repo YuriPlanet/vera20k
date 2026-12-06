@@ -1138,3 +1138,65 @@ fn chrono_warp_respects_height_aware_top_edge_and_leaves_interior_targets_unshif
     assert_eq!(cell(&sim, tank_a), (34, 34));
     assert_eq!(cell(&sim, tank_b), (35, 35));
 }
+
+#[test]
+fn chrono_warp_onto_lower_ground_takes_the_nearest_shift() {
+    // The top margin (x + y <= 36) stands at level 4 and the playfield below
+    // it at level 0. The analytic estimate reads the margin's own height and
+    // asks for x + y >= 41, but a level-0 cell needs only x + y >= 37, so the
+    // nearest shift that brings (17, 17) inside is (1, 2), not (2, 3).
+    let mut raised = Vec::new();
+    for x in 0..64u16 {
+        for y in 0..64u16 {
+            if x + y <= 36 {
+                raised.push(((x, y), 4u8));
+            }
+        }
+    }
+    let (rules, mut sim, americans, _) = edge_playfield_world(false, &raised);
+    let source = (30u16, 30u16);
+    let tank = spawn(&mut sim, &rules, "MTNK", "Americans", source);
+    charge_chronosphere(&mut sim, americans);
+    click(&mut sim, &rules, americans, "ChronoSphereSpecial", source);
+    step(&mut sim, &rules);
+    click(&mut sim, &rules, americans, "ChronoWarpSpecial", (17, 17));
+    for _ in 0..85 {
+        step(&mut sim, &rules);
+    }
+    assert_eq!(cell(&sim, tank), (18, 19));
+    assert!(
+        sim.substrate
+            .entities
+            .get(tank)
+            .expect("alive")
+            .in_playfield()
+    );
+}
+
+#[test]
+fn chrono_clamp_takes_the_nearest_cell_no_other_foot_lands_on() {
+    use std::collections::BTreeSet;
+
+    let (_, sim, _, bounds) = edge_playfield_world(false, &[]);
+    let terrain = sim.map.resolved_terrain.as_ref();
+    let clamp = |cell: (i32, i32), claimed: &BTreeSet<(i32, i32)>| {
+        super::chronosphere::clamp_unit_cell_into_playfield(Some(bounds), terrain, cell, claimed)
+    };
+    // (17, 17) has x + y = 34 and the playfield starts at 37.
+    assert_eq!(clamp((17, 17), &BTreeSet::new()), Some((18, 19)));
+    // A Foot that lands on (18, 19) where it was sent keeps that cell.
+    assert_eq!(clamp((17, 17), &BTreeSet::from([(18, 19)])), Some((19, 18)));
+    // A cell already inside is left alone.
+    assert_eq!(clamp((30, 30), &BTreeSet::new()), None);
+    // The walk's first claimed cells: the shifted destinations inside.
+    assert_eq!(
+        super::chronosphere::destinations_in_playfield(
+            Some(bounds),
+            terrain,
+            (17, 17),
+            (18, 19),
+            &[(16, 16), (17, 17), (2, 2)],
+        ),
+        BTreeSet::from([(18, 19)])
+    );
+}
