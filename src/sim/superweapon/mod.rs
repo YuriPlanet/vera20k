@@ -77,6 +77,7 @@ pub mod paradrop;
 #[cfg(all(test, tests_sim_superweapon, feature = "phobos"))]
 mod phobos_techno_requirements_tests;
 mod protect;
+pub(crate) use protect::techno_affected;
 pub mod psychic_dominator;
 #[cfg(all(test, tests_sim_superweapon))]
 mod psychic_dominator_tests;
@@ -1294,6 +1295,14 @@ impl SuperWeaponInstance {
     /// charged Super. A timer held for low power does not run.
     fn click_fire_admits(&self) -> bool {
         self.charge_start_tick != -1 && self.is_active && self.is_ready
+    }
+
+    /// Whether the sidebar's button for this Super is live: granted, charged or
+    /// draining, and not held. That is [`Self::can_fire`] plus the grant, the
+    /// same pair `ClickFire` tests before Launch, exposed so a decision outside
+    /// this module can ask the question without reading the fields.
+    pub fn ready_to_fire(&self, sw: &SuperWeaponType) -> bool {
+        self.is_active && self.can_fire(sw)
     }
 
     /// ClickFire after its Launch (`0x006CBA72..0x006CBB8A`), whatever the

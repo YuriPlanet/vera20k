@@ -1,0 +1,63 @@
+name: AutoPlay Native Candidate
+
+# Explicit fork candidate build. Does not create/delete tags or releases.
+# The original upstream release workflow remains untouched.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: autoplay-candidate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: windows-x86_64
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+      VERA20K_COMMIT: ${{ github.sha }}
+      CANDIDATE_DIR: target/autoplay-validation/ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Test validation gate
+        run: python -m unittest discover -s tools/tests -p test_autoplay_candidate_check.py -v
+      - name: Validate candidate and build native binaries
+        shell: bash
+        run: python -m tools.autoplay_candidate_check --require-clean --build-release --out "$CANDIDATE_DIR"
+      - name: Stage internal candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp "$CANDIDATE_DIR/native-target/release/vera20k.exe" dist/autoplay-native-candidate.exe
+          cp "$CANDIDATE_DIR/native-target/release/autoplay-match.exe" dist/autoplay-match-candidate.exe
+          cp "$CANDIDATE_DIR/receipt.json" dist/receipt.json
+          (cd dist && sha256sum autoplay-native-candidate.exe autoplay-match-candidate.exe receipt.json > SHA256SUMS.txt)
+      - name: Upload candidate (not a release)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: autoplay-native-candidate-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+      - name: Upload validation evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: autoplay-validation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.CANDIDATE_DIR }}/*.log
+            ${{ env.CANDIDATE_DIR }}/receipt.json
+          if-no-files-found: warn

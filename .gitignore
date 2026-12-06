@@ -116,3 +116,17 @@ tools/vendor-eval/
 /android/local.properties
 /android/**/build/
 /android/vera-activity/src/main/jniLibs/
+/android/app/src/main/jniLibs/
+
+# AutoPlay local receipts, notes and same-seed retest scaffolding (never committed)
+/autoplay/reference/
+/autoplay/docs/history/
+/autoplay-runs/
+/autoplay/benchmarks/r5-failed-seeds.json
+/autoplay/benchmarks/r5-failed-seeds-wall1800.json
+/tools/autoplay_benchmark_wall1800.py
+
+# Patch-installer rollback backups (local only, never committed)
+/.vera-*-original-source.zip
+
+!/docs/lightning-storm-concurrency.md

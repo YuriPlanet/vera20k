@@ -1,0 +1,3739 @@
+{
+  "scope": "2026-12-02 retrospective. Not a new build or gameplay run.",
+  "archives": {
+    "snapshot": "vera20k-autoplay-v4-ai-analysis-20261202.zip",
+    "historical_git": "VERA20K-AutoPlay-RC12R11-Merged-20261202-7ba408948.zip",
+    "historical_runs": "合集基线测试.zip",
+    "candidate_reference": "AutoPlay-AP012-Risk-and-Decisive-Force.zip"
+  },
+  "snapshot": {
+    "git_is_worktree_pointer_only": true,
+    "candidate_marker": "AP-012",
+    "candidate_named_tests_unexecuted_here": 40,
+    "frozen_history_document_count": 37,
+    "history_documents": [
+      "autoplay/docs/history/1v7-regression.md",
+      "autoplay/docs/history/arena-baseline.md",
+      "autoplay/docs/history/army-size.md",
+      "autoplay/docs/history/autonomous-plan.md",
+      "autoplay/docs/history/death-is-slow.md",
+      "autoplay/docs/history/design.md",
+      "autoplay/docs/history/excluded.md",
+      "autoplay/docs/history/features.md",
+      "autoplay/docs/history/handoff-v2.md",
+      "autoplay/docs/history/losses.md",
+      "autoplay/docs/history/match-length.md",
+      "autoplay/docs/history/no-sortie.md",
+      "autoplay/docs/history/plan-v2.md",
+      "autoplay/docs/history/playing-v2.md",
+      "autoplay/docs/history/playtest-plan.md",
+      "autoplay/docs/history/queue.md",
+      "autoplay/docs/history/rebuild-plan.md",
+      "autoplay/docs/history/requirements-and-plan.md",
+      "autoplay/docs/history/round-eighteen.md",
+      "autoplay/docs/history/round-eleven.md",
+      "autoplay/docs/history/round-fifteen.md",
+      "autoplay/docs/history/round-fourteen.md",
+      "autoplay/docs/history/round-nineteen.md",
+      "autoplay/docs/history/round-seventeen.md",
+      "autoplay/docs/history/round-sixteen.md",
+      "autoplay/docs/history/round-ten.md",
+      "autoplay/docs/history/round-thirteen.md",
+      "autoplay/docs/history/round-thirty-three.md",
+      "autoplay/docs/history/round-twelve.md",
+      "autoplay/docs/history/round-twenty-nine.md",
+      "autoplay/docs/history/round-twenty-six.md",
+      "autoplay/docs/history/round-twenty-two.md",
+      "autoplay/docs/history/round-twenty.md",
+      "autoplay/docs/history/session-close.md",
+      "autoplay/docs/history/status-v2.md",
+      "autoplay/docs/history/two-maps.md",
+      "autoplay/docs/history/why-only-one-lane-wins.md"
+    ],
+    "document_sha256": {
+      "docs/autoplay.md": "8781d6b47264b215baa9fa061f15dc48c9a9cba36101d729522e22611256184c",
+      "docs/ai-layers.md": "c9de9bce62b2d7f245e9e9c2c4e2c93890898e6eaa8bf12de3769722f868427c",
+      "autoplay/docs/spec.md": "9ed72218ec23dcf1948907ab485b4c7c40b5727d8045f6761be204c9eb437059",
+      "autoplay/docs/status.md": "20d7bfb981eeed8f101e5459377c8fb5dda89c6455e768174a6c6be1fa7aafa5",
+      "autoplay/docs/handover.md": "a76864cc5fb23a44d208f6c838cb24179799f8c3deb45dce2966bf51e31833ff",
+      "autoplay/docs/history/design.md": "e48636f28f5b62f7910407682eb86a1815eeae92d79d283c998e8c8013a13f25",
+      "autoplay/docs/history/requirements-and-plan.md": "8dc1f314f8d49adef6b8e546fb3d36e1562068aeb8cf073c7ead7076498b98b5",
+      "autoplay/docs/history/status-v2.md": "9fd45d1673f96ecd8540ea8cded8545c9322b81f4d410b5618618aaa57169ad7",
+      "autoplay/docs/history/rebuild-plan.md": "445eedab1c978fd1d08138ede48ddd05c35c1219fd34a9e523c7d3b29a336be3",
+      "autoplay/docs/history/session-close.md": "636689a0583f4f71461bae2c587f0ba7f5a344aed75307cc3cd4b7a552f3c3a9",
+      "AutoPlay-v41-v55-回归报告.md": "3bca26994b8c4c0af19e71f4e33fb6571c5d1028f38b7023d57cf0cd7e9e3e62",
+      "autoplay/benchmarks/v41.json": "e012c60198f66ae3560ba929fd58cc722b6757015209b50b7cc19978a6991d10"
+    },
+    "ap012_payload_comparison": [
+      {
+        "path": ".github/workflows/autoplay-release.yml",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "abd750ef89dbb764d124a7b863fef5f5ce681ee9ebaf49b6f328a460adde8ddf",
+        "candidate_sha256": "abd750ef89dbb764d124a7b863fef5f5ce681ee9ebaf49b6f328a460adde8ddf"
+      },
+      {
+        "path": "autoplay/docs/ap010-tests.json",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "4e2ffb3b77580e59adfca3ed5e7b91388bd9a60c566497c857ea5b6bb09f4b8f",
+        "candidate_sha256": "931eab02802135334b4f7911a33645a22280f352fdb96673011acf27658bc53f"
+      },
+      {
+        "path": "autoplay/docs/ap010-validation.md",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "fa6c6de4544ebab5bee55f1631f29f882b48751ebcb419618c8adab27d884bb0",
+        "candidate_sha256": "219aeb2f76f7ec00fb68c1d20571a5f88624f836a5277633f7f48d3f65509f87"
+      },
+      {
+        "path": "src/sim/control/board.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "03478962cf6e6eeafecf2f4dcc5e1fd423a57a560dc880121842bb991964f2a4",
+        "candidate_sha256": "03478962cf6e6eeafecf2f4dcc5e1fd423a57a560dc880121842bb991964f2a4"
+      },
+      {
+        "path": "src/sim/control/brain.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "b3170d8fdecbeb46e381e4b403b7e746860a71ae879863f4a9272386bdf0faa0",
+        "candidate_sha256": "b3170d8fdecbeb46e381e4b403b7e746860a71ae879863f4a9272386bdf0faa0"
+      },
+      {
+        "path": "src/sim/control/budget.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "096b8a415d427e554e7ff52995ba97f6185daf512083a8ed4e84f0938f81a01c",
+        "candidate_sha256": "096b8a415d427e554e7ff52995ba97f6185daf512083a8ed4e84f0938f81a01c"
+      },
+      {
+        "path": "src/sim/control/observation.rs",
+        "same_after_eol_normalization": false,
+        "snapshot_sha256": "f71904a5ad30e3fac576b97a1147b7833b57bb0bad7ee19da9a8e6e195e97999",
+        "candidate_sha256": "16500a94badfb7f67e0c6b7c6405b6a23aa7da5b4e0a5235967a23d9f4435ccf"
+      },
+      {
+        "path": "src/sim/strategy/assist/advance.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "428aae19c6f3729177c9b184a9a880f9e2d537d1457f2747e9d9d8b8c148ea94",
+        "candidate_sha256": "428aae19c6f3729177c9b184a9a880f9e2d537d1457f2747e9d9d8b8c148ea94"
+      },
+      {
+        "path": "src/sim/strategy/assist/advance/fire_support.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "787f21581a049517be0bf2d7a76b816af932d20f8ff112834b77e32ef536f40f",
+        "candidate_sha256": "787f21581a049517be0bf2d7a76b816af932d20f8ff112834b77e32ef536f40f"
+      },
+      {
+        "path": "src/sim/strategy/assist/advance/ordinary.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "3fb599bf357c9684d53622cb0d4f92006b0b2e0c08e3d62afbfbefee4a27f110",
+        "candidate_sha256": "3fb599bf357c9684d53622cb0d4f92006b0b2e0c08e3d62afbfbefee4a27f110"
+      },
+      {
+        "path": "src/sim/strategy/assist/advanced.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "48848a56245584bcfb24f9ce389d77dbcd8ad254a855181de7c6b0db4a54e100",
+        "candidate_sha256": "48848a56245584bcfb24f9ce389d77dbcd8ad254a855181de7c6b0db4a54e100"
+      },
+      {
+        "path": "src/sim/strategy/assist/asset_ops.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "91961415bd2204b094d9eea00ac5fdae88a29d56109ab4420bd4a36c21de1d1d",
+        "candidate_sha256": "91961415bd2204b094d9eea00ac5fdae88a29d56109ab4420bd4a36c21de1d1d"
+      },
+      {
+        "path": "src/sim/strategy/assist/build.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "0624d06c7b796edd5a2472336141282f667c77a7129164658b8a6120b51abc43",
+        "candidate_sha256": "0624d06c7b796edd5a2472336141282f667c77a7129164658b8a6120b51abc43"
+      },
+      {
+        "path": "src/sim/strategy/assist/composition.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "24de0854eaf6f1fc3b434a279e81f72f39c62c4ed7618a702ee8726ef218bce2",
+        "candidate_sha256": "24de0854eaf6f1fc3b434a279e81f72f39c62c4ed7618a702ee8726ef218bce2"
+      },
+      {
+        "path": "src/sim/strategy/assist/doctrine.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "59b2e053fd8dfea74203c5b592e1ea69298c619c4c9dbb24206d225ca8bb2c52",
+        "candidate_sha256": "59b2e053fd8dfea74203c5b592e1ea69298c619c4c9dbb24206d225ca8bb2c52"
+      },
+      {
+        "path": "src/sim/strategy/assist/fallback.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "a7144e846afb3e4c62b1c04cc28abc7b94ac28d43057c21595cc9053459a119c",
+        "candidate_sha256": "a7144e846afb3e4c62b1c04cc28abc7b94ac28d43057c21595cc9053459a119c"
+      },
+      {
+        "path": "src/sim/strategy/assist/investment.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "a50c3b8e90d5aa56964a10632a1a6e365117880ffa71d55ca9eceaeb7f4c9e04",
+        "candidate_sha256": "a50c3b8e90d5aa56964a10632a1a6e365117880ffa71d55ca9eceaeb7f4c9e04"
+      },
+      {
+        "path": "src/sim/strategy/assist/joint_ops.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "9f99b499ae9643f5fc0c9d278f9806f72015f4ff43cc394342054c952cfe95fa",
+        "candidate_sha256": "9f99b499ae9643f5fc0c9d278f9806f72015f4ff43cc394342054c952cfe95fa"
+      },
+      {
+        "path": "src/sim/strategy/assist/mod.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "e39129bf747a1f127510b4069b49c04507ddbe3395b632a230fbbd61766d8337",
+        "candidate_sha256": "e39129bf747a1f127510b4069b49c04507ddbe3395b632a230fbbd61766d8337"
+      },
+      {
+        "path": "src/sim/strategy/assist/naval.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "7f2b00616609386d8dea49363eabb917dd7948e1bb6f1d4ea48cd2e5691c68f5",
+        "candidate_sha256": "7f2b00616609386d8dea49363eabb917dd7948e1bb6f1d4ea48cd2e5691c68f5"
+      },
+      {
+        "path": "src/sim/strategy/assist/orders.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "d28ac3f07aa4f2730ef4fbc8a4a793ee73f3811728fc16a6e560694bdb46727e",
+        "candidate_sha256": "d28ac3f07aa4f2730ef4fbc8a4a793ee73f3811728fc16a6e560694bdb46727e"
+      },
+      {
+        "path": "src/sim/strategy/assist/orders/common.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "24e3e9f745932dfa6cdbfe6ca7551d541a01ff419f1b74e072eb78bed4535319",
+        "candidate_sha256": "24e3e9f745932dfa6cdbfe6ca7551d541a01ff419f1b74e072eb78bed4535319"
+      },
+      {
+        "path": "src/sim/strategy/assist/pilots.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "e3debc2a906cc3ccb4801df0aca0d4258e7e15189f2d7844a65166fe52433a51",
+        "candidate_sha256": "e3debc2a906cc3ccb4801df0aca0d4258e7e15189f2d7844a65166fe52433a51"
+      },
+      {
+        "path": "src/sim/strategy/assist/readiness.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "82f0adca57a67235ebc0e52729ed146af65e950c3c406edf5681a43672589be5",
+        "candidate_sha256": "82f0adca57a67235ebc0e52729ed146af65e950c3c406edf5681a43672589be5"
+      },
+      {
+        "path": "src/sim/strategy/assist/safety.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "d2eccc97009b308fd6df9b212b2ab6f6687ef3acb287b85dfe7acd93a5e84777",
+        "candidate_sha256": "d2eccc97009b308fd6df9b212b2ab6f6687ef3acb287b85dfe7acd93a5e84777"
+      },
+      {
+        "path": "src/sim/strategy/assist/siege_counter.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "5d1fc252fe2d18c65dfd2dd3ed3eead1a33f00f06781ce5436395cef17c9602e",
+        "candidate_sha256": "5d1fc252fe2d18c65dfd2dd3ed3eead1a33f00f06781ce5436395cef17c9602e"
+      },
+      {
+        "path": "src/sim/strategy/assist/site_risk.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "ac09c28be404963e17aef750ff538518dea110df6fa46e4f00422b93282f0713",
+        "candidate_sha256": "ac09c28be404963e17aef750ff538518dea110df6fa46e4f00422b93282f0713"
+      },
+      {
+        "path": "src/sim/strategy/assist/squads.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "2a548bd84045f64cb433c900b46ccefb4d4bac316a630d89a2f1fa2c5f88399d",
+        "candidate_sha256": "2a548bd84045f64cb433c900b46ccefb4d4bac316a630d89a2f1fa2c5f88399d"
+      },
+      {
+        "path": "src/sim/strategy/assist/strategy.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "be50ae9586de5611d979a1ffa58736663698b54c81c0b3597fc1d244e5a5b393",
+        "candidate_sha256": "be50ae9586de5611d979a1ffa58736663698b54c81c0b3597fc1d244e5a5b393"
+      },
+      {
+        "path": "src/sim/strategy/assist/super_ops.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "7c1832a6b4b8d1c212411f64255f4fd3101a75b742a6427b279b88826164cb20",
+        "candidate_sha256": "7c1832a6b4b8d1c212411f64255f4fd3101a75b742a6427b279b88826164cb20"
+      },
+      {
+        "path": "src/sim/strategy/assist/tactics.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "7de759577e7043c8db78469ba49ce0606c8d43df7ebb493e5720dd2c0621d5bf",
+        "candidate_sha256": "7de759577e7043c8db78469ba49ce0606c8d43df7ebb493e5720dd2c0621d5bf"
+      },
+      {
+        "path": "src/sim/strategy/assist/tasks.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "f340c8f6f3c3333928e1ab5f76c6593382fe00095d9a672d40a780592da909e1",
+        "candidate_sha256": "f340c8f6f3c3333928e1ab5f76c6593382fe00095d9a672d40a780592da909e1"
+      },
+      {
+        "path": "src/sim/strategy/assist/tracked.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "d8b653fdc30d75f18a39a8f87439e1f955fea0c04c805fa39785fd40d6b3dae3",
+        "candidate_sha256": "d8b653fdc30d75f18a39a8f87439e1f955fea0c04c805fa39785fd40d6b3dae3"
+      },
+      {
+        "path": "src/sim/world/command_schedule.rs",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "9df3a693e29c4eece3f4c762efe1990e0f035cae448b8f12ac25f82ea1e26cc2",
+        "candidate_sha256": "9df3a693e29c4eece3f4c762efe1990e0f035cae448b8f12ac25f82ea1e26cc2"
+      },
+      {
+        "path": "tools/autoplay_candidate_check.py",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "950342a582bc4a5a29604ebae2e8f83ceef9dc476b6377abda062c6460b310c2",
+        "candidate_sha256": "950342a582bc4a5a29604ebae2e8f83ceef9dc476b6377abda062c6460b310c2"
+      },
+      {
+        "path": "tools/tests/test_autoplay_candidate_check.py",
+        "same_after_eol_normalization": true,
+        "snapshot_sha256": "f3e8d94cd28b3cc2082593568c035935ab8a8c01ca3ca69211f080f6732628ab",
+        "candidate_sha256": "f3e8d94cd28b3cc2082593568c035935ab8a8c01ca3ca69211f080f6732628ab"
+      }
+    ]
+  },
+  "historical_git": {
+    "head": "7ba4089485aaf98c4266deeaadf1936de63911f4",
+    "is_shallow": true,
+    "first_parent_count": 354,
+    "earliest_visible": {
+      "commit": "dda0819aa7d7b57dfe14fcfba99a7a9d17d621a3",
+      "author_date": "2026-11-04T03:29:18+08:00",
+      "subject": "autoplay: a target nobody can hurt is not a target, and the filter that never fired"
+    },
+    "first_parent_commits_newest_first": [
+      {
+        "commit": "7ba4089485aaf98c4266deeaadf1936de63911f4",
+        "author_date": "2026-12-02T13:36:46+08:00",
+        "subject": "Merge remote-tracking branch 'upstream/main' into feature/autoplay-v4"
+      },
+      {
+        "commit": "8b32f9659747f342040cea561ed4bc777d0fdaf8",
+        "author_date": "2026-12-02T13:36:03+08:00",
+        "subject": "autoplay: integrate RC12-R11 breach/capture candidate and relax benchmark wall to 3600s"
+      },
+      {
+        "commit": "d91977be8f38d0c894fc30c2800fed6f9abfaab4",
+        "author_date": "2026-12-02T00:24:50+08:00",
+        "subject": "Merge remote-tracking branch 'upstream/main' into feature/autoplay-v4"
+      },
+      {
+        "commit": "c5deeeae15ef452995cbffe5175439a42edcc023",
+        "author_date": "2026-12-02T00:24:45+08:00",
+        "subject": "autoplay: integrate U28-RC11 playtest candidate and replay recording"
+      },
+      {
+        "commit": "b8d9042edaafa33c000b5a9184732a1b5bd845f0",
+        "author_date": "2026-12-01T12:57:00+08:00",
+        "subject": "Fix autoplay-match package in release workflow"
+      },
+      {
+        "commit": "2f2f6cae656088755acec3d36d2f3ff1e35285fb",
+        "author_date": "2026-12-01T12:54:47+08:00",
+        "subject": "Add fork-only autoplay-v4 release workflow"
+      },
+      {
+        "commit": "0f8fe70206cf96ec5e9794f8a0841218970b5591",
+        "author_date": "2026-12-01T12:43:52+08:00",
+        "subject": "Merge upstream/main into U25 with autoplay API migration"
+      },
+      {
+        "commit": "4848f1d2c4fce2dc831c994e44576ffd3c325770",
+        "author_date": "2026-12-01T02:35:48+08:00",
+        "subject": "autoplay: fix U25 compile errors (frame cast, score type, safety borrow)"
+      },
+      {
+        "commit": "4e7d8726723c4a37fc9c9b2bc42d6c6f1ecb7891",
+        "author_date": "2026-12-01T02:23:10+08:00",
+        "subject": "autoplay: integrate Stable-M1-U25 cumulative candidate (from U19)"
+      },
+      {
+        "commit": "bf7d232603026ea8163e0d10711a260942b8713b",
+        "author_date": "2026-11-30T03:37:39+08:00",
+        "subject": "autoplay: integrate Stable-M1-U5 unified observation tasks and front handoff (from U4)"
+      },
+      {
+        "commit": "1e6d06ce04dbd1a1087bed938734f9c1b7f73ddd",
+        "author_date": "2026-11-30T03:06:54+08:00",
+        "subject": "autoplay: integrate Stable-M1-U4 rally, clearance and repair continuity (from U3)"
+      },
+      {
+        "commit": "8e3de32cb0d3e3ce696055580de68e213b68f10e",
+        "author_date": "2026-11-30T02:25:29+08:00",
+        "subject": "autoplay: integrate Stable-M1-U3 unified contact and fronts (from U2)"
+      },
+      {
+        "commit": "cc14855836ec457fe04d5c06a056bf4417f8aefd",
+        "author_date": "2026-11-30T01:28:09+08:00",
+        "subject": "autoplay: integrate Stable-M1-U2 engineer demand and recovery scheduling (from U1)"
+      },
+      {
+        "commit": "e399e19fc989844a2b27948df2c678b84d8ef13a",
+        "author_date": "2026-11-30T01:00:21+08:00",
+        "subject": "autoplay: integrate M1-E1 campaign economy and M1-U1 unified execution (from M1)"
+      },
+      {
+        "commit": "fcff2bdfe967de908e827febdd58c59ee0675c0b",
+        "author_date": "2026-11-29T23:56:56+08:00",
+        "subject": "autoplay: integrate AutoPlay Stable-M1 military rework (from S1)"
+      },
+      {
+        "commit": "47c6d3646168dbce701a6bfa7d9b6c538e8c85a0",
+        "author_date": "2026-11-29T19:32:42+08:00",
+        "subject": "autoplay: integrate AutoPlay Stable-S1 ordinary ground offensive execution (from V93-R3+upstream)"
+      },
+      {
+        "commit": "aa14475751fe3085e24d8bd80e4c25a4245e97c2",
+        "author_date": "2026-11-29T15:14:16+08:00",
+        "subject": "Merge remote-tracking branch 'upstream/main' into feature/autoplay-v4"
+      },
+      {
+        "commit": "df969d4b7dafaeda22ecf7aedc30c3df3644ca2b",
+        "author_date": "2026-11-29T02:18:07+08:00",
+        "subject": "autoplay: integrate V93-R3 decisive front candidate (from V92-R2)"
+      },
+      {
+        "commit": "9da527e518e9ce83a95fe402603400e8b43c6040",
+        "author_date": "2026-11-29T01:44:20+08:00",
+        "subject": "autoplay: integrate V92-R2 specialist infrastructure candidate (from V91-R1)"
+      },
+      {
+        "commit": "36d252e755458ebf665d9154599f6041962cf4a9",
+        "author_date": "2026-11-29T01:23:34+08:00",
+        "subject": "autoplay: integrate V91-R1 air request history fix (from V90)"
+      },
+      {
+        "commit": "01d865152d5bfdbd3d5e3aeed4e477090093c6f9",
+        "author_date": "2026-11-28T20:51:56+08:00",
+        "subject": "Merge remote-tracking branch 'upstream/main' into feature/autoplay-v4"
+      },
+      {
+        "commit": "9c7b487f731af657c59a53522b5ce18d4e262648",
+        "author_date": "2026-11-28T19:53:21+08:00",
+        "subject": "fix: import EnemyEntity in V90 siege_counter; ignore patch rollback backups"
+      },
+      {
+        "commit": "5c0f2a70cf9542773a2ddad9ef296281a50a59d6",
+        "author_date": "2026-11-28T19:52:03+08:00",
+        "subject": "autoplay: integrate V90 milestone candidate (A+B+C+D, from V89)"
+      },
+      {
+        "commit": "20bf361440975383d9725bec6d6de95987b8b92a",
+        "author_date": "2026-11-28T19:01:52+08:00",
+        "subject": "autoplay: integrate V89 map-prior context candidate (A+B+C+D)"
+      },
+      {
+        "commit": "25ab93a7d4d592593dd030aac546ce71e06491aa",
+        "author_date": "2026-11-28T18:01:38+08:00",
+        "subject": "fix: re-apply census pass-through in allowed closure (V85 inherited V84 borrow conflict)"
+      },
+      {
+        "commit": "8d844573000ce62544c917c5df55c0bea1be4da4",
+        "author_date": "2026-11-28T18:01:33+08:00",
+        "subject": "autoplay: integrate V85 local combat candidate (from V84)"
+      },
+      {
+        "commit": "f34e18fad55d7ed08f9ef64b895bea444c91f6dc",
+        "author_date": "2026-11-28T16:34:01+08:00",
+        "subject": "fix: pass census into V84 site-allowed closure to avoid brain borrow conflict"
+      },
+      {
+        "commit": "a127f814f9b7e22b03b6a19bd11436dd651180d2",
+        "author_date": "2026-11-28T16:28:10+08:00",
+        "subject": "autoplay: integrate V84 unified execution candidate (from V82, incl. V83 inheritance)"
+      },
+      {
+        "commit": "920ee6c35f0247b00d69c8bde0b2f04aae9cb31f",
+        "author_date": "2026-11-28T14:48:57+08:00",
+        "subject": "autoplay: integrate V82 specialist and field recovery candidate (A+B+C, replacing V81)"
+      },
+      {
+        "commit": "82cf78a1ba169b6ef52a44e7f07171f9d2e10d44",
+        "author_date": "2026-11-28T11:59:10+08:00",
+        "subject": "autoplay: integrate V81 execution quality candidate (A+B+C, replacing V80)"
+      },
+      {
+        "commit": "54f201e98809d62a10b87f62d89958fe936fe4ca",
+        "author_date": "2026-11-28T10:24:58+08:00",
+        "subject": "fix: qualify squads::Role in V80 garrison reserve selection"
+      },
+      {
+        "commit": "fe930ba8d85f13e18c91e8e149b1a49d62bcca75",
+        "author_date": "2026-11-28T10:24:08+08:00",
+        "subject": "autoplay: integrate V80 regional control candidate (replacing V78)"
+      },
+      {
+        "commit": "6ad5dff3c16c6aa4478750c86fde1426927efdaf",
+        "author_date": "2026-11-28T09:40:17+08:00",
+        "subject": "fix: adapt remaining autoplay call sites to refactored split-argument signatures"
+      },
+      {
+        "commit": "bb8184ea7dd425803500a9f8d4530cc80c3ffd0a",
+        "author_date": "2026-11-28T09:36:09+08:00",
+        "subject": "fix: remove stray closing brace in receive.rs merge residue"
+      },
+      {
+        "commit": "6924695e049044e75760b30ac5a2b17d4726954a",
+        "author_date": "2026-11-28T09:34:59+08:00",
+        "subject": "autoplay: integrate V78-R1 execution reliability candidate (A+B)"
+      },
+      {
+        "commit": "f77a4b61b97ea74262714f9e43955eae9501e46c",
+        "author_date": "2026-11-27T23:34:52+08:00",
+        "subject": "Merge remote-tracking branch 'upstream/main' into feature/autoplay-v4"
+      },
+      {
+        "commit": "3e1ad1d55164ad57304849182a3cbe463498df4e",
+        "author_date": "2026-11-27T00:20:43+08:00",
+        "subject": "autoplay: integrate V66 adaptive combat, capture and garrison policy"
+      },
+      {
+        "commit": "cf030e069d2f77e73856b53f85092af860ebdb56",
+        "author_date": "2026-11-26T09:09:42+08:00",
+        "subject": "merge: upstream main into autoplay-v4"
+      },
+      {
+        "commit": "50e46d88948509001a3c2899a31ec6951ea82c81",
+        "author_date": "2026-11-26T08:25:53+08:00",
+        "subject": "autoplay: add the campaign-map arena baseline"
+      },
+      {
+        "commit": "916b82ac543910496ccb1387eb185ef36fc93edb",
+        "author_date": "2026-11-26T08:25:34+08:00",
+        "subject": "autoplay: integrate V42 through V55 assist policy and its tooling"
+      },
+      {
+        "commit": "40d89f98bc2e74393941cf7d5960148078e6a690",
+        "author_date": "2026-11-25T08:30:52+08:00",
+        "subject": "merge: upstream main into autoplay-v4"
+      },
+      {
+        "commit": "a9182e61b89ed31cd539b1ae6e2899b7836f1463",
+        "author_date": "2026-11-24T22:23:58+08:00",
+        "subject": "merge: upstream main into autoplay-v4"
+      },
+      {
+        "commit": "ff55d1105dfc3f8a8b7580bdb63588db10bbb422",
+        "author_date": "2026-11-24T22:01:25+08:00",
+        "subject": "merge: autoplay v41 integrated"
+      },
+      {
+        "commit": "6e00df0d85423194f9065f796143e3d3462c37da",
+        "author_date": "2026-11-24T20:14:11+08:00",
+        "subject": "merge: autoplay v40 integrated"
+      },
+      {
+        "commit": "906586e92b76564415e5481647c035b7b732c2fa",
+        "author_date": "2026-11-24T19:11:14+08:00",
+        "subject": "merge: autoplay v37 integrated"
+      },
+      {
+        "commit": "6704906b0ba4ac187ec86baf90525811d0f35e19",
+        "author_date": "2026-11-24T17:43:03+08:00",
+        "subject": "merge: autoplay v33 integrated"
+      },
+      {
+        "commit": "c58223b23c06f0cbc25a83698bb843e8a1514721",
+        "author_date": "2026-11-24T16:37:30+08:00",
+        "subject": "merge: autoplay v30 integrated"
+      },
+      {
+        "commit": "6620a4ddef7cfaf868370605458dac528782e86c",
+        "author_date": "2026-11-24T13:31:24+08:00",
+        "subject": "merge: autoplay v28 integrated"
+      },
+      {
+        "commit": "0c2bd3e694c7e1b7544d7b8adb310d50bdfd4988",
+        "author_date": "2026-11-24T12:49:14+08:00",
+        "subject": "merge: autoplay v26 integrated"
+      },
+      {
+        "commit": "39d3b88f5ad989ef10e358a41c044b892cc26af0",
+        "author_date": "2026-11-24T12:01:04+08:00",
+        "subject": "merge: autoplay v24 integrated"
+      },
+      {
+        "commit": "3e2458f9d0cf4615f39ba03bc90e2f062e89c6d0",
+        "author_date": "2026-11-24T11:37:24+08:00",
+        "subject": "merge: autoplay v23 integrated"
+      },
+      {
+        "commit": "b7ea46882beb228072a4c138ed9d1e219b530465",
+        "author_date": "2026-11-24T11:05:02+08:00",
+        "subject": "merge: autoplay v22 integrated"
+      },
+      {
+        "commit": "16b17d749df880222528f58ab8f9555adad4d606",
+        "author_date": "2026-11-24T03:46:32+08:00",
+        "subject": "merge: autoplay v19 integrated"
+      },
+      {
+        "commit": "9cce732b25204e5e6ed41fb9f6708425cca177e3",
+        "author_date": "2026-11-24T02:53:47+08:00",
+        "subject": "Merge remote-tracking branch 'upstream/main' into feature/autoplay-v4"
+      },
+      {
+        "commit": "aba35b1e24a2735815394262d9169772821a1d8d",
+        "author_date": "2026-11-24T02:34:27+08:00",
+        "subject": "merge: autoplay v18 integrated"
+      },
+      {
+        "commit": "fbb5c4803f95399d76061b7c34c0804c06d7e16b",
+        "author_date": "2026-11-24T01:26:36+08:00",
+        "subject": "merge: autoplay v16 integrated"
+      },
+      {
+        "commit": "1e4bef91a8623c3e45341db492170da293b15a82",
+        "author_date": "2026-11-24T00:50:38+08:00",
+        "subject": "merge: autoplay v15 integrated"
+      },
+      {
+        "commit": "7edb0ba46870dafcea82e44eebc87fc2d18ea46a",
+        "author_date": "2026-11-23T22:37:39+08:00",
+        "subject": "merge: autoplay v13 integrated"
+      },
+      {
+        "commit": "2e4a95e92221c328bdd53b5992702b9c66cde647",
+        "author_date": "2026-11-23T15:11:44+08:00",
+        "subject": "merge: autoplay v10 integrated"
+      },
+      {
+        "commit": "fef176760349dbfe3ae87b357a2799bf9a4ad974",
+        "author_date": "2026-11-23T14:28:01+08:00",
+        "subject": "merge: autoplay v9 integrated"
+      },
+      {
+        "commit": "6992a86bbe50aed3c00aa76da833a5c07ffbb574",
+        "author_date": "2026-11-23T08:50:18+08:00",
+        "subject": "autoplay: keep the working notes out of git"
+      },
+      {
+        "commit": "0df0d207bf7401b1fc899098807960156b11b9d6",
+        "author_date": "2026-11-23T08:44:01+08:00",
+        "subject": "auto play: hold the wallet, garrison the base, split the target choice out of advance"
+      },
+      {
+        "commit": "e1a179d649dcb21a9eeb538070ac62ece411ba3c",
+        "author_date": "2026-11-22T10:23:32+08:00",
+        "subject": "playtest: counting reachable units per target lost the reference win"
+      },
+      {
+        "commit": "b0ab8a8322840be52f2fe2377530e1cd2533c47d",
+        "author_date": "2026-11-22T10:19:09+08:00",
+        "subject": "Merge upstream/main (0.4.1) into the autoplay branch."
+      },
+      {
+        "commit": "321d7b8dd8348b09913620bb1666a425418081fa",
+        "author_date": "2026-11-22T08:16:51+08:00",
+        "subject": "playtest: the cell-less attack at an unreachable target lost two seeds"
+      },
+      {
+        "commit": "74be1173e17540aa0b3f56746149301a0f64eb28",
+        "author_date": "2026-11-22T08:03:29+08:00",
+        "subject": "playtest: the second refinery ahead of the war factory lost the reference win"
+      },
+      {
+        "commit": "e0a3258ba7b24af38781fd45ab61155d33c985dd",
+        "author_date": "2026-11-22T07:47:11+08:00",
+        "subject": "playtest: the first two thirds are an economy race, not a stalled push"
+      },
+      {
+        "commit": "80aa78256a6b319a3e437491fdcfafb126b7c5c0",
+        "author_date": "2026-11-22T07:46:32+08:00",
+        "subject": "assist: send a hurt unit to the nearest repair bay"
+      },
+      {
+        "commit": "59b4434f3a2c3a931240b59a516f8a63cc7443a8",
+        "author_date": "2026-11-22T07:26:48+08:00",
+        "subject": "assist: log the target health in the push trace"
+      },
+      {
+        "commit": "f9aee1988d0eefe82e6851f43c1ecadd9eb9c14f",
+        "author_date": "2026-11-22T06:57:03+08:00",
+        "subject": "playtest: a fist-relative anchor wins one more seed and loses the reference"
+      },
+      {
+        "commit": "923ed57d5928c046a99d2d51cfab8347828eb62f",
+        "author_date": "2026-11-22T06:48:15+08:00",
+        "subject": "playtest: merging the raid into the fist at the end lost two wins"
+      },
+      {
+        "commit": "79a7d61e58a2d2f49815a857ec682ab73e6f7b82",
+        "author_date": "2026-11-22T06:44:24+08:00",
+        "subject": "playtest: the army centroid as the target anchor trades wins between seeds"
+      },
+      {
+        "commit": "87d331ebb3c02c9130e309c8caf1da61c80c9743",
+        "author_date": "2026-11-22T06:36:42+08:00",
+        "subject": "playtest: reachability asked of the vanguard changes one seed, for the worse"
+      },
+      {
+        "commit": "7076e34d11588f3b7d0047f40a1b22ec70824030",
+        "author_date": "2026-11-22T06:32:44+08:00",
+        "subject": "assist: two different reachability answers -- the target is picked by anyone, the order is refused by you"
+      },
+      {
+        "commit": "fc5b77d383a70afdbd8f38b7f877c1bda39b36a5",
+        "author_date": "2026-11-22T06:27:22+08:00",
+        "subject": "playtest: picking deployed infantry back up loses both reference wins"
+      },
+      {
+        "commit": "a2d22f6d5e1e1adcefac0f10250a99e23f09a87a",
+        "author_date": "2026-11-22T06:23:19+08:00",
+        "subject": "playtest: a third of the fist is deployed and cannot walk"
+      },
+      {
+        "commit": "14cdef80d7c8791e6c54aaee5c68ece587cec9fa",
+        "author_date": "2026-11-22T06:19:16+08:00",
+        "subject": "playtest: seed 4242 ends as a 132-cell column, not a stall"
+      },
+      {
+        "commit": "e42c08a8df4dcac58c8bfce0d94d8a66e6679793",
+        "author_date": "2026-11-22T06:15:54+08:00",
+        "subject": "assist: a target the gate refuses gets the legal shape of the same order"
+      },
+      {
+        "commit": "0ef5684444e1370cc2806250512191843b23edd4",
+        "author_date": "2026-11-22T06:08:37+08:00",
+        "subject": "assist: name what eats the order -- a neutral block the army may not shoot"
+      },
+      {
+        "commit": "981b7c9f6948509d921d9913406e9abf0b209f4b",
+        "author_date": "2026-11-22T05:58:08+08:00",
+        "subject": "playtest: the fist stood at the enemy base with engage=Ready and no order"
+      },
+      {
+        "commit": "3238a2bf15ef6cda671a8ae629b704e33c5f4667",
+        "author_date": "2026-11-22T05:43:58+08:00",
+        "subject": "playtest: the fist was parked on Guard in an empty field while 24 enemy buildings stood"
+      },
+      {
+        "commit": "a34bb020c7bbd493a8987063d2cd568abc957a29",
+        "author_date": "2026-11-22T05:30:34+08:00",
+        "subject": "assist: count the enemy buildings separately from the enemy army"
+      },
+      {
+        "commit": "ef5f38c1609b36782aaeedf47156a91563e78be7",
+        "author_date": "2026-11-22T05:18:53+08:00",
+        "subject": "playtest: judge on six seeds, and why the strength gate stays at 1200"
+      },
+      {
+        "commit": "ed3dc916134c33ce5b85c7bb30588b8b4ca39804",
+        "author_date": "2026-11-22T05:11:30+08:00",
+        "subject": "playtest: the strength gate, the last building and the useless-at-the-front unit"
+      },
+      {
+        "commit": "7b1f78aea22021d98e9fd0e41c61f2c514832dd7",
+        "author_date": "2026-11-22T04:55:34+08:00",
+        "subject": "playtest: 10 is the measured optimum for the straggler radius"
+      },
+      {
+        "commit": "48f7c7ab68d99ecbda320a5102729e27468d2074",
+        "author_date": "2026-11-22T04:48:28+08:00",
+        "subject": "playtest: a wider field clean-up threshold lost a win"
+      },
+      {
+        "commit": "b0636397ef7bcc0773c6a77b37053aa4cd46dd56",
+        "author_date": "2026-11-22T04:44:45+08:00",
+        "subject": "playtest: a forward rally ring never fired, and why"
+      },
+      {
+        "commit": "cdec68d52ea0cad4f7b4bedaec662ec9b291a8f9",
+        "author_date": "2026-11-22T04:38:25+08:00",
+        "subject": "playtest: a wave gate at home lost all three seeds"
+      },
+      {
+        "commit": "38d2cd0f868f7ead70f3e2cb8f9ffd99c18b0497",
+        "author_date": "2026-11-22T04:32:22+08:00",
+        "subject": "playtest: measure what the straggler rule changed and what it cannot change"
+      },
+      {
+        "commit": "a663828fae3fc7cb394ecd8e7e3457e6135d9043",
+        "author_date": "2026-11-22T04:30:35+08:00",
+        "subject": "playtest: four harvesters a bay lost all three seeds"
+      },
+      {
+        "commit": "bbec10ddb60fe5d7fb9a0288c98e646f7716a7cb",
+        "author_date": "2026-11-22T04:20:50+08:00",
+        "subject": "playtest: record the straggler rule and the dispersion it fixed"
+      },
+      {
+        "commit": "c593d5ed7cd51a10588e22ba059f193418ec1c50",
+        "author_date": "2026-11-22T04:20:26+08:00",
+        "subject": "assist: the tail of the push gets a second order"
+      },
+      {
+        "commit": "0e3b8b653718476e006f43308b4570efa824665b",
+        "author_date": "2026-11-22T04:09:25+08:00",
+        "subject": "playtest: 32 orders a frame lost the reference match outright"
+      },
+      {
+        "commit": "c53ebe91526501a2a40a804454855464ddc756d6",
+        "author_date": "2026-11-22T04:03:59+08:00",
+        "subject": "playtest: re-taking a finished Move broke up the fist"
+      },
+      {
+        "commit": "27d285395e17a00537a57a056457c3b9bcea8dac",
+        "author_date": "2026-11-22T03:57:56+08:00",
+        "subject": "fix(assist): a unit in limbo cannot answer a role either"
+      },
+      {
+        "commit": "7c49160036bd64bbc2af48fe9ce360708bb654a4",
+        "author_date": "2026-11-22T03:51:00+08:00",
+        "subject": "playtest: 1.15 is not the window either; seed 19 is not a threshold problem"
+      },
+      {
+        "commit": "e62d249efc9b8a891cc2cae5510e0018b2c9c1cd",
+        "author_date": "2026-11-22T03:45:47+08:00",
+        "subject": "playtest: a bigger raid thinned the fist without opening the gate"
+      },
+      {
+        "commit": "c29416994be6e1cc8c867dcf4007391df366e934",
+        "author_date": "2026-11-22T03:40:13+08:00",
+        "subject": "playtest: preferring a beatable target traded a win for a near-miss"
+      },
+      {
+        "commit": "5b7f83dd7545950fe5b54469e6ee8272ebda0fdb",
+        "author_date": "2026-11-22T03:30:23+08:00",
+        "subject": "playtest: eleven tenths is already over the line"
+      },
+      {
+        "commit": "9d093213a8f7a4a3c4eed25743e8d48384cf9f2b",
+        "author_date": "2026-11-22T03:24:21+08:00",
+        "subject": "playtest: parity at the target lost a win, so the fifth stays"
+      },
+      {
+        "commit": "c400c0f0d22d994175279418bdc119dfbcad327c",
+        "author_date": "2026-11-22T03:18:50+08:00",
+        "subject": "fix(assist): a raid bigger than twelve gets the defenders it needs"
+      },
+      {
+        "commit": "94387f45c1095817b51355e8280564262d56e1f5",
+        "author_date": "2026-11-22T03:00:42+08:00",
+        "subject": "docs(playtest): the baseline table gains the twelve-defender row"
+      },
+      {
+        "commit": "f9ea878bd23fb3685dd3981732f8b95ef68f658a",
+        "author_date": "2026-11-22T03:00:36+08:00",
+        "subject": "fix(assist): twelve defenders, because eight could not hold the ring"
+      },
+      {
+        "commit": "98a88ce5182b0ce6795ba65b64cd1fa287d02cfa",
+        "author_date": "2026-11-22T02:45:54+08:00",
+        "subject": "playtest: a 1800-frame target lock, even a reachable one, lost seed 10"
+      },
+      {
+        "commit": "d5c7b8c67a909efbcf564f4190febd03b7633564",
+        "author_date": "2026-11-22T02:35:25+08:00",
+        "subject": "playtest: raising the mop-up threshold to twelve lost the reference win"
+      },
+      {
+        "commit": "8db1c08a8bf35bfc8cd7b28f0aa08a4808fd7efe",
+        "author_date": "2026-11-22T02:28:59+08:00",
+        "subject": "autopay: aim the fist at a target somebody can walk to"
+      },
+      {
+        "commit": "05168cf2428b4114be860954b0c8628d1eee904b",
+        "author_date": "2026-11-22T02:20:51+08:00",
+        "subject": "playtest: the fist stood at home because nobody could reach the target"
+      },
+      {
+        "commit": "046798fe310f0c376855f32b450d55373f43df18",
+        "author_date": "2026-11-22T01:55:11+08:00",
+        "subject": "playtest: the fist was not held by targets nobody could hurt"
+      },
+      {
+        "commit": "e3110cf282b0b4ddd797290a920166e033b0afca",
+        "author_date": "2026-11-22T01:14:35+08:00",
+        "subject": "assist: a field with no structure is the army's job whatever its size"
+      },
+      {
+        "commit": "2bb54f1c510afcbfd9da33475ee33ea13181b3ef",
+        "author_date": "2026-11-22T01:07:59+08:00",
+        "subject": "playtest: record the harvester change and rule out refinery siting"
+      },
+      {
+        "commit": "f4189fa6e11c621bae042eac9e5727c2db201c54",
+        "author_date": "2026-11-22T01:07:33+08:00",
+        "subject": "assist: run three harvesters to a refinery instead of two"
+      },
+      {
+        "commit": "ef91fbd0c2231e87f6d7f852113c662291eee03b",
+        "author_date": "2026-11-22T00:57:11+08:00",
+        "subject": "playtest: the second base was packed up as a prize, and keeping it did not pay"
+      },
+      {
+        "commit": "d19560a530f7dc9e25f657de3a6dab613f5f2e76",
+        "author_date": "2026-11-22T00:52:34+08:00",
+        "subject": "playtest: the gap between the seeds is income, not the exchange rate"
+      },
+      {
+        "commit": "3702926e0ceb6854c3e05c58d0637ad43bc49c97",
+        "author_date": "2026-11-22T00:49:30+08:00",
+        "subject": "playtest: the retreat line at three fifths lost the win it was meant to protect"
+      },
+      {
+        "commit": "858a8ece6bc9b959492d51d579e5d7d5006801fa",
+        "author_date": "2026-11-22T00:45:21+08:00",
+        "subject": "docs(playtest): record the two suspects that measured clean"
+      },
+      {
+        "commit": "31b7d9348eee3f9ac5e61094fbf084e12144a0db",
+        "author_date": "2026-11-22T00:45:00+08:00",
+        "subject": "autopay: trace why the infantry line kept running"
+      },
+      {
+        "commit": "da026bdd3e9446f387f51c70dd443c93fe211d23",
+        "author_date": "2026-11-22T00:38:05+08:00",
+        "subject": "docs(playtest): record why holding the fist back to 20 lost the win"
+      },
+      {
+        "commit": "f014efd9706133fb7e0183708f5e420ea3040ba6",
+        "author_date": "2026-11-22T00:31:06+08:00",
+        "subject": "assist: keep the bays out of the yard reserve"
+      },
+      {
+        "commit": "061cfbea8ec5521e9d548c164b02e7ff447467ed",
+        "author_date": "2026-11-22T00:24:40+08:00",
+        "subject": "assist: name the step the build list is stuck on"
+      },
+      {
+        "commit": "95d97cc632f22a390b5b9c26955dc636a27f828c",
+        "author_date": "2026-11-22T00:12:27+08:00",
+        "subject": "docs(playtest): record the baseline table and what measured worse"
+      },
+      {
+        "commit": "e75815a59cea236277e1ede459dfecbce0fdcf1e",
+        "author_date": "2026-11-22T00:05:41+08:00",
+        "subject": "fix(assist): keep the base anchor on the yard the house started with"
+      },
+      {
+        "commit": "19779170a90fec35a84ba9bb5f04c758a29a5633",
+        "author_date": "2026-11-21T23:48:41+08:00",
+        "subject": "tools(playtest): say what idle does and does not count"
+      },
+      {
+        "commit": "147e2dbcb7ea4e487fa8a6562ee0085e9c34c8b6",
+        "author_date": "2026-11-21T23:45:33+08:00",
+        "subject": "docs(playtest): record the baseline the strength work is judged by"
+      },
+      {
+        "commit": "cbeb8ec3441792fbba56949f295ecc963bbefe8b",
+        "author_date": "2026-11-21T23:43:53+08:00",
+        "subject": "assist: send the raid whatever size the army is"
+      },
+      {
+        "commit": "7934c27644ce6956ac3822ac03f6eee2a97ffc31",
+        "author_date": "2026-11-21T23:07:55+08:00",
+        "subject": "tools(playtest): read the census army as the brain now reports it"
+      },
+      {
+        "commit": "36acfeabd25e313675f84611fa677bce50862c2a",
+        "author_date": "2026-11-21T23:07:32+08:00",
+        "subject": "fix(assist): cap the garrison so the army keeps its riflemen"
+      },
+      {
+        "commit": "8a563fb8409591b07f3267b91b2df33549c8ab60",
+        "author_date": "2026-11-21T22:50:39+08:00",
+        "subject": "tools(playtest): measure the matches the brain actually plays"
+      },
+      {
+        "commit": "680c7b413e69a506b55643e366dd2cfdc099d427",
+        "author_date": "2026-11-21T22:50:18+08:00",
+        "subject": "fix(assist): count only units the house can move as its army"
+      },
+      {
+        "commit": "3695f368beeb347a969c4dc1baa6d0fd7f385af7",
+        "author_date": "2026-11-21T22:13:09+08:00",
+        "subject": "docs(assist): record the five issues from the 2026-11-21 play session"
+      },
+      {
+        "commit": "06a0bb547b705ddabfa72549e9e9f3c638708d3a",
+        "author_date": "2026-11-21T22:06:16+08:00",
+        "subject": "assist: exclude pose intents from the stuck-unit report"
+      },
+      {
+        "commit": "e62c9ee7e0cd1d8a9a887cb643d50aa1aaefa6bd",
+        "author_date": "2026-11-21T19:19:14+08:00",
+        "subject": "fix(assist): report only a live intent as a stuck unit"
+      },
+      {
+        "commit": "274b1c4f324af4e56355f313a5c1b44976ff8e19",
+        "author_date": "2026-11-21T19:05:56+08:00",
+        "subject": "fix(assist): hold the army home for a term when a gate turns it back"
+      },
+      {
+        "commit": "49fdce59d63c701d5e4e4bd277272fbce0d104ee",
+        "author_date": "2026-11-21T18:38:16+08:00",
+        "subject": "fix(assist): send the yard maker to ground it can build on"
+      },
+      {
+        "commit": "3c2ea7b5f3f7c5d8f36b32d9701b4a995dc91d5a",
+        "author_date": "2026-11-21T18:31:59+08:00",
+        "subject": "fix(assist): give a yard one commitment instead of two independent decisions"
+      },
+      {
+        "commit": "e13094d076f221de40ae01581b245a41bc992649",
+        "author_date": "2026-11-21T11:14:23+08:00",
+        "subject": "refactor(assist): split orders into a parent, its admission half and its tests"
+      },
+      {
+        "commit": "ef714140c08e96af90c9d04c880659fe8c4d628c",
+        "author_date": "2026-11-21T07:47:05+08:00",
+        "subject": "docs: plan the assist::orders split"
+      },
+      {
+        "commit": "70cc97559763ff87026200d8a0b48851bc847d75",
+        "author_date": "2026-11-21T05:41:11+08:00",
+        "subject": "production: refuse an idle start the house is at its build limit for"
+      },
+      {
+        "commit": "0e831f2c3a4b2a9a599dd225836beceb89ff5544",
+        "author_date": "2026-11-21T00:43:11+08:00",
+        "subject": "merge: upstream 377 commits into feature/autoplay-v4"
+      },
+      {
+        "commit": "505b226190d8528c7077ae99b4a0ef474ac57d05",
+        "author_date": "2026-11-20T21:31:52+08:00",
+        "subject": "core: give the autoplay test modules their group names"
+      },
+      {
+        "commit": "ebe1651f8f816b6068f17ae3c107856e3a0a31ea",
+        "author_date": "2026-11-20T21:27:17+08:00",
+        "subject": "sim: take upstream's answer where ours was wrong, and gate the rest"
+      },
+      {
+        "commit": "187773d97f08b8ef9c8e50084c1270eab74bd31c",
+        "author_date": "2026-11-20T06:51:37+08:00",
+        "subject": "sim: drop the changes upstream already carries"
+      },
+      {
+        "commit": "e8ba4ea77e50b77b02fe29e900548483a4c28a1b",
+        "author_date": "2026-11-20T06:27:38+08:00",
+        "subject": "autoplay: consolidate the docs and freeze the v2 chronicle"
+      },
+      {
+        "commit": "dc544324623f5aaee294e3d99fab2d8cfc838ca1",
+        "author_date": "2026-11-20T06:27:24+08:00",
+        "subject": "core: rename the strategy brain from retail to assist"
+      },
+      {
+        "commit": "4107157288757853d846ed7b0e8a536826430cc7",
+        "author_date": "2026-11-19T06:14:48+08:00",
+        "subject": "auto play: hold a repeated request for a term"
+      },
+      {
+        "commit": "e79e740706a0823b49301c55971c924004622a9a",
+        "author_date": "2026-11-19T06:14:39+08:00",
+        "subject": "autoplay-replay: fail when a replay does not verify"
+      },
+      {
+        "commit": "ccb9f9485926a6877bcba0f951f530f317211e0f",
+        "author_date": "2026-11-19T06:14:39+08:00",
+        "subject": "core: follow the renamed overlay-grid test hook"
+      },
+      {
+        "commit": "4e37967206ed161cc3a6003ebb3aa1a501375ada",
+        "author_date": "2026-11-19T02:55:28+08:00",
+        "subject": "core: follow upstream's rule module list and field accessors"
+      },
+      {
+        "commit": "6e6d42261e155153ec86a37a033bef2b0bddd7f6",
+        "author_date": "2026-11-19T02:55:21+08:00",
+        "subject": "autoplay: record and read a match on the merged rules APIs"
+      },
+      {
+        "commit": "e2d5b3a6edbd0766675a239934fb527177e8d5c9",
+        "author_date": "2026-11-19T02:55:20+08:00",
+        "subject": "app: declare the four auto play hotkey commands"
+      },
+      {
+        "commit": "9b7ba66beb08b0fb9bd0123ea56e72464f58e06c",
+        "author_date": "2026-11-19T02:28:09+08:00",
+        "subject": "merge: upstream 390 commits into the autoplay line"
+      },
+      {
+        "commit": "7ca49c61514fad61cb76eeac4a50ea04a96ecd0e",
+        "author_date": "2026-11-19T02:24:39+08:00",
+        "subject": "autoplay-match: record a match as a replay"
+      },
+      {
+        "commit": "ec22559d68864316bf5cfe063d2952a9a6463b5f",
+        "author_date": "2026-11-19T01:56:50+08:00",
+        "subject": "autoplay: report only commands the simulation queue accepts"
+      },
+      {
+        "commit": "b62798fcf52a5d5884833114712084b70dcefaf5",
+        "author_date": "2026-11-18T03:43:22+08:00",
+        "subject": "autoplay: re-plan v4 against the wish list instead of the win"
+      },
+      {
+        "commit": "2a173f466c84ac044e42cdce11dc82ed0c89821f",
+        "author_date": "2026-11-18T03:43:00+08:00",
+        "subject": "autoplay: keep the previous session's in-progress strategy work"
+      },
+      {
+        "commit": "a2ebb2e6eaf7c4eadd3f83b00c029b7f27ecf613",
+        "author_date": "2026-11-18T03:42:48+08:00",
+        "subject": "test: park the sidebar projection tests that predate the API"
+      },
+      {
+        "commit": "26b9173f8361291b1a226882a235f1975c62c6f3",
+        "author_date": "2026-11-18T03:42:37+08:00",
+        "subject": "autoplay: never command an object the player cannot"
+      },
+      {
+        "commit": "bcbdbed00af584489969a83387323e04217e8a2f",
+        "author_date": "2026-11-18T03:42:15+08:00",
+        "subject": "autoplay: read a recorded match back as a report"
+      },
+      {
+        "commit": "6d27d5ffe64aaf61d15f4feb37ae847f6d8c7227",
+        "author_date": "2026-11-18T03:42:04+08:00",
+        "subject": "sidebar: let the player choose the build-list columns"
+      },
+      {
+        "commit": "831fd26046b780470ba540d46868627886262f89",
+        "author_date": "2026-11-16T03:53:41+08:00",
+        "subject": "baseline: 1v29 easy on a 30-player map, and what it says"
+      },
+      {
+        "commit": "f1e75f1da533a9efbf9398e4414c94be6c9a3d3c",
+        "author_date": "2026-11-16T03:03:09+08:00",
+        "subject": "plan: the echelon was tried and is not a win; the MCV case is now understood"
+      },
+      {
+        "commit": "bee832cd8d746d4c067e7509391be9fd9b87bb8e",
+        "author_date": "2026-11-16T02:41:14+08:00",
+        "subject": "retail: spies are a team, guards converge, and the push has mass"
+      },
+      {
+        "commit": "cbb1ee69b873fa9aa91531bf21f67403f2ca5f49",
+        "author_date": "2026-11-16T02:25:17+08:00",
+        "subject": "merge: upstream 315 commits"
+      },
+      {
+        "commit": "c92248e56ac597b6a13a33a03ff3eb4fd3c1b6c2",
+        "author_date": "2026-11-16T02:07:26+08:00",
+        "subject": "retail: a house with an army finishes an enemy that has nothing left"
+      },
+      {
+        "commit": "84842e0836f66a56298cd08dae0a7eef31179921",
+        "author_date": "2026-11-16T01:48:59+08:00",
+        "subject": "plan: line 72's garrison half has no fixture in this snapshot"
+      },
+      {
+        "commit": "691eea32358c5746715b3cf511372eacae3f0305",
+        "author_date": "2026-11-16T01:23:35+08:00",
+        "subject": "retail: no policy for a unit whose weapon spends it — measured, reverted"
+      },
+      {
+        "commit": "3074917b0d41f5f7585d9d8b614ec26db600a1ea",
+        "author_date": "2026-11-16T01:01:40+08:00",
+        "subject": "retail: a captured yard packs and comes home"
+      },
+      {
+        "commit": "1afdf99bf4738fcd7356e402053bc5ad531a2fd5",
+        "author_date": "2026-11-16T00:38:00+08:00",
+        "subject": "retail: a second base goes to the ore it is built for"
+      },
+      {
+        "commit": "a1ce3424197ccf47dbd6fb2e2ffaaa7961e73f58",
+        "author_date": "2026-11-15T18:03:14+08:00",
+        "subject": "production: a refused append clears its cameo, not only the pad refusal"
+      },
+      {
+        "commit": "e7011dbd6b985e6aed7f85134b4ce86bd19a88ce",
+        "author_date": "2026-11-15T06:52:37+08:00",
+        "subject": "retail: aircraft hold no post, engineers re-read the walk, a bomb is its own step"
+      },
+      {
+        "commit": "319cd67bb8a3950298806f16c391b79b07e3ac21",
+        "author_date": "2026-11-15T06:10:38+08:00",
+        "subject": "retail: record why the kite retreat from a faster enemy is not here"
+      },
+      {
+        "commit": "b0fb0cf9ee8f34716c0e4b482dba5f34c9f50697",
+        "author_date": "2026-11-15T05:02:55+08:00",
+        "subject": "plan: correcting the kite reading — \"same exposure\" was my error"
+      },
+      {
+        "commit": "b6973e426ad795ec46571baec7ab2f336624c013",
+        "author_date": "2026-11-15T05:01:33+08:00",
+        "subject": "retail: the kite step never lands somewhere worse"
+      },
+      {
+        "commit": "c694343f4676511fb4f6d6180b827578e699b72e",
+        "author_date": "2026-11-15T04:56:57+08:00",
+        "subject": "plan: the no-step counter measured a no-op population, reverted"
+      },
+      {
+        "commit": "c97bf68fe830b586e6ac67f7e7287df5e5ac3df8",
+        "author_date": "2026-11-15T04:49:22+08:00",
+        "subject": "plan: the kite step does check its landing, so the 24 deaths are not a blind step"
+      },
+      {
+        "commit": "e0945940e9509d47b2d5316f1c5cf023ac066bd0",
+        "author_date": "2026-11-15T04:45:56+08:00",
+        "subject": "retail: count deaths by the order the unit was carrying"
+      },
+      {
+        "commit": "7f24d1e7e73694a4d593299da7216cde58c96165",
+        "author_date": "2026-11-15T04:35:00+08:00",
+        "subject": "plan: \"dying for nothing\" needs a death-cause hook, not another proxy"
+      },
+      {
+        "commit": "6e787dfc8787732c3b56b6de26e4647e3ac3a476",
+        "author_date": "2026-11-15T04:32:29+08:00",
+        "subject": "retail: a third base needs ore worth the walk"
+      },
+      {
+        "commit": "681573e7fea45dad8f8f43264192478d2171272b",
+        "author_date": "2026-11-15T04:23:24+08:00",
+        "subject": "control: read the ore field off the rules' own Tiberium flag"
+      },
+      {
+        "commit": "4e3a7e0e7f10c7bbd0d40d04cb872d9bd2dbf890",
+        "author_date": "2026-11-15T04:16:26+08:00",
+        "subject": "plan: expansion (line 2) is blocked on a reader that does not exist"
+      },
+      {
+        "commit": "1f7ee743a3eafbb720a90cfad874e5d9a29a4f65",
+        "author_date": "2026-11-15T04:12:17+08:00",
+        "subject": "retail: name the mission in the claimed-and-stuck line"
+      },
+      {
+        "commit": "8061b2febc789d956243e50362fe2f20bbe15987",
+        "author_date": "2026-11-15T04:10:45+08:00",
+        "subject": "plan: what the stuck units are actually doing, decoded"
+      },
+      {
+        "commit": "6ae005f84cd4747302f305a426c2524fb0045782",
+        "author_date": "2026-11-15T04:06:22+08:00",
+        "subject": "plan: releasing the guards is not a win, measured and reverted"
+      },
+      {
+        "commit": "8a126e29079754021fbb8cd1bc1cec29b5c8b03d",
+        "author_date": "2026-11-15T03:53:15+08:00",
+        "subject": "retail: the claimed-and-stuck are guards, which is the order working"
+      },
+      {
+        "commit": "8d28fb424b47b54f7e3e0da42116a825ad3e6856",
+        "author_date": "2026-11-15T03:45:49+08:00",
+        "subject": "retail: unclaimed, the measurement that corrects idle="
+      },
+      {
+        "commit": "3783bedbdf9331cbd0a821d55f151e10f7762606",
+        "author_date": "2026-11-15T03:29:33+08:00",
+        "subject": "retail: count the army that has nothing to do"
+      },
+      {
+        "commit": "55010720998d5f0189f28e13fb39b98433259210",
+        "author_date": "2026-11-15T03:17:04+08:00",
+        "subject": "retail: a maker whose footprint is blocked walks to ground that takes it"
+      },
+      {
+        "commit": "1ba5df4b421217448ed4c73a643b02db17f999bc",
+        "author_date": "2026-11-15T01:25:50+08:00",
+        "subject": "plan: the six problems, with the two design calls settled"
+      },
+      {
+        "commit": "2af142440f4f9d586111192c7201ab5b43e4c0c0",
+        "author_date": "2026-11-15T01:10:10+08:00",
+        "subject": "plan: line 73 looks handled at construction; it needs a repro, not a change"
+      },
+      {
+        "commit": "ac53d1d4d3eaaa5f8fac2f429e06ace5cd7de3e9",
+        "author_date": "2026-11-15T01:07:57+08:00",
+        "subject": "plan: neutral buildings, lines 70-76, read against the code"
+      },
+      {
+        "commit": "c5abd85315f19bfeb65cdc92f209b315208dd7ff",
+        "author_date": "2026-11-15T01:05:18+08:00",
+        "subject": "plan: line 33 is blocked on the census, not on effort — closing it"
+      },
+      {
+        "commit": "07b114e554cf3ba81eca6c68b24d0e3b90921ecb",
+        "author_date": "2026-11-15T00:55:50+08:00",
+        "subject": "plan: the executor is sound, so the defect is in the step's read of \"current\""
+      },
+      {
+        "commit": "bd507a1cf3cac6680076032d1595a6046f1c3bbb",
+        "author_date": "2026-11-15T00:53:17+08:00",
+        "subject": "plan: the coordinate probe clears the step; one defect is left"
+      },
+      {
+        "commit": "6560b5bc0923e163271da9b108afce9b20b5f5b3",
+        "author_date": "2026-11-15T00:50:32+08:00",
+        "subject": "plan: both speed defaults are deliberate; the \"0\" note was a misreading"
+      },
+      {
+        "commit": "a028da2ec904c0ede3edbbfbe5a94402308eead4",
+        "author_date": "2026-11-15T00:48:03+08:00",
+        "subject": "plan: stop on line 33, and what the trace ruled out"
+      },
+      {
+        "commit": "aef28c21cf6d539e8c3e95e79b9e827c63d5a5e9",
+        "author_date": "2026-11-15T00:40:24+08:00",
+        "subject": "plan: the probe answered it, and the step still cannot land"
+      },
+      {
+        "commit": "5db41832dab8a015d677028cc3d5f5cee67b0980",
+        "author_date": "2026-11-15T00:30:42+08:00",
+        "subject": "plan: the primary-factory step is written and reverted"
+      },
+      {
+        "commit": "6641b7e827cd837086398498158dff4a37900e2b",
+        "author_date": "2026-11-15T00:12:59+08:00",
+        "subject": "plan: the primary-factory switch needs an observation first"
+      },
+      {
+        "commit": "00f016d4b51d7eca5c2b55b558a5fbe9e9a4491b",
+        "author_date": "2026-11-15T00:08:58+08:00",
+        "subject": "plan: what switching the primary factory would take"
+      },
+      {
+        "commit": "ad1be035a8b49db93d1da7c1ce8f63d874072e1e",
+        "author_date": "2026-11-15T00:04:14+08:00",
+        "subject": "plan: split fire is not reachable from this harness"
+      },
+      {
+        "commit": "3ceb08f1fb883aff0b88e5512584573965d7a7c4",
+        "author_date": "2026-11-14T23:59:22+08:00",
+        "subject": "plan: the seed-10 drop is the merge, not this branch"
+      },
+      {
+        "commit": "e403c619b71f3cb500da1cc23e0d52d050a6292d",
+        "author_date": "2026-11-14T23:34:14+08:00",
+        "subject": "retail: a sale the world does not show is written off"
+      },
+      {
+        "commit": "bbe50a783d1b39f29724d12d6d6d9a8d9e008b9e",
+        "author_date": "2026-11-14T23:10:25+08:00",
+        "subject": "advance: record why the stand-off is not taken"
+      },
+      {
+        "commit": "b108e00de5dd811defa8c2c7036e92195fbd8a12",
+        "author_date": "2026-11-14T22:54:39+08:00",
+        "subject": "control: an aircraft is not a target any ground unit can hurt"
+      },
+      {
+        "commit": "76420d626d5a2c31e830464331da759b507639a2",
+        "author_date": "2026-11-14T22:45:12+08:00",
+        "subject": "retail: a hero does not march with the fist"
+      },
+      {
+        "commit": "33db4c4c6e81682e1f38c72e1cdc77e27eb26b14",
+        "author_date": "2026-11-14T04:12:06+08:00",
+        "subject": "plan: what the wishlist still asks for"
+      },
+      {
+        "commit": "9c994afe6a5c73d648aa0a6b6bdb34175dd9fd10",
+        "author_date": "2026-11-14T04:11:44+08:00",
+        "subject": "retail: a maker in the factory is not a sighting"
+      },
+      {
+        "commit": "7f9ba8813be554fb138a7f17362fd1e8577ac7d5",
+        "author_date": "2026-11-14T03:50:58+08:00",
+        "subject": "movement: take upstream's code-7 zero Cell, not this branch's guard"
+      },
+      {
+        "commit": "7a1930163ee9a22e74df5e041d7d9c3145884b5d",
+        "author_date": "2026-11-14T03:48:37+08:00",
+        "subject": "Merge upstream/main into feature/autoplay-v4"
+      },
+      {
+        "commit": "43a3f9010e17be86477af1156d156a327c502582",
+        "author_date": "2026-11-14T02:33:15+08:00",
+        "subject": "retail: a crate detail, and a 1vN bar on the push"
+      },
+      {
+        "commit": "19a44640e8f7b34add2882cdb32c717e8415ba1a",
+        "author_date": "2026-11-14T01:27:52+08:00",
+        "subject": "retail: every maker is recalled, not only the first"
+      },
+      {
+        "commit": "bad0c1022c29a4e0405963418ca7be650b0ea656",
+        "author_date": "2026-11-14T01:12:08+08:00",
+        "subject": "retail: the cloning vats join the plan, keyed on Cloning=yes"
+      },
+      {
+        "commit": "329ba43174c15fd0e2d4cd0f07d85cf0601d621b",
+        "author_date": "2026-11-14T00:56:59+08:00",
+        "subject": "retail: the spy satellite joins the plan, and counts what the yard still holds"
+      },
+      {
+        "commit": "fec8a66dcd882bea77a079c0a13b85137e3a8aaa",
+        "author_date": "2026-11-14T00:22:53+08:00",
+        "subject": "retail: the industrial plant joins the plan, and a refused aircraft clears its request"
+      },
+      {
+        "commit": "8cb0d04164feaf7560b4267a31028cc7502d29a5",
+        "author_date": "2026-11-14T00:03:19+08:00",
+        "subject": "retail: the wrench fixture set max_health, not a wound"
+      },
+      {
+        "commit": "c0eed1ead7e735c3894c4908ec0a646ca836ffed",
+        "author_date": "2026-11-13T23:58:07+08:00",
+        "subject": "retail: three pre-existing test failures were fixture defects"
+      },
+      {
+        "commit": "ba384e563687bab7b6f5058669a336d1e3da59eb",
+        "author_date": "2026-11-13T23:48:13+08:00",
+        "subject": "retail: no order is issued against a building this house owns"
+      },
+      {
+        "commit": "13613ad2205100b06fff57ec06c3e483de90e5f2",
+        "author_date": "2026-11-13T22:48:12+08:00",
+        "subject": "retail: defences chosen by what their own weapons can shoot"
+      },
+      {
+        "commit": "18ba408d7f765be0f5cffff3c8856748eba672da",
+        "author_date": "2026-11-13T20:22:18+08:00",
+        "subject": "retail: the ore purifier joins the plan, and two client UI defects"
+      },
+      {
+        "commit": "4b604189ff9f91f253db55d71126dd12f8701fa2",
+        "author_date": "2026-11-13T18:21:56+08:00",
+        "subject": "retail: a captured maker comes home instead of deploying where it stands"
+      },
+      {
+        "commit": "ba0811cfe08601be03934495f0ab5eb92485e115",
+        "author_date": "2026-11-13T03:00:31+08:00",
+        "subject": "retail: record that walls no longer cost the build queue anything"
+      },
+      {
+        "commit": "745256fd34db48a00014baf093d6fcaee5cdc6ad",
+        "author_date": "2026-11-13T02:57:45+08:00",
+        "subject": "placement: the lane between two buildings depends on both of them"
+      },
+      {
+        "commit": "307d9a8b7ca1c00ac0d8f8fcaa75c5891903f475",
+        "author_date": "2026-11-13T02:25:36+08:00",
+        "subject": "retail: record why a placement sweep found no cell"
+      },
+      {
+        "commit": "a4384f42274500dbd91fc32b6cfd644f635aa16f",
+        "author_date": "2026-11-13T01:25:04+08:00",
+        "subject": "retail: a maker does not deploy inside the enemy's reach"
+      },
+      {
+        "commit": "1ab1bf31334cb2079b7928b0ddcca8960a936283",
+        "author_date": "2026-11-13T01:13:01+08:00",
+        "subject": "sim: the pad cap binds at the producer, and asks the native list"
+      },
+      {
+        "commit": "fa2329fbf42513004a0505342739d695439368e4",
+        "author_date": "2026-11-13T00:54:38+08:00",
+        "subject": "retail: an enemy at the gate does not make the house pack itself up"
+      },
+      {
+        "commit": "63737e8706125eb8f27c0c044b9966d7e87e2b5f",
+        "author_date": "2026-11-13T00:50:35+08:00",
+        "subject": "retail: the listed tower is chosen by tech, not by list order"
+      },
+      {
+        "commit": "42bd41d00e93b8d847f8b0d83e6a52c8419dedec",
+        "author_date": "2026-11-13T00:40:50+08:00",
+        "subject": "retail: a maker already walking away is still walking away"
+      },
+      {
+        "commit": "48b2f687af58497c3cd3515ab60ba37baca18d47",
+        "author_date": "2026-11-13T00:09:13+08:00",
+        "subject": "retail: read the ore, and send the trucks to it instead of to themselves"
+      },
+      {
+        "commit": "4b812fc665bd04a154ccafb2b205f86421384a19",
+        "author_date": "2026-11-12T23:57:14+08:00",
+        "subject": "retail: a spy goes once per unlock, and not past a watcher"
+      },
+      {
+        "commit": "4bc340ca9f4a8a9ccec91ede3bcf6e1efdd7371b",
+        "author_date": "2026-11-12T23:44:20+08:00",
+        "subject": "retail: sell what cannot be held, pack what can be driven home"
+      },
+      {
+        "commit": "e47c4127f264a8f5205eed95f568e7ed95942af3",
+        "author_date": "2026-11-12T23:18:13+08:00",
+        "subject": "retail: the crate errand goes to whoever arrives first, not whoever is nearest"
+      },
+      {
+        "commit": "375f20ecc2cdcfdf116348ad05257f9a24b8c5af",
+        "author_date": "2026-11-12T23:10:33+08:00",
+        "subject": "retail: read the enemy's strike coverage as a ratio, not a count"
+      },
+      {
+        "commit": "63dd667651ddaead16129a2b667dd8a5c392b7fe",
+        "author_date": "2026-11-12T22:51:54+08:00",
+        "subject": "retail: a maker with nowhere to expand still leaves the factory"
+      },
+      {
+        "commit": "baa2d56865d174b34cd242e973697220627163a6",
+        "author_date": "2026-11-12T22:51:54+08:00",
+        "subject": "retail: the building and defense strips are two factories, not one gate"
+      },
+      {
+        "commit": "da6ec71718cf5e4a1b7d14e90104d5460653a0d6",
+        "author_date": "2026-11-12T22:11:07+08:00",
+        "subject": "retail: a rich house does not idle its barracks to save for a tank it can already buy"
+      },
+      {
+        "commit": "08c242b7606c98d81987b88797670fdf7563d19a",
+        "author_date": "2026-11-12T18:18:06+08:00",
+        "subject": "retail: a second base is saved for out of the opening, not out of a number it never reaches"
+      },
+      {
+        "commit": "3155865585b4b4c9a3a09d618f54a84506383960",
+        "author_date": "2026-11-12T17:27:42+08:00",
+        "subject": "retail: a structure worth more than its wall does not stand in the enemy's reach"
+      },
+      {
+        "commit": "4bc72ba36909044c2843fb210dea656e91f2e158",
+        "author_date": "2026-11-12T17:23:25+08:00",
+        "subject": "retail: an engineer line whose errands are not landing stops buying"
+      },
+      {
+        "commit": "7ef5a221cb06890ca12fc61a26bbf04a4b8745b1",
+        "author_date": "2026-11-12T15:12:24+08:00",
+        "subject": "retail: one reading of what the ground is, so expansion stops building in the enemy's face"
+      },
+      {
+        "commit": "e1a606db8a4f9aa8aa04e8bbe3c83ef16a38cdd1",
+        "author_date": "2026-11-12T15:05:35+08:00",
+        "subject": "retail: the infantry ceiling no longer waits for a tank the wallet can never reach"
+      },
+      {
+        "commit": "f898f7036883c933ddf164f41da91cc7892b0cbc",
+        "author_date": "2026-11-12T14:59:25+08:00",
+        "subject": "control: an attack order dies with the enmity it was issued under"
+      },
+      {
+        "commit": "aaf7d758e56135e1d3b09e59a39dca6a703d99b1",
+        "author_date": "2026-11-12T14:22:49+08:00",
+        "subject": "retail: a neutral bunker is a fight, not a door to demolish"
+      },
+      {
+        "commit": "a69da0f77a5f9c2e4c92f047960d2e5e2cfebef9",
+        "author_date": "2026-11-12T13:17:18+08:00",
+        "subject": "sim: record how each loss happened, not only how many"
+      },
+      {
+        "commit": "87724124e62d94574da09bbb90de97a63ce60d59",
+        "author_date": "2026-11-12T05:38:36+08:00",
+        "subject": "Merge upstream/main into feature/autoplay-v4"
+      },
+      {
+        "commit": "dacfea1c64f39b2c105cf27f03ef45d6cd4f9613",
+        "author_date": "2026-11-06T16:28:17+08:00",
+        "subject": "rules: role weights measure damage, not penetration, and nothing else"
+      },
+      {
+        "commit": "dec3a2550db23174016967593ddb9af098c1c8d8",
+        "author_date": "2026-11-06T15:59:38+08:00",
+        "subject": "autoplay-roles: print aircraft too, where the only wall-breaker lives"
+      },
+      {
+        "commit": "cbf8d3b2c7c587562bf325eb11e80e504931927c",
+        "author_date": "2026-11-06T11:57:36+08:00",
+        "subject": "docs: session close, the state, the numbers and the one open decision"
+      },
+      {
+        "commit": "1da1df890da7ef11333e0da8fbce56a3ccc2e724",
+        "author_date": "2026-11-06T05:01:49+08:00",
+        "subject": "sim, autoplay: what each type earns against what it costs"
+      },
+      {
+        "commit": "1ce918fa3f3e1a3e10ff69fdbf48a461b9dee4a0",
+        "author_date": "2026-11-06T04:52:39+08:00",
+        "subject": "autoplay: an army with no way to break a wall buys one"
+      },
+      {
+        "commit": "d07f676915be48291d83fb9b960075412be6493a",
+        "author_date": "2026-11-06T04:38:13+08:00",
+        "subject": "sim: a house credits its objects for the damage they actually do"
+      },
+      {
+        "commit": "62625d0a31bd89321038ca43764b96da4404b62c",
+        "author_date": "2026-11-06T04:23:41+08:00",
+        "subject": "docs: round thirty-three, three attempts failed and the weights are not the bottleneck"
+      },
+      {
+        "commit": "42a0c28dfe4ad2a2dd43523985da7302a7acc207",
+        "author_date": "2026-11-06T04:21:08+08:00",
+        "subject": "Revert \"autoplay: a building is not the fight the column-size gate guards against\""
+      },
+      {
+        "commit": "013d141357075f2ffabf7727ee5a66d8c62cde32",
+        "author_date": "2026-11-06T03:48:56+08:00",
+        "subject": "autoplay: a building is not the fight the column-size gate guards against"
+      },
+      {
+        "commit": "c659aaf3f36bc2e3886f9419f6ca9f49ae4d955f",
+        "author_date": "2026-11-06T03:32:35+08:00",
+        "subject": "autoplay: a building outranks a nearer unit as an attack target"
+      },
+      {
+        "commit": "510e984c6e7d0e784ae20eab9f90a255fda08df2",
+        "author_date": "2026-11-06T03:15:44+08:00",
+        "subject": "autoplay: a scout keeps its job but not its destination"
+      },
+      {
+        "commit": "5a1356f6116cfbf85046699054a2b355d3bd3665",
+        "author_date": "2026-11-06T02:56:13+08:00",
+        "subject": "autoplay: a scout's arrival is a post, not the end of the errand"
+      },
+      {
+        "commit": "f409432e3efe31fba97ae23261d7b9fbe7ab03b5",
+        "author_date": "2026-11-06T02:47:00+08:00",
+        "subject": "docs: round twenty-nine, phase A failed and showed the real prerequisite"
+      },
+      {
+        "commit": "023f1dcdc37b7f8773153ea7df9488fea992fc0c",
+        "author_date": "2026-11-06T02:36:11+08:00",
+        "subject": "docs: an autonomous plan, ordered by what the ledger proved"
+      },
+      {
+        "commit": "1c803947bf54cb9d757d669dce7fe99529b56c42",
+        "author_date": "2026-11-05T14:48:41+08:00",
+        "subject": "autoplay: the ledger reads the war in money, on both sides"
+      },
+      {
+        "commit": "7b885b57178667852a07e5174e8d580f3d2f459d",
+        "author_date": "2026-11-05T10:39:01+08:00",
+        "subject": "autoplay: the policy keeps a ledger of what it built and what it lost"
+      },
+      {
+        "commit": "02ce530eba7f8a8c28289371bc1f24748bb019d6",
+        "author_date": "2026-11-05T08:22:01+08:00",
+        "subject": "docs: round twenty-six, the enemy holds one SMCV and the scout cannot see it"
+      },
+      {
+        "commit": "d1190c4d8bf41ce155038135295fa1caf83da61f",
+        "author_date": "2026-11-05T08:21:15+08:00",
+        "subject": "projection: the census says what each house holds, not only how much"
+      },
+      {
+        "commit": "1588a5c973a060ff78d8ea1f821edc1e42d0a736",
+        "author_date": "2026-11-05T08:08:01+08:00",
+        "subject": "verification: a house that never had a base unit dies on the first frame"
+      },
+      {
+        "commit": "749ae4aa68a8c95f04ad68782987cfcdaa421b4f",
+        "author_date": "2026-11-05T08:01:45+08:00",
+        "subject": "verification: a house dies with its last base unit, and three misreadings on the way"
+      },
+      {
+        "commit": "0fd8014fab9cc20d9126dd64cf145f0de4a0b958",
+        "author_date": "2026-11-05T06:33:18+08:00",
+        "subject": "docs: round twenty-two, the building exception is disproved and the win condition has a counter bug"
+      },
+      {
+        "commit": "07c0c7c5faaf85c1035f2a25e3a0c57906468a61",
+        "author_date": "2026-11-05T06:18:19+08:00",
+        "subject": "docs: round twenty, far_target is the culprit and both map-size accessors are useless"
+      },
+      {
+        "commit": "39d45c2716a7a760ca69c67f3e583086d7213d9d",
+        "author_date": "2026-11-05T05:58:50+08:00",
+        "subject": "docs: round nineteen, Barrel's regression is commit 012926859"
+      },
+      {
+        "commit": "45dbddf27092b0de6418e585b255c9f199a89b8c",
+        "author_date": "2026-11-05T05:57:57+08:00",
+        "subject": "projection: the ground has an extent, and it is not the fog grid's"
+      },
+      {
+        "commit": "5a9936e7ca3d24d4ce753488943eda9cf6779c7c",
+        "author_date": "2026-11-05T05:22:23+08:00",
+        "subject": "docs: round eighteen, the scout's own search pays off and an older regression surfaces"
+      },
+      {
+        "commit": "34237ed304b309667b39c0dd0627c35b6157fbba",
+        "author_date": "2026-11-05T04:50:32+08:00",
+        "subject": "autoplay: a scout gets its own search, and the army stops dying"
+      },
+      {
+        "commit": "8a15544c9b08e2e213dd997d7643fa4ff6df6f46",
+        "author_date": "2026-11-05T04:39:03+08:00",
+        "subject": "docs: round seventeen, one real defect fixed and one trap recorded"
+      },
+      {
+        "commit": "fe06416f6d39953ab692821ef07473d9faea8335",
+        "author_date": "2026-11-05T04:38:02+08:00",
+        "subject": "autoplay: a rifleman walks, so the infantry is not the difference either"
+      },
+      {
+        "commit": "38023084945f60ca3658de34b39e89ccd4d3c856",
+        "author_date": "2026-11-05T04:36:44+08:00",
+        "subject": "autoplay: a scout is only sent to ground it can walk to"
+      },
+      {
+        "commit": "44564127c79c0921d6b3785a1218939fec99c846",
+        "author_date": "2026-11-05T04:10:24+08:00",
+        "subject": "docs: round sixteen, six probes pass and the scale is what is left"
+      },
+      {
+        "commit": "5b27a37440a3e953a323f7c8cd970906eb6962e5",
+        "author_date": "2026-11-05T04:08:08+08:00",
+        "subject": "autoplay: two more probes, including the state the match actually shows"
+      },
+      {
+        "commit": "b9e89390f45b703c872e3c7950df3ebb3ca6b18d",
+        "author_date": "2026-11-05T04:01:25+08:00",
+        "subject": "docs: round fifteen, home drift is real and fixing it loses five seeds of six"
+      },
+      {
+        "commit": "5c8794b41c28e75245f74cd4ab2240bbc657685a",
+        "author_date": "2026-11-05T03:36:49+08:00",
+        "subject": "docs: round fourteen, the composition mechanism and why fixing it changed nothing"
+      },
+      {
+        "commit": "cc651cedfa28c850f8733c3722774592c0803fcd",
+        "author_date": "2026-11-05T03:19:59+08:00",
+        "subject": "docs: round thirteen, five probes and what is left"
+      },
+      {
+        "commit": "28d0281818013a3396b9fc31ddd158688922004a",
+        "author_date": "2026-11-05T03:19:11+08:00",
+        "subject": "autoplay: a tank crosses a hundred cells of open ground, and reachability agrees"
+      },
+      {
+        "commit": "062ab0bcb198f65770cd0ccb3f6d389dacb34c1f",
+        "author_date": "2026-11-05T03:16:33+08:00",
+        "subject": "autoplay: four probes rule out the explanations for a unit that will not move"
+      },
+      {
+        "commit": "784f7c3ef1f5ff112a1714a42cdc81c7a8814221",
+        "author_date": "2026-11-05T03:06:56+08:00",
+        "subject": "autoplay: one AttackMove order does carry a tank across the arena"
+      },
+      {
+        "commit": "2f8adecbf63a30ef58924a1ebb1d71ec3ef97510",
+        "author_date": "2026-11-05T03:04:10+08:00",
+        "subject": "docs: round twelve, three attempts and what each proved"
+      },
+      {
+        "commit": "dcf2da2c24a4bd71f326368d62bf186f72701da0",
+        "author_date": "2026-11-05T02:45:51+08:00",
+        "subject": "docs: round eleven, far-target-first is disproved at the real match length"
+      },
+      {
+        "commit": "14105f10dd29ecec1d0631c2099860f45f0926a4",
+        "author_date": "2026-11-05T02:42:30+08:00",
+        "subject": "Revert \"autoplay: the field force goes where the enemy lives, not to the nearest stray\""
+      },
+      {
+        "commit": "06f8328fe628e7fc25f45661a6871a4ed394ecd5",
+        "author_date": "2026-11-05T02:40:11+08:00",
+        "subject": "autoplay: the field force goes where the enemy lives, not to the nearest stray"
+      },
+      {
+        "commit": "bae6e3e7cc9f61d2608c46a6d063e3e7f9d990c9",
+        "author_date": "2026-11-05T02:19:30+08:00",
+        "subject": "docs: round ten, the army arrives and then spreads its fire"
+      },
+      {
+        "commit": "845f0ab95ddb52b3b71ba586cb6c786258b8118f",
+        "author_date": "2026-11-05T02:14:14+08:00",
+        "subject": "autoplay: an advance is re-issued, because it is a walk and the walk keeps ending"
+      },
+      {
+        "commit": "06dc47334d3ed215db2b56f0641fc2f81085c2d2",
+        "author_date": "2026-11-05T02:03:13+08:00",
+        "subject": "docs: round nine, the army reaches the enemy gate"
+      },
+      {
+        "commit": "5dc07c7314726e60358a751765cdb38391baae4d",
+        "author_date": "2026-11-05T02:01:27+08:00",
+        "subject": "autoplay: a unit walks to its target before it shells it"
+      },
+      {
+        "commit": "7eb8c6465d2cefd50c7390e9c5bfbec14044523e",
+        "author_date": "2026-11-05T01:39:58+08:00",
+        "subject": "autoplay: the march gates count the whole army, and the column finally leaves"
+      },
+      {
+        "commit": "c98cb80b091c0fcb19d4df8512eda427644ff8db",
+        "author_date": "2026-11-05T01:33:31+08:00",
+        "subject": "autoplay: a third of the army holds the base, and the collapse stops"
+      },
+      {
+        "commit": "6994898726872b208c92ba60c46e26e99ab9bd92",
+        "author_date": "2026-11-05T01:24:05+08:00",
+        "subject": "autoplay: a scout that reaches furthest is measured and reverted"
+      },
+      {
+        "commit": "f01cef94966bd83ca22fb2458ed943c32076b2e9",
+        "author_date": "2026-11-05T01:14:08+08:00",
+        "subject": "autoplay: the scout was never running, and the near-home filter is why"
+      },
+      {
+        "commit": "a26ec4fd4b187ad21cb04cfca13fbeca16c7ab0f",
+        "author_date": "2026-11-05T00:57:17+08:00",
+        "subject": "autoplay: a building nobody can hurt is remembered for the house, not for one unit"
+      },
+      {
+        "commit": "5ac3eaec88f030e2ada049c71ee5adbab6558064",
+        "author_date": "2026-11-05T00:47:51+08:00",
+        "subject": "autoplay: the dog at the iron curtain is legal and worthless, not a bug"
+      },
+      {
+        "commit": "80e3ba08f48d825950ba8e82e8bb21de2573dd7e",
+        "author_date": "2026-11-05T00:27:16+08:00",
+        "subject": "autoplay: what the army is shooting when nothing happens"
+      },
+      {
+        "commit": "8365cff4acba2e14658e2d7a93f6ddfbcc4ee34e",
+        "author_date": "2026-11-05T00:18:34+08:00",
+        "subject": "autoplay: a column gives up a distant target only when it has somewhere to walk"
+      },
+      {
+        "commit": "e3f3d992c789e82307ef1ca62d6ad951d69a2c4a",
+        "author_date": "2026-11-05T00:04:21+08:00",
+        "subject": "docs: the arena baseline, three rounds in"
+      },
+      {
+        "commit": "0926d68127f4f88faf9d392d726795452fef3525",
+        "author_date": "2026-11-05T00:01:12+08:00",
+        "subject": "autoplay: a deployment is not a casualty"
+      },
+      {
+        "commit": "492987f56511205acde8e561e32c54dfd9358ed0",
+        "author_date": "2026-11-04T23:48:29+08:00",
+        "subject": "autoplay: capture stops being an errand that never happens"
+      },
+      {
+        "commit": "012926859cd9bc74670c429ad0eb848eebc5607d",
+        "author_date": "2026-11-04T23:27:41+08:00",
+        "subject": "autoplay: the scout stops deadlocking, and the column gets 20% bigger"
+      },
+      {
+        "commit": "d90276b681c2ebbf808d6bfdc420cfd498613731",
+        "author_date": "2026-11-04T22:45:36+08:00",
+        "subject": "autoplay: three assertions about things the army must never do"
+      },
+      {
+        "commit": "30218977a48bcd6bcc957e692638b64fa21a353d",
+        "author_date": "2026-11-04T20:45:27+08:00",
+        "subject": "docs: match length is part of the measurement, and 24000 was wrong for 1v3"
+      },
+      {
+        "commit": "7addecdf678e35c695614e57630919cb9be04e56",
+        "author_date": "2026-11-04T20:00:32+08:00",
+        "subject": "docs: the requirement roundup and improvement plan"
+      },
+      {
+        "commit": "857fdecda59635c17e1ad8100c35fb5dbac0d29d",
+        "author_date": "2026-11-04T16:50:52+08:00",
+        "subject": "autoplay: the policy says who is walking home and where home is"
+      },
+      {
+        "commit": "53df768b91b97ed2eedfc3764f5c657bc66484ad",
+        "author_date": "2026-11-04T16:50:06+08:00",
+        "subject": "docs: the rebuild plan, grounded in four reference AIs and nine measured failures"
+      },
+      {
+        "commit": "2da5d7e7cc7ad1f506a7f585f82d2cbddd166dce",
+        "author_date": "2026-11-04T15:24:34+08:00",
+        "subject": "docs: the delivery build, with the ability boundary measured on six seeds"
+      },
+      {
+        "commit": "c13d9b96e7406921a3d1b4998aee5e89319c243b",
+        "author_date": "2026-11-04T15:24:03+08:00",
+        "subject": "docs: Death at 48000 ticks is one of six, so time is not the missing thing"
+      },
+      {
+        "commit": "3aa774cc7098f51cfbe9c637f9358bf96a87e94f",
+        "author_date": "2026-11-04T15:22:17+08:00",
+        "subject": "docs: the difficulty boundary, easy is the baseline and normal is a third"
+      },
+      {
+        "commit": "ddc27d7e2e394fffa4a316b5cbeb5d66cc7bc979",
+        "author_date": "2026-11-04T15:19:45+08:00",
+        "subject": "docs: six seeds per map, and the split is systematic rather than lucky"
+      },
+      {
+        "commit": "14dde1fee805f07016829475fc229c2a062b4b5b",
+        "author_date": "2026-11-04T14:58:43+08:00",
+        "subject": "autoplay: the existing stuck signal costs Barrel too, and the split is the finding"
+      },
+      {
+        "commit": "7029c171c6568934ba4a65457eb8a3bdcdfea642",
+        "author_date": "2026-11-04T14:54:22+08:00",
+        "subject": "docs: Outbox::blocked is a definition with no writer, not a signal"
+      },
+      {
+        "commit": "de3eaa9c12ec7da534f816f480993c21ecb457c7",
+        "author_date": "2026-11-04T14:54:10+08:00",
+        "subject": "docs: Death is not slow, it deadlocks, and the fix costs Barrel"
+      },
+      {
+        "commit": "7bdf159409661bdaae421c92a8b7bdfb18dece24",
+        "author_date": "2026-11-04T14:54:02+08:00",
+        "subject": "autoplay: abandoning a stuck march fixes Death and destroys Barrel"
+      },
+      {
+        "commit": "7c95dc736c9d880246865a8b9c5b85bc4fc60910",
+        "author_date": "2026-11-04T14:27:42+08:00",
+        "subject": "docs: the delivery build wins all three Barrel seeds at 3:1 odds"
+      },
+      {
+        "commit": "34c2da8a3267c31c38b537a6646798e181ed0fa1",
+        "author_date": "2026-11-04T14:27:19+08:00",
+        "subject": "autoplay: four to one is worse than three, and three stays"
+      },
+      {
+        "commit": "3ef5f67d5e1c402dc7642e2d9c1dc3c819014a28",
+        "author_date": "2026-11-04T14:22:32+08:00",
+        "subject": "autoplay: three to one instead of two, and Barrel goes three for three"
+      },
+      {
+        "commit": "c6e5291ccc15c7e8617cf72c8348072c0277ab01",
+        "author_date": "2026-11-04T14:18:11+08:00",
+        "subject": "autoplay: closing on an out-of-reach target is measured and reverted"
+      },
+      {
+        "commit": "f8194d4622a2a74b07584723a3b4d535c178a9da",
+        "author_date": "2026-11-04T14:11:03+08:00",
+        "subject": "docs: the delivery build, and two of six cells now end in a win"
+      },
+      {
+        "commit": "1682dd5c505a86194fbc790c33586a66b3a54345",
+        "author_date": "2026-11-04T14:07:05+08:00",
+        "subject": "autoplay: the march stays an attack-move, measured"
+      },
+      {
+        "commit": "c735d8bd6c87b67515de2aca297b237d88619960",
+        "author_date": "2026-11-04T13:52:10+08:00",
+        "subject": "autoplay: a hurt unit that is outnumbered runs, and two of three seeds now win"
+      },
+      {
+        "commit": "6086fae5ae6ba7d3169ff37e76cb3503b660b6b3",
+        "author_date": "2026-11-04T13:46:04+08:00",
+        "subject": "autoplay: a unit with a target in sight does not walk home"
+      },
+      {
+        "commit": "c323094d783821aacbc734df3f8eb93efcaf1d2c",
+        "author_date": "2026-11-04T13:40:14+08:00",
+        "subject": "docs: the playtest plan names the build that wins"
+      },
+      {
+        "commit": "193414051763e8102c6a2fa1557e61ba0a50b476",
+        "author_date": "2026-11-04T13:36:22+08:00",
+        "subject": "autoplay: the rally point is measured and reverted, and the win stands"
+      },
+      {
+        "commit": "1825ef2cd3c7fd62eaec8e9e86b073e3e6e89a20",
+        "author_date": "2026-11-04T13:30:59+08:00",
+        "subject": "docs: batch 3 is complete, and the project has won a match"
+      },
+      {
+        "commit": "cc788f1feb0aa442e25548c0477b899bd1f59f09",
+        "author_date": "2026-11-04T13:25:29+08:00",
+        "subject": "autoplay: only a straggler walks home, and for the first time the house wins a match"
+      },
+      {
+        "commit": "cf061f0e8cad63c4848a98401a2808c0e44d8c03",
+        "author_date": "2026-11-04T13:10:07+08:00",
+        "subject": "autoplay_check: the speed default goes back to 1, because 6 changes what the lane does"
+      },
+      {
+        "commit": "b2e221ff77583c6629d5bb28430571fab203ff75",
+        "author_date": "2026-11-04T12:27:49+08:00",
+        "subject": "autoplay: keeps a floor of main battle units, and the tank count finally moves"
+      },
+      {
+        "commit": "7026070cd930fdf2d8e710cf1e05182a58a6c560",
+        "author_date": "2026-11-04T12:22:34+08:00",
+        "subject": "autoplay: scouting sends a rifleman, not a Grizzly, and the army's make-up is counted"
+      },
+      {
+        "commit": "a48e2a6de31c7a9bfe7fb1e4881e5472e7547646",
+        "author_date": "2026-11-04T11:46:47+08:00",
+        "subject": "docs: the feature plan records what is done, and the two rules the measurements needed"
+      },
+      {
+        "commit": "6ab135d0f017d87f55217f395fab2546e3126b62",
+        "author_date": "2026-11-04T11:46:26+08:00",
+        "subject": "autoplay: sells a structure it cannot hold, and stops scouting when the odds are long"
+      },
+      {
+        "commit": "e90e4565b27996730b88f64e5257333b763c25f1",
+        "author_date": "2026-11-04T11:23:27+08:00",
+        "subject": "autoplay_check: runs cores/3 matches at once, which is 1.8x faster than one per cell"
+      },
+      {
+        "commit": "73de1342d4d0297ae1fe968fcdc551a24a26f9a5",
+        "author_date": "2026-11-04T09:31:59+08:00",
+        "subject": "autoplay_check: defaults to game speed 6, which runs 20-40% faster"
+      },
+      {
+        "commit": "9fdde5e7dcacd809558c22852db1ed799c57e045",
+        "author_date": "2026-11-04T09:17:50+08:00",
+        "subject": "autoplay-match: takes the game speed index, and the harness passes it through"
+      },
+      {
+        "commit": "0634d48489bdaf42fa4b5725ce435f160c97750a",
+        "author_date": "2026-11-04T08:50:40+08:00",
+        "subject": "autoplay: a scout finally goes looking, and the job table stops saying \"never asked for\""
+      },
+      {
+        "commit": "48aa52f5b0ee131c1f1494f3c26904fd7ef6c05e",
+        "author_date": "2026-11-04T08:40:12+08:00",
+        "subject": "docs: the confirmed batch order, and crate pickup demoted after checking the engine"
+      },
+      {
+        "commit": "d2e0566240bf6b3e045c6c04012675e7774024fb",
+        "author_date": "2026-11-04T08:21:16+08:00",
+        "subject": "docs: the feature plan, and the answer to the player-produces-nothing problem"
+      },
+      {
+        "commit": "3473277063e06466217fb0a10139faf2e5b7f6cb",
+        "author_date": "2026-11-04T07:31:47+08:00",
+        "subject": "docs: the handoff is rewritten for the current state"
+      },
+      {
+        "commit": "71f7389f715146f10b27a7a9e62094bdc31e95c7",
+        "author_date": "2026-11-04T07:28:56+08:00",
+        "subject": "docs: correct the no-sortie finding, and record the reading's own defect"
+      },
+      {
+        "commit": "0a8c652fee44fd62825ead3fb00051ce252a1648",
+        "author_date": "2026-11-04T07:24:44+08:00",
+        "subject": "docs: the playtest plan names the build with position and door readings"
+      },
+      {
+        "commit": "6290b71e78f161e98d0ed28b9157128595178509",
+        "author_date": "2026-11-04T07:23:28+08:00",
+        "subject": "autoplay: the sortie fix is reverted; the reading that found it is kept"
+      },
+      {
+        "commit": "88aa945e1a5159d59fd6e1f6664425e15d01c12a",
+        "author_date": "2026-11-04T06:45:21+08:00",
+        "subject": "autoplay: home is the densest structure cluster, and the army can finally march"
+      },
+      {
+        "commit": "b9ef5e1b552e16d481bd468ae9efdf851685e6a6",
+        "author_date": "2026-11-04T05:57:24+08:00",
+        "subject": "docs: the playtest plan names the build that reports losses"
+      },
+      {
+        "commit": "ec3daba756a4c9055f32cb4d721d9078ae86e39e",
+        "author_date": "2026-11-04T05:53:27+08:00",
+        "subject": "docs: the first loss reading, and the two fixes that do not work"
+      },
+      {
+        "commit": "34cb65ca2978a84908dc4401cce8517c2c68a4d8",
+        "author_date": "2026-11-04T05:45:39+08:00",
+        "subject": "autoplay: the policy reports what it lost, by type"
+      },
+      {
+        "commit": "3ec9b49990566188e8b5b009aaf3b39ac62c3f2f",
+        "author_date": "2026-11-04T05:30:45+08:00",
+        "subject": "docs: the six 1v7 attempts this session, and the balance they all broke"
+      },
+      {
+        "commit": "b415a6490a33ad981007046ceaeae76164ea7432",
+        "author_date": "2026-11-04T05:20:29+08:00",
+        "subject": "docs: the second war factory is measured and it is worse, not better"
+      },
+      {
+        "commit": "21dbdebacdf35097ce4c266be1f9efcc260966f7",
+        "author_date": "2026-11-04T05:06:47+08:00",
+        "subject": "docs: the plan records that the 1v7 lane has no slack"
+      },
+      {
+        "commit": "0720ec741d776a70eb5c013dcd9b9d21fa12ddfa",
+        "author_date": "2026-11-04T05:03:54+08:00",
+        "subject": "autoplay: the garrison is disabled, and the measurement is conclusive"
+      },
+      {
+        "commit": "fa82616a1a3841f1efe13d99ec83e660d14f6f78",
+        "author_date": "2026-11-04T04:38:48+08:00",
+        "subject": "autoplay: the loss of 1v7 is not about targeting, it is about taking a unit out of the line"
+      },
+      {
+        "commit": "65c79d6f9d623a2b9ae63aaf74a5dd83a50def30",
+        "author_date": "2026-11-04T04:30:36+08:00",
+        "subject": "autoplay: garrisons a civilian block, behind a quiet-time gate"
+      },
+      {
+        "commit": "6e80b1379aa13050c087a033c5564a42097fc63e",
+        "author_date": "2026-11-04T03:50:54+08:00",
+        "subject": "autoplay: the narrow pairing fix also loses 1v7, and the baseline is restored"
+      },
+      {
+        "commit": "4ab89a65ad2ff38f3aa09ae4ac804685706d1173",
+        "author_date": "2026-11-04T03:38:38+08:00",
+        "subject": "autoplay: per-unit targeting fixes 狗咬坦克 and loses the 1v7 lane"
+      },
+      {
+        "commit": "dda0819aa7d7b57dfe14fcfba99a7a9d17d621a3",
+        "author_date": "2026-11-04T03:29:18+08:00",
+        "subject": "autoplay: a target nobody can hurt is not a target, and the filter that never fired"
+      }
+    ]
+  },
+  "v41_manifest": {
+    "n": 1102,
+    "historical_outcomes": {
+      "lost": 709,
+      "won": 293,
+      "wallclock": 97,
+      "timeout": 3
+    },
+    "dev_outcomes_if_seed_membership": {
+      "lost": 60,
+      "won": 30,
+      "wallclock": 27,
+      "timeout": 3
+    },
+    "suite_sizes": {
+      "all": 1102,
+      "dev": 120,
+      "holdout": 982,
+      "smoke": 24
+    },
+    "provenance": "V41 historical CSV + indexed log headers; 16 jobs reported; actual executable, retail asset hashes and effective defaults unavailable"
+  },
+  "ten_runs": {
+    "count": 10,
+    "n": 1200,
+    "log_hash_matches": 1200,
+    "same_seed_set": true,
+    "results": {
+      "v66": {
+        "n": 120,
+        "outcomes": {
+          "lost": 55,
+          "wallclock": 40,
+          "won": 25
+        },
+        "jobs": 16,
+        "cpu_count": 32,
+        "config": {
+          "credits": 10000,
+          "difficulty": "hard",
+          "expected_opening": [
+            10000,
+            50000,
+            1,
+            1
+          ],
+          "opponents": 1,
+          "per_frame": 512,
+          "progress": 1800,
+          "ticks": 200000,
+          "units": 0,
+          "wall_seconds": 900
+        },
+        "head": "3e1ad1d55164ad57304849182a3cbe463498df4e",
+        "tracked_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "binary_sha256": "7b8af0290c09b9d752a48771bb9365f8d4bdfb53178448cb6fb75d69f1e701bb",
+        "manifest_sha256": "7e00740314c9fb497e764fac28eb86ac7469d1f24794990a58bc59a998bcafe2",
+        "runner_sha256": "f84190bc57a9599148b3d1ff09d0e5bf24eafdb634d588922653127b234fd2bb",
+        "run_id": "6457dcc4da6c479db58b1f71ddc75219",
+        "verified_log_sha256_count": 120,
+        "median_ticks_per_wall_second": 129.92552179766557,
+        "wins_by_60000": 10,
+        "losses_before_30000": 21
+      },
+      "v48": {
+        "n": 120,
+        "outcomes": {
+          "lost": 65,
+          "wallclock": 24,
+          "won": 30,
+          "timeout": 1
+        },
+        "jobs": 16,
+        "cpu_count": 32,
+        "config": {
+          "credits": 10000,
+          "difficulty": "hard",
+          "expected_opening": [
+            10000,
+            50000,
+            1,
+            1
+          ],
+          "opponents": 1,
+          "per_frame": 512,
+          "progress": 1800,
+          "ticks": 200000,
+          "units": 0,
+          "wall_seconds": 900
+        },
+        "head": "40d89f98bc2e74393941cf7d5960148078e6a690",
+        "tracked_diff_sha256": "65ee4c60536373731a7d957e3b40376bea3decc7dbce3e2a7ec6574a29362ce5",
+        "binary_sha256": "5872632b66264337067d0a9ed316e76bcc49f26c45109ce2966d41ad45920142",
+        "manifest_sha256": "7e00740314c9fb497e764fac28eb86ac7469d1f24794990a58bc59a998bcafe2",
+        "runner_sha256": "b0fac54ab8cc75200c6bbee454c68750a30b1dd6ae3de3c2f576e5ff98b8f7e8",
+        "run_id": "8bf1b9b7421c4ca09acadadf93e2fa52",
+        "verified_log_sha256_count": 120,
+        "median_ticks_per_wall_second": 192.58102567256662,
+        "wins_by_60000": 7,
+        "losses_before_30000": 29
+      },
+      "v52": {
+        "n": 120,
+        "outcomes": {
+          "lost": 84,
+          "wallclock": 21,
+          "won": 13,
+          "timeout": 2
+        },
+        "jobs": 16,
+        "cpu_count": 32,
+        "config": {
+          "credits": 10000,
+          "difficulty": "hard",
+          "expected_opening": [
+            10000,
+            50000,
+            1,
+            1
+          ],
+          "opponents": 1,
+          "per_frame": 512,
+          "progress": 1800,
+          "ticks": 200000,
+          "units": 0,
+          "wall_seconds": 900
+        },
+        "head": "40d89f98bc2e74393941cf7d5960148078e6a690",
+        "tracked_diff_sha256": "b0f44bb007e949b905e8cf627f536f014ef695e487918b9f28abd48eb593e61d",
+        "binary_sha256": "ddb726feb2e7d4fbfa3c9510f2d93179095a0c78397f9635ad8a8511895cae73",
+        "manifest_sha256": "7e00740314c9fb497e764fac28eb86ac7469d1f24794990a58bc59a998bcafe2",
+        "runner_sha256": "f84190bc57a9599148b3d1ff09d0e5bf24eafdb634d588922653127b234fd2bb",
+        "run_id": "d8e8ba4b8e594ce3891877bee6e764d9",
+        "verified_log_sha256_count": 120,
+        "median_ticks_per_wall_second": 202.11966299354827,
+        "wins_by_60000": 3,
+        "losses_before_30000": 26
+      },
+      "v55": {
+        "n": 120,
+        "outcomes": {
+          "lost": 70,
+          "wallclock": 25,
+          "won": 22,
+          "timeout": 3
+        },
+        "jobs": 16,
+        "cpu_count": 32,
+        "config": {
+          "credits": 10000,
+          "difficulty": "hard",
+          "expected_opening": [
+            10000,
+            50000,
+            1,
+            1
+          ],
+          "opponents": 1,
+          "per_frame": 512,
+          "progress": 1800,
+          "ticks": 200000,
+          "units": 0,
+          "wall_seconds": 900
+        },
+        "head": "40d89f98bc2e74393941cf7d5960148078e6a690",
+        "tracked_diff_sha256": "e4702a2b7869c56c9de3df93d3fd4ad39402b80e1a8dba5b48423dd64eaa4fff",
+        "binary_sha256": "c93066b7052a4a6324eeb409ce962ffda471f37bbb778ed017de8f6a627b3aee",
+        "manifest_sha256": "7e00740314c9fb497e764fac28eb86ac7469d1f24794990a58bc59a998bcafe2",
+        "runner_sha256": "f84190bc57a9599148b3d1ff09d0e5bf24eafdb634d588922653127b234fd2bb",
+        "run_id": "97862dd2b9f14128993a49ff210c86f8",
+        "verified_log_sha256_count": 120,
+        "median_ticks_per_wall_second": 204.85995032588548,
+        "wins_by_60000": 6,
+        "losses_before_30000": 25
+      },
+      "v93-r3": {
+        "n": 120,
+        "outcomes": {
+          "wallclock": 46,
+          "lost": 37,
+          "won": 37
+        },
+        "jobs": 16,
+        "cpu_count": 32,
+        "config": {
+          "credits": 10000,
+          "difficulty": "hard",
+          "expected_opening": [
+            10000,
+            50000,
+            1,
+            1
+          ],
+          "opponents": 1,
+          "per_frame": 512,
+          "progress": 1800,
+          "ticks": 200000,
+          "units": 0,
+          "wall_seconds": 900
+        },
+        "head": "df969d4b7dafaeda22ecf7aedc30c3df3644ca2b",
+        "tracked_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "binary_sha256": "a5308639ad574546204aee26738d7e2732079d525f74f4c41491965b458d89e9",
+        "manifest_sha256": "7e00740314c9fb497e764fac28eb86ac7469d1f24794990a58bc59a998bcafe2",
+        "runner_sha256": "f84190bc57a9599148b3d1ff09d0e5bf24eafdb634d588922653127b234fd2bb",
+        "run_id": "738cb93447244dfa9e8b0c09a87685fd",
+        "verified_log_sha256_count": 120,
+        "median_ticks_per_wall_second": 123.40162690091137,
+        "wins_by_60000": 17,
+        "losses_before_30000": 19
+      },
+      "u5": {
+        "n": 120,
+        "outcomes": {
+          "won": 80,
+          "wallclock": 25,
+          "lost": 15
+        },
+        "jobs": 16,
+        "cpu_count": 32,
+        "config": {
+          "credits": 10000,
+          "difficulty": "hard",
+          "expected_opening": [
+            10000,
+            50000,
+            1,
+            1
+          ],
+          "opponents": 1,
+          "per_frame": 512,
+          "progress": 1800,
+          "ticks": 200000,
+          "units": 0,
+          "wall_seconds": 900
+        },
+        "head": "bf7d232603026ea8163e0d10711a260942b8713b",
+        "tracked_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "binary_sha256": "353533ff6fb4de34ec7030f02454b85550954aceb620a21225cdab754a5e367f",
+        "manifest_sha256": "7e00740314c9fb497e764fac28eb86ac7469d1f24794990a58bc59a998bcafe2",
+        "runner_sha256": "f84190bc57a9599148b3d1ff09d0e5bf24eafdb634d588922653127b234fd2bb",
+        "run_id": "4c70bc09bc4f4eee8bf74d1bfcc00d94",
+        "verified_log_sha256_count": 120,
+        "median_ticks_per_wall_second": 136.47083939044194,
+        "wins_by_60000": 42,
+        "losses_before_30000": 6
+      },
+      "u25": {
+        "n": 120,
+        "outcomes": {
+          "wallclock": 23,
+          "won": 70,
+          "lost": 27
+        },
+        "jobs": 16,
+        "cpu_count": 32,
+        "config": {
+          "credits": 10000,
+          "difficulty": "hard",
+          "expected_opening": [
+            10000,
+            50000,
+            1,
+            1
+          ],
+          "opponents": 1,
+          "per_frame": 512,
+          "progress": 1800,
+          "ticks": 200000,
+          "units": 0,
+          "wall_seconds": 900
+        },
+        "head": "4848f1d2c4fce2dc831c994e44576ffd3c325770",
+        "tracked_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "binary_sha256": "f9382c3c5549232ee0be92198678e5c1161d9682d787b0bc1068acf4d8ac8e32",
+        "manifest_sha256": "7e00740314c9fb497e764fac28eb86ac7469d1f24794990a58bc59a998bcafe2",
+        "runner_sha256": "f84190bc57a9599148b3d1ff09d0e5bf24eafdb634d588922653127b234fd2bb",
+        "run_id": "08896dd4249a484a80abcb4aa66bd65d",
+        "verified_log_sha256_count": 120,
+        "median_ticks_per_wall_second": 142.15892499063125,
+        "wins_by_60000": 30,
+        "losses_before_30000": 8
+      },
+      "rc12r11-full32": {
+        "n": 120,
+        "outcomes": {
+          "wallclock": 69,
+          "won": 34,
+          "lost": 17
+        },
+        "jobs": 32,
+        "cpu_count": 32,
+        "config": {
+          "credits": 10000,
+          "difficulty": "hard",
+          "expected_opening": [
+            10000,
+            50000,
+            1,
+            1
+          ],
+          "opponents": 1,
+          "per_frame": 512,
+          "progress": 1800,
+          "ticks": 200000,
+          "units": 0,
+          "wall_seconds": 900
+        },
+        "head": "d91977be8f38d0c894fc30c2800fed6f9abfaab4",
+        "tracked_diff_sha256": "3c77daa04de1eda0b8d21a04ae5a13555b908940144f3d15a318642001bb566d",
+        "binary_sha256": "6856a0df6ccacdee40b74dfad711ad172c0d98113b8f5e7342c0e9f708e31b38",
+        "manifest_sha256": "7e00740314c9fb497e764fac28eb86ac7469d1f24794990a58bc59a998bcafe2",
+        "runner_sha256": "f84190bc57a9599148b3d1ff09d0e5bf24eafdb634d588922653127b234fd2bb",
+        "run_id": "a62893900a244d9bbde05ed3bee096a2",
+        "verified_log_sha256_count": 120,
+        "median_ticks_per_wall_second": 67.9935029911081,
+        "wins_by_60000": 29,
+        "losses_before_30000": 9
+      },
+      "rc12r11-full32-w3600": {
+        "n": 120,
+        "outcomes": {
+          "won": 89,
+          "lost": 20,
+          "wallclock": 7,
+          "timeout": 4
+        },
+        "jobs": 32,
+        "cpu_count": 32,
+        "config": {
+          "credits": 10000,
+          "difficulty": "hard",
+          "expected_opening": [
+            10000,
+            50000,
+            1,
+            1
+          ],
+          "opponents": 1,
+          "per_frame": 512,
+          "progress": 1800,
+          "ticks": 200000,
+          "units": 0,
+          "wall_seconds": 3600
+        },
+        "head": "d91977be8f38d0c894fc30c2800fed6f9abfaab4",
+        "tracked_diff_sha256": "21becebbcc485b243695b1e63ad4b6aa5e8d4758913a751089d4bd31b05381f0",
+        "binary_sha256": "6856a0df6ccacdee40b74dfad711ad172c0d98113b8f5e7342c0e9f708e31b38",
+        "manifest_sha256": "e012c60198f66ae3560ba929fd58cc722b6757015209b50b7cc19978a6991d10",
+        "runner_sha256": "0e0e35cb79378f473470fa1516616b39e4bc1cb2fb1cbf0889956e571624579f",
+        "run_id": "5028ce8d1f3d4152a835b6f521da44a3",
+        "verified_log_sha256_count": 120,
+        "median_ticks_per_wall_second": 72.01732650750938,
+        "wins_by_60000": 47,
+        "losses_before_30000": 9
+      },
+      "ap010-baseline-20261202": {
+        "n": 120,
+        "outcomes": {
+          "won": 89,
+          "lost": 18,
+          "wallclock": 8,
+          "timeout": 5
+        },
+        "jobs": 32,
+        "cpu_count": 32,
+        "config": {
+          "credits": 10000,
+          "difficulty": "hard",
+          "expected_opening": [
+            10000,
+            50000,
+            1,
+            1
+          ],
+          "opponents": 1,
+          "per_frame": 512,
+          "progress": 1800,
+          "ticks": 200000,
+          "units": 0,
+          "wall_seconds": 3600
+        },
+        "head": "7ba4089485aaf98c4266deeaadf1936de63911f4",
+        "tracked_diff_sha256": "992c95ebf1f0e8fa83fc2e88933b578aaabb39720929f6edfc39da65be4ee408",
+        "binary_sha256": "8a1b6217cbe638af7cc3f1acec40fc54d4cdd41cd166052e1dc2b4cd5f6fa666",
+        "manifest_sha256": "e012c60198f66ae3560ba929fd58cc722b6757015209b50b7cc19978a6991d10",
+        "runner_sha256": "0e0e35cb79378f473470fa1516616b39e4bc1cb2fb1cbf0889956e571624579f",
+        "run_id": "8b89f41f4f4b4949aabf134f66943c37",
+        "verified_log_sha256_count": 120,
+        "median_ticks_per_wall_second": 66.22220219759038,
+        "wins_by_60000": 38,
+        "losses_before_30000": 6
+      }
+    }
+  },
+  "paired_rc12_long_vs_ap010": {
+    "conditions_equal": {
+      "config": true,
+      "jobs": true,
+      "cpu_count": true,
+      "manifest_sha256": true,
+      "runner_sha256": true,
+      "retail_inputs": true,
+      "source_head": false,
+      "tracked_diff_sha256": false
+    },
+    "transition_counts": [
+      {
+        "old": "lost",
+        "new": "lost",
+        "count": 10
+      },
+      {
+        "old": "lost",
+        "new": "timeout",
+        "count": 2
+      },
+      {
+        "old": "lost",
+        "new": "won",
+        "count": 8
+      },
+      {
+        "old": "timeout",
+        "new": "lost",
+        "count": 2
+      },
+      {
+        "old": "timeout",
+        "new": "timeout",
+        "count": 1
+      },
+      {
+        "old": "timeout",
+        "new": "won",
+        "count": 1
+      },
+      {
+        "old": "wallclock",
+        "new": "wallclock",
+        "count": 6
+      },
+      {
+        "old": "wallclock",
+        "new": "won",
+        "count": 1
+      },
+      {
+        "old": "won",
+        "new": "lost",
+        "count": 6
+      },
+      {
+        "old": "won",
+        "new": "timeout",
+        "count": 2
+      },
+      {
+        "old": "won",
+        "new": "wallclock",
+        "count": 2
+      },
+      {
+        "old": "won",
+        "new": "won",
+        "count": 79
+      }
+    ],
+    "pairs": [
+      {
+        "seed": 20000,
+        "map": "Arena.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 149636,
+        "new_tick": 188495,
+        "old_seconds": 2260.291,
+        "new_seconds": 3104.396
+      },
+      {
+        "seed": 20004,
+        "map": "Arena.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 92431,
+        "new_tick": 126099,
+        "old_seconds": 1320.232,
+        "new_seconds": 1745.446
+      },
+      {
+        "seed": 20024,
+        "map": "BayOPigs.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 34953,
+        "new_tick": 41401,
+        "old_seconds": 704.765,
+        "new_seconds": 1027.956
+      },
+      {
+        "seed": 20035,
+        "map": "Bermuda.mmx",
+        "old_outcome": "won",
+        "new_outcome": "lost",
+        "old_tick": 63337,
+        "new_tick": 25681,
+        "old_seconds": 756.425,
+        "new_seconds": 204.727
+      },
+      {
+        "seed": 20069,
+        "map": "Deadman.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 97539,
+        "new_tick": 93700,
+        "old_seconds": 1945.378,
+        "new_seconds": 1607.225
+      },
+      {
+        "seed": 20074,
+        "map": "Death.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 41374,
+        "new_tick": 38990,
+        "old_seconds": 671.974,
+        "new_seconds": 686.95
+      },
+      {
+        "seed": 20096,
+        "map": "Dustbowl.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 92368,
+        "new_tick": 83268,
+        "old_seconds": 1106.149,
+        "new_seconds": 895.272
+      },
+      {
+        "seed": 20121,
+        "map": "EB3.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "lost",
+        "old_tick": 23597,
+        "new_tick": 26022,
+        "old_seconds": 224.626,
+        "new_seconds": 305.037
+      },
+      {
+        "seed": 20145,
+        "map": "EB5.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 68058,
+        "new_tick": 83329,
+        "old_seconds": 749.151,
+        "new_seconds": 914.572
+      },
+      {
+        "seed": 20150,
+        "map": "GoldSt.mmx",
+        "old_outcome": "won",
+        "new_outcome": "wallclock",
+        "old_tick": 42944,
+        "new_tick": 115200,
+        "old_seconds": 545.481,
+        "new_seconds": 3600.034
+      },
+      {
+        "seed": 20155,
+        "map": "GoldSt.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 62771,
+        "new_tick": 67999,
+        "old_seconds": 1096.079,
+        "new_seconds": 1171.286
+      },
+      {
+        "seed": 20195,
+        "map": "Kaliforn.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 40503,
+        "new_tick": 38985,
+        "old_seconds": 575.637,
+        "new_seconds": 530.387
+      },
+      {
+        "seed": 20218,
+        "map": "Lostlake.mmx",
+        "old_outcome": "wallclock",
+        "new_outcome": "won",
+        "old_tick": 169200,
+        "new_tick": 78261,
+        "old_seconds": 3600.02,
+        "new_seconds": 1245.675
+      },
+      {
+        "seed": 20222,
+        "map": "NewHghts.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 39991,
+        "new_tick": 46596,
+        "old_seconds": 377.614,
+        "new_seconds": 447.603
+      },
+      {
+        "seed": 20242,
+        "map": "Pacific.mmx",
+        "old_outcome": "wallclock",
+        "new_outcome": "wallclock",
+        "old_tick": 160200,
+        "new_tick": 153000,
+        "old_seconds": 3600.087,
+        "new_seconds": 3600.051
+      },
+      {
+        "seed": 20259,
+        "map": "Potomac.mmx",
+        "old_outcome": "wallclock",
+        "new_outcome": "wallclock",
+        "old_tick": 111600,
+        "new_tick": 99000,
+        "old_seconds": 3600.097,
+        "new_seconds": 3600.033
+      },
+      {
+        "seed": 20285,
+        "map": "Roulette.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 58005,
+        "new_tick": 52021,
+        "old_seconds": 971.651,
+        "new_seconds": 875.381
+      },
+      {
+        "seed": 20304,
+        "map": "SeaofIso.mmx",
+        "old_outcome": "wallclock",
+        "new_outcome": "wallclock",
+        "old_tick": 136800,
+        "new_tick": 127800,
+        "old_seconds": 3600.018,
+        "new_seconds": 3600.043
+      },
+      {
+        "seed": 20312,
+        "map": "Shrapnel.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 78871,
+        "new_tick": 111110,
+        "old_seconds": 1025.86,
+        "new_seconds": 1486.762
+      },
+      {
+        "seed": 20342,
+        "map": "Tsunami.mmx",
+        "old_outcome": "wallclock",
+        "new_outcome": "wallclock",
+        "old_tick": 183600,
+        "new_tick": 160200,
+        "old_seconds": 3600.018,
+        "new_seconds": 3600.012
+      },
+      {
+        "seed": 20345,
+        "map": "Tsunami.mmx",
+        "old_outcome": "wallclock",
+        "new_outcome": "wallclock",
+        "old_tick": 149400,
+        "new_tick": 189000,
+        "old_seconds": 3600.077,
+        "new_seconds": 3600.037
+      },
+      {
+        "seed": 20364,
+        "map": "YuriPlot.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "won",
+        "old_tick": 27766,
+        "new_tick": 78436,
+        "old_seconds": 243.137,
+        "new_seconds": 1131.702
+      },
+      {
+        "seed": 20376,
+        "map": "amazon.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "won",
+        "old_tick": 28344,
+        "new_tick": 190522,
+        "old_seconds": 196.081,
+        "new_seconds": 3227.391
+      },
+      {
+        "seed": 20401,
+        "map": "Arena.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 199259,
+        "new_tick": 121383,
+        "old_seconds": 3071.408,
+        "new_seconds": 1720.605
+      },
+      {
+        "seed": 20402,
+        "map": "Arena.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 81349,
+        "new_tick": 56822,
+        "old_seconds": 1422.909,
+        "new_seconds": 691.549
+      },
+      {
+        "seed": 20414,
+        "map": "Arena.mmx",
+        "old_outcome": "won",
+        "new_outcome": "lost",
+        "old_tick": 72856,
+        "new_tick": 46638,
+        "old_seconds": 1025.0,
+        "new_seconds": 604.57
+      },
+      {
+        "seed": 20419,
+        "map": "Arena.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 99327,
+        "new_tick": 98298,
+        "old_seconds": 1612.036,
+        "new_seconds": 1560.862
+      },
+      {
+        "seed": 20422,
+        "map": "Arena.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 113715,
+        "new_tick": 120117,
+        "old_seconds": 2037.361,
+        "new_seconds": 1761.842
+      },
+      {
+        "seed": 20427,
+        "map": "Arena.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 89528,
+        "new_tick": 97135,
+        "old_seconds": 1425.441,
+        "new_seconds": 1616.778
+      },
+      {
+        "seed": 20428,
+        "map": "Arena.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 123941,
+        "new_tick": 65270,
+        "old_seconds": 1847.891,
+        "new_seconds": 1067.699
+      },
+      {
+        "seed": 20430,
+        "map": "Arena.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 77099,
+        "new_tick": 64834,
+        "old_seconds": 1233.493,
+        "new_seconds": 879.439
+      },
+      {
+        "seed": 20444,
+        "map": "Arena.mmx",
+        "old_outcome": "wallclock",
+        "new_outcome": "wallclock",
+        "old_tick": 111600,
+        "new_tick": 189000,
+        "old_seconds": 3600.149,
+        "new_seconds": 3600.035
+      },
+      {
+        "seed": 20452,
+        "map": "Arena.mmx",
+        "old_outcome": "won",
+        "new_outcome": "lost",
+        "old_tick": 102446,
+        "new_tick": 74868,
+        "old_seconds": 1680.434,
+        "new_seconds": 1185.421
+      },
+      {
+        "seed": 20487,
+        "map": "Arena.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 86995,
+        "new_tick": 125754,
+        "old_seconds": 1618.742,
+        "new_seconds": 2203.658
+      },
+      {
+        "seed": 20493,
+        "map": "Barrel.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 66837,
+        "new_tick": 49929,
+        "old_seconds": 846.743,
+        "new_seconds": 622.124
+      },
+      {
+        "seed": 20501,
+        "map": "Barrel.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 41047,
+        "new_tick": 68837,
+        "old_seconds": 446.622,
+        "new_seconds": 871.056
+      },
+      {
+        "seed": 20507,
+        "map": "Barrel.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 91862,
+        "new_tick": 57568,
+        "old_seconds": 1627.22,
+        "new_seconds": 846.94
+      },
+      {
+        "seed": 20521,
+        "map": "Barrel.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "won",
+        "old_tick": 120949,
+        "new_tick": 99638,
+        "old_seconds": 1719.765,
+        "new_seconds": 1447.369
+      },
+      {
+        "seed": 20544,
+        "map": "Barrel.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 64659,
+        "new_tick": 53077,
+        "old_seconds": 878.115,
+        "new_seconds": 709.488
+      },
+      {
+        "seed": 20551,
+        "map": "Barrel.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "won",
+        "old_tick": 25788,
+        "new_tick": 51652,
+        "old_seconds": 233.386,
+        "new_seconds": 755.489
+      },
+      {
+        "seed": 20553,
+        "map": "Barrel.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 42621,
+        "new_tick": 63119,
+        "old_seconds": 537.047,
+        "new_seconds": 862.2
+      },
+      {
+        "seed": 20556,
+        "map": "Barrel.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "lost",
+        "old_tick": 40983,
+        "new_tick": 27101,
+        "old_seconds": 417.6,
+        "new_seconds": 236.376
+      },
+      {
+        "seed": 20561,
+        "map": "Barrel.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "lost",
+        "old_tick": 61736,
+        "new_tick": 89591,
+        "old_seconds": 857.853,
+        "new_seconds": 1156.376
+      },
+      {
+        "seed": 20566,
+        "map": "Barrel.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 58240,
+        "new_tick": 59017,
+        "old_seconds": 807.962,
+        "new_seconds": 874.138
+      },
+      {
+        "seed": 20568,
+        "map": "Barrel.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "won",
+        "old_tick": 53959,
+        "new_tick": 92047,
+        "old_seconds": 651.125,
+        "new_seconds": 1505.834
+      },
+      {
+        "seed": 20571,
+        "map": "Barrel.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 47373,
+        "new_tick": 46340,
+        "old_seconds": 868.639,
+        "new_seconds": 725.313
+      },
+      {
+        "seed": 20578,
+        "map": "Barrel.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 59201,
+        "new_tick": 55925,
+        "old_seconds": 1062.297,
+        "new_seconds": 934.146
+      },
+      {
+        "seed": 20586,
+        "map": "BayOPigs.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 57581,
+        "new_tick": 80350,
+        "old_seconds": 1134.579,
+        "new_seconds": 2197.054
+      },
+      {
+        "seed": 20591,
+        "map": "BayOPigs.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 34802,
+        "new_tick": 95789,
+        "old_seconds": 589.354,
+        "new_seconds": 3479.238
+      },
+      {
+        "seed": 20603,
+        "map": "BayOPigs.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 50053,
+        "new_tick": 42329,
+        "old_seconds": 1020.164,
+        "new_seconds": 884.897
+      },
+      {
+        "seed": 20607,
+        "map": "BayOPigs.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 56097,
+        "new_tick": 71977,
+        "old_seconds": 1461.527,
+        "new_seconds": 3288.943
+      },
+      {
+        "seed": 20609,
+        "map": "BayOPigs.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 48049,
+        "new_tick": 91816,
+        "old_seconds": 821.773,
+        "new_seconds": 2683.835
+      },
+      {
+        "seed": 20617,
+        "map": "BayOPigs.mmx",
+        "old_outcome": "won",
+        "new_outcome": "wallclock",
+        "old_tick": 53022,
+        "new_tick": 75600,
+        "old_seconds": 1066.75,
+        "new_seconds": 3600.018
+      },
+      {
+        "seed": 20622,
+        "map": "BayOPigs.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 50594,
+        "new_tick": 42411,
+        "old_seconds": 1009.333,
+        "new_seconds": 869.856
+      },
+      {
+        "seed": 20638,
+        "map": "BayOPigs.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 54489,
+        "new_tick": 46411,
+        "old_seconds": 1113.95,
+        "new_seconds": 811.579
+      },
+      {
+        "seed": 20650,
+        "map": "BayOPigs.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 66353,
+        "new_tick": 63266,
+        "old_seconds": 1384.626,
+        "new_seconds": 1593.419
+      },
+      {
+        "seed": 20656,
+        "map": "BayOPigs.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 193393,
+        "new_tick": 70217,
+        "old_seconds": 3304.372,
+        "new_seconds": 2673.23
+      },
+      {
+        "seed": 20662,
+        "map": "BayOPigs.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 47320,
+        "new_tick": 49141,
+        "old_seconds": 987.074,
+        "new_seconds": 1068.445
+      },
+      {
+        "seed": 20667,
+        "map": "BayOPigs.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 53315,
+        "new_tick": 58071,
+        "old_seconds": 1095.022,
+        "new_seconds": 1332.047
+      },
+      {
+        "seed": 20668,
+        "map": "BayOPigs.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 49794,
+        "new_tick": 46075,
+        "old_seconds": 1324.505,
+        "new_seconds": 949.912
+      },
+      {
+        "seed": 20672,
+        "map": "Bermuda.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "lost",
+        "old_tick": 30283,
+        "new_tick": 26607,
+        "old_seconds": 300.487,
+        "new_seconds": 284.136
+      },
+      {
+        "seed": 20677,
+        "map": "Bermuda.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 62135,
+        "new_tick": 47320,
+        "old_seconds": 722.076,
+        "new_seconds": 550.326
+      },
+      {
+        "seed": 20679,
+        "map": "Bermuda.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 69564,
+        "new_tick": 67577,
+        "old_seconds": 1045.887,
+        "new_seconds": 978.525
+      },
+      {
+        "seed": 20688,
+        "map": "Bermuda.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "won",
+        "old_tick": 20885,
+        "new_tick": 70674,
+        "old_seconds": 202.426,
+        "new_seconds": 779.186
+      },
+      {
+        "seed": 20706,
+        "map": "Bermuda.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 88770,
+        "new_tick": 77398,
+        "old_seconds": 1310.468,
+        "new_seconds": 1207.77
+      },
+      {
+        "seed": 20711,
+        "map": "Bermuda.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "lost",
+        "old_tick": 18761,
+        "new_tick": 41698,
+        "old_seconds": 183.199,
+        "new_seconds": 470.179
+      },
+      {
+        "seed": 20715,
+        "map": "Bermuda.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "lost",
+        "old_tick": 19771,
+        "new_tick": 19892,
+        "old_seconds": 208.994,
+        "new_seconds": 181.506
+      },
+      {
+        "seed": 20741,
+        "map": "Bermuda.mmx",
+        "old_outcome": "timeout",
+        "new_outcome": "timeout",
+        "old_tick": 200000,
+        "new_tick": 200000,
+        "old_seconds": 2645.137,
+        "new_seconds": 3288.926
+      },
+      {
+        "seed": 20744,
+        "map": "Bermuda.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 44102,
+        "new_tick": 71657,
+        "old_seconds": 407.974,
+        "new_seconds": 855.709
+      },
+      {
+        "seed": 20753,
+        "map": "Bermuda.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 54996,
+        "new_tick": 56638,
+        "old_seconds": 957.613,
+        "new_seconds": 974.88
+      },
+      {
+        "seed": 20759,
+        "map": "Bermuda.mmx",
+        "old_outcome": "won",
+        "new_outcome": "lost",
+        "old_tick": 53069,
+        "new_tick": 57775,
+        "old_seconds": 919.719,
+        "new_seconds": 618.861
+      },
+      {
+        "seed": 20762,
+        "map": "Break.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 38138,
+        "new_tick": 97522,
+        "old_seconds": 688.473,
+        "new_seconds": 1642.338
+      },
+      {
+        "seed": 20764,
+        "map": "Break.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 44019,
+        "new_tick": 50014,
+        "old_seconds": 460.919,
+        "new_seconds": 662.398
+      },
+      {
+        "seed": 20772,
+        "map": "Break.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 47664,
+        "new_tick": 83209,
+        "old_seconds": 1034.09,
+        "new_seconds": 1215.634
+      },
+      {
+        "seed": 20774,
+        "map": "Break.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 74469,
+        "new_tick": 47160,
+        "old_seconds": 1405.256,
+        "new_seconds": 747.283
+      },
+      {
+        "seed": 20778,
+        "map": "Break.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 42720,
+        "new_tick": 61372,
+        "old_seconds": 483.266,
+        "new_seconds": 878.437
+      },
+      {
+        "seed": 20794,
+        "map": "Break.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 56216,
+        "new_tick": 122625,
+        "old_seconds": 653.482,
+        "new_seconds": 2174.265
+      },
+      {
+        "seed": 20815,
+        "map": "Break.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 53173,
+        "new_tick": 62430,
+        "old_seconds": 917.263,
+        "new_seconds": 1347.107
+      },
+      {
+        "seed": 20824,
+        "map": "Break.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 57525,
+        "new_tick": 52463,
+        "old_seconds": 1075.958,
+        "new_seconds": 902.48
+      },
+      {
+        "seed": 20826,
+        "map": "Break.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 71358,
+        "new_tick": 93778,
+        "old_seconds": 1323.155,
+        "new_seconds": 1887.767
+      },
+      {
+        "seed": 20833,
+        "map": "Break.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 69413,
+        "new_tick": 56317,
+        "old_seconds": 936.663,
+        "new_seconds": 936.778
+      },
+      {
+        "seed": 20843,
+        "map": "Break.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 50323,
+        "new_tick": 55727,
+        "old_seconds": 643.31,
+        "new_seconds": 1120.373
+      },
+      {
+        "seed": 20844,
+        "map": "Break.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 59359,
+        "new_tick": 59125,
+        "old_seconds": 1429.549,
+        "new_seconds": 1158.794
+      },
+      {
+        "seed": 20845,
+        "map": "Break.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 47122,
+        "new_tick": 94902,
+        "old_seconds": 897.775,
+        "new_seconds": 2561.936
+      },
+      {
+        "seed": 20859,
+        "map": "Carville.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 58365,
+        "new_tick": 43752,
+        "old_seconds": 615.053,
+        "new_seconds": 583.449
+      },
+      {
+        "seed": 20860,
+        "map": "Carville.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 74115,
+        "new_tick": 101020,
+        "old_seconds": 633.38,
+        "new_seconds": 1483.546
+      },
+      {
+        "seed": 20862,
+        "map": "Carville.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 78065,
+        "new_tick": 103235,
+        "old_seconds": 775.371,
+        "new_seconds": 1708.565
+      },
+      {
+        "seed": 20866,
+        "map": "Carville.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "won",
+        "old_tick": 42753,
+        "new_tick": 76576,
+        "old_seconds": 563.28,
+        "new_seconds": 1076.015
+      },
+      {
+        "seed": 20884,
+        "map": "Carville.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 96626,
+        "new_tick": 76072,
+        "old_seconds": 1211.089,
+        "new_seconds": 1432.405
+      },
+      {
+        "seed": 20885,
+        "map": "Carville.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 145479,
+        "new_tick": 65320,
+        "old_seconds": 1788.463,
+        "new_seconds": 1003.676
+      },
+      {
+        "seed": 20893,
+        "map": "Carville.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "lost",
+        "old_tick": 24445,
+        "new_tick": 35208,
+        "old_seconds": 298.652,
+        "new_seconds": 412.19
+      },
+      {
+        "seed": 20898,
+        "map": "Carville.mmx",
+        "old_outcome": "won",
+        "new_outcome": "timeout",
+        "old_tick": 104254,
+        "new_tick": 200000,
+        "old_seconds": 1145.444,
+        "new_seconds": 2128.347
+      },
+      {
+        "seed": 20909,
+        "map": "Carville.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 84219,
+        "new_tick": 120013,
+        "old_seconds": 906.163,
+        "new_seconds": 1768.265
+      },
+      {
+        "seed": 20924,
+        "map": "Carville.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "won",
+        "old_tick": 27397,
+        "new_tick": 105568,
+        "old_seconds": 215.253,
+        "new_seconds": 1590.269
+      },
+      {
+        "seed": 20927,
+        "map": "Carville.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 98950,
+        "new_tick": 116193,
+        "old_seconds": 1345.928,
+        "new_seconds": 1638.451
+      },
+      {
+        "seed": 20930,
+        "map": "Carville.mmx",
+        "old_outcome": "timeout",
+        "new_outcome": "lost",
+        "old_tick": 200000,
+        "new_tick": 62245,
+        "old_seconds": 1357.36,
+        "new_seconds": 792.022
+      },
+      {
+        "seed": 20966,
+        "map": "Deadman.mmx",
+        "old_outcome": "timeout",
+        "new_outcome": "won",
+        "old_tick": 200000,
+        "new_tick": 193387,
+        "old_seconds": 2082.948,
+        "new_seconds": 2306.429
+      },
+      {
+        "seed": 20969,
+        "map": "Deadman.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 81553,
+        "new_tick": 67575,
+        "old_seconds": 1131.597,
+        "new_seconds": 870.373
+      },
+      {
+        "seed": 20973,
+        "map": "Deadman.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "timeout",
+        "old_tick": 35500,
+        "new_tick": 200000,
+        "old_seconds": 224.714,
+        "new_seconds": 2071.616
+      },
+      {
+        "seed": 20988,
+        "map": "Deadman.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 68492,
+        "new_tick": 63064,
+        "old_seconds": 840.447,
+        "new_seconds": 780.845
+      },
+      {
+        "seed": 20997,
+        "map": "Deadman.mmx",
+        "old_outcome": "timeout",
+        "new_outcome": "lost",
+        "old_tick": 200000,
+        "new_tick": 36877,
+        "old_seconds": 1496.714,
+        "new_seconds": 433.768
+      },
+      {
+        "seed": 20999,
+        "map": "Deadman.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "lost",
+        "old_tick": 40598,
+        "new_tick": 26192,
+        "old_seconds": 489.011,
+        "new_seconds": 334.084
+      },
+      {
+        "seed": 21000,
+        "map": "Deadman.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "lost",
+        "old_tick": 44138,
+        "new_tick": 75786,
+        "old_seconds": 448.746,
+        "new_seconds": 970.786
+      },
+      {
+        "seed": 21004,
+        "map": "Deadman.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 104942,
+        "new_tick": 54709,
+        "old_seconds": 1197.886,
+        "new_seconds": 828.163
+      },
+      {
+        "seed": 21007,
+        "map": "Deadman.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "lost",
+        "old_tick": 66837,
+        "new_tick": 30401,
+        "old_seconds": 746.692,
+        "new_seconds": 277.942
+      },
+      {
+        "seed": 21012,
+        "map": "Deadman.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 114793,
+        "new_tick": 59164,
+        "old_seconds": 1126.024,
+        "new_seconds": 945.243
+      },
+      {
+        "seed": 21015,
+        "map": "Deadman.mmx",
+        "old_outcome": "won",
+        "new_outcome": "timeout",
+        "old_tick": 90968,
+        "new_tick": 200000,
+        "old_seconds": 1085.716,
+        "new_seconds": 2020.432
+      },
+      {
+        "seed": 21020,
+        "map": "Deadman.mmx",
+        "old_outcome": "lost",
+        "new_outcome": "timeout",
+        "old_tick": 196120,
+        "new_tick": 200000,
+        "old_seconds": 1442.645,
+        "new_seconds": 2034.815
+      },
+      {
+        "seed": 21034,
+        "map": "Death.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 54853,
+        "new_tick": 51567,
+        "old_seconds": 957.268,
+        "new_seconds": 1543.064
+      },
+      {
+        "seed": 21035,
+        "map": "Death.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 40999,
+        "new_tick": 42537,
+        "old_seconds": 500.26,
+        "new_seconds": 665.853
+      },
+      {
+        "seed": 21051,
+        "map": "Death.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 48412,
+        "new_tick": 49420,
+        "old_seconds": 841.076,
+        "new_seconds": 777.817
+      },
+      {
+        "seed": 21054,
+        "map": "Death.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 55161,
+        "new_tick": 55496,
+        "old_seconds": 789.785,
+        "new_seconds": 1038.563
+      },
+      {
+        "seed": 21065,
+        "map": "Death.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 49255,
+        "new_tick": 83602,
+        "old_seconds": 663.725,
+        "new_seconds": 1674.868
+      },
+      {
+        "seed": 21070,
+        "map": "Death.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 47340,
+        "new_tick": 45349,
+        "old_seconds": 703.856,
+        "new_seconds": 661.563
+      },
+      {
+        "seed": 21081,
+        "map": "Death.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 50169,
+        "new_tick": 47550,
+        "old_seconds": 595.881,
+        "new_seconds": 630.136
+      },
+      {
+        "seed": 21085,
+        "map": "Death.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 55471,
+        "new_tick": 58768,
+        "old_seconds": 743.059,
+        "new_seconds": 881.361
+      },
+      {
+        "seed": 21091,
+        "map": "Death.mmx",
+        "old_outcome": "won",
+        "new_outcome": "lost",
+        "old_tick": 52053,
+        "new_tick": 38358,
+        "old_seconds": 594.206,
+        "new_seconds": 593.067
+      },
+      {
+        "seed": 21092,
+        "map": "Death.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 130413,
+        "new_tick": 100868,
+        "old_seconds": 1442.804,
+        "new_seconds": 1155.83
+      },
+      {
+        "seed": 21098,
+        "map": "Death.mmx",
+        "old_outcome": "won",
+        "new_outcome": "won",
+        "old_tick": 53244,
+        "new_tick": 47351,
+        "old_seconds": 727.347,
+        "new_seconds": 691.673
+      },
+      {
+        "seed": 21099,
+        "map": "Death.mmx",
+        "old_outcome": "won",
+        "new_outcome": "lost",
+        "old_tick": 52339,
+        "new_tick": 50145,
+        "old_seconds": 753.827,
+        "new_seconds": 613.019
+      }
+    ]
+  }
+}

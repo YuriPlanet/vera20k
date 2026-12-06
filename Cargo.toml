@@ -14,7 +14,9 @@ publish = false
 # asset tools and the game binary). The core manifest sits in `src/`, so rustc
 # still names every source file `src/...`.
 [workspace]
-members = ["src", "crates/gui", "crates/wasm-ext", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic"]
+members = ["src", "crates/gui", "crates/wasm-ext", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic", "autoplay"]
+# Module SDK examples build for wasm32 in their own workspace.
+exclude = ["sdk"]
 # Plain `cargo build`/`cargo test --lib` cover both crates.
 default-members = [".", "src"]
 
@@ -134,6 +136,9 @@ tests-ui = []
 [dependencies]
 # The GPU-free engine. Its dev features follow this package's.
 vera20k-core = { path = "src" }
+# The policy crate: the client drives it through the same host as the ported
+# retail brain. Selected with VERA20K_BRAIN=v2.
+vera20k-autoplay = { path = "autoplay" }
 vera20k-gui = { path = "crates/gui" }
 # Wasm module load checks for `asset wasm-*` (RFC 0001).
 vera20k-wasm-ext = { path = "crates/wasm-ext" }

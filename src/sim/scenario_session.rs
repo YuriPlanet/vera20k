@@ -1530,6 +1530,12 @@ impl ScenarioSession {
     pub const fn game_mode(&self) -> ScenarioGameMode {
         self.game_mode
     }
+    /// The offline bot distinguishes the authored campaign from skirmish.
+    /// This is a product/scenario classification, not a gameplay-rule selector.
+    pub(crate) const fn is_stock_campaign(&self) -> bool {
+        matches!(self.game_mode, ScenarioGameMode::Campaign)
+    }
+
     /// GameMode 4's exact legacy gate for Make_Ally's live tail, kept at the
     /// session boundary instead of a second raw-mode read in its caller.
     pub(crate) const fn is_wol_game_mode(&self) -> bool {

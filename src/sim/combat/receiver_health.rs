@@ -604,3 +604,4 @@ impl BerserkState {
         true
     }
 }
+

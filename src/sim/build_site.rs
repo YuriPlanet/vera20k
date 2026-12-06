@@ -112,6 +112,33 @@ impl LiftedUnit {
         Self { id, ground_cells }
     }
 
+    /// Lift several own mobile units together: the union of the cells each
+    /// one clears on the ground plane. Kept for the assistant's blocker probe,
+    /// which asks whether a foundation fits once every named unit moves away.
+    /// `id` names the first unit; the ground-plane union clears the rest.
+    pub fn read_many(
+        substrate: &ObjectSubstrate,
+        path_grid: Option<&PathGrid>,
+        terrain: Option<&ResolvedTerrainGrid>,
+        ids: impl IntoIterator<Item = u64>,
+    ) -> Self {
+        let ids: std::collections::BTreeSet<u64> = ids.into_iter().collect();
+        let id = ids.iter().next().copied().unwrap_or(0);
+        let ground_cells = ids
+            .iter()
+            .flat_map(|&unit| {
+                unit_mark_up_raw_cleared(&substrate.entities, path_grid, terrain, unit)
+                    .into_iter()
+                    .chain(locomotor_occupation_cleared(
+                        substrate, path_grid, terrain, unit,
+                    ))
+            })
+            .filter(|&(_, layer)| layer != MovementLayer::Bridge)
+            .map(|(at, _)| at)
+            .collect();
+        Self { id, ground_cells }
+    }
+
     fn clears_ground(&self, cell: (u16, u16)) -> bool {
         self.ground_cells.contains(&cell)
     }

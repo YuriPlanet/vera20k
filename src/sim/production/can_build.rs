@@ -1587,6 +1587,22 @@ pub(crate) fn find_factory_among(
     .available_factory()
 }
 
+/// Read-only candidates for an optional primary-factory selection. Evaluate
+/// each candidate through the same native scan; never bypass Ownable, Ares,
+/// online status, build-limit or free-airfield contact admission.
+pub(crate) fn eligible_factories(
+    sim:&Simulation,rules:&RuleSet,owner:InternedId,obj:&ObjectType,
+)->Vec<u64>{
+    let Some(house)=sim.houses.get(&owner)else{return Vec::new();};
+    factory_candidates(&sim.substrate.entities,&sim.interner,rules,house).filter_map(|candidate|
+        scan_factories(
+            &sim.substrate.entities,&sim.interner,&sim.type_tech_levels,
+            sim.production(),&sim.session,&sim.debug_tools,&sim.houses,
+            &sim.trigger_runtime,&sim.ext_modules,rules,owner,
+            std::iter::once(candidate),obj,false,true,true,false,
+        ).available_factory()).collect()
+}
+
 /// One scan owner for stock5F7900 and the installed Ares10020D40 replacement.
 /// Ares CanBuild asks stop_first=true; the object-type hook asks false and
 /// retains the last eligible nonprimary, exactly as the stock route does.
@@ -1762,7 +1778,7 @@ fn scan_factories<'a>(
 /// Naval byte (`0x004480DD..0x00448102`, `0x004481D3..0x004481F2`). Raw
 /// Unit1 and UnitType40 are distinct groups although FindFactory accepts
 /// neither as the other's exact Type.
-fn same_primary_group(a: &ObjectType, b: &ObjectType) -> bool {
+pub(crate) fn same_primary_group(a: &ObjectType, b: &ObjectType) -> bool {
     a.factory_rtti() == b.factory_rtti() && a.naval == b.naval
 }
 

@@ -1415,7 +1415,6 @@ fn unit_building_click_action_with(
 /// are not `UnitRepair=`, so every retail aircraft answers NoEnter here,
 /// as this row does for a listed type too. When Ares plays, the whole
 /// row takes its own form (hook `0x417E16`, below).
-#[cfg(test)]
 pub fn entry_click_action(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
@@ -1448,6 +1447,29 @@ pub fn entry_click_action(
 }
 
 impl Simulation {
+    pub fn entry_click_action(
+        &self,
+        actor_id: u64,
+        target_id: u64,
+        base: EntryBaseAction,
+        rules: &RuleSet,
+    ) -> Option<EntryClickAction> {
+        entry_click_action(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            &self.ares_tunnels,
+            actor_id,
+            target_id,
+            base,
+            rules,
+        )
+    }
+
     pub fn entry_click_action_with(
         &self,
         control: &ControlProjection<'_>,

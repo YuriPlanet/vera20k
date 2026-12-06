@@ -213,6 +213,32 @@ pub(crate) fn enqueue_selected<'k>(
     effects: &mut FrameEffects<'_>,
     force: bool,
 ) -> Result<(), CommandRefusal> {
+    let owner = owner.into();
+    if !super::trace::enabled() {
+        return enqueue_selected_inner(sim, rules, owner, selection, effects, force);
+    }
+    // Do not intern anything for a diagnostic. Normal live owners are already
+    // interned; an unresolved owner is not attributed to a house in this trace.
+    let owner_id = sim.interner.key_id(owner);
+    let category = selection.category(rules);
+    let requested = selection.object_type(rules).map(|ty| ty.id.as_str());
+    let before = owner_id.zip(category).map_or(serde_json::Value::Null,
+        |(id, c)| super::trace::holder(sim, id, c));
+    let outcome = enqueue_selected_inner(sim, rules, owner, selection, effects, force);
+    if let Some(id) = owner_id {
+        super::trace::native(sim, id, "begin", requested, category, force, before, &outcome);
+    }
+    outcome
+}
+
+fn enqueue_selected_inner<'k>(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternKey<'k>,
+    selection: super::ProductionSelection,
+    effects: &mut FrameEffects<'_>,
+    force: bool,
+) -> Result<(), CommandRefusal> {
     let Some(obj) = selection.object_type(rules) else {
         return Err(CommandRefusal::Other);
     };
@@ -220,7 +246,7 @@ pub(crate) fn enqueue_selected<'k>(
         return Err(CommandRefusal::Other);
     };
     let type_id = obj.id.as_str();
-    let owner_id = sim.interner.intern_key(owner.into());
+    let owner_id = sim.interner.intern_key(owner);
     // HouseBegin4FA41C clears the local prediction gate before FindFactory
     // can refuse. This fact leaves the cameo request itself with its strip
     // owner. Native: tools/sidebar_oracle/pending_production.md.
@@ -398,6 +424,18 @@ pub(crate) fn enqueue_selected<'k>(
     if outcome == EnqueueOutcome::AppendRefused {
         sim.sound_events
             .emit(SimSoundEvent::ProductionRefused { owner: owner_id });
+        // The append is refused — the queue is at `[General]
+        // MaximumQueuedObjects=` or the type is at its build limit — and the
+        // caller already wrote the cameo's request record for the press.
+        // Leaving that record set draws a clock that never finishes and never
+        // clears. Native clears the request on the refused PRODUCE, and the
+        // client turns this into the same clear.
+        //
+        // The arms that refuse before the queue — no factory, a busy building
+        // line — deliberately do not clear: a brain asking for what it cannot
+        // build yet is a caller bug, and `ControlBoard`'s gate keeps it from
+        // reaching this function at all.
+        effects.clear_production_request(type_interned);
         return Err(CommandRefusal::QueueFull);
     }
     if outcome == EnqueueOutcome::Started {

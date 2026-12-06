@@ -355,6 +355,37 @@ pub(crate) fn place_production_with_overlays<'k>(
     effects: &mut FrameEffects<'_>,
 ) -> Result<(), CommandRefusal> {
     let owner = owner.into();
+    if !super::trace::enabled() {
+        return place_production_inner(sim, rules, owner, request, overlay_registry, effects);
+    }
+    let owner_id = sim.interner.key_id(owner);
+    let (category, requested) = match request {
+        ProductionPlacement::Building { type_id, .. } => {
+            let ty = sim.interner.key_object_type(type_id, rules);
+            (ty.filter(|t| t.category == ObjectCategory::Building)
+                 .map(production_category_for_object), ty.map(|t| t.id.as_str()))
+        }
+        ProductionPlacement::Mobile { category } => (Some(category), None),
+        ProductionPlacement::Selected { selection, .. } =>
+            (selection.category(rules), selection.object_type(rules).map(|t| t.id.as_str())),
+    };
+    let before = owner_id.zip(category).map_or(serde_json::Value::Null,
+        |(id, c)| super::trace::holder(sim, id, c));
+    let outcome = place_production_inner(sim, rules, owner, request, overlay_registry, effects);
+    if let Some(id) = owner_id {
+        super::trace::native(sim, id, "place", requested, category, false, before, &outcome);
+    }
+    outcome
+}
+
+fn place_production_inner<'k>(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternKey<'k>,
+    request: ProductionPlacement<'_>,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+) -> Result<(), CommandRefusal> {
     //4FB0FE..4FB191 uses the requested type only to choose a Factory slot.
     // The completed object in that slot supplies the actual placement type;
     // there is no requested-type/held-type equality test.

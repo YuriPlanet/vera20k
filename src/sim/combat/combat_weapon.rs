@@ -33,7 +33,6 @@ use super::{GarrisonSnapshot, TargetKind};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::armor::ArmorId;
-use crate::rules::locomotor_type::SpeedType;
 use crate::rules::object_type::{ObjectType, WEAPON_SLOT_SECONDARY};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
@@ -691,37 +690,7 @@ pub(crate) fn select_naval_targeting_weapon(obj: &ObjectType, target: Option<&Ta
     else {
         return -1;
     };
-    match obj.naval_targeting {
-        // Default: anything surfaced is fair game; a submerged sub is not.
-        0 => {
-            if !target_obj.underwater {
-                0
-            } else if *submerged {
-                -1
-            } else {
-                0
-            }
-        }
-        // Destroyer: depth charge against subs, deck gun otherwise.
-        1 => i32::from(target_obj.underwater),
-        // ASW: subs only.
-        2 => {
-            if target_obj.underwater {
-                0
-            } else {
-                -1
-            }
-        }
-        // Squid: punch organics and unnaturals, grab the rest.
-        3 => i32::from(target_obj.organic || target_obj.unnatural),
-        // Tanya/Boris/Ghost: C4 unless hover-naval or organic. SpeedType 3 is
-        // `Hover` per VERA's binary-ordered enum table (`0x0081DA58`).
-        4 => i32::from(target_obj.speed_type != SpeedType::Hover && !target_obj.organic),
-        // Dogs / AEGIS / flak / SAM / Chaos drone / Terror drone: never.
-        6 => -1,
-        // 5 (`break`) and every unlisted value fall out to slot 0.
-        _ => 0,
-    }
+    crate::rules::combat_capability::naval_targeting_slot(obj,target_obj,*submerged)
 }
 
 fn projectile_aa(rules: &RuleSet, weapon: &WeaponType) -> bool {

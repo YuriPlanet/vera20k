@@ -331,6 +331,7 @@ impl Factory {
             construction_order: self.insertion_seq,
             step_rate_frames: self.step_rate_frames,
             progress: self.progress,
+            balance: self.balance,
             on_hold: self.on_hold,
             suspended: self.suspended,
             object: self.object.as_ref(),
@@ -795,6 +796,25 @@ pub(super) fn object_time_to_build(
     }
 }
 
+/// Read-only marginal capacity estimate using the same native time-to-build
+/// calculation and step-rate clamp. No simulated factory or credit writes.
+pub(crate) fn extra_factory_duration(
+    sim:&crate::sim::world::Simulation,rules:&RuleSet,owner:InternedId,obj:&ObjectType,
+)->(i32,i32) {
+    let mut inputs=time_to_build_inputs(
+        &sim.interner, &sim.houses, &sim.power_states, sim.production.live_rules(),
+        rules, owner, obj,
+    );
+    let duration=|i:&TimeToBuildInputs| {
+        let time=if rules.ares_form(){ares_time_to_build(i,obj.ares_production())}
+            else{time_to_build(i)};
+        i32::from(build_step_rate(time))*i32::from(PRODUCTION_STEPS)
+    };
+    let before=duration(&inputs);
+    inputs.factory_count=inputs.factory_count.saturating_add(1);
+    (before,duration(&inputs))
+}
+
 /// Resolve [`time_to_build`]'s inputs for `owner` building `obj`: the rules
 /// and type fields, the owner's country multiplier (`0x0050C0A0`), power
 /// (House `+0x53A4`/`+0x53A8`) and factory count (`GetFactoryCount @
@@ -954,6 +974,7 @@ pub struct FactoryView<'a> {
     construction_order: u64,
     step_rate_frames: u16,
     pub progress: u16,
+    balance: i32,
     pub on_hold: bool,
     pub suspended: bool,
     pub object: Option<&'a PendingObject>,
@@ -961,6 +982,9 @@ pub struct FactoryView<'a> {
 }
 
 impl<'a> FactoryView<'a> {
+    /// Unpaid balance of the active product, not its original purchase price.
+    pub fn balance(&self) -> i32 { self.balance }
+
     pub fn construction_order(&self) -> u64 {
         self.construction_order
     }
