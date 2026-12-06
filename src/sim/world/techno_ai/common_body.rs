@@ -168,7 +168,7 @@ fn veterancy_promotion_step(
 ///
 /// The unit arm's tail after the add (`0x6FA85A..0x6FA89D`) retires the damage
 /// smoke when the object holds one; [`Simulation::retire_damage_smoke_after_self_heal`]
-/// is that owner, which [`self_heal_step`] already drives.
+/// is that owner, shared with [`house_heal_arm`] and [`self_heal_step`].
 pub(super) fn house_self_heal_step(
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -286,16 +286,13 @@ fn phobos_house_self_heal_step(
         entity.health.heal(amount);
     }
     let tail = was_damaged
-        && Simulation::self_heal_tail_applies(interner, substrate, resolved_terrain, id, rules);
-    if tail {
-        Simulation::retire_damage_smoke_after_self_heal(
+        && Simulation::retire_damage_smoke_after_self_heal(
             interner,
             substrate,
             resolved_terrain,
             id,
             rules,
         );
-    }
     // Phobos `TechnoExt::ApplyGainedSelfHeal` (`Body.Update.cpp`): a building
     // that crosses ConditionYellow (or sits below -10 leptons) calls
     // `ToggleDamagedAnims(false)` after `Mark(Change)`. VERA's renderer reads
@@ -478,7 +475,10 @@ pub(in crate::sim::world) fn house_heals(
 /// `SelfHealing.*` amount instead.
 ///
 /// The reached tail marks attached smoke done above ConditionYellow, retaining
-/// the pointer until expiry. Building+6E6 and animation slots remain unchanged.
+/// the pointer until expiry. The stock body leaves Building+6E6 and animation
+/// slots unchanged; when Phobos is on, the `0x6FA781` bugfix hook calls
+/// `ToggleDamagedAnims(false)` after this tail. Returns whether that hook
+/// applies (Phobos on, building, tail); the caller runs it.
 /// Original corpus: building_art_transition.json. After non-Greater health,
 /// virtual1C8 is Object GetHeight5F5F40, which also retires smoke below -10
 /// leptons relative to the live ground surface and explicit OnBridge offset.
@@ -489,9 +489,9 @@ pub(super) fn self_heal_step(
     resolved_terrain: &Option<ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
-) {
+) -> bool {
     let Some(entity) = substrate.entities.get(id) else {
-        return;
+        return false;
     };
     // As `rules.object(name)` answers; an id the interner never made names
     // nothing.
@@ -499,7 +499,7 @@ pub(super) fn self_heal_step(
         .try_resolve(entity.type_ref())
         .and_then(|_| interner.object_type(entity.type_ref(), rules))
     else {
-        return;
+        return false;
     };
     // Ares 3.0 1004B820 (hook 0x6FA743) adds GetSelfHealAmount (10044E80)
     // in place of the eligibility virtual and its `+1`.
@@ -526,18 +526,20 @@ pub(super) fn self_heal_step(
         )
     };
     if amount == 0 {
-        return;
+        return false;
     }
+    let is_building = entity.category() == EntityCategory::Structure;
     if let Some(entity) = substrate.entities.get_mut(id) {
         entity.health.heal(amount);
     }
-    Simulation::retire_damage_smoke_after_self_heal(
+    let tail = Simulation::retire_damage_smoke_after_self_heal(
         interner,
         substrate,
         resolved_terrain,
         id,
         rules,
     );
+    rules.phobos() && is_building && tail
 }
 
 /// `AircraftClass::AI @ 0x00414D2C..0x00414D4B`: a Target whose vt+0x54
@@ -1819,14 +1821,19 @@ pub(super) fn techno_after_acquisition(
         !quiet
     };
     if heals {
-        self_heal_step(
+        if self_heal_step(
             &sim.interner,
             &sim.session,
             &mut sim.substrate,
             &sim.map.resolved_terrain,
             id,
             rules,
-        );
+        ) {
+            // Phobos bugfix 0x6FA781, the stock `SelfHealing=yes` tail: a
+            // building that crosses ConditionYellow or keeps Height < -10
+            // gets `ToggleDamagedAnims(false)` after the stock add.
+            sim.toggle_building_damaged_anims(id, false, rules);
+        }
         if house_self_heal_step(
             &sim.interner,
             &sim.session,
@@ -1837,6 +1844,7 @@ pub(super) fn techno_after_acquisition(
             id,
             rules,
         ) {
+            // Phobos ApplyGainedSelfHeal 0x6FA793 shares the same art tail.
             sim.toggle_building_damaged_anims(id, false, rules);
         }
     }

@@ -323,16 +323,20 @@ impl Simulation {
     /// Selfheal6FA75A has an additional Object GetHeight5F5F40 arm after a
     /// non-Greater health comparison. Read retained raw Object XYZ (not the
     /// building's foundation-center coordinate), then the live terrain surface.
+    /// Returns whether the shared health/height tail applied.
     pub(crate) fn retire_damage_smoke_after_self_heal(
         interner: &StringInterner,
         substrate: &mut ObjectSubstrate,
         resolved_terrain: &Option<ResolvedTerrainGrid>,
         stable_id: u64,
         rules: &RuleSet,
-    ) {
-        if Self::self_heal_tail_applies(interner, substrate, resolved_terrain, stable_id, rules) {
+    ) -> bool {
+        let tail =
+            Self::self_heal_tail_applies(interner, substrate, resolved_terrain, stable_id, rules);
+        if tail {
             substrate.retire_attached_damage_smoke(stable_id);
         }
+        tail
     }
 
     /// The `wasDamaged && (Health% > ConditionYellow || GetHeight() < -10)`

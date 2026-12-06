@@ -96,8 +96,11 @@ diesen einen Puls; VERA macht dasselbe, wenn `RuleSet::phobos()` an ist.
 
 ## Pips
 
-Der Selbstheilungs-Pip wird nur gezeichnet, wenn die gezählten Beitragenden des
-Empfängers größer als null sind. Die Pip-Prüfung wendet das Limit **nicht** an:
+Der Selbstheilungs-Pip wird gezeichnet, wenn der Empfänger oder ein
+zugelassenes beitragendes Haus einen **positiven** Zähler hat (Phobos'
+`hasSelfHeal`), nicht wenn die vorzeichenbehaftete Summe größer als null ist.
+Ein negativer Beitragender kann daher einen positiven Empfänger oder
+Verbündeten nicht verbergen. Die Pip-Prüfung wendet das Limit **nicht** an:
 Ein begrenzter Empfänger mit einem beitragenden Gebäude zeigt den Pip weiterhin.
 Zuerst gilt die Passive-Prüfung.
 
@@ -133,6 +136,10 @@ Zeichenzustand.
   Offsets und den Destination-Halving-Selektor.
 - `Ext/Techno/Hooks.cpp:146` hakt `0x6FA793` und setzt bei `0x6FA941` fort,
   wodurch beide ursprünglichen `TechnoClass::AI_Update`-Arme ersetzt werden.
+- `Misc/Hooks.BugFixes.cpp:500` hakt `0x6FA781`, den ursprünglichen
+  `SelfHealing=yes`-Abschluss pro Objekt, und ruft `Mark(Change)` sowie
+  `ToggleDamagedAnims(false)` für ein Gebäude auf, das ihn erreicht; es gibt
+  keine Vorher-beschädigt-Prüfung.
 - `Ext/Techno/Hooks.Pips.cpp`, `TechnoClass_DrawPips_SelfHealGain`, hakt
   `0x70A4FB` und setzt bei `0x70A6C0` fort; der Pip wird vor den
   ursprünglichen Pips gezeichnet.
@@ -150,9 +157,10 @@ Zeichenzustand.
 - `rules/object_type/queries.rs` — `self_heal_gain_type()`, das den expliziten
   Wert oder den Klassen-/`Organic`-Standard auflöst.
 - `sim/self_heal.rs` — `gain_arm`, die gemeinsame Beitragenden-Suche, die
-  Passive-Prüfung, Feldzug-/Verbündeten-Teilen und das Limit.
-- `sim/world/techno_ai/common_body.rs` — der Phobos-Puls und der ursprüngliche
-  Zwei-Arm-Fallback.
+  Positiv-Prüfung pro Haus für den Pip, die Passive-Prüfung,
+  Feldzug-/Verbündeten-Teilen und das Limit.
+- `sim/world/techno_ai/common_body.rs` — der Phobos-Puls, der ursprüngliche
+  Zwei-Arm-Fallback und beide Gebäude-Art-Rückgabepfade.
 - `sim/particles/spawn.rs` — `self_heal_tail_applies`, gemeinsam genutzt vom
   Rauchabschluss und vom Gebäude-Art-Abschluss.
 - `sim/building_art.rs` — `toggle_building_damaged_anims`, der explizite
@@ -165,12 +173,20 @@ Zeichenzustand.
 ## Gebäude-Art-Abschluss
 
 Der Heilungsabschluss beendet den Schadensrauch über den bestehenden
-VERA-Zuständigen. Phobos ruft zusätzlich `Mark(Change)` und
-`ToggleDamagedAnims(false)` für ein Gebäude auf, dessen Selbstheilung zuvor
-beschädigt war und nun `Health% > ConditionYellow` oder `GetHeight() < -10`
-erreicht. VERA ruft nach dem Puls `toggle_building_damaged_anims(false)` auf dem
+VERA-Zuständigen. Zwei Phobos-Gebäude-Art-Abschlüsse teilen diese
+Gesundheits-/Höhenprüfung:
+
+- `TechnoExt::ApplyGainedSelfHeal` schaltet nur ein Gebäude um, das vor dem Puls
+  beschädigt war und nun `Health% > ConditionYellow` oder
+  `GetHeight() < -10` erreicht.
+- Der Bugfix-Hook `0x6FA781` schaltet jedes ursprüngliche
+  `SelfHealing=yes`-Gebäude um, das den Abschluss pro Objekt erreicht; er hat
+  keine Vorher-beschädigt-Prüfung, wie der Hook.
+
+VERA ruft nach beiden Pulsen `toggle_building_damaged_anims(false)` auf dem
 `0x00451EE0`-Zuständigen auf; dadurch wird ein belegter Beschädigungsarm auch
 dann durch die normale Animation ersetzt, wenn der Höhenarm die Gesundheitsanzeige
 im beschädigten Bereich lässt. Der Renderer liest `building_art` in jedem Frame,
 daher braucht das native `Mark(Change)` keine eigene VERA-Operation. Der frühere
-Gebäude-Art-Rest ist geschlossen.
+`ApplyGainedSelfHeal`-Rest ist geschlossen, und der ursprüngliche
+`SelfHealing=yes`-Pfad ist ebenfalls abgedeckt.

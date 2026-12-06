@@ -114,21 +114,13 @@ fn phobos_scene(general_extra: &str) -> (Simulation, RuleSet, InternedId) {
 
 /// A Phobos building whose `ActiveAnim` and `ActiveAnimDamaged` are real bound
 /// anims, so the `ToggleDamagedAnims` arm can be observed through slot 3.
-fn phobos_building_art_rules(condition_yellow: &str, amount: i32) -> RuleSet {
-    let art_ini = IniFile::from_str(
-        "[B]\nActiveAnim=N\nActiveAnimDamaged=D\n\
-         [N]\nLoopCount=-1\nRate=150\n[D]\nLoopCount=-1\nRate=150\n",
-    );
+const BUILDING_ART_INI: &str = "[B]\nActiveAnim=N\nActiveAnimDamaged=D\n\
+     [N]\nLoopCount=-1\nRate=150\n[D]\nLoopCount=-1\nRate=150\n";
+
+fn building_art_rules(ini: &str) -> RuleSet {
+    let art_ini = IniFile::from_str(BUILDING_ART_INI);
     let mut rules = RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
-        &IniFile::from_str(&format!(
-            "[General]\nPhobos=yes\n\
-             SelfHealUnitFrames=1\nSelfHealUnitAmount={amount}\n\
-             [AudioVisual]\nConditionYellow={condition_yellow}\n\
-             [BuildingTypes]\n0=B\n\
-             [B]\nStrength=100\nCost=1000\nFoundation=1x1\n\
-             SelfHealGainType=units\nUnitsGainSelfHeal=1\n\
-             [Animations]\n0=N\n1=D\n"
-        )),
+        &IniFile::from_str(ini),
         &art_ini,
         &[],
     )
@@ -143,21 +135,36 @@ fn phobos_building_art_rules(condition_yellow: &str, amount: i32) -> RuleSet {
     rules
 }
 
+fn phobos_building_art_rules(condition_yellow: &str, amount: i32) -> RuleSet {
+    building_art_rules(&format!(
+        "[General]\nPhobos=yes\n\
+         SelfHealUnitFrames=1\nSelfHealUnitAmount={amount}\n\
+         [AudioVisual]\nConditionYellow={condition_yellow}\n\
+         [BuildingTypes]\n0=B\n\
+         [B]\nStrength=100\nCost=1000\nFoundation=1x1\n\
+         SelfHealGainType=units\nUnitsGainSelfHeal=1\n\
+         [Animations]\n0=N\n1=D\n"
+    ))
+}
+
+/// A stock `SelfHealing=yes` building: no house gain key and no
+/// `SelfHealGainType`, so only `self_heal_step`'s +1 pulse reaches it.
+fn stock_self_healing_building_art_rules(condition_yellow: &str) -> RuleSet {
+    building_art_rules(&format!(
+        "[General]\nPhobos=yes\nRepairRate=1\n\
+         [AudioVisual]\nConditionYellow={condition_yellow}\n\
+         [BuildingTypes]\n0=B\n\
+         [B]\nStrength=100\nCost=1000\nFoundation=1x1\nSelfHealing=yes\n\
+         [Animations]\n0=N\n1=D\n"
+    ))
+}
+
 fn run_heal(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
-    let refresh_building_art = house_self_heal_step(
-        &sim.interner,
-        &sim.session,
-        &mut sim.substrate,
-        &sim.houses,
-        &sim.house_alliances,
-        &sim.map.resolved_terrain,
-        id,
-        rules,
-    );
-    if refresh_building_art {
-        sim.toggle_building_damaged_anims(id, false, rules);
-    }
-    refresh_building_art
+    sim.object_ai_visit_one(id, Some(rules), &mut ObjectAiCtx::default());
+    let Some(entity) = sim.entities().get(id) else {
+        return false;
+    };
+    !entity.building_art.damage_state_active()
 }
 
 fn self_heal_contributors(
@@ -391,6 +398,48 @@ fn phobos_self_heal_forces_normal_art_below_minus_ten_in_the_band() {
             .building_art
             .damage_state_active(),
         "the height arm cleared the damage art without a health crossing"
+    );
+}
+
+/// Phobos `Hooks.BugFixes.cpp:500` hooks the stock `SelfHealing=yes` tail at
+/// `0x6FA781` and calls `ToggleDamagedAnims(false)` without a pre-heal damage
+/// gate. This exercises the stock +1 through the production AI path.
+#[test]
+fn phobos_stock_self_healing_building_clears_damaged_anims_through_production_ai() {
+    let (mut sim, rules, _) = scene_with(stock_self_healing_building_art_rules(".50"));
+    let building = spawn(&mut sim, &rules, "B");
+    sim.set_building_anim_slot(building, 3, false, false, 0, &rules)
+        .expect("the ActiveAnim slot is bound");
+    sim.substrate
+        .entities
+        .get_mut(building)
+        .unwrap()
+        .health
+        .set_for_test(50);
+    sim.refresh_building_damage_state(building, &rules);
+    assert!(
+        sim.entities()
+            .get(building)
+            .unwrap()
+            .building_art
+            .damage_state_active()
+    );
+
+    sim.session.set_binary_frame_for_test(0);
+    sim.object_ai_visit_one(building, Some(&rules), &mut ObjectAiCtx::default());
+
+    assert_eq!(
+        sim.entities().get(building).unwrap().health.current(),
+        51,
+        "the stock SelfHealing=yes arm adds one"
+    );
+    assert!(
+        !sim.entities()
+            .get(building)
+            .unwrap()
+            .building_art
+            .damage_state_active(),
+        "the stock tail crossed ConditionYellow and the Phobos hook cleared the art"
     );
 }
 
@@ -796,6 +845,63 @@ fn phobos_sharing_is_directional_and_gated() {
         self_heal_contributors(&sim, owner, SelfHealArm::Infantry, &rules),
         3,
         "a non-player-controlled ally contributes through the ally arm"
+    );
+}
+
+/// Phobos' `hasSelfHeal` tests each house for a value `> 0`; it does not ask
+/// whether the signed sum is positive. A negative contributor must not hide a
+/// positive owner or ally from the pip.
+#[test]
+fn phobos_pip_uses_any_positive_house_not_the_signed_sum() {
+    use crate::sim::self_heal::{SelfHealArm, has_positive_contributor};
+    use std::collections::BTreeSet;
+
+    let (mut sim, mut rules, owner) = phobos_scene("");
+    let ally = sim.interner.intern("Allied");
+    sim.houses
+        .register(HouseState::new(ally, 1, None, false, 0, 10));
+    sim.house_alliances_mut_for_test()
+        .insert("ALLIED".to_owned(), BTreeSet::from(["SOVIET".to_owned()]));
+    rules.general.gain_self_heal_from_allies = true;
+
+    sim.houses.get_mut(&owner).unwrap().grant_self_heal(1, 0);
+    sim.houses.get_mut(&ally).unwrap().grant_self_heal(-2, 0);
+    assert_eq!(
+        self_heal_contributors(&sim, owner, SelfHealArm::Infantry, &rules),
+        -1,
+        "the signed sum is negative"
+    );
+    assert!(
+        has_positive_contributor(
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &sim.house_alliances,
+            owner,
+            SelfHealArm::Infantry,
+            &rules,
+        ),
+        "the owner's positive counter still draws the pip"
+    );
+
+    sim.houses.get_mut(&owner).unwrap().grant_self_heal(-3, 0);
+    sim.houses.get_mut(&ally).unwrap().grant_self_heal(5, 0);
+    assert_eq!(
+        self_heal_contributors(&sim, owner, SelfHealArm::Infantry, &rules),
+        1,
+        "the signed sum is positive because of the ally"
+    );
+    assert!(
+        has_positive_contributor(
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &sim.house_alliances,
+            owner,
+            SelfHealArm::Infantry,
+            &rules,
+        ),
+        "the ally's positive counter still draws the pip"
     );
 }
 

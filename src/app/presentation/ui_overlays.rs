@@ -25,7 +25,7 @@ use crate::render::bit_font::BitFont;
 use crate::rules::house_colors::{HouseColorRamps, NO_REMAP};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::{DriveCoord, Position};
-use crate::sim::self_heal::{SelfHealArm, contributor_count, gain_arm};
+use crate::sim::self_heal::{SelfHealArm, gain_arm, has_positive_contributor};
 use crate::ui::main_menu_dialogs::options::HealthBarMode;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1644,7 +1644,7 @@ fn phobos_self_heal_marker(
     building_edge: Option<(i32, i32)>,
 ) -> Option<(usize, (f32, f32), u8)> {
     let arm = gain_arm(object)?;
-    let count = contributor_count(
+    if !has_positive_contributor(
         sim.interner(),
         sim.session(),
         sim.houses(),
@@ -1652,9 +1652,7 @@ fn phobos_self_heal_marker(
         entity.owner(),
         arm,
         rules,
-        None,
-    );
-    if count <= 0 {
+    ) {
         return None;
     }
     let (frame, point) = phobos_self_heal_placement(
