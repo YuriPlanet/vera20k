@@ -1340,6 +1340,7 @@ impl Simulation {
             warhead,
             true,
             origin,
+            None,
             pings,
         );
         effects.bridge_state_changed |=

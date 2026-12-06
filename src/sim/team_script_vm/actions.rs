@@ -2196,7 +2196,22 @@ pub(super) fn patrol_scan_due(
     team_id: u64,
     rules: &RuleSet,
 ) -> Option<bool> {
-    let period = rules.general.patrol_scan_frames();
+    patrol_scan_due_in(
+        rules.general.patrol_scan_frames(),
+        scan_batch_slot,
+        binary_frame,
+        team_id,
+    )
+}
+
+/// [`patrol_scan_due`] with the period `ftol([AI] PatrolScan= * 900)`
+/// already found, for a walk over every team.
+pub(super) fn patrol_scan_due_in(
+    period: i32,
+    scan_batch_slot: &Option<ScanBatch>,
+    binary_frame: u32,
+    team_id: u64,
+) -> Option<bool> {
     let frame = binary_frame as i32;
     let Some(turns) = team_update_period(scan_batch_slot) else {
         return frame.checked_rem(period).map(|remainder| remainder == 0);

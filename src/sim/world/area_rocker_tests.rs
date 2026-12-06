@@ -495,6 +495,7 @@ impl AreaScene {
                 warhead,
                 true,
                 origin,
+                None,
                 &mut Vec::new(),
             );
         } else {

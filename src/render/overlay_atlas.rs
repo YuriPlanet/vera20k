@@ -429,7 +429,7 @@ pub struct OverlayAtlas {
 impl OverlayAtlas {
     /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): whether the
     /// overlay, smudge and terrain object draws read the atlas's HD twin this
-    /// frame (`on`: the camera zooms in with HD art on,
+    /// frame (`on`: the camera is at 100% or zoomed in with HD art on,
     /// `render::hd_art::bind_hd_twins`). The page's `texture.bind_group` then
     /// is the twin's RGBA HD binding (`BatchRenderer::create_picture_hd_binding`
     /// with this page's index plane), which `sprite_source.wgsl` samples as
