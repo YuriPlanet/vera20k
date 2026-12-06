@@ -828,42 +828,68 @@ pub(super) fn defer_path_search_in(
     {
         return false;
     }
-    let request = match (request, batch.left_out_code2.get(&id)) {
-        (WaitingRequest::Code2Ladder { .. }, Some(&urgency)) => {
-            WaitingRequest::Code2Ladder { urgency }
-        }
-        (WaitingRequest::NoQueue, _) => batch
-            .left_out_recursions
-            .get(&id)
-            .copied()
-            .unwrap_or(request),
-        _ => request,
-    };
+    let request = batch.registered_request(id, request);
     batch.pending.push((id, request));
     true
 }
 
+impl PathBatch {
+    /// The request `id`'s `request` registers as: a code-2 re-path the last
+    /// pass left out keeps the urgency it had, and a no-queue request of a
+    /// Foot whose recursion it left out registers as that recursion. Asking
+    /// again with the answer gives the same answer.
+    fn registered_request(&self, id: u64, request: WaitingRequest) -> WaitingRequest {
+        match (request, self.left_out_code2.get(&id)) {
+            (WaitingRequest::Code2Ladder { .. }, Some(&urgency)) => {
+                WaitingRequest::Code2Ladder { urgency }
+            }
+            (WaitingRequest::NoQueue, _) => self
+                .left_out_recursions
+                .get(&id)
+                .copied()
+                .unwrap_or(request),
+            _ => request,
+        }
+    }
+}
+
 /// Read-only check matching [`Simulation::defer_path_search`] for parallel
-/// movement workers: true iff registering `(id, request)` will defer into
-/// `path_batch.pending` rather than taking a ready answer or running inline.
-pub(super) fn would_defer_path_search(
+/// movement workers: the request registering `(id, request)` pushes to
+/// `path_batch.pending`, or none when it would take a ready answer or run
+/// inline instead. The serial commit pushes it with
+/// [`register_deferred_path_search`].
+pub(super) fn deferred_path_request(
     path_batch: Option<&PathBatch>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlay_grid: Option<&OverlayGrid>,
     entity: &GameEntity,
     id: u64,
     request: WaitingRequest,
-) -> bool {
+) -> Option<WaitingRequest> {
     if overlay_grid.is_none() || resolved_terrain.is_none() {
-        return false;
+        return None;
     }
-    let Some(batch) = path_batch else {
-        return false;
-    };
+    let batch = path_batch?;
     if batch.ready.get(&id).is_some_and(|slot| !slot.claimed) {
-        return false;
+        return None;
     }
-    !heads_for_own_cell(entity, request, resolved_terrain)
+    (!heads_for_own_cell(entity, request, resolved_terrain))
+        .then(|| batch.registered_request(id, request))
+}
+
+/// Push a request [`deferred_path_request`] answered, as
+/// [`defer_path_search_in`] would have: within one movement pass only
+/// `id`'s own commit claims its ready answer, the left-out maps change only
+/// when the pass starts, and nothing a commit writes before the push is read
+/// by [`heads_for_own_cell`].
+pub(super) fn register_deferred_path_search(
+    path_batch: &mut Option<PathBatch>,
+    id: u64,
+    request: WaitingRequest,
+) {
+    if let Some(batch) = path_batch.as_mut() {
+        batch.pending.push((id, request));
+    }
 }
 
 /// The recursion whose answer `id`'s next request this frame takes, if
