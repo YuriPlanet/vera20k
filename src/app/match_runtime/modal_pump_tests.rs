@@ -1,6 +1,6 @@
 use super::{
-    SessionMode, audio_pump_follows_main_tick, resolve_score_rows, score_title_key,
-    should_record_replay_tick, wall_clock_service_admission,
+    SessionMode, audio_pump_follows_main_tick, movie_owns_the_audio_pump, resolve_score_rows,
+    score_title_key, should_record_replay_tick, wall_clock_service_admission,
 };
 
 fn lend_plain_frame(host: &mut crate::app::match_runtime::sim_host::SimHost) {
@@ -165,6 +165,31 @@ fn offline_matches_leave_the_audio_pump_to_main_tick() {
         true,
         true
     ));
+}
+
+#[test]
+fn a_clip_that_outlived_its_screen_does_not_own_the_audio_pump() {
+    use crate::ui::game_screen::GameScreen;
+    // Play_Movie 0x005BED40's Bink loop 0x00432C70 never reaches
+    // Network_ServiceLoop, so a clip on the shell's screen keeps the pump to
+    // itself — including the campaign clip the shell shows over a world.
+    for screen in [
+        GameScreen::MainMenu,
+        GameScreen::Loading,
+        GameScreen::MissionResult {
+            title: String::new(),
+            detail: String::new(),
+        },
+    ] {
+        let label = format!("{screen:?}");
+        assert!(movie_owns_the_audio_pump(true, &screen), "{label}");
+    }
+    // The quickplay shortcut loads a match under Init_Game's logo, which the
+    // shell would have finished first: the match's own pump serves the sound
+    // arbiter again, or every sound event of the match is never started.
+    assert!(!movie_owns_the_audio_pump(true, &GameScreen::InGame));
+    // No clip at all never owns it.
+    assert!(!movie_owns_the_audio_pump(false, &GameScreen::MainMenu));
 }
 
 #[test]

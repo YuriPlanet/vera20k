@@ -1459,6 +1459,19 @@ fn play_startup_personal_rules(
 pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     // Retiring the Radar FIFO can record an outgoing scenario service.
     crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
+    // gamemd reaches Play_Movie only from the shell, whose own Bink loop ends
+    // the clip before any caller can start a match, so a scenario load never
+    // runs behind a playing movie. VERA's quickplay shortcut loads one while
+    // `Init_Game`'s logo (`0x0052C5E2`) still owns the screen; an orphaned clip
+    // keeps the movie audio hold, the sound-event suspension (`0x005BEE3E`)
+    // and the audio pump's movie gate, which then silences every sound event
+    // for the whole match.
+    if state.movie_player.finish().is_some() {
+        log::info!("Scenario load retired the full-screen movie");
+        state
+            .audio
+            .retire_movie_audio(crate::app::match_runtime::frame_pacer::wall_clock_ms());
+    }
     if matches!(
         request.startup(),
         LoadingStartup::Replay { .. } | LoadingStartup::AuthoredCampaignReplay { .. }
