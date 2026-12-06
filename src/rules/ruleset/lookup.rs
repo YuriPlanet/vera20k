@@ -1394,12 +1394,14 @@ impl RuleSet {
 
     /// Whether a wave (sonic) damages a wall only with a `Wall=yes`
     /// warhead, as Ares's `WaveClass_DamageCell_Wall` (`1005D7A0`, hook
-    /// `0x75F46E`): when Ares plays, or under
-    /// [`Self::fixes_original_bugs`]. Natively `WaveClass::DamageCell` damages
-    /// the wall without asking `Wall=`, unlike every other damage path.
+    /// `0x75F46E`): when Ares plays, not under [`Self::fixes_original_bugs`].
+    /// Natively `WaveClass::DamageArea` (`0x0075F330`) damages the wall at
+    /// `0x0075F46E` without asking `Wall=`, unlike every other damage path; retail's only sonic weapon is
+    /// the Dolphin's, whose wave damages everything along its path, allies
+    /// included, so breaking walls fits it and is left as players know it.
     #[inline]
     pub fn wave_wall_needs_wall_warhead(&self) -> bool {
-        self.ares || self.fixes_original_bugs()
+        self.ares
     }
 
     /// Whether gas and fire particles name their system's Techno owner as

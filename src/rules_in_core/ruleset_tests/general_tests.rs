@@ -739,7 +739,6 @@ fn fix_original_bugs_turns_on_ares_ports() {
         ("0x718871", RuleSet::chrono_floats_amphibious),
         ("0x455E4C", RuleSet::repair_seek_takes_only_roger),
         ("0x51F716", RuleSet::undeploy_resumes_promptly),
-        ("0x75F46E", RuleSet::wave_wall_needs_wall_warhead),
     ];
     let in_ares_form: &[(&str, Predicate)] = &[
         ("0x44A8A2", RuleSet::marks_sold_building_survivors_out),
@@ -766,6 +765,13 @@ fn fix_original_bugs_turns_on_ares_ports() {
                 for (hook, predicate) in in_ares_form {
                     assert_eq!(predicate(&rules), form || fix, "{hook} {fix} {ares} {form}");
                 }
+                // 0x75F46E stays Ares's own: the switch leaves the Dolphin's
+                // wave breaking walls, as the original does.
+                assert_eq!(
+                    rules.wave_wall_needs_wall_warhead(),
+                    ares,
+                    "0x75F46E {fix} {ares} {form}"
+                );
             }
         }
     }

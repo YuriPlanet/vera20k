@@ -475,17 +475,23 @@ fn wave_shared_damage_passes_a_unit_inside_its_war_factory() {
 
 #[test]
 fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll() {
-    wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll_with(false);
+    wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll_with(false, false);
 }
 
-/// Fix Original Gameplay Bugs leaves the wall to a `Wall=yes` warhead
-/// without Ares: no wall roll.
+/// Fix Original Gameplay Bugs leaves Ares's `0x75F46E` out: a wave still
+/// rolls for a wall under a non-`Wall=` warhead, as the original does.
 #[test]
-fn fix_original_bugs_wave_tail_skips_the_wall_roll_of_a_non_wall_warhead() {
-    wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll_with(true);
+fn fix_original_bugs_wave_tail_keeps_the_wall_roll_of_a_non_wall_warhead() {
+    wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll_with(true, false);
 }
 
-fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll_with(fix: bool) {
+/// Ares leaves the wall to a `Wall=yes` warhead: no wall roll.
+#[test]
+fn ares_wave_tail_skips_the_wall_roll_of_a_non_wall_warhead() {
+    wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll_with(false, true);
+}
+
+fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll_with(fix: bool, ares: bool) {
     let ini = crate::rules::ini_parser::IniFile::from_str(
         "[CombatDamage]\nCollapseChance=0\n\
          [InfantryTypes]\n\
@@ -499,6 +505,7 @@ fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll_with(fix: boo
     );
     let mut rules = crate::rules::ruleset::RuleSet::from_ini(&ini).expect("wall+cliff rules");
     rules.general.fix_original_bugs = fix;
+    rules.set_ares_for_test(ares);
     let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, None);
     let mut sim = Simulation::new();
     let firer_id = sim.substrate.allocate_stable_id();
@@ -543,6 +550,10 @@ fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll_with(fix: boo
         ProjectileCoord::new(0, 0, 0),
         ProjectileCoord::new(4 * 256, 256, 50),
     );
+    if ares {
+        // CreateWave registers the firing weapon, so the wave runs Ares's order.
+        wave = wave.with_ares_weapon(sim.interner.intern("SONIC"));
+    }
     wave.set_active_geometry_for_test(false);
     wave.set_decaying_for_test(true);
     wave.set_fade_in_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
@@ -563,7 +574,8 @@ fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll_with(fix: boo
     let mut expected = sim.scenario_rng.clone();
     // Ares WaveClass_DamageCell_Wall (1005D7A0, hook 0x75F46E) leaves the
     // wall to a `Wall=yes` warhead; WH is not one, so no wall roll.
-    if !rules.wave_wall_needs_wall_warhead() {
+    assert_eq!(rules.wave_wall_needs_wall_warhead(), ares);
+    if !ares {
         let _wall_roll = expected.next_range_u32_inclusive(0, 100);
     }
     let _cliff_chance_roll = expected.next_range_u32_inclusive(0, 99);
