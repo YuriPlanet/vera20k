@@ -329,7 +329,10 @@ fn captured_stock_bio_reactor_retains_absorber_cargo_without_publishing_occupant
     // GetOccupantCount4581F0 and Threat708B40 read Building+694, not Cargo.
     // ChangeOwner701701..701780 publishes that value to the new enemy map.
     assert_eq!(scene.threat(reactor), 0, "absorber Cargo is not a garrison");
-    assert_eq!(scene.actor(reactor).cached_spatial_threat(), Some(0));
+    assert_eq!(
+        scene.0.simulation.entities().cached_spatial_threat(reactor),
+        Some(0)
+    );
     let sim = &scene.0.simulation;
     assert_eq!(
         house_threat_at_cell(

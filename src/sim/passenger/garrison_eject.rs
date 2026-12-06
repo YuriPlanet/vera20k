@@ -908,9 +908,7 @@ pub(crate) mod tests {
             assert!(
                 sim.substrate
                     .entities
-                    .get(building_id)
-                    .unwrap()
-                    .cached_spatial_threat()
+                    .cached_spatial_threat(building_id)
                     .is_some()
             );
         }

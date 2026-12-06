@@ -278,6 +278,7 @@ pub(crate) fn retaliation_weapon_index(
 pub(crate) fn should_retaliate(
     occupancy: &crate::sim::occupancy::OccupancyGrid,
     entity_store: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     string_interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -358,6 +359,7 @@ pub(crate) fn should_retaliate(
     let mut subject = super::fire_error_world::FireSubject {
         occupancy,
         entities: entity_store,
+        bombs,
         voxel_anims,
         interner: string_interner,
         terrain_objects,

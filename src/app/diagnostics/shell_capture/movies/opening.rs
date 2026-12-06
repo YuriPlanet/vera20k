@@ -238,10 +238,13 @@ impl OpeningCapture {
             && match self.target {
                 OpeningTarget::Locked => locked,
                 OpeningTarget::CameraPan => mid_pan(&view),
-                OpeningTarget::Flash => sim
-                    .entities()
-                    .iter_sorted()
-                    .any(|(_, entity)| entity.is_active() && entity.flashing.flashed()),
+                OpeningTarget::Flash => sim.entities().iter_sorted().any(|(id, entity)| {
+                    entity.is_active()
+                        && sim
+                            .entities()
+                            .flashing(id)
+                            .is_some_and(|flashing| flashing.flashed())
+                }),
                 OpeningTarget::Arrows => sim.anims().any(|(_, anim)| anim.no_effects()),
                 OpeningTarget::Unlocked | OpeningTarget::RealtimeUnlocked => {
                     self.saw_unlock && !locked
@@ -1372,7 +1375,10 @@ fn opening_observation(
                 "owner": sim.interner().resolve(entity.owner()),
                 "cell": [entity.position.rx(), entity.position.ry()],
                 "health": entity.health.current(),
-                "estimated_health": entity.estimated_health.get(),
+                "estimated_health": sim
+                    .entities()
+                    .estimated_health(entity.stable_id())
+                    .map_or(0, |h| h.get()),
                 "sampled_power_health": entity.building_power_health_sample(),
                 "damaged_mode": entity.building_art.damage_state_active(),
                 "damage_smoke_system": entity.seldom.damage_smoke_system_id,
@@ -1391,7 +1397,11 @@ fn opening_observation(
                 })),
             }));
         }
-        if entity.flashing.flashed() {
+        if sim
+            .entities()
+            .flashing(entity.stable_id())
+            .is_some_and(|flashing| flashing.flashed())
+        {
             let cell = (entity.position.rx(), entity.position.ry());
             flashing.push(json!({"id": entity.stable_id(), "type": name,
                 "cell": cell, "cell_shrouded": cell_shrouded(cell)}));

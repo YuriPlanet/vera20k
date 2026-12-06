@@ -195,13 +195,15 @@ impl App {
         crate::app::lan_service::return_transport(&mut state.frontend, &mut state.match_state);
         // Persist the deterministic diagnostic log before leaving the scenario.
         // Runtime and presentation resources remain retained in the shell.
-        crate::app::match_runtime::sim_tick::flush_replay_log(state);
+        let _ = crate::app::match_runtime::sim_tick::flush_replay_log(state);
         state.match_state.frame_stopped = false;
-        Self::capture_returned_multiplayer_scenario(
-            &mut state.frontend,
-            &state.match_state.sim_runtime,
-        );
-        Self::persist_returned_session_toggles(&mut state.frontend, &state.match_state);
+        if !state.match_state.match_diagnostics.is_replay_playback() {
+            Self::capture_returned_multiplayer_scenario(
+                &mut state.frontend,
+                &state.match_state.sim_runtime,
+            );
+            Self::persist_returned_session_toggles(&mut state.frontend, &state.match_state);
+        }
         state.match_state.startup.clear();
         state.match_state.scenario_elapsed_clock.reset();
         state.audio.stop_theme();
@@ -214,8 +216,6 @@ impl App {
         state.match_state.match_audio.reset_for_new_match();
         state.match_state.input.zoom_level = 1.0;
         state.match_state.input.zoom_target = 1.0;
-        // The next match starts at HD art's zoom again (`render::hd_switch`).
-        state.renderer.hd_art_zoom.ease_next_match();
     }
 
     /// Start_Scenario's inputs for the installed campaign mission again
@@ -1388,6 +1388,12 @@ impl App {
                 detail,
                 model,
             } => {
+                let replay = crate::app::match_runtime::sim_tick::offers_result_replay(
+                    state.external_launch.is_external(),
+                    &state.match_state.match_diagnostics,
+                )
+                .then(|| crate::app::match_runtime::sim_tick::flush_replay_log(state))
+                .flatten();
                 Self::open_score_page(
                     &state.renderer,
                     &mut state.shell_art,
@@ -1400,6 +1406,7 @@ impl App {
                     title,
                     detail,
                 );
+                state.frontend.replays.record_result(replay);
             }
             ScenarioExitDestination::CampaignScore {
                 title,

@@ -373,7 +373,7 @@ fn attached_firepower_parent_hit_scan_hp_and_restore_share_effective_owner() {
     assert_eq!(estimate, 25, "first-hit native damage/estimate golden");
     sim.assign_target_represented(firer, None, &rules, &mut FrameEffects::empty())
         .unwrap();
-    let estimated_before = sim.entities().get(dummy).unwrap().estimated_health.get();
+    let estimated_before = sim.entities().estimated_health(dummy).unwrap().get();
     assert!(crate::sim::world::retaliate_and_scan(
         &mut sim,
         firer,
@@ -383,7 +383,7 @@ fn attached_firepower_parent_hit_scan_hp_and_restore_share_effective_owner() {
         None
     ));
     assert_eq!(
-        sim.entities().get(dummy).unwrap().estimated_health.get(),
+        sim.entities().estimated_health(dummy).unwrap().get(),
         estimated_before - estimate
     );
     let hp = sim.entities().get(dummy).unwrap().health.current();

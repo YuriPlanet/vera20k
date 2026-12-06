@@ -6,7 +6,7 @@ lang: zh-CN
 
 # vera20k-gui：保留式界面库（现状）
 
-本文描述 `gui/`（crate `vera20k-gui`）当前实际提供的 API 与行为。设计草案（v6）见 `docs/en/gui-library-api.md`；本文记录其已实现部分与实际差异，草案中尚未实现的部分列在 §9。
+本文描述 `crates/gui/`（crate `vera20k-gui`）当前实际提供的 API 与行为。设计草案（v6）见 `docs/en/gui-library-api.md`；本文记录其已实现部分与实际差异，草案中尚未实现的部分列在 §9。
 
 库只负责节点树、输入路由、对话框栈和控件状态。**绘制全部由宿主完成**：宿主读取树（属性、`list_view`、`combo_drop_down`、`caret_visible` 等）并用自己的渲染器画出来。库里没有 `Renderer`、`Theme`、资源或文字测量。
 
@@ -27,7 +27,7 @@ lang: zh-CN
 
 尤里的复仇前端自己的布局知识不在库里，而在引擎的 `src/ui/shell/`：`geom`（800×600 基准 `SHELL_BASE_W/H`、`RETAIL_SCALE`、`shell_scale`、只有 800×600 与 640×480 保持原版布局的 `shell_scale_for_window`（`AllowModeToggle`）、`fit_window`、DLU→像素、右侧面板与 SDBTNANM 按钮列）、`checkbox`（`CheckboxFace`：复选框的 `cue_i`/`cce_i*.pcx` 外观与 `0x4E5` 双态规则）、`descriptor`（对话框资源 id `DialogResourceId` 与锚定规则）、`layout`（布局过程与状态行）、`paging`、`static_reveal`、`warning_monitor`。
 
-库的测试只用 `gui/` 内的东西。用 `tools/storage_oracle/` 原生执行结果的测试（对话框重排、静态计时器，以及按钮帧、列表滑块高度、滑杆的原生对照）在引擎的 `src/ui/shell/native_fixtures.rs`（`tests_ui` 组）。
+库的测试只用 `crates/gui/` 内的东西。用 `tools/storage_oracle/` 原生执行结果的测试（对话框重排、静态计时器，以及按钮帧、列表滑块高度、滑杆的原生对照）在引擎的 `src/ui/shell/native_fixtures.rs`（`tests_ui` 组）。
 
 ## 2. 树与节点
 

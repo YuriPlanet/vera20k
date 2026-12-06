@@ -25,6 +25,7 @@ use crate::render::bit_font::BitFont;
 use crate::rules::house_colors::{HouseColorRamps, NO_REMAP};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::{DriveCoord, Position};
+use crate::sim::self_heal::{SelfHealArm, gain_arm, has_positive_contributor};
 use crate::ui::main_menu_dialogs::options::HealthBarMode;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -201,7 +202,7 @@ impl HudFacts {
             } else {
                 Vec::new()
             },
-            bomb: entity.bomb().is_some().then(|| HudBomb {
+            bomb: sim.has_bomb(id).then(|| HudBomb {
                 seen_by_observer: at
                     .observer_id
                     .is_some_and(|viewer| sim.bomb_seen_by(id, viewer)),
@@ -1574,6 +1575,104 @@ pub(crate) fn self_heal_pip(
     (count > 0).then_some(arm)
 }
 
+/// Phobos `TechnoExt::DrawSelfHealPips`: the pip frame and screen point for an
+/// object whose type selects a house self-heal arm. `building_edge` is the
+/// projected foundation edge (`BuildingBarGeometry::edge`), the location
+/// Phobos' building arm receives.
+fn phobos_self_heal_placement(
+    category: EntityCategory,
+    object: &crate::rules::object_type::ObjectType,
+    rules: &RuleSet,
+    arm: SelfHealArm,
+    sx: f32,
+    sy: f32,
+    delta: f32,
+    building_edge: Option<(i32, i32)>,
+) -> Option<(usize, (f32, f32))> {
+    let (frames, x, y) = match category {
+        EntityCategory::Structure => {
+            let (ax, ay) = building_edge?;
+            // Phobos adds half the foundation width to X and, to Y,
+            // `-CellHeight/2 * foundationHeight - ART Height * CellHeight/2`.
+            const CELL_WIDTH_PX: i32 = 60;
+            const CELL_HEIGHT_PX: i32 = 30;
+            let foundation_height = i32::from(object.foundation.dimensions().1);
+            let height = rules.building_dimensions(object)[2]
+                / crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
+            let offset = rules.general.self_heal_pips_buildings_offset;
+            let y_adjust = -CELL_HEIGHT_PX / 2;
+            (
+                rules.general.self_heal_pips_buildings,
+                sx + ax as f32 + offset[0] as f32 + (CELL_WIDTH_PX / 2 * foundation_height) as f32,
+                sy + ay as f32
+                    + offset[1] as f32
+                    + (y_adjust * foundation_height + height * y_adjust) as f32,
+            )
+        }
+        EntityCategory::Unit | EntityCategory::Aircraft => {
+            let offset = rules.general.self_heal_pips_units_offset;
+            (
+                rules.general.self_heal_pips_units,
+                sx + offset[0] as f32,
+                sy + delta + offset[1] as f32,
+            )
+        }
+        EntityCategory::Infantry => {
+            let offset = rules.general.self_heal_pips_infantry_offset;
+            (
+                rules.general.self_heal_pips_infantry,
+                sx + offset[0] as f32,
+                sy + delta + offset[1] as f32,
+            )
+        }
+    };
+    let frame = match arm {
+        SelfHealArm::Infantry => frames[0],
+        SelfHealArm::Units => frames[1],
+    };
+    Some((usize::try_from(frame).ok()?, (x, y)))
+}
+
+fn phobos_self_heal_marker(
+    sim: &crate::sim::world::Simulation,
+    entity: &ObjectRecord,
+    object: &crate::rules::object_type::ObjectType,
+    rules: &RuleSet,
+    sx: f32,
+    sy: f32,
+    delta: f32,
+    building_edge: Option<(i32, i32)>,
+) -> Option<(usize, (f32, f32), u8)> {
+    let arm = gain_arm(object)?;
+    if !has_positive_contributor(
+        sim.interner(),
+        sim.session(),
+        sim.houses(),
+        sim.house_alliances(),
+        entity.owner(),
+        arm,
+        rules,
+    ) {
+        return None;
+    }
+    let (frame, point) = phobos_self_heal_placement(
+        entity.category(),
+        object,
+        rules,
+        arm,
+        sx,
+        sy,
+        delta,
+        building_edge,
+    )?;
+    let period = arm.frames(rules);
+    let remainder = (sim.session().binary_frame() as i32)
+        .checked_rem(period)
+        .unwrap_or(i32::MAX);
+    let selector = u8::from(remainder <= 5 && entity.health.current() < object.strength);
+    Some((frame, point, selector))
+}
+
 // DEFERRED members of this row's overlay set, recorded with what a follow-up
 // needs. None of them requires new texture infrastructure — pips.shp and
 // pips2.shp are both already loaded, and `DrawPipScalePips` swaps the shape
@@ -2656,6 +2755,18 @@ pub(crate) fn techno_extras_for_parent(
             (sx + ax as f32, sy + ay as f32),
             |frame, point| strip.fills.extend(instance(shape, frame, point, 0.0006)),
         );
+        // Phobos DrawSelfHealPips building arm, after the stock health/scale
+        // rows and before the strip's viewport cull.
+        if rules.phobos()
+            && let Some((frame, point, selector)) =
+                phobos_self_heal_marker(sim, entity, object, rules, sx, sy, 0.0, Some((ax, ay)))
+        {
+            strip.self_heal = instance(shape, frame, point, 0.0004).map(|mut instance| {
+                instance.draw_state =
+                    crate::render::draw_state::DrawState::from_native_selector(0, selector);
+                instance
+            });
+        }
         strip.cull_health_to_viewport(viewport);
         return strip;
     }
@@ -2759,39 +2870,52 @@ pub(crate) fn techno_extras_for_parent(
     //otherwise the same icon/frame uses ordinary600. Native controls:
     //procedural_drawing_oracle/self_heal_status. No render timer is retained.
     if entity_status_pips_drawable(sim, entity, hovered_id, observer_id, Some(rules)) {
-        let (infantry_heal, unit_heal) =
-            sim.houses().get(&entity.owner()).map_or((0, 0), |house| {
-                (house.self_heal_infantry(), house.self_heal_units())
-            });
-        if let Some(arm) =
-            self_heal_pip(entity.category(), object.organic, infantry_heal, unit_heal)
-        {
-            let period = match arm {
-                SelfHealPip::Organic => rules.general.self_heal_infantry_frames,
-                SelfHealPip::Units => rules.general.self_heal_unit_frames,
-            };
-            let frame = sim.session().binary_frame() as i32;
-            // A zero period traps in gamemd (IDIV at 0x0070A549 / 0x0070A5B5)
-            // and never heals in VERA, so the marker stays on its steady
-            // frame.
-            let remainder = frame.checked_rem(period).unwrap_or(i32::MAX);
-            let selector = u8::from(remainder <= 5 && entity.health.current() < object.strength);
-            //70A5EC places the marker by RTTI, independently of the icon
-            // frame; its built-in template has each class's place.
-            strip.self_heal = health_templates::mark(Mark::SelfHeal, Some(class), arm.frame())
-                .and_then(|(frame, offset)| {
-                    instance(
-                        shape,
-                        frame,
-                        health_templates::shifted((sx, sy), offset),
-                        0.0004,
-                    )
-                })
-                .map(|mut instance| {
+        if rules.phobos() {
+            if let Some((frame, point, selector)) =
+                phobos_self_heal_marker(sim, entity, object, rules, sx, sy, delta, None)
+            {
+                strip.self_heal = instance(shape, frame, point, 0.0004).map(|mut instance| {
                     instance.draw_state =
                         crate::render::draw_state::DrawState::from_native_selector(0, selector);
                     instance
                 });
+            }
+        } else {
+            let (infantry_heal, unit_heal) =
+                sim.houses().get(&entity.owner()).map_or((0, 0), |house| {
+                    (house.self_heal_infantry(), house.self_heal_units())
+                });
+            if let Some(arm) =
+                self_heal_pip(entity.category(), object.organic, infantry_heal, unit_heal)
+            {
+                let period = match arm {
+                    SelfHealPip::Organic => rules.general.self_heal_infantry_frames,
+                    SelfHealPip::Units => rules.general.self_heal_unit_frames,
+                };
+                let frame = sim.session().binary_frame() as i32;
+                // A zero period traps in gamemd (IDIV at 0x0070A549 / 0x0070A5B5)
+                // and never heals in VERA, so the marker stays on its steady
+                // frame.
+                let remainder = frame.checked_rem(period).unwrap_or(i32::MAX);
+                let selector =
+                    u8::from(remainder <= 5 && entity.health.current() < object.strength);
+                //70A5EC places the marker by RTTI, independently of the icon
+                // frame; its built-in template has each class's place.
+                strip.self_heal = health_templates::mark(Mark::SelfHeal, Some(class), arm.frame())
+                    .and_then(|(frame, offset)| {
+                        instance(
+                            shape,
+                            frame,
+                            health_templates::shifted((sx, sy), offset),
+                            0.0004,
+                        )
+                    })
+                    .map(|mut instance| {
+                        instance.draw_state =
+                            crate::render::draw_state::DrawState::from_native_selector(0, selector);
+                        instance
+                    });
+            }
         }
     }
     // Only health is deferred to the final frame. PIPS2 scale and both
@@ -3496,6 +3620,81 @@ mod mind_control_pip_tests;
 
 #[cfg(all(test, tests_app_presentation))]
 mod tests {
+    /// Phobos `TechnoExt::DrawSelfHealPips`: the frame pair is per class, an
+    /// Aircraft's Infantry arm uses the Units pair's X frame, and a building
+    /// adds half its foundation cell size and its Art height.
+    #[test]
+    fn phobos_self_heal_pips_use_class_frames_offsets_and_building_geometry() {
+        use crate::map::entities::EntityCategory;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::self_heal::SelfHealArm;
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [AudioVisual]\n\
+             Pips.SelfHeal.Infantry=31,32\n\
+             Pips.SelfHeal.Units=41,42\n\
+             Pips.SelfHeal.Buildings=51,52\n\
+             Pips.SelfHeal.Infantry.Offset=25,-35\n\
+             Pips.SelfHeal.Units.Offset=33,-32\n\
+             Pips.SelfHeal.Buildings.Offset=15,10\n\
+             [InfantryTypes]\n0=E1\n[E1]\nStrength=125\n\
+             [AircraftTypes]\n0=ORCA\n[ORCA]\nStrength=200\nSelfHealGainType=infantry\n\
+             [BuildingTypes]\n0=GAPOWR\n[GAPOWR]\nStrength=750\nSelfHealGainType=units\n",
+        ))
+        .expect("minimal Phobos rules");
+
+        let e1 = rules.object("E1").expect("infantry");
+        let (frame, point) = super::phobos_self_heal_placement(
+            EntityCategory::Infantry,
+            e1,
+            &rules,
+            SelfHealArm::Infantry,
+            100.0,
+            200.0,
+            7.0,
+            None,
+        )
+        .expect("infantry placement");
+        assert_eq!(frame, 31);
+        assert_eq!(point, (125.0, 172.0), "infantry offset plus bracket delta");
+
+        let orca = rules.object("ORCA").expect("aircraft");
+        let (frame, point) = super::phobos_self_heal_placement(
+            EntityCategory::Aircraft,
+            orca,
+            &rules,
+            SelfHealArm::Infantry,
+            100.0,
+            200.0,
+            7.0,
+            None,
+        )
+        .expect("aircraft placement");
+        assert_eq!(frame, 41, "the Units pair's X frame");
+        assert_eq!(point, (133.0, 175.0), "an Aircraft keeps the Units offset");
+
+        let power = rules.object("GAPOWR").expect("building");
+        let (frame, point) = super::phobos_self_heal_placement(
+            EntityCategory::Structure,
+            power,
+            &rules,
+            SelfHealArm::Units,
+            100.0,
+            200.0,
+            0.0,
+            Some((10, 20)),
+        )
+        .expect("building placement");
+        assert_eq!(frame, 52);
+        assert_eq!(
+            point,
+            (155.0, 185.0),
+            "foundation edge + half width, then the 1x1 foundation and Art height 2"
+        );
+    }
+
     /// RA2's PIPS2.SHP lacks the magenta pip YR inserts at frame 12, so the
     /// filled Ammo magazine sits one slot earlier than in YR. Using YR's 13
     /// on RA2's strip selects the dark empty magazine and a loaded aircraft

@@ -1,6 +1,0 @@
-{
-  "version": 2,
-  "description": "Reviewed pages for docs-atlas.html. Keys are paths relative to docs/; status is todo, ok, issue, or fixed; ai and human record who reviewed the page and may both be true. hash is the file hash at review time. Replace this file with the atlas Save review file output.",
-  "generated": "2026-12-03",
-  "files": {}
-}

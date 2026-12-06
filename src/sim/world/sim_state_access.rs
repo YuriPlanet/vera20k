@@ -603,6 +603,12 @@ impl Simulation {
         &self.psychic_dominator
     }
 
+    /// `PsyDom::Active @ 0x0053B400`: any status but idle, the fade back
+    /// included. Presentation reads this for the Phobos aircraft level light.
+    pub fn psychic_dominator_active(&self) -> bool {
+        crate::sim::superweapon::psychic_dominator::active(&self.psychic_dominator)
+    }
+
     pub fn terrain_speed_config(&self) -> &terrain_speed::TerrainSpeedConfig {
         &self.terrain_speed_config
     }

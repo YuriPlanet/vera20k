@@ -179,20 +179,9 @@ fn retail_mobile_promotion_uses_offline_held_start_and_online_backup() {
             assert_eq!(before.queue.len(), 1, "{label}");
             assert!(before.progress > 0 && before.progress < 54, "{label}");
             assert!(
-                crate::sim::production::production_tech::strip_keeps(
-                    &runtime.simulation.substrate.entities,
-                    &runtime.simulation.interner,
-                    &runtime.simulation.type_tech_levels,
-                    &runtime.simulation.production,
-                    &runtime.simulation.session,
-                    &runtime.simulation.debug_tools,
-                    &runtime.simulation.houses,
-                    &runtime.simulation.trigger_runtime,
-                    &runtime.simulation.ext_modules,
-                    &rules,
-                    owner,
-                    rules.object(next).unwrap()
-                ),
+                runtime
+                    .simulation
+                    .strip_keeps(&rules, owner, rules.object(next).unwrap()),
                 "{label}: supplied retail base admits the successor before Temporal starts"
             );
             let old_entity = before.object.unwrap().entity_id.unwrap();

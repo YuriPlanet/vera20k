@@ -389,6 +389,9 @@ pub(crate) enum NetworkSendRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NetworkSession {
+    official_ruleset: Option<crate::rules::room_inis::OfficialRuleset>,
+    room_inis: Option<crate::rules::room_inis::RoomIniManifest>,
+    verified_inis: Option<std::sync::Arc<crate::rules::room_inis::RoomIniPack>>,
     campaign_room: Option<crate::app::shell_network_setup::campaign_room::CampaignRoom>,
     /// The WOL game channel's kind (`0x0077D940`/`0x0077D970`), fixed for
     /// the setup it hosts.
@@ -672,6 +675,9 @@ impl MatchSession {
         self.host = false;
         self.offline_player_name = None;
         self.network = Some(NetworkSession {
+            official_ruleset: None,
+            room_inis: None,
+            verified_inis: None,
             campaign_room: None,
             room: NetworkRoom::default(),
             wol_start: WolStartTerms::default(),
@@ -857,6 +863,123 @@ impl MatchSession {
             return Some(Ok(Default::default()));
         }
         Some(self.network_setup()?.options.host_rules.personal_rules())
+    }
+
+    pub(crate) fn record_room_inis(
+        &self,
+    ) -> anyhow::Result<Option<crate::rules::room_inis::RecordedRoomRules>> {
+        let Some(pack) = self.verified_room_inis() else {
+            return Ok(None);
+        };
+        let mode = &self
+            .network_setup()
+            .ok_or_else(|| anyhow::anyhow!("no recorded room setup"))?
+            .mode
+            .override_file;
+        crate::rules::room_inis::RecordedRoomRules::capture(pack, mode, self.official_ruleset())
+            .map(Some)
+    }
+
+    pub(crate) fn apply_published_mode(
+        &mut self,
+        published: &crate::skirmish_launch::SkirmishLaunchMode,
+    ) -> anyhow::Result<()> {
+        let campaign = self.campaign_room().is_some();
+        let local = &mut self.editable_network_setup()?.mode;
+        if campaign {
+            // Authored online starts publish and freeze the stock Battle mode.
+            *local = published.clone();
+        } else if local.id == published.id {
+            local.apply_official_settings(published);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn room_ini_inputs(&self) -> crate::app::process_assets::RoomIniInputs<'_> {
+        crate::app::process_assets::RoomIniInputs {
+            mode: self
+                .network_setup()
+                .map(|setup| setup.mode.override_file.as_str()),
+            manifest: self.room_inis(),
+            official: self.official_ruleset(),
+            verified: self.verified_room_inis().map(|pack| pack.as_ref()),
+            computers: self.network_seats_computers(),
+        }
+    }
+
+    pub(crate) fn official_ruleset(&self) -> Option<&crate::rules::room_inis::OfficialRuleset> {
+        self.network.as_ref()?.official_ruleset.as_ref()
+    }
+
+    pub(crate) fn select_official_ruleset(
+        &mut self,
+        pin: crate::rules::room_inis::OfficialRuleset,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.network_return_context() == Some(NetworkReturnContext::Wol),
+            "the lobby selects official online rules"
+        );
+        let setup = self
+            .network_setup()
+            .ok_or_else(|| anyhow::anyhow!("no online room"))?;
+        pin.validate(&setup.mode.override_file)?;
+        self.replace_room_manifest(Some(pin.manifest()))?;
+        self.network.as_mut().unwrap().official_ruleset = Some(pin);
+        Ok(())
+    }
+
+    pub(crate) fn select_lan_inis(
+        &mut self,
+        manifest: Option<crate::rules::room_inis::RoomIniManifest>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.network_return_context() == Some(NetworkReturnContext::LanLobby),
+            "only LAN rooms accept host gameplay INIs"
+        );
+        self.replace_room_manifest(manifest)
+    }
+
+    fn replace_room_manifest(
+        &mut self,
+        manifest: Option<crate::rules::room_inis::RoomIniManifest>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            manifest.as_ref().is_none_or(|m| m.valid()),
+            "invalid room rules manifest"
+        );
+        let network = self
+            .network
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("no room"))?;
+        network.official_ruleset = None;
+        if network.room_inis != manifest {
+            network.room_inis = manifest;
+            network.verified_inis = None;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn room_inis(&self) -> Option<&crate::rules::room_inis::RoomIniManifest> {
+        self.network.as_ref()?.room_inis.as_ref()
+    }
+
+    pub(crate) fn verified_room_inis(
+        &self,
+    ) -> Option<&std::sync::Arc<crate::rules::room_inis::RoomIniPack>> {
+        self.network.as_ref()?.verified_inis.as_ref()
+    }
+
+    pub(crate) fn accept_room_inis(
+        &mut self,
+        pack: std::sync::Arc<crate::rules::room_inis::RoomIniPack>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.room_inis() == Some(&pack.manifest),
+            "room rules changed before transfer completed"
+        );
+        pack.manifest.verify(&pack.bytes)?;
+        self.network.as_mut().unwrap().verified_inis = Some(pack);
+        Ok(())
     }
 
     pub(crate) fn network_authored_start(
@@ -1295,7 +1418,9 @@ fn native_network_row_defaults(
         color_index: 0,
         color_random: true,
         start_position: crate::skirmish_launch::LaunchStartPosition::Auto,
-        team: if ai && mode.allies_allowed {
+        // RA2 Mode's computers start on no team, as in its skirmish shell
+        // (`inactive_ai_team_default`): game.exe's lobbies have no teams.
+        team: if ai && mode.allies_allowed && !crate::util::ra2_launch::enabled() {
             crate::skirmish_launch::LaunchTeam::Team(3)
         } else if !ai && mode.must_ally {
             crate::skirmish_launch::LaunchTeam::Team(0)

@@ -1105,10 +1105,15 @@ fn cancelled_constructor_building_runs_shared_destructor_without_uninit() {
                 actor.attack_target.target().is_none(),
                 "43BD67 expiry clears Target"
             );
+            let passive = sim
+                .substrate
+                .entities
+                .passive_scan(actor.stable_id())
+                .unwrap();
             assert_eq!(
                 [
-                    i64::from(actor.passive_scan.timer().start_frame()),
-                    i64::from(actor.passive_scan.timer().duration())
+                    i64::from(passive.timer().start_frame()),
+                    i64::from(passive.timer().duration())
                 ],
                 [
                     after["observer"]["passive_scan_timer"][0].as_i64().unwrap(),

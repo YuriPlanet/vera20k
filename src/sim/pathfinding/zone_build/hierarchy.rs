@@ -7,10 +7,11 @@
 //! temporary-edge ordering differ.
 
 use super::{
-    BaseZoneTopology, HierarchyBlock, HierarchyEdgeBuckets, HierarchyTempEdge, base_record_index,
-    level_gap, native_zone_grid_position,
+    BaseZoneTopology, HierarchyBlock, HierarchyEdgeBuckets, HierarchyTempEdge,
+    native_zone_grid_position,
 };
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, zone_class};
+use crate::map::zone_build::{base_record_index, level_gap};
 use crate::sim::bridge_state::BridgeEndpointRecord;
 use crate::sim::pathfinding::zone_hierarchy::{ZoneHierarchy, ZoneLevelGraph, ZoneRecord};
 use crate::sim::pathfinding::zone_map::ZoneId;

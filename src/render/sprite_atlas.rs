@@ -646,6 +646,7 @@ impl ShpPalettes {
                 .max(SHP_PALETTE_ROWS)
                 .min(max_rows);
             let texture = device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("SHP atlas palette rows"),
                 size: wgpu::Extent3d {
                     width: 256,
@@ -1170,8 +1171,8 @@ impl SpriteAtlas {
 
     /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): whether this
     /// frame's SHP frames are drawn from VERA's HD art pack
-    /// (`render::hd_art::ShpHd`): `on` while the battlefield draws zoomed in
-    /// with HD art on. On, [`Self::get`] hands out the HD page entry of every
+    /// (`render::hd_art::ShpHd`): `on` while the battlefield draws at 100% or
+    /// zoomed in with HD art on. On, [`Self::get`] hands out the HD page entry of every
     /// frame the pack has art for, and the frames asked for since the last
     /// call that have not been looked at are read from the pack (a few a
     /// frame) and put on the HD pages. Off, every entry is the 1x one. Called
@@ -1227,7 +1228,6 @@ impl SpriteAtlas {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
-        camera_zoom: f32,
         on: bool,
         vxl: impl Fn(&str) -> Option<SharedBytes>,
         ramps: impl FnOnce() -> Option<Vec<u8>>,
@@ -1244,7 +1244,6 @@ impl SpriteAtlas {
             batch,
             &mut self.pages,
             &mut self.picture_pages,
-            camera_zoom,
             on,
             vxl,
         );
@@ -1298,7 +1297,7 @@ impl SpriteAtlas {
             &mut self.pages,
             &mut self.picture_pages,
             &self.entries,
-            camera_zoom,
+            camera_zoom > 1.0,
         );
     }
 
@@ -4358,12 +4357,12 @@ fn upload_shelves(
     for (origin, size, bytes) in ShpUploadBands::new(sprites, placed, indices.width(), band_bytes) {
         atlas_growth::write_texels(queue, indices, origin, size, 1, &bytes);
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        queue.submit(std::iter::empty());
+        let _ = queue.submit(std::iter::empty());
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let submission_index = queue.submit(std::iter::empty());
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         if let Err(error) = device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission_index),
+            submission_index,
             timeout: Some(PACK_BAND_TIMEOUT),
         }) {
             log::warn!("Sprite atlas upload could not wait for the GPU: {error}");

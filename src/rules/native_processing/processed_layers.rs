@@ -24,7 +24,6 @@ use crate::rules::object_image::ImageTheater;
 use crate::rules::object_image::ObjectImageKind;
 use crate::rules::object_image::ObjectImageState;
 use crate::rules::object_type::ObjectCategory;
-#[cfg(feature = "phobos")]
 use crate::rules::phobos_radiation::RadiationTypeCatalog;
 #[cfg(feature = "phobos")]
 use crate::rules::phobos_shields::ShieldTypeCatalog;
@@ -116,7 +115,6 @@ impl ProcessedRulesLayers {
 
     /// Phobos `[RadiationTypes]` catalog with the same retained process
     /// lifetime as Types.
-    #[cfg(feature = "phobos")]
     pub(crate) fn radiation_types(&self) -> Option<&RadiationTypeCatalog> {
         self.native_type_construction_trace
             .registry_state
@@ -548,8 +546,18 @@ impl ProcessedRulesLayers {
                         "explicit factory extension belongs to the wrong type family",
                     ));
                 }
+                let side_extension_reader =
+                    registry.reads_ares_way || registry.npatch_side_extensions;
                 if member.ares_side.is_some()
-                    != (registry.reads_ares_way && family == RulesTypeFamily::Side)
+                    && (family != RulesTypeFamily::Side || !side_extension_reader)
+                {
+                    return Err(RulesError::InvalidSavedState(
+                        "retained Side sidebar extension belongs to the wrong family",
+                    ));
+                }
+                if registry.reads_ares_way
+                    && family == RulesTypeFamily::Side
+                    && member.ares_side.is_none()
                 {
                     return Err(RulesError::InvalidSavedState(
                         "retained Side sidebar extension belongs to the wrong family",

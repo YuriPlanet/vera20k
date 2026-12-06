@@ -475,13 +475,52 @@ pub(super) fn air_drops(
     log: &mut Vec<String>,
 ) -> Vec<u64> {
     let frame = view.frame;
-    if !tuning.air_drops {
+    if !tuning.air_drops && !tuning.multi_tactics {
         state.drops.clear();
         state.raiders.clear();
         state.lift_wanted = false;
         return Vec::new();
     }
     let own = |id: u64| view.own.iter().find(|object| object.id == id);
+    // Raiders dropped behind enemy lines (from air drops or Chronosphere) go
+    // for their building, then the next one near; with none left they rejoin
+    // the army.
+    let raiders = std::mem::take(&mut state.raiders);
+    for (id, target) in raiders {
+        let Some(unit) = own(id) else {
+            continue;
+        };
+        let next = if memory
+            .objects
+            .get(&target)
+            .is_some_and(|object| object.building)
+        {
+            Some(target)
+        } else {
+            buildings
+                .iter()
+                .filter(|&&(_, cell, type_id)| {
+                    distance_sq(cell, unit.cell) <= RAID_CELLS * RAID_CELLS
+                        && building_worth(sim, rules, type_id) > 0
+                })
+                .min_by_key(|&&(other, cell, _)| (distance_sq(cell, unit.cell), other))
+                .map(|&(other, _, _)| other)
+        };
+        if let Some(next) = next {
+            if let Some(contact) = view.contact(next) {
+                orders.attack(state, &[unit], contact);
+            } else if let Some(last) = memory.objects.get(&next) {
+                orders.attack_move(state, &[unit], last.cell);
+            }
+            state.raiders.insert(id, next);
+        }
+    }
+    let mut taken: Vec<u64> = state.raiders.keys().copied().collect();
+    if !tuning.air_drops {
+        state.drops.clear();
+        state.lift_wanted = false;
+        return taken;
+    }
     let name = |id: u64| {
         memory
             .objects
@@ -532,39 +571,6 @@ pub(super) fn air_drops(
         drop.passengers
             .retain(|&id| own(id).is_some() || aboard(sim, id, lift));
     }
-    // Raiders go for their building, then the next one near; with none
-    // left they rejoin the army.
-    let raiders = std::mem::take(&mut state.raiders);
-    for (id, target) in raiders {
-        let Some(unit) = own(id) else {
-            continue;
-        };
-        let next = if memory
-            .objects
-            .get(&target)
-            .is_some_and(|object| object.building)
-        {
-            Some(target)
-        } else {
-            buildings
-                .iter()
-                .filter(|&&(_, cell, type_id)| {
-                    distance_sq(cell, unit.cell) <= RAID_CELLS * RAID_CELLS
-                        && building_worth(sim, rules, type_id) > 0
-                })
-                .min_by_key(|&&(other, cell, _)| (distance_sq(cell, unit.cell), other))
-                .map(|&(other, _, _)| other)
-        };
-        if let Some(next) = next {
-            if let Some(contact) = view.contact(next) {
-                orders.attack(state, &[unit], contact);
-            } else if let Some(last) = memory.objects.get(&next) {
-                orders.attack_move(state, &[unit], last.cell);
-            }
-            state.raiders.insert(id, next);
-        }
-    }
-    let mut taken: Vec<u64> = state.raiders.keys().copied().collect();
     // The lifts on a drop go on with it.
     for index in 0..state.drops.len() {
         let drop = state.drops[index].clone();

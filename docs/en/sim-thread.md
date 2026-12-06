@@ -394,18 +394,18 @@ another thread, so two things differ:
   session never leaves it.
 
 Nothing the draw and a tick can both take waits on the main thread
-(`util::sync`). The zone grid's precheck memo, and the app's Main RNG cell,
-lock with `wasm_sync`'s mutex, which spins there. Once-cells both can reach (the
-static tables, such as `adjust_for_z_standard`'s) never wait: two threads
-that fill one at once both compute it, and one value is kept. (`wasm_sync`'s own
-once-cell reads the standard library's private state and spins forever on
-the nightly the build uses.) The host and the worker hand each other the
-runtime through a one-slot mailbox on the same mutex, since a standard
-channel's sender can wait on a lock of its own. A panic aborts a Wasm
-worker, so its tick never comes back: the panic hook keeps the message, and
-the main thread panics with it at its next pass, which reports
-`engine-error` to the host. A trap the hook never sees, such as an
-allocation failure, reaches the same place through the worker's script.
+(`util::sync`). The zone grid's precheck memo locks with `wasm_sync`'s
+read-write lock and the app's Main RNG cell with its mutex; both spin there.
+Once-cells both can reach (the static tables, such as `adjust_for_z_standard`'s)
+never wait: two threads that fill one at once both compute it, and one value is
+kept. (`wasm_sync`'s own once-cell reads the standard library's private state
+and spins forever on the nightly the build uses.) The host and the worker hand
+each other the runtime through a one-slot mailbox on the same mutex, since a
+standard channel's sender can wait on a lock of its own. A panic aborts a Wasm
+worker, so its tick never comes back: the panic hook keeps the message, and the
+main thread panics with it at its next pass, which reports `engine-error` to the
+host. A trap the hook never sees, such as an allocation failure, reaches the
+same place through the worker's script.
 
 Residuals:
 

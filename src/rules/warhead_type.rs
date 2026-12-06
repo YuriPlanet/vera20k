@@ -265,8 +265,8 @@ pub struct WarheadType {
     /// read by `TechnoClass::What_Weapon_Should_I_Use @ 0x006F3481`.
     pub airstrike: bool,
     /// Phobos `AirstrikeTargets=`: which target kinds an `Airstrike=` warhead
-    /// may designate. Default `buildings`.
-    #[cfg(feature = "phobos")]
+    /// may designate. Default `buildings`. The value is retained even when
+    /// Phobos is off; `RuleSet::phobos()` decides whether it acts.
     pub airstrike_targets: crate::rules::airstrike_targets::AirstrikeTargets,
     /// Radiation contamination. `WarheadTypeClass+0x177`, written by
     /// `WarheadTypeClass::ReadINI` @ `0x0075d9c7` from the key string at
@@ -775,12 +775,11 @@ impl WarheadType {
             mind_control: section.read_bool("MindControl", false),
             poison: section.read_bool("Poison", false),
             airstrike: section.read_bool("Airstrike", false),
-            #[cfg(feature = "phobos")]
-            airstrike_targets: {
+            airstrike_targets: crate::rules::phobos_switch::phobos_read(|| {
                 let raw = section.read_string("AirstrikeTargets", "", 0x100);
                 crate::rules::airstrike_targets::AirstrikeTargets::parse(&raw)
                     .unwrap_or(crate::rules::airstrike_targets::AirstrikeTargets::DEFAULT)
-            },
+            }),
             radiation: section.read_bool("Radiation", false),
             culling: section.read_bool("Culling", false),
             paralyzes: section.read_int("Paralyzes", 0),

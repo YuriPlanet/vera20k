@@ -267,11 +267,6 @@ fn supplied_world(
         actor.lifecycle.set_in_limbo_for_test(false);
         actor.health.set_for_test(signed(&state["health"]));
         actor.set_on_bridge(state["on_bridge"].as_bool().unwrap());
-        // make_fixture supplies zeroed Unit storage, retaining Foot+6B6=0.
-        // All initial raw boundaries in jumpjet_states.raw.json.gz confirm
-        // this byte; these supplied-world controls do not execute Unit's
-        // constructor. Preserve it before Mark links any ground footprint.
-        actor.set_foot_occupation_enabled(false);
         actor.position.put_location(coordinate(&state["position"]));
         actor.mission.apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(signed(&state["mission"])),
@@ -339,6 +334,13 @@ fn supplied_world(
         );
         *runtime = runtime.clone().with_flight_for_test(flight);
     }
+    // make_fixture supplies zeroed Unit storage, retaining Foot+6B6=0.
+    // All initial raw boundaries in jumpjet_states.raw.json.gz confirm
+    // this byte; these supplied-world controls do not execute Unit's
+    // constructor. Preserve it before Mark links any ground footprint.
+    sim.substrate
+        .entities
+        .set_foot_occupation_enabled_for_test(id, false);
     assert!(foot_mark_put(
         sim.playfield_bounds(),
         sim.object_placement_scope_depth(),

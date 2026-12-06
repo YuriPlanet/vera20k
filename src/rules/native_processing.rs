@@ -35,6 +35,7 @@ mod pass_references;
 mod pass_techno;
 mod processed_layers;
 mod processed_type;
+mod ra2_base_defense;
 mod registry_state;
 mod type_projections;
 
@@ -426,6 +427,18 @@ impl RulesLayerStack {
         )
     }
 
+    /// Whether NPatch's extra-Side layer is active. Shared SideExt fields are
+    /// then read from the same Ares per-Side sections even when Ares is off;
+    /// NPatch's own keys only supply the gates, wall overlays and Country
+    /// bound Ares does not have.
+    fn npatch_side_extensions(&self) -> bool {
+        use crate::rules::npatch_side_features::NpatchSideFeatures;
+        NpatchSideFeatures::applies(
+            self.npatch_setting,
+            self.layers.iter().map(|layer| &layer.ini),
+        )
+    }
+
     pub fn push(&mut self, kind: RulesLayerKind, ini: IniFile) {
         self.layers.push(RulesLayer { kind, ini });
     }
@@ -614,9 +627,12 @@ impl RulesLayerStack {
                 ),
             };
         let _ares_way = crate::rules::ares_switch::read_ares_way(registry_state.reads_ares_way);
-        let mut processor = RulesPassProcessor::with_registry_state(registry_state);
-        processor.set_phobos_art_image_swap(self.phobos_art_image_swap());
+        let mut processor = RulesPassProcessor::with_registry_and_image_swap(
+            registry_state,
+            self.phobos_art_image_swap(),
+        );
         processor.npatch_fixes = self.npatch_fixes();
+        processor.npatch_side_extensions = self.npatch_side_extensions();
         processor.image_theater = theater;
         let mut after_map_result = None;
         for (index, (kind, ini)) in self.iter_passes().enumerate() {
@@ -745,7 +761,7 @@ impl RulesLayerStack {
             &processor.ares_reads,
             self.kratos_setting,
         );
-        let npatch_inputs = crate::rules::npatch_switch::NPatchInputs::from_passes(
+        let mut npatch_inputs = crate::rules::npatch_switch::NPatchInputs::from_passes(
             &processor.ares_reads,
             self.npatch_setting,
         );
@@ -754,6 +770,12 @@ impl RulesLayerStack {
             self.phobos_setting,
         );
         let (ini, native_type_construction_trace) = processor.finish();
+        npatch_inputs.record_superweapon_actions(
+            &ini,
+            native_type_construction_trace
+                .registry_state()
+                .reads_ares_way(),
+        );
         ProcessedRulesLayers {
             ini,
             content_hash,
@@ -944,9 +966,9 @@ pub(crate) fn process_native_campaign_rules_prepass(
     phobos_art_image_swap: bool,
 ) -> Result<NativeTypeConstructionTrace, NativeRulesProcessingFailure> {
     let _ares_way = crate::rules::ares_switch::read_ares_way(registry_state.reads_ares_way);
-    let mut processor = RulesPassProcessor::with_registry_state(registry_state);
+    let mut processor =
+        RulesPassProcessor::with_registry_and_image_swap(registry_state, phobos_art_image_swap);
     processor.npatch_fixes = npatch_fixes;
-    processor.set_phobos_art_image_swap(phobos_art_image_swap);
     if let Some(ini) = scenario_named_ini
         && let Err(error) = processor.apply_pass(ini, fixed_art, fixed_eva, false, fixed_sounds)
     {

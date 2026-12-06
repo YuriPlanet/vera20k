@@ -543,19 +543,20 @@ fn retained_stock_grizzly_berserk_material_matches_original_pixels() {
                 .set_active_for_test(arm["berzerk"].as_bool().unwrap());
             unit.deactivated
                 .set_for_test(arm["deactivated"].as_bool().unwrap());
-            unit.flashing.start(int(&arm["flash"]));
             unit.invulnerability = Some(InvulnerabilityState::with_tint(
                 CdTimer::from_raw(int(&arm["curtain"][0]), int(&arm["curtain"][1])),
                 InvulnKind::IronCurtain,
                 arm["stage"].as_u64().unwrap() as u8,
                 CdTimer::from_raw(int(&arm["tint"][0]), int(&arm["tint"][1])),
             ));
+            let record =
+                ObjectRecord::of_test(&unit).with_flashing_frames_for_test(int(&arm["flash"]));
             sim.session_mut_for_test()
                 .set_binary_frame_for_test(arm["frame"].as_u64().unwrap() as u32);
             let light = PaletteLight::color_scheme([1000; 3], int(&arm["intensity"]))
                 .with_colour_word(int(&arm["word"]) as u16);
             let (tint, light) = techno_effect_light(
-                &ObjectRecord::of_test(&unit),
+                &record,
                 [1.; 3],
                 light,
                 &sim,
@@ -563,7 +564,7 @@ fn retained_stock_grizzly_berserk_material_matches_original_pixels() {
                 crate::app::presentation::lighting::TechnoDraw::Voxel,
             );
             let (tint, light) = unit_voxel_effect_light(
-                &ObjectRecord::of_test(&unit),
+                &record,
                 tint,
                 light,
                 Some(&rules_by_selector[&(int(&arm["iron_color"]), int(&arm["berserk_color"]))]),

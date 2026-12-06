@@ -37,7 +37,10 @@ pub(crate) fn lobby_refused_option(
     frontend: &mut FrontendState,
     session: &mut MatchSession,
 ) -> Option<&'static str> {
-    let lobby_watches = crate::app::shell_wol::lobby_watches(frontend.wol.as_ref());
+    let lobby_watches = frontend
+        .wol
+        .as_ref()
+        .and_then(|visit| visit.lobby_watches());
     if lobby_watches == Some(false)
         && super::maps::generated_selection(session)
         && frontend.multiplayer_shell_runtime.start_staging().count

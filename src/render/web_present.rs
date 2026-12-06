@@ -3,7 +3,7 @@
 //! sRGB frame offscreen, then load its encoded bytes through an unorm view so
 //! presenting to an unorm canvas does not apply a second color conversion.
 //!
-//! The desktop's OpenGL compatibility mode presents the same way: wgpu-hal 30
+//! The desktop's OpenGL compatibility mode presents the same way: wgpu-hal 31
 //! `gles/adapter.rs::surface_capabilities` gives its window surface
 //! COLOR_TARGET usage only. There the surface is sRGB (`GpuContext::new_async`
 //! requires it), so the view below has the frame's own format and the draw is a
@@ -23,6 +23,7 @@ impl WebPresent {
         config: &wgpu::SurfaceConfiguration,
     ) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Browser composed frame"),
             size: wgpu::Extent3d {
                 width: config.width,
@@ -105,7 +106,7 @@ impl WebPresent {
     pub fn present(&self, surface: &wgpu::SurfaceTexture) {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         self.encode(&mut encoder, surface);
-        self.queue.submit([encoder.finish()]);
+        let _ = self.queue.submit([encoder.finish()]);
     }
 
     fn encode(&self, encoder: &mut wgpu::CommandEncoder, output: &wgpu::SurfaceTexture) {

@@ -264,6 +264,9 @@ pub(crate) struct UiModules {
     /// The pictures the tree's nodes name, found as they are named
     /// ([`paint`]).
     art: crate::render::sidebar_chrome::NamedPictures,
+    /// The picture files (PNG, APNG, WebP) they name instead, drawn as the
+    /// files show them ([`paint`]).
+    pictures: crate::render::ui_pictures::UiPictures,
     /// The status templates over the battlefield ([`status`]).
     pub(crate) status: status::ModuleStatus,
     /// The decorations' revision the frames' local looks were last made
@@ -277,6 +280,9 @@ pub(crate) struct UiModules {
     outbox: ClientOutbox,
     /// The last render frame, for `dt`.
     last_render: Option<Instant>,
+    /// When the modules were made: the start of the interface's clock, by
+    /// which the picture files' animations play ([`Self::clock_ms`]).
+    epoch: Instant,
     /// Buttons (bit 0 left, bit 1 right) whose press the tree consumed: their
     /// release is the tree's too.
     consumed_buttons: u8,
@@ -298,6 +304,7 @@ impl UiModules {
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     pub(crate) fn forget_art(&mut self) {
         self.art = Default::default();
+        self.pictures.forget();
     }
 
     /// What a module's `ItemTooltips` on cameo grid `grid` adds to type
@@ -315,6 +322,37 @@ impl UiModules {
         self.art.texture()
     }
 
+    /// The interface's clock: milliseconds since the modules were made. The
+    /// picture files' animations play by it (`render::ui_pictures`).
+    pub(crate) fn clock_ms(&self) -> u64 {
+        u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// What the shown animations show on the interface's clock as last set
+    /// (`UiTree::set_clock`): the nodes' (`UiTree::art_phase`), and the
+    /// decorations', markers' and status templates', which play from the
+    /// clock's start. Folded into one number for the redraw gate
+    /// (`paint::layers_key`).
+    pub(crate) fn art_phase(&self, gui: &vera20k_gui::Gui) -> u64 {
+        let mut phase = self.tree.art_phase(gui, &self.pictures);
+        if !self.pictures.animates() {
+            return phase;
+        }
+        let now = self.tree.clock();
+        for name in self.tree.attached_art().chain(self.status.art_names()) {
+            if let Some(timeline) = self.pictures.timeline(name).filter(|t| t.total() > 0) {
+                let frame = timeline.frame_at(now, true) as u64;
+                phase = phase.wrapping_mul(0x100_0000_01b3).wrapping_add(frame + 1);
+            }
+        }
+        phase
+    }
+
+    /// Picture sheet `sheet`'s texture (`render::ui_pictures`).
+    pub(crate) fn picture_sheet(&self, sheet: u16) -> Option<&crate::render::batch::BatchTexture> {
+        self.pictures.sheet(sheet)
+    }
+
     fn new(map_ui: MapUi) -> Self {
         Self {
             slots: Vec::new(),
@@ -322,12 +360,14 @@ impl UiModules {
             tree: UiTree::new(),
             huds: paint::ModuleHuds::default(),
             art: Default::default(),
+            pictures: Default::default(),
             status: status::ModuleStatus::default(),
             published_looks: None,
             local: LocalState::new(),
             started: false,
             outbox: ClientOutbox::default(),
             last_render: None,
+            epoch: Instant::now(),
             consumed_buttons: 0,
             pending_lines: Vec::new(),
         }
@@ -347,6 +387,7 @@ impl UiModules {
             slots,
             map_ui,
             tree,
+            pictures,
             local,
             status,
             ..
@@ -367,6 +408,7 @@ impl UiModules {
                     inputs,
                     gui: &mut *gui,
                     tree: &mut *tree,
+                    pictures: &*pictures,
                     status: &mut *status,
                     local: &mut *local,
                     storage: &mut slot.storage,
@@ -473,15 +515,17 @@ fn catching_up(match_state: &MatchState) -> bool {
 }
 
 /// This player's view (RFC 10, "Client reads"). A watcher is a spectator
-/// that sees the whole map on the observer's view; an observer seat sees the
-/// whole map; a replay views as the player it follows (the session's current
-/// house). Read every frame, as a watcher's Tab and a replay's view change.
+/// that sees the whole map on the observer's view. Observer seats and shell
+/// replays see the whole map. Read every frame as a live watcher changes view.
 fn viewer(state: &AppState) -> Viewer {
     let spectator = |sees_whole_map| Viewer {
         house: 0,
         spectator: true,
         sees_whole_map,
     };
+    if state.frontend.replays.playing() {
+        return spectator(true);
+    }
     if crate::app::match_runtime::watching::active(&state.match_state) {
         return spectator(crate::app::match_runtime::watching::whole_map(
             &state.match_state,
@@ -763,6 +807,12 @@ pub(crate) fn render_frame(state: &mut AppState) {
     {
         return;
     }
+    // The animations step on the interface's clock, set on every pass so a
+    // probe judges the picture by the frames due now (`paint::layers_key`).
+    if let Some(ui) = state.match_state.ui_modules.as_mut() {
+        let now = ui.clock_ms();
+        ui.tree.set_clock(now);
+    }
     let pending = state
         .match_state
         .ui_modules
@@ -804,6 +854,9 @@ pub(crate) fn render_frame(state: &mut AppState) {
             return;
         };
         let gui = match_state.match_presentation.dialog_ui.gui_mut();
+        // The animations played once to their end say so before the modules
+        // hear this frame's events.
+        ui.tree.end_art(gui, &ui.pictures);
         if ui.slots.is_empty() {
             // Static map parts only: the tree's events have no reader, but
             // their buttons' commands run.

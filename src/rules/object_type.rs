@@ -142,6 +142,41 @@ impl TargetZoneScanType {
     }
 }
 
+/// Phobos `SelfHealGainType=` (`TechnoTypeExt`, `Nullable` enum): which
+/// stock house self-heal arm a techno receives. Unset keeps the original
+/// category/organic default; `NoHeal` explicitly refuses both arms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SelfHealGainType {
+    NoHeal,
+    Infantry,
+    Units,
+}
+
+impl SelfHealGainType {
+    /// Phobos' `Nullable<SelfHealGainType>::Read` (`TemplateDef.h`): a present
+    /// `<default>`, `none` or `<none>` clears the field; an empty `Key=` keeps
+    /// the current value because Phobos' `ReadString` never sees it. Other
+    /// text matches `noheal`, `infantry` or `units` case-insensitively, and
+    /// unknown text keeps the prior value.
+    fn read_ini(section: &IniSection, current: Option<Self>) -> Option<Self> {
+        section.read_phobos_nullable_with("SelfHealGainType", current, |value| {
+            if value.eq_ignore_ascii_case("noheal") {
+                Some(Self::NoHeal)
+            } else if value.eq_ignore_ascii_case("infantry") {
+                Some(Self::Infantry)
+            } else if value.eq_ignore_ascii_case("units") {
+                Some(Self::Units)
+            } else {
+                log::warn!(
+                    "[{}] SelfHealGainType={value}: expected noheal, infantry or units",
+                    section.name
+                );
+                None
+            }
+        })
+    }
+}
+
 /// Sidebar/build-queue classification for buildable buildings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuildCategory {
@@ -777,15 +812,13 @@ pub struct ObjectType {
     #[cfg(feature = "phobos")]
     pub(crate) fly_no_wobbles: Option<bool>,
     /// Phobos `TechnoTypeExt::LaserTargetColor` (`Nullable<int>`): the
-    /// `[ColorAdd]` index whose word tints a building this type's airstrike
+    /// `[ColorAdd]` index whose word tints a Techno this type's airstrike
     /// targets. Unset takes `[AudioVisual] LaserTargetColor`
-    /// (`Simulation::airstrike_laser_target_color`).
-    #[cfg(feature = "phobos")]
+    /// (`Simulation::airstrike_laser_target_color_for_owner`).
     pub(crate) laser_target_color: Option<i32>,
     /// Phobos `TechnoTypeExt::AirstrikeLineColor` (`Nullable<ColorStruct>`):
     /// the RGB this type's airstrike beam and target dot use. Unset takes
     /// `[AudioVisual] AirstrikeLineColor` (`Simulation::airstrike_line_color`).
-    #[cfg(feature = "phobos")]
     pub(crate) airstrike_line_color: Option<[u8; 3]>,
     /// TechnoType+7FC, read from the current Image section of fixed ARTMD.
     /// The ordered processor owns its retained default (constructor0).
@@ -2281,6 +2314,10 @@ pub struct ObjectType {
     /// Building constructors leave 0.
     pub organic: bool,
 
+    /// Phobos `SelfHealGainType=` (`TechnoTypeExt`). `None` keeps the stock
+    /// category/organic default; [`Self::self_heal_gain_type`] resolves it.
+    pub self_heal_gain_type: Option<SelfHealGainType>,
+
     /// `Parasiteable=` (`TechnoTypeClass+0xD38`, ReadINI `0x00714F9A`),
     /// read by ParasiteClass CanInfect `0x0062A8E0`. Infantry (`0x0052390A`),
     /// Unit (`0x00747297`) and Aircraft (`0x0041C997`) constructors store 1;
@@ -2415,8 +2452,8 @@ pub struct ObjectType {
 
     /// Phobos `AllowAirstrike=`: whether an `Airstrike=` warhead may designate
     /// this type. Unset keeps the vanilla rule at each call site — buildings
-    /// follow `CanC4`, every other kind is targetable.
-    #[cfg(feature = "phobos")]
+    /// follow `CanC4`, every other kind is targetable. The value is retained
+    /// even when Phobos is off; `RuleSet::phobos()` decides whether it acts.
     pub allow_airstrike: Option<bool>,
 
     /// BuildingTypeClass `EligibleForDelayKill` (`+0x1551`). Native default

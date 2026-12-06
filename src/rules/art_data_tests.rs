@@ -3,6 +3,19 @@
 use super::*;
 
 #[test]
+fn turret_offset_reads_a_partial_three_axis_coordinate() {
+    // Phobos `TechnoTypeExt::TurretOffset` is `Valueable<PartialVector3D<int>>`;
+    // stock ART's scalar X must still map to the first axis.
+    let ini = IniFile::from_str("[SHIP]\nTurretOffset=100,20,30\n[SCALAR]\nTurretOffset=40\n");
+    let art = ArtRegistry::from_ini(&ini);
+    let ship = art.get("SHIP").unwrap();
+    assert_eq!(ship.turret_offset, [100, 20, 30]);
+    assert_eq!(ship.effective_turret_offset(true), [100, 20, 30]);
+    assert_eq!(ship.effective_turret_offset(false), [100, 0, 0]);
+    assert_eq!(art.get("SCALAR").unwrap().turret_offset, [40, 0, 0]);
+}
+
+#[test]
 fn native_discharge_art_reader_matches_original_signed_independent_keys() {
     // Original InfantryType ART reads 5246BE..52473A call ReadInt5276D0
     // independently over E40/E44/E48/E4C. Replay every cached-input row

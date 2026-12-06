@@ -275,6 +275,11 @@ pub(crate) struct RawCellOccupationGrid {
     /// saved, compared or printed.
     #[serde(skip)]
     base_dummy: Option<RawCellOccupation>,
+    /// Monotonic counter bumped on raw cell occupation writes so parallel team
+    /// prep can invalidate precomputed centers in O(1). Never serialized,
+    /// compared, or hashed.
+    #[serde(skip)]
+    writes: u64,
 }
 
 /// The derived form, without a fork's `base_dummy`.
@@ -301,8 +306,15 @@ impl RawCellOccupationGrid {
         Self::default()
     }
 
+    /// Monotonic counter bumped on every raw occupation mutation.
+    #[inline]
+    pub(crate) const fn writes(&self) -> u64 {
+        self.writes
+    }
+
     /// The fallback cell, for a write a fork's commit cannot carry.
     fn dummy_mut(&mut self) -> &mut RawCellOccupation {
+        self.writes = self.writes.wrapping_add(1);
         self.cells.note_unmergeable_write();
         &mut self.dummy
     }
@@ -346,12 +358,14 @@ impl RawCellOccupationGrid {
         match key {
             RawCellKey::Real(x, y) if put => {
                 if mask != 0 && matches!(layer, MovementLayer::Ground | MovementLayer::Bridge) {
+                    self.writes = self.writes.wrapping_add(1);
                     self.cells
                         .get_or_insert_with((x, y), Default::default)
                         .write(layer, mask, owner, true);
                 }
             }
             RawCellKey::Real(x, y) => {
+                self.writes = self.writes.wrapping_add(1);
                 self.update_and_prune(x, y, |cell| cell.write(layer, mask, None, false));
             }
             RawCellKey::Dummy => self.dummy_mut().write(layer, mask, owner, put),
@@ -410,6 +424,7 @@ impl RawCellOccupationGrid {
         }
         match key {
             RawCellKey::Real(rx, ry) => {
+                self.writes = self.writes.wrapping_add(1);
                 self.cells
                     .get_or_insert_with((rx, ry), Default::default)
                     .ground |= mask;
@@ -428,6 +443,7 @@ impl RawCellOccupationGrid {
     pub(crate) fn clear_ground_at(&mut self, key: RawCellKey, mask: u8) {
         match key {
             RawCellKey::Real(rx, ry) => {
+                self.writes = self.writes.wrapping_add(1);
                 self.update_and_prune(rx, ry, |cell| cell.ground &= !mask);
             }
             RawCellKey::Dummy => self.dummy_mut().ground &= !mask,
@@ -470,6 +486,7 @@ impl RawCellOccupationGrid {
 
     pub(crate) fn mark_deck(&mut self, rx: u16, ry: u16, mask: u8) {
         if mask != 0 {
+            self.writes = self.writes.wrapping_add(1);
             self.cells
                 .get_or_insert_with((rx, ry), Default::default)
                 .deck |= mask;
@@ -477,6 +494,7 @@ impl RawCellOccupationGrid {
     }
 
     pub(crate) fn clear_deck(&mut self, rx: u16, ry: u16, mask: u8) {
+        self.writes = self.writes.wrapping_add(1);
         self.update_and_prune(rx, ry, |cell| cell.deck &= !mask);
     }
 
@@ -877,15 +895,22 @@ pub struct OccupancyGrid {
     /// empty; only its capacity is kept. Never saved, hashed or read.
     #[serde(skip)]
     spare_list: Vec<CellOccupant>,
-    /// Monotonic counter bumped on every cell-membership mutation, so tests can
-    /// tell whether membership changed between two points. Never serialized,
+    /// Monotonic counter bumped whenever a building enters cell occupancy
+    /// (`CellListInsertion::AppendBuilding`), allowing Phase 1 parallel sleep
+    /// and steady-AI commits to detect newly placed buildings in O(1). Never
+    /// serialized or hashed.
+    #[serde(skip)]
+    building_entries: u64,
+    /// A fork's `building_entries` at its making or last take or reset.
+    #[serde(skip)]
+    fork_building_entries: u64,
+    /// Monotonic counter bumped on every cell-membership mutation, so callers
+    /// can tell whether membership changed between two points. Never serialized,
     /// never part of the state hash.
-    #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
     generation: u64,
     /// A fork's `generation` at its making or last take or reset: its base's.
     /// Never serialized or printed.
-    #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
     fork_generation: u64,
 }
@@ -895,9 +920,8 @@ impl std::fmt::Debug for OccupancyGrid {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut grid = f.debug_struct("OccupancyGrid");
         grid.field("cells", &self.cells)
-            .field("spare_list", &self.spare_list);
-        #[cfg(any(test, feature = "test-support"))]
-        grid.field("generation", &self.generation);
+            .field("spare_list", &self.spare_list)
+            .field("generation", &self.generation);
         grid.finish()
     }
 }
@@ -1082,28 +1106,31 @@ impl OccupancyGrid {
         Self {
             cells: CellMap::new(),
             spare_list: Vec::new(),
-            #[cfg(any(test, feature = "test-support"))]
+            building_entries: 0,
+            fork_building_entries: 0,
             generation: 0,
-            #[cfg(any(test, feature = "test-support"))]
             fork_generation: 0,
         }
+    }
+
+    /// Monotonic counter bumped whenever a building enters cell occupancy.
+    #[inline]
+    pub(crate) const fn building_entries(&self) -> u64 {
+        self.building_entries
     }
 
     /// Current mutation generation. Bumped on every `add`/`remove`/`remove_on_layer`
     /// (and thus `move_entity`). Compare across two points to detect whether cell
     /// membership changed in between. Transient — not hashed, resets to 0 on rebuild.
-    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
-    /// Bump the test-support `generation`; a no-op in other builds.
+    /// Bump `generation` on cell-membership mutation.
     #[inline]
     fn bump_generation(&mut self) {
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            self.generation = self.generation.wrapping_add(1);
-        }
+        self.generation = self.generation.wrapping_add(1);
     }
 
     /// Add an entity to a cell. For structures, caller must invoke once per
@@ -1138,6 +1165,7 @@ impl OccupancyGrid {
                 occ.occupants.insert(index, new_occupant);
             }
             CellListInsertion::AppendBuilding => {
+                self.building_entries = self.building_entries.wrapping_add(1);
                 let index = occ
                     .occupants
                     .iter()
@@ -1347,16 +1375,13 @@ impl OccupancyGrid {
         let Self {
             cells,
             spare_list: _,
-            #[cfg(any(test, feature = "test-support"))]
+            building_entries: _,
+            fork_building_entries: _,
             generation,
-            #[cfg(any(test, feature = "test-support"))]
-                fork_generation: _,
+            fork_generation: _,
         } = self;
         cells.sync_into(&mut mirror.cells);
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            mirror.generation = *generation;
-        }
+        mirror.generation = *generation;
     }
 }
 
@@ -1367,6 +1392,7 @@ impl RawCellOccupationGrid {
             cells,
             dummy,
             base_dummy: _,
+            writes: _,
         } = self;
         cells.sync_into(&mut mirror.cells);
         mirror.dummy = dummy.clone();
@@ -1378,9 +1404,8 @@ impl RawCellOccupationGrid {
 #[derive(Debug)]
 pub(crate) struct OccupancyWrites {
     cells: CellWrites<CellOccupancy>,
-    /// The membership changes the turn made, which the test-support
-    /// generation counts.
-    #[cfg(any(test, feature = "test-support"))]
+    building_entries: u64,
+    /// The membership changes the turn made, which `generation` counts.
     bumps: u64,
 }
 
@@ -1424,9 +1449,9 @@ impl OccupancyGrid {
         Self {
             cells: self.cells.fork(),
             spare_list: Vec::new(),
-            #[cfg(any(test, feature = "test-support"))]
+            building_entries: self.building_entries,
+            fork_building_entries: self.building_entries,
             generation: self.generation,
-            #[cfg(any(test, feature = "test-support"))]
             fork_generation: self.generation,
         }
     }
@@ -1436,7 +1461,9 @@ impl OccupancyGrid {
     pub(crate) fn take_fork_writes(&mut self) -> OccupancyWrites {
         let writes = OccupancyWrites {
             cells: self.cells.take_fork_writes(),
-            #[cfg(any(test, feature = "test-support"))]
+            building_entries: self
+                .building_entries
+                .wrapping_sub(self.fork_building_entries),
             bumps: self.generation.wrapping_sub(self.fork_generation),
         };
         self.reset_generation();
@@ -1451,10 +1478,8 @@ impl OccupancyGrid {
 
     /// A fork's generation goes back to its base's.
     fn reset_generation(&mut self) {
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            self.generation = self.fork_generation;
-        }
+        self.building_entries = self.fork_building_entries;
+        self.generation = self.fork_generation;
     }
 
     /// Apply one turn's writes from a fork to this grid, unshared since, as
@@ -1465,14 +1490,12 @@ impl OccupancyGrid {
     pub(crate) fn commit_writes(&mut self, writes: OccupancyWrites) {
         let OccupancyWrites {
             cells,
-            #[cfg(any(test, feature = "test-support"))]
+            building_entries,
             bumps,
         } = writes;
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            if !cells.structural() {
-                self.generation = self.generation.wrapping_add(bumps);
-            }
+        if !cells.structural() {
+            self.building_entries = self.building_entries.wrapping_add(building_entries);
+            self.generation = self.generation.wrapping_add(bumps);
         }
         let spare = &mut self.spare_list;
         self.cells.commit_writes(cells, |emptied| {
@@ -1519,6 +1542,7 @@ impl RawCellOccupationGrid {
             cells: self.cells.fork(),
             dummy: self.dummy,
             base_dummy: Some(self.dummy),
+            writes: self.writes,
         }
     }
 
@@ -1546,6 +1570,9 @@ impl RawCellOccupationGrid {
     /// Apply one turn's writes from a fork to this grid, unshared since, as
     /// the turn's writes would have left it. Structural writes are refused.
     pub(crate) fn commit_writes(&mut self, writes: CellWrites<RawCellOccupation>) {
+        if !writes.structural() {
+            self.writes = self.writes.wrapping_add(1);
+        }
         self.cells.commit_writes(writes, drop);
     }
 

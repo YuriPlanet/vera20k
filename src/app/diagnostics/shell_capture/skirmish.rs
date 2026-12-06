@@ -17,6 +17,7 @@ pub(crate) enum PresentedShell {
     SinglePlayer,
     MoviesAndCredits,
     MovieList,
+    Replays,
     Mods,
     FullscreenMovie,
     CreditsRoll,
@@ -73,6 +74,10 @@ enum Phase {
     InGameMenu,
     /// Continue was pressed on the settled score page.
     Continuing,
+    WatchingReplay,
+    ReplayHistory,
+    WatchingHistoryReplay,
+    ReplayHistoryVerified,
 }
 
 /// What a Start Game checkpoint captures.
@@ -90,6 +95,8 @@ pub(super) enum LoadingTarget {
     DefeatScore,
     /// The same, then Continue: the new `0x102` settled.
     DefeatContinue,
+    /// Watch the completed match, then return to the local history.
+    DefeatReplay,
     /// The game runs [`QUIT_AFTER_FRAMES`] frames, then Tab opens the
     /// Diplomacy dialog `0x73` through the production key path; it settled.
     Diplomacy,
@@ -411,8 +418,8 @@ fn guard(
 
 /// The match a Start Game route launches: the player America, or Russia or
 /// Yuri where the capture asks for their `side`, or its `country`, in colour 0
-/// at start 0, one Easy AI as Russia in colour 1 at start 1, no teams and
-/// no other computer row. A profile's Random country, colour or start would
+/// at start 0, and Easy opponents as Russia with their own colours and no
+/// teams. A profile's Random country, colour or start would
 /// otherwise draw anew each run and change the loading screen and every
 /// in-game dialog that lists the players. The map, name and game options
 /// stay the profile's; the manifest's selection records them.
@@ -420,6 +427,7 @@ fn pin_match_setup(
     skirmish_shell_state: &mut SkirmishShellState,
     side: i32,
     country: Option<LaunchCountry>,
+    opponents: usize,
 ) {
     use crate::skirmish_launch::{AiDifficulty, LaunchStartPosition};
     use crate::ui::skirmish_shell::SkirmishAiRowType;
@@ -435,15 +443,19 @@ fn pin_match_setup(
     shell.player_start_position = LaunchStartPosition::Position(0);
     shell.player_team = -2;
     for (index, row) in shell.opponents.iter_mut().enumerate() {
-        if index == 0 {
+        if index < opponents {
             row.enabled = true;
             row.row_type = SkirmishAiRowType::Easy;
             row.difficulty = AiDifficulty::Easy;
             row.country = LaunchCountry::Russia;
             row.country_random = false;
-            row.color_index = 1;
+            row.color_index = index + 1;
             row.color_claimed = true;
-            row.start_position = LaunchStartPosition::Position(1);
+            row.start_position = if index == 0 {
+                LaunchStartPosition::Position(1)
+            } else {
+                LaunchStartPosition::Auto
+            };
             row.team = -2;
         } else {
             // An inactive row, as a fresh profile's rows 2.. are.
@@ -612,14 +624,15 @@ impl SkirmishCapture {
 
     /// Where the route presses Create Random Map: the 800x600 point, or the
     /// button's middle in a larger window.
-    fn create_random_map_point(&self, state: &AppState) -> (i32, i32) {
+    fn create_random_map_point(
+        &self,
+        renderer: &crate::app::renderer_state::RendererState,
+        frontend: &crate::app::frontend::state::FrontendState,
+    ) -> (i32, i32) {
         if self.window.is_none() {
             return CREATE_RANDOM_MAP_POINT;
         }
-        let layout = crate::app::frontend::shell_layout::choose_map_layout(
-            &state.renderer,
-            &state.frontend,
-        );
+        let layout = crate::app::frontend::shell_layout::choose_map_layout(renderer, frontend);
         let button = layout.rect(0x583);
         (button.x + button.w / 2, button.y + button.h / 2)
     }
@@ -658,6 +671,8 @@ impl SkirmishCapture {
                     | Phase::Defeating
                     | Phase::Scoring
                     | Phase::Continuing
+                    | Phase::WatchingReplay
+                    | Phase::WatchingHistoryReplay
                     | Phase::Diplomacy
                     | Phase::InGameMenu
             ),
@@ -720,8 +735,104 @@ impl SkirmishCapture {
     fn defeat_route(&self) -> bool {
         matches!(
             self.loading,
-            Some(LoadingTarget::DefeatScore | LoadingTarget::DefeatContinue)
+            Some(
+                LoadingTarget::DefeatScore
+                    | LoadingTarget::DefeatContinue
+                    | LoadingTarget::DefeatReplay
+            )
         )
+    }
+
+    /// Once the replay has reached its final frame, reach every player with
+    /// the sidebar arrows and check that the wheel also moves the roster.
+    fn check_replay_scroll(state: &mut AppState) -> Result<usize> {
+        use crate::app::input::chrome_input::{self, ChromeRoute};
+        use crate::app::match_runtime::watching;
+        use crate::app::presentation::sidebar_render::current_sidebar_view;
+        use winit::event::MouseButton;
+        let presentation = &state.match_state.match_presentation;
+        let view = current_sidebar_view(presentation).context("replay sidebar for scroll test")?;
+        let last = view.max_scroll_rows;
+        if last == 0 {
+            return Ok(0);
+        }
+        let sidebar_frame = crate::app::state::sidebar_frame(
+            &state.platform,
+            &state.settings,
+            &state.renderer,
+            &state.frontend.screen,
+            &presentation.sidebar_layout_spec,
+        );
+        let arrows = [(true, view.scroll_down_button.rect), (false, view.scroll_up_button.rect)];
+        let (x, y, width, height) = sidebar_frame.tactical_rect();
+        state.match_state.input.cursor_x = (x + width / 2) as f32;
+        state.match_state.input.cursor_y = (y + height / 2) as f32;
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
+        watching::mouse(
+            &state.platform, &mut state.renderer, &state.frontend, &mut state.match_state,
+            rules_source, &state.shell_rules, &state.settings, MouseButton::Right, true,
+        );
+        ensure!(state.match_state.input.tactical_mouse.captured, "right pan did not start");
+        for (down, rect) in arrows {
+            let rect = sidebar_frame.rect_to_frame(rect);
+            state.match_state.input.cursor_x = rect.x + rect.w / 2.0;
+            state.match_state.input.cursor_y = rect.y + rect.h / 2.0;
+            for step in 1..=last {
+                // Release the pan button while the first scroll arrow is
+                // held. The chrome consumes it and the camera must let go.
+                let release = if down && step == 1 { MouseButton::Right } else { MouseButton::Left };
+                for (button, pressed) in [(MouseButton::Left, true), (release, false)] {
+                    ensure!(
+                        chrome_input::mouse_button(state, button, pressed) == ChromeRoute::Consumed,
+                        "replay sidebar did not handle the scroll arrow"
+                    );
+                }
+                if release == MouseButton::Right {
+                    let mouse = &mut state.match_state.input.tactical_mouse;
+                    ensure!(!mouse.captured && !mouse.right_held(), "replay camera kept a released pan");
+                    mouse.record_viewer_button(MouseButton::Left, false);
+                }
+                let view = current_sidebar_view(&state.match_state.match_presentation)
+                    .context("replay sidebar after scrolling")?;
+                let expected = if down { step } else { last - step };
+                ensure!(
+                    view.scroll_rows == expected,
+                    "replay scroll arrow skipped a player row"
+                );
+            }
+        }
+        // The pointer is over the sidebar, where a vertical wheel event
+        // moves one player even when its delta spans several lines.
+        let zoom = state.match_state.input.zoom_target;
+        for (lines, expected) in [(-3.0, 1), (0.0, 1), (1.0, 0)] {
+            chrome_input::scroll_sidebar(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                &mut state.match_state,
+                &state.shell_rules,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio,
+                &state.settings,
+                chrome_input::SidebarScroll::ObserverWheel(lines),
+            );
+            let view = current_sidebar_view(&state.match_state.match_presentation)
+                .context("replay sidebar after using the wheel")?;
+            ensure!(
+                view.scroll_rows == expected,
+                "replay wheel skipped a player row"
+            );
+            ensure!(
+                state.match_state.input.zoom_target == zoom,
+                "replay sidebar wheel zoomed the camera"
+            );
+        }
+        Ok(last)
     }
 
     /// The local player's first entity (stable order) whose rules type
@@ -869,6 +980,7 @@ impl SkirmishCapture {
                 LoadingTarget::AfterQuit
                     | LoadingTarget::DefeatScore
                     | LoadingTarget::DefeatContinue
+                    | LoadingTarget::DefeatReplay
                     | LoadingTarget::Diplomacy
                     | LoadingTarget::InGameMenu(_)
             )
@@ -1591,10 +1703,18 @@ impl SkirmishCapture {
                 {
                     self.check_short_game(state, frame)?;
                 } else if self.selected_scene.is_some() && self.loading.is_some() {
+                    let opponents = if self.loading == Some(LoadingTarget::DefeatReplay) {
+                        let map = &state.maps.catalog().shell_maps()
+                            [state.frontend.skirmish_shell_state.selected_map_idx];
+                        map.player_capacity.clamp(2, 8) as usize - 1
+                    } else {
+                        1
+                    };
                     pin_match_setup(
                         &mut state.frontend.skirmish_shell_state,
                         self.side,
                         self.country,
+                        opponents,
                     );
                     self.selected_scene = Some(selected_scene(
                         &state.shell_art,
@@ -1715,7 +1835,7 @@ impl SkirmishCapture {
                         if Self::chooser_settled(&state.frontend)
                             && !self.create_random_map_hovered =>
                     {
-                        let point = self.create_random_map_point(state);
+                        let point = self.create_random_map_point(&state.renderer, &state.frontend);
                         Self::set_pointer(&mut state.match_state.input, point);
                         App::handle_skirmish_shell_mouse_move(state);
                         Self::set_pointer(&mut state.match_state.input, self.rest_point());
@@ -1723,7 +1843,7 @@ impl SkirmishCapture {
                     }
                     Some(ChooserTarget::RandomMap(_)) if Self::chooser_settled(&state.frontend) => {
                         // Through the chooser's production press and release.
-                        let point = self.create_random_map_point(state);
+                        let point = self.create_random_map_point(&state.renderer, &state.frontend);
                         click_chooser(state, point);
                         Self::set_pointer(&mut state.match_state.input, self.rest_point());
                         ensure!(
@@ -2201,7 +2321,161 @@ impl SkirmishCapture {
                     self.route
                         .push(json!({"dialog": 0x108, "frame": frame, "action": "Continue"}));
                     self.phase = Phase::Continuing;
+                } else if self.loading == Some(LoadingTarget::DefeatReplay) {
+                    use crate::ui::score_shell::WATCH_REPLAY;
+                    ensure!(
+                        state.frontend.replays.result().is_some(),
+                        "score has no replay"
+                    );
+                    let layout = crate::app::frontend::shell_layout::score_layout(
+                        &state.renderer.gpu,
+                        state.shell_layout.wide(),
+                    );
+                    let button = layout
+                        .page
+                        .button_rect(WATCH_REPLAY)
+                        .context("Watch Replay button")?;
+                    Self::set_pointer(
+                        &mut state.match_state.input,
+                        (button.x + button.w / 2, button.y + button.h / 2),
+                    );
+                    for down in [None, Some(true), Some(false)] {
+                        App::handle_score_shell_mouse(state, down);
+                    }
+                    Self::set_pointer(&mut state.match_state.input, self.rest_point());
+                    ensure!(
+                        state.frontend.shell_exit.is_some(),
+                        "Watch Replay did not leave the score page"
+                    );
+                    self.route
+                        .push(json!({"frame": frame, "action": "Watch Replay", "dialog": 0x108}));
+                    self.phase = Phase::WatchingReplay;
                 }
+            }
+            (Phase::WatchingReplay | Phase::WatchingHistoryReplay, _)
+                if state.frontend.screen == GameScreen::InGame =>
+            {
+                if let Some(view) = state
+                    .match_state
+                    .match_presentation
+                    .sidebar_projection
+                    .view()
+                    && view.observer.is_some()
+                {
+                    ensure!(
+                        view.items.is_empty() && view.added_grids.is_empty(),
+                        "production icons share the replay observer sidebar"
+                    );
+                }
+                let diagnostics = &state.match_state.match_diagnostics;
+                if let Some(error) = diagnostics.playback_failure() {
+                    bail!("score replay playback failed: {error}");
+                }
+                let runtime = state
+                    .match_state
+                    .sim_runtime
+                    .runtime()
+                    .context("replay world")?;
+                if let Some(verification) = diagnostics.playback_verification(runtime)? {
+                    ensure!(verification.ticks > 0, "the scored match replayed no ticks");
+                    ensure!(
+                        runtime.simulation.session().replay_observer()
+                            && !runtime.simulation.session().watcher()
+                            && state.match_state.sandbox_full_visibility
+                            && state.match_state.match_presentation.has_radar,
+                        "replay did not show the full-map observer view and minimap"
+                    );
+                    let observer = state
+                        .match_state
+                        .match_presentation
+                        .sidebar_projection
+                        .view()
+                        .and_then(|view| view.observer.as_ref())
+                        .context("replay observer sidebar")?;
+                    ensure!(observer.len() >= 2, "replay observer sidebar omitted a player");
+                    let mode = runtime.simulation.session().game_mode();
+                    let visible_houses = observer.len();
+                    let scrolled = Self::check_replay_scroll(state)?;
+                    self.route.push(json!({
+                        "frame": frame,
+                        "action": "verified replay",
+                        "ticks": verification.ticks,
+                        "checked_hashes": verification.checked_hashes,
+                        "mode": format!("{mode:?}"),
+                        "observer_houses": visible_houses,
+                        "observer_scroll_rows": scrolled,
+                    }));
+                    App::apply_step(
+                        state,
+                        crate::app::shell_main_menu::ClientStep::ReturnToReplays,
+                    );
+                    Self::set_pointer(&mut state.match_state.input, self.rest_point());
+                    ensure!(
+                        !state.match_state.sandbox_full_visibility,
+                        "observer visibility leaked after replay playback"
+                    );
+                    ensure!(
+                        !state.frontend.replays.entries().is_empty(),
+                        "replayed match missing from history"
+                    );
+                    self.phase = if self.phase == Phase::WatchingReplay {
+                        Phase::ReplayHistory
+                    } else {
+                        Phase::ReplayHistoryVerified
+                    };
+                }
+            }
+            (Phase::ReplayHistory, PresentedShell::Replays)
+                if state.frontend.shell_first_paint_slide.is_none() =>
+            {
+                let layout = crate::app::frontend::shell_layout::replays_layout(
+                    &state.renderer.gpu,
+                    state.shell_layout.wide(),
+                );
+                let button = layout
+                    .page
+                    .button_rect(crate::ui::replays_shell::WATCH)
+                    .context("history Watch Replay button")?;
+                let gui = state.dialogs.gui();
+                let root = state
+                    .dialogs
+                    .root_in(crate::ui::replays_shell::DIALOG)
+                    .context("history dialog")?;
+                let watch = gui
+                    .find_id(root, i32::from(crate::ui::replays_shell::WATCH))
+                    .context("history Watch Replay control")?;
+                ensure!(
+                    gui.tree().screen_rect(watch).is_ok_and(|rect| rect == button),
+                    "Watch Replay is missing its painted rect"
+                );
+                let point = (button.x + button.w / 2, button.y + button.h / 2);
+                Self::set_pointer(&mut state.match_state.input, point);
+                for down in [None, Some(true), Some(false)] {
+                    {
+                        if let Some(step) = App::handle_replays_mouse(
+                            &state.renderer,
+                            &state.shell_layout,
+                            &mut state.frontend,
+                            &mut state.dialogs,
+                            &state.match_state,
+                            &state.shell_rules,
+                            &state.process_assets,
+                            &mut state.audio,
+                            down,
+                        ) {
+                            App::apply_step(state, step);
+                        }
+                    };
+                }
+                Self::set_pointer(&mut state.match_state.input, self.rest_point());
+                ensure!(
+                    state.frontend.shell_exit.is_some(),
+                    "Watch Replay at {point:?} did not leave the history page"
+                );
+                self.route.push(
+                    json!({"frame": frame, "action": "Watch Replay from history", "point": point}),
+                );
+                self.phase = Phase::WatchingHistoryReplay;
             }
             (Phase::SlideOut, PresentedShell::Skirmish) => {
                 let target = self
@@ -2594,6 +2868,12 @@ impl SkirmishCapture {
                     settings,
                 )?);
         }
+        if self.loading == Some(LoadingTarget::DefeatReplay) {
+            return Ok(self.phase == Phase::ReplayHistoryVerified
+                && self.last_presented == Some(PresentedShell::Replays)
+                && frontend.shell_first_paint_slide.is_none()
+                && frontend.shell_page_title.is_terminal());
+        }
         if self.loading == Some(LoadingTarget::Diplomacy) {
             return Ok(self.phase == Phase::Diplomacy && self.diplomacy_frames >= 2);
         }
@@ -2633,6 +2913,7 @@ impl SkirmishCapture {
                 | LoadingTarget::AfterQuit
                 | LoadingTarget::DefeatScore
                 | LoadingTarget::DefeatContinue
+                | LoadingTarget::DefeatReplay
                 | LoadingTarget::Diplomacy
                 | LoadingTarget::InGameMenu(_) => {
                     crate::app::loading::pump::NextLoadingFrame::First

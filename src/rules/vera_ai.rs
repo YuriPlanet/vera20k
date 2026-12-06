@@ -224,6 +224,31 @@ pub struct BrainTuning {
     /// Its fast vehicles hunt enemy miners, refineries and small groups
     /// caught far from the enemy army and the defenses it knows.
     pub hunt_exposed: bool,
+    /// Scouts only come from free units, wait out their cooldown after death
+    /// even when the army is small, respect lethal routes while finding the
+    /// enemy, and watch the map only with cheap units.
+    pub cheap_scout: bool,
+    /// Suppresses native computer auto-hijacks (`RespondToBaseAttack` and
+    /// building-step `area_guard_post_off_building`) for commander-led houses.
+    pub commander_control: bool,
+    /// Keeps air strikes, base defense, pickets, drone hunts and spent
+    /// attacks cohesive instead of trickling units 1 by 1.
+    pub group_forces: bool,
+    /// Techs into Radar, Battle Lab and economy multipliers (Ore Purifier /
+    /// Industrial Plant), scales Yuri Slave Miners, skips wall spam, avoids
+    /// land-map ship waste, captures tech in parallel, and bounds the unseen
+    /// enemy army estimate.
+    pub smart_macro: bool,
+    /// Relocates or builds an MCV to reach water for a Naval Yard on inland
+    /// island starts, expands with a second MCV to rich remote ore fields, and
+    /// places new Refineries and Naval Yards at the best Construction Yard.
+    pub expand_bases: bool,
+    /// Coordinates multi-prong flank wings, adaptive siege production and
+    /// standoff (including Siege Chopper deployment and Floating Disc power
+    /// drain), commander Iron Curtain / Chronosphere launches, Allied Spy
+    /// infiltration, C4 sabotage, synced airstrikes, and defense-routed
+    /// harvester hunts.
+    pub multi_tactics: bool,
     /// For test opponents: the unit types (names) it builds, where a
     /// factory can build one of them; else what the fight model picks.
     /// Empty: no such limit.
@@ -242,7 +267,7 @@ impl Default for BrainTuning {
             base_radius: 13,
             attack_percent: 140,
             min_attack_value: 6000,
-            full_attack_value: 45000,
+            full_attack_value: 24000,
             full_attack_percent: 85,
             retreat_percent: 170,
             defend_percent: 150,
@@ -289,6 +314,12 @@ impl Default for BrainTuning {
             read_groups: true,
             strike_away: true,
             hunt_exposed: true,
+            cheap_scout: true,
+            commander_control: true,
+            group_forces: true,
+            smart_macro: true,
+            expand_bases: true,
+            multi_tactics: false,
             favor_units: Vec::new(),
             turtle: false,
         }
@@ -356,6 +387,12 @@ impl BrainTuning {
             read_groups: section.read_bool("ReadGroups", default.read_groups),
             strike_away: section.read_bool("StrikeAway", default.strike_away),
             hunt_exposed: section.read_bool("HuntExposed", default.hunt_exposed),
+            cheap_scout: section.read_bool("CheapScout", default.cheap_scout),
+            commander_control: section.read_bool("CommanderControl", default.commander_control),
+            group_forces: section.read_bool("GroupForces", default.group_forces),
+            smart_macro: section.read_bool("SmartMacro", default.smart_macro),
+            expand_bases: section.read_bool("ExpandBases", default.expand_bases),
+            multi_tactics: section.read_bool("MultiTactics", default.multi_tactics),
             favor_units: section
                 .read_list("FavorUnits", 512)
                 .map(|names| {
@@ -538,12 +575,14 @@ impl<'a> AiRules<'a> {
         )
     }
 
-    /// `[General] AISuperDefenseProbability=`.
+    /// `[General] AISuperDefenseProbability=`. Original RA2's game.exe
+    /// reads no such key, so in RA2 Mode VERA AI keeps the match's.
     pub fn ai_super_defense_probability(&self) -> &'a [i32] {
-        self.list(
-            |v| &v.ai_super_defense_probability,
-            &self.rules.general.ai_super_defense_probability,
-        )
+        let own = &self.rules.general.ai_super_defense_probability;
+        if self.rules.ra2() {
+            return own;
+        }
+        self.list(|v| &v.ai_super_defense_probability, own)
     }
 
     /// `[General] DisabledDisguiseDetectionPercent=`.
@@ -626,5 +665,23 @@ mod tests {
             assert_eq!(list.as_ref().map(Vec::len), Some(3), "{list:?}");
         }
         assert_eq!(rules.repair_delay.as_ref().map(Vec::len), Some(3));
+    }
+
+    /// game.exe reads no `AISuperDefenseProbability=`: in RA2 Mode VERA AI
+    /// keeps the match's list.
+    #[test]
+    fn ra2_vera_ai_keeps_the_matchs_super_defense_probability() {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nAISuperDefenseProbability=1,2,3\n",
+        ))
+        .unwrap();
+        let vera = |rules: &RuleSet| {
+            AiRules::new(rules, AiProfile::Vera)
+                .ai_super_defense_probability()
+                .to_vec()
+        };
+        assert_ne!(vera(&rules), vec![1, 2, 3]);
+        rules.set_ra2_for_test(true);
+        assert_eq!(vera(&rules), vec![1, 2, 3]);
     }
 }

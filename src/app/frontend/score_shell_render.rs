@@ -45,8 +45,7 @@ use crate::render::shell_paint::{
 use crate::render::shell_text_reveal::PathAReveal;
 use crate::ui::score_shell::ScorePage;
 use crate::ui::score_shell::{
-    BAND_IDS, CONTINUE_BUTTON, HEADING, NEXT_PAGE, PREVIOUS_PAGE, SCORE_PAGE, ScoreStatics,
-    sync_static_texts,
+    BAND_IDS, HEADING, NEXT_PAGE, PREVIOUS_PAGE, SCORE_PAGE, ScoreStatics, sync_static_texts,
 };
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::{RectPx, dialog_origin};
@@ -110,7 +109,8 @@ pub(crate) fn render_score_page<R>(
         .score_page
         .as_ref()
         .is_some_and(|page| page.page_count() > 1);
-    let rect_of = |id| layout.node_rect(id, paged);
+    let has_replay = frontend.replays.result().is_some();
+    let rect_of = |id| layout.control_or_static(id, paged, has_replay);
     let mut tree = page_tree(dialogs, dialog, crate::ui::score_shell::nodes, rect_of, &[]);
     // Only Continue has status help; the paging pair has none.
     let mut panel = page_panel_state(
@@ -295,7 +295,7 @@ pub(crate) fn render_score_page<R>(
     let title = SCORE_PAGE.title_key;
     let mut frame =
         FamilyFrame::new("Score Shell", &layout.page, panel, title).on(dialogs, dialog, &tree);
-    frame.ids = vec![CONTINUE_BUTTON, PREVIOUS_PAGE, NEXT_PAGE];
+    frame.ids.extend([PREVIOUS_PAGE, NEXT_PAGE]);
     frame.over = paint;
     frame.wide = wide;
     frame.over_panel_art.extend(ground);

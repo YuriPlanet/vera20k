@@ -162,6 +162,7 @@ impl Preview {
         );
         let device = self.gpu.device();
         let color = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Subtitle Preview Cell"),
             size: wgpu::Extent3d {
                 width: MOVIE_W as u32,
@@ -176,6 +177,7 @@ impl Preview {
             view_formats: &[],
         });
         let depth = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: None,
             size: wgpu::Extent3d {
                 width: MOVIE_W as u32,

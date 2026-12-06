@@ -32,13 +32,34 @@ use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::assets::asset_manager::AssetManager;
 use crate::map::terrain;
 use crate::sim::production;
-use crate::sim::replay::ReplayLog;
+use crate::sim::replay::{ReplayLog, ReplayStartup};
 use crate::sim::trigger_runtime::TriggerEffect;
 use crate::sim::world::{FrameEffects, LifecycleOutput, SimFrameOutput, TickLane};
 use crate::ui::game_screen::GameScreen;
 
 /// Directory for Rust-only deterministic diagnostic logs.
-const REPLAYS_DIR: &str = "replays";
+pub(crate) use crate::app::recent_replays::REPLAYS_DIR;
+
+/// A score page only needs an early flush when it can offer Watch Replay.
+/// Other diagnostic segments still flush when their match is retired.
+pub(crate) fn offers_result_replay(
+    external: bool,
+    diagnostics: &crate::app::match_diagnostics::MatchDiagnosticsState,
+) -> bool {
+    !external
+        && diagnostics
+            .replay_log
+            .as_ref()
+            .and_then(|log| log.startup.as_deref())
+            .and_then(recent_replay_map)
+            .is_some()
+}
+
+fn recent_replay_map(startup: &ReplayStartup) -> Option<&str> {
+    (!cfg!(all(target_arch = "wasm32", target_os = "unknown"))
+        && crate::app::recent_replays::records_mode(startup.recorded_game_mode()))
+    .then(|| startup.map_name())
+}
 
 /// Persist and consume the in-memory deterministic diagnostic log.
 ///
@@ -53,7 +74,7 @@ const REPLAYS_DIR: &str = "replays";
 /// `replays/replay_tick{tick}_{unix_secs}.json`, taking an incrementing
 /// `_n` suffix instead of replacing a segment already published under the
 /// same `(tick, unix second)`.
-pub(crate) fn flush_replay_log(state: &mut AppState) {
+pub(crate) fn flush_replay_log(state: &mut AppState) -> Option<std::path::PathBuf> {
     let can_finish_queue = state.match_state.live_network.is_some();
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let can_finish_queue = can_finish_queue && !state.device_loss.is_lost();
@@ -77,7 +98,32 @@ pub(crate) fn flush_replay_log(state: &mut AppState) {
             )
         }
     };
-    write_replay_log(&mut state.match_state.match_diagnostics, session_tick);
+    let active = &mut state.match_state;
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let replay_map = active
+        .match_diagnostics
+        .replay_log
+        .as_ref()
+        .and_then(|log| log.standalone_startup().ok())
+        .and_then(recent_replay_map)
+        .map(str::to_owned);
+    let path = write_replay_log(&mut active.match_diagnostics, session_tick)?;
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    if let Some(map_name) = replay_map {
+        return Some(
+            crate::app::recent_replays::archive(
+                &path,
+                &map_name,
+                active.loaded_map_source.as_ref(),
+            )
+            .unwrap_or_else(|error| {
+                log::warn!("Could not archive recent replay: {error:#}");
+                path
+            }),
+        );
+    }
+    let _ = path;
+    None
 }
 
 /// A panicked frame may have written only a prefix. Keep the recorded
@@ -87,21 +133,27 @@ pub(crate) fn preserve_replay_after_panic(match_state: &mut MatchState) {
         .sim_runtime
         .runtime()
         .map_or(0, |rt| rt.simulation.session().tick());
-    write_replay_log(&mut match_state.match_diagnostics, session_tick);
+    let _ = write_replay_log(&mut match_state.match_diagnostics, session_tick);
 }
 
 fn write_replay_log(
     match_diagnostics: &mut crate::app::match_diagnostics::MatchDiagnosticsState,
     session_tick: u64,
-) {
+) -> Option<std::path::PathBuf> {
     match match_diagnostics.flush_to(session_tick, Path::new(REPLAYS_DIR), replay_flush_time()) {
-        Ok(Some(flush)) => log::info!(
-            "Deterministic diagnostic log flushed: {} ticks -> {}",
-            flush.tick_count,
-            flush.path.display()
-        ),
-        Ok(None) => {}
-        Err(e) => log::error!("Diagnostic-log flush failed: {e}"),
+        Ok(Some(flush)) => {
+            log::info!(
+                "Deterministic diagnostic log flushed: {} ticks -> {}",
+                flush.tick_count,
+                flush.path.display()
+            );
+            Some(flush.path)
+        }
+        Ok(None) => None,
+        Err(e) => {
+            log::error!("Diagnostic-log flush failed: {e}");
+            None
+        }
     }
 }
 
@@ -143,6 +195,7 @@ pub(crate) fn prepare_replay_recording(
                     .unwrap_or_default(),
                 campaign_carry_over: match_state.session.network_campaign_carry_over(),
             },
+            &match_state.session,
         );
     }
 }
@@ -1050,6 +1103,29 @@ pub(crate) enum ExactStepError {
 /// `Play_Movie @ 0x005BED40` also suspends the sound events (`0x00406EA0`,
 /// resumed by `0x00406EC0`). The movie routes apply both through
 /// `AppAudioRuntime`; the SFX player combines their reasons with this pause.
+///
+/// `tick_ms` is the paced start of the Main_Tick whose pump this is, when the
+/// pacer admitted that tick (`LocalFramePacer::record_admitted_frame`). The
+/// `> 33 ms` gate measures it, not `now_ms`, because the pass that runs the
+/// pump follows the display, not the tick. `Main::ThrottleFrame @ 0x0055E160`
+/// starts each offline Main_Tick on a 16 ms bucket, so at Fast (two buckets,
+/// 32 ms) `AudioSystem::Pump` passes its gate on every other tick, and a cue
+/// requested on every draw restarts only there: `[AudioVisual]
+/// MessageCharTyped` (`TextBleep`, `Limit=1`, `Control=interrupt`), requested
+/// by `TextLabelClass::Draw_Me @ 0x0072A4A0`, beeps 15.6 times a second while
+/// a message types.
+///
+/// Residuals: gamemd reads its clock when the pump runs, after the tick's
+/// input, render and Logic, so its gate also sees their time and the
+/// throttle's wake-up, which the paced start leaves out. VERA's service, and
+/// a sound it restarts, still runs on the pass, so the beeps keep their rate
+/// but each lands up to a display refresh from its tick. When the pump
+/// changes hands between Main_Tick and a pump outside the match frame, the
+/// gate compares a tick's start with the wall clock, and the first pump after
+/// the change can pass up to that pass's lateness early or late (a start
+/// before the last pump wraps, as the unsigned native gate does, and passes
+/// once). `None` measures `now_ms`, as every pump outside the match frame and
+/// a frame step's do.
 pub(crate) fn pump_audio_service<R>(
     platform: &crate::app::PlatformState,
     renderer: &RendererState,
@@ -1062,6 +1138,7 @@ pub(crate) fn pump_audio_service<R>(
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     random: &crate::app::process_random::ProcessRandom,
     now_ms: u64,
+    tick_ms: Option<u64>,
 ) {
     // `Play_Movie @ 0x005BED40`'s Bink loop (`0x00432C70`) never reaches
     // `Network_ServiceLoop`, so a full-screen movie runs no pump: Theme AI
@@ -1090,6 +1167,7 @@ pub(crate) fn pump_audio_service<R>(
     let mut main = crate::app::state::process_main_draws(random.main());
     audio.service_audio(
         now_ms,
+        tick_ms,
         paused,
         assets,
         process_assets.audio_catalog(),
@@ -1580,6 +1658,7 @@ fn advance_in_game_runtime_mode(
                 &state.settings,
                 &state.random,
                 wall_ms,
+                Some(frame_start_ms),
             );
         }
         super::scenario_pause::apply_chrono_screen_step(state);
@@ -1835,6 +1914,9 @@ fn advance_in_game_runtime_mode(
         state.frontend.shell_route,
         &state.frontend.screen,
     );
+    // The start recorded above for a frame the pacer admitted.
+    let tick_start_ms =
+        (decision.run_sim && decision.admitted_by_pacer && !resume_wait).then_some(frame_start_ms);
     after_simulation_pass(
         &state.platform,
         &state.renderer,
@@ -1852,6 +1934,7 @@ fn advance_in_game_runtime_mode(
         &state.random,
         decision,
         main_tick_pumps_audio,
+        tick_start_ms,
         scroll_steps,
         replaying,
     )
@@ -1981,6 +2064,10 @@ fn finish_frame_pass(state: &mut AppState, frame_committed: bool) {
         &state.settings,
     );
     if main_tick_owns_audio_pump(&state.frontend.screen, &state.match_state, true) {
+        // No frame is admitted while a tick is out, so the pacer's last start
+        // is this tick's: the frame the pacer admitted, or the movie resume's
+        // reanchor.
+        let now_ms = super::frame_pacer::wall_clock_ms();
         pump_audio_service(
             &state.platform,
             &state.renderer,
@@ -1992,7 +2079,8 @@ fn finish_frame_pass(state: &mut AppState, frame_committed: bool) {
             &mut state.audio,
             &state.settings,
             &state.random,
-            super::frame_pacer::wall_clock_ms(),
+            now_ms,
+            state.platform.frame_pacer.last_frame_start(now_ms),
         );
     }
 }
@@ -2091,6 +2179,7 @@ pub(crate) fn service_beside_tick<R>(
         random,
         decision,
         false,
+        None,
         keyboard_steps,
         replaying,
     );
@@ -2109,7 +2198,9 @@ pub(crate) fn drain_radar_marks(match_state: &mut super::state::MatchState) {
 }
 
 /// What every pass does after its simulation step, whether or not a frame
-/// ran.
+/// ran. `tick_start_ms` is the start the pass recorded for a frame the pacer
+/// admitted, from which that Main_Tick's audio pump measures its gate
+/// ([`pump_audio_service`]).
 fn after_simulation_pass<R>(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -2127,6 +2218,7 @@ fn after_simulation_pass<R>(
     random: &crate::app::process_random::ProcessRandom,
     decision: RuntimePassDecision,
     main_tick_pumps_audio: bool,
+    tick_start_ms: Option<u64>,
     scroll_steps: crate::app::input::camera::ScrollSteps,
     replaying: bool,
 ) -> bool {
@@ -2251,6 +2343,7 @@ fn after_simulation_pass<R>(
             settings,
             random,
             music_now_ms,
+            tick_start_ms,
         );
     }
     crate::app::input::camera::queue_keyboard_scroll(match_state, scroll_steps);
@@ -2886,6 +2979,7 @@ fn advance_one_simulation_frame(
         };
         let has_radar = &mut state.match_state.match_presentation.has_radar;
         let radar_anim = &mut state.match_state.match_presentation.radar_anim;
+        let replay_observer = rt.simulation.session().replay_observer();
         let mut set_tactical_radar =
             |available: bool,
              sfx: Option<&mut crate::audio::sfx::SfxPlayer>,
@@ -2895,7 +2989,7 @@ fn advance_one_simulation_frame(
                     radar_anim.as_mut(),
                     sfx,
                     rules,
-                    available,
+                    available || replay_observer,
                 )
             };
         // Only Ares bounty or ProduceCashDisplay sums emit text, so this runs in every game.
@@ -2955,7 +3049,9 @@ fn advance_one_simulation_frame(
                 Err(error) => {
                     let message = format!("Replay failed: {error:#}");
                     log::error!("{message}");
-                    state.external_launch.replace_failure(message);
+                    if !state.frontend.replays.playing() {
+                        state.external_launch.replace_failure(message);
+                    }
                     return false;
                 }
             }

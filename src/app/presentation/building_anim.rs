@@ -558,6 +558,7 @@ pub(crate) fn set_local_tactical_radar(
     let Some(rt) = match_state.sim_runtime.runtime() else {
         return;
     };
+    let available = available || rt.simulation.session().replay_observer();
     let presentation = &mut match_state.match_presentation;
     if let Some(sound) = set_tactical_radar(
         &mut presentation.has_radar,

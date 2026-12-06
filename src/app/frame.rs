@@ -535,6 +535,7 @@ impl App {
                 &state.settings,
                 &state.random,
                 scenario_now_ms,
+                None,
             );
             if in_game && simulation_allowed {
                 main_tick_admitted =
@@ -589,6 +590,7 @@ impl App {
                 &state.settings,
                 &state.random,
                 scenario_now_ms,
+                None,
             );
             let frame_stopped = state.match_state.frame_stopped;
             if crate::app::match_runtime::network_failure::take_acknowledged(
@@ -671,6 +673,7 @@ impl App {
                 &state.settings,
                 &state.random,
                 scenario_now_ms,
+                None,
             );
             main_tick_admitted = sim_tick::advance_in_game_runtime(state, scenario_now_ms, false);
             if !Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
@@ -842,6 +845,7 @@ impl App {
                 &state.settings,
                 &state.random,
                 scenario_now_ms,
+                None,
             );
         }
         let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -2063,12 +2067,12 @@ impl App {
                 let (encoder, texture) = (&mut encoder, &output.texture);
                 // The page that painted, or `None` for the error card.
                 let shown = match screen_page {
-                    ScreenPage::MovieList => {
+                    ScreenPage::MovieList | ScreenPage::Replays => {
                         let rules_source = crate::app::shell_rules::RulesSource::of(
                             state.frontend.shell_route,
                             &state.frontend.screen,
                         );
-                        movies_credits_render::render_movie_list(
+                        movies_credits_render::render_playback_list(
                             &mut state.platform,
                             &state.renderer,
                             &mut state.shell_art,
@@ -2087,7 +2091,13 @@ impl App {
                             encoder,
                             texture,
                         )?
-                        .then_some(PresentedShell::MovieList)
+                        .then_some(
+                            if screen_page == ScreenPage::Replays {
+                                PresentedShell::Replays
+                            } else {
+                                PresentedShell::MovieList
+                            },
+                        )
                     }
                     ScreenPage::Mods => {
                         let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -2730,7 +2740,7 @@ impl App {
                         &view,
                         &title,
                         &detail,
-                        crate::app::frontend::status_screen::Buttons::BACK_TO_MENU,
+                        crate::app::frontend::status_screen::Buttons::for_result(&state.frontend),
                     );
                 }
             }
@@ -3050,10 +3060,14 @@ impl App {
                 // The GPU read is destructive and windowed (lags a few frames);
                 // in a perf build it steals the panel's sample if both show.
                 let gpu_ms = state.renderer.gpu.timer().take_frame_ms();
+                let render_stats = game_render_output
+                    .as_ref()
+                    .map(|output| output.perf_stats)
+                    .unwrap_or_default();
                 state
                     .diag
                     .perf_recorder
-                    .record_frame(wall_ms, phases, gpu_ms);
+                    .record_frame(wall_ms, phases, render_stats, gpu_ms);
             }
         }
         let battlefield = state.frontend.screen == GameScreen::InGame;

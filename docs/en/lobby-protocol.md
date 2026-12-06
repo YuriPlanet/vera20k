@@ -579,10 +579,13 @@ A game whose online match reached play adds `network_quality` to that match's
 `network:{gaps,repair_pulls,command_round_trip_ms,max_jitter_reserve_ms,underruns,`
 `underrun_wait_ms,max_underrun_wait_ms,link},`
 `performance:{tick_ms_p50,tick_ms_p99,fps_p50,fps_p5,unfocused_seconds},`
-`pacing:{slowdowns,slowed_by,slowed_seconds},outcome:{desync_frame,reconnects,started,failure,start_hash}}`.
+`pacing:{slowdowns,slowed_by,slowed_seconds},outcome:{desync_frame,reconnects,started,failure,start_hash,desync_hash},`
+`platform,game_speed}`.
 Times are seconds, or milliseconds where the name says so; `command_round_trip_ms`
-is `{mean,max,samples}` or null, `tick_ms_p50`, `tick_ms_p99`, `fps_p50`, `fps_p5` and
-`desync_frame` may be null, and `slowed_by` lists the House each relay slowdown named.
+is `{mean,max,samples}` or null, `tick_ms_p50`, `tick_ms_p99`, `fps_p50`, `fps_p5`,
+`desync_frame`, `platform` and `game_speed` may be null, and `slowed_by` lists the House each relay slowdown named.
+`platform` is a coarse OS/CPU tag such as `windows-x64`, `macos-arm64`, `linux-x64`,
+`android-arm64` or `wasm`; `game_speed` is the active simulation tick rate in frames per second.
 `started` says the relay's clock for the match started. `failure` is null, or names the
 error that ended the match on this game: `agreement_mismatch`, `start_cancelled`, `modified_retry`,
 `invalid_cursor`, `refused`, `history_expired`, `invalid_timeline`, `desync`, `unavailable`,
@@ -593,7 +596,10 @@ relay's clock started; before that it maps each part of the start this game offe
 relay, at most 64, to 16 hex digits, so two games' reports of one match differ in the part
 that differs: the `setup_*` parts, `world` with the world's own parts, `build`, `rules`
 and, from games that certify it, `asset_files` (what the simulation reads from picture
-and model files).
+and model files). `desync_hash` is null unless a mid-match `desync_frame` halted the match;
+when present it maps `barrier_frame`, `world` and each world subsystem digest (at most 64,
+16 hex digits each) captured at the deterministic desync barrier frame so two games'
+reports identify which subsystem diverged.
 Games before these fields send none of them.
 `fps_p50` and `fps_p5` read the presents of a moving picture: one that stands between
 frames is not drawn again, and the present after it starts a new interval.
@@ -779,6 +785,40 @@ another version when both name what they compare and it differs: they could neve
 a match together, so neither sees the other's game room or match to watch. Quick Match
 pairs only games whose compared values are equal, where two that name nothing are equal.
 
+## Official online rulesets
+
+The lobby advertises `official_rulesets` at sign-in. VERA20k maintainers publish
+versioned sets of gameplay INIs through Cloudflare — covering both Yuri's
+Revenge (`rulesmd.ini`, `artmd.ini`, `aimd.ini` and its nine stock modes) and
+classic Red Alert 2 Mode (`rules.ini`, `art.ini`, `ai.ini` and its eight stock
+modes) for custom rooms; Quick Match remains Yuri's Revenge only. The lobby
+selects the release and the approved INIs for the room's game mode. It sends
+`official_ruleset` alongside the host's options, on every published revision.
+The pin contains the release version, package SHA-256, byte length and individual
+file identities. The match retains that pin at Start, including for its watchers.
+
+Each client, including the host, builds the pinned package from matching local
+retail or loose files when possible. It can also reuse a verified download
+from the profile's `OfficialRules/<sha256>.vri` cache across rooms and restarts.
+A missing or damaged copy is fetched from
+`GET /v1/rulesets/<version>/<sha256>?offset=<offset>` in 32 KiB chunks.
+The game verifies the package and the individual gameplay files and loads
+them in memory. Players keep their personal files. The host can select such
+room settings as starting credits, game speed and the map. Only a maintainer
+release can change the online INI package.
+
+After loading, each player reports `official_rules_version` and
+`official_rules_digest` alongside its independently calculated effective rules
+and map digests. Start requires the current pin and matching effective inputs
+from every participant. A client without support for this protocol cannot
+start a new online match on this lobby.
+
+The pin guarantees the starting Rules, Art, AI and selected mode INIs. The
+engine then applies the selected map's rules sections. For example, a map
+can set a tank's price to 650 even if the official INI sets it to 900. All
+players verify that map's effective digest. A claim of unchanged official
+balance therefore requires a map whose overrides have also been reviewed.
+
 ## Room list summaries
 
 The public game-room list (`kind=41`) and each listed watchable match can
@@ -945,10 +985,12 @@ guest sees it listed or may join it (anyone else `room_full`), until the guest h
 From there the v4 room flow runs. When the guest joins, the host's game publishes options
 built from `quick_match`: host row 0, guest row 1, automatic starts, the first mode (Battle),
 `seed`, and the official two-player map of index `seed % count` among those of its catalog
-the mode admits. A guest colour the host holds becomes Random; each Random is then drawn from
-`seed`, a country from the game's list and a colour the other player does not hold. The host
-ignores the guest's `choices`; the guest's game accepts the options by itself, and the
-host's starts once it has.
+the mode admits. This first revision leaves both seats' countries and colours on Random.
+Once the host has loaded the pinned gameplay INIs, it resolves the matchbot's original
+requests from `seed`, host first. Random countries come from the official playable list.
+A guest colour the host holds becomes Random and draws from the remaining colours.
+The host publishes the resolved seats. The guest accepts that revision once its own
+rules and map are ready, and the host can then start the match.
 
 ## Accounts
 

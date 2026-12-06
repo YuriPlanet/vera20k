@@ -561,8 +561,8 @@ class CargoRunTests(unittest.TestCase):
                 cargo_run.run(self.root, ['check'], None, 0)
 
     def test_preserved_executable_keeps_its_terrain_when_the_checkout_changes(self):
-        source = self.root / 'Terrain'
-        source.mkdir()
+        source = self.root / 'data' / 'Terrain'
+        source.mkdir(parents=True)
         for name in ('vera_ice.mix', 'vera_ice_tiles.ini'):
             (source / name).write_text(name)
         self.assertEqual(self.invoke(), 0)

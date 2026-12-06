@@ -1,6 +1,7 @@
 //! HD art's pictures of voxel units (`render::hd_voxel`, docs/en/hd-art.md
 //! "Voxel pictures"): what a level voxel unit draws in place of its voxel
-//! images while the camera zooms in with HD art on, a picture of its body
+//! images while the camera is at zoom 1 or in with HD art on (`hd_art::twins_on`),
+//! a picture of its body
 //! and, on one with a turret, a picture of the turret and barrel.
 //!
 //! A picture is on an RGBA page of the sprite atlas, so it draws through the
@@ -43,7 +44,6 @@ pub(crate) fn load_hd_voxels(state: &mut AppState, camera_zoom: f32, hd_art_on: 
         gpu.device(),
         gpu.queue(),
         &state.renderer.batch_renderer,
-        camera_zoom,
         crate::render::hd_art::twins_on(gpu.device(), camera_zoom, hd_art_on),
         |image| assets?.get_shared(&crate::rules::art_data::voxel_asset_names(image).0),
         || rules.map(|rules| crate::render::picture_atlas::ramp_strip(&rules.house_color_ramps)),
@@ -75,15 +75,14 @@ pub(super) enum GunPictures {
 }
 
 /// The pictures of `voxel`'s turret and barrel: the indexed ones of a type
-/// that picks between turrets, else its own. [`GunPictures::Missing`] when a
-/// `TurretOffset=` (`turret_offset`) comes with a barrel: pitched, it also
-/// moves from the turret with the body's heading
-/// (`vxl_raster::barrel_pivot_screen_offset`), which no picture of both shows.
+/// that picks between turrets, else its own. A type with both a `TurretOffset=`
+/// and a barrel (such as `HTK`, Flak Track) draws its combined turret+barrel
+/// picture at the offset turret pivot rather than reproducing the native
+/// pitched-barrel pivot drift (`vxl_raster::barrel_pivot_screen_offset`).
 pub(super) fn gun_pictures(
     hd: &HdVoxels,
     voxel: &LoadedVoxelModel,
     index: Option<i32>,
-    turret_offset: i32,
 ) -> GunPictures {
     let (turret, barrel) = match index {
         Some(index) => match usize::try_from(index) {
@@ -103,7 +102,6 @@ pub(super) fn gun_pictures(
         return GunPictures::Missing;
     };
     let barrel = match barrel {
-        Some(_) if turret_offset != 0 => return GunPictures::Missing,
         Some(barrel) => match still(barrel) {
             Some(barrel) => barrel,
             None => return GunPictures::Missing,

@@ -1,4 +1,7 @@
 **/target/
+# No trailing slash: the checkout's `target` may be a symlink to a shared
+# build directory, which a directory-only pattern does not match.
+/target
 **/__pycache__/
 **/*.py[co]
 **/graphify-out/
@@ -34,7 +37,10 @@ Thumbs.db
 # by tools.run_test_map; the binary-map rule above is meant for retail maps.
 !/tests/maps/*.map
 !/src/map/bundled/*.map
-!/maps/Arctic_Circle_16_Ice_Passages.map
+!/data/Maps/Arctic_Circle_16_Ice_Passages.map
+# Text INI scenario maps that map observation and the oracles load.
+!/tools/map_observation/examples/*.map
+!/tools/*_oracle/**/*.map
 *_todo.md
 
 # No trailing slash: a linked worktree reaches the retail INIs through an
@@ -47,8 +53,11 @@ Thumbs.db
 !/docs/en/
 !/docs/_config.yml
 !/docs/index.md
-!/docs/review-state.json
+!/docs/atlas/
+# The Atlas's old address, now a redirect to atlas/.
+!/docs/docs-atlas.html
 !/docs/examples/
+!/docs/readme/
 !/docs/ar/
 !/docs/de/
 !/docs/ru/
@@ -56,10 +65,6 @@ Thumbs.db
 !/docs/th/
 !/docs/tr/
 !/docs/zh-CN/
-!/docs/atlas-content/
-!/docs/atlas-content/**
-!/docs/atlas-search.json
-!/docs/atlas-search.*.json
 !/docs/images/
 !/docs/images/**
 
@@ -83,18 +88,8 @@ tools/vendor-eval/
 
 /*.md
 !/README.md
-!/README.sv.md
-!/README.de.md
-!/README.zh-CN.md
-!/README.zh-TW.md
-!/README.ar.md
-!/README.es.md
-!/README.ko.md
-!/README.ru.md
-!/README.th.md
-!/README.tr.md
-!/README.vi.md
 !/LEGAL.md
+!/CONTRIBUTING.md
 # Kept visible: a root CLAUDE.md would stop Claude Code reading AGENTS.md.
 !/CLAUDE.md
 !/AGENTS.md

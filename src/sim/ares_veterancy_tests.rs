@@ -72,10 +72,14 @@ fn elite_ifv_kill_promotes_its_gunner_immediately() {
         UninitContext::new(&rules),
     );
     // 150 x 200% over 100 x VeteranRatio 3 is exactly one rank.
-    let gunner = sim.substrate.entities.get(gunner).unwrap();
+    let gunner_id = gunner;
+    let gunner = sim.substrate.entities.get(gunner_id).unwrap();
     assert_eq!(gunner.veterancy.raw(), NativeF32Bits::ONE);
     assert_eq!(gunner.veterancy.rank_cache(), LEVEL_VETERAN);
-    assert_eq!(gunner.flashing.frames(), 0);
+    assert_eq!(
+        sim.substrate.entities.flashing(gunner_id).unwrap().frames(),
+        0
+    );
     let ifv = sim.substrate.entities.get(ifv).unwrap();
     assert_eq!(f32::from_bits(ifv.veterancy.raw().bits()), 2.0);
     assert_eq!(promotions(&mut sim), 1);

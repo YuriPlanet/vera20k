@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 //! VERA20k core — the GPU-free engine crate (`vera20k-core`).
 //!
 //! Asset parsing, rules, maps, the simulation, lockstep and headless scenario
@@ -34,6 +38,8 @@ compile_error!("browser builds require --features wasm");
 // Asset parsers — .mix, .shp, .vxl, .pal, .tmp, .hva, .csf, .aud
 // No dependencies on game modules. Standalone parser library.
 pub mod assets;
+/// The game asset store, including the gameplay INIs bound to an online room.
+pub type GameAssetManager = assets::asset_manager::AssetStore<rules::room_inis::BoundRoomInis>;
 
 // Game data from rules.ini and art.ini.
 // Defines every unit type, building, weapon, warhead.

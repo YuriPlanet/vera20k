@@ -293,20 +293,37 @@ impl Simulation {
                 // they must not publish their own copy of that player's strip.
                 // Source: original gamemd.exe instructions.
                 generated.extend(crate::sim::production::recalculate_strips(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.type_tech_levels,
-                    &self.production,
-                    &self.session,
-                    &self.debug_tools,
-                    &self.houses,
-                    &self.trigger_runtime,
-                    &self.ext_modules,
-                    rules,
-                    owner,
+                    self, rules, owner,
                 ));
             }
-            crate::sim::superweapon::update_owned_supers(self, rules, owner, effects);
+            if self.houses[&owner].commander_uses_player_rules(self.session.rule_policy()) {
+                crate::sim::production::recheck_commander_orders(self, rules, owner, effects);
+            }
+            // Test composite: `superweapon::update_owned_supers`.
+            if let Some(mut walk) = crate::sim::superweapon::begin_owned_supers_walk(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.power_states,
+                &self.super_weapons,
+                rules,
+                owner,
+            ) {
+                while crate::sim::superweapon::step_owned_supers_walk(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.sound_events,
+                    &mut self.houses,
+                    &mut self.power_states,
+                    &mut self.super_weapons,
+                    &mut walk,
+                    rules,
+                ) {
+                    self.apply_call_follow_ups(rules, effects);
+                }
+            }
             crate::sim::superweapon::grant_provided_supers(
                 &mut self.substrate,
                 &self.interner,
@@ -324,7 +341,8 @@ impl Simulation {
     /// The house rung's per-house steps in HouseClass::Array order: each
     /// house's team creation (`0x004F8A00..0x004F8B08`,
     /// `sim::ai_team_creation`), its defeat gate (see the module doc), its
-    /// Tags' event-8 raise (`sim::trigger_runtime`), then its strategy tick (`0x004F8FBE..0x004F9032`, `sim::house_strategy`) and
+    /// Tags' event-8 raise (`sim::trigger_runtime`), then its strategy tick (`0x004F8FBE..0x004F9032`, `sim::house_strategy`),
+    /// VERA AI's no-ore rescan (`sim::miner::no_ore_rescan`, no native) and
     /// production choices (`0x004F9038..0x004F9265`, `sim::ai_base_building`)
     /// and tech recheck (`0x004F9265..0x004F9302`, `sim::production`);
     /// then the game-over scan. The native result head4F85BE precedes teams.
@@ -497,6 +515,9 @@ impl Simulation {
                 registry,
                 frame_effects,
             );
+            // VERA improvement: a VERA AI computer's no-ore latch clears once
+            // ore lies in reach again (`miner::no_ore_rescan`).
+            self.rescan_vera_ai_no_ore(rules, registry, owner, index);
             crate::sim::ai_base_building::update_production_choices(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
@@ -1752,6 +1773,22 @@ pub(crate) fn civilian_side_house(
         .order()
         .iter()
         .copied()
+        .find(|&owner| house_type_is_civilian(interner, houses, owner, rules))
+}
+
+/// The last house in HouseClass::Array order whose type is of the
+/// `Civilian` side: original RA2's AI trigger condition 7 walks the whole
+/// array and keeps the last match (game.exe `0x0041CF13..0x0041CF3A`).
+pub(crate) fn last_civilian_side_house(
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+) -> Option<InternedId> {
+    houses
+        .order()
+        .iter()
+        .copied()
+        .rev()
         .find(|&owner| house_type_is_civilian(interner, houses, owner, rules))
 }
 

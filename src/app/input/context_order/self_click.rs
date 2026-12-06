@@ -147,7 +147,7 @@ pub(in crate::app::input) fn ares_emp_deployer_refuses_itself(
         && actor == target
         && sim.entities().get(actor).is_some_and(|entity| {
             entity.category() == EntityCategory::Infantry
-                && entity.is_under_emp()
+                && sim.entities().is_under_emp(actor)
                 && sim
                     .interner()
                     .object_type(entity.type_ref(), rules)

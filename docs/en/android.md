@@ -294,6 +294,10 @@ compiled into the package, so Android carries both instead:
   star the release packages already ship, which unticking the VERA Icon box
   selects.
 
+The generated `ic_launcher_vera*.png` files and `res/drawable-nodpi/splash_hero.jpg`
+are standalone VERA20K branding assets (All Rights Reserved, not licensed under the
+GPLv3; see [`LEGAL.md`](../../LEGAL.md#vera20k-branding)).
+
 The red star is game art, not ours: Command & Conquer, Red Alert and Yuri's
 Revenge are trademarks of Electronic Arts Inc., and the program icon is Red
 Alert 2's red star, owned by Electronic Arts. VERA20k is not affiliated with or
@@ -738,7 +742,7 @@ the one edit outside the GUI trees, still paints its own. The library's
 `ImeEvent` (`Preedit`/`Commit`/`Enabled`, `focus_rect`) is specified but not yet
 used by the engine, and replaces this once its owner wires it.
 
-The edits belong to the GUI library (`gui/`, `docs/en/gui-library-api.md`): each shell
+The edits belong to the GUI library (`crates/gui/`, `docs/en/gui-library-api.md`): each shell
 page keeps its `Edit` nodes in a `vera20k_gui` tree — the shell's one
 `DialogController`, the WOL lobby's own tree, the Setups page and the saved-seed
 browser, and the saved-game browsers' — so the
@@ -887,6 +891,26 @@ the current selection, then tap to recall it.
 hold attack move or force fire to leave it armed. Tap **Base** or **Alert**
 to centre the map. The touch controls step aside for the in-game menu, and
 mouse and stylus still keep their existing battlefield input.
+
+On wide screens (`smallestScreenWidthDp >= 600`, re-evaluated across foldables
+and split-screen resizes), the category dock gains a drag grip (`⋮⋮`) on its
+left (`DockLayout.kt`): holding it for 250 ms drags the dock anchored at the
+grip's centre, and releasing in the upper or lower half snaps it below the top
+row or back to the bottom right (persisted in `SharedPreferences`), moving the
+production drawer below a top-docked row. Phones keep the bottom dock and hide
+the grip; observer and replay modes hide it as well, and aiming, menus or
+cancelled gestures abort a drag. On API 31+, `TouchHud.kt` also queries
+`WindowInsets.getRoundedCorner` alongside `displayCutout`: wide screens clear
+all four corners, while phones keep vertical insets to the cutout alone so
+corner radii do not eat drawer rows. After layout, the overlay reports its
+open `drawer`, `dock` and full `safe` rectangles as window fractions
+(`{"c":"drawer"}`, `{"c":"dock"}`, `{"c":"safe"}`, accepted through menu and
+replay filters and cleared when Touch Controls are off) so
+`app::presentation::super_timers` keeps superweapon timer lines left of an open
+drawer, above a bottom dock, or in the safe area's bottom right below a
+top-docked row; overlays that do not report rects (such as the browser touch
+HUD) fall back to a 52 dp bottom inset, and compact timer folding limits stay
+the same across platforms.
 
 Residuals:
 

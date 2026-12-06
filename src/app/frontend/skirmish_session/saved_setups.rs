@@ -6,7 +6,9 @@
 //! the line. Rows hold the `[Skirmish] SlotNN` codes, then a start and a team:
 //! `Player=side,colour,start,team`, and `Slot01=type,side,colour,start,team`
 //! for each computer row the map shows, -2 standing for Random and for no
-//! team. The options keep their `[Skirmish]` key names.
+//! team. The options keep their `[Skirmish]` key names. `[Last Setup]` also
+//! says whether RA2 Mode left it (`RA2Mode=`): the two editions seat their
+//! computers on different teams, and one file serves both.
 //!
 //! The Setups page keeps each setup the player names in a `[Setup <name>]`
 //! section of the same format, with `Mode=` (the game mode's id) and
@@ -41,6 +43,9 @@ const NAMED_SETUP_PREFIX: &str = "Setup ";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct LastSetup {
     pub(super) map: String,
+    /// Whether RA2 Mode left it; a file from before `RA2Mode=` reads as
+    /// Yuri's Revenge, whose team defaults both editions used then.
+    pub(super) ra2: bool,
     pub(super) setup: SkirmishSavedSetup,
 }
 
@@ -63,13 +68,17 @@ pub(super) fn read_last_setup(bytes: &[u8]) -> Option<LastSetup> {
     let section = ini.section(LAST_SETUP_SECTION)?;
     Some(LastSetup {
         map: section.read_string("Map", "", 0x400),
+        ra2: section.read_bool("RA2Mode", false),
         setup: read_setup(section)?,
     })
 }
 
 /// The file with `[Last Setup]` holding `last` and every other section kept.
 pub(super) fn write_last_setup(file: &[u8], last: &LastSetup) -> Vec<u8> {
-    let mut values = vec![("Map".to_owned(), last.map.clone())];
+    let mut values = vec![
+        ("Map".to_owned(), last.map.clone()),
+        ("RA2Mode".to_owned(), yes_no(last.ra2).to_owned()),
+    ];
     values.extend(setup_values(&last.setup));
     replace_section(file, LAST_SETUP_SECTION, values)
 }
@@ -365,6 +374,7 @@ mod tests {
         };
         let last = LastSetup {
             map: map_key("[TW] Death Trap;2.MAP"),
+            ra2: true,
             setup: SkirmishSavedSetup {
                 player: seat(
                     SkirmishCountryChoice::Country(LaunchCountry::from_country_index(8)),
@@ -421,5 +431,8 @@ mod tests {
         let text = String::from_utf8(file).unwrap();
         assert_eq!(text.matches("[Last Setup]").count(), 1, "{text}");
         assert!(text.contains("[xmp27t8.map]"), "{text}");
+        // A file from before `RA2Mode=` was left in Yuri's Revenge.
+        let older = text.replace("RA2Mode=yes", "");
+        assert!(!read_last_setup(older.as_bytes()).unwrap().ra2);
     }
 }

@@ -140,6 +140,7 @@ impl Gpu {
             .create_texture_with_data(
                 &self.queue,
                 &wgpu::TextureDescriptor {
+                    texture_binding_view_dimension: None,
                     label: Some("Depth test source"),
                     size: extent(size),
                     mip_level_count: 1,
@@ -187,6 +188,7 @@ impl Gpu {
             .device
             .create_sampler(&wgpu::SamplerDescriptor::default());
         let color = self.device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Depth test output"),
             size: extent(size),
             mip_level_count: 1,
@@ -197,6 +199,7 @@ impl Gpu {
             view_formats: &[],
         });
         let depth = self.device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Depth test shared Z"),
             format: wgpu::TextureFormat::Depth32Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -522,6 +525,7 @@ fn extent(size: [u32; 2]) -> wgpu::Extent3d {
 
 fn color_descriptor(size: [u32; 2]) -> wgpu::TextureDescriptor<'static> {
     wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: None,
         size: extent(size),
         mip_level_count: 1,

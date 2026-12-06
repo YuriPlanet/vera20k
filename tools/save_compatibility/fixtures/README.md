@@ -48,6 +48,15 @@ and executes the saved command before it accepts the fixture.
 | `ra2-drop-640d23603.sav` | `640d23603` (RA2 deployment sound) | `skirmish` |
 | `ra2-drop-164fa3ba3.sav` | `164fa3ba3` (commander and RA2 deployment sound) | `skirmish` |
 | `main-a37147b3f.sav` | `a37147b3f` (extension switches, PR #5524) | `skirmish` |
+| `brutal-queues-e54fc3786.sav` | `e54fc3786` (Brutal VERA player queues) | `commander` |
+| `brutal-queues-a4464d4c8.sav` | `a4464d4c8` (player queues and NPatch side rules) | `commander` |
+| `ra2-ai-7f10b24a6.sav` | `7f10b24a6` (RA2 Mode base defense values) | `skirmish` |
+| `derelicts-d544daedb.sav` | `d544daedb` (derelict building power latch) | `skirmish` |
+| `main-manager-stores.sav` | `b27dea44e8` (manager stores in the snapshot envelope and the Bomb cache removed) | `skirmish` |
+| `derelict-manager-stores.sav` | `f62cad1ae` (derelict power and manager stores) | `skirmish` |
+| `ra2-ai-4a3b3ab31.sav` | `4a3b3ab31` (RA2 Mode base defense values, derelict power and manager stores) | `skirmish` |
+| `main-4ffbf189b5.sav` | `4ffbf189b5` (Phobos airstrike marker owner, PR #5688) | `skirmish` |
+| `main-a91ae1cbb3.sav` | `a91ae1cbb3` (Phobos AlternateFLH weapon offsets, PR #5731) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -103,7 +112,16 @@ plays, layout `0xE1C54EBA`. The commander writer at `7c6657113` uses layout
 The extension-switch writer at `a37147b3f` stores each processed rules
 layer’s Phobos key reads and the Phobos launch setting, layout `0xC6F91C13`.
 Older writers stored neither: their games played with Phobos decided by no
-key and the setting Auto, which the conversion restores.
+key and the setting Auto, which the conversion restores. The RA2 Mode AI
+writer `7f10b24a6` adds each BuildingType's base defense values, layout
+`0xB7E15F39`, and `4a3b3ab31` combines them with the derelict power latch and
+envelope manager stores, layout `0xAF527369`. Both are in PR #5673: fetch
+`pull/5673/head` before checking either out. The airstrike marker-owner writer
+`4ffbf189b5` adds the marker owner to the saved airstrike state, layout
+`0xFA6F5E61`; it is the first writer after `4a3b3ab31` that changes the current
+snapshot layout. The Phobos AlternateFLH writer `a91ae1cbb3` adds the sixth
+`AlternateFLH5` port, UnitType extra-turret fields and `AlternateFLH` ART gates
+to `WeaponOffsets` (PR #5731), layout `0x9F613D16`.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
@@ -133,3 +151,11 @@ serialize their type families from a HashMap. Two independent writes put
 Animation first in one file and Vehicle first in the other. Their headers,
 rules hashes and restored results matched. `SHA256SUMS` identifies the
 specific bytes frozen for the tests.
+
+The `commander` case uses the game's compressed save format for a partially paid
+APC in Brutal VERA's vehicle queue.
+The writer and the desktop loading test check that the APC, its progress and
+its unpaid balance survive loading. The production test also exercises a
+script taking over the same queue during construction.
+Two runs can store the processed INI keys in a different order. The checksum
+identifies the committed save.

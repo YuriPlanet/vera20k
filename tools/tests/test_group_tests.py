@@ -109,6 +109,15 @@ class TestGroupTests(unittest.TestCase):
             '    )\n'
             '))]'))
 
+    def test_tag_preserves_crlf_offsets_without_corrupting_file(self):
+        path = self.root / 'src/sim/ammo.rs'
+        path.write_bytes(b'pub fn a() {}\r\npub fn b() {}\r\n#[cfg(test)]\r\nmod tests {}\r\n')
+        group_tests.tag(self.root)
+        self.assertEqual(
+            path.read_bytes(),
+            b'pub fn a() {}\r\npub fn b() {}\r\n#[cfg(all(test, tests_sim))]\r\nmod tests {}\r\n',
+        )
+
 
 if __name__ == '__main__':
     unittest.main()

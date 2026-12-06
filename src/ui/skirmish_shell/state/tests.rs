@@ -452,3 +452,24 @@ fn saved_setup_keeps_computer_rows_scrolled_out_of_view() {
     assert_eq!(loaded.opponents[28].row_type, SkirmishAiRowType::Hard);
     assert_eq!(SkirmishSavedSetup::capture(&loaded, &maps), saved);
 }
+
+/// RA2 Mode's lobby seats its computers on no team (game.exe's lobby has no
+/// Team lists, VERA's adds them), where Yuri's Revenge's Battle puts them on
+/// Team D (`0x005D5DD0`).
+#[test]
+fn ra2_mode_computers_start_on_no_team() {
+    let modes = stock_skirmish_modes();
+    for (ra2, team) in [(false, 3), (true, -2)] {
+        crate::util::ra2_launch::set_override(ra2);
+        let mut state = SkirmishShellState::default();
+        let fresh = state.opponents.iter().all(|opponent| opponent.team == team);
+        repair_teams_for_selected_mode(&mut state, &modes);
+        crate::util::ra2_launch::clear_override();
+        assert!(state.selected_mode_allies_allowed);
+        assert!(fresh, "fresh rows, RA2 Mode {ra2}");
+        assert!(
+            state.opponents.iter().all(|opponent| opponent.team == team),
+            "RA2 Mode {ra2}"
+        );
+    }
+}

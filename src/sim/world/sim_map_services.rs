@@ -353,6 +353,7 @@ impl Simulation {
     ) -> Option<crate::sim::anim_class::AnimWorldCoord> {
         looping_sound_owner_coord(
             &self.substrate.entities,
+            &self.bombs,
             &self.substrate.anims,
             self.map.resolved_terrain.as_ref(),
             id,
@@ -372,12 +373,13 @@ impl Simulation {
 /// collision against both maps — so one id names at most one object.
 pub fn looping_sound_owner_coord(
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     anims: &AnimStore,
     terrain: Option<&ResolvedTerrainGrid>,
     id: crate::sim::anim_class::AnimId,
 ) -> Option<crate::sim::anim_class::AnimWorldCoord> {
     if let Some(carrier) = crate::sim::bomb::ticking_sound_carrier(id) {
-        return bomb_ticking_coord(entities, carrier);
+        return bomb_ticking_coord(entities, bombs, carrier);
     }
     // `TechnoClass::AI_Update` re-drives a gattling type's loop at its
     // Location every frame (`0x006F9E76..0x006F9EA8`).
@@ -996,6 +998,16 @@ pub fn change_visible_map_area(
                 );
             }
         } else if !clients.is_empty() {
+            // VERA-only: a Wasm module seat's object Sees on the seat's own
+            // map alone, which no player's client shares.
+            let seat = match &clients {
+                super::HumanPlayerClients::Own(house)
+                    if super::computer_seat_map(session, houses, *house) =>
+                {
+                    Some(*house)
+                }
+                _ => None,
+            };
             reveal_uncached_object_sight(
                 *playfield_bounds,
                 playfield_size_height,
@@ -1017,7 +1029,7 @@ pub fn change_visible_map_area(
                 stable_id,
                 false,
                 false,
-                None,
+                seat,
                 context.reborrow(),
             );
         }
