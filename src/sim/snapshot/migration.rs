@@ -334,6 +334,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             "next_site_id",
         ],
     );
+    // The per-site identity joined `RadSite` with this writer; the type,
+    // owner and invoker already existed in the previous layout.
     const RADIATION_SITE_ID_FIELD: (&str, &[&str]) = ("RadSite", &["id"]);
     let absent_fields: &'static [_] = match source {
         V0_3_8_AND_0_3_9 | V0_4_0 => &[

@@ -11,13 +11,26 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::gated::ReceiverFixture;
 
+/// Resolve a radiation site's `RadSiteWarhead=`. Phobos reads the name through
+/// `Nullable<WarheadTypeClass*>::Read<true>`, whose `FindOrAllocate` gives an
+/// unknown non-empty name a constructor-default warhead (`Damage=0`) instead
+/// of dropping the site's damage. An empty or `none` name stays null.
+fn site_warhead<'a>(rules: &'a RuleSet, name: &str) -> Option<&'a WarheadType> {
+    if name.is_empty() {
+        return None;
+    }
+    rules
+        .warhead(name)
+        .or_else(|| rules.warhead(crate::rules::phobos_radiation::DEFAULT_RADIATION_WARHEAD_ID))
+}
+
 /// FootClass::AI `0x004DA554..0x004DA635`: after the whole Techno AI and
 /// before locomotor Process, read this Foot's current cell and synchronously
 /// enter its concrete ReceiveDamage. Unit/Infantry/Aircraft call Foot at
 /// `0x0073647B` / `0x0051BC9F` / `0x00414DA3`; buildings never reach it.
 /// Numeric/receiver controls: `tools/spatial_oracle/radiation_damage_boundary`.
 ///
-/// With the Phobos capability the cell's per-site levels group by bound
+/// With the Phobos switch on, the cell's per-site levels group by bound
 /// radiation type, as native groups `CellExt::RadLevels` by `RadTypeClass*`:
 /// each type's sites sort by level descending, the summed level caps at the
 /// type's `RadLevelMax`, and each site commits `min(level, remain) ×
@@ -122,7 +135,7 @@ pub(crate) fn apply_foot_radiation(
         // warhead does not resolve contributes nothing, as native's
         // `!GetWarhead()` skip does.
         let mut groups: Vec<(
-            Option<String>,
+            std::borrow::Cow<'_, str>,
             crate::rules::phobos_radiation::EffectiveRadiation<'_>,
             Vec<(crate::sim::radiation::RadSiteId, i32)>,
         )> = Vec::new();
@@ -136,7 +149,7 @@ pub(crate) fn apply_foot_radiation(
                 };
                 let effective =
                     crate::rules::phobos_radiation::effective_radiation(rules, site.rad_type());
-                if rules.warhead(effective.site_warhead).is_none() {
+                if site_warhead(rules, effective.site_warhead).is_none() {
                     continue;
                 }
                 if !rules.radiation.use_global_rad_application_delay
@@ -148,10 +161,10 @@ pub(crate) fn apply_foot_radiation(
                 {
                     continue;
                 }
-                let bound = site.rad_type().map(str::to_owned);
+                let bound = crate::sim::radiation::site_radiation_type_name(rules, site);
                 if let Some(group) = groups
                     .iter_mut()
-                    .find(|(name, _, _)| name.as_deref() == bound.as_deref())
+                    .find(|(name, _, _)| name.as_ref() == bound.as_ref())
                 {
                     group.2.push((site_id, level));
                 } else {
@@ -167,9 +180,9 @@ pub(crate) fn apply_foot_radiation(
             sites.sort_by(|left, right| right.1.cmp(&left.1));
             let mut level_sum = 0_i32;
             for (site_id, level) in sites {
-                let remain = effective.level_max - level_sum;
+                let remain = effective.level_max.saturating_sub(level_sum);
                 let (level, damage) = rad_damage(level, remain, effective.level_factor);
-                let Some(warhead) = rules.warhead(effective.site_warhead) else {
+                let Some(warhead) = site_warhead(rules, effective.site_warhead) else {
                     continue;
                 };
                 let warhead_id = world.interner.intern(&warhead.id);
@@ -210,7 +223,7 @@ pub(crate) fn apply_foot_radiation(
                 if level >= remain {
                     break;
                 }
-                level_sum += level;
+                level_sum = level_sum.wrapping_add(level);
             }
         }
         last_receipt
@@ -246,7 +259,7 @@ fn apply_radiation_site_damage(
             stable_id,
         )?;
         let impact = ProjectileCoord::new(coord.x, coord.y, coord.z);
-        let receipt = apply_area_damage(
+        let receipt = apply_area_damage_with_target(
             world,
             rules,
             overlay_registry,
@@ -255,6 +268,7 @@ fn apply_radiation_site_damage(
             warhead,
             true,
             (attacker, source_house, warhead_id),
+            Some(stable_id),
             effects,
         );
         if effective.site_warhead_detonate_full {
@@ -449,7 +463,7 @@ pub(crate) fn apply_building_radiation(
     'cells: for cell in crate::sim::crew_survival::foundation_cells(origin.0, origin.1, foundation)
     {
         let mut groups: Vec<(
-            Option<String>,
+            std::borrow::Cow<'_, str>,
             crate::rules::phobos_radiation::EffectiveRadiation<'_>,
             Vec<(crate::sim::radiation::RadSiteId, i32)>,
         )> = Vec::new();
@@ -462,7 +476,7 @@ pub(crate) fn apply_building_radiation(
             };
             let effective =
                 crate::rules::phobos_radiation::effective_radiation(rules, site.rad_type());
-            if rules.warhead(effective.site_warhead).is_none() {
+            if site_warhead(rules, effective.site_warhead).is_none() {
                 continue;
             }
             if !rules.radiation.use_global_rad_application_delay {
@@ -471,10 +485,10 @@ pub(crate) fn apply_building_radiation(
                     continue;
                 }
             }
-            let bound = site.rad_type().map(str::to_owned);
+            let bound = crate::sim::radiation::site_radiation_type_name(rules, site);
             if let Some(group) = groups
                 .iter_mut()
-                .find(|(name, _, _)| name.as_deref() == bound.as_deref())
+                .find(|(name, _, _)| name.as_ref() == bound.as_ref())
             {
                 group.2.push((site_id, level));
             } else {
@@ -486,9 +500,9 @@ pub(crate) fn apply_building_radiation(
             sites.sort_by(|left, right| right.1.cmp(&left.1));
             let mut level_sum = 0_i32;
             for (site_id, level) in sites {
-                let remain = effective.level_max - level_sum;
+                let remain = effective.level_max.saturating_sub(level_sum);
                 let (level, damage) = rad_damage(level, remain, effective.level_factor);
-                let Some(warhead) = rules.warhead(effective.site_warhead) else {
+                let Some(warhead) = site_warhead(rules, effective.site_warhead) else {
                     continue;
                 };
                 let warhead_id = world.interner.intern(&warhead.id);
@@ -526,7 +540,7 @@ pub(crate) fn apply_building_radiation(
                 if level >= remain {
                     break;
                 }
-                level_sum += level;
+                level_sum = level_sum.wrapping_add(level);
             }
         }
     }
@@ -613,7 +627,7 @@ pub(crate) fn radiation_reaches_foot(
             };
             let effective =
                 crate::rules::phobos_radiation::effective_radiation(rules, site.rad_type());
-            if rules.warhead(effective.site_warhead).is_none() {
+            if site_warhead(rules, effective.site_warhead).is_none() {
                 return false;
             }
             rules.radiation.use_global_rad_application_delay

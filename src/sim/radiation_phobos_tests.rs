@@ -58,6 +58,158 @@ fn detonate(state: &mut RadiationState, rules: &RuleSet, detonation: RadDetonati
 }
 
 #[test]
+fn a_stock_site_merges_with_the_default_phobos_type() {
+    let stock = rules_from(GLOBALS);
+    let center = (12, 12);
+    let mut state = RadiationState::default();
+    detonate(
+        &mut state,
+        &stock,
+        det(center.0, center.1, 20, 2, "Radiation", None, None),
+        0,
+    );
+    assert_eq!(state.sites_at(center).count(), 1);
+    assert!(state.sites_at(center).next().unwrap().rad_type().is_none());
+
+    let phobos = rules_from(&format!("[RadiationTypes]\n0=Radiation\n{GLOBALS}"));
+    assert!(phobos.phobos());
+    detonate(
+        &mut state,
+        &phobos,
+        det(center.0, center.1, 20, 2, "Radiation", None, None),
+        0,
+    );
+    assert_eq!(
+        state.sites_at(center).count(),
+        1,
+        "a restored stock site is the default type in a Phobos game"
+    );
+}
+
+#[test]
+fn an_unlisted_rad_type_is_a_distinct_site_type() {
+    // Native `RadType.Read<true>` calls FindOrAllocate: a name missing from
+    // [RadiationTypes] gets its own type with the global parameters, so it
+    // must not merge with the default Radiation field.
+    let rules = rules_from(&format!("{GLOBALS}RadHasOwner=yes\n"));
+    assert!(rules.phobos());
+    let center = (14, 14);
+    let mut state = RadiationState::default();
+    let default_site = RadDetonation {
+        rx: center.0,
+        ry: center.1,
+        rad_level: 20,
+        spread: 2,
+        rad_type: None,
+        firing_house: None,
+        invoker: None,
+    };
+    detonate(&mut state, &rules, default_site, 0);
+    detonate(
+        &mut state,
+        &rules,
+        det(center.0, center.1, 20, 2, "Unlisted", None, None),
+        0,
+    );
+    let names: Vec<_> = state
+        .sites_at(center)
+        .map(|site| site.rad_type().unwrap_or(DEFAULT_RADIATION_TYPE))
+        .collect();
+    assert_eq!(names.len(), 2, "the unlisted type keeps its own site");
+    assert!(names.contains(&DEFAULT_RADIATION_TYPE));
+    assert!(names.contains(&"Unlisted"));
+}
+
+#[test]
+fn a_long_rad_type_name_does_not_bind_a_truncated_catalog_entry() {
+    // `FindOrAllocate` compares the full `RadType=` text with the stored
+    // `Name[32]`, so this long request cannot be the listed entry even though
+    // the listed name fills the whole stored payload.
+    let short = "CustomRadiationTypeThatExceedsX";
+    let long = "CustomRadiationTypeThatExceedsXAndMore";
+    assert_eq!(
+        short.len(),
+        crate::rules::phobos_radiation::NAME_PAYLOAD_BYTES
+    );
+    let rules = rules_from(&format!(
+        "[RadiationTypes]\n0=Radiation\n1={short}\n{GLOBALS}"
+    ));
+    assert!(rules.phobos());
+    let mut state = RadiationState::default();
+    detonate(&mut state, &rules, det(9, 9, 20, 1, short, None, None), 0);
+    detonate(&mut state, &rules, det(9, 9, 20, 1, long, None, None), 0);
+    assert_eq!(
+        state.sites_at((9, 9)).count(),
+        2,
+        "the long name is a separate site type from the full-payload listed entry"
+    );
+    let site = state
+        .sites_at((9, 9))
+        .find(|site| site.rad_type() == Some(long))
+        .expect("the long type keeps its own site");
+    assert_eq!(
+        site.rad_type(),
+        Some(long),
+        "the long name is the unlisted type's identity, not the short entry"
+    );
+}
+
+#[test]
+fn phobos_merge_reduces_a_site_above_the_type_level_max() {
+    let rules = rules_from(&format!(
+        "[RadiationTypes]\n0=Toxic\n{GLOBALS}\
+         [Toxic]\nRadLevelMax=10\n"
+    ));
+    let center = (7, 7);
+    let mut state = RadiationState::default();
+    detonate(
+        &mut state,
+        &rules,
+        det(center.0, center.1, 100, 1, "Toxic", None, None),
+        0,
+    );
+    let id = state.sites_at(center).next().unwrap().id;
+    state.sites.get_mut(&id).unwrap().level = 50;
+    detonate(
+        &mut state,
+        &rules,
+        det(center.0, center.1, 5, 1, "Toxic", None, None),
+        0,
+    );
+    assert_eq!(
+        state.sites_at(center).next().unwrap().level,
+        10,
+        "native takes min(5, 10 - 50) and keeps the level at the cap"
+    );
+}
+
+#[test]
+fn phobos_spread_drops_a_retained_stock_cell_total() {
+    // A converted retail save carries CellClass F0 totals. Phobos reads only
+    // per-site slots, so a new Phobos field must not resurrect the old total
+    // when its own slot leaves the cell.
+    let rules = rules_from(&format!("{GLOBALS}RadHasOwner=yes\n"));
+    let center = (5, 5);
+    let mut state = RadiationState::default();
+    state.cells.insert(center, 9.0);
+    detonate(
+        &mut state,
+        &rules,
+        det(center.0, center.1, 20, 1, "Radiation", None, None),
+        0,
+    );
+    assert!(state.cells.is_empty(), "the Phobos field owns the cell now");
+    state.sites.clear();
+    state.creation_order.clear();
+    state.site_cells.clear();
+    assert_eq!(
+        state.cell_level(center),
+        0.0,
+        "expiring the Phobos site leaves no stock ghost"
+    );
+}
+
+#[test]
 fn phobos_sites_at_one_center_stay_independent_by_type_spread_and_invoker() {
     let rules = rules_from(&format!(
         "[RadiationTypes]\n0=Radiation\n1=Toxic\n2=Fire\n\
@@ -298,6 +450,16 @@ fn phobos_deploy_guard_matches_spread_and_bound_type() {
         20
     );
     assert_eq!(
+        state.deployment_site_level((4, 4), 2, Some("Toxic"), &rules),
+        0,
+        "CellExt::RadSites only holds sites based on the queried cell"
+    );
+    assert_eq!(
+        state.deployment_site_level((6, 6), 2, Some("Toxic"), &rules),
+        0,
+        "a cell outside the site's square has no RadSites entry"
+    );
+    assert_eq!(
         state.deployment_site_level(center, 1, Some("Toxic"), &rules),
         0,
         "a different spread is not the deploy weapon's field"
@@ -306,6 +468,126 @@ fn phobos_deploy_guard_matches_spread_and_bound_type() {
         state.deployment_site_level(center, 2, Some("Fire"), &rules),
         0,
         "a different bound type is not the deploy weapon's field"
+    );
+}
+
+#[test]
+fn a_center_outside_the_map_does_not_create_a_site_or_consume_an_id() {
+    let rules = rules_from(&format!("[RadiationTypes]\n0=Radiation\n{GLOBALS}"));
+    let terrain = crate::map::resolved_terrain::test_flat_ground_grid(16);
+    let mut state = RadiationState::default();
+    state.apply_detonation(
+        det(16, 4, 20, 2, "Radiation", None, None),
+        0,
+        "temperate",
+        &rules,
+        Some(&terrain),
+        &mut LightingSources::default(),
+    );
+    assert!(state.sites.is_empty());
+    assert_eq!(
+        state.next_site_id(),
+        0,
+        "the rejected center allocates nothing"
+    );
+}
+
+#[test]
+fn a_dead_phobos_site_drops_a_retained_stock_cell_total() {
+    let rules = rules_from(&format!("[RadiationTypes]\n0=Radiation\n{GLOBALS}"));
+    let mut state = RadiationState::default();
+    detonate(
+        &mut state,
+        &rules,
+        det(3, 3, 1, 1, "Radiation", None, None),
+        0,
+    );
+    // A converted save can still carry the stock F0 total under the same
+    // cell as the per-site slot.
+    state.cells.insert((3, 3), 9.0);
+    let mut lights = LightingSources::default();
+    for frame in 1..=200 {
+        state.tick_decay(frame, &rules, None, &mut lights);
+    }
+    assert!(state.sites.is_empty());
+    assert_eq!(state.cell_level((3, 3)), 0.0);
+}
+
+#[test]
+fn phobos_deploy_guard_reads_the_full_site_level_not_the_decayed_share() {
+    let rules = rules_from(&format!("[RadiationTypes]\n0=Radiation\n{GLOBALS}"));
+    let center = (3, 3);
+    let mut state = RadiationState::default();
+    detonate(
+        &mut state,
+        &rules,
+        det(center.0, center.1, 20, 2, "Radiation", None, None),
+        0,
+    );
+    let mut lights = LightingSources::default();
+    for frame in 1..=100 {
+        state.tick_decay(frame, &rules, None, &mut lights);
+    }
+    let site = state.site_at(center).expect("the field is still alive");
+    assert_eq!(RadiationState::current_site_level(site), 10);
+    assert_eq!(
+        state.deployment_site_level(center, 2, Some("Radiation"), &rules),
+        20,
+        "native 0x5213B4 reads RadSiteClass::GetRadLevel(), not RadSite65B510"
+    );
+}
+
+#[test]
+fn stock_save_keeps_the_allocator_position_after_a_higher_id_was_removed() {
+    let rules = rules_from(GLOBALS);
+    let mut state = RadiationState::default();
+    detonate(
+        &mut state,
+        &rules,
+        det(4, 4, 20, 1, "Radiation", None, None),
+        0,
+    );
+    detonate(
+        &mut state,
+        &rules,
+        det(9, 9, 20, 1, "Radiation", None, None),
+        0,
+    );
+    assert_eq!(state.sites().count(), 2);
+    assert!(state.sites().all(|site| site.rad_type().is_none()));
+
+    let retired = state.sites.keys().next_back().copied().unwrap();
+    state.sites.remove(&retired);
+    state.creation_order.retain(|id| *id != retired);
+    let next_before = state.next_site_id();
+    assert_eq!(next_before, 3, "IDs 1 and 2 were allocated");
+
+    let bytes = crate::util::save_codec::serialize(&state).unwrap();
+    let restored: RadiationState = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.sites().count(), 1);
+    assert_eq!(
+        restored.next_site_id(),
+        next_before,
+        "a stock save carries its identity allocator, including retired IDs"
+    );
+}
+
+#[test]
+fn cell_level_and_iter_cells_prefer_site_slots_over_a_retained_stock_total() {
+    let mut state = RadiationState::default();
+    state.cells.insert((3, 3), 9.0);
+    state.cells.insert((5, 5), 2.0);
+    state.site_cells.insert(
+        (3, 3),
+        std::collections::BTreeMap::from([(RadSiteId(7), 4)]),
+    );
+
+    assert_eq!(state.cell_level((3, 3)), 4.0);
+    assert_eq!(
+        state.iter_cells().collect::<Vec<_>>(),
+        vec![((3, 3), 4.0), ((5, 5), 2.0)],
+        "the site-cell view must not add a stale stock total twice, and \
+         stock-only cells remain visible"
     );
 }
 

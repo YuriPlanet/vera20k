@@ -34,7 +34,6 @@ fn light_lifecycle_matches_original_site_and_cell_boundaries() {
 /// the corpus's per-frame tints cannot hold there. The capability's own tests
 /// cover the type-colored field instead. Ares skips the substitution too
 /// (`0x65B5FB`), so the corpus does not hold in an Ares game either.
-#[cfg(not(feature = "phobos"))]
 #[test]
 #[ignore = "slow; CI runs it"]
 fn snow_light_lifecycle_matches_original_site_and_cell_boundaries() {
@@ -303,7 +302,6 @@ fn light_parameters_match_original_integer_and_update_controls() {
 }
 
 #[test]
-#[cfg(not(feature = "phobos"))]
 fn field_operations_match_native_overlap_controls() {
     let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
@@ -429,6 +427,37 @@ fn field_operations_match_native_overlap_controls() {
             );
         }
     }
+}
+
+#[test]
+fn stock_sites_stay_on_the_legacy_wire_without_a_bound_type() {
+    let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[Radiation]\nRadSiteWarhead=RadSite\n",
+    ))
+    .expect("stock rules");
+    assert!(!rules.phobos(), "retail radiation keys leave Phobos off");
+    let mut state = RadiationState::default();
+    state.apply_detonation(
+        RadDetonation {
+            rx: 10,
+            ry: 10,
+            rad_level: 500,
+            spread: 2,
+            rad_type: None,
+            firing_house: None,
+            invoker: None,
+        },
+        0,
+        "TEMPERATE",
+        &rules,
+        None,
+        &mut crate::sim::light_sources::LightingSources::default(),
+    );
+    let site = state.sites().next().expect("site");
+    assert!(
+        site.rad_type().is_none(),
+        "a stock site must not claim the default Phobos catalog entry"
+    );
 }
 
 #[test]

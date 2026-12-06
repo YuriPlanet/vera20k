@@ -799,7 +799,9 @@ pub(crate) fn dispatch_foot_mission(
                         .warhead
                         .as_deref()
                         .and_then(|id| rules.warhead(id))
-                        .map_or(0, |warhead| warhead.cell_spread_f64 as i32);
+                        .map_or(0, |warhead| {
+                            crate::sim::combat::cell_spread::whole_cells(warhead.cell_spread_f64)
+                        });
                     let level = sim.radiation.deployment_site_level(
                         at,
                         spread,

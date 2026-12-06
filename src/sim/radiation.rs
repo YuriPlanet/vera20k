@@ -6,11 +6,11 @@
 //! Foot AI, not here — this module owns the field, sites and their retained
 //! light sources).
 //!
-//! With the Phobos capability each site carries its bound `[RadiationTypes]`
+//! With the Phobos switch on, each site carries its bound `[RadiationTypes]`
 //! entry (`sim::combat::world_receiver` reads the weapon's `RadType=`), and
 //! every per-site parameter — duration, decay cadence, light and the damage
 //! warhead — resolves through that entry over the `[Radiation]` globals
-//! ([`crate::rules::phobos_radiation::effective_radiation`]. Cell levels are
+//! ([`crate::rules::phobos_radiation::effective_radiation`]). Cell levels are
 //! attributed per contributing site so the damage path can group a cell's
 //! sites by type, as native `CellExt::RadLevels` does.
 //!
@@ -85,8 +85,9 @@ pub struct RadSite {
     /// Total lifetime in frames = duration_multiple × level.
     duration: i32,
     /// Frames left. Decremented once per tick; the site self-deletes when it
-    /// drops below 1 (leaving residual cell levels in place — only the center
-    /// marker is released).
+    /// drops below 1. Stock leaves its center-keyed cell total in place and
+    /// releases only the center marker; a Phobos site also erases its
+    /// per-site cell contributions.
     remaining: i32,
     /// The level-decay countdown (`RadSiteClass+0x28`/`+0x30`), restarted
     /// with `RadLevelDelay=` at each activation and decay step
@@ -98,9 +99,11 @@ pub struct RadSite {
     /// duration; rendering never advances them.
     light: RadiationLight,
     /// Phobos `RadSiteExt::Type`: the bound `[RadiationTypes]` entry's
-    /// canonical name, resolved from the detonating weapon's `RadType=`.
-    /// `None` in builds without the capability, where every parameter is the
-    /// global `[Radiation]` value.
+    /// canonical name, or the requested name of an unlisted type native
+    /// `FindOrAllocate` created, resolved from the detonating weapon's
+    /// `RadType=`. `None` when the runtime Phobos switch is off, or when a
+    /// stock save restored a site before identities/types were recorded; the
+    /// catalog's default entry then supplies every parameter.
     rad_type: Option<String>,
     /// Phobos `RadHasOwner`: the house the detonating round belonged to,
     /// kept only when the bound type asks for it. The site's damage then
@@ -205,7 +208,7 @@ impl RadSite {
         // replaces the whole activation with `RadSiteExt::CreateLight`, which
         // tints from the bound type's `RadColor` alone (all three channels,
         // clamped at 2000) with no theater test anywhere in `Ext/RadSite`.
-        // The compiled capability decides which owner runs. Ares removes the
+        // The runtime switches decide which owner runs. Ares removes the
         // snow test outright: RadSiteClass_Radiate_UnhardcodeSnow (hook
         // `0x65B5FB` -> `0x10056DB0`) always resumes at `0x65B604`, past
         // the substitution, so an amber `RadColor=200,100,0` stays amber
@@ -221,10 +224,10 @@ impl RadSite {
         };
         light.base_tint =
             channels.map(|channel| scaled(channel * LIGHT_UNIT / 255, effective.tint_factor));
-        // The selected retail levels have at least one light step. Preserve
-        // the previous defensive handling of shorter custom lifetimes; this
-        // does not claim native divide-fault equivalence for that domain.
-        light.decrement = intensity / (self.duration / effective.light_delay.max(1)).max(1);
+        // `CreateLight` computes `IntensitySteps = duration / lightDelay` and
+        // leaves `IntensityDecrement` at zero when that step count is zero.
+        let steps = self.duration / effective.light_delay.max(1);
+        light.decrement = if steps == 0 { 0 } else { intensity / steps };
         match &mut light.source {
             Some(source) => source.update_parameters(intensity, light.base_tint),
             None => {
@@ -295,23 +298,84 @@ impl RadiationLight {
 /// product changes long-lived stacked sources; native overflow/sign controls
 /// in radiation_light_lifecycle.json exercise this exact shared operation.
 fn fade_rad_tint(base: [i32; 3], remaining: i32, duration: i32) -> [i32; 3] {
+    // A malformed type can make the lifetime zero; native's IDIV would fault,
+    // but outside data must never stop the game. A zero lifetime has no
+    // remaining fraction to tint with.
+    if duration == 0 {
+        return [0; 3];
+    }
     base.map(|channel| channel.wrapping_mul(remaining) / duration)
 }
 
 /// Resolve a detonating weapon's `RadType=` to the bound catalog entry's
-/// canonical name. Absent and unknown names bind the default `Radiation`
-/// entry, as native `Valueable<RadTypeClass*>::Read<true>` keeps the
-/// constructor's `FindOrAllocate(GameStrings::Radiation)`. `None` means the
-/// game's Phobos switch is off, where every site uses the globals.
+/// canonical name. Absent and empty names bind the default `Radiation` entry;
+/// an unlisted name is a real type of its own, because native
+/// `Valueable<RadTypeClass*>::Read<true>` calls `FindOrAllocate`, not `Find`
+/// (`Utilities/TemplateDef.h`, `detail::read<T, true>`). It has the global
+/// parameters but stays distinct when fields merge. `None` means the game's
+/// Phobos switch is off, where every site uses the globals.
 fn bound_radiation_type(rules: &RuleSet, requested: Option<&str>) -> Option<String> {
     if !rules.phobos() {
         return None;
     }
-    rules
-        .radiation
-        .radiation_types
-        .bound_entry(requested)
-        .map(|entry| entry.name().to_owned())
+    let requested = requested.filter(|name| !name.is_empty());
+    match requested {
+        Some(name) if name.len() > crate::rules::phobos_radiation::NAME_PAYLOAD_BYTES => {
+            // Native compares the full incoming key before storing Name[32];
+            // a name longer than the stored payload is a distinct type even
+            // when its prefix matches a listed entry.
+            Some(name.to_owned())
+        }
+        Some(name) => Some(rules.radiation.radiation_types.entry(name).map_or_else(
+            // A distinct `FindOrAllocate` type: keep the full request
+            // as its identity. Native stores only `Name[32]`, but the
+            // pointer remains distinct from any listed entry whose
+            // stored name happens to share that prefix.
+            || name.to_owned(),
+            |entry| entry.name().to_owned(),
+        )),
+        None => Some(
+            rules
+                .radiation
+                .radiation_types
+                .entry(DEFAULT_RADIATION_TYPE)
+                .map_or_else(
+                    || DEFAULT_RADIATION_TYPE.to_owned(),
+                    |entry| entry.name().to_owned(),
+                ),
+        ),
+    }
+}
+
+/// The canonical catalog entry a live site belongs to. A site restored from a
+/// center-keyed save has no stored name; native attaches the default
+/// `Radiation` entry to it, so comparisons must not treat `None` as a distinct
+/// type from an explicitly bound default. An unlisted name is its own type; it
+/// has no catalog string to borrow, so that case carries the name. A request
+/// longer than native's `Name[32]` also keeps its full spelling, because native
+/// compared the full key when it allocated the pointer.
+pub(crate) fn site_radiation_type_name<'a>(
+    rules: &'a RuleSet,
+    site: &RadSite,
+) -> std::borrow::Cow<'a, str> {
+    use std::borrow::Cow;
+    let Some(raw) = site.rad_type() else {
+        return Cow::Borrowed(DEFAULT_RADIATION_TYPE);
+    };
+    if raw.is_empty() {
+        return Cow::Borrowed(DEFAULT_RADIATION_TYPE);
+    }
+    if raw.len() > crate::rules::phobos_radiation::NAME_PAYLOAD_BYTES {
+        // The stored `Name[32]` cannot distinguish this request from a
+        // shorter listed name sharing its prefix, but native's
+        // `FindOrAllocate` compared the full key. Keep the full spelling as
+        // the site identity so those two sites stay independent.
+        return Cow::Owned(raw.to_owned());
+    }
+    rules.radiation.radiation_types.entry(raw).map_or_else(
+        || Cow::Owned(raw.to_owned()),
+        |entry| Cow::Borrowed(entry.name()),
+    )
 }
 
 /// CellClass::GetRadLevel @ 0x00487CB0: cap the stored level for damage,
@@ -329,12 +393,18 @@ pub(crate) fn clamp_level(level: f64, level_max: i32) -> i32 {
 // CellClass::RadLevel_Increase/Decrease @ 0x00487CE0/0x00487D00 mutate
 // one retained F0 total, including each operation's binary64 store. Stock
 // keeps that total verbatim. Phobos replaces these with
-// CellExt::RadLevels contributions attributed by site, so the capability
-// path keeps a second, per-site map. The two are disjoint: a stock game only
+// CellExt::RadLevels contributions attributed by site, so the Phobos path
+// keeps a second, per-site map. The two are disjoint: a stock game only
 // writes `cells`, a Phobos game only writes `site_cells`.
 type CellRadiation = BTreeMap<RadSiteId, i32>;
 type RadCells = BTreeMap<(u16, u16), f64>;
 type RadSiteCells = BTreeMap<(u16, u16), CellRadiation>;
+
+/// CellExt's summed level is a native `int`; wrap like the C++ addition so a
+/// crowded cell cannot panic a debug build.
+fn site_level_sum(levels: &CellRadiation) -> i32 {
+    levels.values().copied().fold(0, i32::wrapping_add)
+}
 
 /// The per-cell radiation field + site registry. Persisted and state-hashed.
 #[derive(Debug, Clone, Default)]
@@ -468,12 +538,18 @@ impl RadiationState {
         let mut creation_order = wire.creation_order_by_id;
         // A converted retail save has no stored identities; number its sites
         // from one in creation order so the converted world matches the one
-        // that wrote it. A Phobos save keeps the identities it wrote.
-        let mut next_site_id = if wire.legacy_sites.is_empty() {
-            wire.next_site_id
-        } else {
-            1
-        };
+        // that wrote it. A save from this writer carries the identities and
+        // the allocator's next value, including IDs retired before the save.
+        let legacy_has_ids = wire
+            .legacy_sites
+            .values()
+            .any(|site| site.id != RadSiteId::default());
+        let mut next_site_id =
+            if legacy_has_ids || !sites.is_empty() || wire.legacy_sites.is_empty() {
+                wire.next_site_id
+            } else {
+                1
+            };
         let mut legacy_sites = wire.legacy_sites;
         for center in wire.legacy_order {
             if let Some(mut site) = legacy_sites.remove(&center) {
@@ -499,7 +575,22 @@ impl RadiationState {
                 creation_order.push(id);
             }
         }
-        creation_order.retain(|id| sites.contains_key(id));
+        // The map key is the identity every lookup uses; a wire whose embedded
+        // `RadSite.id` disagrees must not make hashes or save/load diverge.
+        for (id, site) in sites.iter_mut() {
+            site.id = *id;
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        creation_order.retain(|id| sites.contains_key(id) && seen.insert(*id));
+        // A malformed or hand-built wire can list sites without an update
+        // slot. Native's process vector owns every live site, so append the
+        // missing identities instead of leaving `sites_in_update_order` to
+        // panic on them.
+        for id in sites.keys() {
+            if seen.insert(*id) {
+                creation_order.push(*id);
+            }
+        }
         if !sites.is_empty() {
             let max_id = sites.keys().map(|id| id.0).max().unwrap_or(0);
             next_site_id = next_site_id.max(max_id.wrapping_add(1)).max(1);
@@ -516,7 +607,7 @@ impl RadiationState {
 }
 
 const fn default_next_site_id() -> u64 {
-    1
+    0
 }
 
 /// A weapon detonation that emits radiation, recorded by the Bullet transaction and
@@ -530,9 +621,10 @@ pub struct RadDetonation {
     /// Truncated warhead `CellSpread=` in whole cells.
     pub spread: i32,
     /// The detonating weapon's `RadType=` as written; the site resolves and
-    /// retains the bound catalog entry's canonical name. `None` binds the
-    /// default `Radiation` type, and is the only value a build without the
-    /// capability ever carries.
+    /// retains the bound catalog entry's canonical name, or the requested
+    /// name of an unlisted type. `None` binds the default `Radiation` type,
+    /// and is the only value a game with the runtime Phobos switch off ever
+    /// carries.
     pub rad_type: Option<String>,
     /// The firing house the detonating round belonged to: the bullet's owner.
     /// Kept on the site only under the bound type's `RadHasOwner`.
@@ -633,14 +725,18 @@ fn for_each_square_cell(
     mut f: impl FnMut((u16, u16)),
 ) {
     let (cx, cy) = (center.0 as i32, center.1 as i32);
-    for y in (cy - spread)..=(cy + spread) {
-        if y < 0 || y >= bounds.1 as i32 {
-            continue;
-        }
-        for x in (cx - spread)..=(cx + spread) {
-            if x < 0 || x >= bounds.0 as i32 {
-                continue;
-            }
+    // Clamp the square to the map before iterating. A malformed `CellSpread`
+    // must not turn one detonation into a multi-billion-cell walk; native's
+    // cell range enumerator only visits cells inside the map.
+    let min_x = cx.saturating_sub(spread).max(0);
+    let max_x = cx.saturating_add(spread).min(bounds.0 as i32 - 1);
+    let min_y = cy.saturating_sub(spread).max(0);
+    let max_y = cy.saturating_add(spread).min(bounds.1 as i32 - 1);
+    if min_x > max_x || min_y > max_y {
+        return;
+    }
+    for y in min_y..=max_y {
+        for x in min_x..=max_x {
             f((x as u16, y as u16));
         }
     }
@@ -698,14 +794,13 @@ impl RadiationState {
     /// CellClass F0 total.
     pub fn cell_level(&self, cell: (u16, u16)) -> f64 {
         if let Some(levels) = self.site_cells.get(&cell) {
-            return f64::from(levels.values().sum::<i32>());
+            return f64::from(site_level_sum(levels));
         }
         self.cells.get(&cell).copied().unwrap_or(0.0)
     }
 
-    /// Per-site levels of one cell, in site-creation order: the input the
-    /// damage path groups by radiation type, as native `CellExt::RadLevels`
-    /// is.
+    /// Per-site levels of one cell, in site-ID order: the input the damage
+    /// path groups by radiation type, as native `CellExt::RadLevels` is.
     pub(crate) fn cell_site_levels(
         &self,
         cell: (u16, u16),
@@ -737,6 +832,12 @@ impl RadiationState {
     /// Phobos 2.0 matches `Spread == int(CellSpread)` and
     /// `RadTypeClass* == weapon RadType`. A missing match is level zero, which
     /// lets the deploy fire.
+    ///
+    /// The site's **full** retained level is what native reads there
+    /// (`RadSiteClass::GetRadLevel`), not the decaying `RadSite65B510` share
+    /// stock's Guard check uses. A site whose current share has already fallen
+    /// below `weaponRadLevel / 3` must keep the Guard deployed until the site
+    /// itself expires.
     pub(crate) fn deployment_site_level(
         &self,
         center: (u16, u16),
@@ -748,19 +849,23 @@ impl RadiationState {
             return self.site_at(center).map_or(0, Self::current_site_level);
         }
         let bound = bound_radiation_type(rules, rad_type);
+        // Native's `CellExt::RadSites` is populated only for a site's base
+        // cell (`RadSiteExt::CreateInstance` pushes there), so the deploy
+        // check sees sites centered on the infantry's cell, not every site
+        // whose square covers it.
         self.sites_at(center)
             .find(|site| {
                 site.spread == spread
-                    && site
-                        .rad_type
-                        .as_deref()
-                        .unwrap_or(DEFAULT_RADIATION_TYPE)
+                    && site_radiation_type_name(rules, site)
+                        .as_ref()
                         .eq_ignore_ascii_case(bound.as_deref().unwrap_or(DEFAULT_RADIATION_TYPE))
             })
-            .map_or(0, Self::current_site_level)
+            .map_or(0, |site| site.level)
     }
 
-    /// Every site at a center, in creation order.
+    /// Every site centered at `cell`, in retained site-ID order. Fresh IDs
+    /// are allocated in creation order; a save or migration can only reorder
+    /// the two if it supplies IDs out of allocation order.
     pub(crate) fn sites_at(&self, center: (u16, u16)) -> impl Iterator<Item = &RadSite> {
         self.sites
             .values()
@@ -769,6 +874,25 @@ impl RadiationState {
 
     pub(crate) fn site(&self, id: RadSiteId) -> Option<&RadSite> {
         self.sites.get(&id)
+    }
+
+    /// The allocator's next identity: two otherwise equal worlds with
+    /// different retired-ID histories still create different sites.
+    pub(crate) const fn next_site_id(&self) -> u64 {
+        self.next_site_id
+    }
+
+    /// The per-site CellExt contributions, which `iter_cells` intentionally
+    /// collapses. State hashing needs the attribution itself: two cells with
+    /// the same total but a different site split decay differently.
+    pub(crate) fn hash_site_cells(&self, hasher: &mut impl Hasher) {
+        for (cell, levels) in &self.site_cells {
+            cell.hash(hasher);
+            for (id, level) in levels {
+                id.hash(hasher);
+                level.hash(hasher);
+            }
+        }
     }
 
     pub fn sites(&self) -> impl Iterator<Item = &RadSite> {
@@ -801,12 +925,41 @@ impl RadiationState {
 
     /// Deterministic iteration over irradiated cells (sorted by coord), for
     /// state hashing and the render glow layer.
-    pub fn iter_cells(&self) -> impl Iterator<Item = ((u16, u16), f64)> {
-        let mut cells = self.cells.clone();
-        for (&cell, levels) in &self.site_cells {
-            *cells.entry(cell).or_insert(0.0) += f64::from(levels.values().sum::<i32>());
-        }
-        cells.into_iter()
+    pub fn iter_cells(&self) -> impl Iterator<Item = ((u16, u16), f64)> + '_ {
+        let mut stock = self.cells.iter().peekable();
+        let mut sites = self.site_cells.iter().peekable();
+        std::iter::from_fn(move || {
+            loop {
+                match (stock.peek(), sites.peek()) {
+                    (Some((stock_cell, _value)), Some((site_cell, _levels))) => {
+                        match stock_cell.cmp(site_cell) {
+                            std::cmp::Ordering::Less => {
+                                let (&cell, &value) = stock.next()?;
+                                return Some((cell, value));
+                            }
+                            std::cmp::Ordering::Greater => {
+                                let (&cell, levels) = sites.next()?;
+                                return Some((cell, f64::from(site_level_sum(levels))));
+                            }
+                            std::cmp::Ordering::Equal => {
+                                stock.next();
+                                let (&cell, levels) = sites.next()?;
+                                return Some((cell, f64::from(site_level_sum(levels))));
+                            }
+                        }
+                    }
+                    (Some(_), None) => {
+                        let (&cell, &value) = stock.next()?;
+                        return Some((cell, value));
+                    }
+                    (None, Some(_)) => {
+                        let (&cell, levels) = sites.next()?;
+                        return Some((cell, f64::from(site_level_sum(levels))));
+                    }
+                    (None, None) => return None,
+                }
+            }
+        })
     }
 
     /// True when nothing is irradiated and no site is alive.
@@ -849,8 +1002,12 @@ impl RadiationState {
             .map(|t| (t.width(), t.height()))
             .unwrap_or(FALLBACK_BOUNDS);
         if phobos {
+            let stock_cells = &mut self.cells;
             let cells = &mut self.site_cells;
             for_each_square_cell(site.center, site.spread, bounds, |cell| {
+                // A stock total from a converted save is not a Phobos input;
+                // drop it as soon as this site claims the cell.
+                stock_cells.remove(&cell);
                 let level = phobos_cell_level(&site, terrain, cell);
                 grow_site_cell(cells, cell, id, level, level_max);
             });
@@ -881,13 +1038,19 @@ impl RadiationState {
         let bounds = terrain
             .map(|t| (t.width(), t.height()))
             .unwrap_or(FALLBACK_BOUNDS);
-        let steps_ahead = X87::load_i32((site.remaining / effective.level_delay).wrapping_add(1));
+        let level_delay = effective.level_delay.max(1);
+        let steps_ahead = X87::load_i32((site.remaining / level_delay).wrapping_add(1));
         if phobos {
+            let stock_cells = &mut self.cells;
             let cells = &mut self.site_cells;
             // Native Deactivate's own division at 0x65BB67 discards the
             // remainder and does not add the stock merge's extra step.
-            let steps = site.remaining / effective.level_delay;
+            let steps = site.remaining / level_delay;
+            // Native Phobos never reads a CellClass F0 total. A stock total
+            // retained by a converted save must not reappear when this site's
+            // last per-site slot leaves the cell.
             for_each_square_cell(site.center, site.spread, bounds, |cell| {
+                stock_cells.remove(&cell);
                 let amount = phobos_cell_step(&site, terrain, cell, steps);
                 sub_site_cell(cells, cell, id, amount);
             });
@@ -919,7 +1082,7 @@ impl RadiationState {
         phobos: bool,
     ) -> bool {
         if let Some(site) = self.sites.get_mut(&id) {
-            site.level_steps = site.duration / effective.level_delay;
+            site.level_steps = site.duration / effective.level_delay.max(1);
             site.level_timer = CdTimer::started(frame as i32, effective.level_delay);
             site.activate_light(frame, theater, effective, ares, phobos)
         } else {
@@ -964,12 +1127,26 @@ impl RadiationState {
         lights: &mut LightingSources,
     ) {
         let center = (det.rx, det.ry);
+        // Native `0x469150` checks `MapClass::IsWithinUsableArea` and
+        // `TryGetCellAt` before it creates a site. Reject a center outside the
+        // map instead of consuming an id and clipping a square back inside.
+        let bounds = terrain
+            .map(|terrain| (terrain.width(), terrain.height()))
+            .unwrap_or(FALLBACK_BOUNDS);
+        if center.0 >= bounds.0 || center.1 >= bounds.1 {
+            return;
+        }
         let phobos = rules.phobos();
         // A fresh Phobos site binds the detonating weapon's `RadType=`,
-        // resolved to the catalog entry's canonical name (absent and unknown
-        // names bind the default `Radiation` entry, as native `Read<true>`
-        // keeps the constructor's). A stock game has no bound type.
-        let bound = bound_radiation_type(rules, det.rad_type.as_deref());
+        // resolved to a catalog entry's canonical name or, for an unlisted
+        // name, the requested name of the type native `FindOrAllocate`
+        // creates. Absent and empty names bind the default `Radiation` entry.
+        // A stock game has no bound type: its catalog is present but must not
+        // mark every site as Phobos, or a stock save would take the
+        // identity-keyed wire layout.
+        let bound = phobos
+            .then(|| bound_radiation_type(rules, det.rad_type.as_deref()))
+            .flatten();
         // Phobos `BulletExt::ApplyRadiationToCell` merges only a site at the
         // same center whose spread and type match and whose retained invoker
         // is absent or equals the detonating round's owner. Retail's
@@ -981,7 +1158,11 @@ impl RadiationState {
                 site.center == center
                     && (!phobos
                         || (site.spread == det.spread
-                            && site.rad_type.as_deref() == bound.as_deref()
+                            && site_radiation_type_name(rules, site)
+                                .as_ref()
+                                .eq_ignore_ascii_case(
+                                    bound.as_deref().unwrap_or(DEFAULT_RADIATION_TYPE),
+                                )
                             && match (site.invoker, det.invoker) {
                                 (Some(site_invoker), Some(det_invoker)) => {
                                     site_invoker == det_invoker
@@ -1011,10 +1192,12 @@ impl RadiationState {
                 ))
             };
             // Phobos `BulletExt::ApplyRadiationToCell` passes
-            // `min(radLevel, LevelMax - GetRadLevel())` to `RadSiteExt::Add`.
+            // `min(radLevel, LevelMax - GetRadLevel())` to `RadSiteExt::Add`:
+            // a signed subtraction native does not clamp, so a site raised
+            // above a lowered `RadLevelMax` shrinks by the next merge.
             let added = if phobos {
                 det.rad_level
-                    .min(effective.level_max.saturating_sub(site.level))
+                    .min(effective.level_max.wrapping_sub(site.level))
             } else {
                 det.rad_level
             };
@@ -1057,7 +1240,10 @@ impl RadiationState {
                         id,
                         center,
                         spread: det.spread,
-                        radius_leptons: det.spread * LEPTONS_PER_CELL + 128,
+                        radius_leptons: det
+                            .spread
+                            .saturating_mul(LEPTONS_PER_CELL)
+                            .saturating_add(128),
                         level,
                         level_steps: 0,
                         duration,
@@ -1130,9 +1316,10 @@ impl RadiationState {
     }
 
     /// Per-tick site evolution: lifetime countdown, the periodic per-cell
-    /// decay step, and site self-deletion. Residual cell levels survive a
-    /// site's death — only the center registration is released. Each changed
-    /// site light goes to `lights` in native reverse-creation order.
+    /// decay step, and site self-deletion. Stock leaves its center-keyed cell
+    /// total behind and releases only the center registration; a Phobos site
+    /// also erases its per-site cell slots. Each changed site light goes to
+    /// `lights` in native reverse-creation order.
     pub(crate) fn tick_decay(
         &mut self,
         frame: u32,
@@ -1153,7 +1340,7 @@ impl RadiationState {
                 let Some(site) = self.sites.get_mut(&id) else {
                     continue;
                 };
-                site.remaining -= 1;
+                site.remaining = site.remaining.wrapping_sub(1);
                 let effective = effective_radiation(rules, site.rad_type.as_deref());
                 (
                     site.level_timer.expired(frame as i32),
@@ -1183,12 +1370,21 @@ impl RadiationState {
             }
             if dead {
                 let center = self.sites.get(&id).map_or((0, 0), RadSite::center);
+                let spread = self.sites.get(&id).map_or(0, RadSite::spread);
                 self.sites.remove(&id);
                 self.creation_order.retain(|retained| *retained != id);
                 // Phobos' RadSite dtor erases its CellExt::RadLevels slots;
                 // stock's dtor clears only the center marker and leaves the
-                // rounded residual level in the cell total.
+                // rounded residual level in the cell total. A converted save
+                // can still hold both views, so drop the stock total over the
+                // dead site's square as well instead of letting it resurrect.
                 if rules.phobos() {
+                    let bounds = terrain
+                        .map(|terrain| (terrain.width(), terrain.height()))
+                        .unwrap_or(FALLBACK_BOUNDS);
+                    for_each_square_cell(center, spread, bounds, |cell| {
+                        self.cells.remove(&cell);
+                    });
                     self.remove_site_cells(id);
                 }
                 lights.publish(LightingEvent::Radiation {
@@ -1227,8 +1423,17 @@ impl RadiationState {
             let cells = &mut self.site_cells;
             let steps = site.remaining / level_delay.max(1);
             for_each_square_cell(site.center, site.spread, bounds, |cell| {
-                let level = phobos_cell_step(&site, terrain, cell, steps);
-                set_site_cell_level(cells, cell, id, level);
+                // `RadSiteClass::UpdateLevel` edits an existing
+                // `CellExt::RadLevels` slot; it never inserts one. A stock
+                // save loaded under the Phobos switch therefore keeps its
+                // legacy total until the site re-spreads.
+                if cells
+                    .get(&cell)
+                    .is_some_and(|sites| sites.contains_key(&id))
+                {
+                    let level = phobos_cell_step(&site, terrain, cell, steps);
+                    set_site_cell_level(cells, cell, id, level);
+                }
             });
         } else {
             let cells = &mut self.cells;
@@ -1495,6 +1700,21 @@ mod tests {
         );
         assert_eq!(rad.cell_level((2, 2)), 500.0);
         assert!(rad.cell_level((0, 0)) > 0.0);
+    }
+
+    #[test]
+    fn a_huge_spread_walks_only_the_map_bounds() {
+        let mut cells = 0;
+        for_each_square_cell((5, 5), i32::MAX, (10, 10), |_| cells += 1);
+        assert_eq!(cells, 100);
+        cells = 0;
+        for_each_square_cell((5, 5), i32::MIN, (10, 10), |_| cells += 1);
+        assert_eq!(cells, 0);
+    }
+
+    #[test]
+    fn a_zero_lifetime_light_tint_does_not_divide_by_zero() {
+        assert_eq!(fade_rad_tint([10, 20, 30], 7, 0), [0, 0, 0]);
     }
 
     /// Serde round-trip preserves the field and the sites bit-exactly.

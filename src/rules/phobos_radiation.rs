@@ -38,9 +38,15 @@ use crate::util::fixed_math::SimFixed;
 /// the section the vanilla `[Radiation]` keys also name.
 pub(crate) const DEFAULT_RADIATION_TYPE: &str = "Radiation";
 
+/// The reserved `WarheadType` VERA registers for Phobos `FindOrAllocate`
+/// answers to unknown `RadSiteWarhead=` names. Its empty section gives the
+/// constructor defaults (`Damage=0`), so a typo neither drops the site's
+/// damage nor inherits the real `[Radiation]` warhead.
+pub(crate) const DEFAULT_RADIATION_WARHEAD_ID: &str = "<RadiationDefault>";
+
 /// `Enumerable` stores `Name[32]` with `_TRUNCATE`, so the payload is 31
 /// bytes (`RadTypeClass` shares `Utilities/TemplateDef.h`'s readers).
-const NAME_PAYLOAD_BYTES: usize = 0x1F;
+pub(crate) const NAME_PAYLOAD_BYTES: usize = 0x1F;
 
 /// One `[RadiationTypes]` entry. Every field is `Nullable` in native terms:
 /// `None` falls back to the global value at effective resolution, so a later
@@ -87,7 +93,9 @@ impl std::hash::Hash for RadiationType {
         self.duration_multiple.hash(state);
         self.application_delay.hash(state);
         self.application_delay_building.hash(state);
-        self.building_damage_max_count.hash(state);
+        // `RadBuildingDamageMaxCount` is retained but not hashed: Phobos
+        // reads the per-site counter and never increments it, so the value
+        // cannot change play and must not refuse a multiplayer start.
         self.level_max.hash(state);
         self.level_delay.hash(state);
         self.light_delay.hash(state);
@@ -148,10 +156,10 @@ impl EffectiveRadiation<'_> {
             tint_factor: rules.tint_factor,
             color: rules.color,
             site_warhead: &rules.site_warhead,
-            site_warhead_detonate: false,
-            site_warhead_detonate_full: true,
-            has_owner: false,
-            has_invoker: false,
+            site_warhead_detonate: rules.site_warhead_detonate,
+            site_warhead_detonate_full: rules.site_warhead_detonate_full,
+            has_owner: rules.has_owner,
+            has_invoker: rules.has_invoker,
         }
     }
 }
@@ -159,9 +167,15 @@ impl EffectiveRadiation<'_> {
 /// Ordered Phobos `Enumerable<RadTypeClass>::Array`. The retained Rules
 /// registry owns this value; `RuleSet` borrows its projection and the
 /// simulation resolves sites against it.
-#[derive(Debug, Clone, PartialEq, Hash, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) struct RadiationTypeCatalog {
     types: Vec<RadiationType>,
+}
+
+impl Default for RadiationTypeCatalog {
+    fn default() -> Self {
+        Self::with_default()
+    }
 }
 
 impl RadiationTypeCatalog {
@@ -172,26 +186,26 @@ impl RadiationTypeCatalog {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn entries(&self) -> &[RadiationType] {
-        &self.types
-    }
-
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
         self.types.iter().map(|entry| entry.name.as_str())
     }
 
-    /// Native case-insensitive lookup retaining the first spelling.
+    /// Native case-insensitive lookup retaining the first spelling. The
+    /// stored `Name[32]` is what `Enumerable::Find` compares, so a full
+    /// `RadType=` spelling is truncated for the lookup but still kept full on
+    /// the weapon and the site identity.
     pub(crate) fn entry(&self, name: &str) -> Option<&RadiationType> {
+        let lookup = truncate_native_bytes(name, NAME_PAYLOAD_BYTES);
         self.types
             .iter()
-            .find(|entry| entry.name.eq_ignore_ascii_case(name))
+            .find(|entry| entry.name.eq_ignore_ascii_case(&lookup))
     }
 
-    /// The entry a weapon binds: its `RadType=` name, or the default
-    /// `Radiation` entry when the name is absent or unknown
-    /// (`Valueable<RadTypeClass*>::Read<true>` keeps the constructor's
-    /// `FindOrAllocate(GameStrings::Radiation)`).
+    /// The entry whose effective parameters a weapon or site uses: its
+    /// `RadType=` name, or the default `Radiation` entry when the name is
+    /// absent or unlisted. An unlisted name is still a distinct native type
+    /// (`FindOrAllocate`); callers that compare site identity use
+    /// [`entry`](Self::entry), not this parameter-resolution fallback.
     pub(crate) fn bound_entry(&self, name: Option<&str>) -> Option<&RadiationType> {
         match name {
             Some(name) => self
@@ -201,8 +215,10 @@ impl RadiationTypeCatalog {
         }
     }
 
-    /// Effective values for a bound type name. An empty catalog, or a bound
-    /// name the catalog does not hold, resolves entirely from the globals.
+    /// Effective values for a bound type name. An empty catalog resolves
+    /// entirely from the globals; an unlisted name falls back to the default
+    /// `Radiation` entry, whose section is the same `[Radiation]` source as
+    /// those globals.
     pub(crate) fn effective<'a>(
         &'a self,
         rules: &'a RadiationRules,
@@ -237,7 +253,11 @@ impl RadiationTypeCatalog {
                     .unwrap_or(rules.tint_factor.to_num::<f64>()) as f32,
             ),
             color: entry.color.unwrap_or(rules.color),
-            site_warhead: entry.site_warhead.as_deref().unwrap_or(&rules.site_warhead),
+            site_warhead: entry
+                .site_warhead
+                .as_deref()
+                .filter(|name| !name.is_empty())
+                .unwrap_or(&rules.site_warhead),
             site_warhead_detonate: entry
                 .site_warhead_detonate
                 .unwrap_or(rules.site_warhead_detonate),
@@ -275,16 +295,36 @@ impl RadiationTypeCatalog {
                 let Some(name) = list.read_name(key, 2048) else {
                     continue;
                 };
-                // FindOrAllocate @ the shared Enumerable helper compares the
-                // full incoming key before storing Name[32] with _TRUNCATE:
-                // distinct long keys can allocate repeated truncated names, so
-                // never merge them by truncating before the lookup.
+                // `FindOrAllocate` compares the full incoming key before
+                // storing `Name[32]` with `_TRUNCATE`. VERA keeps one entry per
+                // truncated identity because every such native duplicate
+                // reads the same `[Name]` section; the full spelling still
+                // stays on the weapon and the site identity.
                 if self.entry(name).is_none() {
                     self.types.push(RadiationType::named(&truncate_native_bytes(
                         name,
                         NAME_PAYLOAD_BYTES,
                     )));
                 }
+            }
+        }
+        // A weapon's `RadType=` is a Phobos `Valueable<RadTypeClass*>::Read`
+        // with `FindOrAllocate=true`: the name joins the enumerable even when
+        // it is absent from `[RadiationTypes]`, and the rules layer then runs
+        // that type's `LoadFromINI` on its own section. Scan the pass before
+        // the per-type loop so its `[Name]` keys take effect here.
+        for section_name in pass.section_names() {
+            let Some(section) = pass.section(section_name) else {
+                continue;
+            };
+            let Some(name) = section.read_name("RadType", 0x80) else {
+                continue;
+            };
+            if self.entry(name).is_none() {
+                self.types.push(RadiationType::named(&truncate_native_bytes(
+                    name,
+                    NAME_PAYLOAD_BYTES,
+                )));
             }
         }
         // Every retained type re-reads its own section from this pass,
@@ -304,73 +344,61 @@ impl RadiationTypeCatalog {
             // reader, so every key there is a Phobos key.
             let stock_section = name.eq_ignore_ascii_case(DEFAULT_RADIATION_TYPE);
             if !stock_section {
-                if section.is_present("RadDurationMultiple") {
-                    entry.duration_multiple = Some(section.read_int("RadDurationMultiple", 0));
-                }
-                if section.is_present("RadApplicationDelay") {
-                    entry.application_delay = Some(section.read_int("RadApplicationDelay", 0));
-                }
-                if section.is_present("RadLevelMax") {
-                    entry.level_max = Some(section.read_int("RadLevelMax", 0));
-                }
+                // Every field is a native `Nullable`: an absent key retains
+                // the prior pass's value and `<default>`/`none` clears it, so
+                // the effective projection falls back to the global. Routing
+                // through the Phobos readers keeps those semantics; reading a
+                // present-but-empty key as `0` would turn an explicit reset
+                // into a real override.
+                entry.duration_multiple = section
+                    .read_phobos_nullable_int("RadDurationMultiple", entry.duration_multiple);
+                entry.application_delay = section
+                    .read_phobos_nullable_int("RadApplicationDelay", entry.application_delay);
+                entry.level_max = section.read_phobos_nullable_int("RadLevelMax", entry.level_max);
                 // Both are divisors (`RadSiteClass::Activate @ 0x0065B726`); the
                 // global reader clamps them to 1 and a type's own value gets the
                 // same floor, where gamemd would divide by zero.
-                if section.is_present("RadLevelDelay") {
-                    entry.level_delay = Some(section.read_int("RadLevelDelay", 0).max(1));
-                }
-                if section.is_present("RadLightDelay") {
-                    entry.light_delay = Some(section.read_int("RadLightDelay", 0).max(1));
-                }
-                if section.is_present("RadLevelFactor") {
-                    entry.level_factor = Some(section.read_double("RadLevelFactor", 0.0));
-                }
-                if section.is_present("RadLightFactor") {
-                    entry.light_factor = Some(section.read_double("RadLightFactor", 0.0));
-                }
-                if section.is_present("RadTintFactor") {
-                    entry.tint_factor = Some(section.read_double("RadTintFactor", 0.0));
-                }
-                if section.is_present("RadColor") {
-                    // An empty raw value keeps the parsed zero triple, where
-                    // native's ColorStruct read leaves the field null; the
-                    // global fallback covers absent keys.
-                    let [red, green, blue] = section.read_color_rgb("RadColor", [0, 0, 0], None);
-                    entry.color = Some((red, green, blue));
-                }
-                if section.is_present("RadSiteWarhead") {
-                    // ReadString with the shared capacity; an empty or `none`
-                    // name binds no warhead, which the damage path skips.
-                    entry.site_warhead = Some(
-                        section
-                            .read_name("RadSiteWarhead", 0x80)
-                            .unwrap_or("")
-                            .to_owned(),
-                    );
-                }
+                entry.level_delay = section
+                    .read_phobos_nullable_int("RadLevelDelay", entry.level_delay)
+                    .map(|value| value.max(1));
+                entry.light_delay = section
+                    .read_phobos_nullable_int("RadLightDelay", entry.light_delay)
+                    .map(|value| value.max(1));
+                entry.level_factor =
+                    section.read_phobos_nullable_double("RadLevelFactor", entry.level_factor);
+                entry.light_factor =
+                    section.read_phobos_nullable_double("RadLightFactor", entry.light_factor);
+                entry.tint_factor =
+                    section.read_phobos_nullable_double("RadTintFactor", entry.tint_factor);
+                entry.color = section
+                    .read_phobos_nullable_color(
+                        "RadColor",
+                        entry.color.map(|(red, green, blue)| [red, green, blue]),
+                    )
+                    .map(|[red, green, blue]| (red, green, blue));
+                entry.site_warhead = section.read_phobos_nullable_with(
+                    "RadSiteWarhead",
+                    entry.site_warhead.clone(),
+                    |raw| Some(raw.to_owned()),
+                );
             }
-            if section.is_present("RadApplicationDelay.Building") {
-                entry.application_delay_building =
-                    Some(section.read_int("RadApplicationDelay.Building", 0));
-            }
-            if section.is_present("RadBuildingDamageMaxCount") {
-                entry.building_damage_max_count =
-                    Some(section.read_int("RadBuildingDamageMaxCount", 0));
-            }
-            if section.is_present("RadSiteWarhead.Detonate") {
-                entry.site_warhead_detonate =
-                    Some(section.read_bool("RadSiteWarhead.Detonate", false));
-            }
-            if section.is_present("RadSiteWarhead.Detonate.Full") {
-                entry.site_warhead_detonate_full =
-                    Some(section.read_bool("RadSiteWarhead.Detonate.Full", true));
-            }
-            if section.is_present("RadHasOwner") {
-                entry.has_owner = Some(section.read_bool("RadHasOwner", false));
-            }
-            if section.is_present("RadHasInvoker") {
-                entry.has_invoker = Some(section.read_bool("RadHasInvoker", false));
-            }
+            entry.application_delay_building = section.read_phobos_nullable_int(
+                "RadApplicationDelay.Building",
+                entry.application_delay_building,
+            );
+            entry.building_damage_max_count = section.read_phobos_nullable_int(
+                "RadBuildingDamageMaxCount",
+                entry.building_damage_max_count,
+            );
+            entry.site_warhead_detonate = section
+                .read_phobos_nullable_bool("RadSiteWarhead.Detonate", entry.site_warhead_detonate);
+            entry.site_warhead_detonate_full = section.read_phobos_nullable_bool(
+                "RadSiteWarhead.Detonate.Full",
+                entry.site_warhead_detonate_full,
+            );
+            entry.has_owner = section.read_phobos_nullable_bool("RadHasOwner", entry.has_owner);
+            entry.has_invoker =
+                section.read_phobos_nullable_bool("RadHasInvoker", entry.has_invoker);
         }
     }
 }
