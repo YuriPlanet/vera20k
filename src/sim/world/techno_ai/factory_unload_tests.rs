@@ -1417,8 +1417,8 @@ fn a_chrono_miner_leaves_the_war_factory_on_the_bay_track() {
 }
 
 /// #3593, under Fix Original Gameplay Bugs: a factory captured while its door
-/// is still opening keeps Unload, so the product drives out for the new owner
-/// instead of staying in the bay forever, as it does natively.
+/// is still opening keeps Unload, so the product drives out for the new owner,
+/// where natively it stays in the bay forever.
 #[test]
 fn a_factory_captured_while_its_door_opens_lets_the_product_out_only_under_the_fix() {
     use crate::sim::mission::MissionType;

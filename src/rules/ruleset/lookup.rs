@@ -1444,8 +1444,9 @@ impl RuleSet {
     /// `[General] AlternateSingleBurstUnitSides=` decides, as any `[General]`
     /// key; without one, [`Self::fixes_original_bugs`]. Natively FireAt's
     /// remainder (`idiv` at `0x006FF2C5`, stored at `0x006FF2CB`) wraps a
-    /// single-slot burst to 0, so every shot leaves the same side. NPatch's fixes alternate every Unit's
-    /// `Burst=1` shot whatever this says (`burst::burst_slots_for_shot`).
+    /// single-slot burst to 0, so every shot leaves the same side. NPatch's
+    /// fixes alternate every Unit's `Burst=1` shot whatever this says
+    /// (`burst::burst_slots_for_shot`).
     #[inline]
     pub fn alternates_single_burst_unit_sides(&self) -> bool {
         self.general

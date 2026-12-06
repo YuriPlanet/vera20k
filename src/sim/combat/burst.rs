@@ -89,9 +89,9 @@ impl WeaponBurst {
 /// alternates launch sides. Native wrapped the single-slot burst to 0 and
 /// fired from one side forever. Under NPatch every Unit `Burst=1` shot
 /// alternates; under VERA's switch only shots with a non-zero lateral FLH
-/// alternate (so single-barrel units like `MTNK` keep native `index == 0`). Other classes keep the native
-/// remainder — the DESO and SHK are infantry — and a multi-slot burst is
-/// unchanged.
+/// alternate (so single-barrel units like `MTNK` keep native `index == 0`).
+/// Other classes keep the native remainder — the DESO and SHK are infantry —
+/// and a multi-slot burst is unchanged.
 pub(crate) fn burst_slots_for_shot(
     burst: i32,
     category: crate::map::entities::EntityCategory,
