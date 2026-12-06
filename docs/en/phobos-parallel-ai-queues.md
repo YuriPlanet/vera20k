@@ -1,3 +1,13 @@
+---
+layout: default
+title: "Optional Phobos per-category AI clone limits"
+lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
 # Optional Phobos per-category AI clone limits
 
 These keys let a skirmish computer house clone-produce in parallel except for

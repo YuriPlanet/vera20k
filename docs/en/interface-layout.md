@@ -471,7 +471,7 @@ chat keys still work.
 ### Tooltips
 
 `Tooltip` is the small box of text at the cursor. It is in the battlefield's `Parts=`
-list but can't be left out yet.
+list; a list without it draws no tooltips.
 
 | Key | Meaning | Original |
 | --- | --- | --- |

@@ -1311,6 +1311,7 @@ fn airstrike_colour_word(
 }
 
 use crate::sim::light_sources::{LightingEvent, PaletteUpdate};
+use crate::sim::radiation::RadSiteId;
 use crate::sim::scenario_session::ScenarioLightingState;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1324,8 +1325,9 @@ pub(crate) struct MatchLighting {
     /// [`Self::install`] and [`Self::refresh`] re-derive it from the simulation
     /// and relight only what differs.
     buildings: BTreeMap<u64, PointLight>,
-    /// Replica of the simulation's radiation light sites, kept like `buildings`.
-    radiation: BTreeMap<(u16, u16), PointLight>,
+    /// Replica of the simulation's radiation light sites, kept like `buildings`
+    /// but keyed by site identity: Phobos can hold several sites on one center.
+    radiation: BTreeMap<RadSiteId, PointLight>,
     profile: CellRelightProfile,
     /// The scenario lighting state (`ScenarioSession::lighting`) as the last
     /// global relight or [`Self::refresh`] applied it. Writes that refresh no
@@ -1467,7 +1469,7 @@ impl MatchLighting {
     /// survives even if the source registry returns to identical final values.
     pub(crate) fn apply_events(&mut self, terrain: &ResolvedTerrainGrid, events: &[LightingEvent]) {
         let mut dirty = BTreeSet::new();
-        let mut rad_centers: Vec<(u16, u16)> = Vec::new();
+        let mut rad_sites: Vec<(RadSiteId, (u16, u16))> = Vec::new();
         for event in events {
             match event {
                 LightingEvent::RetainAnimIntensity { anim, cell } => {
@@ -1488,14 +1490,14 @@ impl MatchLighting {
                     self.queue_area(old.as_ref(), self.detail_level, &mut dirty);
                     self.queue_area(source.as_ref(), self.detail_level, &mut dirty);
                 }
-                LightingEvent::Radiation { center, source } => {
+                LightingEvent::Radiation { site, center, source } => {
                     let old = match source {
-                        Some(source) => self.radiation.insert(*center, source.clone()),
-                        None => self.radiation.remove(center),
+                        Some(source) => self.radiation.insert(*site, source.clone()),
+                        None => self.radiation.remove(site),
                     };
                     self.queue_area(old.as_ref(), 2, &mut dirty);
                     self.queue_area(source.as_ref(), 2, &mut dirty);
-                    rad_centers.push(*center);
+                    rad_sites.push((*site, *center));
                 }
                 LightingEvent::CellLevels { cells } => {
                     self.commit_source_cells(terrain, &mut dirty);
@@ -1545,10 +1547,11 @@ impl MatchLighting {
         // A radiation site's light is the only app input a mod's type can
         // recolor, so report what the grid actually holds once the frame's
         // area is committed.
-        for center in rad_centers {
-            let source = self.radiation.get(&center);
+        for (site, center) in rad_sites {
+            let source = self.radiation.get(&site);
             log::debug!(
-                "lighting radiation {:?}: source={:?} cell={:?}",
+                "lighting radiation {:?} at {:?}: source={:?} cell={:?}",
+                site,
                 center,
                 source.map(|source| (source.tint, source.intensity)),
                 self.grid.tint_at(center),
@@ -1629,17 +1632,23 @@ impl MatchLighting {
                 });
             }
         }
-        for center in self
+        for site in self
             .radiation
             .keys()
             .chain(radiation.keys())
             .copied()
             .collect::<BTreeSet<_>>()
         {
-            if self.radiation.get(&center) != radiation.get(&center) {
+            if self.radiation.get(&site) != radiation.get(&site) {
+                let center = sim
+                    .radiation()
+                    .sites()
+                    .find(|site_record| site_record.id() == site)
+                    .map_or((0, 0), |site_record| site_record.center());
                 events.push(LightingEvent::Radiation {
+                    site,
                     center,
-                    source: radiation.get(&center).cloned(),
+                    source: radiation.get(&site).cloned(),
                 });
             }
         }
@@ -1766,12 +1775,12 @@ pub(crate) fn validate_saved_lighting(
     Ok(())
 }
 
-fn source_maps(sim: &Simulation) -> (BTreeMap<u64, PointLight>, BTreeMap<(u16, u16), PointLight>) {
+fn source_maps(sim: &Simulation) -> (BTreeMap<u64, PointLight>, BTreeMap<RadSiteId, PointLight>) {
     (
         sim.lighting_sources().buildings().clone(),
         sim.radiation()
             .sites()
-            .filter_map(|site| site.light_source().map(|source| (site.center(), source)))
+            .filter_map(|site| site.light_source().map(|source| (site.id(), source)))
             .collect(),
     )
 }

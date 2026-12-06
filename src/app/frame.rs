@@ -535,6 +535,7 @@ impl App {
                 &state.settings,
                 &state.random,
                 scenario_now_ms,
+                None,
             );
             if in_game && simulation_allowed {
                 main_tick_admitted =
@@ -589,6 +590,7 @@ impl App {
                 &state.settings,
                 &state.random,
                 scenario_now_ms,
+                None,
             );
             let frame_stopped = state.match_state.frame_stopped;
             if crate::app::match_runtime::network_failure::take_acknowledged(
@@ -671,6 +673,7 @@ impl App {
                 &state.settings,
                 &state.random,
                 scenario_now_ms,
+                None,
             );
             main_tick_admitted = sim_tick::advance_in_game_runtime(state, scenario_now_ms, false);
             if !Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
@@ -842,6 +845,7 @@ impl App {
                 &state.settings,
                 &state.random,
                 scenario_now_ms,
+                None,
             );
         }
         let rules_source = crate::app::shell_rules::RulesSource::of(

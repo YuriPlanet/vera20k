@@ -40,13 +40,13 @@ Phobos=yes
 
 Phobos 独立于 Ares 和 NPatch，两者都不需要，因为它们都存在于每个构建中，并由游戏数据开启（[Ares](ares.md)、[NPatch](npatch.md)）。每个已实现的 Phobos 链在 Ares 或 NPatch 参与、或其他功能被编译进来时都必须继续工作——兼容性规则和两个扩展触及同一原生位点的模式见 [NPatch](npatch.md#cross-extension-compatibility)。
 
-Phobos 版本在比赛期间的窗口标题、启动日志和战术视图右上角绘制的版本描述中标识自己。该描述是 Phobos 自己的文本：产品名称、版本和构建类型警告与 `Phobos.version.h` 派生它们完全相同，因此 Phobos 构建会打印
+构建描述会在 Phobos 参与游戏时绘制在战术视图右上角。该描述是 Phobos 自己的文本：产品名称、版本和构建类型警告与 `Phobos.version.h` 派生它们完全相同，因此 Phobos 游戏会打印
 
 ```
 Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 ```
 
-黑底红字，距离视图右边缘十个像素 — 与 Phobos 的 `GScreenClass::DrawText` 钩子相同的字符串、位置和颜色。保存保留构建功能，并且无法在其他模式下加载，即使具有相同的原版 INI。
+黑底红字，距离视图右边缘十个像素 — 与 Phobos 的 `GScreenClass::DrawText` 钩子相同的字符串、位置和颜色。窗口标题和启动日志仍来自未移植代码；Phobos 关闭的游戏保留原版画面。保存保留构建功能，并且无法在其他模式下加载，即使具有相同的原版 INI。
 
 ## 扩展页面索引
 
