@@ -1310,9 +1310,7 @@ fn read_parts(
             }
         }
     }
-    if let (false, Some(section)) = (tooltip, &section) {
-        reader.problem(section, "Parts", LayoutProblemKind::NotYet);
-    }
+    read.field.shows_tooltip = tooltip;
 }
 
 /// The parts the layout adds: each node of a type a layout can add that no
@@ -1941,6 +1939,21 @@ mod tests {
                 .fixed_in([0.0, 0.0, 800.0, 600.0], [86.0, 38.0]),
             Some([8.0, 554.0])
         );
+    }
+
+    /// A battlefield `Parts=` list without `Tooltip` is read cleanly and
+    /// draws no tooltips, as the touch HUD's layout wants.
+    #[test]
+    fn a_field_without_tooltip_hides_tooltips() {
+        let file = MatchLayoutFile::from_bytes(
+            b"[Layouts]\nDefault=Mine\n[Mine.Field]\nParts=Messages,Timers,Banner,Powers\n",
+        );
+        assert!(file.problems().is_empty(), "{:?}", file.problems());
+        let (spec, _) = sidebar_with(SidebarTheme::Allied, file.for_side(None, true), 1);
+        let field = spec.field;
+        assert!(!field.shows_tooltip);
+        assert!(FieldPart::ALL.into_iter().all(|part| field.shows(part)));
+        assert!(FieldLayout::ORIGINAL.shows_tooltip);
     }
 
     /// The built-in file is a layout file like any other: read as a mod's,
