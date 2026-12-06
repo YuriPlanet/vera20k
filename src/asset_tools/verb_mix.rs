@@ -274,7 +274,13 @@ pub fn export(
             }
             let decoded = index
                 .get(&entry.name)
-                .and_then(|(entry, data)| decode_bag_audio(entry, data))
+                .and_then(|(entry, data)| {
+                    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+                    let audio = decode_bag_audio(entry, data);
+                    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                    let audio = decode_bag_audio(entry, &data);
+                    audio
+                })
                 .filter(|audio| !audio.samples_i16.is_empty());
             let Some(audio) = decoded else {
                 report.failed.push(name);
