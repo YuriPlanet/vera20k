@@ -56,6 +56,48 @@ const OPENNESS_FLOOR_DENOM: i32 = 5;
 /// gate admits but the receiver refuses must not be asked for forever.
 pub const PLACEMENT_ATTEMPTS: u32 = 64;
 
+fn exit_scan_end(start:usize,total:usize)->usize{
+    start.saturating_add((PLACEMENT_ATTEMPTS as usize)*2).min(total)
+}
+
+fn review_exit_page<T>(sites:&mut Vec<T>,start:usize,strict:bool,
+    mut risk:impl FnMut(&T)->bool)->(Vec<(bool,usize,T)>,Option<usize>){
+    let total=sites.len();
+    if strict&&start>0&&start>=total&&total>0{return (Vec::new(),Some(0));}
+    let start=if strict{start.min(total)}else{0};
+    let end=exit_scan_end(start,total);
+    let next=(strict&&end<total).then_some(end);
+    let mut ranked:Vec<_>=sites.drain(start..end).enumerate()
+        .map(|(ordinal,site)|(risk(&site),ordinal,site)).collect();
+    ranked.sort_by_key(|(risk,index,_)|(*risk,*index));
+    (ranked,next)
+}
+
+#[cfg(all(test, tests_sim_c_g))]
+#[test]
+fn ap020_r5f_exit_scan_covers_tail_without_unbounded_review(){
+    let mut visited=Vec::new();
+    let mut cursor=0;
+    let mut safe=Vec::new();
+    loop{
+        let mut sites:Vec<_>=(0..301usize).collect();
+        let before=visited.len();
+        let (ranked,next)=review_exit_page(&mut sites,cursor,true,|site|{
+            visited.push(*site);*site<128
+        });
+        assert!(visited.len()-before<=128);
+        safe.extend(ranked.into_iter().filter_map(|(risk,_,site)|(!risk).then_some(site)));
+        let Some(next)=next else{break;};
+        cursor=next;
+    }
+    assert_eq!(visited,(0..301).collect::<Vec<_>>());
+    assert_eq!(safe.first(),Some(&128));
+    assert_eq!(safe.len(),173);
+    let mut shrunk:Vec<_>=(0..8).collect();
+    let (ranked,next)=review_exit_page(&mut shrunk,128,true,|_|false);
+    assert!(ranked.is_empty()&&next==Some(0));
+}
+
 /// The lane a foundation must leave between itself and the next building, in
 /// cells.
 ///
@@ -243,6 +285,8 @@ pub struct Placement<'a, 'b> {
     strikes:Vec<ObservedStrike>,
     infrastructure:Vec<((u16,u16),(u16,u16))>,
     preserve_exits:bool,
+    exit_page:usize,
+    next_exit_page:std::cell::Cell<Option<usize>>,
 }
 
 /// A deterministic, scale-free ordering within a legal foundation window.
@@ -323,6 +367,8 @@ impl<'a, 'b> Placement<'a, 'b> {
             strikes:Vec::new(),
             infrastructure:Vec::new(),
             preserve_exits:false,
+            exit_page:0,
+            next_exit_page:std::cell::Cell::new(None),
         }
     }
 
@@ -339,6 +385,18 @@ impl<'a, 'b> Placement<'a, 'b> {
             }).collect();
         }
         self
+    }
+
+    /// A caller-owned cursor through already native-admitted, ranked sites.
+    /// Only the exit review is paged; native/terrain/threat gates are always
+    /// evaluated from the current observation. No stale site is trusted.
+    pub(crate) fn exit_scan_from(mut self,offset:usize)->Self{
+        self.exit_page=offset;
+        self
+    }
+
+    pub(crate) fn next_exit_scan(&self)->Option<usize>{
+        self.next_exit_page.get()
     }
 
     pub(crate) fn strike_clear(&self,ty:&ObjectType,cell:(u16,u16))->bool{
@@ -602,6 +660,7 @@ impl<'a, 'b> Placement<'a, 'b> {
 
     fn select_cell_for_where(&self,type_id:InternedId,attempt:u32,
         allowed:impl Fn((u16,u16))->bool,report:bool)->Option<(u16,u16)> {
+        self.next_exit_page.set(None);
         let ty = self.obs.object_type(self.rules, type_id)?;
         let foundation = ty.foundation.dimensions();
         let crowd = self.crowd();
@@ -619,7 +678,7 @@ impl<'a, 'b> Placement<'a, 'b> {
                 && (ty.wall || !self.seals_production_exit(cell,foundation))
                 && (ty.wall || !self.too_close(cell, foundation, &crowd))
         });
-        if attempt == 0 {
+        if attempt == 0 && self.exit_page==0 {
             if let Some(cell) = native {
                 if report || trace_enabled("AUTOPLAY_TRACE_SITE") {
                     log::info!("auto play: site for {} from native search at {cell:?}", ty.id);
@@ -627,7 +686,7 @@ impl<'a, 'b> Placement<'a, 'b> {
                 return Some(cell);
             }
         }
-        let index = if native.is_some() {
+        let index = if native.is_some() && self.exit_page==0 {
             attempt.checked_sub(1)?
         } else {
             attempt
@@ -917,12 +976,9 @@ impl<'a, 'b> Placement<'a, 'b> {
         // If the first 64 nearest sites would all sever a route, look at
         // the next 64 *already native-legal* candidates before accepting a
         // bad fallback. Still bounded to one building-placement decision.
-        let limit=((PLACEMENT_ATTEMPTS as usize)*2).min(admitted.len());
-        let mut ranked:Vec<_>=admitted.drain(..limit).enumerate()
-            .map(|(ordinal,site)|(
-                self.seals_production_exit(site.cell,foundation),ordinal,site))
-            .collect();
-        ranked.sort_by_key(|(risk,index,_)|(*risk,*index));
+        let (ranked,next)=review_exit_page(&mut admitted,self.exit_page,self.preserve_exits&&!ty.wall,
+            |site|self.seals_production_exit(site.cell,foundation));
+        self.next_exit_page.set(next);
         if self.preserve_exits&&!ty.wall {
             // Never spend a paid structure to close an observed last exit.
             // A bounded unsuccessful search is not evidence of global

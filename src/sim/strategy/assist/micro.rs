@@ -251,7 +251,8 @@ pub(super) fn run(
             && let Some((controller, position, enemy_reach)) =
                 super::tactics::controller_covering(rules, obs, item.cell)
         {
-            if super::tactics::actual_threat_reach(rules,obs,item.entity_id,controller)>enemy_reach+1
+            if super::safety::controller_shot_allowed(brain,rules,obs,item.entity_id,
+                    controller,item.cell,enemy_reach)
                 && obs.engage(rules,item.entity_id,controller)==Engage::Ready
                 && super::orders::admits(rules, obs, item.entity_id,
                     &Goal::Attack { target: controller })
@@ -270,7 +271,7 @@ pub(super) fn run(
                 continue;
             }
             if let Some(cell) = super::tactics::evade_controller(
-                rules, obs, item.entity_id, item.cell, position)
+                brain,rules, obs, item.entity_id, item.cell, position)
             {
                 if super::orders::issue_tracked(&mut brain.tracked, brain.trace,
                     out, rules, obs, item.entity_id, TrackedKind::Dodge,

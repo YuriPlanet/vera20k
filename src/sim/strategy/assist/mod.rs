@@ -117,9 +117,137 @@ pub(crate) fn trace_enabled(name: &str) -> bool {
 }
 
 /// Process-wide policy configuration; never consulted by native simulation.
+pub(super) fn p3_standoff_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P3_STANDOFF").ok().as_deref() != Some("0"))
+}
+
+/// P3-02 is independently reversible in the same native executable.
+pub(super) fn p3_continuity_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P3_CONTINUITY").ok().as_deref() != Some("0"))
+}
+
+/// P3-03A production-core budget and counter-priority policy.
+pub(super) fn p3_core_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P3_CORE").ok().as_deref() != Some("0"))
+}
+
+/// P3-04A: independently reversible asset-conversion and recovery policy.
+pub(super) fn p3_asset_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P3_ASSET").ok().as_deref() != Some("0"))
+}
+
+/// P3-05A: independent cross-region demand and bounded funding policy.
+pub(super) fn p3_endgame_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P3_ENDGAME").ok().as_deref() != Some("0"))
+}
+
+/// P3-06A: bounded, receipt-owned transport improvements.
+pub(super) fn p3_transport_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P3_TRANSPORT").ok().as_deref() != Some("0"))
+}
+
+/// P3-07A: observed mining recovery and economic expansion evidence.
+pub(super) fn p3_economy_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P3_ECONOMY").ok().as_deref() != Some("0"))
+}
+
 fn uca_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_UCA").ok().as_deref() != Some("0"))
+}
+
+/// Explicit opt-in diagnostics at the existing process-settings boundary.
+/// Explicit experimental strategy setting. None preserves the normal log
+/// protocol; Some(false) is a verifiable control arm of a policy experiment.
+fn supply_credit_setting() -> Option<bool> {
+    static SETTING: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *SETTING.get_or_init(|| match std::env::var("AUTOPLAY_P1_SUPPLY_CREDIT").ok().as_deref() {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    })
+}
+
+/// Independent experiments: do not mix a traversal-equivalence trial with
+/// a strategy-continuity trial.
+fn resume_index_setting() -> Option<bool> {
+    static SETTING: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *SETTING.get_or_init(|| match std::env::var("AUTOPLAY_P1_RESUME_INDEX").ok().as_deref() {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    })
+}
+
+fn resume_index_enabled() -> bool { resume_index_setting() == Some(true) }
+
+fn mission_continuity_setting() -> Option<bool> {
+    static SETTING: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *SETTING.get_or_init(|| match std::env::var("AUTOPLAY_P1_MISSION_CONTINUITY").ok().as_deref() {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    })
+}
+
+fn mission_continuity_enabled() -> bool { mission_continuity_setting() == Some(true) }
+
+fn known_enemy_range_setting() -> Option<bool> {
+    static SETTING: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *SETTING.get_or_init(|| match std::env::var("AUTOPLAY_P2_KNOWN_ENEMY_RANGE").ok().as_deref() {
+        Some("1")=>Some(true),
+        Some("0")=>Some(false),
+        _=>None,
+    })
+}
+
+fn front_distance_setting() -> Option<bool> {
+    static SETTING: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *SETTING.get_or_init(|| match std::env::var("AUTOPLAY_P2_FRONT_DISTANCE").ok().as_deref() {
+        Some("1")=>Some(true),
+        Some("0")=>Some(false),
+        _=>None,
+    })
+}
+
+fn squad_selection_setting() -> Option<bool> {
+    static SETTING: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *SETTING.get_or_init(|| match std::env::var("AUTOPLAY_P2_SQUAD_SELECTION").ok().as_deref() {
+        Some("1")=>Some(true),
+        Some("0")=>Some(false),
+        _=>None,
+    })
+}
+
+fn task_target_index_setting() -> Option<bool> {
+    static SETTING: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *SETTING.get_or_init(|| match std::env::var("AUTOPLAY_P2_TASK_TARGET_INDEX").ok().as_deref() {
+        Some("1")=>Some(true),
+        Some("0")=>Some(false),
+        _=>None,
+    })
+}
+
+fn mission_audit_enabled() -> bool {
+    resume_index_setting().is_some() || mission_continuity_setting().is_some()
+}
+
+/// Read-only capability audit; no input to production or squad policy.
+fn capability_receipt_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P1_CAPABILITY_RECEIPT").ok().as_deref() == Some("1"))
+}
+
+fn task_receipt_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P1_TASK_RECEIPT").ok().as_deref() == Some("1"))
 }
 
 fn barracks_first_enabled()->bool {
@@ -188,6 +316,8 @@ pub(super) mod strategy;
 mod strategic_board;
 pub(super) mod tactics;
 pub(super) mod tasks;
+mod task_receipt;
+mod capability_receipt;
 pub(super) mod terrain;
 pub(super) mod threats;
 pub(super) mod tracked;
@@ -318,6 +448,7 @@ pub struct AssistBrain {
     /// Queue-time preflight failed: do not buy a structure with no legal cell,
     /// and do not rescan a dense base every frame just to discover that fact.
     pub(super) site_preflight_after: BTreeMap<InternedId, u64>,
+    pub(super) site_exit_page:BTreeMap<InternedId,usize>,
     pub(super) grid_settle: Option<build::GridSettle>,
     // One bounded saving appointment; no extra wallet. Failed appointments
     // yield to the normal build/army plan before being considered again.
@@ -549,6 +680,7 @@ pub struct AssistBrain {
     pub(super) maritime:naval::Director,
     pub(super) naval_demand:bool,
     pub(super) naval_demand_at:Option<u64>,
+    pub(super) cross_region:composition::CrossRegion,
     /// Spy purchases are independent of engineer captures; one infiltration
     /// expedition must not be starved by unsuccessful engineer rushes.
     pub(super) next_spy_purchase: u64,
@@ -591,6 +723,11 @@ pub struct AssistBrain {
     /// alone for its own cool-off instead of the layer re-asking it every
     /// frame.
     last_tick: u64,
+    // Diagnostic context for synchronous L2 receipts; never used by policy.
+    task_trace_house: Option<InternedId>,
+    // Audit only: number of generic ranking evaluations using a pending credit.
+    supply_credit_evaluations: u64,
+    resume_audit: mission::ResumeAudit,
     /// A failed managed retreat temporarily releases the actor for alternate
     /// tactical orders instead of instantly re-attaching the same bad route.
     pub(super) managed_retreat_retry_after: BTreeMap<u64, u64>,
@@ -695,6 +832,13 @@ impl AssistBrain {
     /// `seed` seeds this brain's own generator. It must not be a simulation
     /// stream: the brain's draws are not part of the world's random sequence.
     pub fn new(seed: u64) -> Self {
+        log::info!("auto play: p3_standoff_policy enabled={}",p3_standoff_enabled());
+        log::info!("auto play: p3_continuity_policy enabled={}",p3_continuity_enabled());
+        log::info!("auto play: p3_core_policy enabled={}",p3_core_enabled());
+        log::info!("auto play: p3_asset_policy enabled={}",p3_asset_enabled());
+        log::info!("auto play: p3_endgame_policy enabled={}",p3_endgame_enabled());
+        log::info!("auto play: p3_transport_policy enabled={}",p3_transport_enabled());
+        log::info!("auto play: p3_economy_policy enabled={}",p3_economy_enabled());
         Self {
             rng: SimRng::new(seed),
             tracked: Tracker::new(),
@@ -720,6 +864,7 @@ impl AssistBrain {
             maker_site_attempts:BTreeMap::new(),
             maker_probe_after:BTreeMap::new(),
             site_preflight_after: BTreeMap::new(),
+            site_exit_page:BTreeMap::new(),
             grid_settle:None,
             research_wait:None,
             research_retry_after:BTreeMap::new(),
@@ -797,6 +942,7 @@ impl AssistBrain {
             maritime:naval::Director::default(),
             naval_demand:false,
             naval_demand_at:None,
+            cross_region:composition::CrossRegion::default(),
             next_spy_purchase: 0,
             garrison_release_after: BTreeMap::new(),
             next_garrison_purchase_scan:0,
@@ -814,6 +960,9 @@ impl AssistBrain {
             ordinary: advance::ordinary::Director::default(),
             issued: [0; 5],
             last_tick: 0,
+            task_trace_house: None,
+            supply_credit_evaluations: 0,
+            resume_audit: mission::ResumeAudit::default(),
             managed_retreat_retry_after: BTreeMap::new(),
             unstuck: unstuck::Recovery::default(),
             miner_avoid_until: BTreeMap::new(),
@@ -891,6 +1040,7 @@ impl AssistBrain {
     /// field that miners had already given up on.
     fn refresh_ore(&mut self, rules: &RuleSet, obs: &Observation<'_>) {
         orders::observe_mining_territory(self,rules,obs);
+        let district_changed=orders::review_raid_districts(self,rules,obs);
         let mut anchors = self.census.refinery_cells.clone();
         if anchors.is_empty() {
             if let Some(home) = self.census.base_cell {
@@ -901,7 +1051,7 @@ impl AssistBrain {
         let stale = self.ore_scan.as_ref().is_none_or(|scan| {
             scan.at.saturating_add(ore::SCAN_TERM) <= obs.tick() || scan.anchors != anchors
         });
-        if stale {
+        if stale || district_changed {
             // Only the first survey imports the immutable map receipt.
             // Later scans may update visible cells only: a mined-out hidden
             // seam must never be silently resurrected by the opening map.
@@ -939,7 +1089,7 @@ impl AssistBrain {
             // Preserve the raw ore memory for future liberation of a field.
             // Only currently workable territory may drive economic expansion.
             let workable:BTreeMap<_,_>=self.ore_known.iter().filter(|(cell,_)|
-                !orders::hostile_mining_ground(self,**cell))
+                !orders::economic_ground_blocked(self,**cell))
                 .map(|(cell,stage)|(*cell,*stage)).collect();
             let survey=ore::Survey::read(rules,obs,&self.census,anchors,zone,&workable);
             self.expansion_ore=survey.fields.iter().filter_map(|cell|
@@ -982,6 +1132,9 @@ impl AssistBrain {
     /// owner. A refusal is not a dangerous route and does not order retreat.
     fn finish_specialist_job(&mut self,now:u64,end:tasks::JobEnd){
         use tasks::{EndReason,JobKind};
+        if let Some(house) = self.task_trace_house {
+            task_receipt::ended(house, now, end);
+        }
         let tasks::JobEnd{actor,job,reason}=end;
         self.tracked.retire_ended_job(actor,job);
         log::debug!("auto play: ap016_job_end tick={now} actor={actor} kind={:?} target={:?} reason={reason:?}",job.kind,job.target);
@@ -1120,6 +1273,7 @@ impl Brain for AssistBrain {
     fn think(&mut self, rules: &RuleSet, obs: &Observation<'_>, out: &mut Outbox) {
         let mut performance=perf::Clock::start(obs.decision_profile_enabled());
         self.last_tick = obs.tick();
+        self.task_trace_house = if task_receipt_enabled() { Some(obs.house()) } else { None };
         self.fallback_receipts.begin_frame(obs.tick());
         if obs.tick() % 150 == 0 {
             self.managed_retreat_retry_after.retain(|_, until| obs.tick() < *until);
@@ -1157,7 +1311,7 @@ impl Brain for AssistBrain {
                 obs.is_cell_visible(cell.0, cell.1)
             });
         if self.honest {
-            self.census.enemies = self.perception.enemies();
+            self.census.enemies.replace(self.perception.enemies());
             // The counter vector, structure counts and strike site counts must
             // read the same picture as the army target selectors do.
             self.census.recount_enemies(rules, obs);
@@ -1201,6 +1355,12 @@ impl Brain for AssistBrain {
         self.mobilization.observe(rules, obs, &self.census);
         let attack_members = readiness::attack_members(self);
         readiness::report(self,rules,obs);
+        if self.task_trace_house.is_some() && obs.tick() % 600 == 0 {
+            task_receipt::sample(self, obs);
+        }
+        if self.census.role_sample.is_some() {
+            capability_receipt::sample(self, rules, obs);
+        }
         readiness::idle_diagnostics(self,obs);
         if obs.tick()%600==0{
             let profile=doctrine::theater_profile(obs.is_campaign(),self.census.enemy_houses);
@@ -1208,6 +1368,12 @@ impl Brain for AssistBrain {
                 obs.tick(),self.census.enemy_houses,self.census.yards,self.census.available_fighters());
         }
         strategic_board::observe(self,rules,obs,&sightings);
+        self.census.alternate_income=build::alternate_income(
+            rules,obs,&self.census,self.income.per_minute());
+        if self.census.alternate_income&&obs.tick()%600==0{
+            log::info!("auto play: ap020r5f_alternate_income tick={} measured={:?}",
+                obs.tick(),self.income.per_minute());
+        }
         let mut signals = strategy::Signals::read(
             rules, obs, &self.census, attack_members,
             &self.expansion_ore, self.income.per_minute(),
@@ -1270,6 +1436,7 @@ impl Brain for AssistBrain {
         // What the wallet can still spend, and what the house earns: the two
         // numbers every step below is gated on, so they are read once.
         let mut budget = plan::budget(rules, obs, &self.census, self.income.per_minute());
+        let initial_free = budget.free;
         if self.director.emergency_spending(obs) {
             budget = budget.without_reserve(obs.credits());
         } else if let Some(price)=composition::basic_miner_floor(self,rules,obs)
@@ -1495,7 +1662,9 @@ impl Brain for AssistBrain {
         }
         if obs.production_enabled() {
             if self.naval_demand_at.is_none_or(|at|obs.tick().saturating_sub(at)>=120) {
-                self.naval_demand=composition::naval_need(self,rules,obs);
+                composition::observe_cross_region(self,rules,obs);
+                self.naval_demand=composition::naval_need(self,rules,obs)
+                    ||composition::cross_region_target(self,rules,obs).is_some();
                 self.naval_demand_at=Some(obs.tick());
             }
             expand::deploy_yard_maker(self, rules, obs, out);
@@ -1503,7 +1672,8 @@ impl Brain for AssistBrain {
             // The yard's new QueueProduction is already a commitment this
             // frame. Give the independent factory lines the remaining budget.
             let yard_cost = plan::proposed_cost(rules,obs,out);
-            remaining=composition::fill_lines(self,rules,obs,&budget.after_commitment(yard_cost),out);
+            let line_input=budget.after_commitment(yard_cost);
+            remaining=composition::fill_lines(self,rules,obs,&line_input,out);
             if obs.tick() % 600 == 0 {
                 if let Some(survey)=self.ore_scan.as_ref() {
                     log::info!("auto play: v57_income_state tick={} miners={} bays={} target_miners={} target_bays={} ore={} income={} cash={} income_bank={}",
@@ -1513,9 +1683,16 @@ impl Brain for AssistBrain {
                 }
                 log::info!("auto play: v56_quality_budget tick={} research_bank={} unit_bank={}",
                     obs.tick(),self.yard_reserve,self.quality_reserve);
+                let proposed=plan::proposed_cost(rules,obs,out);
                 log::info!("auto play: economy_budget tick={} cash={} spent={} committed={} bank={} proposed={} rest={}",
                     obs.tick(),obs.credits(),obs.spent_credits(),budget.committed,self.yard_reserve,
-                    plan::proposed_cost(rules,obs,out),false);
+                    proposed,false);
+                // Receipt of actual phase budgets, not a second strategy pass.
+                // The after-lines values precede the independent repair pass.
+                log::info!("auto play: ap020_budget_ledger tick={} cash={} committed={} initial_free={} effective_free={} pre_lines_proposed={} line_input_free={} line_input_committed={} remaining_free={} remaining_committed={} after_lines_proposed={} yard_reserve={} quality_reserve={}",
+                    obs.tick(),obs.credits(),budget.committed,initial_free,budget.free,
+                    yard_cost,line_input.free,line_input.committed,remaining.free,remaining.committed,
+                    proposed,self.yard_reserve,self.quality_reserve);
             }
         }
         performance.stamp(2);
@@ -1661,6 +1838,16 @@ impl Brain for AssistBrain {
         // request owns that actor, and reporting the loser by Goal alone would
         // revoke the winner's Tracker record (both may encode as Move).
         self.finish_orders(out);
+        // Existing single-actor trace: read only, no command ownership or replay state.
+        let trace_winner=self.trace.map(|id|out.orders.iter().find(|o|o.actor==id)
+            .map(|o|o.goal));
+        let trace_kind=self.trace.zip(trace_winner.flatten()).and_then(|(id,goal)|
+            self.tracked.recorded_kind_for(obs.tick(),id,goal));
+        // Bounded continuity protection runs before all safety reviews.
+        // This is only removal of a soft ordinary request, never a new order.
+        if obs.forces_enabled() && p3_continuity_enabled() {
+            mission::review_soft_fire(self,rules,obs,out);
+        }
         // Remember only actual winning attack proposals. Backup candidates
         // have no L2 command, no Tracker claim and no task owner yet.
         let before_review: BTreeMap<u64,Goal>=out.orders.iter()
@@ -1671,6 +1858,8 @@ impl Brain for AssistBrain {
             safety::recall_orphans(self,rules,obs,out);
             safety::review(self,rules,obs,out)
         }else{None};
+        let trace_review=self.trace.map(|id|out.orders.iter().find(|o|o.actor==id)
+            .map(|o|o.goal));
         // Expansion can be enabled even when ordinary force automation is off.
         site_risk::review_makers(self, rules, obs, out);
         if obs.forces_enabled() {
@@ -1739,10 +1928,23 @@ impl Brain for AssistBrain {
                 factory_handoff::filter(self,obs.tick(),out);
                 fortifications::filter(self,obs,out);
                 super_ops::filter_native_transit(self,obs,out);
-            }
-        }
+            }else{safety::clear_strike_leases(self,obs.tick());}
+        }else{safety::clear_strike_leases(self,obs.tick());}
         // The joint operation must not mistake an Outbox proposal erased by
         // later reviewers for a successfully submitted L2 order.
+        if let Some(id)=self.trace {
+            let final_goal=out.orders.iter().find(|o|o.actor==id).map(|o|o.goal);
+            let winner=trace_winner.flatten();
+            let reviewed=trace_review.flatten();
+            if winner.is_some()||reviewed.is_some()||final_goal.is_some()||obs.tick()%150==0 {
+                if let Some(u)=self.census.unit(id) {
+                    log::info!("auto play: p3_order_review tick={} actor={id} cell={:?} mission={:?} native_target={:?} native_destination={:?} hp_permille={} rearm_start={:?} ammo={:?} front={:?} job={:?} winner={winner:?} tracked_kind={trace_kind:?} reviewed={reviewed:?} final_outbox={final_goal:?}",
+                        obs.tick(),u.cell,u.mission,obs.attack_target(id),obs.destination(id),u.health_permille,
+                        obs.own_rearm_start(id),obs.own_ammo(id),advance::ordinary::assigned_target(self,id),
+                        self.tracked.tasks.get(id).map(|j|j.kind));
+                }
+            }
+        }
         self.joint_ops.reconcile_proposals(obs.tick(),out);
         let mut lost=self.tracked.reconcile_proposals(obs.tick(),out);
         lost.extend(self.tracked.tasks.reconcile_requests(obs.tick(),&out.orders));
@@ -1763,6 +1965,7 @@ impl Brain for AssistBrain {
         // tracker journal. A same-frame deploy commit still requires an
         // actual final Deploy request.
         let now=obs.tick();
+        asset_recovery::reconcile_pack_proposal(self,now,out);
         self.yard_commit.retain(|actor,at|*at!=now
             ||out.orders.iter().any(|o|o.actor==*actor&&o.goal==Goal::Deploy)
             ||out.commands.iter().any(|c|matches!(c,
@@ -1777,11 +1980,36 @@ impl Brain for AssistBrain {
                 }
             }
         }
+        if capability_receipt_enabled() {
+            capability_receipt::proposals(self, rules, obs, out);
+        }
         // Identify the integrated executable under test. Older RC11 labels
         // must not survive into a later replay: otherwise command hotspots
         // can be attributed to the wrong branch during acceptance.
         if obs.tick()%600==0 {
-            log::info!("auto play: ap020_revision tick={} revision=AP-020 parent=AP-019 batch=R5b uca={} sbe={} barracks_first={}",obs.tick(),tactics::uca_enabled(),sbe_enabled(),barracks_first_enabled());
+            log::info!("auto play: ap020_revision tick={} revision=AP-020 parent=AP-019 batch=R5f uca={} sbe={} barracks_first={}",obs.tick(),tactics::uca_enabled(),sbe_enabled(),barracks_first_enabled());
+        }
+        if obs.tick() % 600 == 0 {
+            if let Some(enabled) = supply_credit_setting() {
+                log::info!("auto play: ap020_supply_credit_mode tick={} enabled={} evaluations={}",
+                    obs.tick(), enabled, self.supply_credit_evaluations);
+            }
+        }
+        if obs.tick()%600==0 {
+            self.resume_audit.p3_report(obs.tick());
+        }
+        if obs.tick() % 600 == 0 && mission_audit_enabled() {
+            self.resume_audit.report(obs.tick(), resume_index_setting(), mission_continuity_setting());
+        }
+        if obs.tick()%600==0 {
+            if let Some(enabled)=known_enemy_range_setting() {
+                self.census.enemies.report(obs.tick(),enabled);
+            }
+        }
+        if obs.tick()%600==0 {
+            self.tracked.tasks.report_target_index(obs.tick());
+            self.squads.report_selection(obs.tick());
+            advance::ordinary::report_distance(self,obs.tick());
         }
         // L2 receipt accounting happens in orders_admitted, below.
         if let Some(nanos)=performance.finish(){

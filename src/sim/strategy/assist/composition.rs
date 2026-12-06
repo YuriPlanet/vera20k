@@ -21,7 +21,7 @@
 
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
-use crate::rules::unit_role::{ROLES, Role};
+use crate::rules::unit_role::{ROLES, ROLE_FLOOR, Role, RoleWeights};
 use crate::sim::control::brain::Outbox;
 use crate::sim::control::intent::Intent;
 use crate::sim::control::observation::Observation;
@@ -220,18 +220,29 @@ pub(super) fn fill_lines(
     // otherwise keep its credits below the refinery's price indefinitely.
     // This never applies to recovering a *lost yard*: an existing factory
     // must still be permitted to buy the replacement MCV.
+    let mut independent_recovery=false;
     if brain.director.recovering_income()
         && brain.census.yards > 0
         && brain.census.refineries == 0
         && !brain.director.under_attack_now()
     {
-        return budget.reserving(budget.free.max(0));
+        let hold=build::refinery_recovery_hold(brain,rules,obs,&budget,out);
+        if hold>=budget.free.max(0){
+            return budget.reserving(budget.free.max(0));
+        }
+        independent_recovery=true;
+        budget=budget.reserving(hold);
+        if obs.tick()%600==0{
+            log::info!("auto play: ap020r5f_income_yield tick={} hold={} free={}",
+                obs.tick(),hold,budget.free);
+        }
     }
     // The first miner is a hard dependency of every future purchase. Save
     // for its *actual rules price* and give the vehicle line first refusal;
     // otherwise an infantry-short opening can buy one cheap soldier every
     // frame and never accumulate the miner's price.
     let last_miner_needed = brain.director.initialized()
+        && !brain.census.alternate_income
         && brain.census.refineries > 0
         && brain.census.harvesters == 0;
     let active_vehicle = brain.census.line(ProductionCategory::Vehicle).product;
@@ -247,6 +258,21 @@ pub(super) fn fill_lines(
     // If both are legal, restore a last miner first when the wallet cannot
     // fund both. A yard without any income may be the last purchase it can
     // afford. When both are funded the yard still takes priority.
+    let unfundable=|ty:&ObjectType|build::recovery_price_unfundable(
+        brain,rules,obs,&budget,out,obs.cost_of(rules,ty));
+    let lost_maker=replacement.is_some_and(|(ty,_)|unfundable(ty));
+    let lost_miner=miner.is_some_and(|(ty,_)|unfundable(ty));
+    independent_recovery|=lost_maker||lost_miner
+        ||(last_miner_needed&&miner.is_none()&&build::worker_tech_excluded(rules,obs,&brain.census));
+    let affordable=|ty:&ObjectType|obs.cost_of(rules,ty)<=budget.free
+        &&obs.can_build(rules,ty,true)==CanBuild::Yes&&obs.has_producer(rules,ty);
+    let replacement=if lost_maker{
+        super::expand::affordable_yard_maker(rules,obs,budget.free)
+    }else{replacement};
+    let miner=if lost_miner{
+        build::class_types(rules,obs,ObjectCategory::Vehicle).find(|(ty,_)|
+            ty.resource_gatherer&&affordable(ty))
+    }else{miner};
     let critical = match (replacement, miner) {
         (Some(yard), Some(truck)) if prefer_last_miner(budget.free,
             obs.cost_of(rules, yard.0), obs.cost_of(rules, truck.0)) => Some(truck),
@@ -310,15 +336,29 @@ pub(super) fn fill_lines(
                 || obs.attack_target(enemy.entity_id).is_some_and(|id|obs.owns_object(id)))
             .collect();
         if !airborne.is_empty() {
+            let core_threats:Vec<_>=if super::p3_core_enabled() && brain.board.core_at_risk() {
+                airborne.iter().copied().filter(|(enemy,_,_)|
+                    fresh_core_contact(brain,obs,enemy.entity_id)).collect()
+            }else{Vec::new()};
             for category in [ProductionCategory::Vehicle, ProductionCategory::Infantry, ProductionCategory::Aircraft] {
                 if brain.census.line(category).busy()
                     || (category == ProductionCategory::Vehicle && vehicle_claimed) { continue; }
-                let wanted = if category==ProductionCategory::Vehicle
-                    &&!airborne.iter().any(|(_,_,kind)|*kind==ThreatClass::Airborne) {
-                    obstruction_siege(brain,rules,obs,budget.free)
-                        .or_else(||counter_on_line(brain,rules,obs,category,budget.free,&airborne))
-                }else{counter_on_line(brain,rules,obs,category,budget.free,&airborne)};
+                // First refusal belongs to a live direct core attacker, not
+                // a remote obstruction or higher-ranked unrelated air raid.
+                // If no legal affordable counter exists, keep old fallback.
+                let core_wanted=if core_threats.is_empty(){None}
+                    else{counter_on_line(brain,rules,obs,category,budget.free,&core_threats)};
+                let wanted = core_wanted.or_else(||{
+                    if category==ProductionCategory::Vehicle
+                        &&!airborne.iter().any(|(_,_,kind)|*kind==ThreatClass::Airborne) {
+                        obstruction_siege(brain,rules,obs,budget.free)
+                            .or_else(||counter_on_line(brain,rules,obs,category,budget.free,&airborne))
+                    }else{counter_on_line(brain,rules,obs,category,budget.free,&airborne)}
+                });
                 if queue_unit(rules,obs,&mut budget,out,wanted) {
+                    if let Some((ty,_))=core_wanted {
+                        log::info!("auto play: p3_core_counter_request tick={} type={} category={category:?}",obs.tick(),ty.id);
+                    }
                     air_claimed.push(category);
                     vehicle_claimed |= category == ProductionCategory::Vehicle;
                     if let Some((ty,_)) = wanted {
@@ -332,6 +372,10 @@ pub(super) fn fill_lines(
             }
         }
     }
+    // Construction, last-yard/last-miner recovery and emergency counters
+    // retain first refusal. A directly attacked core's actual repair cost
+    // precedes discretionary composition. This mutates the same Budget.
+    super::orders::prioritize_core_repair(brain,rules,obs,&mut budget,out);
     // The real emergency counter/replacement purchases above retain
     // priority. A second basic worker now precedes discretionary armour
     // and infantry expenditure in a campaign with usable nearby stock.
@@ -497,8 +541,7 @@ pub(super) fn fill_lines(
                         && obs.is_cell_visible(e.cell.0,e.cell.1)
                         && super::advance::cell_distance(e.cell,site.cell)<=16
                         && obs.object_type(rules,e.type_id).is_some_and(|ty|
-                            ty.build_const_eligible() || ty.factory_type().is_some()
-                            || rules.build_tech_types.iter().any(|name|*name==ty.id)
+                            super::asset_ops::strategic_capture_value(rules,ty)
                             || super::orders::strategic_public_asset(ty))
                         && super::asset_ops::capture_opportunity(brain,rules,obs,e,&visible)
                         && producer.is_some_and(|id|super::regional_production::ground_route(
@@ -534,6 +577,49 @@ pub(super) fn fill_lines(
             vehicle_claimed |= category==ProductionCategory::Vehicle;
             log::info!("auto play: counter_committed tick={} type={} price={}",
                 obs.tick(),ty.id,price);
+        }
+    }
+    let cross_target=cross_region_target(brain,rules,obs);
+    if cross_target.is_none()&&brain.cross_region.save_until>obs.tick(){
+        brain.cross_region.save_until=0;
+        brain.cross_region.save_after=brain.cross_region.save_after.max(obs.tick().saturating_add(CROSS_SAVE_REST));
+    }
+    if let Some(target)=cross_target {
+        // Try the existing route-aware owners, not a speculative generic
+        // ship or aircraft purchase. Actual native production gates still
+        // decide. At most one request per review interval.
+        if obs.tick()>=brain.cross_region.purchase_after{
+            brain.cross_region.purchase_after=obs.tick().saturating_add(CROSS_SAMPLE_TERM);
+            for category in [ProductionCategory::Ship,ProductionCategory::Aircraft,ProductionCategory::Vehicle]{
+                if brain.census.line(category).busy()
+                    ||super::plan::line_proposed(rules,obs,out,category)
+                    ||air_claimed.contains(&category)||counter_line==Some(category)
+                    ||(category==ProductionCategory::Vehicle&&(vehicle_claimed||miner_due))
+                {continue;}
+                let wanted=if category==ProductionCategory::Ship&&has_naval_factory(rules,obs){
+                    naval_combat(brain,rules,obs,budget.free)
+                        .or_else(||expedition_carrier(brain,rules,obs,category,budget.free))
+                }else if category!=ProductionCategory::Ship{
+                    expedition_carrier(brain,rules,obs,category,budget.free)
+                }else{None};
+                if queue_unit(rules,obs,&mut budget,out,wanted){
+                    air_claimed.push(category);
+                    vehicle_claimed|=category==ProductionCategory::Vehicle;
+                    brain.cross_region.save_until=0;
+                    log::info!("auto play: p3_cross_purchase tick={} target={target} category={category:?} type={}",
+                        obs.tick(),wanted.map_or("?",|(ty,_)|ty.id.as_str()));
+                    break;
+                }
+            }
+        }
+        if !miner_due&&!vehicle_claimed&&counter_line.is_none()
+            &&air_claimed.is_empty()&&cross_yield_ground(brain,rules,obs,&budget,out,target){
+            // All essential and local counter work above already ran. Yield
+            // only the remaining discretionary producer decisions this tick.
+            if obs.tick()%600==0{
+                log::info!("auto play: p3_cross_funding_yield tick={} target={target} free={}",obs.tick(),budget.free);
+            }
+            return budget;
         }
     }
     // The first locally needed siege, emergency counter, engineering and
@@ -770,6 +856,7 @@ pub(super) fn fill_lines(
                 _ => continue,
             };
             if !brain.director.under_attack_now() && brain.director.initialized()
+                && !(independent_recovery&&brain.director.recovering_income()&&!ground_line_available)
                 && (matches!(category, ProductionCategory::Aircraft | ProductionCategory::Ship)
                     || (category == ProductionCategory::Infantry && (infantry >= 5 ||
                         (ground_line_available && budget.free < vehicle_floor.saturating_add(INFANTRY_MIN_CREDITS))))) { continue; }
@@ -1762,7 +1849,8 @@ fn asset_engineer_choice<'r>(
             let risk=super::site_risk::engineer_route_risk(rules,obs,engineer,&visible,from,site.cell);
             let priority=super::asset_ops::capture_priority(rules,obs,&site,from,brain.census.refineries<2);
             let score=(brain.joint_ops.screened_prize()==Some(target),
-                obs.is_hostile(target)&&super::asset_ops::strategic_enemy_capital(rules,ty)
+                obs.is_hostile(target)&&ty.construction_yard&&ty.undeploys_into.is_some(),
+                obs.is_hostile(target)&&super::asset_ops::strategic_capture_value(rules,ty)
                     &&brain.census.near_controllable_combat(site.cell,24),
                 priority.saturating_sub(i32::from(risk)*300),std::cmp::Reverse(risk),
                 std::cmp::Reverse(obs.cost_of(rules,engineer)),
@@ -1915,6 +2003,235 @@ fn maintenance_engineer<'r>(
         .min_by_key(|(ty,id)| (obs.cost_of(rules,ty), *id))
 }
 
+// P3-05A: a demand witness, not another front or command owner. Only the
+// existing construction, maritime, ferry and L2/native owners act on it.
+const CROSS_SAMPLE_TERM:u64=120;
+const CROSS_CONFIRM_TICKS:u64=360;
+const CROSS_SAVE_TICKS:u64=1800;
+const CROSS_SAVE_REST:u64=600;
+const CROSS_GROUND_MAX:usize=512;
+const CROSS_ROUTE_PROBES:usize=16384;
+
+#[derive(Debug,Default)]
+pub(super) struct CrossRegion {
+    target:Option<u64>,
+    since:u64,
+    sampled:Option<u64>,
+    yard_quote:Option<(InternedId,i32)>,
+    save_until:u64,
+    save_after:u64,
+    purchase_after:u64,
+}
+
+fn cross_idle_mass(total:usize,idle:usize)->bool {
+    total>=16&&total<=CROSS_GROUND_MAX&&idle>=12
+        &&idle.saturating_mul(3)>=total.saturating_mul(2)
+}
+
+fn cross_confirmed(since:u64,sampled:Option<u64>,now:u64)->bool {
+    sampled.is_some_and(|at|now.saturating_sub(at)<=CROSS_SAMPLE_TERM
+        &&at.saturating_sub(since)>=CROSS_CONFIRM_TICKS)
+}
+
+fn cross_context(brain:&AssistBrain,obs:&Observation<'_>)->bool {
+    super::p3_endgame_enabled()&&obs.production_enabled()&&obs.forces_enabled()
+        &&!brain.director.under_attack_now()&&!brain.board.core_at_risk()
+        &&!brain.director.recovering_income()&&!brain.director.recovering_under_fire()
+        &&!brain.director.emergency_spending(obs)&&!brain.mobilization.active()
+        &&brain.census.yards>0&&brain.census.refineries>0&&brain.census.harvesters>0
+        &&obs.power_balance()>=0&&brain.push_gate=="no-reachable-target"
+        &&obs.has_zone_grid()
+}
+
+/// Same revealed-water test as the legacy demand query. No hidden terrain
+/// or unseen enemy building authorizes a purchase.
+fn known_coast(obs:&Observation<'_>,cell:(u16,u16))->bool {
+    [0i32,4,8,12].into_iter().any(|r|
+        [(r,0),(-r,0),(0,r),(0,-r),(r,r),(-r,r),(r,-r),(-r,-r)]
+            .into_iter().any(|(dx,dy)|{
+                let (Ok(x),Ok(y))=(u16::try_from(i32::from(cell.0)+dx),
+                    u16::try_from(i32::from(cell.1)+dy))else{return false;};
+                obs.known_water_cell(x,y)
+            }))
+}
+
+fn cross_visible_target(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    e:crate::sim::control::observation::EnemyEntity)->bool {
+    obs.is_hostile(e.entity_id)&&!obs.visible_enemy_invulnerable(e.entity_id)
+        &&obs.object_type(rules,e.type_id).is_some_and(|ty|
+            ty.category==ObjectCategory::Building&&!ty.wall)
+        &&!super::orders::active_capture_prize(brain,rules,obs,e)
+}
+
+/// A bounded whole-eligible-ground check for one currently seen building.
+/// A missing perimeter or exhausted budget means *unknown*, not blocked.
+fn cross_perimeter_blocked(rules:&RuleSet,obs:&Observation<'_>,
+    ground:&[&census::Unit],site:crate::sim::control::observation::EnemyEntity,
+    probes:&mut usize)->bool {
+    let perimeter=super::orders::building_perimeter(rules,obs,site.entity_id);
+    if perimeter.is_empty()||!perimeter.iter().all(|&(x,y)|obs.is_cell_revealed(x,y)){
+        return false;
+    }
+    for u in ground {
+        let Some(ty)=obs.object_type(rules,u.type_id)else{return false;};
+        // A ready ranged attacker is a real alternative to a walking route.
+        if obs.engage(rules,u.entity_id,site.entity_id)
+            ==crate::sim::control::observation::Engage::Ready
+            &&obs.can_hurt(rules,u.entity_id,site.entity_id){return false;}
+        for &at in &perimeter {
+            if *probes==0{return false;}
+            *probes-=1;
+            if obs.can_reach(ty.movement_zone,u.cell,at){return false;}
+        }
+    }
+    true
+}
+
+pub(super) fn observe_cross_region(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>){
+    if !super::p3_endgame_enabled(){return;}
+    let now=obs.tick();
+    let mut state=std::mem::take(&mut brain.cross_region);
+    let previous=state.target;
+    let prior_sample=state.sampled;
+    state.sampled=Some(now);
+    state.target=None;
+    state.yard_quote=None;
+    let mut ground_count=0usize;
+    let mut idle_count=0usize;
+    if cross_context(brain,obs){
+        let ground:Vec<_>=brain.census.units.iter().filter(|u|
+            brain.census.main_available(u)&&census::ground_combatant(rules,obs,u)).collect();
+        ground_count=ground.len();
+        idle_count=ground.iter().filter(|u|obs.destination(u.entity_id).is_none()
+            &&obs.attack_target(u.entity_id).is_none()).count();
+        if cross_idle_mass(ground_count,idle_count){
+            let mut targets:Vec<_>=obs.visible_enemy_entities().filter(|e|
+                obs.object_type(rules,e.type_id).is_some_and(|ty|
+                    ty.category==ObjectCategory::Building&&!ty.wall)).collect();
+            // Keep the old witness first; rotate the remaining bounded tail
+            // so a large hostile base cannot pin the review to one building.
+            targets.sort_unstable_by_key(|e|(previous!=Some(e.entity_id),e.entity_id));
+            let head=targets.first().is_some_and(|e|previous==Some(e.entity_id)) as usize;
+            let tail=targets.len()-head;
+            if tail>0{targets[head..].rotate_left((now/CROSS_SAMPLE_TERM) as usize%tail);}
+            let mut probes=CROSS_ROUTE_PROBES;
+            for e in targets.into_iter().take(4) {
+                if !cross_visible_target(brain,rules,obs,e)||!known_coast(obs,e.cell){continue;}
+                if cross_perimeter_blocked(rules,obs,&ground,e,&mut probes){
+                    state.target=Some(e.entity_id);break;
+                }
+                if probes==0{break;}
+            }
+        }
+    }
+    if state.target!=previous||prior_sample.is_none_or(|at|now.saturating_sub(at)>CROSS_SAMPLE_TERM){
+        state.since=now;
+        if state.save_until>now{
+            state.save_until=0;
+            state.save_after=state.save_after.max(now.saturating_add(CROSS_SAVE_REST));
+        }
+    }
+    if state.target.is_some()&&cross_confirmed(state.since,state.sampled,now) {
+        // A default placement witness is only a preflight; actual placement
+        // and the construction queue stay with build::spend. No imaginary
+        // shipyard, no hardcoded rules name or quoted price.
+        if !has_naval_factory(rules,obs){
+            state.yard_quote=build::class_types(rules,obs,ObjectCategory::Building)
+                .filter(|(ty,_)|ty.factory_type()==Some(crate::rules::object_type::FactoryType::UnitType)
+                    &&(ty.naval||rules.shipyard_types.iter().any(|name|name==&ty.id))
+                    &&obs.can_build(rules,ty,true)==CanBuild::Yes&&obs.has_producer(rules,ty))
+                .filter_map(|(ty,id)|{
+                    let price=obs.cost_of(rules,ty);
+                    (price>0&&obs.naval_site_exists(rules,id)).then_some((id,price))
+                }).min_by_key(|(id,price)|(*price,*id));
+        }
+        if now%600==0||state.since.saturating_add(CROSS_CONFIRM_TICKS)==now{
+            log::info!("auto play: p3_cross_region tick={now} target={} ground={ground_count} idle={idle_count} age={} yard_quote={}",
+                state.target.unwrap_or(0),now.saturating_sub(state.since),
+                state.yard_quote.map_or(0,|(_,price)|price));
+        }
+    }else if state.save_until>now{
+        state.save_until=0; // do not save against stale evidence
+        state.save_after=state.save_after.max(now.saturating_add(CROSS_SAVE_REST));
+    }
+    brain.cross_region=state;
+}
+
+pub(super) fn cross_region_target(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>)->Option<u64>{
+    let id=brain.cross_region.target?;
+    if !cross_context(brain,obs)
+        ||!cross_confirmed(brain.cross_region.since,brain.cross_region.sampled,obs.tick()){
+        return None;
+    }
+    // Revalidate current visible/hostile status. No per-frame full survey.
+    if !obs.visible_enemy_contains(id)||!obs.is_hostile(id)
+        ||obs.visible_enemy_invulnerable(id){return None;}
+    let (cell,type_id)=obs.object_cell_and_type(id)?;
+    let e=crate::sim::control::observation::EnemyEntity{entity_id:id,cell,type_id};
+    cross_visible_target(brain,rules,obs,e).then_some(id)
+}
+
+fn cross_funding_window(now:u64,until:u64,after:u64)->(bool,u64,u64){
+    if now<until{return (true,until,after);}
+    if now<after{return (false,until,after);}
+    let end=now.saturating_add(CROSS_SAVE_TICKS);
+    (true,end,end.saturating_add(CROSS_SAVE_REST))
+}
+
+/// A limited *yield*, not a second money reserve or cancellation. A
+/// feasible currently legal shipyard can get a chance to accumulate cash.
+/// Stop immediately on income/recovery/raid/queue/target changes. A failed
+/// attempt has a mandatory rest period; no permanent production embargo.
+fn cross_yield_ground(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    budget:&Budget,out:&Outbox,target:u64)->bool {
+    let now=obs.tick();
+    let Some((id,price))=brain.cross_region.yard_quote else{return false;};
+    if budget.income.is_none_or(|rate|rate<=0)
+        ||brain.census.line(ProductionCategory::Building).busy()
+        ||super::plan::line_proposed(rules,obs,out,ProductionCategory::Building)
+        ||has_naval_factory(rules,obs)
+        ||!obs.object_type(rules,id).is_some_and(|ty|
+            obs.can_build(rules,ty,true)==CanBuild::Yes&&obs.has_producer(rules,ty))
+    {
+        if brain.cross_region.save_until>now{
+            brain.cross_region.save_until=0;
+            brain.cross_region.save_after=brain.cross_region.save_after.max(now.saturating_add(CROSS_SAVE_REST));
+        }
+        return false;
+    }
+    let (hold,until,after)=cross_funding_window(now,brain.cross_region.save_until,
+        brain.cross_region.save_after);
+    if hold && until!=brain.cross_region.save_until {
+        log::info!("auto play: p3_cross_funding_start tick={now} target={target} quote={price} free={} until={until}",budget.free);
+    }
+    brain.cross_region.save_until=until;
+    brain.cross_region.save_after=after;
+    hold
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn ap020_p3_cross_region_idle_mass_and_sample_expiry(){
+    assert!(!cross_idle_mass(15,15));
+    assert!(!cross_idle_mass(24,15));
+    assert!(cross_idle_mass(24,16));
+    assert!(cross_idle_mass(430,421));
+    assert!(!cross_idle_mass(513,513));
+    assert!(!cross_confirmed(100,Some(459),459));
+    assert!(cross_confirmed(100,Some(460),580));
+    assert!(!cross_confirmed(100,Some(460),581));
+}
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn ap020_p3_cross_funding_does_not_extend_active_term(){
+    let (hold,end,after)=cross_funding_window(100,0,0);
+    assert!(hold);assert_eq!(end,1900);assert_eq!(after,2500);
+    assert_eq!(cross_funding_window(1899,end,after),(true,end,after));
+    assert_eq!(cross_funding_window(end,end,after),(false,end,after));
+    assert_eq!(cross_funding_window(after-1,end,after),(false,end,after));
+    assert!(cross_funding_window(after,end,after).0);
+}
+
 /// Only a prosperous army with a visible, distant capture objective asks
 /// for one specialized carrier. Ordinary combat cannot be starved by a fleet
 /// of empty transports; the shuttle state machine remains optional.
@@ -1932,13 +2249,7 @@ pub(super) fn naval_need(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>)
         && matches!(u.slot,census::Slot::Infantry|census::Slot::Vehicle)
         && !u.traits.aircraft).collect();
     if ground.is_empty() || !obs.has_zone_grid(){return false;}
-    let coast=|cell:(u16,u16)|[0i32,4,8,12].into_iter().any(|r|
-        [(r,0),(-r,0),(0,r),(0,-r),(r,r),(-r,r),(r,-r),(-r,-r)]
-            .into_iter().any(|(dx,dy)|{
-                let (Ok(x),Ok(y))=(u16::try_from(i32::from(cell.0)+dx),
-                    u16::try_from(i32::from(cell.1)+dy)) else{return false;};
-                obs.known_water_cell(x,y)
-            }));
+    let coast=|cell:(u16,u16)|known_coast(obs,cell);
     obs.capturable_buildings(rules).filter(|e|obs.is_cell_visible(e.cell.0,e.cell.1)
         && obs.object_type(rules,e.type_id).is_some_and(super::orders::strategic_public_asset))
         .any(|site|coast(site.cell) && ground.iter().all(|u|obs.object_type(rules,u.type_id).is_none_or(|ty|
@@ -2294,6 +2605,7 @@ fn product_for<'r>(
     // combat weights can ask for those at all. It is unchecked (§ the reader),
     // so the wallet is this caller's guard.
     if category == ProductionCategory::Vehicle && brain.census.refineries>0
+        && !brain.census.alternate_income
         && !brain.census.harvesters_served()
         && (brain.census.harvesters==0 || core_armour_floor(brain,rules,obs).is_none())
         && let Some(found) = build::harvester(rules,obs).filter(|(ty,_)|
@@ -2301,7 +2613,12 @@ fn product_for<'r>(
         // The ordinary reserve is already deducted from this wallet.
         // Do not require a second tank's price on top of the miner price.
         let price = obs.cost_of(rules,found.0);
-        if brain.census.harvesters == 0 || (!brain.director.under_attack_now() && budget.free >= price) {
+        // With no currently fundable recovery target, a cheaper combat
+        // type may be useful. The caller already used the shared proof
+        // before protecting the last-miner wallet.
+        if (brain.census.harvesters==0
+            &&!build::recovery_price_unfundable(brain,rules,obs,budget,&Outbox::default(),price))
+            || (!brain.director.under_attack_now() && budget.free >= price) {
             return Some(found);
         }
     }
@@ -2988,12 +3305,34 @@ pub(super) fn respond_to_threats(brain:&mut AssistBrain,rules:&RuleSet,
     }
 }
 
+/// The strategic board already associates attackers with owned core assets.
+/// Require the same current visible native target, not remembered hostility.
+fn fresh_core_contact(brain:&AssistBrain,obs:&Observation<'_>,enemy:u64)->bool {
+    brain.board.core_at_risk() && obs.visible_enemy_contains(enemy)
+        && brain.board.core_contacts().get(&enemy).is_some_and(|asset|
+            obs.owns_object(*asset)&&obs.attack_target(enemy)==Some(*asset))
+}
+
+fn core_contact_rank(enabled:bool,direct:bool)->u8 {
+    u8::from(enabled&&!direct)
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn ap020_p3_core_contact_rank_precedes_class_without_changing_off_order(){
+    assert_eq!(core_contact_rank(false,true),core_contact_rank(false,false));
+    assert!(core_contact_rank(true,true)<core_contact_rank(true,false));
+    // Class rank is a tie breaker only within a direct/non-direct tier.
+    assert!((core_contact_rank(true,true),7)<(core_contact_rank(true,false),0));
+}
+
 fn local_threats<'r>(brain: &AssistBrain, rules: &'r RuleSet, obs: &Observation<'_>)
     -> Vec<(crate::sim::control::observation::EnemyEntity, &'r ObjectType, ThreatClass)>
 {
     // Current visibility, not the coordinates of a stale census sighting.
     obs.visible_enemy_entities().filter(|enemy| {
-        brain.census.base_cell.is_some_and(|base|
+        (super::p3_core_enabled()&&fresh_core_contact(brain,obs,enemy.entity_id))
+        || brain.census.base_cell.is_some_and(|base|
             super::advance::cell_distance(enemy.cell,base) <= 44)
         || brain.census.yard_cells.iter().chain(brain.census.refinery_cells.iter())
             .any(|home|super::advance::cell_distance(enemy.cell,*home)<=36)
@@ -3054,6 +3393,8 @@ fn counter_for_threats<'r>(
     };
     let mut ranked = threats.iter().collect::<Vec<_>>();
     ranked.sort_by_key(|(target, ty, kind)| (
+        core_contact_rank(super::p3_core_enabled(),
+            super::p3_core_enabled()&&fresh_core_contact(brain,obs,target.entity_id)),
         std::cmp::Reverse(if super::tactics::anti_infantry_standoff(rules,ty) {
             priority(*kind).max(5)
         }else{priority(*kind)}),
@@ -3074,6 +3415,7 @@ fn counter_for_threats<'r>(
             // a bounded stock target, not a claim that those guns guarantee a kill.
             attackers.saturating_mul(if enemy.strength >= 1_200 { 3 } else { 2 }).clamp(2,8)
         } else { attackers.saturating_mul(2).clamp(2, 6) };
+        let direct_core=super::p3_core_enabled()&&fresh_core_contact(brain,obs,target.entity_id);
         let protected = brain.census.units.iter().filter(|unit|
             unit.traits.combat && unit.controllable() && !unit.in_service()
             && unit.points>0 && unit.health_permille>=500
@@ -3083,6 +3425,12 @@ fn counter_for_threats<'r>(
             && !brain.tracked.held(obs.tick(),unit.entity_id)
             && obs.inside_transport(unit.entity_id).is_none()
             && !obs.own_repair_service(rules,unit.entity_id)
+            // Do not count a currently engaged remote/local shooter as
+            // already covering this particular core attacker. Idle available
+            // units and genuine approaches retain the existing stock credit.
+            && (!direct_core || !obs.attack_target(unit.entity_id).is_some_and(|old|
+                old!=target.entity_id&&obs.engage(rules,unit.entity_id,old)
+                    ==crate::sim::control::observation::Engage::Ready))
             && super::advance::cell_distance(unit.cell,target.cell)<=32
             && (obs.engage(rules,unit.entity_id,target.entity_id)
                     ==crate::sim::control::observation::Engage::Ready
@@ -3629,6 +3977,90 @@ fn reserve_vehicle<'r>(brain: &AssistBrain, rules: &'r RuleSet, obs: &Observatio
     None
 }
 
+/// A single incoming body may soften at most one role gap by one unit.
+/// The primary ranking still uses the existing capped, maximum-role score.
+/// Do not claim that a flexible type is several independent reinforcements.
+fn pending_role_discount(mut need: [i32; ROLES.len()], weights: RoleWeights)
+    -> Option<(Role, [i32; ROLES.len()])> {
+    let mut best: Option<(Role, f64)> = None;
+    for role in ROLES {
+        if matches!(role, Role::Scout | Role::Support) { continue; }
+        let gap = need[role.index()];
+        let weight = weights.get(role);
+        if gap <= 0 || weight < ROLE_FLOOR { continue; }
+        let score = weight * f64::from(gap.min(GAP_CAP));
+        // Stable ROLES order for equal scores.
+        if best.is_none_or(|(_, old)| score > old) { best = Some((role, score)); }
+    }
+    let (role, _) = best?;
+    need[role.index()] -= 1;
+    Some((role, need))
+}
+
+fn meaningful_gap_answer(need: &[i32; ROLES.len()], weights: RoleWeights) -> bool {
+    ROLES.into_iter().any(|role| need[role.index()] > 0 && weights.get(role) >= ROLE_FLOOR)
+}
+
+/// In normal ground production only, recognize one known pending product
+/// on the *other* native line. No discount is fed into a budget, readiness,
+/// emergency response, squad roster or the authoritative census.
+fn pending_supply_need(
+    brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation<'_>,
+    category: ObjectCategory, naval: Option<bool>, need: [i32; ROLES.len()],
+    affordable: &[(&ObjectType, InternedId, i32)],
+) -> [i32; ROLES.len()] {
+    if super::supply_credit_setting() != Some(true)
+        || !obs.production_enabled() || !obs.forces_enabled()
+        || !brain.director.initialized() || brain.director.emergency_spending(obs)
+        || brain.director.under_attack_now() || brain.director.protecting_base()
+        || brain.director.recovering_income() || brain.director.rebuilding_force()
+        || brain.director.field_operation() || brain.mobilization.floor().is_some()
+        || brain.census.yards == 0 || brain.census.refineries == 0 || brain.census.harvesters == 0 {
+        return need;
+    }
+    let other = match (category, naval) {
+        (ObjectCategory::Infantry, None) => ProductionCategory::Vehicle,
+        (ObjectCategory::Vehicle, Some(false)) => ProductionCategory::Infantry,
+        _ => return need,
+    };
+    let Some((id, actor)) = obs.running_ground_product(other) else { return need; };
+    let Some(unit) = brain.census.unit(actor) else { return need; };
+    // This exact held entity was excluded from Census.able. Do not credit
+    // an orderable unit, a handoff, or an unknown entity identity twice.
+    if unit.type_id != id || unit.orderable || unit.hand || !unit.traits.combat
+        || unit.traits.irreplaceable || unit.traits.spawned
+        || brain.census.factory_handoffs.contains_key(&actor) {
+        return need;
+    }
+    let Some(ty) = obs.object_type(rules,id) else { return need; };
+    if ty.gunner || ty.naval || ty.jumpjet || ty.balloon_hover || ty.open_topped
+        || crate::sim::production::category_for_object(ty) != other
+        || super::doctrine::duty(rules,ty) != super::doctrine::Duty::Line
+        || !obs.has_producer(rules,ty) {
+        return need;
+    }
+    let Some(roles) = brain.roles.as_ref() else { return need; };
+    let Some((role, adjusted)) = pending_role_discount(need,roles.weights(&ty.id))
+        else { return need; };
+    // If the remaining need has no meaningfully capable affordable answer,
+    // the ordinary ranking must still serve the original gap. Do not force
+    // its generic no-gap fallback merely because production is in flight.
+    if !affordable.iter().any(|(candidate,_,_)|
+        meaningful_gap_answer(&adjusted, roles.weights(&candidate.id))) {
+        return need;
+    }
+    // Ignore a credit that cannot affect the capped scoring vector.
+    if ROLES.into_iter().all(|r| need[r.index()].min(GAP_CAP) == adjusted[r.index()].min(GAP_CAP)) {
+        return need;
+    }
+    brain.supply_credit_evaluations = brain.supply_credit_evaluations.saturating_add(1);
+    if super::capability_receipt_enabled() {
+        log::info!("auto play: ap020_supply_credit_detail tick={} house={} actor={} type={} role={role:?} before={need:?} after={adjusted:?}",
+            obs.tick(), obs.house().index(), actor, ty.id);
+    }
+    adjusted
+}
+
 /// The fighting type of `category` the line should start next.
 ///
 /// The gap closes first: a type is what it brings to a job the army cannot
@@ -3766,7 +4198,8 @@ fn fighter<'r>(
             .map(|(ty, type_id, _)| (ty, type_id));
     }
 
-    let need = brain.census.shortfall();
+    let need = brain.census.shortfall().map(|need|
+        pending_supply_need(brain,rules,obs,category,naval,need,&affordable));
     let tiers = brain.census.tiers;
     if let Some(need) = need {
         // The table is borrowed for the scoring pass only: the fallback below
@@ -3974,962 +4407,30 @@ pub(super) fn queue_unit(
 }
 
 #[cfg(all(test, tests_sim_p_s))]
-mod tests {
-    use super::*;
-
-    use crate::sim::world::Simulation;
-
-    /// The retail rival arena, needed to field real object types. The rules
-    /// come from the repository's own `ini/` snapshot, so the lines' choices are
-    /// regression tested without a retail install.
-    fn arena(seed: u64) -> Option<(Simulation, RuleSet)> {
-        let rules = crate::rules::retail_ini_fixture::retail_unlayered_rules()?;
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, seed);
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
-        Some((sim, rules))
-    }
-
-    fn ledger(rules: &RuleSet, sim: &Simulation, owner: InternedId) -> Census {
-        let mut census = Census::default();
-        census.refresh(
-            &crate::rules::unit_role::RoleTable::build(rules),
-            rules,
-            &Observation::new(sim, owner),
-        );
-        census
-    }
-
-    #[test]
-    fn same_frame_unit_proposals_share_the_native_line_without_double_charging() {
-        let Some((mut sim, rules)) = arena(0xA17) else { return; };
-        let owner = sim.interner.intern("Americans");
-        for (name, x, y) in [("GACNST",8,8),("GAPOWR",12,8),
-            ("GAPILE",16,8),("GAREFN",8,16),("GAWEAP",16,16)] {
-            sim.spawn_object(name,"Americans",x,y,255,&rules).expect(name);
-        }
-        sim.houses.get_mut(&owner).unwrap().economy_mut().set_credits_for_test(10_000);
-        let obs=Observation::new(&sim,owner);
-        let e1=sim.interner().get("E1").expect("GI");
-        let engineer=sim.interner().get("ENGINEER").expect("engineer");
-        let tank=sim.interner().get("MTNK").expect("Grizzly");
-        let pick=|id| Some((obs.object_type(&rules,id).expect("retail type"),id));
-        let mut budget=Budget { free:10_000,committed:0,income:Some(1200) };
-        let mut out=Outbox::default();
-        assert!(queue_unit(&rules,&obs,&mut budget,&mut out,pick(engineer)));
-        let after=budget;
-        assert!(!queue_unit(&rules,&obs,&mut budget,&mut out,pick(e1)));
-        assert_eq!(budget,after);
-        assert!(queue_unit(&rules,&obs,&mut budget,&mut out,pick(tank)));
-        assert_eq!(out.intents.len(),2);
-    }
-
-    /// The production line must really obey the strategic income-recovery
-    /// directive, not only show it in the log. A cheap soldier may not take
-    /// the credits reserved for the house's *last* miner.
-    #[test]
-    fn the_last_miner_is_queued_before_any_new_soldier() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        for (name, cell) in [
-            ("GACNST", (8_u16, 8_u16)),
-            ("GAPOWR", (12, 8)),
-            ("GAREFN", (16, 8)),
-            ("GAWEAP", (8, 16)),
-            ("GAPILE", (16, 16)),
-        ] {
-            sim.spawn_object(name, "Americans", cell.0, cell.1, 255, &rules)
-                .unwrap_or_else(|| panic!("spawn {name}"));
-        }
-        sim.houses.get_mut(&owner).unwrap().economy_mut()
-            .set_credits_for_test(3_000);
-        let mut brain = AssistBrain::new(0xA17);
-        brain.census = ledger(&rules, &sim, owner);
-        assert_eq!(brain.census.harvesters, 0);
-        let obs = Observation::new(&sim, owner);
-        brain.director.observe(obs.tick(), super::super::strategy::Signals {
-            yards: 1, refineries: 1, harvesters: 0, ..Default::default()
-        });
-        let budget = Budget { free: 3_000, committed: 0, income: None };
-        let mut out = Outbox::default();
-        fill_lines(&mut brain, &rules, &obs, &budget, &mut out);
-        let first = out.intents.iter().find_map(|intent| match intent {
-            Intent::QueueProduction { type_id } => Some(sim.interner().resolve(*type_id)),
-            _ => None,
-        });
-        assert_eq!(first, Some("CMIN"),
-            "the war factory buys income before the infantry line spends it: {:?}", out.intents);
-    }
-
-    #[test]
-    fn a_buildable_replacement_mcv_gets_the_last_three_thousand_credits() {
-        let rules = crate::rules::retail_ini_fixture::retail_rulesmd_rules().expect("retail rules");
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xA17);
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
-        let owner = sim.interner.intern("Americans");
-        for (name, x, y) in [
-            ("GAWEAP", 8, 8), ("GADEPT", 16, 8), ("GAPILE", 16, 16),
-        ] {
-            sim.spawn_object(name, "Americans", x, y, 255, &rules).expect(name);
-        }
-        let mut brain = AssistBrain::new(0xA17);
-        brain.census = ledger(&rules, &sim, owner);
-        brain.director.observe(0, super::super::strategy::Signals::default());
-        let obs = Observation::new(&sim, owner);
-        let budget = Budget { free: 3_000, committed: 0, income: None };
-        let mut out = Outbox::default();
-        fill_lines(&mut brain, &rules, &obs, &budget, &mut out);
-        let type_id = sim.interner.get("AMCV").expect("Allied MCV");
-        assert_eq!(out.intents, vec![Intent::QueueProduction { type_id }]);
-    }
-
-    #[test]
-    fn the_last_miner_saves_money_instead_of_spending_on_infantry() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        for (name, cell) in [
-            ("GACNST", (8_u16, 8_u16)),
-            ("GAPOWR", (12, 8)),
-            ("GAREFN", (16, 8)),
-            ("GAWEAP", (8, 16)),
-            ("GAPILE", (16, 16)),
-        ] {
-            sim.spawn_object(name, "Americans", cell.0, cell.1, 255, &rules)
-                .unwrap_or_else(|| panic!("spawn {name}"));
-        }
-        let mut brain = AssistBrain::new(0xA17);
-        brain.census = ledger(&rules, &sim, owner);
-        let obs = Observation::new(&sim, owner);
-        brain.director.observe(obs.tick(), super::super::strategy::Signals {
-            yards: 1, refineries: 1, harvesters: 0, ..Default::default()
-        });
-        let budget = Budget { free: 250, committed: 0, income: None };
-        let mut out = Outbox::default();
-        fill_lines(&mut brain, &rules, &obs, &budget, &mut out);
-        assert!(out.intents.iter().all(|intent| !matches!(intent, Intent::QueueProduction { .. })),
-            "when the last miner cannot be bought, retain the wallet instead: {:?}", out.intents);
-    }
-
-    /// The barracks is a line that fires. Before the floor, an army with no
-    /// infantry counted as short of nothing — the vehicle ranking answered
-    /// every job — and the barracks stood idle for the whole match.
-    #[test]
-    fn a_barracks_below_the_infantry_share_makes_soldiers() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        sim.spawn_object("GACNST", "Americans", 16, 16, 255, &rules)
-            .expect("a yard");
-        sim.spawn_object("GAPOWR", "Americans", 20, 16, 255, &rules)
-            .expect("a power plant");
-        sim.spawn_object("GAPILE", "Americans", 24, 16, 255, &rules)
-            .expect("a barracks");
-        sim.houses
-            .get_mut(&owner)
-            .expect("the house")
-            .economy_mut()
-            .set_credits_for_test(3_000);
-
-        let mut brain = AssistBrain::new(0xA17);
-        brain.census = ledger(&rules, &sim, owner);
-        let obs = Observation::new(&sim, owner);
-        let mut out = Outbox::default();
-        let budget = Budget {
-            committed: 0,
-            free: obs.credits(),
-            income: None,
-        };
-        fill_lines(&mut brain, &rules, &obs, &budget, &mut out);
-
-        let queued: Vec<&str> = out
-            .intents
-            .iter()
-            .filter_map(|intent| match intent {
-                Intent::QueueProduction { type_id } => Some(sim.interner().resolve(*type_id)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(queued.len(), 1, "the idle barracks starts one build");
-        let ty = rules.object(queued[0]).expect("a rules type");
-        assert_eq!(
-            ty.category,
-            ObjectCategory::Infantry,
-            "the barracks makes a soldier, not nothing: {}",
-            queued[0]
-        );
-    }
-
-    /// A house with no factory of a category has nothing to fill: the type
-    /// filter is `CanBuild`, and a type with no factory of its category in the
-    /// house's hands answers No. Without that, every frame would queue a
-    /// request the simulation refuses.
-    #[test]
-    fn a_house_with_no_factory_queues_nothing() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        sim.spawn_object("GACNST", "Americans", 16, 16, 255, &rules)
-            .expect("a yard");
-        sim.houses
-            .get_mut(&owner)
-            .expect("the house")
-            .economy_mut()
-            .set_credits_for_test(5_000);
-
-        let mut brain = AssistBrain::new(0xA17);
-        brain.census = ledger(&rules, &sim, owner);
-        let obs = Observation::new(&sim, owner);
-        let mut out = Outbox::default();
-        let budget = Budget {
-            committed: 0,
-            free: obs.credits(),
-            income: None,
-        };
-        fill_lines(&mut brain, &rules, &obs, &budget, &mut out);
-
-        assert!(
-            out.intents.is_empty(),
-            "no barracks, no war factory, nothing to start: {:?}",
-            out.intents
-        );
-    }
-
-    /// A rich house with an idle war factory starts a vehicle. The cheapest
-    /// price band holds no fighting vehicle at all, so picking the thinnest band
-    /// and giving up when it is empty is how the factory went idle for a whole
-    /// match while the wallet filled up.
-    #[test]
-    fn a_rich_house_with_an_idle_war_factory_starts_a_vehicle() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        sim.spawn_object("GACNST", "Americans", 16, 16, 255, &rules)
-            .expect("a yard");
-        sim.spawn_object("GAPOWR", "Americans", 20, 16, 255, &rules)
-            .expect("a power plant");
-        sim.spawn_object("GAWEAP", "Americans", 24, 16, 255, &rules)
-            .expect("a war factory");
-        // A bay and the two miners it keeps busy, so the harvester arm of the
-        // vehicle line is satisfied and the fighting rank is what is asked.
-        sim.spawn_object("GAREFN", "Americans", 16, 24, 255, &rules)
-            .expect("a refinery");
-        for cell in [(24u16, 24u16), (26, 24)] {
-            sim.spawn_object("CMIN", "Americans", cell.0, cell.1, 255, &rules)
-                .expect("a Chrono Miner");
-        }
-        sim.houses
-            .get_mut(&owner)
-            .expect("the house")
-            .economy_mut()
-            .set_credits_for_test(4_000);
-
-        let mut brain = AssistBrain::new(0xA17);
-        brain.census = ledger(&rules, &sim, owner);
-        let obs = Observation::new(&sim, owner);
-        let mut out = Outbox::default();
-        let budget = Budget {
-            committed: 0,
-            free: obs.credits(),
-            income: None,
-        };
-        fill_lines(&mut brain, &rules, &obs, &budget, &mut out);
-
-        let queued: Vec<&str> = out
-            .intents
-            .iter()
-            .filter_map(|intent| match intent {
-                Intent::QueueProduction { type_id } => Some(sim.interner().resolve(*type_id)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(queued.len(), 1, "one line, one build: {:?}", out.intents);
-        let ty = rules.object(queued[0]).expect("a rules type");
-        assert!(
-            ty.category == ObjectCategory::Vehicle && !ty.naval,
-            "the war factory makes a land vehicle: {}",
-            queued[0]
-        );
-        assert!(
-            !ty.resource_gatherer,
-            "the miners are already at the bays: {}",
-            queued[0]
-        );
-    }
-
-    /// A house that already owns a few of the dearest cheap vehicle does not buy
-    /// another: with nothing short, the pick is the type it holds fewest of. One
-    /// type forever — the "still the IFV thing" in a play test — is what the old
-    /// ranking did, because the dearest type inside the thinnest band always won
-    /// the tie against itself.
-    #[test]
-    fn the_vehicle_line_does_not_buy_one_type_forever() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        for (name, cell) in [
-            ("GACNST", (8u16, 8u16)),
-            ("GAPOWR", (12, 8)),
-            ("GAREFN", (16, 8)),
-            ("GAWEAP", (8, 16)),
-        ] {
-            sim.spawn_object(name, "Americans", cell.0, cell.1, 255, &rules)
-                .unwrap_or_else(|| panic!("{name}"));
-        }
-        for cell in [(16u16, 16u16), (18, 16)] {
-            sim.spawn_object("CMIN", "Americans", cell.0, cell.1, 255, &rules)
-                .expect("a Chrono Miner");
-        }
-        for cell in [(20u16, 16u16), (22, 16), (24, 16)] {
-            sim.spawn_object("MTNK", "Americans", cell.0, cell.1, 255, &rules)
-                .expect("a Grizzly");
-        }
-        sim.houses
-            .get_mut(&owner)
-            .expect("the house")
-            .economy_mut()
-            .set_credits_for_test(6_000);
-
-        let mut brain = AssistBrain::new(0xA17);
-        brain.census = ledger(&rules, &sim, owner);
-        let obs = Observation::new(&sim, owner);
-        let mut out = Outbox::default();
-        let budget = Budget {
-            committed: 0,
-            free: obs.credits(),
-            income: None,
-        };
-        fill_lines(&mut brain, &rules, &obs, &budget, &mut out);
-
-        let queued: Vec<&str> = out
-            .intents
-            .iter()
-            .filter_map(|intent| match intent {
-                Intent::QueueProduction { type_id } => Some(sim.interner().resolve(*type_id)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(queued.len(), 1, "{:?}", out.intents);
-        assert_ne!(
-            queued[0], "MTNK",
-            "three of them already stand, so the line buys something else"
-        );
-    }
-
-    /// The aircraft line is a line like any other once its plant stands. The
-    /// plant is the rules' own `Factory=AircraftType` building —
-    /// `build::line_factory`, not a name list — and for the Americans that is
-    /// `AMRADR` (`RequiredHouses=Americans`), while `GAAIRC` is refused by
-    /// `ForbiddenHouses=Americans` (ini/rulesmd.ini:11822).
-    #[test]
-    fn an_aircraft_line_makes_an_aircraft_once_the_hangar_stands() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        for (name, cell) in [
-            ("GACNST", (8u16, 8u16)),
-            ("GAPOWR", (12, 8)),
-            ("GAREFN", (16, 8)),
-            ("GAWEAP", (8, 16)),
-            ("AMRADR", (14, 16)),
-        ] {
-            sim.spawn_object(name, "Americans", cell.0, cell.1, 255, &rules)
-                .unwrap_or_else(|| panic!("{name}"));
-        }
-        sim.houses
-            .get_mut(&owner)
-            .expect("the house")
-            .economy_mut()
-            .set_credits_for_test(6_000);
-
-        let mut brain = AssistBrain::new(0xA17);
-        brain.census = ledger(&rules, &sim, owner);
-        let obs = Observation::new(&sim, owner);
-        let mut out = Outbox::default();
-        let budget = Budget {
-            committed: 0,
-            free: obs.credits(),
-            income: None,
-        };
-        fill_lines(&mut brain, &rules, &obs, &budget, &mut out);
-
-        let aircraft: Vec<&str> = out
-            .intents
-            .iter()
-            .filter_map(|intent| match intent {
-                Intent::QueueProduction { type_id } => {
-                    let ty = obs.object_type(&rules, *type_id)?;
-                    (ty.category == ObjectCategory::Aircraft)
-                        .then(|| sim.interner().resolve(*type_id))
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            aircraft.len(),
-            1,
-            "an idle air force command HQ starts an aircraft: {:?}",
-            out.intents
-        );
-    }
-
-    /// An army that already holds its share of infantry stops buying it, so
-    /// the wallet can reach the price of a tank. A soldier is a tenth of a
-    /// tank, so a barracks left to itself spends every credit the house earns
-    /// on infantry and the war factory never gets to buy anything — the "only
-    /// ever infantry" army.
-    #[test]
-    fn an_army_past_its_infantry_share_buys_the_vehicle_instead() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        for (name, cell) in [
-            ("GACNST", (16u16, 16u16)),
-            ("GAPOWR", (12, 16)),
-            ("GAPILE", (20, 16)),
-            ("GAWEAP", (24, 16)),
-            // The bays have their harvesters, so the vehicle line is free to
-            // spend on the army rather than on income.
-            ("CMIN", (28, 16)),
-            ("CMIN", (30, 16)),
-        ] {
-            sim.spawn_object(name, "Americans", cell.0, cell.1, 255, &rules)
-                .unwrap_or_else(|| panic!("{name}"));
-        }
-        // Six soldiers and nothing else: past the ceiling, not past the floor.
-        for index in 0..6u16 {
-            sim.spawn_object("E1", "Americans", 20 + index, 24, 255, &rules)
-                .expect("a soldier");
-        }
-        sim.houses
-            .get_mut(&owner)
-            .expect("the house")
-            .economy_mut()
-            .set_credits_for_test(3_000);
-
-        let mut brain = AssistBrain::new(0xA17);
-        brain.census = ledger(&rules, &sim, owner);
-        let obs = Observation::new(&sim, owner);
-        let mut out = Outbox::default();
-        let budget = Budget {
-            committed: 0,
-            free: obs.credits(),
-            income: None,
-        };
-        fill_lines(&mut brain, &rules, &obs, &budget, &mut out);
-
-        let queued: Vec<&str> = out
-            .intents
-            .iter()
-            .filter_map(|intent| match intent {
-                Intent::QueueProduction { type_id } => Some(sim.interner().resolve(*type_id)),
-                _ => None,
-            })
-            .collect();
-        for name in &queued {
-            let ty = rules.object(name).expect("a rules type");
-            assert_ne!(
-                ty.category,
-                ObjectCategory::Infantry,
-                "the barracks stops past the ceiling: {name}"
-            );
-        }
-        assert!(
-            queued
-                .iter()
-                .any(|name| rules.object(name).expect("a rules type").category
-                    == ObjectCategory::Vehicle),
-            "the wallet reaches the war factory: {queued:?}"
-        );
-    }
-
-    /// The same army with a wallet the war factory cannot reach keeps the
-    /// barracks turning.
-    ///
-    /// The ceiling is there to save the wallet for a tank. Saving it for a
-    /// tank the line cannot pay for is a base producing nothing at all: the
-    /// barracks waiting out its ceiling and the war factory waiting out the
-    /// vehicle's price, both idle. The ceiling only bites at the price of one
-    /// line vehicle, and under it the barracks keeps its own line running.
-    #[test]
-    fn a_barracks_holds_while_the_wallet_is_below_the_war_factory() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        for (name, cell) in [
-            ("GACNST", (16u16, 16u16)),
-            ("GAPOWR", (12, 16)),
-            ("GAPILE", (20, 16)),
-            ("GAWEAP", (24, 16)),
-            ("CMIN", (28, 16)),
-            ("CMIN", (30, 16)),
-        ] {
-            sim.spawn_object(name, "Americans", cell.0, cell.1, 255, &rules)
-                .unwrap_or_else(|| panic!("{name}"));
-        }
-        for index in 0..6u16 {
-            sim.spawn_object("E1", "Americans", 20 + index, 24, 255, &rules)
-                .expect("a soldier");
-        }
-        let obs = Observation::new(&sim, owner);
-        let floor = crate::sim::strategy::assist::economy::line_vehicle_floor(&rules, &obs).expect("the side has a line vehicle");
-        let under = floor.saturating_sub(100).max(INFANTRY_MIN_CREDITS);
-        sim.houses
-            .get_mut(&owner)
-            .expect("the house")
-            .economy_mut()
-            .set_credits_for_test(under);
-
-        let mut brain = AssistBrain::new(0xA17);
-        brain.census = ledger(&rules, &sim, owner);
-        let obs = Observation::new(&sim, owner);
-        let mut out = Outbox::default();
-        let budget = Budget {
-            committed: 0,
-            free: obs.credits(),
-            income: None,
-        };
-        assert!(
-            budget.free < floor,
-            "the war factory cannot buy: {budget:?} against {floor}"
-        );
-        fill_lines(&mut brain, &rules, &obs, &budget, &mut out);
-
-        let queued: Vec<&str> = out
-            .intents
-            .iter()
-            .filter_map(|intent| match intent {
-                Intent::QueueProduction { type_id } => Some(sim.interner().resolve(*type_id)),
-                _ => None,
-            })
-            .collect();
-        assert!(
-            !queued
-                .iter()
-                .any(|name| rules.object(name).expect("a rules type").category
-                    == ObjectCategory::Infantry),
-            "a soldier here would put the saving back: {queued:?}"
-        );
-    }
-
-    /// A house with no dog makes one, before it makes anything else.
-    ///
-    /// The dog is the cheapest pair of eyes the house has and the only early
-    /// answer to an enemy engineer walking into the base: a house that opens
-    /// with its own engineer instead loses the capture race without noticing it
-    /// was in one, and the engineer it paid for walks into a building the other
-    /// side already took.
-    #[test]
-    fn a_barracks_opens_with_the_dog() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        for (name, cell) in [
-            ("GACNST", (16u16, 16u16)),
-            ("GAPOWR", (12, 16)),
-            ("GAPILE", (20, 16)),
-        ] {
-            sim.spawn_object(name, "Americans", cell.0, cell.1, 255, &rules)
-                .unwrap_or_else(|| panic!("{name}"));
-        }
-        sim.houses
-            .get_mut(&owner)
-            .expect("the house")
-            .economy_mut()
-            .set_credits_for_test(3_000);
-
-        let mut brain = AssistBrain::new(0xA17);
-        brain.census = ledger(&rules, &sim, owner);
-        let obs = Observation::new(&sim, owner);
-        let budget = Budget {
-            committed: 0,
-            free: obs.credits(),
-            income: None,
-        };
-        let mut out = Outbox::default();
-        fill_lines(&mut brain, &rules, &obs, &budget, &mut out);
-
-        let made: Vec<&str> = out
-            .intents
-            .iter()
-            .filter_map(|intent| match intent {
-                Intent::QueueProduction { type_id } => Some(sim.interner().resolve(*type_id)),
-                _ => None,
-            })
-            .collect();
-        assert!(
-            made.iter().any(|name| rules
-                .object(name)
-                .is_some_and(|ty| ty.not_human && ty.natural)),
-            "the opening infantry is the dog: {made:?}"
-        );
-    }
-
-    /// A spy is not an engineer.
-    ///
-    /// `Infiltrate=` is forced on `Engineer=`, `C4=` and `Agent=` by retail's
-    /// own ReadINI postpass, so counting the house's spies with the
-    /// infiltrator tag counted its engineers as spies: with both engineers and
-    /// both dogs the house already read as holding a spy, the infantry line's
-    /// tool picker answered nothing at all, and not one spy was ever built.
-    #[test]
-    fn a_house_with_its_engineers_and_dogs_still_builds_a_spy() {
-        let Some((mut sim, rules)) = arena(0xB17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        for (name, cell) in [
-            ("GACNST", (16u16, 16u16)),
-            ("GAPOWR", (20, 16)),
-            ("GAPILE", (24, 16)),
-            ("GATECH", (28, 16)),
-        ] {
-            sim.spawn_object(name, "Americans", cell.0, cell.1, 255, &rules)
-                .unwrap_or_else(|| panic!("{name}"));
-        }
-        for (name, cell) in [
-            ("ENGINEER", (10u16, 24u16)),
-            ("ENGINEER", (11, 24)),
-            ("ADOG", (12, 24)),
-            ("ADOG", (13, 24)),
-        ] {
-            sim.spawn_object(name, "Americans", cell.0, cell.1, 255, &rules)
-                .unwrap_or_else(|| panic!("{name}"));
-        }
-
-        let census = ledger(&rules, &sim, owner);
-        assert_eq!(
-            census
-                .units
-                .iter()
-                .filter(|unit| unit.traits.engineer)
-                .count(),
-            ENGINEER_WANT,
-            "both engineers"
-        );
-        assert_eq!(
-            census.units.iter().filter(|unit| unit.traits.scout).count(),
-            DOG_WANT,
-            "both dogs"
-        );
-        assert_eq!(
-            census.units.iter().filter(|unit| unit.traits.spy).count(),
-            0,
-            "no spy yet"
-        );
-
-        let obs = Observation::new(&sim, owner);
-        let (ty, _) = tool(&rules, &obs, &census, 100_000, &EngineerLedger::default(), true,
-            false, false)
-            .expect("the infantry line still has a tool to make");
-        assert!(ty.agent, "the tool is a spy, not {}", ty.id);
-    }
-
-    /// A wallet holding one line tank's price starts the war factory.
-    ///
-    /// Both numbers used to be the heavy unit's: the ceiling answered "cheap
-    /// only" under 1,200 and the line waited for 2,000, so the wallet the tank
-    /// needed was spent on soldiers a barracks-length earlier and never got
-    /// there. The measured match is an army of infantry and dogs, no tank at
-    /// all, and a bank that grew while nothing bought vehicles with it.
-    #[test]
-    fn a_wallet_holding_one_tank_starts_the_war_factory() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        for (name, cell) in [
-            ("GACNST", (16u16, 16u16)),
-            ("GAPILE", (20, 16)),
-            ("GAWEAP", (24, 16)),
-        ] {
-            sim.spawn_object(name, "Americans", cell.0, cell.1, 255, &rules)
-                .unwrap_or_else(|| panic!("{name}"));
-        }
-        sim.houses
-            .get_mut(&owner)
-            .expect("the house")
-            .economy_mut()
-            .set_credits_for_test(800);
-
-        let mut brain = AssistBrain::new(0xA17);
-        brain.census = ledger(&rules, &sim, owner);
-        // The trucks are not this test's question, and a house short of them
-        // is asked for another one before anything else.
-        brain.census.harvesters = 2;
-        brain.census.refineries = 1;
-        let obs = Observation::new(&sim, owner);
-        let mut out = Outbox::default();
-        let budget = Budget {
-            committed: 0,
-            free: obs.credits(),
-            income: None,
-        };
-        assert_eq!(budget.free, 800, "one line tank's price, not a heavy one's");
-        fill_lines(&mut brain, &rules, &obs, &budget, &mut out);
-
-        let queued: Vec<&str> = out
-            .intents
-            .iter()
-            .filter_map(|intent| match intent {
-                Intent::QueueProduction { type_id } => Some(sim.interner().resolve(*type_id)),
-                _ => None,
-            })
-            .collect();
-        assert!(
-            queued.iter().any(|name| rules
-                .object(name)
-                .is_some_and(|ty| ty.category == ObjectCategory::Vehicle)),
-            "the war factory has something it can pay for: {queued:?}"
-        );
-    }
-
-    /// The infantry ceiling does not depend on the wallet already reaching a
-    /// tank.
-    ///
-    /// A soldier costs a tenth of a tank, so a barracks willing to spend 200
-    /// while the tank costs 700 keeps the wallet under 700 forever. The ceiling
-    /// exists to make the wallet reach the vehicle, and gating it on the wallet
-    /// already holding a vehicle's price means it never fires: measured on
-    /// Arena.mmx seed 0x5EED at 24000 ticks, `roster=[E1:48, MGTK:8,
-    /// CAOILD:6]` — 48 riflemen, no tanks, with a war factory standing.
-    ///
-    /// This pins the predicate itself rather than a budget, because the bug was
-    /// the conjunction, not the numbers.
-    #[test]
-    fn the_infantry_ceiling_does_not_wait_for_a_tank_the_wallet_can_never_reach() {
-        let mut census = Census::default();
-        // Sixty fighters, fifty of them infantry: past the 55% ceiling.
-        census.fighters = 60;
-        census.tiers[Slot::Infantry.index()] = [50, 0, 0];
-        assert!(
-            infantry_above_ceiling(&census),
-            "50 of 60 is over the ceiling whatever the wallet holds"
-        );
-        // The floor is the other side of the same reading, and it must not
-        // also be permanently true: an army past the ceiling is not short.
-        assert!(!infantry_below_floor(&census));
-    }
-
-    /// V11: a stable tier quota should periodically pay for unlocked heavy
-    /// combat types, but never build *only* the expensive tier.
-    #[test]
-    fn unlocked_advanced_units_receive_a_bounded_share() {
-        assert!(!advanced_due(0, 0));
-        assert!(!advanced_due(4, 0));
-        assert!(advanced_due(5, 0));
-        assert!(!advanced_due(5, 1));
-        assert!(advanced_due(10, 1));
-        assert!(!advanced_due(10, 2));
-        assert!(advanced_due(16, 3));
-    }
-
-    /// Existing free engineers may handle capture while a distinct real
-    /// infiltration opportunity competes for the single infantry queue.
-    #[test]
-    fn spy_and_engineer_are_distinct_purchases_not_alternative_capture_clicks(){
-        let engineer_purchase=Some(1u8);
-        let spy_purchase=Some(2u8);
-        assert_eq!(choose_specialist_purchase(engineer_purchase,spy_purchase,true),Some(2));
-        assert_eq!(choose_specialist_purchase(engineer_purchase,spy_purchase,false),Some(1));
-        assert_eq!(choose_specialist_purchase(engineer_purchase,None::<u8>,true),Some(1));
-        assert_eq!(choose_specialist_purchase(None::<u8>,spy_purchase,false),Some(2));
-    }
-
-    /// A failed engineer rush cannot keep a separate spy expedition idle.
-    #[test]
-    fn spy_purchase_cooldown_is_not_engineer_failure_debt() {
-        let mut brain = AssistBrain::new(42);
-        for _ in 0..ENGINEER_WASTE_PATIENCE + 1 {
-            brain.engineers.note_bought(100);
-        }
-        brain.engineers.observe_outcomes(100, 0);
-        assert!(!brain.engineers.may_buy(100));
-        assert_eq!(brain.next_spy_purchase, 0);
-        brain.next_spy_purchase = 100 + 900;
-        assert!(!brain.engineers.may_buy(100));
-        assert!(1_000 >= brain.next_spy_purchase);
-    }
-
-    /// The engineer line stops buying when its errands are not landing.
-    ///
-    /// An engineer is consumed by success and by failure alike, so the live
-    /// count drops to zero after every capture and asks for a replacement the
-    /// match has already paid for. The ledger is the ratio that separates the
-    /// two, and this pins both halves: a house that keeps taking buildings
-    /// keeps buying, and one that spends four engineers per building stops.
-    #[test]
-    fn the_engineer_ledger_stops_a_line_whose_errands_are_not_landing() {
-        let mut ledger = EngineerLedger::default();
-        // Nothing bought: the first engineer is the one that opens the line.
-        assert!(ledger.may_buy(0));
-
-        // Two taken, then two bought: a good rate, so it keeps buying. The
-        // order matters and is the real one — a capture lands before the house
-        // knows it may replace the engineer it spent.
-        ledger.note_captured();
-        ledger.note_captured();
-        ledger.note_bought(0);
-        ledger.note_bought(0);
-        assert!(
-            ledger.may_buy(0),
-            "two engineers for two buildings is the line working"
-        );
-
-        // Eight more bought and none taken: ten bought against two taken
-        // passes four per building, so it goes quiet. The boundary is the
-        // patience itself, so it is pinned rather than guessed at.
-        let mut sunk = ledger;
-        for _ in 0..(ENGINEER_WASTE_PATIENCE as usize * 2) {
-            sunk.note_bought(0);
-        }
-        assert_eq!(sunk.bought, 2 + ENGINEER_WASTE_PATIENCE * 2);
-        assert_eq!(sunk.captured, 2);
-        sunk.observe_outcomes(0, 0);
-        assert!(
-            !sunk.may_buy(0),
-            "ten bought for two taken is 狂造工程师拖垮经济"
-        );
-        // And quiet is a window, not a death sentence: the front moves.
-        assert!(sunk.may_buy(ENGINEER_QUIET_FRAMES));
-    }
-
-    #[test]
-    fn u19_proposed_engineer_is_not_a_failed_purchase(){
-        let mut ledger=EngineerLedger::default();
-        let id=InternedId::from_index(1);
-        assert!(ledger.propose(id,10));
-        assert_eq!(ledger.bought,0);
-        assert!(!ledger.may_buy(11));
-        assert!(!ledger.refuse_proposal(id,9));
-        assert!(ledger.refuse_proposal(id,10));
-        assert_eq!(ledger.bought,0);
-        assert!(ledger.propose(id,20));
-        ledger.settle_proposal(true);
-        assert_eq!(ledger.bought,1);
-        assert!(ledger.proposed.is_none());
-    }
-
-    #[test]
-    fn engineers_still_walking_to_capturable_buildings_are_not_failed_purchases() {
-        let mut ledger = EngineerLedger::default();
-        for _ in 0..5 { ledger.note_bought(10); }
-        ledger.observe_outcomes(10, 5);
-        assert!(ledger.may_buy(10));
-        ledger.observe_outcomes(20, 1);
-        assert!(!ledger.may_buy(20));
-        assert!(ledger.may_buy(20 + ENGINEER_QUIET_FRAMES));
-    }
-
-    /// A rich side with eight riflemen and a balanced army must save its
-    /// barracks cycle for high-value technology, not wait until 50 infantry
-    /// have accumulated to enforce the original broad percentage ceiling.
-    #[test]
-    fn rich_mixed_armies_stop_mass_rifleman_recruitment() {
-        assert!(!rich_infantry_saturated(7, 10));
-        assert!(rich_infantry_saturated(8, 20));
-        assert!(!rich_infantry_saturated(8, 30));
-        assert!(rich_infantry_saturated(50, 60));
-    }
-
-    /// With fifty infantry and only ten tanks, wealth must fund armoured
-    /// capacity instead of allowing even more cheap riflemen. Earlier policy
-    /// ignored its ratio ceiling at 100K; that drowned the armoured line.
-    #[test]
-    fn a_rich_wallet_holds_excess_infantry_until_armour_catches_up() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        for (name, cell) in [
-            ("GACNST", (16u16, 16u16)),
-            ("GAPOWR", (12, 16)),
-            ("GAPILE", (20, 16)),
-            ("GAWEAP", (24, 16)),
-        ] {
-            sim.spawn_object(name, "Americans", cell.0, cell.1, 255, &rules)
-                .unwrap_or_else(|| panic!("{name}"));
-        }
-        // Fifty of sixty fighters are infantry: past the 55% ceiling. Built as
-        // a ledger rather than as 50 objects: what the ceiling reads is
-        // `census.tiers`, and spawning that many soldiers is a fixture the map
-        // does not have room for.
-        let mut brain = AssistBrain::new(0xA17);
-        brain.census = ledger(&rules, &sim, owner);
-        brain.census.fighters = 60;
-        brain.census.tiers[Slot::Infantry.index()] = [50, 0, 0];
-        brain.census.tiers[Slot::Vehicle.index()] = [10, 0, 0];
-        assert!(infantry_above_ceiling(&brain.census), "past the ceiling");
-
-        let obs = Observation::new(&sim, owner);
-        let floor = crate::sim::strategy::assist::economy::line_vehicle_floor(&rules, &obs).expect("the side has a line vehicle");
-        let queued = |sim: &Simulation, out: &Outbox| -> Vec<String> {
-            out.intents
-                .iter()
-                .filter_map(|intent| match intent {
-                    Intent::QueueProduction { type_id } => {
-                        Some(sim.interner().resolve(*type_id).to_string())
-                    }
-                    _ => None,
-                })
-                .collect()
-        };
-
-        // Ordinariness: a wallet that cannot buy several vehicles still holds.
-        let ordinary = Budget {
-            committed: 0,
-            free: floor,
-            income: None,
-        };
-        let mut out = Outbox::default();
-        fill_lines(&mut brain, &rules, &obs, &ordinary, &mut out);
-        let ordinary_queued = queued(&sim, &out);
-        assert!(
-            ordinary_queued.iter().all(
-                |name| rules.object(name).expect("a type").category != ObjectCategory::Infantry
-            ),
-            "a wallet of one vehicle's price still saves: {ordinary_queued:?}"
-        );
-
-        // Riches: enough to buy many tanks, but not permission to flood
-        // a force that is already 83% infantry.
-        let mut brain = AssistBrain::new(0xA17);
-        brain.census = ledger(&rules, &sim, owner);
-        brain.census.fighters = 60;
-        brain.census.tiers[Slot::Infantry.index()] = [50, 0, 0];
-        brain.census.tiers[Slot::Vehicle.index()] = [10, 0, 0];
-        let mut out = Outbox::default();
-        let rich = Budget {
-            committed: 0,
-            free: floor.saturating_mul(RICH_VEHICLES),
-            income: None,
-        };
-        fill_lines(&mut brain, &rules, &obs, &rich, &mut out);
-        let rich_queued = queued(&sim, &out);
-        assert!(
-            rich_queued.iter().all(
-                |name| rules.object(name).expect("a type").category != ObjectCategory::Infantry
-                    || rules.object(name).is_some_and(|ty| {
-                        super::census::Traits::of(&rules, ty).engineer
-                            || super::census::Traits::of(&rules, ty).spy
-                    })
-            ),
-            "rich money should not buy more riflemen before tanks: {rich_queued:?}"
-        );
-    }
+#[test]
+fn ap020_p1_pending_supply_discounts_only_one_meaningful_role() {
+    let need = [2, 2, 1, 0, 0, 4, 4];
+    let weights = RoleWeights([0.5, 0.5, 0.1, 0.0, 0.0, 1.0, 1.0]);
+    let (role, after) = pending_role_discount(need, weights).expect("one role credit");
+    assert_eq!(role, Role::AntiInfantry); // stable tie order
+    assert_eq!(after, [1, 2, 1, 0, 0, 4, 4]);
+    assert!(pending_role_discount([0;ROLES.len()], weights).is_none());
+    assert!(pending_role_discount([0,0,1,0,0,0,0], weights).is_none());
 }
+
+#[cfg(all(test, tests_sim_p_s))]
+#[test]
+fn ap020_p1_pending_supply_requires_meaningful_remaining_answer() {
+    let need = [1,0,0,0,0,0,0];
+    let weights = RoleWeights([1.0,0.0,0.0,0.0,0.0,0.0,0.0]);
+    let (_, adjusted) = pending_role_discount(need,weights).expect("one role credit");
+    assert!(!meaningful_gap_answer(&adjusted,weights));
+    assert!(!meaningful_gap_answer(&need,RoleWeights([0.1,0.0,0.0,0.0,0.0,0.0,0.0])));
+    assert!(meaningful_gap_answer(&need,weights));
+}
+
+#[cfg(all(test, tests_sim_p_s))]
+mod tests;
 
 #[cfg(all(test, tests_sim_p_s))]
 mod v17_faction_tests {

@@ -1457,7 +1457,7 @@ fn the_clean_up_bypass_reads_the_base_ring_not_the_whole_map() {
     let home = (20, 20);
     census.base_cell = Some(home);
     census.threat = [200, 80, 0, 0, 0, 0, 0];
-    census.enemies = Vec::new();
+    census.enemies.replace(Vec::new());
     assert!(
         mop_up(&census),
         "a full map elsewhere does not hold the army at a clear base"
@@ -1466,7 +1466,7 @@ fn the_clean_up_bypass_reads_the_base_ring_not_the_whole_map() {
     // The same ring with a field army standing in it is not a clean-up job. The
     // bypass is for "a handful left", so the raid has to be more than a handful:
     // one straggler at the gate is exactly what it is meant to wave through.
-    census.enemies = (0..MOP_UP_OBJECTS)
+    census.enemies.replace((0..MOP_UP_OBJECTS)
         .map(|index| {
             let offset = u16::try_from(index).unwrap_or(0);
             crate::sim::control::observation::EnemyEntity {
@@ -1475,7 +1475,7 @@ fn the_clean_up_bypass_reads_the_base_ring_not_the_whole_map() {
                 cell: (home.0.wrapping_add(offset), home.1),
             }
         })
-        .collect();
+        .collect());
     assert!(
         !mop_up(&census),
         "a field army at the gate keeps the army home: nearby={}",
@@ -3205,10 +3205,10 @@ pub(super) fn advance(
                 super::tactics::controller_covering_path(
                     rules, obs, unit.cell, march_cell)
         {
-            let own_reach=super::tactics::actual_threat_reach(rules,obs,unit.entity_id,controller);
             // A Prism/V3-style weapon must actually fire on the controller;
             // waiting to shoot the remote main base wastes its sole advantage.
-            if own_reach > reach + 1
+            if super::safety::controller_shot_allowed(brain,rules,obs,unit.entity_id,
+                    controller,unit.cell,reach)
                 && obs.engage(rules,unit.entity_id,controller)==crate::sim::control::observation::Engage::Ready
                 && obs.can_hurt(rules, unit.entity_id, controller)
                 && super::orders::admits(rules,obs,unit.entity_id,
@@ -3224,7 +3224,7 @@ pub(super) fn advance(
             }
             if super::tactics::controller_covering(rules,obs,unit.cell).is_some() {
                 if let Some(safe) = super::tactics::evade_controller(
-                    rules,obs,unit.entity_id,unit.cell,position)
+                    brain,rules,obs,unit.entity_id,unit.cell,position)
                 {
                     if super::orders::issue_tracked(
                         &mut brain.tracked,brain.trace,out,rules,obs,
@@ -3714,7 +3714,7 @@ mod tests {
         // fight. The read is the ring, so the two are placed in it.
         let home = (20, 20);
         census.base_cell = Some(home);
-        census.enemies = vec![
+        census.enemies.replace(vec![
             crate::sim::control::observation::EnemyEntity {
                 entity_id: 1,
                 type_id: crate::sim::intern::InternedId::default(),
@@ -3725,11 +3725,11 @@ mod tests {
                 type_id: crate::sim::intern::InternedId::default(),
                 cell: (home.0 + 2, home.1 + 2),
             },
-        ];
+        ]);
         assert!(mop_up(&census), "two objects left is a clean-up job");
         // And a field army standing on the base is not, whatever the fist's
         // size.
-        census.enemies = (0..30)
+        census.enemies.replace((0..30)
             .map(|index| {
                 let offset = i16::try_from(index).unwrap_or(0);
                 crate::sim::control::observation::EnemyEntity {
@@ -3741,7 +3741,7 @@ mod tests {
                     ),
                 }
             })
-            .collect();
+            .collect());
         assert!(!mop_up(&census), "thirty objects is a fight");
         let _ = &rules;
     }

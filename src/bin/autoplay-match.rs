@@ -13,6 +13,13 @@
 //! cargo run --bin autoplay-match -- --ra2-dir <install> --map Death.mmx
 //! ```
 
+#[path = "autoplay_economy_receipt.rs"]
+mod economy_receipt;
+#[path = "autoplay_determinism_receipt.rs"]
+mod determinism_receipt;
+#[path = "autoplay_scale_receipt.rs"]
+mod scale_receipt;
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -63,6 +70,15 @@ struct Args {
     /// How many computer houses play against the local one.
     opponents: usize,
     difficulty: AiDifficulty,
+    /// Offline diagnostic: one-based computer seats using Original AI.
+    original_ai: Vec<usize>,
+    /// Read-only launch identity and progress census, without a second brain.
+    profile_receipt: bool,
+    economy_receipt: bool,
+    determinism_receipt: bool,
+    scale_receipt: bool,
+    scale_preflight: bool,
+    ai_team: Option<u8>,
     /// The local house's country. `battle_session` hard-codes America, so a
     /// run that wants another side has to name it here.
     country: LaunchCountry,
@@ -71,6 +87,8 @@ struct Args {
     /// How many starting units the local house gets, or `None` for the retail
     /// default. `Some(0)` is the "no army, one wallet" problem.
     units: Option<i32>,
+    /// Optional native room TechLevel for isolated stability probes.
+    tech: Option<i32>,
     /// Print what the brain asks for, from a separate brain reading the same
     /// state, for the first this many frames. Diagnostics only: the run itself
     /// is driven by the host's own brain, whose generator has moved on.
@@ -97,9 +115,17 @@ fn parse_args() -> Result<Args, String> {
     let mut opponent = LaunchCountry::Russia;
     let mut opponents = 1_usize;
     let mut difficulty = AiDifficulty::Normal;
+    let mut original_ai = Vec::new();
+    let mut profile_receipt = false;
+    let mut economy_receipt = false;
+    let mut determinism_receipt = false;
+    let mut scale_receipt = false;
+    let mut scale_preflight = false;
+    let mut ai_team: Option<u8> = None;
     let mut country = LaunchCountry::America;
     let mut credits = None;
     let mut units = None;
+    let mut tech = None;
     let mut dump = 0_u64;
     let mut dump_teams = 0_u64;
     let mut replay_out = None;
@@ -134,6 +160,24 @@ fn parse_args() -> Result<Args, String> {
                     .map_err(|_| "opponents is a count".to_string())?
             }
             "--difficulty" => difficulty = parse_difficulty(&value()?)?,
+            "--original-ai" => {
+                for seat in value()?.split(',') {
+                    let seat: usize = seat.parse()
+                        .map_err(|_| "--original-ai expects one-based computer seats")?;
+                    if seat == 0 || original_ai.contains(&seat) {
+                        return Err("--original-ai seats must be positive and unique".into());
+                    }
+                    original_ai.push(seat);
+                }
+            }
+            "--profile-receipt" => profile_receipt = true,
+            "--economy-receipt" => economy_receipt = true,
+            "--determinism-receipt" => determinism_receipt = true,
+            "--scale-receipt" => scale_receipt = true,
+            "--scale-preflight" => { scale_receipt = true; scale_preflight = true; },
+            "--team" => {
+                ai_team=Some(value()?.parse().map_err(|_|"team is a u8".to_string())?);
+            }
             "--country" => country = parse_country(&value()?)?,
             "--credits" => {
                 credits = Some(
@@ -149,6 +193,7 @@ fn parse_args() -> Result<Args, String> {
                         .map_err(|_| "units is an i32".to_string())?,
                 )
             }
+            "--tech" => tech = Some(parse_tech_level(&value()?)?),
             "--dump" => dump = value()?.parse().map_err(|_| "dump is a u64".to_string())?,
             "--dump-teams" => {
                 dump_teams = value()?
@@ -159,6 +204,25 @@ fn parse_args() -> Result<Args, String> {
             "--help" | "-h" => return Err(String::new()),
             other => return Err(format!("unknown flag {other}")),
         }
+    }
+    scale_receipt::validate_count(opponents,scale_receipt)?;
+    if scale_receipt && (replay_out.is_some() || dump > 0 || dump_teams > 0
+        || profile_receipt || economy_receipt || determinism_receipt || ticks==0) {
+        return Err("--scale-receipt requires positive ticks and a separate diagnostic run".into());
+    }
+    if progress == 0 {
+        return Err("--progress must be positive".into());
+    }
+    if original_ai.iter().any(|&seat| seat > opponents.max(1)) {
+        return Err("--original-ai seat exceeds the number of computers".into());
+    }
+    // Until replay startup/profile round-tripping has a dedicated native test,
+    // do not produce a replay whose AI selection may not reconstruct.
+    if determinism_receipt && (replay_out.is_some() || dump > 0) {
+        return Err("--determinism-receipt is separate from replay capture and --dump".into());
+    }
+    if replay_out.is_some() && !original_ai.is_empty() {
+        return Err("--original-ai is an offline diagnostic; omit --replay-out".into());
     }
     let ra2_dir = ra2_dir.ok_or("set --ra2-dir or RA2_DIR to the retail install")?;
     Ok(Args {
@@ -171,13 +235,39 @@ fn parse_args() -> Result<Args, String> {
         opponent,
         opponents,
         difficulty,
+        original_ai,
+        profile_receipt,
+        economy_receipt,
+        determinism_receipt,
+        scale_receipt,
+        scale_preflight,
+        ai_team,
         country,
         credits,
         units,
+        tech,
         dump,
         dump_teams,
         replay_out,
     })
+}
+
+fn parse_tech_level(value: &str) -> Result<i32, String> {
+    let level = value.parse::<i32>().map_err(|_| "tech is an integer in 0..=10".to_string())?;
+    if !(0..=10).contains(&level) {
+        return Err("tech must be in 0..=10".to_string());
+    }
+    Ok(level)
+}
+
+#[cfg(test)]
+#[test]
+fn native_tech_probe_argument_is_bounded() {
+    assert_eq!(parse_tech_level("3"), Ok(3));
+    assert_eq!(parse_tech_level("10"), Ok(10));
+    assert!(parse_tech_level("-1").is_err());
+    assert!(parse_tech_level("11").is_err());
+    assert!(parse_tech_level("x").is_err());
 }
 
 fn parse_country(name: &str) -> Result<LaunchCountry, String> {
@@ -217,9 +307,19 @@ autoplay-match: a headless skirmish with auto play on the local house
   --opponent <name>  the computer house's country (default russia)
   --opponents <n>    how many computer houses play (default 1)
   --difficulty <n>   easy | normal | hard (default normal)
+  --original-ai <n[,n]>  use Original AI for these one-based computer seats
+                         (offline diagnostic; other seats use native defaults)
+  --profile-receipt  print actual AI/rules and progress census, no extra brain
+  --scale-receipt    verify native scale roster and topology; sample host/frame wall time
+  --scale-preflight  same launch verification, then exit before advancing frames
+  --team <n>         ally all computer seats on team n; absent is free-for-all
+  --economy-receipt  sample local wallet and all six native factory slots
+  --determinism-receipt  hash admitted command stream and periodic native state
+                         (diagnostic only; not a throughput benchmark)
   --country <name>   the local house's country (default america)
   --credits <n>      the local house's starting credits (default: the map's)
   --units <n>        the local house's starting units (default: the map's)
+  --tech <0..10>     native room tech level (default unchanged)
   --dump <n>         print the brain's orders for the first n frames
   --dump-teams <n>   print the native team pipeline (teams, scripts, cursors,
                      members) for the first n frames, a census every 600
@@ -231,7 +331,7 @@ autoplay-match: a headless skirmish with auto play on the local house
 struct Snapshot {
     tick: u64,
     credits: i32,
-    enemy_credits: i32,
+    enemy_credits: i64,
     power: i32,
     own: usize,
     enemy: usize,
@@ -251,7 +351,7 @@ fn snapshot(
     // The whole other side, so a 1v7 reads as seven houses and not one.
     let enemy_credits = enemies
         .iter()
-        .map(|enemy| Observation::new(sim, *enemy).credits())
+        .map(|enemy| i64::from(Observation::new(sim, *enemy).credits()))
         .sum();
     let enemy = enemies
         .iter()
@@ -575,17 +675,27 @@ fn main() -> Result<(), String> {
     if let Some(units) = args.units {
         options.unit_count = units;
     }
+    if let Some(tech) = args.tech {
+        options.tech_level = tech;
+    }
     // Offline benchmark provenance, before handing the launch options to the
     // engine. The historical V41 logs do not contain this receipt.
     println!("autoplay-match: launch local={:?} opponent={:?} difficulty={:?} opponents={} options={options:?}",
         args.country, args.opponent, args.difficulty, args.opponents);
-    let session = headless_scenario::battle_session_with_seats(
+    let mut session = headless_scenario::battle_session_with_seats(
         &args.map,
         &seats,
         args.country,
         options,
-        LaunchTeam::None,
+        args.ai_team.map_or(LaunchTeam::None,LaunchTeam::Team),
     );
+    // Resolve the requested one-based seat to the actual native raw slot.
+    // No global Rules override, no mutation of the local human house.
+    for &seat in &args.original_ai {
+        let computer = session.opponents.get(seat - 1)
+            .ok_or_else(|| format!("--original-ai {seat}: no such computer seat"))?;
+        session.original_ai_slots.push(computer.raw_slot_index);
+    }
     let mut scenario = headless_scenario::load_session(
         &args.ra2_dir,
         &args.map,
@@ -663,6 +773,39 @@ fn main() -> Result<(), String> {
         return Err("the launch has no computer opponent".to_string());
     }
 
+    if args.scale_receipt {
+        scale_receipt::start(&scenario,local,&enemies,args.opponents,args.ai_team.is_some(),
+            args.ticks,args.progress,args.per_frame,args.scale_preflight,
+            args.country,args.opponent,args.difficulty)?;
+        if args.scale_preflight {
+            println!("autoplay-match: scale_preflight_ok");
+            return Ok(());
+        }
+    }
+
+    if args.profile_receipt || (!args.scale_receipt && !args.original_ai.is_empty()) {
+        let rules = &scenario.runtime.resources.rules;
+        println!("autoplay-match: profile_rules rules_hash={:016x} vera_enabled={} game_speed={}",
+            rules.simulation_config_hash(), rules.general.vera_ai,
+            sim.session().game_options().game_speed);
+        for id in std::iter::once(local).chain(enemies.iter().copied()) {
+            let house = sim.houses().get(&id).ok_or("missing profile house")?;
+            let ai = rules.ai_rules(house.ai_profile());
+            let index = house.difficulty().table_index();
+            let at = |values: &[i32]| values.get(index).copied().unwrap_or(0);
+            let optional_at = |values: Option<&[i32]>| {
+                values.map(|list| at(list))
+            };
+            println!(
+                "autoplay-match: ai_profile house={} human={} profile={:?} difficulty={:?} tech={} team_delay={} team_cap={} extra_factory_credits={:?} war_factory_counts={:?}",
+                sim.interner().resolve(id), house.is_human(), house.ai_profile(),
+                house.difficulty(), house.tech_level(), at(ai.team_delays()),
+                at(ai.total_ai_team_cap()), optional_at(ai.vera_extra_factory_credits()),
+                optional_at(ai.vera_war_factory_counts())
+            );
+        }
+    }
+
     println!(
         "autoplay-match: {} on {}, seed {:#x}, {} ticks, {} per frame",
         sim.interner().resolve(local),
@@ -696,6 +839,10 @@ fn main() -> Result<(), String> {
         args.per_frame,
     );
     let mut last = snapshot(sim, local, &enemies, 0, &host);
+    if args.economy_receipt {
+        economy_receipt::start(sim, local, args.progress, args.ticks);
+        economy_receipt::sample(sim, &scenario.runtime.resources.rules, local, 0);
+    }
     println!(
         "{:>6} {:>9} {:>9} {:>7} {:>6} {:>6} {:>6} {:>9} {:>9}",
         last.tick,
@@ -725,6 +872,14 @@ fn main() -> Result<(), String> {
         );
     }
 
+    let mut determinism = args.determinism_receipt.then(determinism_receipt::Receipt::new);
+    if let Some(receipt) = &determinism {
+        receipt.report(sim.state_hash());
+    }
+    let mut scale_timing=args.scale_receipt.then(scale_receipt::Timing::new);
+    if let Some(timing)=&scale_timing {
+        timing.sample(&scenario.runtime.simulation,local,&enemies,0)?;
+    }
     let mut outcome = "timeout";
     // The frame the loop actually reached: the snapshot only refreshes on a
     // progress line, so `last.tick` stays 0 when a short run ends first.
@@ -751,10 +906,13 @@ fn main() -> Result<(), String> {
             }
             println!("  brain@{tick}: intents={:?}", out.intents);
         }
+        let host_started=args.scale_receipt.then(std::time::Instant::now);
         {
             let runtime = &mut scenario.runtime;
             host.step(&mut runtime.simulation, &runtime.resources.rules);
         }
+        if let (Some(timing),Some(start))=(&mut scale_timing,host_started) {timing.host(start);}
+        let advance_started=args.scale_receipt.then(std::time::Instant::now);
         let mut frame = scenario
             .runtime
             .advance_frame(
@@ -764,6 +922,7 @@ fn main() -> Result<(), String> {
                 &mut FrameEffects::default(),
             )
             .map_err(|error| format!("tick {tick}: {error}"))?;
+        if let (Some(timing),Some(start))=(&mut scale_timing,advance_started) {timing.advance(start);}
 
         let sim = &scenario.runtime.simulation;
         let won = enemies.iter().all(|enemy| is_defeated(sim, *enemy));
@@ -772,6 +931,19 @@ fn main() -> Result<(), String> {
             outcome = "lost";
         } else if won {
             outcome = "won";
+        }
+        if let Some(timing)=&scale_timing {
+            if tick%args.progress==0||tick==args.ticks||outcome!="timeout" {
+                timing.sample(sim,local,&enemies,tick)?;
+            }
+        }
+        if let Some(receipt) = &mut determinism {
+            let native_tick = frame.tick.tick;
+            receipt.record(tick,native_tick,&frame.take_admitted_commands())?;
+            if tick % determinism_receipt::INTERVAL == 0
+                || tick == args.ticks || outcome != "timeout" {
+                receipt.report(sim.state_hash());
+            }
         }
         if let Some(log) = &mut replay {
             let mut hash = frame.tick.state_hash;
@@ -800,8 +972,13 @@ fn main() -> Result<(), String> {
                 }
             }
         }
+        if args.economy_receipt
+            && (tick % args.progress == 0 || tick == args.ticks || outcome != "timeout")
+        {
+            economy_receipt::sample(sim, &scenario.runtime.resources.rules, local, tick);
+        }
         if tick % args.progress == 0 || outcome != "timeout" {
-            if args.dump > 0 {
+            if args.dump > 0 || args.profile_receipt {
                 let obs = Observation::new(sim, local);
                 let mut counts: std::collections::BTreeMap<String, usize> =
                     std::collections::BTreeMap::new();

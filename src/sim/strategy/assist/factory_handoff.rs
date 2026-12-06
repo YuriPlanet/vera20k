@@ -14,9 +14,22 @@ pub(super) struct Director {
     veto_reports: BTreeSet<u64>,
 }
 
+fn record_maker_delivery(seen:&mut BTreeSet<u64>,retrieve:&mut BTreeSet<u64>,actor:u64)->bool {
+    if !seen.insert(actor){return false;}
+    retrieve.remove(&actor);
+    true
+}
+
 pub(super) fn observe(brain: &mut AssistBrain, tick: u64) {
     if tick % 600 == 0 {
         log::info!("auto play: factory_handoff tick={tick} pending={}",brain.census.factory_handoffs.len());
+    }
+    for (&actor,&factory) in &brain.census.factory_handoffs {
+        if brain.census.unit(actor).is_some_and(|u|u.traits.yard_maker&&!u.hand)
+            && !super::asset_recovery::recovering(brain,actor)
+            && record_maker_delivery(&mut brain.seen_makers,&mut brain.retrieve_makers,actor) {
+            log::info!("auto play: field_native_maker_delivery tick={tick} maker={actor} factory={factory}");
+        }
     }
     let state = &mut brain.factory_delivery;
     let done: Vec<_> = state.pending.iter().filter(|(actor,_)|
@@ -87,6 +100,18 @@ mod tests {
     use super::*;
     use crate::rules::ruleset::RuleSet;
     use crate::sim::control::{Goal,observation::Observation};
+
+    #[test]
+    fn ap020_field_factory_maker_delivery_preserves_existing_recall() {
+        let mut seen=BTreeSet::new();
+        let mut recall=BTreeSet::from([42,43]);
+        assert!(record_maker_delivery(&mut seen,&mut recall,42));
+        assert!(seen.contains(&42));
+        assert!(!recall.contains(&42));
+        recall.insert(42);
+        assert!(!record_maker_delivery(&mut seen,&mut recall,42));
+        assert!(recall.contains(&42)&&recall.contains(&43));
+    }
 
     #[test]
     fn contact_and_tether_each_keep_the_product_out_of_tactical_control() {

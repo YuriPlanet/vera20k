@@ -177,6 +177,10 @@ pub(super) struct SiteJob {
     attempt: u32,
     retry_at: u64,
     phase: SitePhase,
+    exit_page:usize,
+    exit_next:Option<usize>,
+    exhausted_since:Option<u64>,
+    product_entity:Option<u64>,
 }
 
 impl SiteJob {
@@ -202,6 +206,7 @@ impl SiteJob {
         self.attempt = (self.attempt + 1) % PLACEMENT_ATTEMPTS;
         self.phase = SitePhase::Search;
         self.retry_at = if self.attempt == 0 {
+            self.exit_page=self.exit_next.take().unwrap_or(0);
             now.saturating_add(SITE_RETRY_FRAMES)
         } else {
             now
@@ -219,8 +224,20 @@ impl SiteJob {
 
     fn no_space(&mut self, now: u64) {
         self.attempt = 0;
+        self.exit_page=0;
+        self.exit_next=None;
+        self.exhausted_since.get_or_insert(now);
         self.phase = SitePhase::WaitingForSpace;
         self.retry_at = now.saturating_add(SITE_PREFLIGHT_RETRY_FRAMES);
+    }
+
+    fn continue_exit_scan(&mut self,next:usize,now:u64){
+        self.attempt=0;
+        self.exit_page=next;
+        self.exit_next=None;
+        // A page without a site is not a globally exhausted survey.
+        self.phase=SitePhase::WaitingForSpace;
+        self.retry_at=now.saturating_add(SITE_PREFLIGHT_RETRY_FRAMES);
     }
 }
 
@@ -359,8 +376,9 @@ fn observe_grid(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>){
     let constructing=standing.as_ref().is_some_and(|e|obs.building_under_construction(e.entity_id));
     if standing.is_none()&&obs.has_pending_production_commands()&&obs.tick()<job.until{return;}
     if !grid_still_settling(obs.tick(),job.until,standing.is_some(),constructing,job.before,obs.power_output()){
-        log::info!("auto play: ap020r5b_grid_end tick={} type={} standing={} constructing={} before={} output={} expired={}",
-            obs.tick(),job.type_id,standing.is_some(),constructing,job.before,obs.power_output(),obs.tick()>=job.until);
+        log::info!("auto play: ap020r5b_grid_end tick={} type={} standing={} constructing={} before={} output={} expired={} blackout={} balance={}",
+            obs.tick(),job.type_id,standing.is_some(),constructing,job.before,obs.power_output(),obs.tick()>=job.until,
+            obs.power_blackout_active(),obs.power_balance());
         brain.grid_settle=None;
     }
 }
@@ -744,7 +762,7 @@ fn acquire_standoff_capability(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observ
         let mut available_now=false;
         let mut truncated=false;
         for (ty,id) in all_class_types(rules,obs,ObjectCategory::Vehicle){
-            if !declared_tech_allowed(Some(level),ty.tech_level)||ty.spawned||ty.harvester
+            if !declared_tech_allowed(Some(level),obs.object_tech_level(ty))||ty.spawned||ty.harvester
                 ||ty.resource_gatherer||ty.speed<=0{continue;}
             let potential=if ty.naval{
                 let fire=crate::rules::combat_capability::maritime_fire(rules,ty,target,false);
@@ -792,7 +810,7 @@ fn acquire_standoff_capability(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observ
             let radar_factory=radar&&facility.factory_type()==Some(FactoryType::AircraftType);
             // This is a bounded technology purchase, not another yard,
             // economy, power, wall or arbitrary production-factory planner.
-            if !declared_tech_allowed(Some(level),facility.tech_level)||facility.wall
+            if !declared_tech_allowed(Some(level),obs.object_tech_level(facility))||facility.wall
                 ||facility.build_const_eligible()||facility.resource_destination
                 ||facility.power>0||(facility.factory_type().is_some()&&!radar_factory)
                 ||crate::sim::production::category_for_object(facility)!=ProductionCategory::Building
@@ -1081,6 +1099,12 @@ fn place_finished(
         }
         let now = obs.tick();
         let mut job = brain.site_jobs.get(&type_id).copied().unwrap_or_default();
+        let identity=obs.ready_buildings().find(|ready|ready.type_id==type_id)
+            .and_then(|ready|ready.entity_id);
+        if identity.is_some()&&job.product_entity!=identity{
+            job=SiteJob::default();
+            job.product_entity=identity;
+        }
         // We also check clearing sites while their Scatter timer runs: the
         // blocker may have moved away only a few frames after the click.
         if !job.ready(now) && !matches!(job.phase, SitePhase::Clearing { .. }) {
@@ -1203,6 +1227,7 @@ fn place_finished(
             continue;
         }
         job.phase = SitePhase::Search;
+        placement=placement.exit_scan_from(job.exit_page);
         let attempt = job.attempt;
         let planned = obs
             .object_type(rules, type_id)
@@ -1236,7 +1261,14 @@ fn place_finished(
                 |at|allowed(at,&brain.census)))
                 .or_else(||placement.cell_for_where(type_id,attempt,|at|allowed(at,&brain.census)))
         };
+        job.exit_next=placement.next_exit_scan();
         let Some(cell) = cell else {
+            if !is_wall&&let Some(next)=job.exit_next{
+                log::info!("auto play: ap020r5f_site_page tick={now} type={type_id} next={next} paid=true");
+                job.continue_exit_scan(next,now);
+                brain.site_jobs.insert(type_id,job);
+                continue;
+            }
             if is_wall && release_stalled_wall(brain, obs, type_id, out) {
                 job.no_space(now);
                 brain.site_jobs.insert(type_id, job);
@@ -1466,7 +1498,7 @@ fn capital_candidate<'r>(brain:&AssistBrain,rules:&'r RuleSet,obs:&Observation<'
         else {return None;};
         let price=obs.cost_of(rules,ty);
         if !brain.director.permits_build(item)||!ready(ty,id)||price<=0
-            ||!automatic_tech_allowed(obs.tech_level(),ty.tech_level){return None;}
+            ||!automatic_tech_allowed(obs.tech_level(),obs.object_tech_level(ty)){return None;}
         // A useful investment may require a real generator first.
         // Recognize the actual bank's generator appointment rather than
         // invalidating it on the very next frame.
@@ -1668,6 +1700,8 @@ fn build_next<'r>(
     // Failure to find an answer must not renew the previous promise.
     brain.plan_hold=None;
     let available=|ty:&ObjectType,id|research_admissible(brain,rules,obs,budget,ty,id)
+        &&!((ty.power>0||ty.resource_destination||core_role(rules,ty,Group::Factory))
+            &&recovery_price_unfundable(brain,rules,obs,budget,out,obs.cost_of(rules,ty)))
         && !(ty.resource_destination&&brain.census.refineries==0
             &&budget.income.is_some_and(|rate|rate<=0)&&budget.free<obs.cost_of(rules,ty))
         &&match crate::sim::production::category_for_object(ty){
@@ -1721,7 +1755,8 @@ fn build_next<'r>(
         // Power and income recovery always outrank research. Otherwise a
         // sizeable battalion stalled before a tower banks for the next native
         // radar/laboratory prerequisite instead of buying another line tank.
-        let urgent = power_short || brain.census.refineries == 0 || brain.census.harvesters == 0
+        let urgent = power_short || (!brain.census.alternate_income
+            &&(brain.census.refineries == 0 || brain.census.harvesters == 0))
             || owned_core(rules,obs,&brain.census,&rules.build_weapons_types,Group::Factory)==0
             || owned_core(rules,obs,&brain.census,&rules.build_barracks_types,Group::Barracks)==0;
         if urgent || emergency || brain.director.under_attack_now() || obs.power_blackout_active() || brain.mobilization.active()
@@ -1899,6 +1934,8 @@ fn build_next<'r>(
         && (foreign_research || research_power || matches!(chosen.item, Item::Aircraft | Item::Radar | Item::Tech
             | Item::Superweapon | Item::SupportSuperweapon));
     if !researching { brain.research_bank.interrupt(tick); }
+    let unfundable=matches!(chosen.item,Item::Power|Item::Weapons|Item::Refinery)
+        &&recovery_price_unfundable(brain,rules,obs,budget,out,price);
     brain.yard_reserve = match chosen.item {
         // An emergency is not financed from "whatever credits the factories
         // leave over". The *whole available wallet* is committed until the
@@ -1906,12 +1943,12 @@ fn build_next<'r>(
         // Holding only (price - free) let cheap units repeatedly reset the
         // saving, so a stranded house never reached its missing prerequisite.
         Item::Refinery if brain.census.refineries == 0
-            && (budget.free>=price||budget.income.is_none_or(|rate|rate>0)) => budget.free.max(0),
+            && !unfundable&&(budget.free>=price||budget.income.is_none_or(|rate|rate>0)) => budget.free.max(0),
         Item::Refinery if focused.is_some() && super::economy::can_save_for(budget.free,price,budget.income) => super::economy::investment_hold(budget.free,price),
-        Item::Power if power_short => budget.free.max(0),
-        Item::Weapons if brain.mobilization.active()
+        Item::Power if power_short&&!unfundable => budget.free.max(0),
+        Item::Weapons if !unfundable&&brain.mobilization.active()
             && owned_core(rules,obs,&brain.census,&rules.build_weapons_types,Group::Factory) == 0 => budget.free.max(0),
-        Item::Power | Item::Weapons if brain.director.recovering_income() => {
+        Item::Power | Item::Weapons if !unfundable&&brain.director.recovering_income() => {
             budget.free.max(0)
         }
         _ if foreign_research => brain.research_bank.hold(tick,type_id,budget.free,price,budget.income),
@@ -1994,6 +2031,7 @@ fn build_next<'r>(
         }
         let core=protected_core_structure(rules,ty)
             .then(||super::site_risk::YardSurvey::read(rules,obs,ty,None));
+        placement=placement.exit_scan_from(brain.site_exit_page.get(&type_id).copied().unwrap_or(0));
         let site=placement.cell_for_where(type_id,0,|cell|
             space.ground_at(cell).buildable()
                 && core.as_ref().is_none_or(|risk|core_plot(brain.census.base_cell,cell)
@@ -2001,6 +2039,11 @@ fn build_next<'r>(
                 && service.as_ref().is_none_or(|risk|service_plot(&brain.census,cell,&safe_yards)
                     && risk.settled_site(&brain.census,None,cell,4)));
         if site.is_none() {
+            if let Some(next)=placement.next_exit_scan(){
+                brain.site_exit_page.insert(type_id,next);
+                log::info!("auto play: ap020r5f_site_page tick={} type={} next={next} paid=false",
+                    obs.tick(),ty.id);
+            }else{brain.site_exit_page.remove(&type_id);}
             brain.site_preflight_after.insert(
                 type_id, obs.tick().saturating_add(SITE_PREFLIGHT_RETRY_FRAMES),
             );
@@ -2014,6 +2057,7 @@ fn build_next<'r>(
             return;
         }
         brain.site_preflight_after.remove(&type_id);
+        brain.site_exit_page.remove(&type_id);
     }
     // Info, not debug: one line per structure is a handful a match, and it is
     // the only record of *why* the yard started what it did — the opening's
@@ -2036,7 +2080,7 @@ fn build_next<'r>(
     out.intent(request);
     if research_type(rules,ty)||ty.ore_purifier||ty.factory_plant||ty.cloning{
         log::info!("auto play: ap020r5b_research_purchase tick={} type={} level={:?} required={} proposed=true",
-            obs.tick(),ty.id,obs.tech_level(),ty.tech_level);
+            obs.tick(),ty.id,obs.tech_level(),obs.object_tech_level(ty));
     }
     if brain.research_wait.is_some_and(|(id,_)|id==type_id){
         brain.research_wait=None;
@@ -2446,6 +2490,193 @@ fn automatic_tech_allowed(level:Option<i32>,required:i32)->bool{
     level.filter(|limit|*limit>=0).is_none_or(|limit|required>=0&&required<=limit)
 }
 
+/// Positive evidence of a native type-level exclusion, not simply missing
+/// prerequisites. Other negative type values and unknown house limits are
+/// deliberately left to the native admission owner.
+pub(super) fn explicit_tech_exclusion(level:Option<i32>,required:i32)->bool {
+    required == -1 || level.is_some_and(|limit|limit>=0&&required>limit)
+}
+
+/// The first-bay saving rule must survive ordinary opening/recovery.
+/// Only waive its EXTRA all-lines hold when the rule table explicitly
+/// rules out every plausible own unloading provider and native admission
+/// confirms there is no available alternative (including acquired tech).
+/// A ready/queued product, unknown type, legal or merely missing prerequisite
+/// is NOT proof of exclusion. No cancellation, new funds or new producer.
+pub(super) fn refinery_tech_excluded(brain:&AssistBrain,rules:&RuleSet,
+    obs:&Observation<'_>,out:&Outbox)->bool {
+    if !obs.production_enabled()||brain.census.yards==0||brain.census.refineries>0{
+        return false;
+    }
+    if rules.build_refinery_types.iter().filter_map(|name|rules.object(name))
+        .any(|ty|ty.resource_destination&&house_owns(rules,obs,ty)
+            &&!explicit_tech_exclusion(obs.tech_level(),obs.object_tech_level(ty))){
+        return false;
+    }
+    role_tech_excluded(rules,obs,&brain.census,Some(out),ObjectCategory::Building,
+        |ty|ty.resource_destination)
+}
+
+/// A role is explicitly excluded only if there is a plausible owned tech
+/// family, every such provider is capped, and native admission (including
+/// captured technology and script grants) refuses every provider. A paid
+/// product or unknown observation is not evidence of exclusion.
+fn role_tech_excluded(rules:&RuleSet,obs:&Observation<'_>,census:&Census,
+    out:Option<&Outbox>,category:ObjectCategory,role:impl Fn(&ObjectType)->bool)->bool{
+    if out.is_some()&&obs.has_pending_production_commands(){return false;}
+    let matches=|id|obs.object_type(rules,id).is_none_or(|ty|
+        ty.category==category&&role(ty));
+    if census.lines.iter().any(|line|
+        line.product.is_some_and(matches)||line.ready.is_some_and(matches))
+        ||census.ready.iter().copied().any(matches)
+        ||obs.ready_buildings().any(|ready|matches(ready.type_id))
+        ||out.is_some_and(|out|out.intents.iter().any(|intent|match intent{
+            Intent::QueueProduction{type_id}|Intent::PlaceBuilding{type_id,..}=>matches(*type_id),
+            _=>false,
+        })){
+        return false;
+    }
+    let level=obs.tech_level();
+    let mut own_provider=false;
+    // Short circuit ordinary tech families before the native registry pass.
+    for name in rules.type_array_ids(category){
+        let Some(ty)=rules.object_in_category(category,name)else{return false;};
+        if !role(ty)||!house_owns(rules,obs,ty){continue;}
+        own_provider=true;
+        if !explicit_tech_exclusion(level,obs.object_tech_level(ty)){return false;}
+    }
+    if !own_provider{return false;}
+    for name in rules.type_array_ids(category){
+        let Some(ty)=rules.object_in_category(category,name)else{return false;};
+        if !role(ty){continue;}
+        let Some(id)=obs.type_id(&ty.id)else{return false;};
+        if obs.can_build(rules,ty,true)!=CanBuild::No||obs.in_production(rules,id){
+            return false;
+        }
+    }
+    true
+}
+
+fn recurring_cash_asset(rules:&RuleSet,obs:&Observation<'_>)->bool{
+    obs.own_entities().any(|e|e.health>0&&obs.object_type(rules,e.type_id)
+        .is_some_and(|ty|ty.produce_cash_amount>0&&ty.produce_cash_delay>0))
+}
+
+/// This is not a prediction of no future captures or trigger rewards. It
+/// proves that the currently unfunded purchase cannot be paid from the
+/// observed cash and existing autonomous sources. Unknown income, an
+/// operating ore chain, a recurring cash asset, a pending income product,
+/// and Ares (upgrade cash is not projected here) all retain the old hold.
+pub(super) fn recovery_price_unfundable(brain:&AssistBrain,rules:&RuleSet,
+    obs:&Observation<'_>,budget:&Budget,out:&Outbox,price:i32)->bool{
+    if price<=0||obs.credits()>=price||!budget.income.is_some_and(|rate|rate<=0)
+        ||(brain.census.refineries>0&&brain.census.harvesters>0)
+        ||rules.ares()||rules.ares_form()||obs.has_pending_production_commands()
+        ||obs.own_entities().any(|e|e.health>0&&obs.object_type(rules,e.type_id)
+            .is_some_and(|ty|ty.produce_cash_amount>0
+                ||ty.produce_cash_startup>0&&obs.building_under_construction(e.entity_id)
+                ||ty.resource_gatherer&&ty.deploys_into.as_deref().and_then(|name|rules.object(name))
+                    .is_some_and(|bay|bay.resource_destination))){return false;}
+    let restores=|ty:&ObjectType|ty.resource_destination||ty.resource_gatherer
+        ||ty.produce_cash_amount>0;
+    let pending=|id|obs.object_type(rules,id).is_none_or(&restores);
+    if brain.census.lines.iter().any(|line|line.product.is_some_and(pending)
+        ||line.ready.is_some_and(pending))
+        ||brain.census.ready.iter().copied().any(pending)
+        ||obs.ready_buildings().any(|ready|pending(ready.type_id))
+        ||out.intents.iter().any(|i|match i{
+            Intent::QueueProduction{type_id}|Intent::PlaceBuilding{type_id,..}=>pending(*type_id),
+            _=>false,
+        }){return false;}
+    // The census contains the native head, ready item and queue length.
+    // Only a nonempty tail can conceal a relevant paid/queued type.
+    !brain.census.lines.iter().any(|line|line.queued>0)
+        ||![ObjectCategory::Building,ObjectCategory::Vehicle].into_iter().any(|category|
+            all_class_types(rules,obs,category).any(|(ty,id)|restores(ty)&&obs.in_production(rules,id)))
+}
+
+/// Additional mobile-line hold, AFTER the actual construction reserve has
+/// already been deducted. Never release paid commitments. Only a proven
+/// rule exclusion, a currently unpayable income path, or a long-standing
+/// ready product with exhausted safe placement search can yield the extra
+/// blanket hold. A merely missing prerequisite preserves R5b policy.
+pub(super) fn refinery_recovery_hold(brain:&AssistBrain,rules:&RuleSet,
+    obs:&Observation<'_>,budget:&Budget,out:&Outbox)->i32{
+    let all=budget.free.max(0);
+    if refinery_tech_excluded(brain,rules,obs,out){return 0;}
+    if obs.has_pending_production_commands(){return all;}
+    let blocked_long=brain.site_jobs.values().any(|job|job.exhausted_since.is_some_and(|at|
+        obs.tick().saturating_sub(at)>=900));
+    if !blocked_long&&(!budget.income.is_some_and(|rate|rate<=0)
+        ||rules.build_refinery_types.iter().filter_map(|name|rules.object(name))
+            .any(|ty|ty.resource_destination&&house_owns(rules,obs,ty)
+                &&!explicit_tech_exclusion(obs.tech_level(),obs.object_tech_level(ty))
+                &&obs.cost_of(rules,ty)<=obs.credits())){return all;}
+    let bay=|id|obs.object_type(rules,id).is_some_and(|ty|ty.resource_destination);
+    if out.intents.iter().any(|i|match i{
+        Intent::QueueProduction{type_id}|Intent::PlaceBuilding{type_id,..}=>bay(*type_id),
+        _=>false,
+    }){return all;}
+    // A genuinely paid bay does not need a second price. Do not conflate
+    // a temporary blocker or a single search page with exhaustion.
+    let long_blocked=|id|brain.site_jobs.get(&id).is_some_and(|job|
+        job.exhausted_since.is_some_and(|at|obs.tick().saturating_sub(at)>=900)
+        && matches!(job.phase,SitePhase::WaitingForSpace));
+    let ready:Vec<_>=obs.ready_buildings().map(|r|r.type_id).collect();
+    let paid_bay=ready.iter().copied().any(bay);
+    if paid_bay{
+        return if ready.iter().copied().filter(|id|bay(*id)).all(long_blocked){0}else{all};
+    }
+    if brain.census.lines.iter().any(|line|
+        line.product.is_some_and(bay)||line.ready.is_some_and(bay))
+        ||all_class_types(rules,obs,ObjectCategory::Building).any(|(ty,id)|
+            ty.resource_destination&&obs.in_production(rules,id)){
+        return all;
+    }
+    // Do not declare a temporarily unbuildable bay impossible. Include
+    // plausible cheaper alternatives even when their prerequisites are absent.
+    let level=obs.tech_level();
+    let min_price=all_class_types(rules,obs,ObjectCategory::Building)
+        .filter(|(ty,_)|ty.resource_destination
+            &&(obs.can_build(rules,ty,true)==CanBuild::Yes
+                ||house_owns(rules,obs,ty)&&!explicit_tech_exclusion(level,obs.object_tech_level(ty))))
+        .map(|(ty,_)|obs.cost_of(rules,ty)).filter(|price|*price>=0).min();
+    if min_price.is_some_and(|price|recovery_price_unfundable(brain,rules,obs,budget,out,price)){
+        return 0;
+    }
+    // An unrelated paid building can stall the main strip; retain the bay's
+    // real price rather than indefinitely freezing every spare credit.
+    if ready.iter().copied().any(|id|long_blocked(id))
+        &&let Some((ty,_))=available_core(rules,obs,&rules.build_refinery_types,Group::Proc,&|_,_|true){
+        return obs.cost_of(rules,ty).max(0).saturating_sub(brain.yard_reserve.max(0)).min(all);
+    }
+    all
+}
+
+/// Recognize a genuine non-mining economy only in a rule-excluded mining
+/// scenario with an owned recurring cash asset and measured positive income.
+/// Do not fake a refinery, harvester, or ore expansion opportunity.
+pub(super) fn alternate_income(rules:&RuleSet,obs:&Observation<'_>,census:&Census,
+    income:Option<i32>)->bool{
+    if (census.refineries>0&&census.harvesters>0)||!income.is_some_and(|rate|rate>0)
+        ||!recurring_cash_asset(rules,obs){return false;}
+    if census.refineries==0&&role_tech_excluded(rules,obs,census,None,ObjectCategory::Building,
+        |ty|ty.resource_destination){return true;}
+    worker_tech_excluded(rules,obs,census)
+}
+
+pub(super) fn worker_tech_excluded(rules:&RuleSet,obs:&Observation<'_>,census:&Census)->bool{
+    if census.harvesters>0{return false;}
+    // A bay can supply a free/deployed/slave worker even when purchasing
+    // that worker directly is prohibited. Such a route remains uncertain.
+    if all_class_types(rules,obs,ObjectCategory::Building).any(|(ty,id)|
+        ty.resource_destination&&(ty.free_unit.is_some()||ty.enslaves.is_some())
+        &&(census.type_count(id)>0
+            ||house_owns(rules,obs,ty)&&!explicit_tech_exclusion(obs.tech_level(),obs.object_tech_level(ty))
+            ||obs.can_build(rules,ty,true)!=CanBuild::No)){return false;}
+    role_tech_excluded(rules,obs,census,None,ObjectCategory::Vehicle,|ty|ty.resource_gatherer)
+}
+
 fn research_type(rules:&RuleSet,ty:&ObjectType)->bool{
     if ty.category!=ObjectCategory::Building||ty.power>0||ty.resource_destination
         ||ty.build_const_eligible()||ty.wall||ty.is_base_defense
@@ -2482,9 +2713,9 @@ fn research_admissible(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     if !available_structure(brain,rules,obs,ty,id){return false;}
     if !research_type(rules,ty){
         return !(ty.ore_purifier||ty.factory_plant||ty.cloning)
-            ||automatic_tech_allowed(obs.tech_level(),ty.tech_level);
+            ||automatic_tech_allowed(obs.tech_level(),obs.object_tech_level(ty));
     }
-    if obs.power_blackout_active()||!automatic_tech_allowed(obs.tech_level(),ty.tech_level){return false;}
+    if obs.power_blackout_active()||!automatic_tech_allowed(obs.tech_level(),obs.object_tech_level(ty)){return false;}
     // The explicit ceiling narrows autonomous optional research only.
     // It is not a native permission, and cannot revoke an acquired asset
     // or a player's own construction. Unknown/negative house ceilings
@@ -2492,9 +2723,9 @@ fn research_admissible(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     // its declared ceiling as well.
     if let Some(name)=ty.powers_unit.as_deref(){
         let Some(unit)=rules.object(name)else{return false;};
-        if !automatic_tech_allowed(obs.tech_level(),unit.tech_level)
+        if !automatic_tech_allowed(obs.tech_level(),obs.object_tech_level(unit))
             ||obs.can_build(rules,unit,true)!=CanBuild::Yes
-                &&!declared_tech_allowed(obs.tech_level(),unit.tech_level){return false;}
+                &&!declared_tech_allowed(obs.tech_level(),obs.object_tech_level(unit)){return false;}
     }
     let Some(power)=research_power_price(brain,rules,obs,ty.power)else{return false;};
     let price=obs.cost_of(rules,ty);
@@ -2513,7 +2744,7 @@ fn refresh_research_wait(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<
     let Some((id,until))=pending else{return;};
     let native=obs.object_type(rules,id).is_some_and(|ty|
         obs.can_build(rules,ty,true)==CanBuild::Yes&&obs.has_producer(rules,ty)
-        &&(!research_type(rules,ty)||automatic_tech_allowed(obs.tech_level(),ty.tech_level))
+        &&(!research_type(rules,ty)||automatic_tech_allowed(obs.tech_level(),obs.object_tech_level(ty)))
         &&(!ty.power.is_negative()||!obs.power_blackout_active()));
     let paid=obs.in_production(rules,id)||obs.ready_buildings().any(|r|r.type_id==id);
     let blocked=brain.site_preflight_after.get(&id).is_some_and(|at|now<*at);
@@ -2542,13 +2773,19 @@ fn note_research_wait(brain:&mut AssistBrain,id:InternedId,now:u64){
 }
 
 fn report_tech_frontier(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>){
-    if obs.tick()%600!=0||brain.census.refineries==0{return;}
+    if obs.tick()%600!=0{return;}
+    // The restricted case may never have a refinery. Record the actual
+    // house setting without requiring a successful economy first.
+    if brain.census.refineries==0{
+        log::info!("auto play: ap020r5e_house_tech tick={} level={:?}",obs.tick(),obs.tech_level());
+        return;
+    }
     let mut declared_capped=0;
     let mut legal=0;
     let mut unavailable=0;
     for (ty,_) in all_class_types(rules,obs,ObjectCategory::Building).filter(|(ty,_)|
         rules.build_tech_types.iter().any(|name|name==&ty.id)){
-        if !automatic_tech_allowed(obs.tech_level(),ty.tech_level){
+        if !automatic_tech_allowed(obs.tech_level(),obs.object_tech_level(ty)){
             declared_capped+=1;
         }else if obs.can_build(rules,ty,true)==CanBuild::Yes&&obs.has_producer(rules,ty){
             legal+=1;
@@ -2667,7 +2904,7 @@ fn funded_milestone(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     let bonus=f32::from_bits(rules.general.purifier_bonus.bits());
     let purifier=if count_ore_purifiers(rules,obs)==0&&brain.director.permits_build(Item::Purifier){
         ore_purifier_building(rules,obs).filter(|(ty,id)|legal(ty,*id)&&funded(ty)
-            &&automatic_tech_allowed(obs.tech_level(),ty.tech_level)
+            &&automatic_tech_allowed(obs.tech_level(),obs.object_tech_level(ty))
             &&(brain.ore_scan.as_ref().is_some_and(|s|purifier_stock_worth(s.stock,
                 ore_value,bonus,obs.cost_of(rules,ty)))
                 ||budget.income.is_some_and(|rate|rate>0&&bonus.is_finite()&&bonus>0.0
@@ -3128,16 +3365,20 @@ pub(super) fn first_buildable<'r>(
 /// The house's own harvester: the first `ResourceGatherer=` Vehicle it may
 /// build. Ore delivered is the whole income, so this one is not a choice
 /// among equals, it is what pays for the rest.
+pub(super) fn prefer_native_candidate<T:Copy>(
+    mut candidates:impl Iterator<Item=T>,legal:impl Fn(T)->bool)->Option<T>{
+    let preferred=candidates.next()?;
+    if legal(preferred){return Some(preferred);}
+    candidates.find(|candidate|legal(*candidate)).or(Some(preferred))
+}
+
 pub(super) fn harvester<'r>(
     rules: &'r RuleSet,
     obs: &Observation<'_>,
 ) -> Option<(&'r ObjectType, InternedId)> {
-    class_types(
-        rules,
-        obs,
-        crate::rules::object_type::ObjectCategory::Vehicle,
-    )
-    .find(|(ty, _)| ty.resource_gatherer)
+    prefer_native_candidate(class_types(rules,obs,ObjectCategory::Vehicle)
+        .filter(|(ty,_)|ty.resource_gatherer),|(ty,_)|
+        obs.can_build(rules,ty,true)==CanBuild::Yes&&obs.has_producer(rules,ty))
 }
 
 /// Every type of `category` the rules' array holds, in array order, with its
@@ -3756,8 +3997,20 @@ pub(super) fn base_defended(rules: &RuleSet, obs: &Observation<'_>, census: &Cen
 /// replace it has traded its whole force for whatever it killed. That is why
 /// this is the gate on attacking rather than a bigger army alone.
 pub(super) fn can_replace_units(rules: &RuleSet, obs: &Observation<'_>, census: &Census) -> bool {
-    owned_core(rules,obs,census,&rules.build_weapons_types,Group::Factory) > 0
-        && owned_core(rules,obs,census,&rules.build_barracks_types,Group::Barracks) > 0
+    let ground=owned_core(rules,obs,census,&rules.build_weapons_types,Group::Factory)>0;
+    let infantry=owned_core(rules,obs,census,&rules.build_barracks_types,Group::Barracks)>0;
+    if ground&&infantry{return true;}
+    let legal_combat=|category,naval|class_types(rules,obs,category).any(|(ty,_)|
+        ty.naval==naval&&super::orders::is_combat_unit(rules,ty)
+        &&obs.can_build(rules,ty,true)==CanBuild::Yes&&obs.has_producer(rules,ty));
+    (infantry&&!ground
+        &&role_tech_excluded(rules,obs,census,None,ObjectCategory::Building,
+            |ty|core_role(rules,ty,Group::Factory))
+        &&legal_combat(ObjectCategory::Infantry,false))
+    ||(ground&&!infantry
+        &&role_tech_excluded(rules,obs,census,None,ObjectCategory::Building,
+            |ty|core_role(rules,ty,Group::Barracks))
+        &&legal_combat(ObjectCategory::Vehicle,false))
 }
 
 /// The building a production line needs, when the house has not got one: the
@@ -3848,925 +4101,7 @@ pub(super) fn count_in(
 }
 
 #[cfg(all(test, tests_sim_p_s))]
-mod tests {
-    use super::*;
-
-    use crate::sim::world::Simulation;
-
-    /// The retail rival arena, needed to field real object types.
-    ///
-    /// The rules come from the repository's own `ini/` snapshot rather than a
-    /// retail install, so this order — the thing a play test measures — is
-    /// regression tested wherever the sources are checked out.
-    fn arena(seed: u64) -> Option<(Simulation, RuleSet)> {
-        let rules = crate::rules::retail_ini_fixture::retail_unlayered_rules()?;
-        let mut sim = crate::sim::arena_fixture::rival_arena_known(&rules, seed);
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
-        Some((sim, rules))
-    }
-
-    /// The ledger the order is decided from, built the way `think` builds it.
-    fn ledger(rules: &RuleSet, sim: &Simulation, owner: InternedId) -> Census {
-        let mut census = Census::default();
-        census.refresh(
-            &crate::rules::unit_role::RoleTable::build(rules),
-            rules,
-            &Observation::new(sim, owner),
-        );
-        census
-    }
-
-    #[test]
-    fn ap020_r5a_generator_placement_is_not_a_second_purchase(){
-        let (mut sim,rules)=arena(0xA205).expect("retail fixture required");
-        let house=sim.interner.intern("Americans");
-        let power=sim.interner.intern("GAPOWR");
-        let refinery=sim.interner.intern("GAREFN");
-        let obs=Observation::new(&sim,house);
-        let mut out=Outbox::default();
-        assert!(!generator_placement_pending(&rules,&obs,&out));
-        out.intent(Intent::QueueProduction{type_id:power});
-        assert!(!generator_placement_pending(&rules,&obs,&out));
-        out.intent(Intent::PlaceBuilding{type_id:refinery,cell:(20,20)});
-        assert!(!generator_placement_pending(&rules,&obs,&out));
-        out.intent(Intent::PlaceBuilding{type_id:power,cell:(12,12)});
-        assert!(generator_placement_pending(&rules,&obs,&out));
-    }
-
-    #[test]
-    fn ap020_r5b_grid_wait_is_bounded_and_receipt_scoped(){
-        assert!(grid_still_settling(515,694,true,true,0,0));
-        assert!(grid_still_settling(516,694,true,false,0,0));
-        assert!(!grid_still_settling(517,694,false,false,0,0));
-        assert!(!grid_still_settling(600,694,true,false,0,200));
-        assert!(!grid_still_settling(694,694,true,true,0,0));
-    }
-
-    #[test]
-    fn ap020_r5b_first_core_can_use_commissioning_window(){
-        let (mut sim,rules)=arena(0xA206).expect("retail fixture required");
-        let owner=sim.interner.intern("Americans");
-        let plant_id=sim.interner.intern("GAPOWR");
-        for (name,x,y) in [("GACNST",8u16,8u16),("GAPOWR",16,8)]{
-            sim.spawn_object(name,"Americans",x,y,255,&rules).expect("opening core");
-        }
-        let obs=Observation::new(&sim,owner);
-        let mut brain=AssistBrain::new(0xA206);
-        brain.census=ledger(&rules,&sim,owner);
-        let at=obs.own_entities().find(|e|e.type_id==plant_id).expect("owned generator").cell;
-        brain.grid_settle=Some(GridSettle{type_id:plant_id,cell:at,before:0,
-            until:obs.tick().saturating_add(GRID_SETTLE_LIMIT)});
-        let plant=rules.object("GAPOWR").unwrap();
-        assert!(!available_structure(&brain,&rules,&obs,plant,plant_id));
-        let chosen=settling_core(&brain,&rules,&obs).expect("legal first essential facility");
-        assert_eq!(chosen.item,Item::Refinery);
-        assert!(grid_can_wait_for_core(&brain,&rules,&obs,chosen.item,chosen.ty));
-        assert!(!grid_can_wait_for_core(&brain,&rules,&obs,Item::Tech,chosen.ty));
-    }
-
-    #[test]
-    fn ap020_r5b_declared_cap_never_unlocks_research(){
-        assert!(automatic_tech_allowed(Some(3),3));
-        assert!(!automatic_tech_allowed(Some(3),5));
-        assert!(!automatic_tech_allowed(Some(3),-1));
-        assert!(automatic_tech_allowed(None,5)); // still requires native Yes
-        assert!(!declared_tech_allowed(None,5)); // speculation fails closed
-        assert!(!declared_tech_allowed(Some(3),5));
-        assert!(declared_tech_allowed(Some(3),2));
-    }
-
-    #[test]
-    fn ap020_r5b_research_appointment_does_not_renew_same_type(){
-        let mut brain=AssistBrain::new(0xA207);
-        let a=InternedId::from_index(22);
-        let b=InternedId::from_index(23);
-        note_research_wait(&mut brain,a,100);
-        note_research_wait(&mut brain,a,800);
-        assert_eq!(brain.research_wait,Some((a,100+RESEARCH_WAIT_LIMIT)));
-        note_research_wait(&mut brain,b,850);
-        assert_eq!(brain.research_wait,Some((b,850+RESEARCH_WAIT_LIMIT)));
-    }
-
-    /// A placement click does not mean an object has appeared. The job must
-    /// keep its candidate while the native queue and 15-frame L2 dedupe run,
-    /// then move on only when the ready product is still present.
-    #[test]
-    fn site_job_waits_for_place_feedback_before_advancing() {
-        let mut job = SiteJob::default();
-        job.submitted((18, 22), 100);
-        assert!(matches!(job.phase, SitePhase::AwaitingPlacement { cell: (18, 22) }));
-        assert!(!job.ready(115));
-        assert_eq!(job.attempt, 0, "no candidate is skipped by a new frame");
-        assert!(job.ready(116));
-        job.advance(116);
-        assert_eq!(job.attempt, 1, "a tried location is not retried immediately");
-        assert!(matches!(job.phase, SitePhase::Search));
-    }
-
-    /// A full command budget or native admission failure means the cell was
-    /// never attempted. L2 tells the brain; only that exact queued cell may
-    /// be reset, not an older refusal after the mission changed target.
-    #[test]
-    fn l2_refusal_keeps_the_same_building_site() {
-        let ty = InternedId::from_index(22);
-        let mut brain = AssistBrain::new(0xA17);
-        brain.last_tick = 100;
-        let mut job = SiteJob::default();
-        job.submitted((18, 22), 100);
-        brain.site_jobs.insert(ty, job);
-        <AssistBrain as crate::sim::control::brain::Brain>::intents_refused(
-            &mut brain,
-            &[Intent::PlaceBuilding { type_id: ty, cell: (99, 99) }],
-        );
-        assert!(matches!(brain.site_jobs[&ty].phase, SitePhase::AwaitingPlacement { .. }),
-            "a stale refusal must not touch a newer mission");
-        <AssistBrain as crate::sim::control::brain::Brain>::intents_refused(
-            &mut brain,
-            &[Intent::PlaceBuilding { type_id: ty, cell: (18, 22) }],
-        );
-        let job = brain.site_jobs[&ty];
-        assert_eq!(job.attempt, 0, "the rejected location was not tried");
-        assert!(matches!(job.phase, SitePhase::Search));
-        assert!(!job.ready(115), "a budget rejection must not cause a storm");
-        assert!(job.ready(116));
-    }
-
-    /// Repeated Scatter requests cannot consume a whole match. The job keeps
-    /// one foundation while clearing, then chooses a different one if the
-    /// blocker has made no progress after the timeout. It never refunds the
-    /// finished product.
-    #[test]
-    fn site_job_clearing_has_a_bound_and_preserves_the_ready_product() {
-        let mut job = SiteJob::default();
-        job.clear((21, 24), 100);
-        assert!(!job.ready(129));
-        assert!(job.ready(130));
-        job.retried_clear(130);
-        assert!(matches!(job.phase, SitePhase::Clearing { cell: (21, 24), since: 100 }));
-        assert!(!job.ready(159));
-        job.advance(280);
-        assert_eq!(job.attempt, 1);
-        assert!(matches!(job.phase, SitePhase::Search));
-        job.no_space(300);
-        assert!(matches!(job.phase, SitePhase::WaitingForSpace));
-        assert!(!job.ready(449));
-        assert!(job.ready(450));
-    }
-
-    /// Moving a tank out of a foundation is a separate Forces operation.
-    /// Production-only never obtains permission to move any unit, even though
-    /// the building itself may be ready to place.
-    #[test]
-    fn production_only_site_clearing_never_scatter_orders_units() {
-        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(""))
-            .expect("synthetic rules");
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xC1EA);
-        let owner = sim.interner.intern("Americans");
-        let obs = Observation::new(&sim, owner).with_work_scope(true, false, false);
-        let mut out = Outbox::default();
-        scatter_blockers(&obs, &mut out, &[77, 78]);
-        assert!(out.orders.is_empty(), "site clearing cannot bypass Forces OFF");
-        assert!(out.intents.is_empty(), "clearing must not synthesize a house click");
-    }
-
-    /// Congestion or a temporarily absent build area must never destroy a
-    /// *completed and already-paid-for* structure. Without a construction
-    /// yard there are no candidate anchors at all, so this is a reliable
-    /// no-site regression without guessing about native placement geometry.
-    #[test]
-    fn a_finished_structure_without_any_site_waits_instead_of_cancelling() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        let plant = sim.interner.get("GAPOWR").expect("power plant type");
-        let mut brain = AssistBrain::new(0xA17);
-        brain.census.ready.push(plant);
-        let obs = Observation::new(&sim, owner);
-        let mut out = Outbox::default();
-        place_finished(&mut brain, &rules, &obs, &mut out);
-        assert!(out.intents.is_empty(),
-            "no room is a pause, never a refund or a new building");
-        assert!(!out.intents.iter().any(|intent| matches!(intent,
-            Intent::CancelProduction { .. }
-        )));
-        assert!(brain.site_jobs.get(&plant).is_some_and(|job| job.retry_at > obs.tick()),
-            "the completed plant is retained for a scheduled retry");
-        assert_eq!(brain.census.ready, vec![plant]);
-    }
-
-    #[test]
-    fn a_stalled_autoplay_wall_releases_its_native_strip_after_the_site_timeout() {
-        use crate::sim::command::{Command, CommandEnvelope};
-        use crate::sim::world::{FrameEffects, TickLane};
-
-        let rules = crate::rules::retail_ini_fixture::retail_rulesmd_rules().expect("retail rules");
-        let mut sim = crate::sim::arena_fixture::rival_arena_known(&rules, 0xA17);
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
-        let owner = sim.interner.intern("Americans");
-        sim.session_mut_for_test().set_current_house_for_test(Some(owner));
-        let type_id = sim.interner.get("GAWALL").expect("retail wall");
-        for (name, x) in [("GACNST", 8), ("GAPILE", 16)] {
-            sim.spawn_object(name, "Americans", x, 8, 255, &rules)
-                .expect("production prerequisite");
-        }
-        sim.houses.get_mut(&owner).unwrap().economy_mut().set_credits_for_test(1_000);
-        let frame = |sim: &mut Simulation, commands: &[CommandEnvelope]| {
-            let visits = sim.production().factories().strip_visits_for_test(owner);
-            sim.advance_app_frame(commands, &rules, 67, TickLane::Ordinary,
-                &mut FrameEffects::default().with_production_strip(&visits)).expect("native frame");
-        };
-        let queue = CommandEnvelope::new(owner, 1, Command::QueueProduction { type_id });
-        frame(&mut sim, &[queue]);
-
-        let mut brain = AssistBrain::new(0xA17);
-        brain.wall_build = Some(WallBuild { type_id, entity_id: None, ready_since: None, release_requested_at: None });
-        observe_wall_build(&mut brain, &Observation::new(&sim, owner));
-        assert!(brain.wall_build.as_ref().and_then(|wall| wall.entity_id).is_some());
-        for _ in 0..1_200 {
-            if Observation::new(&sim, owner).finished_product(ProductionCategory::Defense)
-                == Some(type_id)
-            {
-                break;
-            }
-            frame(&mut sim, &[]);
-        }
-        let obs = Observation::new(&sim, owner);
-        assert_eq!(obs.finished_product(ProductionCategory::Defense), Some(type_id));
-        let paid = obs.credits();
-        let ready_at = obs.tick();
-        brain.census.ready.push(type_id);
-        let mut out = Outbox::default();
-        place_finished(&mut brain, &rules, &obs, &mut out);
-        assert!(out.intents.is_empty());
-
-        sim.session_mut_for_test().set_tick_for_test(ready_at + WALL_SITE_TIMEOUT_FRAMES);
-        let obs = Observation::new(&sim, owner);
-        let mut manual = AssistBrain::new(0xA17);
-        manual.census.ready.push(type_id);
-        place_finished(&mut manual, &rules, &obs, &mut out);
-        assert!(out.intents.is_empty(), "a manually queued wall stays in the strip");
-        place_finished(&mut brain, &rules, &obs, &mut out);
-        assert_eq!(out.intents, vec![Intent::CancelProduction { type_id, all: false }]);
-        assert!(brain.wall_order_after > obs.tick());
-
-        let cancel = CommandEnvelope::new(owner, obs.tick() + 1, out.intents[0].clone().command());
-        frame(&mut sim, &[cancel]);
-        let obs = Observation::new(&sim, owner);
-        assert_eq!(obs.finished_product(ProductionCategory::Defense), None);
-        assert_eq!(obs.credits() - paid, obs.cost_of(&rules, rules.object("GAWALL").unwrap()));
-        observe_wall_build(&mut brain, &obs);
-        assert!(brain.wall_build.is_none(), "the observed native product left the leased strip");
-    }
-
-    /// The opening is the plant, then the barracks, then the income, then the
-    /// tech: power is what every other structure's `Prerequisite=` asks for, the
-    /// barracks is the cheaper production building and the one the engineer and
-    /// the dog come out of, and the tree is unlocked before a second line or a
-    /// second tower is bought.
-    /// The industrial plant is selected by `FactoryPlant=yes`, not by name, and
-    /// only for a house whose tree can reach it: `Prerequisite=NATECH,PROC` is
-    // the Soviet tree, so an American house has no answer and is not offered
-    // one.
-    #[test]
-    fn the_industrial_plant_is_chosen_by_its_factory_flag() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let soviet = sim.interner.intern("Russians");
-        // Spread out: each foundation has to fit, and a yard's is 3x3.
-        for (name, cell) in [
-            ("NACNST", (16u16, 16u16)),
-            ("NAREFN", (24, 16)),
-            ("NATECH", (16, 24)),
-        ] {
-            sim.spawn_object(name, "Russians", cell.0, cell.1, 255, &rules)
-                .unwrap_or_else(|| panic!("place {name}"));
-        }
-        let obs = Observation::new(&sim, soviet);
-        let (ty, _) = industrial_plant_building(&rules, &obs).expect("the plant is buildable");
-        assert_eq!(ty.id.as_str(), "NAINDP", "`FactoryPlant=yes` names it");
-        assert!(ty.factory_plant, "and the flag is what selected it");
-
-        let american = sim.interner.intern("Americans");
-        let obs = Observation::new(&sim, american);
-        assert!(
-            industrial_plant_building(&rules, &obs).is_none(),
-            "the Allied house cannot build the Soviet plant"
-        );
-    }
-
-    /// Each advanced structure is selected by the rules' own key, not by name,
-    /// and only for a house whose tree can reach it.
-    #[test]
-    fn the_advanced_structures_are_chosen_by_their_own_keys() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let soviet = sim.interner.intern("Russians");
-        // Spread out: each foundation has to fit, and a yard's is 3x3.
-        for (name, cell) in [
-            ("NACNST", (16u16, 16u16)),
-            ("NAREFN", (24, 16)),
-            ("NATECH", (16, 24)),
-        ] {
-            sim.spawn_object(name, "Russians", cell.0, cell.1, 255, &rules)
-                .unwrap_or_else(|| panic!("place {name}"));
-        }
-        let obs = Observation::new(&sim, soviet);
-        let (ty, _) = industrial_plant_building(&rules, &obs).expect("the plant is buildable");
-        assert_eq!(ty.id.as_str(), "NAINDP", "`FactoryPlant=yes` names it");
-        assert!(ty.factory_plant, "and the flag is what selected it");
-        let (ty, _) = cloning_vats_building(&rules, &obs).expect("the vats are buildable");
-        assert_eq!(ty.id.as_str(), "NACLON", "`Cloning=yes` names it");
-        assert!(ty.cloning, "and the flag is what selected it");
-        // The uplink's `Owner=` list names every house in the retail rules, so
-        // the Soviet house may build it too: the flag, not the faction, decides.
-        let (ty, _) = spy_satellite_building(&rules, &obs).expect("the uplink is buildable");
-        assert_eq!(ty.id.as_str(), "GASPYSAT", "`SpySat=yes` names it");
-        assert!(ty.spy_sat);
-
-        // An American house has neither tree and is offered neither.
-        let american = sim.interner.intern("Americans");
-        let obs = Observation::new(&sim, american);
-        assert!(
-            industrial_plant_building(&rules, &obs).is_none(),
-            "the Allied house cannot build the Soviet plant"
-        );
-        assert!(
-            cloning_vats_building(&rules, &obs).is_none(),
-            "and it cannot build the Yuri vats"
-        );
-    }
-
-    #[test]
-    fn a_towers_armament_comes_from_its_own_weapons() {
-        let Some((_sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        // The prism tower's `Primary=PrismShot` names `InvisibleHigh`, whose
-        // `AA=` is no: it is a ground weapon, and the reading has to say so.
-        let prism = rules.object("ATESLA").expect("the prism tower");
-        let prism = armament(&rules, prism);
-        assert!(prism.anti_ground, "the prism tower shoots ground");
-        assert!(!prism.anti_air, "and it does not shoot aircraft");
-        assert_eq!(prism.range, 8, "`Range=8` is eight cells");
-
-        // The patriot's `Primary=RedEye2` names `AAHeatSeeker`, whose `AA=` is
-        // yes: the anti-air tower the mix asks for.
-        let patriot = rules.object("NASAM").expect("the patriot");
-        let patriot = armament(&rules, patriot);
-        assert!(patriot.anti_air, "the patriot shoots aircraft");
-        assert!(!patriot.anti_ground, "and `AAHeatSeeker` is air-only");
-        assert_eq!(patriot.range, 12, "`Range=12` is twelve cells");
-    }
-
-    #[test]
-    fn the_opening_is_power_then_barracks_then_income_then_tech() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        sim.spawn_object("GACNST", "Americans", 16, 16, 255, &rules)
-            .expect("an Allied Construction Yard");
-        // `GAREFN` and `GAPILE` both want `Prerequisite=POWER,GACNST`
-        // (ini/rulesmd.ini:11731, :11692), so the plant is the first thing the
-        // list can answer at all.
-        let ty = {
-            let census = ledger(&rules, &sim, owner);
-            let obs = Observation::new(&sim, owner);
-            let budget = plan::budget(&rules, &obs, &census, None);
-            plan::answer(&rules, &obs, &census, &budget, None)
-                .expect("a base with nothing but a yard wants something")
-                .ty
-        };
-        assert!(
-            rules.build_power_types.iter().any(|name| name == &ty.id),
-            "the first structure is the plant: {}",
-            ty.id
-        );
-
-        sim.spawn_object("GAPOWR", "Americans", 20, 16, 255, &rules)
-            .expect("a power plant");
-        sim.houses
-            .get_mut(&owner)
-            .expect("the house")
-            .economy_mut()
-            .set_credits_for_test(5_000);
-
-        let census = ledger(&rules, &sim, owner);
-        let obs = Observation::new(&sim, owner);
-        let budget = plan::budget(&rules, &obs, &census, None);
-        let ty = plan::answer(&rules, &obs, &census, &budget, None)
-            .expect("a base with power wants the next thing")
-            .ty;
-        assert!(
-            rules.build_barracks_types.iter().any(|name| name == &ty.id),
-            "the first production building is the barracks: {}",
-            ty.id
-        );
-
-        // The barracks on the map: the income, because the production building
-        // now stands there.
-        sim.spawn_object("GAPILE", "Americans", 24, 24, 255, &rules)
-            .expect("a barracks");
-        let census = ledger(&rules, &sim, owner);
-        let obs = Observation::new(&sim, owner);
-        let budget = plan::budget(&rules, &obs, &census, None);
-        let ty = plan::answer(&rules, &obs, &census, &budget, None)
-            .expect("a base with soldiers wants the next thing")
-            .ty;
-        assert!(
-            rules.build_refinery_types.iter().any(|name| name == &ty.id),
-            "the bay comes before the war factory: {}",
-            ty.id
-        );
-
-        // With the opening in place and money in the wallet, the list answers
-        // the tech chain and not a tower: the war factory first, because the
-        // lab's own `Prerequisite=GAWEAP,RADAR,GACNST`, and then the aircraft
-        // plant that stands in for the radar.
-        sim.spawn_object("GAREFN", "Americans", 20, 20, 255, &rules)
-            .expect("a refinery");
-        let census = ledger(&rules, &sim, owner);
-        let obs = Observation::new(&sim, owner);
-        let budget = plan::budget(&rules, &obs, &census, None);
-        let chosen = plan::answer(&rules, &obs, &census, &budget, None)
-            .expect("an open tree is what the house buys next");
-        assert_eq!(
-            chosen.item,
-            plan::Item::Weapons,
-            "the war factory is the lab's own prerequisite"
-        );
-        assert!(
-            !base_defenses(&rules, &obs)
-                .iter()
-                .any(|name| name == &chosen.ty.id),
-            "not a tower: {}",
-            chosen.ty.id
-        );
-
-        sim.spawn_object("GAWEAP", "Americans", 28, 24, 255, &rules)
-            .expect("a war factory");
-        let census = ledger(&rules, &sim, owner);
-        let obs = Observation::new(&sim, owner);
-        let budget = plan::budget(&rules, &obs, &census, None);
-        let chosen = plan::answer(&rules, &obs, &census, &budget, None)
-            .expect("the aircraft plant is what the tree asks for next");
-        assert_eq!(chosen.item, plan::Item::Aircraft, "the tech stage");
-        assert_eq!(chosen.ty.id, "AMRADR", "the Americans' aircraft plant");
-    }
-
-    /// The ring is chosen by what a tower can shoot, not by what it costs.
-    ///
-    /// Measured defect, 1v29 (team 3): every `Defense` answer was `NASAM`, the
-    /// anti-air launcher, because the pick was `max_by_key(cost)` and the
-    /// launcher is the dearer of the two cheap Allied towers. Its missile is
-    /// `AG=no`, so the ring could not touch the ground, and the loss ledger is
-    /// 31 riflemen killed by `HTNK` and 20 objects by `NABNKR`. `[GAPILL]` is
-    /// the Allied tower that shoots ground.
-    #[test]
-    fn a_ground_tower_is_preferred_to_a_dearer_anti_air_one() {
-        let Some((mut sim, rules)) = arena(0xDEF1) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        // The yard and a barracks: `[GAPILL] Prerequisite=BARRACKS,GACNST` and
-        // `[NASAM]` the same list, so both are buildable and the choice is the
-        // pick's own.
-        sim.spawn_object("GACNST", "Americans", 12, 12, 255, &rules)
-            .expect("a construction yard");
-        sim.spawn_object("GAPILE", "Americans", 20, 20, 255, &rules)
-            .expect("a barracks");
-        let census = ledger(&rules, &sim, owner);
-        let obs = Observation::new(&sim, owner);
-        let (ty, _) = defense_building(&rules, &obs, &census).expect("a tower the house can build");
-        let armed = armament(&rules, ty);
-        assert!(
-            armed.anti_ground,
-            "the ring has to answer armour; {} only reaches the air \
-             (anti_air={}, range={})",
-            ty.id, armed.anti_air, armed.range
-        );
-    }
-
-    /// A structure the yard has finished and not yet put down is a structure the
-    /// house owns. Counting the map was how an opening bought two power plants:
-    /// the second was queued in the frames the first spent waiting for its cell.
-    #[test]
-    fn a_structure_waiting_for_a_cell_is_not_bought_again() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        sim.spawn_object("GACNST", "Americans", 16, 16, 255, &rules)
-            .expect("an Allied Construction Yard");
-        sim.houses
-            .get_mut(&owner)
-            .expect("the house")
-            .economy_mut()
-            .set_credits_for_test(5_000);
-
-        let mut brain = AssistBrain::new(0xA17);
-        brain.census = ledger(&rules, &sim, owner);
-        // The plant is built and standing in the yard, waiting for its cell.
-        let plant = sim.interner().get("GAPOWR").expect("the power plant type");
-        brain.census.lines[crate::sim::strategy::assist::census::LINE_BUILDING].ready = Some(plant);
-        let obs = Observation::new(&sim, owner);
-        let budget = plan::budget(&rules, &obs, &brain.census, None);
-        let mut out = Outbox::default();
-        spend(&mut brain, &rules, &obs, &budget, &mut out);
-
-        assert!(
-            !out.intents
-                .iter()
-                .any(|intent| matches!(intent, Intent::QueueProduction { .. })),
-            "the yard is holding a plant, not asking for a second: {:?}",
-            out.intents
-        );
-    }
-
-    #[test]
-    fn ap020_r2_blocked_refinery_yields_to_legal_barracks(){
-        let (mut sim,rules)=arena(0xA202).expect("retail fixture required");
-        let owner=sim.interner.intern("Americans");
-        for (name,x,y) in [("GACNST",8u16,8u16),("GAPOWR",16,8)]{
-            sim.spawn_object(name,"Americans",x,y,255,&rules).expect("opening core");
-        }
-        let obs=Observation::new(&sim,owner);
-        let census=ledger(&rules,&sim,owner);
-        let budget=Budget{free:10000,committed:0,income:Some(0)};
-        assert_eq!(next_building(&rules,&obs,&census,&budget,None).unwrap().item,Item::Refinery);
-        let blocked=|ty:&ObjectType,_:InternedId|!ty.resource_destination;
-        let next=next_building_for(&rules,&obs,&census,&budget,Some(2),|_|true,false,&blocked)
-            .expect("a blocked refinery must not hide a legal barracks");
-        assert_eq!(next.item,Item::Barracks);
-        assert_eq!(next.ty.factory_type(),Some(FactoryType::InfantryType));
-    }
-
-    #[test]
-    fn ap020_r2_captured_radar_provider_counts_even_without_named_preference(){
-        let (mut sim,rules)=arena(0xA203).expect("retail fixture required");
-        let owner=sim.interner.intern("Americans");
-        let provider=rules.prerequisite_list(Group::Radar).iter().find_map(|entry|{
-            let Prerequisite::Building(index)=*entry else{return None;};
-            rules.type_array_at(ObjectCategory::Building,index)
-        }).expect("a native RADAR prerequisite provider");
-        sim.spawn_object(&provider.id,"Americans",24,24,255,&rules).expect("captured provider");
-        let obs=Observation::new(&sim,owner);
-        let census=ledger(&rules,&sim,owner);
-        assert!(owned_core(&rules,&obs,&census,&[],Group::Radar)>0);
-    }
-
-    #[test]
-    fn ap020_r5b_restricted_optional_tree_yields_to_native_core(){
-        let (mut sim,rules)=arena(0xA208).expect("retail fixture required");
-        let owner=sim.interner.intern("Americans");
-        for (name,x,y) in [("GACNST",8u16,8u16),("GAPOWR",16,8)]{
-            sim.spawn_object(name,"Americans",x,y,255,&rules).expect("opening core");
-        }
-        let obs=Observation::new(&sim,owner);
-        let census=ledger(&rules,&sim,owner);
-        let budget=Budget{free:10000,committed:0,income:Some(0)};
-        let limited=|ty:&ObjectType,_:InternedId|!research_type(&rules,ty);
-        let chosen=next_building_for(&rules,&obs,&census,&budget,Some(6),|_|true,false,&limited)
-            .expect("legal economy must not wait for a prohibited lab");
-        assert_eq!(chosen.item,Item::Refinery);
-    }
-
-    /// Losing the *last* refinery is an emergency even when advanced tech and
-    /// barracks still stand. A passive defense tower cannot precede recovery.
-    #[test]
-    fn a_base_without_a_refinery_rebuilds_income_before_defenses() {
-        let Some((mut sim, rules)) = arena(0xB17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        for (name, rx, ry) in [
-            ("GACNST", 8u16, 8u16),
-            ("GAPOWR", 16, 8),
-            ("GAPILE", 8, 16),
-            ("GAWEAP", 16, 16),
-        ] {
-            sim.spawn_object(name, "Americans", rx, ry, 255, &rules)
-                .unwrap_or_else(|| panic!("spawn {name}"));
-        }
-        let census = ledger(&rules, &sim, owner);
-        assert_eq!(census.refineries, 0);
-        let obs = Observation::new(&sim, owner);
-        let budget = plan::budget(&rules, &obs, &census, Some(0));
-        let chosen = next_building(&rules, &obs, &census, &budget, None)
-            .expect("refinery can be rebuilt");
-        assert_eq!(chosen.item, Item::Refinery,
-            "income restoration must outrank a first turret");
-    }
-
-    /// A surviving refinery with no miner and no vehicle factory needs the
-    /// factory that makes miners *before* the normal tech or turret plan.
-    #[test]
-    fn zero_harvesters_without_a_war_factory_rebuilds_the_miner_line() {
-        let Some((mut sim, rules)) = arena(0xC17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        for (name, x, y) in [
-            ("GACNST", 8_u16, 8_u16),
-            ("GAPOWR", 16, 8),
-            ("GAREFN", 8, 16),
-        ] {
-            sim.spawn_object(name, "Americans", x, y, 255, &rules)
-                .unwrap_or_else(|| panic!("spawn {name}"));
-        }
-        let census = ledger(&rules, &sim, owner);
-        assert_eq!(census.harvesters, 0);
-        let obs = Observation::new(&sim, owner);
-        let budget = plan::budget(&rules, &obs, &census, Some(0));
-        let chosen = next_building(&rules, &obs, &census, &budget, None)
-            .expect("a war factory can restart the mine supply");
-        assert_eq!(chosen.item, Item::Weapons);
-    }
-
-    /// The tech buildings are not what the harvester reserve is holding money
-    /// back for.
-    ///
-    /// `earns_its_keep` knew only about power, income and the war factory, so a
-    /// house short of a harvester refused to buy the lab — and a house that
-    /// never buys the lab never gets the rest of the tree, which is how a match
-    /// ended with no lab and no aircraft either. The lab is income one step
-    /// removed: `[GAOREP] Prerequisite=GATECH,PROC,GACNST` is the oil derrick.
-    #[test]
-    fn the_tech_buildings_are_not_what_the_harvester_reserve_holds_money_for() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        let obs = Observation::new(&sim, owner);
-        for name in ["GATECH", "AMRADR"] {
-            let ty = obs
-                .type_id(name)
-                .and_then(|type_id| obs.object_type(&rules, type_id))
-                .unwrap_or_else(|| panic!("{name} is in the rules"));
-            assert!(
-                earns_its_keep(&rules, ty),
-                "{name} is not paid for out of the harvester reserve"
-            );
-        }
-    }
-
-    /// The aircraft plant comes from the rules, not from a name list: the only
-    /// two buildings with `Factory=AircraftType` in the retail rules are
-    /// `GAAIRC` and `AMRADR`, and which one a house may build is `CanBuild`'s
-    /// answer. A side with neither — the Soviets, whose "air headquarters" is
-    /// the `NARADR` radar tower with no production — gets no aircraft, because
-    /// the rules give it none.
-    #[test]
-    fn the_aircraft_plant_is_the_rules_aircraft_factory() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        for (name, cell) in [
-            ("GACNST", (8u16, 8u16)),
-            ("GAPOWR", (12, 8)),
-            // `[AMRADR] Prerequisite=GAREFN,GACNST`.
-            ("GAREFN", (16, 8)),
-        ] {
-            sim.spawn_object(name, "Americans", cell.0, cell.1, 255, &rules)
-                .unwrap_or_else(|| panic!("{name}"));
-        }
-        let census = ledger(&rules, &sim, owner);
-        let obs = Observation::new(&sim, owner);
-        let (plant, _) = line_factory(&rules, &obs, &census, ProductionCategory::Aircraft)
-            .expect("the Americans have an aircraft plant");
-        assert_eq!(plant.id, "AMRADR");
-        assert_eq!(plant.factory_type(), Some(FactoryType::AircraftType));
-
-        // Once it stands there is nothing more to build for that line.
-        sim.spawn_object("AMRADR", "Americans", (16u16, 16u16).0, 16, 255, &rules)
-            .expect("the plant");
-        let census = ledger(&rules, &sim, owner);
-        assert!(
-            line_factory(
-                &rules,
-                &Observation::new(&sim, owner),
-                &census,
-                ProductionCategory::Aircraft
-            )
-            .is_none(),
-            "the line's plant already stands"
-        );
-    }
-
-    /// Two refineries are the cap. A third bay is the dearest structure in the
-    /// game and pays only once the harvesters to fill it exist, so a house that
-    /// keeps buying them never gets an army.
-    #[test]
-    fn the_third_refinery_is_off_the_table() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        sim.spawn_object("GACNST", "Americans", 16, 16, 255, &rules)
-            .expect("a yard");
-        sim.spawn_object("GAPOWR", "Americans", 12, 16, 255, &rules)
-            .expect("a power plant");
-        for cell in [(20u16, 20u16), (24, 24)] {
-            sim.spawn_object("GAREFN", "Americans", cell.0, cell.1, 255, &rules)
-                .expect("a refinery");
-        }
-        let census = ledger(&rules, &sim, owner);
-        assert_eq!(census.refineries, 2, "two bays stand");
-        let obs = Observation::new(&sim, owner);
-        let budget = plan::budget(&rules, &obs, &census, None);
-        assert!(
-            plan::answer(&rules, &obs, &census, &budget, None).is_none_or(|chosen| !rules
-                .build_refinery_types
-                .iter()
-                .any(|name| name == &chosen.ty.id)),
-            "a third refinery is not what the base builds next"
-        );
-    }
-
-    /// One war factory is the target; the second is a surplus decision. A base
-    /// that buys two lines before it has an army has bought throughput nothing
-    /// is spending.
-    #[test]
-    fn the_second_war_factory_waits_for_a_surplus() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        sim.spawn_object("GACNST", "Americans", 16, 16, 255, &rules)
-            .expect("a yard");
-        sim.spawn_object("GAPOWR", "Americans", 12, 16, 255, &rules)
-            .expect("a power plant");
-        sim.spawn_object("GAREFN", "Americans", 20, 20, 255, &rules)
-            .expect("a refinery");
-        sim.spawn_object("GAPILE", "Americans", 24, 24, 255, &rules)
-            .expect("a barracks");
-        sim.spawn_object("GAWEAP", "Americans", 28, 28, 255, &rules)
-            .expect("a war factory");
-        sim.houses
-            .get_mut(&owner)
-            .expect("the house")
-            .economy_mut()
-            .set_credits_for_test(2_000);
-
-        let census = ledger(&rules, &sim, owner);
-        let obs = Observation::new(&sim, owner);
-        let budget = plan::budget(&rules, &obs, &census, None);
-        assert!(
-            plan::answer(&rules, &obs, &census, &budget, None).is_none_or(|chosen| !rules
-                .build_weapons_types
-                .iter()
-                .any(|name| name == &chosen.ty.id)),
-            "a poor house with one war factory does not start another"
-        );
-    }
-
-    /// A plant that is still building supplies its `Power=` scaled by the
-    /// health it has built, so the balance reads a brownout for as long as the
-    /// plant is being built. The base used to answer that with a second plant:
-    /// the opening became two plants and one refinery, which is a base that
-    /// paid for power it did not need.
-    #[test]
-    fn a_plant_that_is_building_is_the_plant_the_base_was_short_of() {
-        let Some((mut sim, rules)) = arena(0xA17) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        sim.spawn_object("GACNST", "Americans", 16, 16, 255, &rules)
-            .expect("a yard");
-        sim.spawn_object("GAREFN", "Americans", 20, 20, 255, &rules)
-            .expect("a refinery");
-
-        let mut census = ledger(&rules, &sim, owner);
-        let plant = sim.interner().get("GAPOWR").expect("the plant's id");
-        census.lines[crate::sim::strategy::assist::census::LINE_BUILDING].product = Some(plant);
-        let obs = Observation::new(&sim, owner);
-        assert!(
-            obs.power_balance() < 0,
-            "the plant on the line supplies nothing yet: {}",
-            obs.power_balance()
-        );
-        assert!(
-            !plan::power_short(&rules, &obs, &census),
-            "the plant it is building is the plant it was short of"
-        );
-    }
-
-    /// A structure the enemy destroyed is a structure the base buys again: the
-    /// list counts what *stands*, so a nuclear missile that takes the plant
-    /// leaves a house that answers `Power` on the next frame. This is the
-    /// whole of "it does not rebuild after a strike" — no plan step is
-    /// remembered past the object's own life.
-    #[test]
-    fn a_plant_that_was_destroyed_is_the_plant_the_base_buys_again() {
-        let Some((mut sim, rules)) = arena(0xB01) else {
-            return;
-        };
-        let owner = sim.interner.intern("Americans");
-        sim.spawn_object("GACNST", "Americans", 16, 16, 255, &rules)
-            .expect("a yard");
-        let census = ledger(&rules, &sim, owner);
-        let obs = Observation::new(&sim, owner);
-        let budget = plan::budget(&rules, &obs, &census, None);
-        let chosen = next_building(&rules, &obs, &census, &budget, None)
-            .expect("a base with no plant still has something to build");
-        assert_eq!(
-            chosen.item,
-            plan::Item::Power,
-            "the plant the base never had is the plant it buys"
-        );
-
-        // The same base with its plant standing: the step is answered.
-        sim.spawn_object("GAPOWR", "Americans", 24, 20, 255, &rules)
-            .expect("a plant");
-        let census = ledger(&rules, &sim, owner);
-        let obs = Observation::new(&sim, owner);
-        let budget = plan::budget(&rules, &obs, &census, None);
-        let chosen = next_building(&rules, &obs, &census, &budget, None);
-        assert!(
-            chosen.is_none_or(|chosen| chosen.item != plan::Item::Power),
-            "a plant that stands is not bought twice"
-        );
-    }
-
-    /// The country gate is the rules': the GI's Owner list names the Allied
-    /// countries and the conscript's names the Soviet ones, so an American
-    /// house does not own a conscript and a Russian house does not own a GI.
-    #[test]
-    fn a_house_does_not_own_the_other_side_s_units() {
-        let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules() else {
-            return;
-        };
-        let mut sim = crate::sim::world::Simulation::new();
-        let american = sim.interner.intern("Americans");
-        let russian = sim.interner.intern("Russians");
-        sim.houses
-            .register(crate::sim::house_state::HouseState::new(
-                american,
-                0,
-                Some(american),
-                true,
-                0,
-                10,
-            ));
-        sim.houses
-            .register(crate::sim::house_state::HouseState::new(
-                russian,
-                0,
-                Some(russian),
-                false,
-                0,
-                10,
-            ));
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
-        let gi = rules.object("E1").expect("the GI");
-        let cona = rules.object("CONA").expect("the conscript");
-
-        let obs = Observation::new(&sim, american);
-        assert_eq!(
-            obs.country().as_deref(),
-            Some("Americans"),
-            "the house has a country"
-        );
-        assert!(
-            house_owns(&rules, &obs, gi),
-            "the GI is the American house's own"
-        );
-        assert!(!house_owns(&rules, &obs, cona), "and the conscript is not");
-
-        let obs = Observation::new(&sim, russian);
-        assert!(
-            house_owns(&rules, &obs, cona),
-            "the conscript is the Russian house's own"
-        );
-        assert!(!house_owns(&rules, &obs, gi), "and the GI is not");
-    }
-    /// The building the plot step buys is the one the rules say grants a
-    /// strike, not a name list of ours: `[GAWEAT] SuperWeapon=
-    /// LightningStormSpecial` and `[NAMISL] SuperWeapon=NukeSpecial` are the
-    /// same answer through different keys, and a power plant grants nothing.
-    #[test]
-    fn a_superweapon_plot_grants_a_strike_and_a_power_plant_does_not() {
-        let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules() else {
-            return;
-        };
-        let weather = rules.object("GAWEAT").expect("the allied plot");
-        assert!(
-            grants_a_strike(&rules, weather),
-            "the weather controller is a strike"
-        );
-        let plant = rules.object("GAPOWR").expect("the plant");
-        assert!(!grants_a_strike(&rules, plant), "a power plant is not");
-        let lab = rules.object("GATECH").expect("the lab");
-        assert!(!grants_a_strike(&rules, lab), "and neither is the lab");
-    }
-}
+mod tests;
 
 #[cfg(all(test, tests_sim_p_s))]
 mod v17_national_defense_tests {

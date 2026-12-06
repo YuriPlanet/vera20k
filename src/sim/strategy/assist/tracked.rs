@@ -652,6 +652,16 @@ impl Tracker {
         self.primary.get(&unit).copied()
     }
 
+    /// The existing pause ledger is the only source of resume candidates.
+    /// Expose its size and IDs without creating a second ownership index.
+    pub(super) fn paused_count(&self) -> usize {
+        self.paused.len()
+    }
+
+    pub(super) fn paused_actors(&self) -> impl Iterator<Item = u64> + '_ {
+        self.paused.keys().copied()
+    }
+
     /// Only an interrupted goal whose tactical commitment has expired is a
     /// resume candidate. A managed routine always keeps exclusive ownership.
     pub(super) fn pending_resume(&self, now: u64, unit: u64) -> Option<(Goal, PausedMission)> {

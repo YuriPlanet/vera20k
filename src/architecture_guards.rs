@@ -522,6 +522,10 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // Cache bypass should be semantically identical; profiling
                 // does not choose a command. Verify with native A/B.
                 "sim/control/observation.rs",
+                // Opt-in ProductionTrace only emits read-only holder and
+                // command-boundary receipts. Its environment switch cannot
+                // change the native receiver result or saved/hashed state.
+                "sim/production/trace.rs",
             ],
         ),
         (

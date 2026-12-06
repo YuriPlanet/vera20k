@@ -342,7 +342,9 @@ pub(super) fn protect_base(brain: &mut AssistBrain, rules: &RuleSet,
         if !unit.traits.yard_maker || !unit.controllable() { return None; }
         let ty = obs.object_type(rules,unit.type_id)?;
         let yard = rules.object(ty.deploys_into.as_deref()?)?;
-        (brain.census.yards == 0 || super::build::foreign_yard(rules,obs,yard)).then_some(unit.cell)
+        (brain.census.yards == 0 || super::build::foreign_yard(rules,obs,yard)
+            ||(super::p3_asset_enabled()&&super::asset_recovery::recovering(brain,unit.entity_id)))
+            .then_some(unit.cell)
     }));
     let miners: Vec<_> = brain.census.units.iter().filter(|u| u.traits.harvester).map(|u| u.cell).collect();
     if sites.is_empty() && miners.is_empty() { return; }
@@ -929,6 +931,7 @@ pub(super) fn clear_mine_raids(brain:&mut AssistBrain,rules:&RuleSet,
                 || (cell_distance(e.cell,m.cell)<=10
                     && obs.engage(rules,e.entity_id,m.entity_id)==Engage::Ready))) {
             brain.mine_incidents.insert(e.entity_id,(miner.cell,now.saturating_add(600)));
+            brain.mining.note_raid(now,miner.cell);
         }
     }
     // Keep a sighted incident only while the threat remains in the mining

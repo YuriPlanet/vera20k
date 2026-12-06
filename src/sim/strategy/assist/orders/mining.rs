@@ -18,14 +18,137 @@ pub(in crate::sim::strategy::assist) struct Director {
     // At most one bounded shared navigation detour per expedition.
     detours: BTreeMap<u64,(Cell,u64)>,
     recovered: BTreeSet<u64>,
+    // Local economy hazard observations survive loss of sight; these
+    // coordinates never authorize attacks on an unseen actor.
+    raid_districts:BTreeMap<Cell,u64>,
+    raid_clear_samples:BTreeMap<Cell,(u64,u64)>,
+    raid_review_cursor:usize,
+    raid_dirty:bool,
+}
+
+const RAID_MEMORY_FRAMES:u64=3600;
+const RAID_DISTRICT_CAP:usize=256;
+const RAID_RADIUS:i32=8;
+const RAID_REVIEW_TERM:u64=30;
+const RAID_REVIEW_QUOTA:usize=8;
+const RAID_CLEAR_SPAN:u64=120;
+// At 256 districts, eight per 30 ticks gives a full sweep in 960 ticks.
+const RAID_CLEAR_MAX_GAP:u64=1200;
+
+/// Two separated positive observations, not passage of the old expiry.
+/// An unknown/hostile sample resets this witness; no continuity is inferred
+/// between two discrete observations.
+fn clear_witness(old:Option<(u64,u64)>,now:u64,clear:bool)->(Option<(u64,u64)>,bool){
+    if !clear{return (None,false);}
+    let first=old.filter(|(_,last)|now.saturating_sub(*last)<=RAID_CLEAR_MAX_GAP)
+        .map_or(now,|(first,_)|first);
+    (Some((first,now)),now.saturating_sub(first)>=RAID_CLEAR_SPAN)
 }
 
 impl Director {
+    pub(in crate::sim::strategy::assist) fn note_raid(&mut self,now:u64,at:Cell) {
+        if !super::super::p3_economy_enabled(){
+            self.raid_districts.retain(|_,end|now<*end);
+        }
+        // 4-cell bins prevent a moving miner from creating a row each step.
+        let district=(at.0/4*4+2,at.1/4*4+2);
+        let end=now.saturating_add(RAID_MEMORY_FRAMES);
+        let first=self.raid_districts.insert(district,end).is_none();
+        self.raid_clear_samples.remove(&district);
+        if first {
+            if super::super::p3_economy_enabled(){self.raid_dirty=true;}
+            log::info!("auto play: field_mine_district tick={now} district={district:?} until={end}");
+        }
+        if self.raid_districts.len()>RAID_DISTRICT_CAP {
+            if let Some(old)=self.raid_districts.iter().min_by_key(|(cell,end)|(**end,**cell))
+                .map(|(&cell,_)|cell) {
+                    self.raid_districts.remove(&old);
+                    self.raid_clear_samples.remove(&old);
+                    if super::super::p3_economy_enabled(){
+                        self.raid_dirty=true;
+                        log::info!("auto play: p3_mine_memory_evicted tick={now} district={old:?}");
+                    }
+                }
+        }
+    }
+
+    pub(in crate::sim::strategy::assist) fn raid_at(&self,at:Cell)->bool {
+        let r=(RAID_RADIUS+2) as u16;
+        self.raid_districts.range((at.0.saturating_sub(r),0)..=(at.0.saturating_add(r),u16::MAX))
+            .any(|(&cell,_)|cell_distance(cell,at)<=RAID_RADIUS+2)
+    }
+
+    pub(in crate::sim::strategy::assist) fn raid_leg(&self,from:Cell,to:Cell)->bool {
+        self.raid_districts.keys().all(|&at|
+            if cell_distance(at,from)<=RAID_RADIUS+2 {
+                cell_distance(at,to)>RAID_RADIUS+2
+            }else{
+                !super::super::tactics::path_enters_control_box(from,to,at,RAID_RADIUS+2)
+            })
+    }
+
     fn clear_journey(&mut self,id:u64) {
         self.journeys.remove(&id);
         self.detours.remove(&id);
         self.recovered.remove(&id);
     }
+}
+
+/// Reuse the existing ore-survey owner. Only currently visible coverage
+/// can clear a remembered district. A missing actor ID or elapsed lease
+/// is not evidence of safety. Scan a rotating bounded quota.
+pub(in crate::sim::strategy::assist) fn review_raid_districts(
+    brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>)->bool{
+    if !super::super::p3_economy_enabled()||obs.tick()%RAID_REVIEW_TERM!=0{return false;}
+    let now=obs.tick();
+    let mut state=std::mem::take(&mut brain.mining);
+    let mut districts:Vec<_>=state.raid_districts.keys().copied().collect();
+    let n=districts.len();
+    if n>0{
+        districts.rotate_left(state.raid_review_cursor%n);
+        state.raid_review_cursor=(state.raid_review_cursor+RAID_REVIEW_QUOTA)%n;
+        // Broad live weapon/control range, rather than assuming every
+        // attacker could only hit the miner at its old recorded position.
+        let threats:Vec<_>=obs.visible_enemy_entities().map(|e|{
+            let (reach,control)=obs.observed_weapon_ranges(rules,e.entity_id);
+            (e.cell,reach.max(control.unwrap_or(0)).max(8))
+        }).collect();
+        for district in districts.into_iter().take(RAID_REVIEW_QUOTA){
+            let radius=RAID_RADIUS+2;
+            let recently_raided=state.raid_districts.get(&district).is_some_and(|end|
+                now.saturating_sub(end.saturating_sub(RAID_MEMORY_FRAMES))<RAID_CLEAR_SPAN);
+            let threat=threats.iter().any(|(at,reach)|
+                cell_distance(*at,district)<=radius.saturating_add(*reach));
+            let mut seen=0usize;
+            let covered=!recently_raided&&!threat && (-radius..=radius).all(|dy|
+                (-radius..=radius).all(|dx|{
+                    let (Ok(x),Ok(y))=(u16::try_from(i32::from(district.0)+dx),
+                        u16::try_from(i32::from(district.1)+dy))else{return true;};
+                    if !obs.is_cell_in_playfield(x,y){return true;}
+                    seen+=1;
+                    obs.is_cell_visible(x,y)
+                }));
+            let (sample,reopen)=clear_witness(state.raid_clear_samples.get(&district).copied(),
+                now,covered&&seen>0);
+            if reopen{
+                state.raid_districts.remove(&district);
+                state.raid_clear_samples.remove(&district);
+                state.raid_dirty=true;
+                log::info!("auto play: p3_mine_district_reopened tick={now} district={district:?} cells={seen}");
+            }else if let Some(sample)=sample{
+                state.raid_clear_samples.insert(district,sample);
+            }else{
+                state.raid_clear_samples.remove(&district);
+            }
+        }
+        if now%600==0{
+            log::info!("auto play: p3_mine_quarantine tick={now} districts={} clear_candidates={}",
+                state.raid_districts.len(),state.raid_clear_samples.len());
+        }
+    }
+    let dirty=std::mem::take(&mut state.raid_dirty);
+    brain.mining=state;
+    dirty
 }
 
 /// Park without giving the native Harvest scanner permission to seek an
@@ -107,6 +230,9 @@ pub(in crate::sim::strategy::assist) fn harvester_safety(
 ) {
     let now = obs.tick();
     brain.miner_avoid_until.retain(|_,until| *until > now);
+    if !super::super::p3_economy_enabled(){
+        brain.mining.raid_districts.retain(|_,end|now<*end);
+    }
     if brain.census.refinery_cells.is_empty() {
         return;
     }
@@ -128,6 +254,12 @@ pub(in crate::sim::strategy::assist) fn harvester_safety(
         if !visible.iter().any(|(enemy_id,enemy_cell)| {
             miner_in_danger(rules, obs, *enemy_id, *enemy_cell, id, unit.cell)
         }) { continue; }
+        if ore_truck(rules,obs,unit) && visible.iter().any(|(enemy,at)|
+            miner_in_danger(rules,obs,*enemy,*at,id,unit.cell)
+                && (obs.attack_target(*enemy)==Some(id)
+                    ||obs.engage(rules,*enemy,id)==crate::sim::control::observation::Engage::Ready)) {
+            brain.mining.note_raid(now,unit.cell);
+        }
         let Some(ty) = obs.object_type(rules,unit.type_id) else { continue; };
         let enemy_cells: Vec<_> = visible.iter().map(|(_,cell)| *cell).collect();
         let seen:Vec<_>=obs.visible_enemy_entities().collect();
@@ -311,7 +443,8 @@ pub(in crate::sim::strategy::assist) fn harvesters(brain:&mut AssistBrain,rules:
         let native_field=dest.unwrap_or(from);
         let rejected=brain.mining.rejected.get(&id).is_some_and(|(bad,end)|
             now<*end && cell_distance(*bad,native_field)<=8);
-        let native_work=harvesting && (cargo>0 || !rejected) && (
+        let native_work=harvesting && (cargo>0 || !rejected)
+            && !brain.mining.raid_at(native_field) && (
             dest.is_some_and(|at|safe(brain,at) && haul(at)<=64)
             || dest.is_none() && safe(brain,from));
         if native_work {
@@ -429,8 +562,8 @@ pub(in crate::sim::strategy::assist) fn harvesters(brain:&mut AssistBrain,rules:
                 continue;
             }
         }
-        let current_safe=dest.is_none_or(|at|
-            mining_leg_safe(brain,obs,zone,from,at,&guns));
+        let current_safe=dest.map_or_else(||!brain.mining.raid_at(from),
+            |at|mining_leg_safe(brain,obs,zone,from,at,&guns));
         if harvesting && cargo>0 && current_safe {
             let entry=brain.mining.idle_since.entry(id).or_insert((from,now));
             if now.saturating_sub(entry.1)<900 {continue;}
@@ -515,7 +648,8 @@ pub(in crate::sim::strategy::assist) fn harvesters(brain:&mut AssistBrain,rules:
                 if !near {brain.mining.journeys.insert(id,(field,from,now));}
                 log::info!("auto play: stable_u1_miner_dispatch tick={now} actor={id} field={field:?} haul={} cargo={cargo}",haul(field));
             }
-        } else if !current_safe || !harvesting && dest.is_none() {
+        } else if !current_safe || (harvesting && brain.mining.raid_at(native_field))
+            || !harvesting && dest.is_none() {
             // If already parked in a safe lease, do not re-issue Stop or
             // renew the avoidance cooldown on every empty ore scan. A new
             // ore observation can still resume this miner on the next pass.
@@ -529,3 +663,38 @@ pub(in crate::sim::strategy::assist) fn harvesters(brain:&mut AssistBrain,rules:
     }
 }
 
+
+
+#[cfg(all(test,tests_sim_p_s))]
+mod field_feedback_tests {
+    use super::*;
+
+    #[test]
+    fn ap020_p3_mine_clear_requires_separated_positive_observations(){
+        let (a,open)=clear_witness(None,100,true);
+        assert!(!open);
+        let (b,open)=clear_witness(a,219,true);
+        assert!(!open);
+        assert!(clear_witness(b,220,true).1);
+        assert_eq!(clear_witness(b,220,false),(None,false));
+        assert!(!clear_witness(b,1500,true).1);
+        assert!(!clear_witness(None,10000,true).1);
+    }
+
+    #[test]
+    fn ap020_field_mine_district_survives_contact_loss_and_bounds_storage() {
+        let mut mining=Director::default();
+        mining.note_raid(100,(40,40));
+        assert!(mining.raid_at((48,40)));
+        assert!(!mining.raid_at((70,40)));
+        assert!(!mining.raid_leg((20,42),(65,42)));
+        assert!(mining.raid_leg((42,42),(25,42)));
+        assert!(!mining.raid_leg((48,42),(40,42)));
+        mining.raid_districts.retain(|_,end|3699<*end);
+        assert!(mining.raid_at((40,40)));
+        mining.raid_districts.retain(|_,end|3700<*end);
+        assert!(!mining.raid_at((40,40)));
+        for i in 0..1000u16 {mining.note_raid(4000,(i*4,12));}
+        assert_eq!(mining.raid_districts.len(),RAID_DISTRICT_CAP);
+    }
+}

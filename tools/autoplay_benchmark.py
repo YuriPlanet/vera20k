@@ -41,6 +41,106 @@ CONVERGENCE_FIELDS = ("economy_rest_entries", "economy_rest_samples", "front_def
 FACTORY_FIELDS = ("factory_handoff_samples", "factory_pending_peak", "factory_handoff_ends", "factory_handoff_live_ends", "factory_handoff_stalled", "factory_handoff_veto_reports", "expansion_risk_veto_reports")
 ASSAULT_FIELDS = ("assault_commits", "assault_ends", "assault_loss_aborts", "assault_progress_aborts", "front_guard_veto_reports", "front_guard_infantry_reports", "empty_fist_samples")
 ECONOMY_FIELDS = ("budget_samples", "budget_low_cash_samples", "native_spent_delta", "peak_committed_credits", "peak_investment_bank", "rest_proposal_samples")
+P3_FIELDS = ("p3_standoff_samples", "p3_standoff_peak_pairs", "psychic_escape_requests", "counter_commitment_reports")
+# Cumulative sampled peaks; these are decision counts, not successful missions.
+CONTINUITY_FIELDS = tuple("p3_" + k + "_peak" for k in (
+    "ordinary_retreat_wait", "resume_retreat_wait", "ordinary_native_wait",
+    "resume_native_wait", "resume_native_replan", "soft_fire_hold"))
+
+def continuity_diagnostics(text: str) -> dict:
+    rows = re.findall(
+        r"auto play: p3_continuity tick=\d+ ordinary_retreat_wait=(\d+) "
+        r"resume_retreat_wait=(\d+) ordinary_native_wait=(\d+) "
+        r"resume_native_wait=(\d+) resume_native_replan=(\d+) soft_fire_hold=(\d+)",
+        text)
+    return {k: max((int(row[i]) for row in rows), default=None)
+            for i,k in enumerate(CONTINUITY_FIELDS)}
+CORE_FIELDS = ("p3_core_repair_requests", "p3_core_repair_quoted",
+               "p3_core_counter_requests")
+
+def core_diagnostics(text: str) -> dict:
+    # Counts of requests, not native acceptance or survival.
+    observed = "auto play: p3_core_policy enabled=" in text
+    if not observed:
+        return dict.fromkeys(CORE_FIELDS)
+    quotes = [int(x) for x in re.findall(
+        r"auto play: p3_core_repair_request tick=\d+ asset=\d+ priority=\d+ hp_permille=\d+ quoted=(\d+) free=-?\d+", text)]
+    return dict(zip(CORE_FIELDS, (len(quotes), sum(quotes),
+        text.count("auto play: p3_core_counter_request tick="))))
+
+ASSET_FIELDS = ("p3_asset_pack_requests", "p3_asset_pack_observed",
+                "p3_asset_pack_unconfirmed", "p3_asset_home_arrivals",
+                "p3_asset_redeploy_observed", "p3_asset_captured_home_observed",
+                "p3_asset_redeploy_unconfirmed", "p3_asset_anchor_lost",
+                "p3_asset_scope_released", "p3_yard_deploy_observed")
+
+def asset_diagnostics(text: str) -> dict:
+    if "auto play: p3_asset_policy enabled=" not in text:
+        return dict.fromkeys(ASSET_FIELDS)
+    markers = ("stable_u11_pack_requested", "stable_u11_pack_observed",
+               "p3_asset_pack_unconfirmed", "p3_asset_home_arrived",
+               "p3_asset_redeploy_observed")
+    counts = [text.count("auto play: "+marker+" tick=") for marker in markers]
+    captured_home = len(re.findall(
+        r"auto play: p3_asset_redeploy_observed tick=\d+ source=\d+ maker=\d+ yard=\d+ mode=home captured=true\b", text))
+    counts.append(captured_home)
+    counts.extend(text.count("auto play: "+marker+" tick=") for marker in (
+        "p3_asset_redeploy_unconfirmed", "p3_asset_anchor_lost",
+        "p3_asset_scope_released", "p3_yard_deploy_observed"))
+    # Legacy pack request/observation markers exist in both arms. New
+    # strict deployment/arrival diagnostics are unavailable in the off arm,
+    # not evidence of zero successful native recoveries.
+    modes=set(re.findall(r"auto play: p3_asset_policy enabled=(true|false)\b",text))
+    if modes != {"true"}:
+        counts[2:]=[None]*(len(counts)-2)
+    return dict(zip(ASSET_FIELDS, counts))
+
+ENDGAME_FIELDS = ("p3_cross_region_samples", "p3_cross_region_distinct_targets",
+                  "p3_cross_funding_starts", "p3_cross_funding_samples",
+                  "p3_cross_purchase_requests")
+
+def endgame_diagnostics(text: str) -> dict:
+    modes = set(re.findall(r"auto play: p3_endgame_policy enabled=(true|false)\b", text))
+    if modes != {"true"}:
+        return dict.fromkeys(ENDGAME_FIELDS)
+    targets = re.findall(r"auto play: p3_cross_region tick=\d+ target=(\d+) ground=\d+ idle=\d+ age=\d+ yard_quote=\d+", text)
+    return dict(zip(ENDGAME_FIELDS, (len(targets), len(set(targets)),
+        text.count("auto play: p3_cross_funding_start tick="),
+        text.count("auto play: p3_cross_funding_yield tick="),
+        text.count("auto play: p3_cross_purchase tick="))))
+
+TRANSPORT_FIELDS = ("p3_ferry_transfer_proposals", "p3_ferry_transfer_admitted",
+                    "p3_ferry_transfer_rejected", "p3_ferry_transfer_unconfirmed",
+                    "p3_ferry_pickup_walk_requests", "p3_ferry_boarded",
+                    "p3_ferry_ifv_engineer_boarded", "p3_ferry_exit_unconfirmed",
+                    "p3_ferry_capture_handoffs", "p3_ferry_combat_handoffs")
+
+def transport_diagnostics(text: str) -> dict:
+    modes = set(re.findall(r"auto play: p3_transport_policy enabled=(true|false)\b", text))
+    if modes != {"true"}:
+        return dict.fromkeys(TRANSPORT_FIELDS)
+    receipts = re.findall(r"auto play: p3_ferry_transfer_settled tick=\d+ carrier=\d+ actor=\d+ target=\d+ admitted=(true|false)\b",text)
+    boarded = re.findall(r"auto play: p3_ferry_boarded tick=\d+ carrier=\d+ actor=\d+ target=\d+ capture=(true|false) gunner=(true|false)\b",text)
+    count=lambda marker:text.count("auto play: "+marker+" tick=")
+    return dict(zip(TRANSPORT_FIELDS, (count("p3_ferry_transfer_proposed"),
+        receipts.count("true"),receipts.count("false"),
+        count("p3_ferry_transfer_unconfirmed"),count("p3_ferry_pickup_walk"),
+        len(boarded),boarded.count(("true","true")),count("p3_ferry_exit_unconfirmed"),
+        count("p3_ferry_capture_handoff"),count("p3_ferry_combat_handoff"))))
+
+ECONOMY_FIELDS = ("p3_mine_district_reopens", "p3_mine_memory_evictions",
+                  "p3_mine_quarantine_samples", "p3_expansion_plot_samples",
+                  "p3_expansion_replans", "p3_expansion_deploy_requests")
+
+def economy_diagnostics(text: str) -> dict:
+    modes = set(re.findall(r"auto play: p3_economy_policy enabled=(true|false)\b", text))
+    if modes != {"true"}:
+        return dict.fromkeys(ECONOMY_FIELDS)
+    markers = ("p3_mine_district_reopened", "p3_mine_memory_evicted",
+               "p3_mine_quarantine", "p3_expansion_plot",
+               "p3_expansion_replan", "p3_expansion_deploy_requested")
+    return dict(zip(ECONOMY_FIELDS, (text.count("auto play: "+m+" tick=") for m in markers)))
+
 FEEDBACK_FIELDS = ("assault_feedback_reports", "assault_missing_owned", "assault_removed_value", "assault_damage_value", "assault_target_damage", "assault_max_retry_cooldown")
 BUDGET = re.compile(r"auto play: economy_budget tick=(\d+) cash=(-?\d+) spent=(-?\d+) committed=(\d+) bank=(\d+) proposed=(\d+) rest=(true|false)")
 FEEDBACK = re.compile(r"auto play: assault_feedback tick=\d+ target=\d+ missing_owned=(\d+) removed_value=(\d+) damage_value=(\d+) target_damage=(\d+) failures=(\d+) cooldown=(\d+) visible=(?:true|false)")
@@ -97,7 +197,14 @@ def diagnostics(text: str) -> dict:
     budgets = [(*map(int,row[:6]), row[6] == "true") for row in BUDGET.findall(text)]
     feedback = [tuple(map(int,row)) for row in FEEDBACK.findall(text)]
     feedback_observed = bool(feedback) or "auto play: combat_feedback tick=" in text
-    return dict(budget_samples=len(budgets) if budgets else None,
+    policy_observed = "auto play: p3_standoff_policy enabled=" in text
+    standoff = [int(v) for v in re.findall(r"auto play: p3_standoff_sample tick=\d+ eligible_pairs=(\d+)", text)]
+    return dict(**continuity_diagnostics(text), **core_diagnostics(text), **asset_diagnostics(text), **endgame_diagnostics(text), **transport_diagnostics(text), **economy_diagnostics(text),
+                p3_standoff_samples=len(standoff) if policy_observed else None,
+                p3_standoff_peak_pairs=max(standoff, default=0) if policy_observed else None,
+                psychic_escape_requests=text.count("auto play: stable_u20_psychic_escape tick=") if safety_observed or policy_observed else None,
+                counter_commitment_reports=text.count("auto play: u28_counter_commitment tick=") if safety_observed or policy_observed else None,
+                budget_samples=len(budgets) if budgets else None,
                 budget_low_cash_samples=sum(r[1]<1000 for r in budgets) if budgets else None,
                 native_spent_delta=budgets[-1][2]-budgets[0][2] if len(budgets)>1 and budgets[-1][2]>=budgets[0][2] else None,
                 peak_committed_credits=max((r[3] for r in budgets),default=None),
@@ -255,11 +362,116 @@ def load_manifest(path: Path, suite: str) -> tuple[dict, list[dict]]:
     return data, [by_seed[s] for s in seeds]
 
 
-def command(binary: Path, ra2: Path, case: dict, config: dict) -> list[str]:
-    return [str(binary), "--ra2-dir", str(ra2), "--map", case["map"],
+def command(binary: Path, ra2: Path, case: dict, config: dict,
+            ai_profile: str | None = None) -> list[str]:
+    cmd = [str(binary), "--ra2-dir", str(ra2), "--map", case["map"],
             "--country", case["local"], "--opponent", case["opponent"], "--seed", str(case["seed"]),
             *[x for key in ("ticks", "per_frame", "progress", "difficulty", "opponents", "credits", "units")
               for x in ("--" + key.replace("_", "-"), str(config[key]))]]
+    if ai_profile is not None:
+        if ai_profile not in ("original", "vera") or config["opponents"] != 1:
+            raise ValueError("explicit profile requires one opponent and original/vera")
+        cmd += ["--profile-receipt"]
+        if ai_profile == "original":
+            cmd += ["--original-ai", "1"]
+    return cmd
+
+
+def native_profile_receipt(text: str, ai_profile: str | None, policy: str | None,
+                           continuity: str | None = None, core: str | None = None,
+                           asset: str | None = None, endgame: str | None = None,
+                           transport: str | None = None, economy: str | None = None) -> dict:
+    profiles = re.findall(r"^autoplay-match: ai_profile house=\S+ human=false profile=(Original|Vera) difficulty=(\w+)", text, re.M)
+    hashes = re.findall(r"^autoplay-match: profile_rules rules_hash=([0-9a-fA-F]{16}) ", text, re.M)
+    modes = set(re.findall(r"auto play: p3_standoff_policy enabled=(true|false)\b", text))
+    actual = profiles[0][0].lower() if len(profiles) == 1 else None
+    mode = next(iter(modes)) if len(modes) == 1 else None
+    continuity_modes = set(re.findall(r"auto play: p3_continuity_policy enabled=(true|false)\b", text))
+    continuity_mode = next(iter(continuity_modes)) if len(continuity_modes) == 1 else None
+    core_modes = set(re.findall(r"auto play: p3_core_policy enabled=(true|false)\b", text))
+    core_mode = next(iter(core_modes)) if len(core_modes) == 1 else None
+    asset_modes = set(re.findall(r"auto play: p3_asset_policy enabled=(true|false)\b", text))
+    asset_mode = next(iter(asset_modes)) if len(asset_modes) == 1 else None
+    endgame_modes = set(re.findall(r"auto play: p3_endgame_policy enabled=(true|false)\b", text))
+    endgame_mode = next(iter(endgame_modes)) if len(endgame_modes) == 1 else None
+    transport_modes = set(re.findall(r"auto play: p3_transport_policy enabled=(true|false)\b", text))
+    transport_mode = next(iter(transport_modes)) if len(transport_modes) == 1 else None
+    economy_modes = set(re.findall(r"auto play: p3_economy_policy enabled=(true|false)\b", text))
+    economy_mode = next(iter(economy_modes)) if len(economy_modes) == 1 else None
+    return dict(p3_economy_observed=economy_mode,
+                p3_economy_verified=(economy_mode == {"0":"false","1":"true"}.get(economy))
+                                    if economy in ("0","1") else None,
+                p3_transport_observed=transport_mode,
+                p3_transport_verified=(transport_mode == {"0":"false","1":"true"}.get(transport))
+                                    if transport in ("0","1") else None,
+                p3_endgame_observed=endgame_mode,
+                p3_endgame_verified=(endgame_mode == {"0":"false","1":"true"}.get(endgame))
+                                    if endgame in ("0","1") else None,
+                p3_asset_observed=asset_mode,
+                p3_asset_verified=(asset_mode == {"0":"false","1":"true"}.get(asset))
+                                  if asset in ("0","1") else None,
+                p3_core_observed=core_mode,
+                p3_core_verified=(core_mode == {"0":"false","1":"true"}.get(core))
+                                 if core in ("0","1") else None,
+                p3_continuity_observed=continuity_mode,
+                p3_continuity_verified=(continuity_mode == {"0":"false","1":"true"}.get(continuity))
+                                       if continuity in ("0","1") else None,
+                ai_profile_requested=ai_profile, ai_profile_observed=actual,
+                profile_rules_hash=hashes[0] if len(hashes) == 1 else None,
+                profile_verified=(actual == ai_profile and profiles == [(ai_profile.title(), "Hard")]
+                                  and len(hashes) == 1) if ai_profile else None,
+                p3_policy_observed=mode,
+                p3_policy_verified=(mode == {"0": "false", "1": "true"}.get(policy))
+                                   if policy in ("0", "1") else None)
+
+
+def validate_pair_identity(old: dict, new: dict, *, p3_ab: bool = False,
+                           p3_continuity_ab: bool = False,
+                           p3_core_ab: bool = False,
+                           p3_asset_ab: bool = False,
+                           p3_endgame_ab: bool = False,
+                           p3_transport_ab: bool = False,
+                           p3_economy_ab: bool = False) -> None:
+    if sum((p3_ab, p3_continuity_ab, p3_core_ab, p3_asset_ab, p3_endgame_ab, p3_transport_ab, p3_economy_ab)) > 1:
+        raise ValueError("isolate one P3 policy per A/B")
+    for k in ("config", "retail_inputs", "jobs", "platform", "cpu_count", "runner_sha256"):
+        if old[k] != new[k]:
+            raise ValueError(f"comparison configuration mismatch: {k}")
+    if old.get("ai_profile") != new.get("ai_profile") or (old.get("original_ai") or "") != (new.get("original_ai") or ""):
+        raise ValueError("comparison configuration mismatch: opponent AI profile")
+    a, b = dict(old["performance_env"]), dict(new["performance_env"])
+    if p3_ab or p3_continuity_ab or p3_core_ab or p3_asset_ab or p3_endgame_ab or p3_transport_ab or p3_economy_ab:
+        if old.get("ai_profile") not in ("original", "vera") or old.get("binary_sha256") != new.get("binary_sha256") or not new.get("binary_sha256"):
+            raise ValueError("P3 A/B needs explicit same AI profile and identical binary hash")
+        key = ("AUTOPLAY_P3_ECONOMY" if p3_economy_ab else
+               "AUTOPLAY_P3_TRANSPORT" if p3_transport_ab else
+               "AUTOPLAY_P3_ENDGAME" if p3_endgame_ab else
+               "AUTOPLAY_P3_ASSET" if p3_asset_ab else
+               "AUTOPLAY_P3_CORE" if p3_core_ab else
+               "AUTOPLAY_P3_CONTINUITY" if p3_continuity_ab else "AUTOPLAY_P3_STANDOFF")
+        if (a.pop(key, None), b.pop(key, None)) != ("0", "1"):
+            raise ValueError("P3 A/B requires before=0 and after=1")
+        if p3_continuity_ab and a.get("AUTOPLAY_P3_STANDOFF") not in ("0","1"):
+            raise ValueError("continuity A/B requires explicit fixed standoff setting")
+        if p3_core_ab and any(a.get(k) not in ("0","1") for k in
+                              ("AUTOPLAY_P3_STANDOFF", "AUTOPLAY_P3_CONTINUITY")):
+            raise ValueError("core A/B requires explicit fixed standoff and continuity settings")
+        if p3_asset_ab and any(a.get(k) not in ("0","1") for k in
+                               ("AUTOPLAY_P3_STANDOFF", "AUTOPLAY_P3_CONTINUITY", "AUTOPLAY_P3_CORE")):
+            raise ValueError("asset A/B requires explicit fixed earlier P3 policies")
+        if p3_endgame_ab and any(a.get(k) not in ("0","1") for k in
+                                ("AUTOPLAY_P3_STANDOFF","AUTOPLAY_P3_CONTINUITY","AUTOPLAY_P3_CORE","AUTOPLAY_P3_ASSET")):
+            raise ValueError("endgame A/B requires explicit fixed earlier P3 policies")
+        if p3_transport_ab and any(a.get(k) not in ("0","1") for k in
+                                ("AUTOPLAY_P3_STANDOFF","AUTOPLAY_P3_CONTINUITY","AUTOPLAY_P3_CORE",
+                                 "AUTOPLAY_P3_ASSET","AUTOPLAY_P3_ENDGAME")):
+            raise ValueError("transport A/B requires explicit fixed earlier P3 policies")
+        if p3_economy_ab and any(a.get(k) not in ("0","1") for k in
+                                ("AUTOPLAY_P3_STANDOFF","AUTOPLAY_P3_CONTINUITY","AUTOPLAY_P3_CORE",
+                                 "AUTOPLAY_P3_ASSET","AUTOPLAY_P3_ENDGAME","AUTOPLAY_P3_TRANSPORT")):
+            raise ValueError("economy A/B requires explicit fixed earlier P3 policies")
+    if a != b:
+        raise ValueError("comparison configuration mismatch: performance_env")
 
 
 def classify(text: str, case: dict, config: dict, exit_code: int | None, timed_out: bool) -> dict:
@@ -285,7 +497,7 @@ def classify(text: str, case: dict, config: dict, exit_code: int | None, timed_o
 
 
 def run_case(binary: Path, ra2: Path, case: dict, config: dict, run_dir: Path,
-             run_id: str, stop: threading.Event) -> dict | None:
+             run_id: str, stop: threading.Event, ai_profile: str | None = None) -> dict | None:
     if stop.is_set():
         return None
     seed = case["seed"]
@@ -294,7 +506,14 @@ def run_case(binary: Path, ra2: Path, case: dict, config: dict, run_dir: Path,
     # Never overwrite evidence of an interrupted attempt.
     if log.exists():
         log = log.with_name(f"{seed}-{uuid.uuid4().hex[:8]}.log")
-    cmd = command(binary, ra2, case, config)
+    cmd = command(binary, ra2, case, config, ai_profile) if ai_profile else command(binary, ra2, case, config)
+    policy = os.environ.get("AUTOPLAY_P3_STANDOFF")
+    continuity = os.environ.get("AUTOPLAY_P3_CONTINUITY")
+    core = os.environ.get("AUTOPLAY_P3_CORE")
+    asset = os.environ.get("AUTOPLAY_P3_ASSET")
+    endgame = os.environ.get("AUTOPLAY_P3_ENDGAME")
+    transport = os.environ.get("AUTOPLAY_P3_TRANSPORT")
+    economy = os.environ.get("AUTOPLAY_P3_ECONOMY")
     started = time.monotonic()
     code, capped, error = None, False, None
     with log.open("wb") as f:
@@ -326,7 +545,13 @@ def run_case(binary: Path, ra2: Path, case: dict, config: dict, run_dir: Path,
         except OSError as exc:
             error = str(exc)
     seconds = time.monotonic() - started
-    row = classify(log.read_text(encoding="utf-8", errors="replace"), case, config, code, capped)
+    text = log.read_text(encoding="utf-8", errors="replace")
+    row = classify(text, case, config, code, capped)
+    row.update(native_profile_receipt(text, ai_profile, policy, continuity, core, asset, endgame, transport, economy))
+    if row["outcome"] in OUTCOMES[:4] and any(row[k] is False for k in (
+            "profile_verified", "p3_policy_verified", "p3_continuity_verified", "p3_core_verified", "p3_asset_verified", "p3_endgame_verified", "p3_transport_verified", "p3_economy_verified")):
+        row["outcome"] = "protocol_error"
+        row["error"] = "native AI profile or P3 policy receipt missing/mismatched"
     if error:
         row.update(outcome="launch_error", error=error)
     row.update({k: case[k] for k in ("seed", "map", "local", "opponent")},
@@ -373,7 +598,7 @@ def load_receipts(run_dir: Path, cases: list[dict], run_id: str) -> dict:
     return rows
 
 
-CSV_FIELDS = ("seed", "map", "local", "opponent", "outcome", "tick", "tick_source", "seconds", "exit_code", "opening_matches", "last_sample_tick", "own", "enemy", "credits", "power", "peak_pts", "last_yards", "negative_power_samples", "wall_warnings", "site_release_requests", "recovery_entries", "recovery_ready_exits", "recovery_timeout_exits", "wall_product_departures", *MOBILIZATION_FIELDS, *SAFETY_FIELDS, *READINESS_FIELDS, *CONVERGENCE_FIELDS, *FACTORY_FIELDS, *ASSAULT_FIELDS, *ECONOMY_FIELDS, *FEEDBACK_FIELDS, "run_id", "log", "log_sha256")
+CSV_FIELDS = ("seed", "map", "local", "opponent", "outcome", "tick", "tick_source", "seconds", "exit_code", "opening_matches", "last_sample_tick", "own", "enemy", "credits", "power", "peak_pts", "last_yards", "negative_power_samples", "wall_warnings", "site_release_requests", "recovery_entries", "recovery_ready_exits", "recovery_timeout_exits", "wall_product_departures", *MOBILIZATION_FIELDS, *SAFETY_FIELDS, *READINESS_FIELDS, *CONVERGENCE_FIELDS, *FACTORY_FIELDS, *ASSAULT_FIELDS, *ECONOMY_FIELDS, *FEEDBACK_FIELDS, *P3_FIELDS, *CONTINUITY_FIELDS, *CORE_FIELDS, *ASSET_FIELDS, *ENDGAME_FIELDS, *TRANSPORT_FIELDS, *ECONOMY_FIELDS, "p3_economy_observed", "p3_economy_verified", "p3_transport_observed", "p3_transport_verified", "p3_endgame_observed", "p3_endgame_verified", "p3_asset_observed", "p3_asset_verified", "p3_core_observed", "p3_core_verified", "p3_continuity_observed", "p3_continuity_verified", "ai_profile_requested", "ai_profile_observed", "profile_rules_hash", "profile_verified", "p3_policy_observed", "p3_policy_verified", "run_id", "log", "log_sha256")
 
 
 def export_csv(path: Path, rows: dict) -> None:
@@ -386,6 +611,12 @@ def export_csv(path: Path, rows: dict) -> None:
 
 def execute(args) -> int:
     data, cases = load_manifest(args.manifest, args.suite)
+    ai_profile = getattr(args, "ai_profile", None)
+    if ai_profile not in (None, "original", "vera"):
+        raise ValueError("invalid AI profile")
+    for key in ("AUTOPLAY_P3_STANDOFF", "AUTOPLAY_P3_CONTINUITY", "AUTOPLAY_P3_CORE", "AUTOPLAY_P3_ASSET", "AUTOPLAY_P3_ENDGAME", "AUTOPLAY_P3_TRANSPORT", "AUTOPLAY_P3_ECONOMY"):
+        if os.environ.get(key) not in (None, "0", "1"):
+            raise ValueError(f"{key} must be 0 or 1")
     stage = args.stage or args.suite
     _, stage_cases = load_manifest(args.manifest, stage)
     stage_seeds = {c["seed"] for c in stage_cases}
@@ -410,10 +641,19 @@ def execute(args) -> int:
         identity = dict(schema=1, manifest_sha256=sha(args.manifest), suite=args.suite,
                         label=args.label, binary=str(binary), binary_sha256=sha(binary),
                         ra2_dir=str(ra2), retail_inputs=input_fingerprint(ra2), jobs=args.jobs,
-                        config=data["config"], runner_sha256=sha(Path(__file__)),
+                        config=data["config"], ai_profile=ai_profile, runner_sha256=sha(Path(__file__)),
                         **source_provenance(args.source_dir.resolve()),
                         python=sys.version, platform=sys.platform, cpu_count=os.cpu_count(),
-                        performance_env={k: os.environ.get(k) for k in ("RAYON_NUM_THREADS", "VERA20K_IDLE_SLEEP")})
+                        performance_env={k: os.environ.get(k) for k in (
+                             "RAYON_NUM_THREADS", "VERA20K_IDLE_SLEEP", "AUTOPLAY_P3_STANDOFF", "AUTOPLAY_P3_CONTINUITY", "AUTOPLAY_P3_CORE", "AUTOPLAY_P3_ASSET", "AUTOPLAY_P3_ENDGAME", "AUTOPLAY_P3_TRANSPORT", "AUTOPLAY_P3_ECONOMY", "AUTOPLAY_TRACE",
+                             "AUTOPLAY_UCA", "AUTOPLAY_SBE", "AUTOPLAY_HONEST", "AUTOPLAY_BARRACKS_FIRST", "VERA20K_BRAIN",
+                             "AUTOPLAY_U13_CACHE", "AUTOPLAY_U13_PROFILE",
+                             "AUTOPLAY_P1_SHOT_CACHE", "AUTOPLAY_P1_PERIMETER_CACHE",
+                             "AUTOPLAY_P1_SPATIAL_RANGE", "AUTOPLAY_P1_ROUTE_MEMO",
+                             "AUTOPLAY_P1_PRODUCTION_TRACE", "AUTOPLAY_P1_TASK_RECEIPT",
+                             "AUTOPLAY_P1_ORDER_INDEX", "AUTOPLAY_P1_CAPABILITY_RECEIPT",
+                             "AUTOPLAY_P1_SUPPLY_CREDIT",
+                             "AUTOPLAY_P1_RESUME_INDEX", "AUTOPLAY_P1_MISSION_CONTINUITY", "AUTOPLAY_P2_KNOWN_ENEMY_RANGE", "AUTOPLAY_P2_TASK_TARGET_INDEX", "AUTOPLAY_P2_SQUAD_SELECTION", "AUTOPLAY_P2_FRONT_DISTANCE")})
         meta = run_dir / "run.json"
         if meta.exists():
             old = json.loads(meta.read_text(encoding="utf-8"))
@@ -433,7 +673,7 @@ def execute(args) -> int:
         stop = threading.Event()
         pool = ThreadPoolExecutor(max_workers=args.jobs)
         try:
-            futures = [pool.submit(run_case, binary, ra2, c, data["config"], run_dir, run_id, stop) for c in remaining]
+            futures = [pool.submit(run_case, binary, ra2, c, data["config"], run_dir, run_id, stop, ai_profile) for c in remaining]
             for future in as_completed(futures):
                 row = future.result()
                 if row is None:
@@ -475,11 +715,19 @@ def compare(args) -> int:
             raise ValueError("requested comparison suite is not contained in the run")
         return meta, load_receipts(path, target_cases, meta["run_id"])
     meta, after = read_run(args.run_dir)
+    p3_ab = getattr(args, "p3_ab", False)
+    p3_continuity_ab = getattr(args, "p3_continuity_ab", False)
+    p3_core_ab = getattr(args, "p3_core_ab", False)
+    p3_asset_ab = getattr(args, "p3_asset_ab", False)
+    p3_endgame_ab = getattr(args, "p3_endgame_ab", False)
+    p3_transport_ab = getattr(args, "p3_transport_ab", False)
+    p3_economy_ab = getattr(args, "p3_economy_ab", False)
+    if (p3_ab or p3_continuity_ab or p3_core_ab or p3_asset_ab or p3_endgame_ab or p3_transport_ab or p3_economy_ab) and not args.before:
+        raise ValueError("P3 A/B requires --before")
     if args.before:
         old, before = read_run(args.before)
-        for k in ("config", "retail_inputs", "jobs", "platform", "cpu_count", "runner_sha256", "performance_env"):
-            if old[k] != meta[k]:
-                raise ValueError(f"comparison configuration mismatch: {k}")
+        validate_pair_identity(old, meta, p3_ab=p3_ab, p3_continuity_ab=p3_continuity_ab,
+                               p3_core_ab=p3_core_ab, p3_asset_ab=p3_asset_ab, p3_endgame_ab=p3_endgame_ab, p3_transport_ab=p3_transport_ab, p3_economy_ab=p3_economy_ab)
         print("Same recorded configuration; confirm both runs used the same machine and engine controls.")
         if old["source_head"] != meta["source_head"]:
             print("WARNING: different Git HEADs; changes cannot be attributed to policy alone.")
@@ -498,7 +746,16 @@ def compare(args) -> int:
         elif a["outcome"] not in OUTCOMES[:4] or b["outcome"] not in OUTCOMES[:4]:
             errors.append(s)
         elif (not a["opening_matches"] or not b["opening_matches"]
-              or (args.before and a.get("launch_config") != b.get("launch_config"))):
+              or (args.before and a.get("launch_config") != b.get("launch_config"))
+              or ((p3_ab or p3_continuity_ab or p3_core_ab or p3_asset_ab or p3_endgame_ab or p3_transport_ab or p3_economy_ab) and (not all(row.get("profile_verified") is True and row.get("p3_policy_verified") is True for row in (a,b))
+                  or not a.get("profile_rules_hash") or a.get("profile_rules_hash") != b.get("profile_rules_hash")))
+              or ((p3_continuity_ab or p3_core_ab or p3_asset_ab or p3_endgame_ab or p3_transport_ab or p3_economy_ab) and not all(row.get("p3_continuity_verified") is True
+                                              for row in (a,b)))
+              or ((p3_core_ab or p3_asset_ab or p3_endgame_ab or p3_transport_ab or p3_economy_ab) and not all(row.get("p3_core_verified") is True for row in (a,b)))
+              or ((p3_asset_ab or p3_endgame_ab or p3_transport_ab or p3_economy_ab) and not all(row.get("p3_asset_verified") is True for row in (a,b)))
+              or ((p3_endgame_ab or p3_transport_ab or p3_economy_ab) and not all(row.get("p3_endgame_verified") is True for row in (a,b)))
+              or ((p3_transport_ab or p3_economy_ab) and not all(row.get("p3_transport_verified") is True for row in (a,b)))
+              or (p3_economy_ab and not all(row.get("p3_economy_verified") is True for row in (a,b)))):
             drift.append(s)
         else:
             # Enrich comparison copies rather than change historical manifest
@@ -568,6 +825,9 @@ def compare(args) -> int:
                     expansion_risk_veto_reports=total("expansion_risk_veto_reports"),
                     **{key: total(key) for key in (*ASSAULT_FIELDS,*FEEDBACK_FIELDS[:5],"budget_samples","budget_low_cash_samples","rest_proposal_samples")},
                     **{key: median(key) for key in ("native_spent_delta","peak_committed_credits","peak_investment_bank","assault_max_retry_cooldown")},
+                    **{key: total(key) for key in ("p3_standoff_samples", "psychic_escape_requests", "counter_commitment_reports")},
+                    median_p3_standoff_peak_pairs=median("p3_standoff_peak_pairs"),
+                    **{key: total(key) for key in (*CONTINUITY_FIELDS, *CORE_FIELDS, *ASSET_FIELDS, *ENDGAME_FIELDS, *TRANSPORT_FIELDS, *ECONOMY_FIELDS)},
                     median_observed_tick_rate=median("observed_tick_rate"),
                     losses_without_yard_sample=sum(r["outcome"] == "lost" and r.get("last_yards") == 0 for r in rows))
     print("paired diagnostics before:", diagnostic_summary([a for _, a, _ in valid]))
@@ -575,7 +835,7 @@ def compare(args) -> int:
     if args.output:
         fields = ("outcome", "tick", "tick_source", "seconds", "peak_pts", "last_yards",
                   "negative_power_samples", "wall_warnings", "site_release_requests",
-                  "wall_product_departures", "recovery_entries", "recovery_ready_exits", "recovery_timeout_exits", *MOBILIZATION_FIELDS, *SAFETY_FIELDS, *READINESS_FIELDS, *CONVERGENCE_FIELDS, *FACTORY_FIELDS, *ASSAULT_FIELDS, *ECONOMY_FIELDS, *FEEDBACK_FIELDS, "observed_tick_rate")
+                  "wall_product_departures", "recovery_entries", "recovery_ready_exits", "recovery_timeout_exits", *MOBILIZATION_FIELDS, *SAFETY_FIELDS, *READINESS_FIELDS, *CONVERGENCE_FIELDS, *FACTORY_FIELDS, *ASSAULT_FIELDS, *ECONOMY_FIELDS, *FEEDBACK_FIELDS, *P3_FIELDS, "observed_tick_rate")
         buf = io.StringIO(newline="")
         writer = csv.writer(buf)
         writer.writerow(["seed", "map", "local", "opponent", *[f"{side}_{key}" for side in ("before", "after") for key in fields]])
@@ -612,8 +872,17 @@ def main(argv=None):
             p.add_argument("--label", required=True, help="source/version description; no implicit build")
             p.add_argument("--source-dir", type=Path, default=ROOT, help="checkout from which the explicit binary was built")
             p.add_argument("--jobs", type=int, default=16)
+            p.add_argument("--ai-profile", choices=("original", "vera"), help="verify actual native opponent profile")
         else:
             p.add_argument("--before", type=Path, help="compare against another run directory rather than historical V41")
+            modes=p.add_mutually_exclusive_group()
+            modes.add_argument("--p3-ab", action="store_true", help="allow only P3 standoff policy 0->1 with the same binary and verified AI profile")
+            modes.add_argument("--p3-continuity-ab", action="store_true", help="allow only P3 continuity 0->1 with fixed standoff, same binary and verified AI profile")
+            modes.add_argument("--p3-core-ab", action="store_true", help="allow only P3 core 0->1 with fixed earlier P3 policies, same binary and verified AI profile")
+            modes.add_argument("--p3-asset-ab", action="store_true", help="allow only P3 asset 0->1 with fixed earlier P3 policies, same binary and verified AI profile")
+            modes.add_argument("--p3-endgame-ab", action="store_true", help="allow only P3 endgame 0->1 with fixed earlier P3 policies, same binary and verified AI profile")
+            modes.add_argument("--p3-transport-ab", action="store_true", help="allow only P3 transport 0->1 with fixed earlier P3 policies, same binary and verified AI profile")
+            modes.add_argument("--p3-economy-ab", action="store_true", help="allow only P3 economy 0->1 with fixed earlier P3 policies, same binary and verified AI profile")
             p.add_argument("--output", type=Path, help="write a detailed CSV of valid paired results")
     args = parser.parse_args(argv)
     try:

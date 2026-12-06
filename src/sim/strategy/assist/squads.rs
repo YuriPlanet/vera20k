@@ -259,6 +259,202 @@ impl Squad {
     }
 }
 
+// Conservative initial limits: avoid scratch allocation for small rosters
+// or a partial partition that would keep most of the candidates anyway.
+const RANK_MIN_ROWS: usize = 128;
+const RANK_MAX_ROWS: usize = 65_536;
+const RANK_DIGEST_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const RANK_DIGEST_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+#[derive(Debug,Default)]
+struct SelectionWork {
+    partial:bool,
+    candidate_rows:u64,
+    rank_evals:u64,
+    prefix_sorted:u64,
+    tail_sorted:u64,
+    tail_fallback:bool,
+}
+
+#[derive(Debug)]
+struct SelectionAudit {
+    regroups:u64,
+    defend_lists:u64,
+    harass_lists:u64,
+    partial_lists:u64,
+    full_lists:u64,
+    candidate_rows:u64,
+    rank_evals:u64,
+    prefix_sorted:u64,
+    tail_sorted:u64,
+    tail_fallbacks:u64,
+    member_rows:u64,
+    membership_digest:u64,
+}
+
+impl Default for SelectionAudit {
+    fn default()->Self {
+        Self{regroups:0,defend_lists:0,harass_lists:0,partial_lists:0,
+            full_lists:0,candidate_rows:0,rank_evals:0,prefix_sorted:0,
+            tail_sorted:0,tail_fallbacks:0,member_rows:0,
+            membership_digest:RANK_DIGEST_OFFSET}
+    }
+}
+
+impl SelectionAudit {
+    fn selection(&mut self,defend:bool,w:SelectionWork) {
+        if defend {self.defend_lists=self.defend_lists.saturating_add(1);}
+        else {self.harass_lists=self.harass_lists.saturating_add(1);}
+        if w.partial {self.partial_lists=self.partial_lists.saturating_add(1);}
+        else {self.full_lists=self.full_lists.saturating_add(1);}
+        self.candidate_rows=self.candidate_rows.saturating_add(w.candidate_rows);
+        self.rank_evals=self.rank_evals.saturating_add(w.rank_evals);
+        self.prefix_sorted=self.prefix_sorted.saturating_add(w.prefix_sorted);
+        self.tail_sorted=self.tail_sorted.saturating_add(w.tail_sorted);
+        self.tail_fallbacks=self.tail_fallbacks.saturating_add(u64::from(w.tail_fallback));
+    }
+
+    fn fold(&mut self,value:u64) {
+        for byte in value.to_le_bytes() {
+            self.membership_digest=(self.membership_digest^u64::from(byte))
+                .wrapping_mul(RANK_DIGEST_PRIME);
+        }
+    }
+
+    /// A rolling receipt of actual completed regroup outputs, not merely
+    /// squad sizes. This includes role, target/lock, quota, readiness and
+    /// every selected actor in stable BTreeSet order.
+    fn regroup(&mut self,tick:u64,squads:&[Squad]) {
+        self.regroups=self.regroups.saturating_add(1);
+        self.fold(tick);
+        self.fold(squads.len() as u64);
+        for squad in squads {
+            self.fold(match squad.role {Role::Defend=>0,Role::Scout=>1,
+                Role::Harass=>2,Role::Attack=>3});
+            self.fold(squad.want as u64);
+            self.fold(u64::from(squad.state==SquadState::Ready));
+            self.fold(u64::from(squad.target.is_some()));
+            self.fold(squad.target.unwrap_or(0));
+            self.fold(squad.lock_until);
+            self.fold(squad.members.len() as u64);
+            self.member_rows=self.member_rows.saturating_add(squad.members.len() as u64);
+            for &actor in &squad.members {self.fold(actor);}
+        }
+    }
+}
+
+fn within_home_ring(cell:(u16,u16),home:(u16,u16))->bool {
+    let dx=i64::from(cell.0)-i64::from(home.0);
+    let dy=i64::from(cell.1)-i64::from(home.1);
+    dx*dx+dy*dy<=24*24
+}
+
+fn partial_rank(mode:Option<bool>,n:usize,want:usize)->bool {
+    mode==Some(true) && (RANK_MIN_ROWS..=RANK_MAX_ROWS).contains(&n)
+        && want>0 && want<=n/4
+}
+
+/// Evaluate the old rank once per candidate. The original ordinal breaks
+/// exact-key ties just as stable sort_by_key did, including duplicate rows
+/// in artificial fixtures. No new target or eligibility rule is introduced.
+type Ranked<'a,K> = (K,usize,&'a Unit,bool);
+
+fn rank_prefix<K:Ord+Copy>(rows:&mut [Ranked<'_,K>],want:usize) {
+    let key=|r:&Ranked<'_,K>|(r.0,r.1);
+    if want<rows.len() {
+        rows.select_nth_unstable_by_key(want,key);
+    }
+    rows[..want].sort_unstable_by_key(key);
+}
+
+/// AA reserve is selected from the entire eligible list first, then the
+/// ordinary rank prefix fills the remaining unique-member quota. If duplicate
+/// actor IDs exhaust that prefix, finish from the ordered tail, exactly like
+/// the original loop. The tail never runs merely because an AA member is far
+/// down the ordinary ranking.
+fn defend_members<'a,K:Ord+Copy>(
+    mut nearest:Vec<&'a Unit>,want:usize,aa_want:usize,
+    mut rank:impl FnMut(&Unit)->K,eligible_aa:impl Fn(&Unit)->bool,mode:Option<bool>,
+)->(BTreeSet<u64>,SelectionWork) {
+    let n=nearest.len();
+    let mut work=SelectionWork{candidate_rows:n as u64,..Default::default()};
+    if !partial_rank(mode,n,want) {
+        if mode.is_none() {
+            nearest.sort_by_key(|unit|rank(*unit));
+        } else {
+            nearest.sort_by_key(|unit|{
+                work.rank_evals=work.rank_evals.saturating_add(1);rank(*unit)
+            });
+        }
+        work.prefix_sorted=n as u64;
+        let mut members:BTreeSet<u64>=nearest.iter().copied()
+            .filter(|u|eligible_aa(u)).take(aa_want).map(|u|u.entity_id).collect();
+        for unit in nearest {
+            if members.len()>=want {break;}
+            members.insert(unit.entity_id);
+        }
+        return (members,work);
+    }
+    work.partial=true;
+    work.rank_evals=n as u64;
+    let mut rows:Vec<_>=nearest.into_iter().enumerate().map(|(ordinal,unit)|
+        (rank(unit),ordinal,unit,aa_want>0&&eligible_aa(unit))).collect();
+    let mut members=BTreeSet::new();
+    let mut previous=None;
+    // At most two AA rows in production. Compare ordinals, not actor IDs:
+    // the old AA take() counted rows before deduplicating them.
+    for _ in 0..aa_want {
+        let best=rows.iter().filter(|r|r.3&&previous.is_none_or(|p|(r.0,r.1)>p))
+            .min_by_key(|r|(r.0,r.1));
+        let Some(best)=best else{break;};
+        previous=Some((best.0,best.1));
+        members.insert(best.2.entity_id);
+    }
+    let prefix=want.min(n);
+    rank_prefix(&mut rows,prefix);
+    work.prefix_sorted=prefix as u64;
+    for row in &rows[..prefix] {
+        if members.len()>=want {break;}
+        members.insert(row.2.entity_id);
+    }
+    if members.len()<want && prefix<n {
+        work.tail_fallback=true;
+        work.tail_sorted=(n-prefix) as u64;
+        rows[prefix..].sort_unstable_by_key(|r|(r.0,r.1));
+        for row in &rows[prefix..] {
+            if members.len()>=want {break;}
+            members.insert(row.2.entity_id);
+        }
+    }
+    (members,work)
+}
+
+fn harass_members<'a,K:Ord+Copy>(
+    mut nearest:Vec<&'a Unit>,want:usize,mut rank:impl FnMut(&Unit)->K,mode:Option<bool>,
+)->(BTreeSet<u64>,SelectionWork) {
+    let n=nearest.len();
+    let mut work=SelectionWork{candidate_rows:n as u64,..Default::default()};
+    if !partial_rank(mode,n,want) {
+        if mode.is_none() {
+            nearest.sort_by_key(|unit|rank(*unit));
+        } else {
+            nearest.sort_by_key(|unit|{
+                work.rank_evals=work.rank_evals.saturating_add(1);rank(*unit)
+            });
+        }
+        work.prefix_sorted=n as u64;
+        return (nearest.into_iter().take(want).map(|u|u.entity_id).collect(),work);
+    }
+    work.partial=true;
+    work.rank_evals=n as u64;
+    let mut rows:Vec<_>=nearest.into_iter().enumerate().map(|(ordinal,unit)|
+        (rank(unit),ordinal,unit,false)).collect();
+    let prefix=want.min(n);
+    rank_prefix(&mut rows,prefix);
+    work.prefix_sorted=prefix as u64;
+    (rows.into_iter().take(prefix).map(|r|r.2.entity_id).collect(),work)
+}
+
 /// Every team, and when the membership was last rebuilt.
 #[derive(Debug, Default)]
 pub(super) struct Squads {
@@ -271,6 +467,7 @@ pub(super) struct Squads {
     /// frame it appears; the same one is answered on the interval, so a raid
     /// that no unit can reach does not rebuild the whole army every frame.
     answered_raid: Option<u64>,
+    selection_audit:SelectionAudit,
 }
 
 impl Squads {
@@ -313,6 +510,12 @@ impl Squads {
 
     pub(super) fn regroup_profile(&mut self,tick:u64,census:&Census,
         multiple_houses:bool,profile:super::doctrine::TheaterProfile){
+        self.regroup_profile_with_mode(tick,census,multiple_houses,profile,
+            super::squad_selection_setting());
+    }
+
+    fn regroup_profile_with_mode(&mut self,tick:u64,census:&Census,
+        multiple_houses:bool,profile:super::doctrine::TheaterProfile,mode:Option<bool>){
         let raid = home_threat(census);
         let new_raid = raid
             .map(|(target, _)| target)
@@ -428,7 +631,7 @@ impl Squads {
         let borrowed: BTreeSet<_> = old_defend.intersection(&census.borrowed_defenders)
             .copied().collect();
         if want > 0 || !borrowed.is_empty() {
-            let mut nearest: Vec<&Unit> = census
+            let nearest: Vec<&Unit> = census
                 .units
                 .iter()
                 .filter(|unit| {
@@ -436,14 +639,14 @@ impl Squads {
                         && !census.detached.contains(&unit.entity_id)
                         && !taken.contains(&unit.entity_id)
                         && (raiders>0 || census.base_cell.is_some_and(|home|
-                            squared_distance(unit.cell,home)<=24*24))
+                            within_home_ring(unit.cell,home)))
                 })
                 .collect();
             // Infantry first, then distance, then id. Not by name: the ledger
             // knows which job each type answers, and the body a house rebuilds
             // fastest is the one the rules price lowest for the job. The
             // expensive answer is what the fist keeps.
-            nearest.sort_by_key(|unit| {
+            let rank=|unit:&Unit| {
                 let infantry = census
                     .facts(unit.type_id)
                     .is_some_and(|facts| facts.category == ObjectCategory::Infantry);
@@ -451,19 +654,15 @@ impl Squads {
                 (raid.is_none() && distance > 14 * 14,
                  raid.is_none() && !old_defend.contains(&unit.entity_id),
                  !infantry, distance, unit.entity_id)
-            });
+            };
             // Reserve one local AA body (two in a large garrison) inside the
             // existing defender quota. Do not recall the whole field army to
             // satisfy a paper reserve or steal another task's unit.
             let aa_want = if want >= 4 { 2 } else { usize::from(want >= 2) };
-            let mut members: BTreeSet<u64> = nearest.iter().copied()
-                .filter(|u| census.mobile_aa.contains(&u.entity_id)
-                    && census.base_cell.is_some_and(|home|squared_distance(u.cell,home)<=24*24))
-                .take(aa_want).map(|u|u.entity_id).collect();
-            for unit in nearest {
-                if members.len()>=want { break; }
-                members.insert(unit.entity_id);
-            }
+            let (mut members,work)=defend_members(nearest,want,aa_want,rank,
+                |u|census.mobile_aa.contains(&u.entity_id)
+                    &&census.base_cell.is_some_and(|home|within_home_ring(u.cell,home)),mode);
+            if mode.is_some(){self.selection_audit.selection(true,work);}
             let ready = members.len();
             members.extend(borrowed.iter().copied());
             taken.extend(members.iter().copied());
@@ -499,7 +698,7 @@ impl Squads {
         let harass_count = if multiple_houses || raiders > 0 { 0 }
             else { harass_allocation(main_total, main_taken) };
         if harass_count >= HARASS_MIN {
-            let mut nearest: Vec<&Unit> = census
+            let nearest: Vec<&Unit> = census
                 .units
                 .iter()
                 .filter(|unit| {
@@ -508,7 +707,8 @@ impl Squads {
                         && !taken.contains(&unit.entity_id)
                 })
                 .collect();
-            nearest.sort_by_key(|unit| {
+            let enemy=enemy_anchor(census);
+            let rank=|unit:&Unit| {
                 (
                     census.elites.contains(&unit.entity_id),
                     !old_harass.contains(&unit.entity_id),
@@ -516,15 +716,12 @@ impl Squads {
                     // mining raid better than slow, costly siege assets.
                     unit.slot != super::census::Slot::Vehicle,
                     std::cmp::Reverse(census.facts(unit.type_id).map_or(0, |ty| ty.speed)),
-                    squared_distance(unit.cell, enemy_anchor(census)),
+                    squared_distance(unit.cell, enemy),
                     unit.entity_id,
                 )
-            });
-            let members: BTreeSet<u64> = nearest
-                .into_iter()
-                .take(harass_count)
-                .map(|unit| unit.entity_id)
-                .collect();
+            };
+            let (members,work)=harass_members(nearest,harass_count,rank,mode);
+            if mode.is_some(){self.selection_audit.selection(false,work);}
             taken.extend(members.iter().copied());
             let state = if members.len() >= harass_count {
                 SquadState::Ready
@@ -567,6 +764,16 @@ impl Squads {
             want: ARMY_TO_ATTACK,
             state,
         });
+        if mode.is_some(){self.selection_audit.regroup(tick,&self.squads);}
+    }
+
+    pub(super) fn report_selection(&self,tick:u64) {
+        let Some(enabled)=super::squad_selection_setting() else{return;};
+        let a=&self.selection_audit;
+        log::info!("auto play: ap020_squad_selection tick={} enabled={} regroups={} defend_lists={} harass_lists={} partial_lists={} full_lists={} candidate_rows={} rank_evals={} prefix_sorted={} tail_sorted={} tail_fallbacks={} member_rows={} membership_digest={:016x}",
+            tick,enabled,a.regroups,a.defend_lists,a.harass_lists,a.partial_lists,
+            a.full_lists,a.candidate_rows,a.rank_evals,a.prefix_sorted,a.tail_sorted,
+            a.tail_fallbacks,a.member_rows,a.membership_digest);
     }
 
     /// A previously committed attack member may have disappeared from the
@@ -684,6 +891,101 @@ mod tests {
                 ..Default::default()
             },
         }
+    }
+
+    #[test]
+    fn ap020_p2_squad_selection_matches_full_regroup_and_aa_reserve() {
+        use super::super::doctrine::TheaterProfile::Duel;
+        let mut census=Census::default();
+        census.base_cell=Some((100,100));
+        census.yards=1;
+        census.refineries=1;
+        for actor in 1..=512u64 {
+            let mut u=unit(actor,(100+(actor%17) as u16,100+(actor%13) as u16));
+            if actor%7==0 {u.slot=super::super::census::Slot::Vehicle;}
+            if actor%43==0 {u.traits.scout=true;}
+            census.units.push(u);
+        }
+        census.mobile_aa.extend([511,512]);
+        census.elites.extend([11,12,13]);
+        census.detached.insert(500);
+        census.unavailable.extend([1,2]);
+        census.enemies.push(crate::sim::control::observation::EnemyEntity{
+            entity_id:9999,type_id:crate::sim::intern::InternedId::default(),cell:(200,200)
+        });
+        let mut off=Squads::new();
+        let mut on=Squads::new();
+        let equal=|off:&Squads,on:&Squads|{
+            assert_eq!(off.all().len(),on.all().len());
+            for (a,b) in off.all().iter().zip(on.all()) {
+                assert_eq!((a.role,&a.members,a.target,a.lock_until,a.want,a.state),
+                    (b.role,&b.members,b.target,b.lock_until,b.want,b.state));
+            }
+            assert_eq!(off.selection_audit.membership_digest,on.selection_audit.membership_digest);
+        };
+        off.regroup_profile_with_mode(0,&census,false,Duel,Some(false));
+        on.regroup_profile_with_mode(0,&census,false,Duel,Some(true));
+        equal(&off,&on);
+        assert!(on.squad(Role::Defend).unwrap().members.contains(&511));
+        assert!(on.squad(Role::Defend).unwrap().members.contains(&512));
+        assert_eq!(on.selection_audit.partial_lists,2);
+        let borrowed=*off.squad(Role::Defend).unwrap().members.iter().next().unwrap();
+        census.borrowed_defenders.insert(borrowed);
+        census.unavailable.insert(borrowed);
+        off.regroup_profile_with_mode(300,&census,false,Duel,Some(false));
+        on.regroup_profile_with_mode(300,&census,false,Duel,Some(true));
+        equal(&off,&on);
+        census.enemies.push(crate::sim::control::observation::EnemyEntity{
+            entity_id:10000,type_id:crate::sim::intern::InternedId::default(),cell:(101,101)
+        });
+        off.regroup_profile_with_mode(301,&census,true,Duel,Some(false));
+        on.regroup_profile_with_mode(301,&census,true,Duel,Some(true));
+        equal(&off,&on);
+        assert_eq!(on.selection_audit.regroups,3);
+        assert_eq!(off.selection_audit.partial_lists,0);
+        assert_eq!(on.selection_audit.member_rows,off.selection_audit.member_rows);
+    }
+
+    #[test]
+    fn ap020_p2_squad_selection_duplicate_rows_preserve_stable_take_and_fill() {
+        let mut units:Vec<_>=(0..12).map(|_|unit(1,(0,0))).collect();
+        units.extend((2..=150).map(|id|unit(id,(id as u16,1))));
+        let rank=|u:&Unit|(u.cell.0,u.entity_id);
+        let aa=|u:&Unit|u.cell.1==1 && u.entity_id>=140;
+        let (full,_)=defend_members(units.iter().collect(),5,2,rank,aa,Some(false));
+        let (part,w)=defend_members(units.iter().collect(),5,2,rank,aa,Some(true));
+        assert_eq!(part,full);
+        assert_eq!(part,BTreeSet::from([1,2,3,140,141]));
+        assert!(w.partial&&w.tail_fallback);
+        assert_eq!(w.prefix_sorted,5);
+        assert_eq!(w.tail_sorted,(units.len()-5) as u64);
+        assert_eq!(w.rank_evals,units.len() as u64);
+        let (full,_)=harass_members(units.iter().collect(),4,rank,Some(false));
+        let (part,w)=harass_members(units.iter().collect(),4,rank,Some(true));
+        assert_eq!(part,full);
+        assert_eq!(part,BTreeSet::from([1]));
+        assert!(w.partial&&!w.tail_fallback);
+    }
+
+    #[test]
+    fn ap020_p2_squad_selection_bounds_and_local_aa_distance() {
+        assert!(!partial_rank(None,200,4));
+        assert!(!partial_rank(Some(false),200,4));
+        assert!(!partial_rank(Some(true),127,4));
+        assert!(partial_rank(Some(true),128,32));
+        assert!(!partial_rank(Some(true),128,33));
+        assert!(!partial_rank(Some(true),65537,4));
+        assert!(!partial_rank(Some(true),128,0));
+        assert!(within_home_ring((24,0),(0,0)));
+        assert!(!within_home_ring((24,1),(0,0)));
+        assert!(!within_home_ring((65535,65535),(0,0)));
+        let units:Vec<_>=(0..128).map(|id|unit(id,(id as u16,0))).collect();
+        let rank=|u:&Unit|(u.cell.0,u.entity_id);
+        let (a,_)=harass_members(units.iter().collect(),64,rank,Some(false));
+        let (b,w)=harass_members(units.iter().collect(),64,rank,Some(true));
+        assert_eq!(a,b);
+        assert!(!w.partial);
+        assert_eq!(w.prefix_sorted,128);
     }
 
     #[test]

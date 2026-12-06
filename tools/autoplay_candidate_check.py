@@ -23,9 +23,20 @@ FOCUSED = ["cargo", "test", "--locked", "-p", "vera20k-core", "--lib",
 ARCHITECTURE = ["cargo", "test", "--locked", "-p", "vera20k", "--lib",
                 "--features", "test-focus,tests-root"]
 REQUIRED_ARCHITECTURE = frozenset(['production_dependency_edges_match_frozen_ledger_inventory', 'production_scenario_mode_reads_stay_behind_admission', 'engine_platform_and_process_reads_have_pinned_files', 'engine_per_client_reads_have_pinned_callers', 'sim_names_no_upper_layer_root_even_in_tests', 'sim_ai_layers_depend_one_way'])
+# Explicit, reviewed inputs only: never serialize the entire process environment.
 POLICY_ENV = ("VERA20K_BRAIN", "AUTOPLAY_UCA", "AUTOPLAY_SBE", "AUTOPLAY_HONEST",
-              "AUTOPLAY_U13_CACHE", "AUTOPLAY_U13_PROFILE", "AUTOPLAY_INTELLIGENCE_SHADOW",
-              "AUTOPLAY_BARRACKS_FIRST", "RAYON_NUM_THREADS", "VERA20K_IDLE_SLEEP",
+              "AUTOPLAY_U13_CACHE", "AUTOPLAY_U13_PROFILE", "AUTOPLAY_P1_SHOT_CACHE",
+              "AUTOPLAY_P1_PERIMETER_CACHE", "AUTOPLAY_P1_SPATIAL_RANGE",
+              "AUTOPLAY_P1_ROUTE_MEMO", "AUTOPLAY_P1_PRODUCTION_TRACE",
+              "AUTOPLAY_P1_TASK_RECEIPT", "AUTOPLAY_P1_ORDER_INDEX",
+              "AUTOPLAY_P1_CAPABILITY_RECEIPT", "AUTOPLAY_P1_SUPPLY_CREDIT",
+    "AUTOPLAY_P1_RESUME_INDEX", "AUTOPLAY_P1_MISSION_CONTINUITY",
+              "AUTOPLAY_P2_KNOWN_ENEMY_RANGE", "AUTOPLAY_P2_TASK_TARGET_INDEX", "AUTOPLAY_P2_SQUAD_SELECTION", "AUTOPLAY_P2_FRONT_DISTANCE",
+              "AUTOPLAY_INTELLIGENCE_SHADOW", "AUTOPLAY_BARRACKS_FIRST",
+              "AUTOPLAY_P3_STANDOFF", "AUTOPLAY_P3_CONTINUITY", "AUTOPLAY_P3_CORE", "AUTOPLAY_P3_ASSET", "AUTOPLAY_P3_ENDGAME", "AUTOPLAY_P3_TRANSPORT", "AUTOPLAY_P3_ECONOMY", "AUTOPLAY_TRACE", "AUTOPLAY_TRACE_BUILD", "AUTOPLAY_TRACE_COMPOSITION",
+              "AUTOPLAY_TRACE_ORE", "AUTOPLAY_TRACE_PUSH", "AUTOPLAY_TRACE_REFUSE",
+              "AUTOPLAY_TRACE_SKIP", "AUTOPLAY_TRACE_SITE", "AUTOPLAY_V56_TRACE",
+              "VERA20K_TRACE", "RAYON_NUM_THREADS", "VERA20K_IDLE_SLEEP",
               "RUST_LOG", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS")
 RELEASE = ["cargo", "build", "--release", "--locked", "--no-default-features",
            "-p", "vera20k", "-p", "vera20k-core", "--bin", "vera20k", "--bin", "autoplay-match"]
@@ -222,6 +233,9 @@ def validate(root: Path, out: Path, plan: dict, *, release: bool,
         receipt["source_after"] = after
         if before != after:
             raise RuntimeError("source changed during validation; discard this result")
+        receipt["policy_environment_after"] = policy_environment()
+        if receipt["policy_environment"] != receipt["policy_environment_after"]:
+            raise RuntimeError("policy inputs changed during validation; discard this result")
         receipt["status"] = "passed_build_and_focused_tests" if profile else "passed_core_and_focused_tests"
         return 0
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.CalledProcessError) as exc:

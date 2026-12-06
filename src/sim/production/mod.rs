@@ -17,6 +17,7 @@ mod can_build;
 mod factory;
 mod factory_ai;
 mod factory_lifecycle;
+pub(crate) mod trace;
 mod live_rules;
 mod production_placement;
 mod production_queue;

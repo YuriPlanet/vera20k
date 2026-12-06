@@ -28,6 +28,159 @@ use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionId;
 use crate::sim::production::{ProductionCategory, category_for_object};
 
+// Use the same 16-cell bucket size as the other observation projections.
+// The small-roster and wide-query cutoffs are conservative engineering
+// defaults, not a measured crossover. An index is built only on demand.
+const KNOWN_BUCKET: u16 = 16;
+const KNOWN_MIN_ROWS: usize = 128;
+const KNOWN_MAX_ROWS: usize = 65_536;
+const KNOWN_MAX_COLUMNS: usize = 32;
+type KnownBucketRow = ((u16,u16),usize);
+
+#[derive(Debug,Default,Clone,Copy,PartialEq,Eq)]
+struct EnemyRangeAudit {
+    queries:u64, indexed:u64, scanned:u64, dense_fallback:u64,
+    builds:u64, built_rows:u64, candidate_checks:u64, matches:u64,
+}
+
+/// The exact existing knowledge roster, with a lazy positional projection.
+/// The row storage is private and only exposes immutable iteration; all
+/// mutation invalidates the index, including same-length replacement.
+#[derive(Debug,Default)]
+pub(super) struct KnownEnemies {
+    rows: Vec<EnemyEntity>,
+    index: std::sync::OnceLock<Vec<KnownBucketRow>>,
+    // The AssistBrain's decision is single-threaded. A mutex keeps this
+    // diagnostics-only field Sync; it is used only with an explicit setting.
+    audit: std::sync::Mutex<EnemyRangeAudit>,
+}
+
+impl std::ops::Deref for KnownEnemies {
+    type Target = [EnemyEntity];
+    fn deref(&self)->&Self::Target { &self.rows }
+}
+impl<'a> IntoIterator for &'a KnownEnemies {
+    type Item = &'a EnemyEntity;
+    type IntoIter = std::slice::Iter<'a,EnemyEntity>;
+    fn into_iter(self)->Self::IntoIter {self.rows.iter()}
+}
+
+impl KnownEnemies {
+    fn clear(&mut self) {
+        self.index.take();
+        self.rows.clear();
+    }
+
+    fn extend(&mut self, rows:impl IntoIterator<Item=EnemyEntity>) {
+        self.index.take();
+        self.rows.extend(rows);
+    }
+
+    pub(super) fn replace(&mut self, rows:Vec<EnemyEntity>) {
+        self.index.take();
+        self.rows=rows;
+    }
+
+    #[cfg(all(test,tests_sim_p_s))]
+    pub(super) fn push(&mut self,row:EnemyEntity) {
+        self.index.take();
+        self.rows.push(row);
+    }
+
+    /// Project only bucket positions and row ordinals, not another enemy
+    /// observation. Restore original ordinal order before invoking visitors.
+    /// This preserves duplicates and saturation/ordering semantics.
+    fn nearby(&self, cell:(u16,u16), radius:i32, reach:i64, enabled:bool,
+              mut visit:impl FnMut(&EnemyEntity)) -> EnemyRangeAudit {
+        let mut stats=EnemyRangeAudit{queries:1,..Default::default()};
+        let extent=radius.unsigned_abs().min(u32::from(u16::MAX)) as u16;
+        let x0=cell.0.saturating_sub(extent)/KNOWN_BUCKET;
+        let x1=cell.0.saturating_add(extent)/KNOWN_BUCKET;
+        let y0=cell.1.saturating_sub(extent)/KNOWN_BUCKET;
+        let y1=cell.1.saturating_add(extent)/KNOWN_BUCKET;
+        let columns=usize::from(x1-x0)+1;
+        let mut selection=None;
+        if enabled && (KNOWN_MIN_ROWS..=KNOWN_MAX_ROWS).contains(&self.rows.len())
+            && columns<=KNOWN_MAX_COLUMNS {
+            let index=self.index.get_or_init(|| {
+                stats.builds=1;
+                stats.built_rows=self.rows.len() as u64;
+                let mut rows:Vec<_>=self.rows.iter().enumerate().map(|(i,e)|
+                    ((e.cell.0/KNOWN_BUCKET,e.cell.1/KNOWN_BUCKET),i)).collect();
+                rows.sort_unstable();
+                rows
+            });
+            // Bound seeks and do not allocate a candidate vector for a
+            // crowded neighborhood. Exact lower/upper bounds on both axes.
+            let mut ranges=[(0usize,0usize);KNOWN_MAX_COLUMNS];
+            let mut count=0usize;
+            for (slot,x) in (x0..=x1).enumerate() {
+                let start=index.partition_point(|(key,_)|*key<(x,y0));
+                let end=index.partition_point(|(key,_)|*key<=(x,y1));
+                ranges[slot]=(start,end);
+                count=count.saturating_add(end-start);
+            }
+            if count<=self.rows.len()/2 {
+                let mut ordinals=Vec::with_capacity(count);
+                for &(start,end) in &ranges[..columns] {
+                    ordinals.extend(index[start..end].iter().map(|(_,i)|*i));
+                }
+                ordinals.sort_unstable();
+                selection=Some(ordinals);
+            } else {
+                stats.dense_fallback=1;
+            }
+        }
+        stats.indexed=u64::from(selection.is_some());
+        stats.scanned=u64::from(selection.is_none());
+        let mut inspect=|enemy:&EnemyEntity|{
+            stats.candidate_checks=stats.candidate_checks.saturating_add(1);
+            let dx=i64::from(enemy.cell.0)-i64::from(cell.0);
+            let dy=i64::from(enemy.cell.1)-i64::from(cell.1);
+            if dx*dx+dy*dy<=reach {
+                stats.matches=stats.matches.saturating_add(1);
+                visit(enemy);
+            }
+        };
+        if let Some(ordinals)=selection {
+            for i in ordinals {inspect(&self.rows[i]);}
+        } else {
+            for enemy in &self.rows {inspect(enemy);}
+        }
+        stats
+    }
+
+    fn query(&self,cell:(u16,u16),radius:i32,reach:i64,mut visit:impl FnMut(&EnemyEntity)) {
+        let Some(enabled)=super::known_enemy_range_setting() else {
+            // Normal off/default path: no index or diagnostic loop counters.
+            for enemy in &self.rows {
+                let dx=i64::from(enemy.cell.0)-i64::from(cell.0);
+                let dy=i64::from(enemy.cell.1)-i64::from(cell.1);
+                if dx*dx+dy*dy<=reach {visit(enemy);}
+            }
+            return;
+        };
+        let s=self.nearby(cell,radius,reach,enabled,visit);
+        {
+            let mut a=self.audit.lock().expect("known enemy audit");
+            a.queries=a.queries.saturating_add(s.queries);
+            a.indexed=a.indexed.saturating_add(s.indexed);
+            a.scanned=a.scanned.saturating_add(s.scanned);
+            a.dense_fallback=a.dense_fallback.saturating_add(s.dense_fallback);
+            a.builds=a.builds.saturating_add(s.builds);
+            a.built_rows=a.built_rows.saturating_add(s.built_rows);
+            a.candidate_checks=a.candidate_checks.saturating_add(s.candidate_checks);
+            a.matches=a.matches.saturating_add(s.matches);
+        }
+    }
+
+    pub(super) fn report(&self,tick:u64,enabled:bool) {
+        let a=self.audit.lock().expect("known enemy audit");
+        log::info!("auto play: ap020_known_enemy_range tick={} enabled={} queries={} indexed={} scanned={} dense_fallback={} builds={} built_rows={} candidate_checks={} matches={}",
+            tick,enabled,a.queries,a.indexed,a.scanned,a.dense_fallback,a.builds,a.built_rows,a.candidate_checks,a.matches);
+    }
+}
+
 /// The five pools a house's assets fall in, in the order [`Census::counts`]
 /// holds them. Naval units are `Vehicle` types carrying `Naval=`, so they are
 /// their own pool here rather than a second reading of the same category.
@@ -535,7 +688,7 @@ pub(super) struct Census {
     /// Existing guards on specialist leases retain their Defend membership.
     /// They are still unavailable to any fresh assignment.
     pub(super) borrowed_defenders: BTreeSet<u64>,
-    pub(super) enemies: Vec<EnemyEntity>,
+    pub(super) enemies: KnownEnemies,
     /// Visible enemy buildings that carry an offensive superweapon, and how many
     /// enemy houses that is spread across. Read as a pair: a count alone says
     /// nothing, because a mod decides how many houses there are.
@@ -594,6 +747,9 @@ pub(super) struct Census {
     pub(super) enemy_structures: usize,
     pub(super) harvesters: usize,
     pub(super) refineries: usize,
+    /// A proven non-mining rule set with a recurring owned income source
+    /// and positive measured income. Never counted as a bay or harvester.
+    pub(super) alternate_income: bool,
     /// Live bays, not captured construction yards: ore is counted against the
     /// ground that can unload it. Includes captured/multi-national refineries.
     pub(super) refinery_cells: Vec<(u16, u16)>,
@@ -623,6 +779,9 @@ pub(super) struct Census {
     /// How many of this house's fighting units can actually do each job: their
     /// weight in it clears [`ROLE_FLOOR`].
     pub(super) able: [u32; ROLES.len()],
+    /// Exact per-actor contributions to `able`, on audit sample ticks only.
+    /// Kept separate from all policy inputs; never refreshed from enemy truth.
+    pub(super) role_sample: Option<Vec<(u64, u8)>>,
     /// Controllable healthy ground bodies with an actual AA weapon.
     pub(super) mobile_aa: BTreeSet<u64>,
     pub(super) elites: BTreeSet<u64>,
@@ -761,6 +920,12 @@ impl Census {
 
     pub(super) fn refresh_with_enemy_list(&mut self,roles:&RoleTable,rules:&RuleSet,
         obs:&Observation<'_>,include_all_enemies:bool) {
+        self.refresh_inner(roles, rules, obs, include_all_enemies,
+            obs.tick() % 600 == 0 && super::capability_receipt_enabled());
+    }
+
+    fn refresh_inner(&mut self,roles:&RoleTable,rules:&RuleSet,
+        obs:&Observation<'_>,include_all_enemies:bool, sample_roles:bool) {
         self.counts = [0; 5];
         self.by_type.clear();
         self.lines = [Line::default(); 6];
@@ -782,6 +947,7 @@ impl Census {
         self.ready.clear();
         self.harvesters = 0;
         self.refineries = 0;
+        self.alternate_income = false;
         self.yards = 0;
         self.yard_makers = 0;
         self.fighters = 0;
@@ -790,6 +956,7 @@ impl Census {
         self.tiers = [[0; 3]; 5];
         self.threat = [0; ROLES.len()];
         self.able = [0; ROLES.len()];
+        self.role_sample = if sample_roles { Some(Vec::new()) } else { None };
         self.mobile_aa.clear();
         self.elites.clear();
         let mut aa_by_type = BTreeMap::new();
@@ -909,6 +1076,7 @@ impl Census {
                         && health_permille>=500 && !hand {
                         self.mobile_aa.insert(entity.entity_id);
                     }
+                    let mut sample_mask = 0u8;
                     for role in ROLES {
                         let covers = if ty.gunner && role == Role::AntiAir {
                             aa>=8
@@ -918,7 +1086,13 @@ impl Census {
                         } else { weights.get(role) >= ROLE_FLOOR };
                         if covers {
                             self.able[role.index()] += 1;
+                            if self.role_sample.is_some() {
+                                sample_mask |= 1u8 << role.index();
+                            }
                         }
+                    }
+                    if let Some(sample) = &mut self.role_sample {
+                        sample.push((entity.entity_id, sample_mask));
                     }
                 }
             }
@@ -1155,15 +1329,10 @@ impl Census {
     /// not the same fight. Kept here rather than in `advance` so the ledger's
     /// enemy list has one reader for "near".
     pub(super) fn enemies_near(&self, cell: (u16, u16), radius: i32) -> usize {
-        let reach = i64::from(radius).saturating_mul(i64::from(radius));
-        self.enemies
-            .iter()
-            .filter(|enemy| {
-                let dx = i64::from(enemy.cell.0) - i64::from(cell.0);
-                let dy = i64::from(enemy.cell.1) - i64::from(cell.1);
-                dx * dx + dy * dy <= reach
-            })
-            .count()
+        let reach=i64::from(radius).saturating_mul(i64::from(radius));
+        let mut count=0usize;
+        self.enemies.query(cell,radius,reach,|_|count+=1);
+        count
     }
 
     /// What the enemy has within `radius` cells of `cell`, in hit points: the
@@ -1180,28 +1349,19 @@ impl Census {
         cell: (u16, u16),
         radius: i32,
     ) -> i32 {
-        let reach = radius.saturating_mul(radius);
-        self.enemies
-            .iter()
-            .filter(|enemy| {
-                let dx = i32::from(enemy.cell.0) - i32::from(cell.0);
-                let dy = i32::from(enemy.cell.1) - i32::from(cell.1);
-                dx * dx + dy * dy <= reach
-            })
-            .filter(|enemy| obs.is_cell_visible(enemy.cell.0, enemy.cell.1))
-            .filter_map(|enemy| {
-                let ty = obs.object_type(rules, enemy.type_id)?;
-                // A blackout tower is still a building to capture or destroy,
-                // but it is not live defensive fire when deciding whether a
-                // visible engagement is winnable.
-                if ty.is_base_defense
-                    && !obs.visible_enemy_building_operational(rules, enemy.entity_id)
-                { return None; }
-                Some(ty)
-            })
-            .fold(0i32, |total, ty| {
-                total.saturating_add(fight_points(ty, 1_000))
-            })
+        // Keep the old saturating i32 radius-square ceiling, but evaluate
+        // coordinate deltas in i64 so remote objects cannot overflow it.
+        let reach=i64::from(radius.saturating_mul(radius));
+        let mut total=0i32;
+        self.enemies.query(cell,radius,reach,|enemy|{
+            if !obs.is_cell_visible(enemy.cell.0,enemy.cell.1) {return;}
+            let Some(ty)=obs.object_type(rules,enemy.type_id) else{return;};
+            // A blackout tower remains a target, not live defensive fire.
+            if ty.is_base_defense
+                && !obs.visible_enemy_building_operational(rules,enemy.entity_id) {return;}
+            total=total.saturating_add(fight_points(ty,1_000));
+        });
+        total
     }
 
     /// The job gaps: what the enemy's field asks for, less what this house can
@@ -1280,6 +1440,102 @@ mod tests {
             &Observation::new(sim, owner),
         );
         census
+    }
+
+    fn range_row(id:u64,cell:(u16,u16))->EnemyEntity {
+        EnemyEntity{entity_id:id,type_id:InternedId::from_index(1),cell}
+    }
+
+    fn range_rows(roster:&KnownEnemies,cell:(u16,u16),radius:i32,reach:i64,enabled:bool)
+        -> (Vec<EnemyEntity>,EnemyRangeAudit) {
+        let mut rows=Vec::new();
+        let audit=roster.nearby(cell,radius,reach,enabled,|e|rows.push(*e));
+        (rows,audit)
+    }
+
+    #[test]
+    fn ap020_p2_known_enemy_range_preserves_exact_order_duplicates_and_build_lifetime() {
+        let mut roster=KnownEnemies::default();
+        let mut rows:Vec<_>=(0..512u64).map(|i|range_row(i,(400+(i%32) as u16*16,
+            400+(i/32) as u16*16))).collect();
+        rows.insert(3,range_row(999,(14,16)));
+        rows.insert(100,range_row(999,(14,16)));
+        rows.insert(200,range_row(3,(16,14)));
+        rows.push(range_row(5000,(19,19))); // square candidate, outside radius
+        roster.replace(rows);
+        let (expected,scan)=range_rows(&roster,(16,16),4,16,false);
+        let (actual,first)=range_rows(&roster,(16,16),4,16,true);
+        assert_eq!(expected,actual);
+        assert_eq!(actual.iter().map(|e|e.entity_id).collect::<Vec<_>>(),vec![999,999,3]);
+        assert_eq!((scan.candidate_checks,first.candidate_checks,first.indexed,first.builds),(516,4,1,1));
+        let (_,second)=range_rows(&roster,(16,16),-4,16,true);
+        assert_eq!(second.builds,0);
+        let mut replacement=roster.rows.clone();
+        replacement[3]=range_row(999,(600,600));
+        roster.replace(replacement);
+        let (actual,stats)=range_rows(&roster,(16,16),4,16,true);
+        assert_eq!(stats.builds,1);
+        assert_eq!(actual.iter().map(|e|e.entity_id).collect::<Vec<_>>(),vec![999,3]);
+        roster.clear();
+        assert_eq!(range_rows(&roster,(16,16),4,16,true).1.builds,0);
+    }
+
+    #[test]
+    fn ap020_p2_known_enemy_range_dense_small_wide_and_extreme_coordinates() {
+        let mut roster=KnownEnemies::default();
+        roster.replace(vec![range_row(1,(65535,65535)),range_row(2,(0,0))]);
+        let (rows,small)=range_rows(&roster,(0,0),4,16,true);
+        assert_eq!(rows,vec![range_row(2,(0,0))]);
+        assert_eq!((small.scanned,small.builds),(1,0));
+        let (rows,_)=range_rows(&roster,(0,0),i32::MIN,i64::from(i32::MAX),true);
+        assert_eq!(rows,vec![range_row(2,(0,0))]); // legacy capped reach, no overflow
+        let (rows,_)=range_rows(&roster,(0,0),i32::MIN,1i64<<62,true);
+        assert_eq!(rows.len(),2);
+        roster.replace((0..256).map(|i|range_row(i,(1,1))).collect());
+        let (rows,dense)=range_rows(&roster,(0,0),16,256,true);
+        assert_eq!(rows.len(),256);
+        assert_eq!((dense.scanned,dense.dense_fallback,dense.indexed),(1,1,0));
+        let (_,wide)=range_rows(&roster,(0,0),65535,65535i64*65535,true);
+        assert_eq!((wide.scanned,wide.indexed,wide.builds),(1,0,0));
+    }
+
+    #[test]
+    fn ap020_p1_capability_sample_matches_native_census_and_clears() {
+        use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_known};
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[VehicleTypes]\n0=TANK\n\
+             [TANK]\nStrength=300\nSpeed=5\nArmor=heavy\nPrimary=Gun\n\
+             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+             [Gun]\nDamage=30\nROF=20\nRange=6\nWarhead=Hit\nProjectile=Bullet\n\
+             [Bullet]\nAG=yes\nAA=no\nInviso=yes\n\
+             [Hit]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+        )).expect("capability fixture");
+        let mut sim = rival_arena_known(&rules, 0xCABA);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.interner.intern("Americans");
+        let a = sim.spawn_object("TANK","Americans",10,10,255,&rules).expect("tank a");
+        let b = sim.spawn_object("TANK","Americans",12,10,255,&rules).expect("tank b");
+        let obs = Observation::new(&sim, owner);
+        let roles = RoleTable::build(&rules);
+        let mut census = Census::default();
+        census.refresh_inner(&roles,&rules,&obs,false,true);
+        let records = census.role_sample.as_ref().expect("sample enabled");
+        assert_eq!(records.len(),2);
+        assert!(records.iter().any(|(id,_)| *id == a));
+        assert!(records.iter().any(|(id,_)| *id == b));
+        let mut reconstructed = [0u32;ROLES.len()];
+        for &(_,mask) in records {
+            for role in ROLES {
+                if mask & (1u8 << role.index()) != 0 { reconstructed[role.index()] += 1; }
+            }
+        }
+        let able = census.able;
+        assert!(able.iter().any(|&count| count > 0));
+        assert_eq!(reconstructed,able);
+        census.refresh_inner(&roles,&rules,&obs,false,false);
+        assert!(census.role_sample.is_none());
+        assert_eq!(census.able,able);
     }
 
     #[test]

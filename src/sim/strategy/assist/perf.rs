@@ -1,6 +1,6 @@
 //! Host-side diagnostics only. These clocks never decide a mission, change
 //! a cadence, or enter replay/simulation state. Disabled: no clock reads.
-use crate::sim::control::observation::{MemoStats,MEMO_COUNT,MEMO_NAMES,Observation};
+use crate::sim::control::observation::{MemoStats,MEMO_COUNT,MEMO_NAMES,Observation,ShotProjectionStats,PerimeterStats,SpatialRangeStats,RouteMemoStats};
 use crate::util::time::Instant;
 
 const PHASES:[&str;7]=["observation","strategy","production","specialists","tactical","fronts","final_review"];
@@ -51,6 +51,10 @@ pub(super) struct Meter {
     peak:u128,
     latency:[u64;11],
     queries:[MemoStats;MEMO_COUNT],
+    shots:ShotProjectionStats,
+    perimeter:PerimeterStats,
+    spatial:SpatialRangeStats,
+    route:RouteMemoStats,
     orders:u64,
     intents:u64,
 }
@@ -71,6 +75,10 @@ impl Meter {
             sum.misses=sum.misses.saturating_add(value.misses);
             sum.bypass=sum.bypass.saturating_add(value.bypass);
         }
+        self.shots.merge(obs.decision_shot_stats());
+        self.perimeter.merge(obs.decision_perimeter_stats());
+        self.spatial.merge(obs.decision_spatial_range_stats());
+        self.route.merge(obs.decision_route_memo_stats());
         self.orders=self.orders.saturating_add(orders as u64);
         self.intents=self.intents.saturating_add(intents as u64);
         if self.samples<PERIOD{return;}
@@ -86,6 +94,23 @@ impl Meter {
             format!("{name}={}/{}/{}",s.hits,s.misses,s.bypass)).collect();
         log::info!("auto play: stable_u13_cache tick={} hit/miss/capacity_bypass {}",
             obs.tick(),memo.join(" "));
+        log::info!("auto play: p1_shot_projection tick={} samples={} enabled={} full_queries={} target_queries={} projection_passes={} projected_rows={} index_builds={} indexed_rows={}",
+            obs.tick(),self.samples,obs.decision_shot_cache_enabled(),self.shots.full_queries,
+            self.shots.target_queries,self.shots.projection_passes,self.shots.projected_rows,
+            self.shots.index_builds,self.shots.indexed_rows);
+        log::info!("auto play: p1_perimeter_projection tick={} samples={} enabled={} queries={} hits={} scans={} bypasses={} offsets={} emitted_rows={} stores={} stored_rows={}",
+            obs.tick(),self.samples,obs.decision_perimeter_cache_enabled(),
+            self.perimeter.queries,self.perimeter.hits,self.perimeter.scans,
+            self.perimeter.bypasses,self.perimeter.offsets,self.perimeter.emitted_rows,
+            self.perimeter.stores,self.perimeter.stored_rows);
+        log::info!("auto play: p1_spatial_range tick={} samples={} enabled={} queries={} column_queries={} range_seeks={} bucket_entries={} selected_buckets={} candidate_rows={}",
+            obs.tick(),self.samples,obs.decision_spatial_range_enabled(),
+            self.spatial.queries,self.spatial.column_queries,self.spatial.range_seeks,
+            self.spatial.bucket_entries,self.spatial.selected_buckets,self.spatial.candidate_rows);
+        log::info!("auto play: p1_route_memo tick={} samples={} enabled={} searches={} queries={} evaluations={} hits={} allocations={} allocated_cells={}",
+            obs.tick(),self.samples,obs.decision_route_memo_enabled(),
+            self.route.searches,self.route.queries,self.route.evaluations,self.route.hits,
+            self.route.allocations,self.route.allocated_cells);
         *self=Self::default();
     }
 }

@@ -166,13 +166,41 @@ pub(super) fn controller_covering_path(
     }).min_by_key(|(id, cell, _)| (distance(from, *cell), *id))
 }
 
+/// A ready gun outside the controller's observed reach may fire from its
+/// present cell, even in the extra one-cell planning buffer. Native range,
+/// current sight and a modeled direct weapon are mandatory; no immunity
+/// or permission to advance into actual control range is inferred.
+fn standoff_distance(at:(u16,u16),target:(u16,u16),reach:i32)->bool {
+    reach>0 && distance(at,target)>reach
+}
+
+pub(super) fn ready_control_standoff(rules:&RuleSet,obs:&Observation<'_>,
+    actor:u64,target:u64,at:(u16,u16))->bool {
+    use crate::sim::control::observation::Engage;
+    let Some(target_at)=obs.observed_object_cell(target) else{return false;};
+    let Some(reach)=actor_control_reach(rules,obs,target) else{return false;};
+    if !standoff_distance(at,target_at,reach)
+        || !obs.visible_enemy_contains(target) || obs.visible_enemy_invulnerable(target)
+        || obs.visible_liberation_target(target).is_some()
+        || !obs.entity_type(rules,target).is_some_and(|ty|
+            ty.category!=crate::rules::object_type::ObjectCategory::Building)
+        || obs.out_of_ammo(actor) || obs.engage(rules,actor,target)!=Engage::Ready
+        || !obs.can_contribute_attack(rules,actor,target) {return false;}
+    let fire=obs.known_direct_counter_fire(rules,actor,target);
+    !fire.uncertain && fire.output90_milli>0
+        && fire.direct_reach_cells>reach
+}
+
 /// Walk a short distance away from the controller instead of charging into
 /// the same fire again. All candidates use native movement-zone connectivity.
 pub(super) fn evade_controller(
-    rules: &RuleSet, obs: &Observation<'_>, actor: u64,
+    brain:&super::AssistBrain,rules: &RuleSet, obs: &Observation<'_>, actor: u64,
     at: (u16,u16), threat: (u16,u16),
 ) -> Option<(u16,u16)> {
     let zone = obs.entity_type(rules, actor)?.movement_zone;
+    let visible:Vec<_>=obs.visible_enemy_entities().collect();
+    let mut guns=super::safety::envelopes(rules,obs,actor,&visible,true);
+    guns.extend(brain.safety.control_envelopes());
     let dx = (i32::from(at.0) - i32::from(threat.0)).signum();
     let dy = (i32::from(at.1) - i32::from(threat.1)).signum();
     // The nearest wall may block the direct escape. Try all eight directions
@@ -189,9 +217,11 @@ pub(super) fn evade_controller(
             ) else { continue; };
             let cell = (x, y);
             if distance(cell, threat) <= distance(at, threat)
+                || !obs.is_cell_in_playfield(x,y)
                 || !obs.is_ground_walkable(x, y)
                 || !obs.can_reach(zone, at, cell)
                 || controller_covering(rules, obs, cell).is_some()
+                || !super::safety::safe_leg(&guns,at,cell,true)
             { continue; }
             let alignment = (sx - dx).abs() + (sy - dy).abs();
             candidates.push((alignment, step, cell));
@@ -958,4 +988,18 @@ mod u7_trade_tests {
         assert!(!favourable_exchange(400,90,150_000,100_000));
         assert!(!favourable_exchange(0,90,0,0));
     }
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn ap020_field_controller_standoff_and_tower_escape_are_distinct() {
+    assert!(!standoff_distance((20,20),(25,20),5));
+    assert!(standoff_distance((19,20),(25,20),5));
+    assert!(!standoff_distance((19,20),(25,20),0));
+    let guns=[super::safety::Envelope{at:(25,20),reach:7},
+        super::safety::Envelope{at:(10,20),reach:4}];
+    // Both moves increase distance to the controller, but only one avoids
+    // the independent tower. No ordinary DPS forecast waives that gate.
+    assert!(!super::safety::safe_leg(&guns,(19,20),(10,20),true));
+    assert!(super::safety::safe_leg(&guns,(19,20),(13,10),true));
 }

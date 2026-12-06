@@ -40,7 +40,7 @@
 use crate::map::entities::EntityCategory;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use crate::sim::control::intent::Intent;
 use crate::sim::combat::fire_error::FireError;
 use crate::rules::combat_capability::{FireEstimate,WeaponMatch};
@@ -113,6 +113,18 @@ struct DecisionEntities {
     structures: OnceLock<Vec<EnemyEntity>>,
     visible_ids: OnceLock<BTreeSet<u64>>,
     visible_spatial: OnceLock<VisibleSpatialIndex>,
+    enable_spatial_range: bool,
+    enable_route_memo: bool,
+    route_memo_stats: Cell<RouteMemoStats>,
+    // Same immutable decision borrow as the entity projections. Neither
+    // projectile positions nor target identities are retained across frames.
+    shots: OnceLock<ShotSnapshot>,
+    shot_stats: Cell<ShotProjectionStats>,
+    disable_shot_cache: bool,
+    // An opt-in experiment, restricted to the same immutable think borrow.
+    enable_perimeter_cache: bool,
+    perimeter: PerimeterMemo,
+    perimeter_stats: Cell<PerimeterStats>,
     fire_estimates: Memo<(u64,u64),FireEstimate>,
     weapon_ranges: Memo<u64,(i32,Option<i32>)>,
     visible_weapon_bound:OnceLock<u16>,
@@ -136,6 +148,174 @@ struct DecisionEntities {
     rules_identity: Cell<Option<usize>>,
     disable_new: bool,
     profile: bool,
+}
+
+/// Optional counters for the existing think profiler. Counts describe work,
+/// not damage, visibility, or the number of new projectiles in the simulation.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ShotProjectionStats {
+    pub(crate) full_queries: u64,
+    pub(crate) target_queries: u64,
+    pub(crate) projection_passes: u64,
+    pub(crate) projected_rows: u64,
+    pub(crate) index_builds: u64,
+    pub(crate) indexed_rows: u64,
+}
+
+impl ShotProjectionStats {
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.full_queries = self.full_queries.saturating_add(other.full_queries);
+        self.target_queries = self.target_queries.saturating_add(other.target_queries);
+        self.projection_passes = self.projection_passes.saturating_add(other.projection_passes);
+        self.projected_rows = self.projected_rows.saturating_add(other.projected_rows);
+        self.index_builds = self.index_builds.saturating_add(other.index_builds);
+        self.indexed_rows = self.indexed_rows.saturating_add(other.indexed_rows);
+    }
+}
+
+/// One projection, in the native projectile iterator's order. The optional
+/// secondary index contains only (target, row position), not duplicate shots.
+/// Sorting by both fields preserves projectile order within each target.
+#[derive(Default)]
+struct ShotSnapshot {
+    rows: Vec<(u64, IncomingShot)>,
+    by_target: OnceLock<Vec<(u64, usize)>>,
+}
+
+impl ShotSnapshot {
+    fn incoming(&self, target: u64) -> impl Iterator<Item = IncomingShot> + '_ {
+        let index = self.by_target.get_or_init(|| {
+            let mut rows: Vec<_> = self.rows.iter().enumerate()
+                .map(|(position, (target, _))| (*target, position)).collect();
+            rows.sort_unstable();
+            rows
+        });
+        let start = index.partition_point(|&(id, _)| id < target);
+        let end = index.partition_point(|&(id, _)| id <= target);
+        index[start..end].iter().map(move |&(_, position)| self.rows[position].1)
+    }
+}
+
+fn shot_cache_disabled() -> bool {
+    static DISABLED: OnceLock<bool> = OnceLock::new();
+    *DISABLED.get_or_init(||
+        std::env::var("AUTOPLAY_P1_SHOT_CACHE").ok().as_deref() != Some("1"))
+}
+
+// Bounded by both keys and stored cell rows; an oversized MOD footprint
+// or a full cache falls back to an exact owned result without eviction.
+const PERIMETER_KEYS: usize = 512;
+const PERIMETER_CELLS: usize = 16_384;
+type PerimeterCell = (u16, u16);
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PerimeterStats {
+    pub(crate) queries: u64,
+    pub(crate) hits: u64,
+    pub(crate) scans: u64,
+    pub(crate) bypasses: u64,
+    pub(crate) offsets: u64,
+    pub(crate) emitted_rows: u64,
+    pub(crate) stores: u64,
+    pub(crate) stored_rows: u64,
+}
+
+impl PerimeterStats {
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.queries = self.queries.saturating_add(other.queries);
+        self.hits = self.hits.saturating_add(other.hits);
+        self.scans = self.scans.saturating_add(other.scans);
+        self.bypasses = self.bypasses.saturating_add(other.bypasses);
+        self.offsets = self.offsets.saturating_add(other.offsets);
+        self.emitted_rows = self.emitted_rows.saturating_add(other.emitted_rows);
+        self.stores = self.stores.saturating_add(other.stores);
+        self.stored_rows = self.stored_rows.saturating_add(other.stored_rows);
+    }
+}
+
+/// Return an owned fallback or shared immutable cells. The map borrow is
+/// released before any caller reads these rows or asks a nested question.
+pub(crate) enum PerimeterRows {
+    Owned(Vec<PerimeterCell>),
+    Shared(Arc<[PerimeterCell]>),
+}
+
+impl PerimeterRows {
+    pub(crate) fn as_slice(&self) -> &[PerimeterCell] {
+        match self { Self::Owned(rows) => rows, Self::Shared(rows) => rows }
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<PerimeterCell> {
+        match self { Self::Owned(rows) => rows, Self::Shared(rows) => rows.to_vec() }
+    }
+}
+
+#[derive(Default)]
+struct PerimeterMemo {
+    rows: RefCell<BTreeMap<u64, Arc<[PerimeterCell]>>>,
+    cells: Cell<usize>,
+}
+
+impl PerimeterMemo {
+    fn get(&self, target: u64) -> Option<Arc<[PerimeterCell]>> {
+        self.rows.borrow().get(&target).cloned()
+    }
+
+    // A failed store preserves every row, including order and duplicates.
+    fn store(&self, target: u64, rows: Vec<PerimeterCell>,
+        max_keys: usize, max_cells: usize) -> PerimeterRows {
+        let mut map = self.rows.borrow_mut();
+        if let Some(old) = map.get(&target) {
+            return PerimeterRows::Shared(Arc::clone(old));
+        }
+        if map.len() >= max_keys || rows.len() > max_cells.saturating_sub(self.cells.get()) {
+            return PerimeterRows::Owned(rows);
+        }
+        let next = self.cells.get() + rows.len();
+        let shared: Arc<[PerimeterCell]> = rows.into();
+        map.insert(target, Arc::clone(&shared));
+        self.cells.set(next);
+        PerimeterRows::Shared(shared)
+    }
+}
+
+fn perimeter_cache_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(||
+        std::env::var("AUTOPLAY_P1_PERIMETER_CACHE").ok().as_deref() == Some("1"))
+}
+
+/// Preserve the original dy-major, dx-minor iteration order, even at
+/// coordinate boundaries. The fast traversal skips the footprint interior
+/// as two side positions per interior row; it never skips a border cell.
+/// The second result counts loop positions visited (before coordinate and
+/// walkability filters), not native pathfinder calls.
+fn perimeter_geometry(origin: PerimeterCell, w: i32, h: i32, fast: bool,
+    mut admits: impl FnMut(PerimeterCell) -> bool) -> (Vec<PerimeterCell>, u64) {
+    let w = w.max(1);
+    let h = h.max(1);
+    let mut result = Vec::new();
+    let mut visit = |dx, dy| {
+        let (Ok(x), Ok(y)) = (
+            u16::try_from(i32::from(origin.0) + dx),
+            u16::try_from(i32::from(origin.1) + dy),
+        ) else { return; };
+        if admits((x, y)) { result.push((x, y)); }
+    };
+    for dy in -1..=h {
+        if fast && dy >= 0 && dy < h {
+            visit(-1, dy);
+            visit(w, dy);
+        } else {
+            for dx in -1..=w {
+                if dx >= 0 && dx < w && dy >= 0 && dy < h { continue; }
+                visit(dx, dy);
+            }
+        }
+    }
+    let (w, h) = (w as u64, h as u64);
+    let offsets = if fast { 2 * (w + h) + 4 } else { (w + 2) * (h + 2) };
+    (result, offsets)
 }
 
 /// Admission/estimate caches have finite memory; a full memo falls back
@@ -233,10 +413,84 @@ fn decision_rows<'a, T: Copy + 'a, I: Iterator<Item = T> + 'a>(
 // One spatial index of currently visible enemies. Strategic enumeration
 // continues to use the complete storage-ordered visible projection.
 const VISIBLE_BUCKET: u16 = 16;
+// Experimental cost guard: never issue an unbounded series of empty column
+// seeks. These are initial heuristics, not a measured universal optimum.
+const SPATIAL_MAX_COLUMNS: usize = 32;
+const SPATIAL_MIN_BUCKETS_PER_COLUMN: usize = 8;
+
+/// Experimental board-side duplicate/issued-actor indexes. Keep process
+/// reads at the existing observation configuration boundary.
+pub(super) fn order_index_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(||
+        std::env::var("AUTOPLAY_P1_ORDER_INDEX").ok().as_deref() == Some("1"))
+}
+
+fn route_memo_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(||
+        std::env::var("AUTOPLAY_P1_ROUTE_MEMO").ok().as_deref() == Some("1"))
+}
+
+/// Local recovery-search work only; allocated_cells is cumulative bytes of
+/// the u8 memo payload, not allocator overhead or peak process memory.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RouteMemoStats {
+    pub(crate) searches: u64,
+    pub(crate) queries: u64,
+    pub(crate) evaluations: u64,
+    pub(crate) hits: u64,
+    pub(crate) allocations: u64,
+    pub(crate) allocated_cells: u64,
+}
+
+impl RouteMemoStats {
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.searches = self.searches.saturating_add(other.searches);
+        self.queries = self.queries.saturating_add(other.queries);
+        self.evaluations = self.evaluations.saturating_add(other.evaluations);
+        self.hits = self.hits.saturating_add(other.hits);
+        self.allocations = self.allocations.saturating_add(other.allocations);
+        self.allocated_cells = self.allocated_cells.saturating_add(other.allocated_cells);
+    }
+}
+
+fn spatial_range_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(||
+        std::env::var("AUTOPLAY_P1_SPATIAL_RANGE").ok().as_deref() == Some("1"))
+}
+
+/// Work counts for indexed queries only (not direct/fresh observations).
+/// Bucket entries are yielded BTreeMap entries, not internal node visits.
+/// Candidate rows are before the exact per-entity geometry predicate.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SpatialRangeStats {
+    pub(crate) queries: u64,
+    pub(crate) column_queries: u64,
+    pub(crate) range_seeks: u64,
+    pub(crate) bucket_entries: u64,
+    pub(crate) selected_buckets: u64,
+    pub(crate) candidate_rows: u64,
+}
+
+impl SpatialRangeStats {
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.queries = self.queries.saturating_add(other.queries);
+        self.column_queries = self.column_queries.saturating_add(other.column_queries);
+        self.range_seeks = self.range_seeks.saturating_add(other.range_seeks);
+        self.bucket_entries = self.bucket_entries.saturating_add(other.bucket_entries);
+        self.selected_buckets = self.selected_buckets.saturating_add(other.selected_buckets);
+        self.candidate_rows = self.candidate_rows.saturating_add(other.candidate_rows);
+    }
+}
 
 #[derive(Default)]
 struct VisibleSpatialIndex {
     buckets: BTreeMap<(u16, u16), Vec<EnemyEntity>>,
+    use_column_ranges: bool,
+    profile: bool,
+    stats: Cell<SpatialRangeStats>,
 }
 
 fn distance_sq_within(cell: (u16, u16), other: (u16, u16), radius: u16) -> Option<u64> {
@@ -246,9 +500,17 @@ fn distance_sq_within(cell: (u16, u16), other: (u16, u16), radius: u16) -> Optio
     (d <= u64::from(radius).pow(2)).then_some(d)
 }
 
+fn spatial_window(cell: (u16, u16), radius: u16) -> (u16, u16, u16, u16) {
+    (cell.0.saturating_sub(radius) / VISIBLE_BUCKET,
+     cell.0.saturating_add(radius) / VISIBLE_BUCKET,
+     cell.1.saturating_sub(radius) / VISIBLE_BUCKET,
+     cell.1.saturating_add(radius) / VISIBLE_BUCKET)
+}
+
 impl VisibleSpatialIndex {
-    fn from_rows(rows: impl Iterator<Item = EnemyEntity>) -> Self {
-        let mut index = Self::default();
+    fn from_rows(rows: impl Iterator<Item = EnemyEntity>,
+                 use_column_ranges: bool, profile: bool) -> Self {
+        let mut index = Self { use_column_ranges, profile, ..Default::default() };
         for row in rows {
             index.buckets.entry((row.cell.0 / VISIBLE_BUCKET, row.cell.1 / VISIBLE_BUCKET))
                 .or_default().push(row);
@@ -256,28 +518,75 @@ impl VisibleSpatialIndex {
         index
     }
 
-    fn within_box(&self,cell:(u16,u16),radius:u16)->Vec<EnemyEntity> {
-        let min_x=cell.0.saturating_sub(radius)/VISIBLE_BUCKET;
-        let max_x=cell.0.saturating_add(radius)/VISIBLE_BUCKET;
-        let min_y=cell.1.saturating_sub(radius)/VISIBLE_BUCKET;
-        let max_y=cell.1.saturating_add(radius)/VISIBLE_BUCKET;
-        self.buckets.range((min_x,0)..=(max_x,u16::MAX))
-            .filter(|((_,y),_)|*y>=min_y && *y<=max_y)
-            .flat_map(|(_,rows)|rows.iter().copied())
-            .filter(|row|row.cell.0.abs_diff(cell.0).max(row.cell.1.abs_diff(cell.1))<=radius)
-            .collect()
+    fn count(&self, update: impl FnOnce(&mut SpatialRangeStats)) {
+        if self.profile {
+            let mut stats = self.stats.get();
+            update(&mut stats);
+            self.stats.set(stats);
+        }
+    }
+
+    // Preserve the old non-profiled, disabled traversal without counter or
+    // adaptive iterator overhead. The original order is x, y, then row order.
+    fn slab_rows(&self, cell: (u16, u16), radius: u16) -> impl Iterator<Item = &EnemyEntity> + '_ {
+        let (min_x, max_x, min_y, max_y) = spatial_window(cell, radius);
+        self.buckets.range((min_x, 0)..=(max_x, u16::MAX))
+            .filter(move |((_, y), _)| *y >= min_y && *y <= max_y)
+            .flat_map(|(_, rows)| rows.iter())
+    }
+
+    // Both branches enumerate precisely the same selected buckets in the
+    // same lexicographic order. A column seek excludes out-of-window Y
+    // entries before iteration; the broad slab remains the bounded fallback.
+    // The only consumers exhaust this iterator (collect/min), so range_seeks
+    // is the number of range calls, including empty column ranges.
+    fn window_rows(&self, cell: (u16, u16), radius: u16) -> impl Iterator<Item = &EnemyEntity> + '_ {
+        let (min_x, max_x, min_y, max_y) = spatial_window(cell, radius);
+        let columns = usize::from(max_x - min_x) + 1;
+        let column = self.use_column_ranges
+            && columns <= SPATIAL_MAX_COLUMNS
+            && columns * SPATIAL_MIN_BUCKETS_PER_COLUMN <= self.buckets.len()
+            && (min_y != 0 || max_y != u16::MAX / VISIBLE_BUCKET);
+        self.count(|stats| {
+            stats.queries = stats.queries.saturating_add(1);
+            if column {
+                stats.column_queries = stats.column_queries.saturating_add(1);
+            }
+            stats.range_seeks = stats.range_seeks.saturating_add(
+                if column { columns as u64 } else { 1 });
+        });
+        let slab = (!column).then(|| self.buckets.range((min_x, 0)..=(max_x, u16::MAX)));
+        let per_column = column.then_some(min_x..=max_x).into_iter().flatten()
+            .flat_map(move |x| self.buckets.range((x, min_y)..=(x, max_y)));
+        slab.into_iter().flatten().chain(per_column)
+            .inspect(move |_| self.count(|stats| {
+                stats.bucket_entries = stats.bucket_entries.saturating_add(1);
+            }))
+            .filter(move |((_, y), _)| *y >= min_y && *y <= max_y)
+            .inspect(move |(_, rows)| self.count(|stats| {
+                stats.selected_buckets = stats.selected_buckets.saturating_add(1);
+                stats.candidate_rows = stats.candidate_rows.saturating_add(rows.len() as u64);
+            }))
+            .flat_map(|(_, rows)| rows.iter())
+    }
+
+    fn within_box(&self, cell: (u16, u16), radius: u16) -> Vec<EnemyEntity> {
+        let exact = |row: &EnemyEntity| row.cell.0.abs_diff(cell.0)
+            .max(row.cell.1.abs_diff(cell.1)) <= radius;
+        if !self.use_column_ranges && !self.profile {
+            self.slab_rows(cell, radius).copied().filter(exact).collect()
+        } else {
+            self.window_rows(cell, radius).copied().filter(exact).collect()
+        }
     }
 
     fn nearest_sq(&self, cell: (u16, u16), radius: u16) -> Option<u64> {
-        let min_x = cell.0.saturating_sub(radius) / VISIBLE_BUCKET;
-        let max_x = cell.0.saturating_add(radius) / VISIBLE_BUCKET;
-        let min_y = cell.1.saturating_sub(radius) / VISIBLE_BUCKET;
-        let max_y = cell.1.saturating_add(radius) / VISIBLE_BUCKET;
-        self.buckets.range((min_x, 0)..=(max_x, u16::MAX))
-            .filter(|((_, y), _)| *y >= min_y && *y <= max_y)
-            .flat_map(|(_, rows)| rows)
-            .filter_map(|row| distance_sq_within(cell, row.cell, radius))
-            .min()
+        let exact = |row: &EnemyEntity| distance_sq_within(cell, row.cell, radius);
+        if !self.use_column_ranges && !self.profile {
+            self.slab_rows(cell, radius).filter_map(exact).min()
+        } else {
+            self.window_rows(cell, radius).filter_map(exact).min()
+        }
     }
 }
 
@@ -504,7 +813,12 @@ impl<'a> Observation<'a> {
     /// native execution use new views after this one is dropped.
     pub(crate) fn with_decision_context(mut self, recent: &'a [(Intent, u64)]) -> Self {
         let (disable_new,profile)=u13_settings();
-        self.decision_entities=Some(DecisionEntities{disable_new,profile,..Default::default()});
+        self.decision_entities=Some(DecisionEntities{
+            disable_new,profile,disable_shot_cache:shot_cache_disabled(),
+            enable_perimeter_cache:perimeter_cache_enabled(),
+            enable_spatial_range:spatial_range_enabled(),
+            enable_route_memo:route_memo_enabled(),..Default::default()
+        });
         self.recent_intents = recent;
         self
     }
@@ -518,6 +832,121 @@ impl<'a> Observation<'a> {
         [c.native_fire.stats.get(),c.damage_admission.stats.get(),c.fire_estimates.stats.get(),
             c.weapon_ranges.stats.get(),c.weapon_match.stats.get(),c.build_admission.stats.get(),
             c.producer.stats.get(),c.price.stats.get(),c.operational.stats.get(),c.naval_site.stats.get()]
+    }
+
+    pub(crate) fn decision_shot_cache_enabled(&self) -> bool {
+        self.decision_entities.as_ref().is_some_and(|c| !c.disable_shot_cache)
+    }
+
+    pub(crate) fn decision_shot_stats(&self) -> ShotProjectionStats {
+        self.shot_counter().map_or_else(ShotProjectionStats::default, Cell::get)
+    }
+
+    fn shot_counter(&self) -> Option<&Cell<ShotProjectionStats>> {
+        self.decision_entities.as_ref().filter(|c| c.profile).map(|c| &c.shot_stats)
+    }
+
+    fn count_shot_work(&self, update: impl FnOnce(&mut ShotProjectionStats)) {
+        if let Some(counter) = self.shot_counter() {
+            let mut stats = counter.get();
+            update(&mut stats);
+            counter.set(stats);
+        }
+    }
+
+    fn shot_snapshot(&self) -> Option<&ShotSnapshot> {
+        let cache = self.decision_entities.as_ref().filter(|c| !c.disable_shot_cache)?;
+        Some(cache.shots.get_or_init(|| ShotSnapshot {
+            rows: self.scan_shots_in_flight().collect(),
+            ..Default::default()
+        }))
+    }
+
+    pub(crate) fn decision_route_memo_enabled(&self) -> bool {
+        self.decision_entities.as_ref().is_some_and(|c| c.enable_route_memo)
+    }
+
+    pub(crate) fn decision_route_memo_stats(&self) -> RouteMemoStats {
+        self.decision_entities.as_ref().map_or_else(
+            RouteMemoStats::default, |c| c.route_memo_stats.get())
+    }
+
+    pub(crate) fn record_route_memo(&self, delta: RouteMemoStats) {
+        if let Some(cache) = self.decision_entities.as_ref().filter(|c| c.profile) {
+            let mut stats = cache.route_memo_stats.get();
+            stats.merge(delta);
+            cache.route_memo_stats.set(stats);
+        }
+    }
+
+    pub(crate) fn decision_spatial_range_enabled(&self) -> bool {
+        self.decision_entities.as_ref().is_some_and(|c| c.enable_spatial_range)
+    }
+
+    pub(crate) fn decision_spatial_range_stats(&self) -> SpatialRangeStats {
+        self.decision_entities.as_ref().and_then(|c| c.visible_spatial.get())
+            .map_or_else(SpatialRangeStats::default, |index| index.stats.get())
+    }
+
+    fn visible_index<'c>(&self, cache: &'c DecisionEntities) -> &'c VisibleSpatialIndex {
+        cache.visible_spatial.get_or_init(|| VisibleSpatialIndex::from_rows(
+            self.visible_enemy_entities(), cache.enable_spatial_range, cache.profile))
+    }
+
+    pub(crate) fn decision_perimeter_cache_enabled(&self) -> bool {
+        self.decision_entities.as_ref().is_some_and(|c| c.enable_perimeter_cache)
+    }
+
+    pub(crate) fn decision_perimeter_stats(&self) -> PerimeterStats {
+        self.decision_entities.as_ref().filter(|c| c.profile)
+            .map_or_else(PerimeterStats::default, |c| c.perimeter_stats.get())
+    }
+
+    fn count_perimeter(&self, stats: PerimeterStats) {
+        if let Some(c) = self.decision_entities.as_ref().filter(|c| c.profile) {
+            let mut total = c.perimeter_stats.get();
+            total.merge(stats);
+            c.perimeter_stats.set(total);
+        }
+    }
+
+    /// The same observed footprint and canonical navigation filters formerly
+    /// used by assist::orders. This is not a path, safety, or order-admission
+    /// cache. Each caller still checks its own movement zone and origin.
+    pub(crate) fn building_perimeter_rows(&self, rules: &RuleSet, target: u64)
+        -> PerimeterRows {
+        let enabled = self.decision_perimeter_cache_enabled();
+        let memo = self.decision_entities.as_ref()
+            .filter(|c| c.enable_perimeter_cache && c.same_rules(rules))
+            .map(|c| &c.perimeter);
+        if let Some(rows) = memo.and_then(|m| m.get(target)) {
+            self.count_perimeter(PerimeterStats {
+                queries: 1, hits: 1, ..Default::default()
+            });
+            return PerimeterRows::Shared(rows);
+        }
+        let (rows, offsets) = self.scan_building_perimeter(rules, target, enabled);
+        let emitted = rows.len() as u64;
+        let result = match memo {
+            Some(m) => m.store(target, rows, PERIMETER_KEYS, PERIMETER_CELLS),
+            None => PerimeterRows::Owned(rows),
+        };
+        let stored = matches!(&result, PerimeterRows::Shared(_));
+        self.count_perimeter(PerimeterStats {
+            queries: 1, scans: 1, bypasses: if enabled && !stored { 1 } else { 0 },
+            offsets, emitted_rows: emitted, stores: if stored { 1 } else { 0 },
+            stored_rows: if stored { emitted } else { 0 }, ..Default::default()
+        });
+        result
+    }
+
+    fn scan_building_perimeter(&self, rules: &RuleSet, target: u64, fast: bool)
+        -> (Vec<PerimeterCell>, u64) {
+        let Some(cell) = self.observed_object_cell(target) else { return (Vec::new(), 0); };
+        let Some(ty) = self.entity_type(rules, target) else { return (Vec::new(), 0); };
+        let (w, h) = ty.foundation.dimensions();
+        perimeter_geometry(cell, i32::from(w.max(1)), i32::from(h.max(1)), fast,
+            |(x,y)| self.is_cell_in_playfield(x,y) && self.is_ground_walkable(x,y))
     }
 
     /// Only the default Placement context is memoized. The full preflight
@@ -1099,8 +1528,7 @@ impl<'a> Observation<'a> {
     /// callers needing a strategic tie break must rank the returned rows.
     pub(crate) fn visible_enemies_in_box(&self,at:(u16,u16),radius:u16)->Vec<EnemyEntity> {
         if let Some(cache)=&self.decision_entities {
-            cache.visible_spatial.get_or_init(||VisibleSpatialIndex::from_rows(
-                self.visible_enemy_entities())).within_box(at,radius)
+            self.visible_index(cache).within_box(at,radius)
         }else{
             self.visible_enemy_entities().filter(|e|
                 e.cell.0.abs_diff(at.0).max(e.cell.1.abs_diff(at.1))<=radius).collect()
@@ -1121,8 +1549,7 @@ impl<'a> Observation<'a> {
         }).max().unwrap_or(0);
         let mut rows:Vec<_>=if let Some(cache)=self.decision_entities.as_ref().filter(|c|c.same_rules(rules)){
             let radius=*cache.visible_weapon_bound.get_or_init(bound);
-            cache.visible_spatial.get_or_init(||VisibleSpatialIndex::from_rows(
-                self.visible_enemy_entities())).within_box(at,radius)
+            self.visible_index(cache).within_box(at,radius)
         }else{
             let radius=bound();
             self.visible_enemy_entities().filter(|row|
@@ -1421,6 +1848,31 @@ impl<'a> Observation<'a> {
         })
     }
 
+    /// One currently running, sufficiently progressed own ground product.
+    /// Never treat a queued type, cash stall, paused or completed holder,
+    /// missing identity, or an already delivered object as incoming supply.
+    pub(crate) fn running_ground_product(&self, category: ProductionCategory)
+        -> Option<(InternedId, u64)> {
+        use crate::sim::production::PRODUCTION_STEPS;
+        if !matches!(category, ProductionCategory::Infantry | ProductionCategory::Vehicle) {
+            return None;
+        }
+        let line = self.sim.production().factories().view(self.house, category)?;
+        if !line.is_running() || line.on_hold
+            || line.progress < PRODUCTION_STEPS / 2 || line.progress >= PRODUCTION_STEPS {
+            return None;
+        }
+        let held = line.object?;
+        let actor = held.entity_id?;
+        let entity = self.sim.entities().get(actor)?;
+        if entity.owner() != self.house || entity.type_ref() != held.type_id
+            || !entity.lifecycle.in_limbo() || entity.health.current() <= 0
+            || entity.death.is_dying() {
+            return None;
+        }
+        Some((held.type_id, actor))
+    }
+
     /// Own native unpaid production balance plus actual queued type prices.
     /// Queued prices are estimates at today's Cost_Of; the engine establishes
     /// their final price when promoted. A finished paid product owes zero.
@@ -1430,7 +1882,16 @@ impl<'a> Observation<'a> {
         for category in [Building, Defense, Infantry, Vehicle, Aircraft, Ship] {
             let Some(line) = self.sim.production().factories().view(self.house, category)
                 else { continue; };
-            total = total.saturating_add(line.balance().max(0));
+            // A cleared held-object pointer can leave the native balance
+            // field intact (FactoryRegistry::pointer_expired). The current
+            // VERA stepper does not charge a holder without an object, and
+            // the next active product establishes its own balance. Do not
+            // reserve stale holder bytes as an actual unpaid purchase.
+            // If the native null-object stepping residual is implemented in
+            // the future, revisit this policy boundary together with it.
+            if line.object.is_some() {
+                total = total.saturating_add(line.balance().max(0));
+            }
             for entry in line.queue {
                 let cost = self.object_type(rules, entry.type_id)
                     .map_or(i32::MAX, |ty| self.cost_of(rules, ty).max(0));
@@ -1687,8 +2148,7 @@ impl<'a> Observation<'a> {
         &self, cell: (u16, u16), radius: u16,
     ) -> Option<u64> {
         if let Some(cache) = &self.decision_entities {
-            cache.visible_spatial.get_or_init(|| VisibleSpatialIndex::from_rows(
-                self.visible_enemy_entities())).nearest_sq(cell, radius)
+            self.visible_index(cache).nearest_sq(cell, radius)
         } else {
             self.visible_enemy_entities()
                 .filter_map(|row| distance_sq_within(cell, row.cell, radius)).min()
@@ -1857,9 +2317,22 @@ impl<'a> Observation<'a> {
     /// about it. That is most small-arms fire, and it is not a gap — it is what
     /// the bullet type says.
     pub fn incoming_shots(&self, entity_id: u64) -> impl Iterator<Item = IncomingShot> + '_ {
-        self.shots_in_flight()
-            .filter(move |(target, _)| *target == entity_id)
-            .map(|(_, shot)| shot)
+        self.count_shot_work(|s| s.target_queries = s.target_queries.saturating_add(1));
+        let (indexed, direct) = match self.shot_snapshot() {
+            Some(snapshot) => {
+                if snapshot.by_target.get().is_none() {
+                    self.count_shot_work(|s| {
+                        s.index_builds = s.index_builds.saturating_add(1);
+                        s.indexed_rows = s.indexed_rows.saturating_add(snapshot.rows.len() as u64);
+                    });
+                }
+                (Some(snapshot.incoming(entity_id)), None)
+            }
+            None => (None, Some(self.scan_shots_in_flight()
+                .filter(move |(target, _)| *target == entity_id)
+                .map(|(_, shot)| shot))),
+        };
+        indexed.into_iter().flatten().chain(direct.into_iter().flatten())
     }
 
     /// Every shot in the air, with the object it names, in projectile order.
@@ -1868,6 +2341,20 @@ impl<'a> Observation<'a> {
     /// about the whole army once: one walk over the projectiles instead of one
     /// walk per unit.
     pub fn shots_in_flight(&self) -> impl Iterator<Item = (u64, IncomingShot)> + '_ {
+        self.count_shot_work(|s| s.full_queries = s.full_queries.saturating_add(1));
+        let (cached, direct) = match self.shot_snapshot() {
+            Some(snapshot) => (Some(snapshot.rows.iter().copied()), None),
+            None => (None, Some(self.scan_shots_in_flight())),
+        };
+        cached.into_iter().flatten().chain(direct.into_iter().flatten())
+    }
+
+    /// Keep object-target admission and integer ETA rounding, with widened
+    /// coordinate arithmetic. Fresh/non-decision views and the rollback
+    /// switch retain the original lazy scan and never allocate a snapshot.
+    fn scan_shots_in_flight(&self) -> impl Iterator<Item = (u64, IncomingShot)> + '_ {
+        self.count_shot_work(|s| s.projection_passes = s.projection_passes.saturating_add(1));
+        let counter = self.shot_counter();
         let per_cell = crate::util::lepton::LEPTONS_PER_CELL_I32;
         self.sim
             .projectiles()
@@ -1875,15 +2362,12 @@ impl<'a> Observation<'a> {
             .filter_map(move |(id, projectile)| {
                 let target = projectile.target().object_id()?;
                 let aim = projectile.last_target_position();
-                let speed = i32::from(projectile.speed_leptons_per_frame()).max(0);
-                let dx = aim.x - projectile.position().x;
-                let dy = aim.y - projectile.position().y;
-                let distance = isqrt(dx * dx + dy * dy);
-                let frames = if speed <= 0 {
-                    0
-                } else {
-                    u32::try_from((distance + speed - 1) / speed).unwrap_or(u32::MAX)
-                };
+                let position = projectile.position();
+                let frames = shot_projection_frames(
+                    (aim.x, aim.y),
+                    (position.x, position.y),
+                    projectile.speed_leptons_per_frame(),
+                );
                 let payload = projectile.payload();
                 Some((
                     target,
@@ -1900,6 +2384,13 @@ impl<'a> Observation<'a> {
                         damage: payload.area_damage(),
                     },
                 ))
+            })
+            .inspect(move |_| {
+                if let Some(counter) = counter {
+                    let mut stats = counter.get();
+                    stats.projected_rows = stats.projected_rows.saturating_add(1);
+                    counter.set(stats);
+                }
             })
     }
 
@@ -3267,6 +3758,13 @@ impl<'a> Observation<'a> {
             .map(|house| house.tech_level())
     }
 
+    /// Current native Type TechLevel (including authored runtime changes).
+    /// For an unchanged type this is exactly its RuleSet reader value.
+    /// The controller reads it; native CanBuild remains purchase authority.
+    pub(crate) fn object_tech_level(&self, object: &ObjectType) -> i32 {
+        self.sim.object_tech_level(object)
+    }
+
     /// `[GameOptions] SuperWeapons=`, which the native Recalc reads.
     pub fn super_weapons(&self) -> bool {
         self.sim.session().game_options().super_weapons
@@ -3733,27 +4231,25 @@ impl<'a> Observation<'a> {
     }
 }
 
-/// Integer square root of a non-negative lepton distance.
-///
-/// A flight time is a decision input, so it is computed in integers: `f64`
-/// `sqrt` is correctly rounded on every platform VERA runs on, but an exact
-/// integer answer costs one small loop and cannot drift with a libm change.
-fn isqrt(value: i32) -> i32 {
-    if value <= 0 {
+/// Preserve floor(sqrt(dx² + dy²)), followed by ceiling division by speed.
+/// Widen before subtraction: every i32 delta fits i64, and each absolute
+/// delta is at most u32::MAX, so each square fits u64. Only the sum can
+/// exceed u64, in which case use an exact u128 sum. The diagonal distance
+/// is less than 2^33, so the resulting root always fits u64.
+/// No floating point, no wrapping, and no changes to projectile state.
+fn shot_projection_frames(aim: (i32, i32), position: (i32, i32), speed: u16) -> u32 {
+    if speed == 0 {
         return 0;
     }
-    let value = i64::from(value);
-    // 46 341 is the largest root whose square still fits in an i32.
-    let (mut low, mut high) = (0_i64, 46_341_i64);
-    while low < high {
-        let mid = (low + high + 1) / 2;
-        if mid * mid <= value {
-            low = mid;
-        } else {
-            high = mid - 1;
-        }
-    }
-    i32::try_from(low).unwrap_or(i32::MAX)
+    let dx = (i64::from(aim.0) - i64::from(position.0)).unsigned_abs();
+    let dy = (i64::from(aim.1) - i64::from(position.1)).unsigned_abs();
+    let xx = dx * dx;
+    let yy = dy * dy;
+    let distance = match xx.checked_add(yy) {
+        Some(squared) => squared.isqrt(),
+        None => (u128::from(xx) + u128::from(yy)).isqrt() as u64,
+    };
+    u32::try_from(distance.div_ceil(u64::from(speed))).unwrap_or(u32::MAX)
 }
 
 #[cfg(all(test, tests_sim_c_g))]
@@ -3765,11 +4261,130 @@ mod u6_decision_tests {
     }
 
     #[test]
+    fn ap020_p1_pending_supply_requires_running_owned_limbo_product() {
+        use crate::sim::production::{PendingObject, PRODUCTION_STEPS};
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=300\nSpeed=5\nCost=800\n\
+             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n"
+        )).expect("pending supply fixture");
+        let mut sim = crate::sim::arena_fixture::rival_arena_known(&rules,0xA028);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.intern("Americans");
+        let other = sim.intern("Russians");
+        let ty = sim.intern("TANK");
+        let actor = sim.spawn_object("TANK","Americans",10,10,255,&rules).expect("tank");
+        let category = ProductionCategory::Vehicle;
+        {
+            let registry = sim.production_mut_for_test().factories_mut_for_test();
+            assert!(registry.test_enqueue_kernel(owner,category,ty,0,800));
+            let factory = registry.test_factory_mut(owner,category).unwrap();
+            factory.set_object_for_test(Some(PendingObject {
+                type_id: ty, entity_id: Some(actor), completion_accounted: false,
+            }));
+            factory.set_step_rate_frames_for_test(5);
+            factory.set_suspended_for_test(false);
+            factory.set_on_hold_for_test(false);
+            factory.set_progress_for_test(PRODUCTION_STEPS/2);
+        }
+        assert_eq!(Observation::new(&sim,owner).running_ground_product(category),None);
+        sim.entities_mut_for_test().get_mut(actor).unwrap().lifecycle.set_in_limbo_for_test(true);
+        assert_eq!(Observation::new(&sim,owner).running_ground_product(category),Some((ty,actor)));
+        assert_eq!(Observation::new(&sim,other).running_ground_product(category),None);
+        assert_eq!(Observation::new(&sim,owner).running_ground_product(ProductionCategory::Ship),None);
+        for (progress, suspended, held, rate) in [
+            (PRODUCTION_STEPS/2-1,false,false,5),
+            (PRODUCTION_STEPS,false,false,5),
+            (PRODUCTION_STEPS/2,true,false,5),
+            (PRODUCTION_STEPS/2,false,true,5),
+            (PRODUCTION_STEPS/2,false,false,0),
+        ] {
+            let factory = sim.production_mut_for_test().factories_mut_for_test()
+                .test_factory_mut(owner,category).unwrap();
+            factory.set_progress_for_test(progress);
+            factory.set_suspended_for_test(suspended);
+            factory.set_on_hold_for_test(held);
+            factory.set_step_rate_frames_for_test(rate);
+            assert_eq!(Observation::new(&sim,owner).running_ground_product(category),None);
+        }
+    }
+
+    #[test]
+    fn ap020_budget_cleared_product_does_not_reserve_stale_balance() {
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[BuildingTypes]\n0=TESTYARD\n1=TESTBAY\n[TESTYARD]\nStrength=500\nCost=800\n[TESTBAY]\nStrength=500\nCost=1200\n"
+        )).expect("synthetic budget rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena_known(&rules,0xA026);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.intern("Americans");
+        let other = sim.intern("Russians");
+        let first = sim.intern("TESTYARD");
+        let queued = sim.intern("TESTBAY");
+        let queued_price = Observation::new(&sim, owner)
+            .cost_of(&rules, rules.object("TESTBAY").expect("queued type")).max(0);
+        {
+            let registry = sim.production_mut_for_test().factories_mut_for_test();
+            assert!(registry.test_enqueue_kernel(owner, ProductionCategory::Building, first, 0, 800));
+            assert!(!registry.test_enqueue_kernel(owner, ProductionCategory::Building, queued, 1, 1200));
+            assert!(registry.test_enqueue_kernel(other, ProductionCategory::Building, first, 2, 999));
+            registry.test_factory_mut(owner, ProductionCategory::Building).unwrap()
+                .set_balance_for_test(321);
+        }
+        // A pending object with no constructed entity ID still owns a bill.
+        assert_eq!(Observation::new(&sim, owner).production_commitment(&rules),
+            321_i32.saturating_add(queued_price));
+        let saved = {
+            let registry = sim.production_mut_for_test().factories_mut_for_test();
+            let factory = registry.test_factory_mut(owner, ProductionCategory::Building).unwrap();
+            let saved = factory.object().cloned();
+            assert!(saved.is_some());
+            factory.set_object_for_test(None);
+            saved
+        };
+        {
+            let view = sim.production().factories().view(owner, ProductionCategory::Building).unwrap();
+            assert!(view.object.is_none());
+            assert_eq!(view.balance(),321);
+            assert_eq!(view.queue.len(),1);
+        }
+        assert_eq!(Observation::new(&sim, owner).production_commitment(&rules), queued_price);
+        {
+            let registry = sim.production_mut_for_test().factories_mut_for_test();
+            let factory = registry.test_factory_mut(owner, ProductionCategory::Building).unwrap();
+            factory.set_object_for_test(saved);
+            factory.set_balance_for_test(0);
+            factory.set_progress_for_test(crate::sim::production::PRODUCTION_STEPS);
+        }
+        // A paid completed product owes nothing; the queued copy still does.
+        assert_eq!(Observation::new(&sim, owner).production_commitment(&rules), queued_price);
+    }
+
+    #[test]
+    fn ap020_budget_unknown_queued_type_keeps_conservative_commitment() {
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[BuildingTypes]\n0=TESTYARD\n[TESTYARD]\nStrength=500\nCost=800\n"
+        )).expect("synthetic budget rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena_known(&rules,0xA027);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.intern("Americans");
+        let known = sim.intern("TESTYARD");
+        let unknown = sim.intern("UNKNOWN_BUDGET_FIXTURE_TYPE");
+        assert!(Observation::new(&sim, owner).object_type(&rules,unknown).is_none());
+        let registry = sim.production_mut_for_test().factories_mut_for_test();
+        assert!(registry.test_enqueue_kernel(owner, ProductionCategory::Building, known, 0, 800));
+        assert!(!registry.test_enqueue_kernel(owner, ProductionCategory::Building, unknown, 1, 1000));
+        registry.test_factory_mut(owner, ProductionCategory::Building).unwrap().set_object_for_test(None);
+        assert_eq!(Observation::new(&sim,owner).production_commitment(&rules),i32::MAX);
+    }
+
+    #[test]
     fn u14_box_query_matches_all_rows_including_boundary_and_far_rows() {
         let mut rows:Vec<_>=(0..300).map(|id|row(id,(400,400))).collect();
         rows.extend([row(301,(16,16)),row(302,(14,14)),row(303,(31,31)),
             row(304,(32,31)),row(305,(0,0))]);
-        let index=VisibleSpatialIndex::from_rows(rows.iter().copied());
+        let index=VisibleSpatialIndex::from_rows(rows.iter().copied(), false, false);
         for (at,radius) in [((15u16,15u16),1u16),((16,16),15),((0,0),0),((400,400),0)] {
             let mut expected:Vec<_>=rows.iter().filter(|e|
                 e.cell.0.abs_diff(at.0).max(e.cell.1.abs_diff(at.1))<=radius)
@@ -3778,6 +4393,346 @@ mod u6_decision_tests {
             expected.sort_unstable();actual.sort_unstable();
             assert_eq!(actual,expected);
         }
+    }
+
+    #[test]
+    fn ap020_perf_spatial_ranges_preserve_exact_order_and_geometry() {
+        let mut rows: Vec<_> = (0..1024_u64).rev().map(|id| row(
+            id, (((id % 32) * 16) as u16, ((id / 32) * 16) as u16))).collect();
+        rows.extend([row(2000, (0, 0)), row(2001, (16, 16)),
+            row(2002, (u16::MAX, u16::MAX)), row(2003, (u16::MAX - 1, 0))]);
+        let old = VisibleSpatialIndex::from_rows(rows.iter().copied(), false, false);
+        let measured = VisibleSpatialIndex::from_rows(rows.iter().copied(), false, true);
+        let fast = VisibleSpatialIndex::from_rows(rows.iter().copied(), true, true);
+        for (at, radius) in [((0, 0), 0), ((15, 15), 1), ((16, 16), 8),
+            ((20, 100), 31), ((400, 400), 100), ((u16::MAX, u16::MAX), 1),
+            ((u16::MAX, 0), 16), ((0, 0), u16::MAX), ((50000, 50000), 0)] {
+            let expected = old.within_box(at, radius);
+            assert_eq!(measured.within_box(at, radius), expected);
+            assert_eq!(fast.within_box(at, radius), expected);
+            assert_eq!(fast.nearest_sq(at, radius), old.nearest_sq(at, radius));
+            assert_eq!(measured.nearest_sq(at, radius), old.nearest_sq(at, radius));
+        }
+        let a = measured.stats.get();
+        let b = fast.stats.get();
+        assert_eq!(a.queries, b.queries);
+        assert_eq!(a.selected_buckets, b.selected_buckets);
+        assert_eq!(a.candidate_rows, b.candidate_rows);
+        assert!(b.column_queries > 0);
+        assert!(b.bucket_entries <= a.bucket_entries);
+        assert_eq!(old.stats.get(), SpatialRangeStats::default());
+    }
+
+    #[test]
+    fn ap020_perf_spatial_ranges_reduce_y_slab_entries() {
+        let rows: Vec<_> = (0..128_u64).flat_map(|y|
+            (0..4_u64).map(move |x| row(y * 4 + x,
+                ((x * 16) as u16, (y * 16) as u16)))).collect();
+        let old = VisibleSpatialIndex::from_rows(rows.iter().copied(), false, true);
+        let fast = VisibleSpatialIndex::from_rows(rows.iter().copied(), true, true);
+        let at = (15, 16 * 64);
+        assert_eq!(fast.within_box(at, 1), old.within_box(at, 1));
+        assert_eq!(old.stats.get(), SpatialRangeStats {
+            queries: 1, column_queries: 0, range_seeks: 1,
+            bucket_entries: 256, selected_buckets: 4, candidate_rows: 4,
+        });
+        assert_eq!(fast.stats.get(), SpatialRangeStats {
+            queries: 1, column_queries: 1, range_seeks: 2,
+            bucket_entries: 4, selected_buckets: 4, candidate_rows: 4,
+        });
+    }
+
+    #[test]
+    fn ap020_perf_spatial_ranges_bound_seeks_and_handle_empty_index() {
+        let empty = VisibleSpatialIndex::from_rows(std::iter::empty(), true, true);
+        assert!(empty.within_box((0, 0), u16::MAX).is_empty());
+        assert_eq!(empty.nearest_sq((u16::MAX, u16::MAX), 0), None);
+        assert_eq!(empty.stats.get(), SpatialRangeStats {
+            queries: 2, range_seeks: 2, ..Default::default()
+        });
+        let sparse = VisibleSpatialIndex::from_rows([row(1, (1, 1))].into_iter(), true, true);
+        assert_eq!(sparse.nearest_sq((1, 1), 0), Some(0));
+        assert_eq!(sparse.stats.get().column_queries, 0);
+        let dense = VisibleSpatialIndex::from_rows((0..1024_u64).map(|id|
+            row(id, (((id % 32) * 16) as u16, ((id / 32) * 16) as u16))), true, true);
+        assert_eq!(dense.within_box((0, 0), u16::MAX).len(), 1024);
+        assert_eq!(dense.stats.get().column_queries, 0);
+        assert_eq!(dense.stats.get().range_seeks, 1);
+    }
+
+    #[test]
+    fn ap020_perf_perimeter_border_matches_legacy_order_and_filters() {
+        for (w,h) in [(0,0),(1,1),(1,5),(5,1),(2,3),(17,8),(255,128)] {
+            for origin in [(0,0),(1,1),(16,16),(u16::MAX,u16::MAX),(65530,0)] {
+                let predicate = |(x,y): PerimeterCell| (u32::from(x) + u32::from(y)) % 3 != 0;
+                let (old, old_offsets) = perimeter_geometry(origin,w,h,false,predicate);
+                let (new, new_offsets) = perimeter_geometry(origin,w,h,true,predicate);
+                assert_eq!(new,old);
+                assert!(new_offsets < old_offsets);
+                let (closed, _) = perimeter_geometry(origin,w,h,true,|_| false);
+                assert!(closed.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn ap020_perf_perimeter_memo_bounds_and_empty_rows() {
+        let memo = PerimeterMemo::default();
+        let first = memo.store(0,vec![(2,1),(1,2)],2,2);
+        assert_eq!(first.as_slice(), &[(2,1),(1,2)]);
+        assert!(matches!(&first,PerimeterRows::Shared(_)));
+        // Another cache query while the first shared handle is alive is safe.
+        assert_eq!(&*memo.get(0).unwrap(), first.as_slice());
+        let oversized = memo.store(1,vec![(3,3)],2,2);
+        assert!(matches!(&oversized,PerimeterRows::Owned(_)));
+        assert_eq!(oversized.into_vec(),vec![(3,3)]);
+        assert!(memo.get(1).is_none());
+        assert!(matches!(memo.store(2,Vec::new(),2,2),PerimeterRows::Shared(_)));
+        assert!(memo.get(2).unwrap().is_empty());
+        assert!(matches!(memo.store(3,Vec::new(),2,2),PerimeterRows::Owned(_)));
+        assert!(memo.get(3).is_none());
+        assert_eq!(memo.cells.get(),2);
+    }
+
+    #[test]
+    fn ap020_perf_perimeter_observation_cache_is_borrow_local() {
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[BuildingTypes]\n0=PRIZE\n[PRIZE]\nStrength=500\nFoundation=2x2\n"
+        )).expect("synthetic perimeter rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena_known(&rules,0xA023);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.intern("Americans");
+        let target = sim.spawn_object("PRIZE","Americans",12,12,255,&rules).unwrap();
+        {
+            let direct = Observation::new(&sim, owner);
+            let expected = direct.building_perimeter_rows(&rules,target).into_vec();
+            assert!(!expected.is_empty());
+            let mut cached = Observation::new(&sim,owner).with_decision_context(&[]);
+            let c = cached.decision_entities.as_mut().unwrap();
+            c.enable_perimeter_cache = true;
+            c.profile = true;
+            for _ in 0..2 {
+                assert_eq!(cached.building_perimeter_rows(&rules,target).as_slice(),expected.as_slice());
+            }
+            for _ in 0..2 {
+                assert!(cached.building_perimeter_rows(&rules,u64::MAX).as_slice().is_empty());
+            }
+            let stats = cached.decision_perimeter_stats();
+            assert_eq!((stats.queries,stats.hits,stats.scans,stats.stores),(4,2,2,2));
+            assert_eq!(stats.stored_rows,expected.len() as u64);
+            let mut off = Observation::new(&sim,owner).with_decision_context(&[]);
+            let c = off.decision_entities.as_mut().unwrap();
+            c.enable_perimeter_cache = false;
+            c.profile = true;
+            assert_eq!(off.building_perimeter_rows(&rules,target).into_vec(),expected);
+            assert_eq!(off.decision_perimeter_stats().hits,0);
+            assert_eq!(off.decision_perimeter_stats().stores,0);
+        }
+        // Even a new view of the same tick has no retained rows.
+        let mut fresh = Observation::new(&sim,owner).with_decision_context(&[]);
+        let c = fresh.decision_entities.as_mut().unwrap();
+        c.enable_perimeter_cache = true;
+        c.profile = true;
+        assert_eq!(fresh.decision_perimeter_stats(),PerimeterStats::default());
+        fresh.building_perimeter_rows(&rules,target);
+        assert_eq!(fresh.decision_perimeter_stats().scans,1);
+        assert_eq!(fresh.decision_perimeter_stats().hits,0);
+    }
+
+    #[test]
+    fn ap020_perf_coordinate_frames_preserve_legacy_rounding() {
+        // Independent small-range reference: the old binary-search root,
+        // with the old integer expression (safe in this bounded domain).
+        let legacy = |dx: i32, dy: i32, speed: u16| {
+            let squared = i64::from(dx * dx + dy * dy);
+            let (mut low, mut high) = (0_i64, 46_341_i64);
+            while low < high {
+                let mid = (low + high + 1) / 2;
+                if mid * mid <= squared {
+                    low = mid;
+                } else {
+                    high = mid - 1;
+                }
+            }
+            if speed == 0 {
+                0
+            } else {
+                ((low + i64::from(speed) - 1) / i64::from(speed)) as u32
+            }
+        };
+        for dx in [-30_000, -999, -3, -1, 0, 1, 3, 999, 30_000] {
+            for dy in [-30_000, -511, -4, -1, 0, 1, 4, 511, 30_000] {
+                for speed in [0, 1, 2, 7, 64, u16::MAX] {
+                    let aim = (123 + dx, -456 + dy);
+                    assert_eq!(
+                        shot_projection_frames(aim, (123, -456), speed),
+                        legacy(dx, dy, speed),
+                    );
+                }
+            }
+        }
+        // The existing contract is floor the distance, then ceil the ETA.
+        assert_eq!(shot_projection_frames((1, 1), (0, 0), 1), 1);
+        assert_eq!(shot_projection_frames((3, 4), (0, 0), 2), 3);
+    }
+
+    #[test]
+    fn ap020_perf_coordinate_frames_cross_i32_square_boundary() {
+        for (aim, speed, expected) in [
+            ((46_340, 0), 1, 46_340),
+            ((46_341, 0), 1, 46_341),
+            ((32_768, 32_768), 1, 46_340),
+            ((0, 51_200), 64, 800),
+            ((-51_200, 0), 64, 800),
+        ] {
+            assert_eq!(shot_projection_frames(aim, (0, 0), speed), expected);
+            assert_eq!(shot_projection_frames((0, 0), aim, speed), expected);
+        }
+    }
+
+    #[test]
+    fn ap020_perf_coordinate_frames_full_i32_domain_and_saturation() {
+        let min = (i32::MIN, i32::MIN);
+        let max = (i32::MAX, i32::MAX);
+        // One axis crosses the i32 subtraction limit, but not the u64 sum.
+        assert_eq!(
+            shot_projection_frames((i32::MAX, 0), (i32::MIN, 0), 1),
+            u32::MAX,
+        );
+        // Both axes cross it, and the squared sum requires u128.
+        // Expected values computed independently using exact integer arithmetic.
+        for (speed, expected) in [
+            (0, 0),
+            (1, u32::MAX),
+            (2, 3_037_000_499),
+            (u16::MAX, 92_684),
+        ] {
+            assert_eq!(shot_projection_frames(min, max, speed), expected);
+            assert_eq!(shot_projection_frames(max, min, speed), expected);
+        }
+        assert_eq!(shot_projection_frames(min, min, 1), 0);
+        assert_eq!(shot_projection_frames(max, max, u16::MAX), 0);
+    }
+
+    // No retail rules or assets: use the real native projectile store with
+    // synthetic target identities, then compare the complete public rows.
+    #[test]
+    fn ap020_perf_shots_preserve_native_order_and_borrow_lifetime() {
+        use crate::sim::projectile::{
+            ProjectileCollisionPolicy, ProjectileCoord, ProjectilePayload, ProjectileSpawn,
+            ProjectileTarget, ProjectileTrajectory, ProjectileVelocity, ProjectileVisualState,
+            TargetExpiryPolicy,
+        };
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(""))
+            .expect("synthetic rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena_known(&rules, 0xA020);
+        let owner = sim.intern("Americans");
+        let spawn = |target, homing, damage| ProjectileSpawn {
+            native_unique_id: 0,
+            line_trail: None,
+            flat: false,
+            source_id: 0,
+            origin: ProjectileCoord::new(10 * 256 + 128, 20 * 256 + 128, 0),
+            target,
+            initial_target_position: ProjectileCoord::new(10 * 256 + 128, 10 * 256 + 128, 0),
+            payload: ProjectilePayload::new(damage, InternedId::from_index(0), None, false),
+            speed_leptons_per_frame: 64,
+            velocity: ProjectileVelocity::new(0, 0, 0),
+            trajectory: ProjectileTrajectory::Straight,
+            guidance: None,
+            visual: ProjectileVisualState::new(0, 0, 0),
+            arm_frames: 0,
+            fuse_frames: None,
+            ranged_fuse: false,
+            tracks_target: homing,
+            target_expiry: TargetExpiryPolicy::Expire,
+            collision: ProjectileCollisionPolicy::NONE,
+        };
+        let store = sim.projectiles_mut_for_test();
+        store.spawn(1, spawn(ProjectileTarget::Entity(90), false, 40));
+        store.spawn(2, spawn(ProjectileTarget::Entity(7), true, 55));
+        store.spawn(3, spawn(ProjectileTarget::Cell { rx: 10, ry: 10 }, false, 10));
+        let mut distant = spawn(ProjectileTarget::Entity(90), true, 60);
+        distant.origin = ProjectileCoord::new(10 * 256 + 128, 210 * 256 + 128, 0);
+        store.spawn(4, distant);
+        {
+            let direct = Observation::new(&sim, owner);
+            let expected = direct.shots_in_flight().collect::<Vec<_>>();
+            assert_eq!(expected.len(), 3);
+            assert_eq!(
+                expected.iter().find(|(_, shot)| shot.projectile_id == 4)
+                    .unwrap().1.frames,
+                800,
+            );
+            let mut cached = Observation::new(&sim, owner).with_decision_context(&[]);
+            let cache = cached.decision_entities.as_mut().unwrap();
+            cache.disable_shot_cache = false;
+            cache.profile = true;
+            assert!(cache.shots.get().is_none());
+            assert_eq!(cached.shots_in_flight().collect::<Vec<_>>(), expected);
+            assert!(cached.decision_entities.as_ref().unwrap().shots.get().unwrap()
+                .by_target.get().is_none());
+            for id in [90, 7, 0, u64::MAX, 90] {
+                assert_eq!(cached.incoming_shots(id).collect::<Vec<_>>(),
+                    direct.incoming_shots(id).collect::<Vec<_>>());
+            }
+            assert_eq!(cached.shots_in_flight().collect::<Vec<_>>(), expected);
+            assert_eq!(cached.decision_shot_stats(), ShotProjectionStats {
+                full_queries: 2, target_queries: 5, projection_passes: 1,
+                projected_rows: 3, index_builds: 1, indexed_rows: 3,
+            });
+            let mut off = Observation::new(&sim, owner).with_decision_context(&[]);
+            let cache = off.decision_entities.as_mut().unwrap();
+            cache.disable_shot_cache = true;
+            cache.profile = true;
+            assert_eq!(off.shots_in_flight().collect::<Vec<_>>(), expected);
+            assert_eq!(off.incoming_shots(90).collect::<Vec<_>>(),
+                direct.incoming_shots(90).collect::<Vec<_>>());
+            assert!(off.decision_entities.as_ref().unwrap().shots.get().is_none());
+            assert_eq!(off.decision_shot_stats(), ShotProjectionStats {
+                full_queries: 1, target_queries: 1, projection_passes: 2,
+                projected_rows: 6, index_builds: 0, indexed_rows: 0,
+            });
+        }
+        // Native state can change only after the immutable view is dropped.
+        sim.projectiles_mut_for_test().spawn(5, spawn(ProjectileTarget::Entity(90), false, 70));
+        let mut fresh = Observation::new(&sim, owner).with_decision_context(&[]);
+        let cache = fresh.decision_entities.as_mut().unwrap();
+        cache.disable_shot_cache = false;
+        cache.profile = true;
+        assert_eq!(fresh.decision_shot_stats(), ShotProjectionStats::default());
+        assert_eq!(fresh.incoming_shots(90).count(), 3);
+        assert_eq!(fresh.shots_in_flight().count(), 4);
+        assert_eq!(fresh.decision_shot_stats().projection_passes, 1);
+    }
+
+    #[test]
+    fn ap020_perf_shots_index_preserves_duplicates_empty_and_boundary_ids() {
+        let shot = |id| IncomingShot {
+            projectile_id: id, source_id: 0, impact: (1, 2), frames: 3,
+            homing: false, warhead: InternedId::from_index(0), damage: 4,
+        };
+        let snapshot = ShotSnapshot {
+            rows: vec![(u64::MAX, shot(9)), (0, shot(1)),
+                       (u64::MAX, shot(3)), (0, shot(8)), (5, shot(4))],
+            ..Default::default()
+        };
+        for target in [0, 1, 5, u64::MAX] {
+            let expected: Vec<_> = snapshot.rows.iter()
+                .filter(|(id, _)| *id == target).map(|(_, shot)| *shot).collect();
+            assert_eq!(snapshot.incoming(target).collect::<Vec<_>>(), expected);
+        }
+        assert_eq!(ShotSnapshot::default().incoming(0).count(), 0);
+    }
+
+    #[test]
+    fn ap020_perf_shots_projection_stats_saturate() {
+        let mut stats = ShotProjectionStats { projected_rows: u64::MAX, ..Default::default() };
+        stats.merge(ShotProjectionStats { projected_rows: 1, projection_passes: 2,
+            ..Default::default() });
+        assert_eq!(stats.projected_rows, u64::MAX);
+        assert_eq!(stats.projection_passes, 2);
     }
 
     #[test]
@@ -3841,10 +4796,10 @@ mod u6_decision_tests {
         let mut rows: Vec<_> = (0..300).map(|id| row(id, (900, 900))).collect();
         rows.push(row(301, (16, 15)));
         rows.push(row(302, (19, 19)));
-        let index = VisibleSpatialIndex::from_rows(rows.iter().copied());
+        let index = VisibleSpatialIndex::from_rows(rows.iter().copied(), false, false);
         assert_eq!(index.nearest_sq((15, 15), 1), Some(1));
         assert_eq!(index.nearest_sq((14, 14), 1), None);
-        let only_diagonal = VisibleSpatialIndex::from_rows([row(302, (19, 19))].into_iter());
+        let only_diagonal = VisibleSpatialIndex::from_rows([row(302, (19, 19))].into_iter(), false, false);
         assert_eq!(only_diagonal.nearest_sq((15, 15), 5), None);
         assert_eq!(only_diagonal.nearest_sq((15, 15), 6), Some(32));
         assert_eq!(index.nearest_sq((u16::MAX, u16::MAX), 10), None);

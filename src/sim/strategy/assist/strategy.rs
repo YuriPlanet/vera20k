@@ -75,6 +75,7 @@ pub(super) struct Signals {
     pub(super) yard_makers: usize,
     pub(super) refineries: usize,
     pub(super) harvesters: usize,
+    pub(super) alternate_income: bool,
     pub(super) raiders_visible: usize,
     pub(super) core_at_risk: bool,
     pub(super) attack_members: usize,
@@ -93,7 +94,7 @@ impl Signals {
     }
 
     fn economy_ok(self) -> bool {
-        self.refineries > 0 && self.harvesters > 0
+        self.refineries > 0 && self.harvesters > 0 || self.alternate_income
     }
 
     fn can_expand(self) -> bool {
@@ -189,6 +190,7 @@ impl Signals {
             yard_makers: census.yard_makers,
             refineries: census.refineries,
             harvesters: census.harvesters,
+            alternate_income:census.alternate_income,
             raiders_visible,
             core_at_risk:false,
             attack_members,
@@ -401,6 +403,23 @@ impl Director {
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ap020_r5f_alternate_income_does_not_invent_mining_or_expansion(){
+        let mut director=Director::default();
+        let signals=Signals{yards:1,alternate_income:true,credits:5000,
+            income_per_minute:Some(1200),fighters:6,far_ore_stock:10000,
+            ..Default::default()};
+        assert!(signals.economy_ok());
+        assert!(!signals.can_expand());
+        assert!(!signals.economy_ok_for_preparation());
+        director.observe(0,signals);
+        director.observe(600,signals);
+        assert!(!director.recovering_income());
+        let lost=Signals{alternate_income:false,..signals};
+        director.observe(601,lost);
+        assert!(director.recovering_income());
+    }
 
     fn base() -> Signals {
         Signals {

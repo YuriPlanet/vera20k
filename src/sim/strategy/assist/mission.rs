@@ -11,7 +11,8 @@ use crate::sim::control::brain::Outbox;
 use crate::sim::control::observation::Observation;
 
 use super::AssistBrain;
-use super::tracked::{PausedMission, TrackedKind, primary_kind};
+use super::census::{Census, Unit};
+use super::tracked::{PausedMission, Tracker, TrackedKind, primary_kind};
 
 /// Make room for native motion to settle without abandoning a useful order.
 /// A truly stalled old detour is handed back to the strategic planner.
@@ -26,6 +27,63 @@ enum Recovery {
     AlreadyRunning,
     Resume,
     Replan,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScanPath { Empty, Dense, Sparse, Fallback }
+
+/// Cumulative per-brain receipt. No input to scheduling or goal selection.
+#[derive(Debug, Default)]
+pub(super) struct ResumeAudit {
+    queries: u64,
+    empty: u64,
+    dense: u64,
+    sparse: u64,
+    fallback: u64,
+    checks: u64,
+    candidates: u64,
+    proposed: u64,
+    continuity_wait: u64,
+    continuity_replan: u64,
+    breach_wait: u64,
+    p3_ordinary_retreat_wait: u64,
+    p3_resume_retreat_wait: u64,
+    p3_ordinary_native_wait: u64,
+    p3_resume_native_wait: u64,
+    p3_resume_native_replan: u64,
+    p3_soft_fire_hold: u64,
+}
+
+impl ResumeAudit {
+    fn query(&mut self, path: ScanPath, checks: usize, candidates: usize) {
+        self.queries = self.queries.saturating_add(1);
+        let counter = match path {
+            ScanPath::Empty => &mut self.empty,
+            ScanPath::Dense => &mut self.dense,
+            ScanPath::Sparse => &mut self.sparse,
+            ScanPath::Fallback => &mut self.fallback,
+        };
+        *counter = counter.saturating_add(1);
+        self.checks = self.checks.saturating_add(checks as u64);
+        self.candidates = self.candidates.saturating_add(candidates as u64);
+    }
+
+    /// Cumulative decision samples, not unique actors, native admissions,
+    /// successful escapes, or shots. At most one small receipt per 600 ticks.
+    pub(super) fn p3_report(&self,tick:u64) {
+        log::info!("auto play: p3_continuity tick={tick} ordinary_retreat_wait={} resume_retreat_wait={} ordinary_native_wait={} resume_native_wait={} resume_native_replan={} soft_fire_hold={}",
+            self.p3_ordinary_retreat_wait,self.p3_resume_retreat_wait,
+            self.p3_ordinary_native_wait,self.p3_resume_native_wait,
+            self.p3_resume_native_replan,self.p3_soft_fire_hold);
+    }
+
+    pub(super) fn report(&self, tick:u64, index:Option<bool>, continuity:Option<bool>) {
+        let mode = |value| match value { Some(true) => "on", Some(false) => "off", None => "unset" };
+        log::info!("auto play: ap020_resume_audit tick={} index={} continuity={} queries={} empty={} dense={} sparse={} fallback={} checks={} candidates={} proposed={} continuity_wait={} continuity_replan={} breach_wait={}",
+            tick, mode(index), mode(continuity), self.queries, self.empty, self.dense,
+            self.sparse, self.fallback, self.checks, self.candidates, self.proposed,
+            self.continuity_wait, self.continuity_replan, self.breach_wait);
+    }
 }
 
 /// A stale obstacle shot must not be replayed while the obstruction still
@@ -88,6 +146,34 @@ fn settle(
     Recovery::Resume
 }
 
+/// The legacy settlement only sees a cell destination and an entity fire
+/// target. A native object destination or force-fire cell must not be
+/// interpreted as an empty native mission merely because those projections
+/// return None. Change only a would-be replay, not existing completion or
+/// replan decisions, and reuse the existing bounded wait term.
+fn respect_native_activity(
+    recovery: Recovery, now: u64, paused: PausedMission,
+    object_destination: Option<u64>, cell_fire: Option<(u16,u16)>,
+) -> Recovery {
+    if recovery != Recovery::Resume || (object_destination.is_none() && cell_fire.is_none()) {
+        return recovery;
+    }
+    if now.saturating_sub(paused.at) > STALE_OVERRIDE_FRAMES {
+        Recovery::Replan
+    } else {
+        Recovery::Wait
+    }
+}
+
+/// Match the exact native force-fire cell to the saved breach, not a
+/// different task's target. This is an observation of a held target, not
+/// proof that a shot landed or that a wall was destroyed.
+fn breach_cell_in_flight(now:u64, paused:PausedMission, target:Option<(u16,u16)>) -> bool {
+    paused.kind == TrackedKind::Breach
+        && now.saturating_sub(paused.at) < STALE_OVERRIDE_FRAMES
+        && target.is_some() && target == paused.cell
+}
+
 fn step_in_flight(now:u64,paused:PausedMission,cell:(u16,u16),
     destination:Option<(u16,u16)>,target:Option<u64>)->bool {
     now.saturating_sub(paused.at)<STALE_OVERRIDE_FRAMES
@@ -113,6 +199,120 @@ pub(super) fn owner_ready(brain:&mut AssistBrain,obs:&Observation<'_>,
     owner_ready_for(brain,obs,actor,cell,None)
 }
 
+/// Reuse the existing retreat deadline. Do not extend it on a read,
+/// or infer arrival or native acceptance from an L3 request.
+fn retreat_held(now:u64,deadline:Option<u64>)->bool {
+    deadline.is_some_and(|until|now<until)
+}
+
+/// A newer observed native destination can still be in flight even when
+/// the old tactical waypoint was reached. Object navigation and force-fire
+/// cells are not represented by destination()/attack_target().
+fn native_override_activity(current:(u16,u16),destination:Option<(u16,u16)>,
+    object_destination:Option<u64>,cell_fire:Option<(u16,u16)>)->bool {
+    destination.is_some_and(|p|p!=current)
+        ||object_destination.is_some()||cell_fire.is_some()
+}
+
+/// Only change an old decision to replay; never revive a goal the existing
+/// settlement already completed or abandoned. Keep its original age bound.
+fn p3_settle_native(recovery:Recovery,now:u64,paused:PausedMission,active:bool)->Recovery {
+    if recovery!=Recovery::Resume||!active{return recovery;}
+    if now.saturating_sub(paused.at)>STALE_OVERRIDE_FRAMES{Recovery::Replan}
+    else{Recovery::Wait}
+}
+
+/// The ordinary owner must honor the same return cooldown as micro. This
+/// is deliberately not a new global Tracker priority, so specialist owners,
+/// dodge, strike escape and safety review keep their existing authority.
+pub(super) fn ordinary_ready(brain:&mut AssistBrain,obs:&Observation<'_>,
+    actor:u64,cell:(u16,u16))->bool {
+    if super::p3_continuity_enabled() {
+        let now=obs.tick();
+        if retreat_held(now,brain.avoid_retreat_until.get(&actor).copied()) {
+            brain.resume_audit.p3_ordinary_retreat_wait=
+                brain.resume_audit.p3_ordinary_retreat_wait.saturating_add(1);
+            if brain.trace==Some(actor) {
+                log::info!("auto play: p3_continuity_wait tick={now} actor={actor} reason=ordinary_retreat");
+            }
+            return false;
+        }
+        if let Some(paused)=brain.tracked.paused_override(actor) {
+            if now.saturating_sub(paused.at)<=STALE_OVERRIDE_FRAMES
+                &&native_override_activity(cell,obs.destination(actor),
+                    obs.own_destination_object(actor),obs.attack_cell_target(actor)) {
+                brain.resume_audit.p3_ordinary_native_wait=
+                    brain.resume_audit.p3_ordinary_native_wait.saturating_add(1);
+                if brain.trace==Some(actor) {
+                    log::info!("auto play: p3_continuity_wait tick={now} actor={actor} reason=ordinary_native_activity");
+                }
+                return false;
+            }
+        }
+    }
+    owner_ready(brain,obs,actor,cell)
+}
+
+/// Do not reinterpret an explicit Move, Stop, Dodge, Kite, specialist
+/// request or Attack cohort as a soft march. A Guard or AttackMove can
+/// restart target acquisition; only its exact tracked ordinary proposal
+/// is eligible for bounded suppression.
+fn soft_fire_order(goal:Goal,kind:Option<TrackedKind>)->bool {
+    matches!((goal,kind),
+        (Goal::AttackMove{..},Some(TrackedKind::AttackMove))
+        |(Goal::Guard|Goal::GuardAt{..},Some(TrackedKind::Guard)))
+}
+
+/// Protect a recently admitted, matching, currently fireable native attack
+/// against an unrelated soft ordinary order. Ready means fireable reach,
+/// NOT a confirmed hit. recent_native_attack's existing 45-tick bound
+/// prevents a stale attack pointer from creating an indefinite new lease.
+/// Final safety still evaluates the retained native goal and may replace it.
+pub(super) fn review_soft_fire(brain:&mut AssistBrain,rules:&RuleSet,
+    obs:&Observation<'_>,out:&mut Outbox) {
+    use crate::sim::control::observation::Engage;
+    use crate::sim::mission::MissionType;
+    let now=obs.tick();
+    let mut suppressed=std::collections::BTreeSet::new();
+    for order in &out.orders {
+        let id=order.actor;
+        if !matches!(order.goal,Goal::AttackMove{..}|Goal::Guard|Goal::GuardAt{..})
+            ||!super::advance::ordinary::member(brain,id)
+            ||!brain.tracked.proposal_matches(now,id,order.goal)
+            ||!soft_fire_order(order.goal,brain.tracked.recorded_kind_for(now,id,order.goal))
+            ||brain.tracked.tasks.get(id).is_some()||brain.tracked.held(now,id)
+            ||retreat_held(now,brain.avoid_retreat_until.get(&id).copied())
+            ||out.attachments.iter().any(|a|a.actor==id)
+        {continue;}
+        let Some(u)=brain.census.unit(id)else{continue;};
+        if !brain.census.main_available(u)||!u.controllable()||u.in_service()
+            ||u.health_permille<=600||!u.traits.combat
+            ||u.mission.known()!=Some(MissionType::Attack)
+            ||obs.own_warp_in_progress(id)||obs.own_repair_service(rules,id)
+            ||obs.out_of_ammo(id)
+        {continue;}
+        let Some(target)=obs.attack_target(id)else{continue;};
+        if !brain.tracked.recent_native_attack(now,id,target)
+            ||!obs.visible_enemy_contains(target)||!obs.is_hostile(target)
+            ||!obs.health(target).is_some_and(|hp|hp>0)
+            ||obs.engage(rules,id,target)!=Engage::Ready
+            ||!obs.can_hurt(rules,id,target)
+            ||!super::orders::admits(rules,obs,id,&Goal::Attack{target})
+            ||super::advanced::protect_controlled_friend(brain,rules,obs,id,target)
+        {continue;}
+        suppressed.insert(id);
+        if brain.trace==Some(id) {
+            log::info!("auto play: p3_continuity_fire_hold tick={now} actor={id} target={target} soft={:?}",order.goal);
+        }
+    }
+    if suppressed.is_empty(){return;}
+    brain.resume_audit.p3_soft_fire_hold=
+        brain.resume_audit.p3_soft_fire_hold.saturating_add(suppressed.len() as u64);
+    // Preserve the journal until the existing final proposal reconciliation:
+    // a removed L3 order is not an L2 refusal and never starts a new mission.
+    out.review_retain_orders(|o|!suppressed.contains(&o.actor));
+}
+
 /// Same tactical settlement, but the named specialist may resume its own
 /// ledger entry. This does not allow a different owner to bypass it.
 pub(super) fn counter_ready(brain:&mut AssistBrain,obs:&Observation<'_>,
@@ -131,6 +331,11 @@ fn owner_ready_for(brain:&mut AssistBrain,obs:&Observation<'_>,actor:u64,cell:(u
     {return false;}
     let Some(paused)=brain.tracked.paused_override(actor) else{return true;};
     if step_in_flight(now,paused,cell,obs.destination(actor),obs.attack_target(actor)) {
+        return false;
+    }
+    if super::mission_continuity_enabled()
+        && breach_cell_in_flight(now,paused,obs.attack_cell_target(actor)) {
+        brain.resume_audit.breach_wait = brain.resume_audit.breach_wait.saturating_add(1);
         return false;
     }
     brain.tracked.complete_resume(actor);
@@ -175,6 +380,42 @@ fn valid_goal(
     }
 }
 
+/// For sparse pauses, project the existing ledger through the census's
+/// existing actor index. Restore census order before applying the original
+/// rotation: BTreeMap actor-ID order is not the same scheduling contract.
+/// Dense sets or inconsistent fixture indexes use the exact legacy scan.
+fn query_resume_candidates(census:&Census, tracker:&Tracker, now:u64, sparse:bool)
+    -> (Vec<Unit>, ScanPath, usize) {
+    let paused_count = tracker.paused_count();
+    // Exact fast path: pending_resume first requires an entry in paused.
+    if paused_count == 0 { return (Vec::new(), ScanPath::Empty, 0); }
+    let dense = || census.units.iter()
+        .filter(|unit| tracker.pending_resume(now,unit.entity_id).is_some())
+        .copied().collect::<Vec<_>>();
+    // Conservative initial crossover, not a measured optimum.
+    if !sparse || paused_count > census.units.len()/8
+        || census.unit_index.len() != census.units.len() {
+        return (dense(), ScanPath::Dense, census.units.len());
+    }
+    let mut ordered = Vec::with_capacity(paused_count);
+    for (visited, actor) in tracker.paused_actors().enumerate() {
+        if tracker.pending_resume(now,actor).is_none() { continue; }
+        let fallback = || (dense(), ScanPath::Fallback,
+            census.units.len().saturating_add(visited).saturating_add(1));
+        let Some(&index) = census.unit_index.get(&actor) else { return fallback(); };
+        let Some(unit) = census.units.get(index).filter(|u|u.entity_id==actor)
+            else { return fallback(); };
+        ordered.push((index,*unit));
+    }
+    ordered.sort_unstable_by_key(|(index,_)|*index);
+    (ordered.into_iter().map(|(_,unit)|unit).collect(), ScanPath::Sparse, paused_count)
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+fn resume_candidates(census:&Census, tracker:&Tracker, now:u64, sparse:bool) -> Vec<Unit> {
+    query_resume_candidates(census,tracker,now,sparse).0
+}
+
 /// After all tactical passes, restore at most a couple of strategic missions.
 ///
 /// Any new tactical ask already in the Outbox wins. When a restore is accepted
@@ -187,10 +428,10 @@ pub(super) fn resume(
     out: &mut Outbox,
 ) {
     let now = obs.tick();
-    let mut candidates: Vec<_> = brain.census.units.iter()
-        .filter(|unit| brain.tracked.pending_resume(now, unit.entity_id).is_some())
-        .copied()
-        .collect();
+    let (mut candidates, path, checks) = query_resume_candidates(&brain.census,&brain.tracked,now,
+        super::resume_index_enabled());
+    let audit = super::mission_audit_enabled();
+    if audit { brain.resume_audit.query(path,checks,candidates.len()); }
     if !candidates.is_empty() {
         let len = candidates.len();
         candidates.rotate_left((now as usize) % len);
@@ -247,15 +488,54 @@ pub(super) fn resume(
         if out.ordered_this_frame(actor) || obs.is_deployed(actor) {
             continue;
         }
+        let p3_combat=super::p3_continuity_enabled() && unit.traits.combat
+            && !unit.traits.engineer && super::census::ground_combatant(rules,obs,&unit);
+        if p3_combat && retreat_held(now,brain.avoid_retreat_until.get(&actor).copied()) {
+            brain.resume_audit.p3_resume_retreat_wait=
+                brain.resume_audit.p3_resume_retreat_wait.saturating_add(1);
+            if brain.trace==Some(actor) {
+                log::info!("auto play: p3_continuity_wait tick={now} actor={actor} reason=resume_retreat");
+            }
+            continue;
+        }
         // A newer tactical decision may still be executing in native after
         // its short Tracker term expired. Do not interrupt that travel.
         let blocked = paused.cell.is_some_and(|cell| {
             !obs.is_ground_walkable(cell.0, cell.1)
         });
-        match settle(
+        let recovery = settle(
             now, paused, unit.cell, obs.destination(actor),
             obs.attack_target(actor), goal, blocked,
-        ) {
+        );
+        let recovery=if p3_combat && recovery==Recovery::Resume {
+            let result=p3_settle_native(recovery,now,paused,native_override_activity(
+                unit.cell,obs.destination(actor),obs.own_destination_object(actor),
+                obs.attack_cell_target(actor)));
+            match result {
+                Recovery::Wait=>brain.resume_audit.p3_resume_native_wait=
+                    brain.resume_audit.p3_resume_native_wait.saturating_add(1),
+                Recovery::Replan=>brain.resume_audit.p3_resume_native_replan=
+                    brain.resume_audit.p3_resume_native_replan.saturating_add(1),
+                _=>{},
+            }
+            if result!=Recovery::Resume && brain.trace==Some(actor) {
+                log::info!("auto play: p3_continuity_wait tick={now} actor={actor} reason=resume_native result={result:?}");
+            }
+            result
+        }else{recovery};
+        let recovery = if super::mission_continuity_enabled() && recovery == Recovery::Resume {
+            let result = respect_native_activity(recovery, now, paused,
+                obs.own_destination_object(actor), obs.attack_cell_target(actor));
+            match result {
+                Recovery::Wait => brain.resume_audit.continuity_wait =
+                    brain.resume_audit.continuity_wait.saturating_add(1),
+                Recovery::Replan => brain.resume_audit.continuity_replan =
+                    brain.resume_audit.continuity_replan.saturating_add(1),
+                _ => {},
+            }
+            result
+        } else { recovery };
+        match recovery {
             Recovery::Wait => continue,
             Recovery::AlreadyRunning => {
                 brain.tracked.complete_resume(actor);
@@ -292,6 +572,7 @@ pub(super) fn resume(
         ) {
             brain.tracked.restore_requested(now, actor, goal, paused);
             sent += 1;
+            if audit { brain.resume_audit.proposed = brain.resume_audit.proposed.saturating_add(1); }
         }
     }
 }
@@ -302,6 +583,129 @@ mod tests {
 
     fn paused(kind: TrackedKind, at: u64, cell: (u16, u16)) -> PausedMission {
         PausedMission { kind, at, cell: Some(cell), retries: 0 }
+    }
+
+    #[test]
+    fn ap020_p3_retreat_deadline_is_finite_and_not_refreshed() {
+        assert!(retreat_held(149,Some(150)));
+        assert!(!retreat_held(150,Some(150)));
+        assert!(!retreat_held(151,Some(150)));
+        assert!(!retreat_held(10,None));
+    }
+
+    #[test]
+    fn ap020_p3_new_native_leg_is_not_old_waypoint_completion() {
+        let p=paused(TrackedKind::Dodge,100,(12,10));
+        let goal=Goal::AttackMove{cell:(40,40)};
+        let legacy=settle(130,p,(12,10),Some((14,10)),None,goal,false);
+        assert_eq!(legacy,Recovery::Resume);
+        assert!(native_override_activity((12,10),Some((14,10)),None,None));
+        assert!(native_override_activity((12,10),None,Some(77),None));
+        assert!(native_override_activity((12,10),None,None,Some((13,10))));
+        assert!(!native_override_activity((12,10),Some((12,10)),None,None));
+        assert_eq!(p3_settle_native(legacy,340,p,true),Recovery::Wait);
+        assert_eq!(p3_settle_native(legacy,341,p,true),Recovery::Replan);
+        assert_eq!(p3_settle_native(legacy,130,p,false),Recovery::Resume);
+        for decision in [Recovery::Wait,Recovery::AlreadyRunning,Recovery::Replan] {
+            assert_eq!(p3_settle_native(decision,341,p,true),decision);
+        }
+    }
+
+    #[test]
+    fn ap020_p3_only_soft_tracked_goals_can_yield_to_native_fire() {
+        let cell=(11,12);
+        assert!(soft_fire_order(Goal::AttackMove{cell},Some(TrackedKind::AttackMove)));
+        assert!(soft_fire_order(Goal::GuardAt{cell},Some(TrackedKind::Guard)));
+        assert!(soft_fire_order(Goal::Guard,Some(TrackedKind::Guard)));
+        assert!(!soft_fire_order(Goal::Move{cell},Some(TrackedKind::Move)));
+        assert!(!soft_fire_order(Goal::Move{cell},Some(TrackedKind::Dodge)));
+        assert!(!soft_fire_order(Goal::Move{cell},Some(TrackedKind::Kite)));
+        assert!(!soft_fire_order(Goal::Stop,Some(TrackedKind::Move)));
+        assert!(!soft_fire_order(Goal::Attack{target:7},Some(TrackedKind::Attack)));
+        assert!(!soft_fire_order(Goal::Guard,None));
+        assert!(!soft_fire_order(Goal::Guard,Some(TrackedKind::Avoid)));
+    }
+
+    #[test]
+    fn ap020_p1_resume_audit_counts_actual_query_paths() {
+        let mut audit = ResumeAudit::default();
+        audit.query(ScanPath::Empty,0,0);
+        audit.query(ScanPath::Dense,48,3);
+        audit.query(ScanPath::Sparse,4,3);
+        audit.query(ScanPath::Fallback,51,3);
+        assert_eq!((audit.queries,audit.empty,audit.dense,audit.sparse,audit.fallback),(4,1,1,1,1));
+        assert_eq!((audit.checks,audit.candidates,audit.proposed),(103,9,0));
+    }
+
+    #[test]
+    fn ap020_p1_resume_native_activity_is_not_idle() {
+        let p = paused(TrackedKind::Dodge,100,(12,10));
+        let goal = Goal::Move{cell:(40,40)};
+        let legacy = settle(130,p,(12,10),None,None,goal,false);
+        assert_eq!(legacy,Recovery::Resume);
+        assert_eq!(respect_native_activity(legacy,130,p,Some(77),None),Recovery::Wait);
+        assert_eq!(respect_native_activity(legacy,130,p,None,Some((13,10))),Recovery::Wait);
+        assert_eq!(respect_native_activity(legacy,340,p,Some(77),None),Recovery::Wait);
+        assert_eq!(respect_native_activity(legacy,341,p,Some(77),None),Recovery::Replan);
+        assert_eq!(respect_native_activity(legacy,130,p,None,None),Recovery::Resume);
+        for result in [Recovery::AlreadyRunning,Recovery::Wait,Recovery::Replan] {
+            assert_eq!(respect_native_activity(result,341,p,Some(77),None),result);
+        }
+    }
+
+    #[test]
+    fn ap020_p1_resume_breach_cell_requires_exact_live_target() {
+        let p = paused(TrackedKind::Breach,100,(14,10));
+        assert!(breach_cell_in_flight(339,p,Some((14,10))));
+        assert!(!breach_cell_in_flight(340,p,Some((14,10))));
+        assert!(!breach_cell_in_flight(130,p,Some((15,10))));
+        assert!(!breach_cell_in_flight(130,p,None));
+        let p = paused(TrackedKind::Dodge,100,(14,10));
+        assert!(!breach_cell_in_flight(130,p,Some((14,10))));
+    }
+
+    #[test]
+    fn ap020_p1_sparse_resume_keeps_census_order_and_fallback() {
+        use super::super::census::{Slot,Traits};
+        use crate::sim::intern::InternedId;
+        use crate::sim::mission::{MissionId,MissionType};
+        let mut census = Census::default();
+        let mut tracker = Tracker::new();
+        // Deliberately non-monotonic actor IDs; index order is not ID order.
+        for i in 0..48u64 {
+            let actor = 1000-i;
+            census.unit_index.insert(actor,census.units.len());
+            census.units.push(Unit {
+                entity_id:actor,type_id:InternedId::from_index(1),cell:(1,1),
+                health_permille:1000,points:100,mission:MissionId::from_known(MissionType::Guard),
+                orderable:true,hand:false,slot:Slot::Vehicle,tier:0,traits:Traits::default(),
+            });
+        }
+        assert!(resume_candidates(&census,&tracker,200,true).is_empty());
+        for actor in [998,981,970,960] {
+            tracker.record_goal(10,actor,TrackedKind::Move,None,Some((40,40)),Goal::Move{cell:(40,40)});
+            tracker.record(100,actor,TrackedKind::Dodge,None,Some((2,2)));
+        }
+        tracker.hold(970,300);
+        let ids = |rows:Vec<Unit>| rows.into_iter().map(|u|u.entity_id).collect::<Vec<_>>();
+        assert!(resume_candidates(&census,&tracker,101,true).is_empty());
+        let dense = ids(resume_candidates(&census,&tracker,200,false));
+        assert_eq!(dense,vec![998,981,960]);
+        assert_eq!(ids(resume_candidates(&census,&tracker,200,true)),dense);
+        let (rows,path,checks)=query_resume_candidates(&census,&tracker,200,true);
+        assert_eq!((path,checks,rows.len()),(ScanPath::Sparse,4,3));
+        let (rows,path,checks)=query_resume_candidates(&census,&tracker,200,false);
+        assert_eq!((path,checks,rows.len()),(ScanPath::Dense,48,3));
+        // Wrong index (same length), and then a missing index: both fall back.
+        census.unit_index.insert(981,0);
+        let (rows,path,checks)=query_resume_candidates(&census,&tracker,200,true);
+        // BTreeMap ID order visits 960, 970, 981 before the full scan.
+        assert_eq!((path,checks),(ScanPath::Fallback,51));
+        assert_eq!(ids(rows),dense);
+        census.unit_index.remove(&981);
+        assert_eq!(ids(resume_candidates(&census,&tracker,200,true)),dense);
+        tracker.release_scope(&std::collections::BTreeSet::from([998,981,970,960]));
+        assert!(resume_candidates(&census,&tracker,200,true).is_empty());
     }
 
     #[test]

@@ -142,6 +142,190 @@ fn sufficient(points:i32,count:usize,required:i32,minimum:usize)->bool {
     points>0 && points>=required && count>=minimum
 }
 
+// Conservative starting thresholds, not a measured crossover point.
+const FRONT_DISTANCE_MIN_POOL:usize=128;
+const FRONT_DISTANCE_MIN_OPTIONS:usize=32;
+const FRONT_DISTANCE_MAX_POOL:usize=65_536;
+const FRONT_DISTANCE_LEAF:usize=16;
+type ScoreCell=(u16,u16);
+
+#[derive(Debug)]
+struct FrontDistanceAudit {
+    plans:u64, pool_rows:u64, option_rows:u64, queries:u64,
+    tree_queries:u64, scan_queries:u64, builds:u64, build_rows:u64,
+    build_row_visits:u64, nodes:u64, bounds:u64, distance_checks:u64,
+    full_scan_checks:u64, assignments:u64, fronts:u64, digest:u64,
+}
+
+impl Default for FrontDistanceAudit {
+    fn default()->Self {
+        Self{plans:0,pool_rows:0,option_rows:0,queries:0,tree_queries:0,
+            scan_queries:0,builds:0,build_rows:0,build_row_visits:0,
+            nodes:0,bounds:0,distance_checks:0,full_scan_checks:0,
+            assignments:0,fronts:0,digest:0xcbf2_9ce4_8422_2325}
+    }
+}
+
+impl FrontDistanceAudit {
+    fn fold(&mut self,value:u64) {
+        for byte in value.to_le_bytes() {
+            self.digest=(self.digest^u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    fn cell(&mut self,cell:ScoreCell) {
+        self.fold((u64::from(cell.0)<<16)|u64::from(cell.1));
+    }
+
+    fn begin(&mut self,tick:u64,pool:usize) {
+        self.plans=self.plans.saturating_add(1);
+        self.pool_rows=self.pool_rows.saturating_add(pool as u64);
+        self.fold(tick);
+        self.fold(pool as u64);
+    }
+
+    fn options(&mut self,options:&[EnemyEntity]) {
+        self.option_rows=self.option_rows.saturating_add(options.len() as u64);
+        self.fold(options.len() as u64);
+    }
+
+    fn score(&mut self,e:EnemyEntity,distance:i32,pool:usize,tree:bool) {
+        self.queries=self.queries.saturating_add(1);
+        self.full_scan_checks=self.full_scan_checks.saturating_add(pool as u64);
+        if tree {self.tree_queries=self.tree_queries.saturating_add(1);}
+        else {
+            self.scan_queries=self.scan_queries.saturating_add(1);
+            self.distance_checks=self.distance_checks.saturating_add(pool as u64);
+        }
+        self.fold(e.entity_id);
+        self.cell(e.cell);
+        self.fold(distance as u64);
+    }
+
+    fn sorted(&mut self,options:&[EnemyEntity]) {
+        self.fold(options.len() as u64);
+        for e in options {self.fold(e.entity_id);self.cell(e.cell);}
+    }
+
+    /// Record the final planned assignments (including retained suspended
+    /// members) and all Front fields, not just force or group counts.
+    fn finish(&mut self,assignments:&BTreeMap<u64,u64>,fronts:&BTreeMap<u64,Front>) {
+        self.assignments=self.assignments.saturating_add(assignments.len() as u64);
+        self.fronts=self.fronts.saturating_add(fronts.len() as u64);
+        self.fold(assignments.len() as u64);
+        for (&actor,&target) in assignments {self.fold(actor);self.fold(target);}
+        self.fold(fronts.len() as u64);
+        for (&target,front) in fronts {
+            self.fold(target);
+            self.cell(front.cell);
+            self.cell(front.rally);
+            self.fold(front.required as u64);
+            self.fold(front.minimum as u64);
+            self.fold(u64::from(front.advancing));
+            self.fold(front.best_assembled as u64);
+            self.fold(front.progress);
+        }
+    }
+}
+
+#[derive(Debug)]
+struct DistanceNode {
+    lo:ScoreCell, hi:ScoreCell,
+    start:usize, end:usize,
+    children:Option<(usize,usize)>,
+}
+
+impl DistanceNode {
+    fn lower_bound(&self,cell:ScoreCell)->i32 {
+        let dx=self.lo.0.saturating_sub(cell.0).max(cell.0.saturating_sub(self.hi.0));
+        let dy=self.lo.1.saturating_sub(cell.1).max(cell.1.saturating_sub(self.hi.1));
+        i32::from(dx.max(dy))
+    }
+}
+
+/// Exact Chebyshev nearest-neighbor projection of the ALREADY eligible
+/// ordinary pool, not all own units and not a new information source.
+/// A balanced median partition bounds depth even for coincident positions.
+/// It is discarded before the planner can change the pool.
+struct FrontDistanceIndex {
+    cells:Vec<ScoreCell>,
+    nodes:Vec<DistanceNode>,
+}
+
+impl FrontDistanceIndex {
+    fn new(mut cells:Vec<ScoreCell>,audit:&mut FrontDistanceAudit)->Self {
+        assert!(!cells.is_empty());
+        audit.builds=audit.builds.saturating_add(1);
+        audit.build_rows=audit.build_rows.saturating_add(cells.len() as u64);
+        let mut nodes=Vec::new();
+        Self::build(&mut cells,0,&mut nodes,audit);
+        audit.nodes=audit.nodes.saturating_add(nodes.len() as u64);
+        Self{cells,nodes}
+    }
+
+    fn build(cells:&mut [ScoreCell],start:usize,nodes:&mut Vec<DistanceNode>,
+        audit:&mut FrontDistanceAudit)->usize {
+        let mut lo=cells[0];
+        let mut hi=cells[0];
+        for &(x,y) in cells.iter() {
+            lo=(lo.0.min(x),lo.1.min(y));
+            hi=(hi.0.max(x),hi.1.max(y));
+        }
+        audit.build_row_visits=audit.build_row_visits.saturating_add(cells.len() as u64);
+        let id=nodes.len();
+        nodes.push(DistanceNode{lo,hi,start,end:start+cells.len(),children:None});
+        if cells.len()>FRONT_DISTANCE_LEAF {
+            let mid=cells.len()/2;
+            let split_x=hi.0-lo.0>=hi.1-lo.1;
+            cells.select_nth_unstable_by_key(mid,|&(x,y)|
+                if split_x {(x,y)} else {(y,x)});
+            let (left,right)=cells.split_at_mut(mid);
+            let a=Self::build(left,start,nodes,audit);
+            let b=Self::build(right,start+mid,nodes,audit);
+            nodes[id].children=Some((a,b));
+        }
+        id
+    }
+
+    fn bound(&self,id:usize,cell:ScoreCell,audit:&mut FrontDistanceAudit)->i32 {
+        audit.bounds=audit.bounds.saturating_add(1);
+        self.nodes[id].lower_bound(cell)
+    }
+
+    fn visit(&self,id:usize,lower:i32,cell:ScoreCell,best:&mut i32,
+        audit:&mut FrontDistanceAudit) {
+        // Only a distance value is selected, so equal lower bounds need
+        // not be explored for a particular actor's tie-break.
+        if lower>=*best{return;}
+        let node=&self.nodes[id];
+        if let Some((a,b))=node.children {
+            let da=self.bound(a,cell,audit);
+            let db=self.bound(b,cell,audit);
+            let ((a,da),(b,db))=if da<=db {((a,da),(b,db))}else{((b,db),(a,da))};
+            self.visit(a,da,cell,best,audit);
+            self.visit(b,db,cell,best,audit);
+        }else{
+            for &at in &self.cells[node.start..node.end] {
+                audit.distance_checks=audit.distance_checks.saturating_add(1);
+                *best=(*best).min(cell_distance(at,cell));
+                if *best==lower {break;}
+            }
+        }
+    }
+
+    fn nearest(&self,cell:ScoreCell,audit:&mut FrontDistanceAudit)->i32 {
+        let mut best=i32::MAX;
+        let lower=self.bound(0,cell,audit);
+        self.visit(0,lower,cell,&mut best,audit);
+        best
+    }
+}
+
+fn use_front_distance(mode:Option<bool>,pool:usize,options:usize)->bool {
+    mode==Some(true) && (FRONT_DISTANCE_MIN_POOL..=FRONT_DISTANCE_MAX_POOL).contains(&pool)
+        && options>=FRONT_DISTANCE_MIN_OPTIONS
+}
+
 #[derive(Debug,Default)]
 pub(in crate::sim::strategy::assist) struct Director {
     roster:BTreeSet<u64>,
@@ -161,6 +345,16 @@ pub(in crate::sim::strategy::assist) struct Director {
     screen_watch:BTreeMap<u64,(u64,i32,u64)>,
     last_plan:Option<u64>,
     deliveries:BTreeMap<u64,(u64,u64)>,
+    distance_audit:FrontDistanceAudit,
+}
+
+pub(in crate::sim::strategy::assist) fn report_distance(brain:&AssistBrain,tick:u64) {
+    let Some(enabled)=super::super::front_distance_setting() else{return;};
+    let a=&brain.ordinary.distance_audit;
+    log::info!("auto play: ap020_front_distance tick={} enabled={} plans={} pool_rows={} option_rows={} queries={} tree_queries={} scan_queries={} builds={} build_rows={} build_row_visits={} nodes={} bounds={} distance_checks={} full_scan_checks={} assignments={} fronts={} plan_digest={:016x}",
+        tick,enabled,a.plans,a.pool_rows,a.option_rows,a.queries,a.tree_queries,
+        a.scan_queries,a.builds,a.build_rows,a.build_row_visits,a.nodes,a.bounds,
+        a.distance_checks,a.full_scan_checks,a.assignments,a.fronts,a.digest);
 }
 
 pub(in crate::sim::strategy::assist) fn member(brain:&AssistBrain,actor:u64)->bool {
@@ -464,14 +658,17 @@ fn blocked(brain:&AssistBrain,now:u64,actor:u64,target:u64)->bool {
     brain.ordinary.retry.get(&(actor,target)).is_some_and(|until|now<*until)
 }
 
-fn route_possible(rules:&RuleSet,obs:&Observation<'_>,u:&Unit,e:EnemyEntity)->bool {
+fn route_possible(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,u:&Unit,e:EnemyEntity)->bool {
     let id=u.entity_id;
     if !obs.can_contribute_attack(rules,id,e.entity_id) || !obs.can_engage(rules,id,e.entity_id) {
         return false;
     }
     if ready(rules,obs,u,e) {
         return tactics::psychic_immune(rules,obs,id)
-            || tactics::controller_covering(rules,obs,u.cell).is_none();
+            || (tactics::controller_covering(rules,obs,u.cell).is_none()
+                && (!super::super::p3_standoff_enabled()
+                    ||brain.safety.known_control_leg(rules,obs,id,u.cell,u.cell)))
+            || safety::ready_mobile_standoff(brain,rules,obs,id,e.entity_id);
     }
     if obs.is_deployed(id) || !targets::unit_target_reachable(&e,u,rules,obs) {return false;}
     (tactics::psychic_immune(rules,obs,id)
@@ -481,7 +678,7 @@ fn route_possible(rules:&RuleSet,obs:&Observation<'_>,u:&Unit,e:EnemyEntity)->bo
 }
 
 fn route_ok(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,u:&Unit,e:EnemyEntity)->bool {
-    route_possible(rules,obs,u,e)
+    route_possible(brain,rules,obs,u,e)
         && (!tactics::unfavourable_direct_trade(rules,obs,u.entity_id,e.entity_id)
             || tactics::supported_direct_trade(&brain.census,rules,obs,u.entity_id,e.entity_id,u.cell))
 }
@@ -672,7 +869,7 @@ fn make_front(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
 /// No maximum front count. The number of *new candidate probes* is bounded
 /// per plan, independently of the number of already active operations.
 fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
-    units:&[Unit],visible:&[EnemyEntity],
+    units:&[Unit],visible:&[EnemyEntity],mode:Option<bool>,audit:&mut FrontDistanceAudit,
 )->(BTreeMap<u64,u64>,BTreeMap<u64,Front>) {
     let now=obs.tick();
     let pool:Vec<_>=units.iter().filter(|u|
@@ -683,7 +880,11 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         && !brain.ordinary.returning.contains_key(&u.entity_id)).collect();
     let mut assignments=BTreeMap::new();
     let mut groups:BTreeMap<u64,Front>=BTreeMap::new();
-    if pool.is_empty(){return (assignments,groups);}
+    if mode.is_some(){audit.begin(now,pool.len());}
+    if pool.is_empty(){
+        if mode.is_some(){audit.options(&[]);audit.sorted(&[]);}
+        return (assignments,groups);
+    }
     let by_id:BTreeMap<_,_>=visible.iter().map(|e|(e.entity_id,*e)).collect();
     let live:BTreeSet<_>=visible.iter().map(|e|e.entity_id).collect();
     for (&id,f) in &brain.ordinary.groups {
@@ -704,12 +905,24 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     let mut options:Vec<_>=visible.iter().copied().filter(|e|
         allowed(brain,rules,obs,*e) && ordinary_target(rules,obs,*e)).collect();
     let deliveries:BTreeSet<_>=brain.ordinary.deliveries.values().map(|(target,_)|*target).collect();
-    options.sort_by_cached_key(|e|(
-        !brain.ordinary.groups.contains_key(&e.entity_id),
-        !deliveries.contains(&e.entity_id),
-        !brain.asset_ops.clearance_gun(e.entity_id),
-        pool.iter().map(|u|cell_distance(u.cell,e.cell)).min().unwrap_or(i32::MAX),
-        e.entity_id));
+    if mode.is_some(){audit.options(&options);}
+    let index=use_front_distance(mode,pool.len(),options.len()).then(||
+        FrontDistanceIndex::new(pool.iter().map(|u|u.cell).collect(),audit));
+    options.sort_by_cached_key(|e|{
+        let new_front=!brain.ordinary.groups.contains_key(&e.entity_id);
+        let not_delivery=!deliveries.contains(&e.entity_id);
+        let not_clearance=!brain.asset_ops.clearance_gun(e.entity_id);
+        let distance=if let Some(index)=&index {
+            index.nearest(e.cell,audit)
+        } else {
+            pool.iter().map(|u|cell_distance(u.cell,e.cell)).min().unwrap_or(i32::MAX)
+        };
+        if mode.is_some(){audit.score(*e,distance,pool.len(),index.is_some());}
+        (new_front,not_delivery,not_clearance,distance,e.entity_id)
+    });
+    if mode.is_some(){audit.sorted(&options);}
+    // Do not retain spatial scratch into member allocation/route checks.
+    drop(index);
     let existing=options.iter().take_while(|e|brain.ordinary.groups.contains_key(&e.entity_id)).count();
     let head=(existing+16).min(options.len());
     let tail=&options[head..];
@@ -745,7 +958,7 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
                     *target!=e.entity_id && live.contains(target)
                     && by_id.get(target)
                         .is_some_and(|row|allowed(brain,rules,obs,*row)
-                            && route_possible(rules,obs,u,*row)))
+                            && route_possible(brain,rules,obs,u,*row)))
                 && !brain.ordinary.fronts.get(&u.entity_id).is_some_and(|target|
                     pending.contains(target) && !blocked(brain,now,u.entity_id,*target))
                 && !blocked(brain,now,u.entity_id,e.entity_id)
@@ -775,7 +988,7 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         let mut strength=0i32;
         for u in candidates {
             if !committed(u) && sufficient(strength,members.len(),allocation_goal,minimum) {break;}
-            if !route_possible(rules,obs,u,e) {continue;}
+            if !route_possible(brain,rules,obs,u,e) {continue;}
             strength=strength.saturating_add(u.points.max(0));
             members.push(u);
         }
@@ -811,7 +1024,7 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
             if brain.ordinary.deliveries.get(&u.entity_id).is_some_and(|(target,_)|
                 *target!=id&&live.contains(target)){continue;}
             if !blocked(brain,now,u.entity_id,id)
-                && by_id.get(&id).is_some_and(|e|route_possible(rules,obs,u,*e))
+                && by_id.get(&id).is_some_and(|e|route_possible(brain,rules,obs,u,*e))
             {
                 assignments.insert(u.entity_id,id);
                 break;
@@ -1038,7 +1251,9 @@ pub(in crate::sim::strategy::assist) fn run(
             brain.ordinary.fronts.retain(|_,t|*t!=target);
             log::info!("auto play: stable_u4_assemble_stall tick={now} target={target}");
         }
-        let (mut fronts,mut groups)=plan_fronts(brain,rules,obs,&units,&visible);
+        let mode=super::super::front_distance_setting();
+        let mut audit=std::mem::take(&mut brain.ordinary.distance_audit);
+        let (mut fronts,mut groups)=plan_fronts(brain,rules,obs,&units,&visible,mode,&mut audit);
         // A temporary Dodge/Kite/deployed posture is not a departure.
         // Do not count these actors as allocated mobile strength, but retain
         // their live regional assignment until the real owner can review it.
@@ -1055,6 +1270,8 @@ pub(in crate::sim::strategy::assist) fn run(
             // A paused-only front remains discoverable, not newly launched.
             groups.entry(target).or_insert(old);
         }
+        if mode.is_some(){audit.finish(&fronts,&groups);}
+        brain.ordinary.distance_audit=audit;
         let changed=fronts!=brain.ordinary.fronts || groups.keys().ne(brain.ordinary.groups.keys())
             || groups.iter().any(|(id,f)|brain.ordinary.groups.get(id)
                 .is_none_or(|old|old.advancing!=f.advancing));
@@ -1145,7 +1362,7 @@ pub(in crate::sim::strategy::assist) fn run(
         }
         let already_ordered=capacity_full || out.ordered_this_frame(id);
         let owner_ready=!already_ordered
-            && super::super::mission::owner_ready(brain,obs,id,u.cell);
+            && super::super::mission::ordinary_ready(brain,obs,id,u.cell);
         if !owner_ready {
             if let Some(job)=brain.ordinary.jobs.get(&id).copied()
                 && job.stalled(now) {
@@ -1553,6 +1770,94 @@ pub(in crate::sim::strategy::assist) fn run(
 #[cfg(all(test,tests_sim_p_s))]
 mod tests {
     use super::*;
+
+    fn scan_distance(cells:&[ScoreCell],at:ScoreCell)->i32 {
+        cells.iter().map(|&cell|cell_distance(cell,at)).min().unwrap_or(i32::MAX)
+    }
+
+    #[test]
+    fn ap020_p2_front_distance_exact_extreme_coincident_and_randomized() {
+        let mut seed=0xcafef00du64;
+        let mut next=||{
+            seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed>>32) as u16
+        };
+        for n in [1usize,16,17,127,128,129,1025] {
+            let mut cells:Vec<_>=(0..n).map(|_|(next(),next())).collect();
+            cells[0]=(0,65535);
+            if n>1 {cells[1]=(65535,0);}
+            if n>2 {cells[2]=cells[0];}
+            let mut a=FrontDistanceAudit::default();
+            let index=FrontDistanceIndex::new(cells.clone(),&mut a);
+            let mut probes=vec![(0,0),(65535,65535),(65535,0),(0,65535)];
+            probes.extend((0..80).map(|_|(next(),next())));
+            for cell in probes {
+                let before=a.distance_checks;
+                assert_eq!(index.nearest(cell,&mut a),scan_distance(&cells,cell));
+                assert!(a.distance_checks-before<=n as u64);
+            }
+            assert_eq!(a.build_rows,n as u64);
+            assert_eq!(a.builds,1);
+        }
+        let cells=vec![(400,600);257];
+        let mut a=FrontDistanceAudit::default();
+        let index=FrontDistanceIndex::new(cells.clone(),&mut a);
+        assert_eq!(index.nearest((500,800),&mut a),200);
+        assert_eq!(a.distance_checks,1);
+    }
+
+    #[test]
+    fn ap020_p2_front_distance_preserves_target_order_and_plan_receipt() {
+        let cells:Vec<_>=(0..512).map(|i|((i%32)*16,(i/32)*16)).collect();
+        let mut options:Vec<_>=(0..160u64).rev().map(|id|EnemyEntity{
+            entity_id:id,type_id:crate::sim::intern::InternedId::default(),
+            cell:((id%32) as u16*16+3,(id%20) as u16*16+3)
+        }).collect();
+        let mut original=options.clone();
+        let mut a=FrontDistanceAudit::default();
+        let mut b=FrontDistanceAudit::default();
+        a.begin(60,cells.len());b.begin(60,cells.len());
+        a.options(&options);b.options(&original);
+        let index=FrontDistanceIndex::new(cells.clone(),&mut a);
+        original.sort_by_cached_key(|e|{
+            let d=scan_distance(&cells,e.cell);
+            b.score(*e,d,cells.len(),false);
+            (e.entity_id%5!=0,e.entity_id%7!=0,e.entity_id%11!=0,d,e.entity_id)
+        });
+        options.sort_by_cached_key(|e|{
+            let d=index.nearest(e.cell,&mut a);
+            a.score(*e,d,cells.len(),true);
+            (e.entity_id%5!=0,e.entity_id%7!=0,e.entity_id%11!=0,d,e.entity_id)
+        });
+        assert_eq!(original,options);
+        a.sorted(&options);b.sorted(&original);
+        let assignments=BTreeMap::from([(7,42),(8,43)]);
+        let groups=BTreeMap::from([(42,Front{cell:(20,30),rally:(10,12),
+            required:500,minimum:3,advancing:false,best_assembled:200,progress:60})]);
+        a.finish(&assignments,&groups);b.finish(&assignments,&groups);
+        assert_eq!(a.digest,b.digest);
+        assert_eq!(a.full_scan_checks,b.distance_checks);
+        assert!(a.distance_checks<b.distance_checks);
+        assert_eq!(a.tree_queries,b.scan_queries);
+    }
+
+    #[test]
+    fn ap020_p2_front_distance_thresholds_and_balanced_capacity() {
+        assert!(!use_front_distance(None,200,32));
+        assert!(!use_front_distance(Some(false),200,32));
+        assert!(!use_front_distance(Some(true),127,32));
+        assert!(!use_front_distance(Some(true),128,31));
+        assert!(use_front_distance(Some(true),128,32));
+        assert!(use_front_distance(Some(true),65536,32));
+        assert!(!use_front_distance(Some(true),65537,32));
+        let mut a=FrontDistanceAudit::default();
+        let index=FrontDistanceIndex::new(vec![(1,1);65536],&mut a);
+        assert_eq!(index.nodes.len(),8191);
+        assert_eq!(a.build_row_visits,65536*13);
+        assert_eq!(index.nearest((65535,65535),&mut a),65534);
+        assert_eq!(a.distance_checks,1);
+    }
+
     #[test]
     fn selecting_or_queueing_attack_is_not_a_native_start_receipt() {
         // A winner in Outbox can be deferred later by the control board.

@@ -567,7 +567,7 @@ pub(super) fn answer_where_available<'r>(
     if let Some(step) = held
         && let Some(entry) = STEPS.get(step)
         && admits(entry.item)
-        && (census.refineries > 0 && census.harvesters > 0
+        && (census.refineries > 0 && census.harvesters > 0 || census.alternate_income
             || matches!(entry.item, Item::Power | Item::Refinery | Item::Weapons | Item::Barracks))
         && (entry.want<=1||census.refineries>0&&census.harvesters>0
             ||entry.item==Item::SupportSuperweapon)
@@ -619,7 +619,8 @@ fn want(step: &Step, census: &Census) -> usize {
         // used to have. With a single working refinery two towers are enough;
         // six may make sense once three bays feed the army. If the last bay or
         // harvester dies, stop asking for nonessential defenses entirely.
-        Item::Defense if census.refineries == 0 || census.harvesters == 0 => 0,
+        Item::Defense if (census.refineries == 0 || census.harvesters == 0)
+            && !census.alternate_income => 0,
         Item::Defense => {
             let local=census.enemies.iter().filter(|e|
                 census.yard_cells.iter().chain(census.refinery_cells.iter())
@@ -767,13 +768,15 @@ fn open(
     // narrows nonessential gates, and the recovery path above can still buy
     // the prerequisite plant and the refinery itself.
     if (census.refineries == 0 || census.harvesters == 0)
+        && !census.alternate_income
         && !matches!(gate, Gate::Always)
     {
         return false;
     }
     match gate {
         Gate::Always => true,
-        Gate::HarvestersServed => census.harvesters_served(),
+        Gate::HarvestersServed => census.refineries>0&&census.harvesters>0
+            &&census.harvesters_served(),
         Gate::Free(credits) => budget.free >= credits,
         Gate::Surplus => {
             budget.free >= super::economy::SURPLUS_CREDITS
@@ -805,7 +808,7 @@ fn open(
 /// Cash-rich starts should unlock the tree after a small screen; a normal
 /// 10K game must keep one working miner and enough bodies to defend it.
 fn tech_force_ready(census: &Census, free: i32) -> bool {
-    census.refineries >= 1 && census.harvesters >= 1
+    (census.refineries >= 1 && census.harvesters >= 1 || census.alternate_income)
         && (census.fighters >= 6 || (free >= 6_000 && census.fighters >= 3))
 }
 

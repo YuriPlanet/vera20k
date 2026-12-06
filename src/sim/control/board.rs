@@ -312,6 +312,41 @@ fn order_history_contains(recent:&[(u64,Goal,u64)],tick:u64,actor:u64,goal:&Goal
         .is_some_and(|(_,old,at)|old==goal&&tick.saturating_sub(*at)<ORDER_ISSUE_COOLDOWN)
 }
 
+// Shared initial thresholds with the pre-existing ordinary-order index.
+// These are conservative heuristics, not measured optimal cutoffs.
+const ORDER_INDEX_MIN_QUERIES: usize = 8;
+const ORDER_INDEX_MIN_HISTORY: usize = 64;
+
+fn order_history_lookup(
+    recent: &[(u64, Goal, u64)], tick: u64,
+    index: Option<&BTreeMap<u64, Goal>>, actor: u64, goal: &Goal,
+) -> bool {
+    index.map_or_else(
+        || order_history_contains(recent, tick, actor, goal),
+        |index| index.get(&actor) == Some(goal),
+    )
+}
+
+fn issued_actor_index(issued: &[Command]) -> BTreeSet<u64> {
+    issued.iter().filter_map(actor_of).collect()
+}
+
+fn issued_actor_lookup(issued: &[Command], index: Option<&BTreeSet<u64>>, actor: u64) -> bool {
+    index.map_or_else(
+        || issued.iter().any(|command| actor_of(command) == Some(actor)),
+        |index| index.contains(&actor),
+    )
+}
+
+fn remember_order(
+    recent: &mut Vec<(u64, Goal, u64)>, index: Option<&mut BTreeMap<u64, Goal>>,
+    actor: u64, goal: Goal, tick: u64,
+) {
+    // The authoritative history and its insertion order stay unchanged.
+    recent.push((actor, goal, tick));
+    if let Some(index) = index { index.insert(actor, goal); }
+}
+
 fn order_history_index(recent:&[(u64,Goal,u64)],tick:u64)->BTreeMap<u64,Goal> {
     let mut index=BTreeMap::new();
     for (actor,goal,at) in recent {
@@ -565,11 +600,21 @@ impl ControlBoard {
                 .with_decision_context(&self.recent_intents);
             self.brain.think(rules, &obs, &mut out);
         }
+        if crate::sim::production::trace::enabled() {
+            for intent in &out.intents {
+                crate::sim::production::trace::board(sim, owner, &intent.clone().command(), "proposed");
+            }
+        }
         let (mut suppressed, deferred, waiting) = filter_manual_scope(&mut out,
             self.player_authority.active(), self.domains, effective);
         suppressed.extend(filter_group_scope(&mut out, self.domains, &self.player_groups));
         if !deferred.is_empty() { self.brain.orders_deferred(&deferred); }
         if !waiting.is_empty() {
+            if crate::sim::production::trace::enabled() {
+                for intent in &waiting {
+                    crate::sim::production::trace::board(sim, owner, &intent.clone().command(), "scope_yield");
+                }
+            }
             // Preserve the existing rollback convention for non-power proposals.
             // The legacy non-power callback is not a native-refusal proof.
             let (powers, other): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|i|
@@ -592,6 +637,9 @@ impl ControlBoard {
             // term and dropped, so a frame cannot turn one request into twenty
             // thousand. See [`INTENT_ISSUE_COOLDOWN`].
             if intent_on_cooldown(&self.recent_intents, tick, &intent) {
+                if crate::sim::production::trace::enabled() {
+                    crate::sim::production::trace::board(sim, owner, &intent.clone().command(), "cooldown");
+                }
                 continue;
             }
             let command = intent.clone().command();
@@ -681,9 +729,16 @@ impl ControlBoard {
         // The history cannot change until the loop ends. Build once for a
         // large batch, not once per actor. The same goals and age predicate
         // are used; actual native admission remains live and uncached.
-        let recent_index=if out.orders.len()>8&&self.recent_orders.len()>64 {
+        let extended_order_index = super::observation::order_index_enabled();
+        let large_cohort = extended_order_index && out.attack_cohorts.values()
+            .any(|members| members.len() > ORDER_INDEX_MIN_QUERIES);
+        let recent_index=if (out.orders.len() > ORDER_INDEX_MIN_QUERIES || large_cohort)
+            && self.recent_orders.len() > ORDER_INDEX_MIN_HISTORY {
             Some(order_history_index(&self.recent_orders,tick))
         }else{None};
+        // The cohort never mutates recent_orders during preflight. The same
+        // frozen history is valid for all its members until this loop ends.
+        let cohort_history = if extended_order_index { recent_index.as_ref() } else { None };
         let mut cohort_by_actor=BTreeMap::<u64,u64>::new();
         let mut conflicting=BTreeSet::new();
         for (&target,members) in &out.attack_cohorts{
@@ -710,7 +765,7 @@ impl ControlBoard {
                         Err((None,OrderAdmission::Deferred))
                     }else{
                         self.admit_attack_cohort(sim,rules,&owner_name,target,members,
-                            &final_goals,tick,&mut issued)
+                            &final_goals,tick,&mut issued,cohort_history,extended_order_index)
                     };
                     // All explicit requests receive exactly one receipt.
                     // A standing supporter with no new request is not
@@ -749,9 +804,8 @@ impl ControlBoard {
             // The same order to the same object inside one term is the brain
             // asking again for a state it has already asked for. A different
             // goal — a new target, a new cell — is a different order.
-            if recent_index.as_ref().map_or_else(
-                ||order_history_contains(&self.recent_orders,tick,order.actor,&order.goal),
-                |index|index.get(&order.actor)==Some(&order.goal)) {
+            if order_history_lookup(&self.recent_orders,tick,
+                recent_index.as_ref(),order.actor,&order.goal) {
                 // Even a recently accepted command may no longer stand.
                 // A cooldown is not a positive receipt for a new task.
                 let receipt=order_stands(sim,rules,self.owner,order.actor,&order.goal)
@@ -907,6 +961,14 @@ impl ControlBoard {
             self.budget.set_rotation_start(last.wrapping_add(1));
         }
 
+        // Unlike the ordinary batch, managed steps append their receipts
+        // immediately. Update the local index on exactly those appends.
+        let index_tick = sim.session().tick();
+        let mut recent_index = if super::observation::order_index_enabled()
+            && steps.len() > ORDER_INDEX_MIN_QUERIES
+            && self.recent_orders.len() > ORDER_INDEX_MIN_HISTORY {
+            Some(order_history_index(&self.recent_orders, index_tick))
+        } else { None };
         for (entity, step) in steps {
             match step {
                 MicroStep::Wait { .. } => {}
@@ -918,6 +980,9 @@ impl ControlBoard {
                 }
                 MicroStep::Goal(goal) => {
                     let tick = sim.session().tick();
+                    // Queue admission should not advance the simulation clock.
+                    // If an embedding ever does, abandon this local snapshot.
+                    if tick != index_tick { recent_index = None; }
                     let Some(current_cell) = sim.entities().get(entity)
                         .map(|unit| (unit.position.rx(), unit.position.ry())) else {
                         self.fall_back(entity, FallbackReason::Gone);
@@ -938,19 +1003,19 @@ impl ControlBoard {
                         // Native fire is protected against arbitrary marches.
                         // A vetted casualty retreat is an explicit exception.
                         Some("firing on a target") if disengage => {
-                            if order_history_contains(&self.recent_orders,tick,entity,&goal) {
+                            if order_history_lookup(&self.recent_orders,tick,recent_index.as_ref(),entity,&goal) {
                                 OrderAdmission::Deferred
                             } else {
                                 self.issue(sim,rules,owner_name,entity,goal,true,issued)
                             }
                         }
                         Some(reason) => standing_admission(reason),
-                        None if order_history_contains(&self.recent_orders,tick,entity,&goal) =>
+                        None if order_history_lookup(&self.recent_orders,tick,recent_index.as_ref(),entity,&goal) =>
                             OrderAdmission::Deferred,
                         None => self.issue(sim,rules,owner_name,entity,goal,disengage,issued),
                     };
                     if outcome.remembers_attempt() {
-                        self.recent_orders.push((entity,goal,tick));
+                        remember_order(&mut self.recent_orders,recent_index.as_mut(),entity,goal,tick);
                     }
                     if outcome==OrderAdmission::Queued {
                         if let Goal::Move { cell }=goal { self.note_move(1,entity,cell); }
@@ -1001,15 +1066,23 @@ impl ControlBoard {
     /// inherit the cooperative exception, and queue acceptance is not fire.
     fn admit_attack_cohort(&mut self,sim:&mut Simulation,rules:&RuleSet,
         owner_name:&str,target:u64,members:&BTreeSet<u64>,
-        goals:&BTreeMap<u64,Goal>,tick:u64,issued:&mut Vec<Command>)
+        goals:&BTreeMap<u64,Goal>,tick:u64,issued:&mut Vec<Command>,
+        recent_index:Option<&BTreeMap<u64,Goal>>, extended_order_index:bool)
         ->Result<BTreeMap<u64,OrderAdmission>,(Option<u64>,OrderAdmission)>{
         let goal=Goal::Attack{target};
         let mut receipts=BTreeMap::new();
         let mut commands=Vec::new();
+        // issued changes only after successful atomic commit below. A new
+        // cohort takes a fresh view, so previous batches are never missed.
+        let issued_index = if extended_order_index
+            && members.len() > ORDER_INDEX_MIN_QUERIES
+            && issued.len() > ORDER_INDEX_MIN_HISTORY {
+            Some(issued_actor_index(issued))
+        } else { None };
         for &actor in members{
             if goals.get(&actor).is_some_and(|g|*g!=goal)
                 ||self.micro.is_managed(actor)
-                ||issued.iter().any(|c|actor_of(c)==Some(actor)){
+                ||issued_actor_lookup(issued,issued_index.as_ref(),actor){
                 return Err((Some(actor),OrderAdmission::Deferred));
             }
             let command=goal.command(actor);
@@ -1038,7 +1111,7 @@ impl ControlBoard {
                 continue;
             }
             if goals.get(&actor)!=Some(&goal)
-                ||order_history_contains(&self.recent_orders,tick,actor,&goal){
+                ||order_history_lookup(&self.recent_orders,tick,recent_index,actor,&goal){
                 return Err((Some(actor),OrderAdmission::Deferred));
             }
             match Funnel::new(sim,rules,self.owner).prepare(actor,goal){
@@ -1240,26 +1313,32 @@ impl ControlBoard {
         issued: &mut Vec<Command>,
     ) -> OrderAdmission {
         if self.unload_conflicts_with_manual_hold(sim, &command) {
+            crate::sim::production::trace::board(sim,self.owner,&command,"deferred");
             return OrderAdmission::Deferred;
         }
         if !self.command_gate(sim,rules,owner_name,&command){
+            crate::sim::production::trace::board(sim,self.owner,&command,"gate_refused");
             return OrderAdmission::Refused(ApplyOutcome::Rejected);
         }
         if !self.budget.try_command() {
             self.budget_waits=self.budget_waits.saturating_add(1);
+            crate::sim::production::trace::board(sim,self.owner,&command,"board_budget_wait");
             return OrderAdmission::Waiting(ApplyOutcome::Rejected);
         }
         let envelope = CommandEnvelope::new(self.owner, sim.session().tick(), command.clone());
         match sim.issue_local_command_receipt(envelope) {
             LocalCommandAdmission::Accepted=>{
+                crate::sim::production::trace::board(sim,self.owner,&command,"queued");
                 issued.push(command);
                 OrderAdmission::Queued
             }
             LocalCommandAdmission::Capacity=>{
                 self.native_capacity_waits=self.native_capacity_waits.saturating_add(1);
+                crate::sim::production::trace::board(sim,self.owner,&command,"queue_capacity_wait");
                 OrderAdmission::Waiting(ApplyOutcome::Rejected)
             }
             LocalCommandAdmission::Rejected=>{
+                crate::sim::production::trace::board(sim,self.owner,&command,"queue_refused");
                 log::debug!("auto play: refused by the command queue {command:?}");
                 self.rejected+=1;
                 OrderAdmission::Refused(ApplyOutcome::Rejected)
@@ -1871,6 +1950,60 @@ fn u13_order_history_index_matches_exact_cooldown() {
             }
         }
     }
+}
+
+#[cfg(all(test,tests_sim_c_g))]
+#[test]
+fn ap020_p1_order_index_preserves_latest_attempt_and_expiry() {
+    let a = Goal::Guard;
+    let b = Goal::Move { cell: (5, 6) };
+    // Nonmonotonic entries deliberately exercise the exact latest-record
+    // predicate rather than searching backwards for any unexpired match.
+    let mut recent = vec![(7, a, 100), (7, b, 80), (8, b, 99)];
+    let tick = 105;
+    let mut index = order_history_index(&recent, tick);
+    let assert_equal = |recent: &[(u64,Goal,u64)], index: &BTreeMap<u64,Goal>| {
+        for actor in [7,8,9] {
+            for goal in [a,b] {
+                assert_eq!(
+                    order_history_lookup(recent,tick,Some(index),actor,&goal),
+                    order_history_lookup(recent,tick,None,actor,&goal)
+                );
+            }
+        }
+    };
+    assert_equal(&recent,&index);
+    assert!(!order_history_lookup(&recent,tick,Some(&index),7,&a));
+    for (actor,goal) in [(7,a),(8,a),(7,b),(9,b),(7,a)] {
+        remember_order(&mut recent,Some(&mut index),actor,goal,tick);
+        assert_equal(&recent,&index);
+    }
+    assert!(order_history_lookup(&recent,tick,Some(&index),7,&a));
+    assert!(!order_history_lookup(&recent,tick,Some(&index),7,&b));
+    let expiry = order_history_index(&recent,tick+ORDER_ISSUE_COOLDOWN);
+    assert!(expiry.is_empty());
+}
+
+#[cfg(all(test,tests_sim_c_g))]
+#[test]
+fn ap020_p1_order_index_preserves_exact_issued_actor_scope() {
+    let mut issued = vec![
+        Command::Stop { entity_id: 7 },
+        Command::QueueProduction { type_id: InternedId::from_index(8) },
+        Command::Attack { attacker_id: 9, target_id: 12 },
+        Command::Stop { entity_id: 7 },
+    ];
+    let index = issued_actor_index(&issued);
+    for actor in [7,8,9,12,13] {
+        assert_eq!(issued_actor_lookup(&issued,Some(&index),actor),
+            issued_actor_lookup(&issued,None,actor));
+    }
+    assert_eq!(index,BTreeSet::from([7,9]));
+    // A later cohort rebuilds the snapshot after the earlier commit.
+    issued.push(Command::Stop { entity_id: 13 });
+    let next = issued_actor_index(&issued);
+    assert!(issued_actor_lookup(&issued,Some(&next),13));
+    assert!(!next.contains(&12)); // attack target is not an issuing actor
 }
 
 #[cfg(all(test,tests_sim_c_g))]

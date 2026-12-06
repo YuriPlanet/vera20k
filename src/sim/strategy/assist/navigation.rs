@@ -14,7 +14,7 @@ use std::collections::BinaryHeap;
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::control::observation::Observation;
+use crate::sim::control::observation::{Observation, RouteMemoStats};
 
 use super::advance::{cell_distance, weapon_range_cells};
 
@@ -112,6 +112,47 @@ where F:FnMut((u16,u16))->bool {
     None
 }
 
+/// The predicate must be stable for this invocation. `route` validates all
+/// dimensions and coordinates before the first predicate call. It never asks
+/// for an out-of-bounds cell, including diagonal checks. Allocate lazily so
+/// invalid/empty/trivial routes do not initialize a full grid.
+fn route_with_memo<F>(
+    extent: (u16, u16), start: (u16, u16), end: (u16, u16),
+    mut passable: F, enabled: bool, profile: bool,
+) -> (Option<Vec<(u16, u16)>>, RouteMemoStats)
+where F: FnMut((u16, u16)) -> bool {
+    let width = usize::from(extent.0);
+    let mut memo: Option<Vec<u8>> = None;
+    let mut stats = RouteMemoStats::default();
+    if profile { stats.searches = 1; }
+    let path = route(extent, start, end, |cell| {
+        if profile { stats.queries += 1; }
+        if !enabled {
+            if profile { stats.evaluations += 1; }
+            return passable(cell);
+        }
+        let cells = memo.get_or_insert_with(|| {
+            let area = width * usize::from(extent.1);
+            debug_assert!(area <= MAX_MAP_CELLS);
+            if profile {
+                stats.allocations += 1;
+                stats.allocated_cells += area as u64;
+            }
+            vec![0; area]
+        });
+        let slot = &mut cells[usize::from(cell.1) * width + usize::from(cell.0)];
+        if *slot != 0 {
+            if profile { stats.hits += 1; }
+            return *slot == 2;
+        }
+        if profile { stats.evaluations += 1; }
+        let result = passable(cell);
+        *slot = if result { 2 } else { 1 };
+        result
+    });
+    (path, stats)
+}
+
 /// The last cell of a short native-followable portion of the path, **not**
 /// the global destination itself. A single native walk to this post lets the
 /// engine run its own locomotor rules, then the original strategic mission
@@ -191,7 +232,16 @@ pub(super) fn recovery_post(rules:&RuleSet, obs:&Observation<'_>,
             && !threats.iter().any(|(enemy,radius)|
                 cell != start && cell_distance(cell,*enemy) <= *radius)
     };
-    let path=route(obs.map_extent(),start,goal,traversable)?;
+    let enabled = obs.decision_route_memo_enabled();
+    let profile = obs.decision_profile_enabled();
+    let path = if enabled || profile {
+        let (path, stats) = route_with_memo(
+            obs.map_extent(), start, goal, traversable, enabled, profile);
+        obs.record_route_memo(stats);
+        path?
+    } else {
+        route(obs.map_extent(), start, goal, traversable)?
+    };
     let post=next_post(&path)?;
     (cell_distance(start,post) >= 2
         && super::orders::reachable(rules,obs,id,post)
@@ -202,6 +252,64 @@ pub(super) fn recovery_post(rules:&RuleSet, obs:&Observation<'_>,
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ap020_perf_route_memo_preserves_path_and_reduces_predicate_calls() {
+        for blocked in [false, true] {
+            let passable = |(x,y): (u16,u16)| !(x == 10 && (blocked || y < 13));
+            let expected = route((24,20),(3,4),(18,4),passable);
+            let (old, a) = route_with_memo((24,20),(3,4),(18,4),passable,false,true);
+            let (new, b) = route_with_memo((24,20),(3,4),(18,4),passable,true,true);
+            assert_eq!(old, expected);
+            assert_eq!(new, expected);
+            assert_eq!(a.queries, b.queries);
+            assert_eq!(a.evaluations, a.queries);
+            assert_eq!(b.queries, b.evaluations + b.hits);
+            assert!(b.hits > 0);
+            assert!(b.evaluations <= 480);
+            assert_eq!(b.allocations, 1);
+            assert_eq!(b.allocated_cells, 480);
+            assert_eq!(a.allocations, 0);
+        }
+    }
+
+    #[test]
+    fn ap020_perf_route_memo_invalid_trivial_and_blocked_goal() {
+        for (extent, start, end) in [
+            ((0,0),(0,0),(0,0)), ((600,600),(1,1),(2,2)),
+            ((10,10),(99,99),(2,2)), ((10,10),(1,1),(99,99)),
+            ((10,10),(3,3),(3,3)),
+        ] {
+            let (actual, stats) = route_with_memo(extent,start,end,
+                |_| panic!("must not evaluate a predicate"),true,true);
+            let expected = route(extent,start,end,|_| panic!("must not evaluate"));
+            assert_eq!(actual,expected);
+            assert_eq!(stats,RouteMemoStats { searches:1,..Default::default() });
+        }
+        let (actual, stats) = route_with_memo((2,2),(0,0),(1,1),|_|false,true,true);
+        assert!(actual.is_none());
+        assert_eq!(stats,RouteMemoStats {
+            searches:1,queries:1,evaluations:1,allocations:1,allocated_cells:4,
+            ..Default::default()
+        });
+    }
+
+    #[test]
+    fn ap020_perf_route_memo_scope_and_disabled_counters() {
+        let open = |_: (u16,u16)| true;
+        let closed = |_: (u16,u16)| false;
+        let (first, stats) = route_with_memo((256,256),(1,1),(7,7),open,true,true);
+        assert!(first.is_some());
+        assert_eq!(stats.allocated_cells,65_536);
+        assert!(stats.evaluations <= 65_536);
+        let (second, _) = route_with_memo((256,256),(1,1),(7,7),closed,true,true);
+        assert!(second.is_none());
+        for enabled in [false,true] {
+            let (path, stats) = route_with_memo((256,256),(1,1),(7,7),open,enabled,false);
+            assert_eq!(path,first);
+            assert_eq!(stats,RouteMemoStats::default());
+        }
+    }
 
     #[test]
     fn route_goes_around_a_cliff_instead_of_shuffling_at_the_wall() {

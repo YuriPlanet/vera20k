@@ -125,3 +125,47 @@ Dev120 manifest。脚本核验R5b标记、stock建造顺序、受限样本的
 记录ap020r5b_grid_start/end/core、tech_frontier、research_release、
 research_purchase。低科技场景还必须核对实际持续低阶生产、建造
 前置、经济及单位任务；不能只以没有高科日志证明不死锁。
+
+### R5d 隔离验收
+
+保持bf27f83b3上游，使用R5b策略（日志batch=R5d）。
+保留原冻结Dev120 manifest及runner；不拼接旧成绩。
+真实原生构建门通过后，优先用原R5c完整120局相同配置（尤其3600秒/32并发）
+对比两个版本；诊断小样本20866、20988、20150、20487可先验证。
+低科技探针仍可独立运行，但只是检测而非本轮已经修复低科技限制的证明。
+若同上游恢复R5b后仍明显退化，应定位上游原生模拟变化，
+不要继续以AutoPlay调参掩盖问题。
+
+### R5e 限制场景验收
+
+用合并父版本 bf27f83b3 的 R5d 与 R5e 进行同上游、同配置的普通
+对局配对；再用 TechLevel 3/5/10 探针核对合法低级生产及研究限制。
+不能将历史 R5b 的37局和其他版本的胜局拼成新版本120局结果。
+
+R5e 只解除被明确规则禁止的首矿厂全线等待，未解除所有临时生产
+受阻状态；完成但无合法站点的付费产品仍保留。没有扩大规则授权。
+普通规则下的首矿厂等待、资金优先级和单位选择不得因本次修改
+而变化。先核对相同帧的采购提案，再看终局；若同基线仍然退化，
+检查首次分歧及上游模拟，不再针对个别种子调参。
+
+### R5f 集中验收（不要求每个小修复跑120局）
+
+应用对应版本的单个累计补丁，先保留当前二进制，构建门：
+
+```
+python -m tools.autoplay_candidate_check --build-fast --out target/autoplay-validation/ap020-r5f-fast
+```
+
+读取receipt中实际新fast binary。短局探针（默认3阵营×科技3/5/10）
+用于在全量回归前快速拒绝明显的规则、开局、版本或终局协议错误：
+
+```
+python -m tools.autoplay_stability_probe --binary <new-fast-binary> --ra2-dir <retail> --out target/autoplay-validation/ap020-r5f-probe
+```
+
+新增日志为ap020r5f_site_page/income_yield/alternate_income/
+strike_stall/strike_clear。它们描述提案、观测状态和分支，不是原生
+完成回执。原ap020r5b电网/研究和ap020r5a撤离日志保留。
+若原生门通过且短局没有明确程序异常，再一次性运行原冻结Dev120；
+不要求为每项修补重复120局。允许合理战败。与历史R5b/R5c比较时保留
+不同上游/墙钟/runner条件说明；同上游配对方可定位新增策略的影响。

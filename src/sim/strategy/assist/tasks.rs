@@ -6,7 +6,7 @@
 //! Only legitimate current observations are used; invisible enemy state is
 //! never treated as an execution receipt.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap,BTreeSet};
 
 use crate::rules::ruleset::RuleSet;
 use crate::sim::control::Goal;
@@ -26,7 +26,7 @@ pub(super) fn crate_trip_frames(from:(u16,u16),to:(u16,u16))->u64 {
         .min(CRATE_MAX_TRIP_FRAMES)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum JobKind {
     Crate,
     Engineer,
@@ -153,16 +153,164 @@ struct JobProposal {
     before:Option<Job>,
 }
 
-#[derive(Default, Debug)]
+// Bound the optional projection independently of the authoritative ledger.
+const TARGET_INDEX_MAX_JOBS: usize = 65_536;
+const TARGET_INDEX_MIN_JOBS: usize = 32;
+type TargetKey = (JobKind,u64);
+
+#[derive(Debug,Default)]
+struct TargetAudit {
+    pending_queries:u64, reserved_queries:u64,
+    indexed:u64, scanned:u64, scan_rows:u64, index_reads:u64, actor_reads:u64,
+    pending_sum:u64, reserved_true:u64,
+    adds:u64, removes:u64, cap_drops:u64, cap_rearms:u64,
+}
+
+/// A Deploy proposal is not a conversion receipt. Record the exact
+/// requested plot/type and all already-owned matching ids at that boundary.
+#[derive(Debug)]
+struct YardWitness {
+    at:u64,
+    site:(u16,u16),
+    expected:InternedId,
+    before:BTreeSet<u64>,
+}
+
+fn unique_new_yard(before:&BTreeSet<u64>,candidates:impl Iterator<Item=u64>)->Option<u64> {
+    let mut new=candidates.filter(|id|!before.contains(id));
+    let first=new.next()?;
+    new.next().is_none().then_some(first)
+}
+
+fn yard_witness_matches(job:&Job,witness:&YardWitness,now:u64)->bool {
+    job.kind==JobKind::Yard && job.phase==Phase::AwaitingResult
+        && job.last_requested==witness.at && job.cell==Some(witness.site)
+        && job.expected_building==Some(witness.expected)
+        && now>witness.at && now.saturating_sub(witness.at)<150
+}
+
+fn observed_yard_result(obs:&Observation<'_>,actor:u64,job:&Job,
+    witness:&YardWitness,now:u64)->Option<u64> {
+    if !yard_witness_matches(job,witness,now)
+        ||obs.owns_object(actor)||obs.observed_object_cell(actor).is_some()
+    {return None;}
+    // This is a unique fresh observed building near the requested native
+    // plot, not an engine conversion token or proof of newly unlocked tech.
+    unique_new_yard(&witness.before,obs.own_entities().filter(|e|
+        e.type_id==witness.expected&&e.health>0
+        &&squared_distance(witness.site,e.cell)<=4*4
+        &&obs.observed_object_cell(e.entity_id).is_some())
+        .map(|e|e.entity_id))
+}
+
+#[derive(Debug)]
 pub(super) struct TaskLedger {
     jobs: BTreeMap<u64, Job>,
     // Same-frame writes caused by an accepted Outbox proposal. An observed
     // native job and a proposed replacement are not interchangeable.
     proposed:BTreeMap<u64,JobProposal>,
+    yard_witnesses:BTreeMap<u64,YardWitness>,
+    // Derived counts only; no actor or mission is owned by this projection.
+    target_index_mode:Option<bool>,
+    target_counts:Option<BTreeMap<TargetKey,usize>>,
+    target_audit:std::sync::Mutex<TargetAudit>,
+}
+
+impl Default for TaskLedger {
+    fn default()->Self { Self::with_target_index(super::task_target_index_setting()) }
 }
 
 impl TaskLedger {
     pub fn new() -> Self { Self::default() }
+
+    fn with_target_index(mode:Option<bool>)->Self {
+        Self {
+            jobs:BTreeMap::new(),proposed:BTreeMap::new(),
+            yard_witnesses:BTreeMap::new(),
+            target_index_mode:mode,
+            target_counts:(mode==Some(true)).then(BTreeMap::new),
+            target_audit:std::sync::Mutex::new(TargetAudit::default()),
+        }
+    }
+
+    fn key(job:Job)->Option<TargetKey> {job.target.map(|target|(job.kind,target))}
+
+    /// Update only when a row changes its reservation key. Position,
+    /// progress, phase and retry updates do not touch the projection.
+    fn update_target_key(&mut self,before:Option<TargetKey>,after:Option<TargetKey>) {
+        if before==after {return;}
+        let Some(counts)=self.target_counts.as_mut() else{return;};
+        let audit=self.target_audit.get_mut().expect("task target audit");
+        if let Some(key)=before {
+            let count=counts.get_mut(&key).expect("indexed task key");
+            *count-=1;
+            if *count==0 {counts.remove(&key);}
+            audit.removes=audit.removes.saturating_add(1);
+        }
+        if let Some(key)=after {
+            *counts.entry(key).or_default()+=1;
+            audit.adds=audit.adds.saturating_add(1);
+        }
+    }
+
+    fn insert_job(&mut self,actor:u64,job:Job) {
+        let old=self.jobs.insert(actor,job).and_then(Self::key);
+        if self.target_counts.is_some() && self.jobs.len()>TARGET_INDEX_MAX_JOBS {
+            // Never retain a partial index. Stay on the exact scan until
+            // the authoritative ledger drains; avoid a rebuild spike.
+            self.target_counts=None;
+            let audit=self.target_audit.get_mut().expect("task target audit");
+            audit.cap_drops=audit.cap_drops.saturating_add(1);
+        } else {self.update_target_key(old,Self::key(job));}
+    }
+
+    fn remove_job(&mut self,actor:u64) {
+        self.yard_witnesses.remove(&actor);
+        let old=self.jobs.remove(&actor).and_then(Self::key);
+        self.update_target_key(old,None);
+        if self.target_index_mode==Some(true) && self.target_counts.is_none() && self.jobs.is_empty() {
+            self.target_counts=Some(BTreeMap::new());
+            let audit=self.target_audit.get_mut().expect("task target audit");
+            audit.cap_rearms=audit.cap_rearms.saturating_add(1);
+        }
+    }
+
+    fn indexed_count(&self,kind:JobKind,target:u64)->Option<usize> {
+        if self.jobs.len()<TARGET_INDEX_MIN_JOBS {return None;}
+        self.target_counts.as_ref().map(|counts|counts.get(&(kind,target)).copied().unwrap_or(0))
+    }
+
+    fn record_target_query(&self,pending:Option<usize>,reserved:Option<bool>,
+        indexed:bool,rows:u64,actor_reads:u64) {
+        if self.target_index_mode.is_none() {return;}
+        let mut a=self.target_audit.lock().expect("task target audit");
+        if let Some(value)=pending {
+            a.pending_queries=a.pending_queries.saturating_add(1);
+            a.pending_sum=a.pending_sum.saturating_add(value as u64);
+        }
+        if let Some(value)=reserved {
+            a.reserved_queries=a.reserved_queries.saturating_add(1);
+            a.reserved_true=a.reserved_true.saturating_add(u64::from(value));
+        }
+        if indexed {
+            a.indexed=a.indexed.saturating_add(1);
+            a.index_reads=a.index_reads.saturating_add(1);
+            a.actor_reads=a.actor_reads.saturating_add(actor_reads);
+        } else {
+            a.scanned=a.scanned.saturating_add(1);
+            a.scan_rows=a.scan_rows.saturating_add(rows);
+        }
+    }
+
+    pub(super) fn report_target_index(&self,tick:u64) {
+        let Some(enabled)=self.target_index_mode else{return;};
+        let a=self.target_audit.lock().expect("task target audit");
+        let keys=self.target_counts.as_ref().map_or(0,BTreeMap::len);
+        log::info!("auto play: ap020_task_target_index tick={} enabled={} pending_queries={} reserved_queries={} indexed={} scanned={} scan_rows={} index_reads={} actor_reads={} pending_sum={} reserved_true={} adds={} removes={} cap_drops={} cap_rearms={} live_jobs={} live_keys={} projection={}",
+            tick,enabled,a.pending_queries,a.reserved_queries,a.indexed,a.scanned,
+            a.scan_rows,a.index_reads,a.actor_reads,a.pending_sum,a.reserved_true,
+            a.adds,a.removes,a.cap_drops,a.cap_rearms,self.jobs.len(),keys,self.target_counts.is_some());
+    }
 
     pub fn get(&self, actor: u64) -> Option<Job> { self.jobs.get(&actor).copied() }
 
@@ -171,13 +319,40 @@ impl TaskLedger {
     }
 
     pub fn reserved(&self, kind: JobKind, target: u64, except: u64) -> bool {
-        self.jobs.iter().any(|(actor, job)| *actor != except
-            && job.kind == kind && job.target == Some(target))
+        if let Some(count)=self.indexed_count(kind,target) {
+            // More than one matching reservation cannot all belong to the
+            // excluded actor. Exactly one needs its authoritative row.
+            let (result,actor_reads)=match count {
+                0=>(false,0),
+                1=>(!self.jobs.get(&except).is_some_and(|job|
+                    Self::key(*job)==Some((kind,target))),1),
+                _=>(true,0),
+            };
+            self.record_target_query(None,Some(result),true,0,actor_reads);
+            return result;
+        }
+        if self.target_index_mode.is_none() {
+            return self.jobs.iter().any(|(actor,job)| *actor!=except
+                && job.kind==kind && job.target==Some(target));
+        }
+        let mut rows=0u64;
+        let result=self.jobs.iter().any(|(actor,job)| {
+            rows=rows.saturating_add(1);
+            *actor!=except && job.kind==kind && job.target==Some(target)
+        });
+        self.record_target_query(None,Some(result),false,rows,0);
+        result
     }
 
     pub fn pending_at(&self, kind: JobKind, target: u64) -> usize {
-        self.jobs.values().filter(|job|
-            job.kind == kind && job.target == Some(target)).count()
+        if let Some(count)=self.indexed_count(kind,target) {
+            self.record_target_query(Some(count),None,true,0,0);
+            return count;
+        }
+        let count=self.jobs.values().filter(|job|
+            job.kind==kind && job.target==Some(target)).count();
+        self.record_target_query(Some(count),None,false,self.jobs.len() as u64,0);
+        count
     }
 
     pub fn active(&self, actor: u64, kind: JobKind) -> bool {
@@ -186,7 +361,7 @@ impl TaskLedger {
 
     pub fn release(&mut self, actor: u64) {
         self.proposed.remove(&actor);
-        self.jobs.remove(&actor);
+        self.remove_job(actor);
     }
 
     pub(super) fn begin_request(&mut self,now:u64,actor:u64,goal:Goal){
@@ -205,8 +380,11 @@ impl TaskLedger {
         if p.at!=now||p.goal!=goal{return false;}
         self.proposed.remove(&actor);
         if !accepted{
-            if let Some(job)=p.before{self.jobs.insert(actor,job);}
-            else{self.jobs.remove(&actor);}
+            if goal==Goal::Deploy && self.yard_witnesses.get(&actor).is_some_and(|w|w.at==now) {
+                self.yard_witnesses.remove(&actor);
+            }
+            if let Some(job)=p.before{self.insert_job(actor,job);}
+            else{self.remove_job(actor);}
         }
         true
     }
@@ -215,6 +393,17 @@ impl TaskLedger {
         target:Option<u64>,cell:Option<(u16,u16)>,from:(u16,u16),goal:Goal){
         self.begin_request(now,actor,goal);
         self.claim(now,actor,kind,target,cell,from);
+    }
+
+    /// Transfer only an existing same-target engineering job, provisionally.
+    /// The normal exact Enter receipt settles or restores the original job.
+    /// A real scope/safety release clears the journal and cannot resurrect it.
+    pub(super) fn yield_engineer_to_ferry(&mut self,now:u64,actor:u64,target:u64,carrier:u64)->bool{
+        if self.proposed.contains_key(&actor)||!self.jobs.get(&actor).is_some_and(|j|
+            j.kind==JobKind::Engineer&&j.target==Some(target)){return false;}
+        self.begin_request(now,actor,Goal::Enter{target:carrier});
+        self.remove_job(actor);
+        true
     }
 
     /// Raw proposals (including a yard's Deploy) and tracked orders share
@@ -237,7 +426,7 @@ impl TaskLedger {
             if let Some(job) = self.jobs.get_mut(&actor) { job.last_requested = now; }
             return;
         }
-        self.jobs.insert(actor, Job {
+        self.insert_job(actor, Job {
             kind, target, cell, phase: Phase::Traveling,
             assigned_at: now, last_progress: now, last_cell: from,
             last_requested: now, refusals: 0, expected_building: None,
@@ -287,6 +476,28 @@ impl TaskLedger {
         { job.last_requested = now; job.phase = Phase::AwaitingResult; }
     }
 
+    /// Snapshot only on a real L3 Deploy proposal. Rejection or final
+    /// cancellation clears this witness through the existing job journal.
+    pub(super) fn yard_requested_observed(&mut self,now:u64,actor:u64,obs:&Observation<'_>) {
+        self.yard_requested(now,actor);
+        if !super::p3_asset_enabled(){return;}
+        self.yard_witnesses.remove(&actor);
+        let Some(job)=self.jobs.get(&actor)else{return;};
+        if job.kind!=JobKind::Yard||job.phase!=Phase::AwaitingResult{return;}
+        let (Some(site),Some(expected))=(job.cell,job.expected_building)else{return;};
+        let before=obs.own_entities().filter(|e|e.type_id==expected)
+            .map(|e|e.entity_id).chain(obs.visible_map_structures()
+                .filter(|e|e.type_id==expected).map(|e|e.entity_id)).collect();
+        self.yard_witnesses.insert(actor,YardWitness{at:now,site,expected,before});
+    }
+
+    /// Read the same accepted witness as reconcile, for the existing
+    /// captured-yard director's source-to-result diagnostics.
+    pub(super) fn yard_deploy_observed(&self,now:u64,actor:u64,obs:&Observation<'_>)->Option<u64>{
+        if self.proposed.contains_key(&actor){return None;}
+        observed_yard_result(obs,actor,self.jobs.get(&actor)?,self.yard_witnesses.get(&actor)?,now)
+    }
+
     /// A native Deploy request owns the actual plot during its result window.
     pub(super) fn yard_result_pending(&self,now:u64,actor:u64,submitted_at:Option<u64>)->bool{
         self.jobs.get(&actor).is_some_and(|job|job.kind==JobKind::Yard
@@ -311,6 +522,7 @@ impl TaskLedger {
                 // Explicit plot replacement ends the previous deployment
                 // proposal; its late receipt must not restore the old plot.
                 self.proposed.remove(&actor);
+                self.yard_witnesses.remove(&actor);
                 job.cell=Some(cell);
                 job.last_cell=from;
                 job.last_progress=now;
@@ -426,14 +638,29 @@ impl TaskLedger {
                 obs.owns_object(id) && !obs.can_take_building(rules,actor,id)) {
                 ended.push((actor,EndReason::TargetChanged));continue;
             }
+            // A live actor temporarily unavailable during an admitted
+            // native conversion must not lose the exact witness. Do not
+            // extend the window; a dead/lost/scoped actor is not waiting.
+            let waiting_yard=super::p3_asset_enabled()&&job.kind==JobKind::Yard
+                &&self.yard_witnesses.get(&actor).is_some_and(|w|yard_witness_matches(job,w,now))
+                &&obs.owns_object(actor)&&obs.health(actor).is_some_and(|hp|hp>0)
+                &&!obs.owned_by_hand(actor);
             let Some(unit)=census.unit(actor) else {
+                if waiting_yard{continue;}
                 // Do not call an MCV successful merely because it vanished:
                 // verify an owned yard of the *declared* type near the site.
                 if job.kind == JobKind::Yard {
-                    let confirmed = job.expected_building.is_some_and(|expected|
+                    let confirmed = if super::p3_asset_enabled(){
+                        let result=self.yard_witnesses.get(&actor)
+                            .and_then(|w|observed_yard_result(obs,actor,job,w,now));
+                        if let Some(yard)=result {
+                            log::info!("auto play: p3_yard_deploy_observed tick={now} maker={actor} yard={yard}");
+                        }
+                        result.is_some()
+                    }else{job.expected_building.is_some_and(|expected|
                         obs.own_entities().any(|entity| entity.type_id == expected
                             && job.cell.is_some_and(|site|
-                                squared_distance(site, entity.cell) <= 4 * 4)));
+                                squared_distance(site, entity.cell) <= 4 * 4)))};
                     log::info!("auto play: MCV {actor} ended: yard deployed confirmed={confirmed}");
                     ended.push((actor,if confirmed {EndReason::EffectObserved}else{EndReason::Unconfirmed}));
                     continue;
@@ -443,6 +670,7 @@ impl TaskLedger {
                 continue;
             };
             if unit.hand || !unit.orderable {
+                if !unit.hand&&waiting_yard{continue;}
                 ended.push((actor,if unit.hand {EndReason::ScopeReleased}else{EndReason::ActorUnavailable}));
                 continue;
             }
@@ -504,6 +732,9 @@ impl TaskLedger {
         let released:Vec<_>=ended.into_iter().filter_map(|(actor,reason)|
             self.jobs.get(&actor).copied().map(|job|JobEnd{actor,job,reason})).collect();
         for end in &released{self.release(end.actor);}
+        let jobs=&self.jobs;
+        self.yard_witnesses.retain(|actor,w|jobs.get(actor)
+            .is_some_and(|j|yard_witness_matches(j,w,now)));
         released
     }
 }
@@ -511,6 +742,87 @@ impl TaskLedger {
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::*;
+
+    fn assert_target_projection(ledger:&TaskLedger) {
+        let mut expected=BTreeMap::<TargetKey,usize>::new();
+        for job in ledger.jobs.values() {
+            if let Some(key)=TaskLedger::key(*job) {*expected.entry(key).or_default()+=1;}
+        }
+        assert_eq!(ledger.target_counts.as_ref(),Some(&expected));
+    }
+
+    #[test]
+    fn ap020_p2_task_target_index_preserves_exclusion_and_key_replacements() {
+        let mut l=TaskLedger::with_target_index(Some(true));
+        for actor in 1..=40 {l.claim(1,actor,JobKind::Crate,None,Some((1,1)),(0,0));}
+        l.claim(2,1,JobKind::Engineer,Some(80),None,(0,0));
+        assert_eq!(l.pending_at(JobKind::Engineer,80),1);
+        assert!(!l.reserved(JobKind::Engineer,80,1));
+        assert!(l.reserved(JobKind::Engineer,80,2));
+        l.claim(3,2,JobKind::Engineer,Some(80),None,(0,0));
+        assert!(l.reserved(JobKind::Engineer,80,1));
+        l.claim(4,2,JobKind::Bridge,Some(80),None,(0,0));
+        assert_eq!(l.pending_at(JobKind::Engineer,80),1);
+        assert_eq!(l.pending_at(JobKind::Bridge,80),1);
+        l.claim(5,2,JobKind::Bridge,Some(80),Some((2,2)),(0,0));
+        assert_eq!(l.pending_at(JobKind::Bridge,80),1);
+        assert_eq!(l.pending_at(JobKind::Engineer,81),0);
+        assert_target_projection(&l);
+        l.release(1);
+        assert_eq!(l.pending_at(JobKind::Engineer,80),0);
+        assert_target_projection(&l);
+        assert!(l.target_audit.get_mut().unwrap().indexed>0);
+    }
+
+    #[test]
+    fn ap020_p2_task_target_index_follows_proposal_rollback_and_terminal_release() {
+        let mut l=TaskLedger::with_target_index(Some(true));
+        for actor in 1..=40 {l.claim(1,actor,JobKind::Crate,None,Some((1,1)),(0,0));}
+        l.claim(2,1,JobKind::Engineer,Some(80),None,(0,0));
+        let g=Goal::Capture{target:81};
+        l.claim_requested(3,1,JobKind::Engineer,Some(81),None,(0,0),g);
+        assert_eq!(l.pending_at(JobKind::Engineer,80),0);
+        assert_eq!(l.pending_at(JobKind::Engineer,81),1);
+        assert!(!l.settle_request(4,1,g,false));
+        assert!(l.settle_request(3,1,g,false));
+        assert_eq!(l.pending_at(JobKind::Engineer,80),1);
+        assert_eq!(l.pending_at(JobKind::Engineer,81),0);
+        assert_target_projection(&l);
+        l.claim_requested(4,1,JobKind::Engineer,Some(81),None,(0,0),g);
+        assert!(l.settle_request(4,1,g,true));
+        assert!(l.refused(1,g).is_none());
+        assert!(l.refused(1,g).is_none());
+        assert!(l.refused(1,g).is_some());
+        assert_eq!(l.pending_at(JobKind::Engineer,81),0);
+        assert_target_projection(&l);
+        // A new provisional job with no predecessor disappears on rejection.
+        l.claim_requested(5,100,JobKind::Engineer,Some(81),None,(0,0),g);
+        assert!(l.settle_request(5,100,g,false));
+        assert!(l.get(100).is_none());
+        l.claim_requested(6,100,JobKind::Engineer,Some(81),None,(0,0),g);
+        l.release(100);
+        assert!(!l.settle_request(6,100,g,false));
+        assert_target_projection(&l);
+    }
+
+    #[test]
+    fn ap020_p2_task_target_index_bound_rearms_only_after_drain() {
+        let mut l=TaskLedger::with_target_index(Some(true));
+        for actor in 0..=TARGET_INDEX_MAX_JOBS as u64 {
+            l.claim(1,actor,JobKind::Engineer,Some(actor),None,(0,0));
+        }
+        assert!(l.target_counts.is_none());
+        assert_eq!(l.pending_at(JobKind::Engineer,42),1);
+        assert!(!l.reserved(JobKind::Engineer,42,42));
+        l.release(0);
+        assert!(l.target_counts.is_none());
+        for actor in 1..=TARGET_INDEX_MAX_JOBS as u64 {l.release(actor);}
+        assert_target_projection(&l);
+        l.claim(2,1,JobKind::Engineer,Some(42),None,(0,0));
+        assert_target_projection(&l);
+        let a=l.target_audit.get_mut().unwrap();
+        assert_eq!((a.cap_drops,a.cap_rearms),(1,1));
+    }
 
     #[test]
     fn ap016_refusal_terminal_feedback_matches_exact_assignment(){
@@ -653,6 +965,78 @@ mod tests {
             Goal::Move { cell: (5, 5) }));
         tasks.release(12);
         assert!(tasks.permits(12, Some(TrackedKind::Guard), Goal::Guard));
+    }
+
+    #[test]
+    fn ap020_p3_asset_deploy_requires_a_unique_new_yard(){
+        let before=BTreeSet::from([11,12]);
+        assert_eq!(unique_new_yard(&before,[11,12].into_iter()),None);
+        assert_eq!(unique_new_yard(&before,[11,13].into_iter()),Some(13));
+        assert_eq!(unique_new_yard(&before,[11,13,14].into_iter()),None);
+        assert_eq!(unique_new_yard(&before,std::iter::empty()),None);
+    }
+
+    #[test]
+    fn ap020_p3_ferry_transfer_rolls_back_exact_engineer_job(){
+        let mut l=TaskLedger::with_target_index(Some(true));
+        l.claim(10,7,JobKind::Engineer,Some(80),Some((30,30)),(2,2));
+        let original=l.get(7).unwrap();
+        assert!(!l.yield_engineer_to_ferry(20,7,81,9));
+        assert!(l.yield_engineer_to_ferry(20,7,80,9));
+        assert!(l.get(7).is_none());
+        assert!(!l.yield_engineer_to_ferry(20,7,80,10));
+        assert!(!l.settle_request(19,7,Goal::Enter{target:9},true));
+        assert!(!l.settle_request(20,7,Goal::Enter{target:10},true));
+        assert!(l.settle_request(20,7,Goal::Enter{target:9},false));
+        let restored=l.get(7).unwrap();
+        assert_eq!(restored.target,original.target);
+        assert_eq!(restored.assigned_at,original.assigned_at);
+        assert_eq!(restored.last_progress,original.last_progress);
+        assert_eq!(restored.phase,original.phase);
+        assert_target_projection(&l);
+        assert!(l.yield_engineer_to_ferry(30,7,80,9));
+        assert!(l.settle_request(30,7,Goal::Enter{target:9},true));
+        assert!(l.get(7).is_none());
+        assert_target_projection(&l);
+    }
+
+    #[test]
+    fn ap020_p3_ferry_scope_release_cannot_restore_old_job(){
+        let mut l=TaskLedger::new();
+        l.claim(10,7,JobKind::Engineer,Some(80),Some((30,30)),(2,2));
+        assert!(l.yield_engineer_to_ferry(20,7,80,9));
+        l.release(7);
+        assert!(!l.settle_request(20,7,Goal::Enter{target:9},false));
+        assert!(l.get(7).is_none());
+        l.claim(30,7,JobKind::Bridge,Some(80),Some((30,30)),(2,2));
+        assert!(!l.yield_engineer_to_ferry(40,7,80,9));
+    }
+
+    #[test]
+    fn ap020_p3_asset_witness_matches_exact_request_and_expires(){
+        let mut l=TaskLedger::new();
+        let ty=InternedId::from_index(1);
+        let actor=17;
+        l.yard_site(10,actor,(30,30),(30,30));
+        l.yard_type(actor,ty);
+        l.yard_requested(20,actor);
+        l.yard_witnesses.insert(actor,YardWitness{
+            at:20,site:(30,30),expected:ty,before:BTreeSet::from([11])});
+        let matches=|l:&TaskLedger,now:u64|yard_witness_matches(
+            l.jobs.get(&actor).unwrap(),l.yard_witnesses.get(&actor).unwrap(),now);
+        assert!(!matches(&l,20));
+        assert!(matches(&l,21));
+        assert!(matches(&l,169));
+        assert!(!matches(&l,170));
+        assert!(l.settle_request(20,actor,Goal::Deploy,false));
+        assert!(!l.yard_witnesses.contains_key(&actor));
+        l.yard_requested(25,actor);
+        l.yard_witnesses.insert(actor,YardWitness{
+            at:25,site:(30,30),expected:ty,before:BTreeSet::new()});
+        assert!(l.settle_request(25,actor,Goal::Deploy,true));
+        assert!(matches(&l,26));
+        l.yard_site(30,actor,(40,40),(31,31));
+        assert!(!l.yard_witnesses.contains_key(&actor));
     }
 
     #[test]

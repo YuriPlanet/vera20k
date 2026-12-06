@@ -164,5 +164,53 @@ class CandidateCheckTests(unittest.TestCase):
             self.assertFalse(receipt["performance_verified"])
 
 
+    def test_policy_receipt_records_all_four_cache_flags_and_task_traces(self):
+        flags = ("AUTOPLAY_P1_SHOT_CACHE", "AUTOPLAY_P1_PERIMETER_CACHE",
+                 "AUTOPLAY_P1_SPATIAL_RANGE", "AUTOPLAY_P1_ROUTE_MEMO",
+                 "AUTOPLAY_P1_PRODUCTION_TRACE", "AUTOPLAY_P1_TASK_RECEIPT",
+                 "AUTOPLAY_P1_ORDER_INDEX", "AUTOPLAY_P1_CAPABILITY_RECEIPT", "AUTOPLAY_P1_SUPPLY_CREDIT",
+                             "AUTOPLAY_P1_RESUME_INDEX", "AUTOPLAY_P1_MISSION_CONTINUITY", "AUTOPLAY_P2_KNOWN_ENEMY_RANGE", "AUTOPLAY_P2_TASK_TARGET_INDEX", "AUTOPLAY_P2_SQUAD_SELECTION", "AUTOPLAY_P2_FRONT_DISTANCE")
+        with patch.dict(gate.os.environ, {**dict.fromkeys(flags, "1"),
+                                         "UNRELATED_SECRET": "do-not-export"}, clear=True):
+            receipt = gate.policy_environment()
+        for flag in flags:
+            self.assertEqual(receipt[flag], "1")
+        self.assertNotIn("UNRELATED_SECRET", receipt)
+
+    def test_unset_policy_flags_are_distinct_from_explicit_zero(self):
+        with patch.dict(gate.os.environ, {"AUTOPLAY_P1_ROUTE_MEMO": "0"}, clear=True):
+            receipt = gate.policy_environment()
+        self.assertEqual(receipt["AUTOPLAY_P1_ROUTE_MEMO"], "0")
+        self.assertIsNone(receipt["AUTOPLAY_P1_SPATIAL_RANGE"])
+
+    def test_mod_knowledge_records_content_not_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "hints.json"
+            path.write_bytes(b"first")
+            with patch.dict(gate.os.environ, {"AUTOPLAY_MOD_KNOWLEDGE": str(path)}, clear=True):
+                first = gate.policy_environment()
+                path.write_bytes(b"second")
+                second = gate.policy_environment()
+            self.assertNotEqual(first["mod_knowledge"], second["mod_knowledge"])
+            self.assertEqual(first["mod_knowledge"], {"present": True, "sha256": gate.digest(b"first")})
+            self.assertNotIn(str(path), json.dumps(first))
+
+    def test_changed_policy_blocks_successful_mock_native_gate(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(gate, "source_snapshot", return_value={"clean": True}), \
+                patch.object(gate.shutil, "which", return_value="mock"), \
+                patch.object(gate, "run_step", side_effect=["", "", "", "m::ap010_a: test\n", "test m::ap010_a ... ok\n"]), \
+                patch.object(gate, "policy_environment", side_effect=[{"x": "0"}, {"x": "1"}]), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            out = Path(tmp) / "report"
+            code = gate.validate(Path(tmp), out, {"candidate": "fixture",
+                "expected_test_names": ["ap010_a"]}, release=False, require_clean=True)
+            self.assertEqual(code, 1)
+            receipt = json.loads((out / "receipt.json").read_text())
+            self.assertEqual(receipt["status"], "failed")
+            self.assertIn("policy inputs changed", receipt["error"])
+            self.assertEqual(receipt["policy_environment_after"], {"x": "1"})
+
+
 if __name__ == "__main__":
     unittest.main()
