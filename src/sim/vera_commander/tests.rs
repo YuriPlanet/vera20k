@@ -2971,3 +2971,220 @@ fn multi_tactics_disabled_preserves_spy_classification_and_skips_unbuildable_spy
         "non-Allied house unable to build SPY must not bypass InfantryCredits via wants_spy"
     );
 }
+
+#[test]
+fn wants_tech_engineer_skips_unreachable_and_shunned_tech() {
+    use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid, zone_class};
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::pathfinding::{PathGrid, passability::LandType, zone_map::ZoneGrid};
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [InfantryTypes]\n0=ENGINEER\n\
+         [BuildingTypes]\n0=GAPILE\n1=CAOILD\n\
+         [ENGINEER]\nStrength=75\nCost=500\nSpeed=4\nOwner=Americans,Russians\nPrerequisite=GAPILE\nEngineer=yes\nTechLevel=1\n\
+         [GAPILE]\nStrength=600\nCost=500\nOwner=Americans,Russians\nFactory=InfantryType\nSight=50\nTechLevel=1\n\
+         [CAOILD]\nStrength=1000\nCapturable=yes\nNeedsEngineer=yes\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 91, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    // Split the 64x64 map with a full vertical cliff at x=31..=32 so x<31 and x>32
+    // are disconnected Infantry zones.
+    let (w, h) = (64u16, 64u16);
+    let mut cells = Vec::with_capacity(usize::from(w) * usize::from(h));
+    for y in 0..h {
+        for x in 0..w {
+            let mut cell = ResolvedTerrainCell::clear_for_test(x, y);
+            let cliff = x == 31 || x == 32;
+            cell.zone_type = if cliff {
+                zone_class::IMPASSABLE
+            } else {
+                zone_class::GROUND
+            };
+            cell.land_type = if cliff {
+                LandType::Rock.as_index()
+            } else {
+                LandType::Clear.as_index()
+            };
+            cell.ground_walk_blocked = cliff;
+            cells.push(cell);
+        }
+    }
+    let terrain = ResolvedTerrainGrid::from_cells(w, h, cells);
+    let path_grid = PathGrid::from_resolved_terrain(&terrain);
+    let zones = ZoneGrid::build_with_terrain(&path_grid, &terrain, &[], w, h);
+    *sim.map.resolved_terrain = Some(terrain);
+    *sim.map.zone_grid = Some(zones.into());
+
+    let owner = sim.interner.get("Americans").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.economy_mut().add_credits(1_000);
+    }
+    sim.spawn_object("GAPILE", "Americans", 12, 12, 0, &rules).unwrap();
+    // Unreachable oil derrick on the far side of the cliff (distance 28 <= 65, but different zone).
+    sim.spawn_object("CAOILD", "Russians", 40, 12, 0, &rules).unwrap();
+
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let tuning = BrainTuning {
+        smart_macro: true,
+        infantry_credits: 5_000, // high so only wants_engineer bypasses it
+        ..BrainTuning::default()
+    };
+    let mut state = CommanderState::default();
+    let _ = think(&sim, &rules, &profiles, &tuning, owner, &mut state, Dice::new(1), true);
+    let eng_idx = rules
+        .type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "ENGINEER")
+        .unwrap();
+    assert!(
+        !state.plan.infantry.contains(&eng_idx),
+        "unreachable tech building across cliff must not trigger engineer production"
+    );
+
+    // Add a reachable oil derrick on the home side: now wants_tech_engineer queues ENGINEER.
+    let home_oil = sim.spawn_object("CAOILD", "Russians", 20, 12, 0, &rules).unwrap();
+    let mut state_reach = CommanderState::default();
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state_reach,
+        Dice::new(1),
+        true,
+    );
+    assert!(
+        state_reach.plan.infantry.contains(&eng_idx),
+        "reachable safe tech building must trigger engineer production"
+    );
+
+    // Once that tech building is shunned (hut_fails), engineer production stops again.
+    state_reach.army.hut_fails.push((home_oil, 0));
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state_reach,
+        Dice::new(1),
+        true,
+    );
+    assert!(
+        !state_reach.plan.infantry.contains(&eng_idx),
+        "shunned tech building must not trigger engineer production"
+    );
+}
+
+#[test]
+fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::command::Command;
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [InfantryTypes]\n0=E1\n1=ENGINEER\n\
+         [BuildingTypes]\n0=GAPILE\n1=CAOILD\n\
+         [E1]\nStrength=100\nCost=100\nSpeed=4\nSight=6\nOwner=Americans,Russians\n\
+         [ENGINEER]\nStrength=75\nCost=500\nSpeed=4\nSight=4\nOwner=Americans,Russians\nEngineer=yes\n\
+         [GAPILE]\nStrength=600\nCost=500\nSight=6\nOwner=Americans,Russians\nFactory=InfantryType\n\
+         [CAOILD]\nStrength=1000\nCapturable=yes\nNeedsEngineer=yes\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 92, 64);
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(64, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Americans").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+    }
+    sim.spawn_object("GAPILE", "Americans", 10, 10, 0, &rules).unwrap();
+    let oil_id = sim.spawn_object("CAOILD", "Russians", 36, 10, 0, &rules).unwrap();
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let mut memory = view::Memory::default();
+
+    // Unexplored oil derrick outside sight must NOT appear in view.tech.
+    let v0 = view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
+        .unwrap();
+    assert!(v0.tech.is_empty(), "unexplored oil derrick must stay hidden");
+
+    // Scout walks next to the oil derrick, spots it, and memory records it.
+    let scout_id = sim.spawn_object("E1", "Americans", 34, 10, 0, &rules).unwrap();
+    let v1 = view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
+        .unwrap();
+    assert_eq!(v1.tech, vec![(oil_id, (36, 10))]);
+    let _ = v1.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+
+    // Scout dies/leaves: under standard shroud (!fog_of_war), the explored oil
+    // derrick remains known in view.tech so an engineer sent to it does not abort.
+    sim.substrate.entities.remove(scout_id);
+    let v2 = view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
+        .unwrap();
+    assert_eq!(
+        v2.tech,
+        vec![(oil_id, (36, 10))],
+        "explored tech building must stay in view.tech after scout leaves under shroud"
+    );
+
+    // Under Fog of War, out-of-sight tech buildings must NOT be re-exposed by
+    // memory, but an active engineer trip to it stays alive until it gets sight.
+    sim.session.game_options_mut_for_test().fog_of_war = true;
+    let v3 = view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
+        .unwrap();
+    assert!(
+        v3.tech.is_empty(),
+        "under fog of war, out-of-sight tech building must not be re-exposed"
+    );
+
+    let eng_id = sim.spawn_object("ENGINEER", "Americans", 12, 10, 0, &rules).unwrap();
+    let mut fog_state = CommanderState::default();
+    fog_state.memory = memory;
+    fog_state.army.hut_trips.insert(
+        eng_id,
+        army::HutTrip {
+            hut: oil_id,
+            cell: (36, 10),
+            since: 0,
+            nearest: 24 * 24,
+            nearer_at: 0,
+        },
+    );
+    let tuning = BrainTuning::default();
+    let groups = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut fog_state,
+        Dice::new(1),
+        true,
+    );
+    assert_eq!(
+        fog_state.army.hut_trips.get(&eng_id).map(|t| t.hut),
+        Some(oil_id),
+        "under fog of war, an active engineer trip must not abort before seeing the target"
+    );
+    assert!(
+        groups.iter().flatten().any(|env| matches!(
+            env.payload,
+            Command::Move { entity_id, .. } | Command::CaptureBuilding { engineer_id: entity_id, .. }
+                if entity_id == eng_id
+        )),
+        "engineer on active fogged trip must still receive movement/capture orders"
+    );
+}

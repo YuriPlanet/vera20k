@@ -199,13 +199,14 @@ impl Sight {
             .push((cell, radius));
     }
 
+    pub(super) fn in_hostile_gap(&self, cell: (u16, u16)) -> bool {
+        self.hostile_gaps
+            .iter()
+            .any(|gap| gap.covers(i32::from(cell.0), i32::from(cell.1)))
+    }
+
     pub(super) fn sees(&self, cell: (u16, u16)) -> bool {
-        if self.satellite
-            && !self
-                .hostile_gaps
-                .iter()
-                .any(|gap| gap.covers(i32::from(cell.0), i32::from(cell.1)))
-        {
+        if self.satellite && !self.in_hostile_gap(cell) {
             return true;
         }
         let (bx, by) = (i32::from(cell.0 / 16), i32::from(cell.1 / 16));
@@ -262,6 +263,7 @@ impl View {
     /// buildings infantry fires out of, its own and the enemy's.
     /// With `multi_tactics` (`MultiTactics=`) it classifies own spies as
     /// non-combatants (`Kind::Other`) and tracks simple-deployer state.
+    #[cfg(test)]
     pub(crate) fn read(
         sim: &Simulation,
         rules: &crate::rules::ruleset::RuleSet,
@@ -269,6 +271,21 @@ impl View {
         owner: InternedId,
         garrisons: bool,
         multi_tactics: bool,
+    ) -> Option<Self> {
+        Self::read_with_memory(sim, rules, profiles, owner, garrisons, multi_tactics, None)
+    }
+
+    /// Reads the house's view; when `memory` is provided under standard shroud
+    /// (`!fog_of_war`), explored tech buildings and bridge repair huts stay
+    /// visible after a passing scout moves on, unless covered by a hostile gap.
+    pub(crate) fn read_with_memory(
+        sim: &Simulation,
+        rules: &crate::rules::ruleset::RuleSet,
+        profiles: &Profiles,
+        owner: InternedId,
+        garrisons: bool,
+        multi_tactics: bool,
+        memory: Option<&Memory>,
     ) -> Option<Self> {
         let interner = &*sim.interner;
         let houses = &*sim.houses;
@@ -290,7 +307,8 @@ impl View {
             .resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
-        let satellite = house.spy_sat_active() && !sim.session.game_options().fog_of_war;
+        let fog_of_war = sim.session.game_options().fog_of_war;
+        let satellite = house.spy_sat_active() && !fog_of_war;
         let mut hostile_gaps = Vec::new();
         let mut own = Vec::new();
         let mut allies = Vec::new();
@@ -418,7 +436,7 @@ impl View {
                         type_id: entity.type_ref(),
                     });
                 }
-                if satellite
+                if !fog_of_war
                     && entity.category() == EntityCategory::Structure
                     && let Some(gap) = sim.hostile_gap_for_viewer(entity, owner, rules)
                 {
@@ -519,8 +537,14 @@ impl View {
             .into_iter()
             .filter(|object| sight.sees(object.cell))
             .collect();
-        tech.retain(|&(_, cell)| sight.sees(cell));
-        huts.retain(|&(_, cell)| sight.sees(cell));
+        let known_landmark = |cell: (u16, u16)| {
+            sight.sees(cell)
+                || (!fog_of_war
+                    && memory.is_some_and(|mem| mem.is_explored(cell))
+                    && !sight.in_hostile_gap(cell))
+        };
+        tech.retain(|&(_, cell)| known_landmark(cell));
+        huts.retain(|&(_, cell)| known_landmark(cell));
         let starts = start_places(sim);
         // RA2 Mode keeps cell (0,0) as a house's centre when no passable
         // cell lies near its buildings, as game.exe does; the commander
@@ -610,6 +634,9 @@ impl View {
                     memory.mark_explored((x as u16, y as u16), self.frame);
                 }
             }
+        }
+        for &(_, cell) in self.tech.iter().chain(self.huts.iter()) {
+            memory.mark_explored(cell, self.frame);
         }
         for object in &self.seen {
             memory.objects.insert(
