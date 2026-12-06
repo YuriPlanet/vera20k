@@ -5,11 +5,13 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.text.Layout
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
@@ -28,6 +30,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -59,7 +62,21 @@ internal class TouchHud(
     private var rowViews = emptyList<HudRow>()
     private var renderedPanel: Panel? = null
     private var renderedTab = -1
+    private var drawerRequiredWidth = 0
+    private var flashing = false
+    private var tabDesiredWidth = 0
+    private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 13f * resources.displayMetrics.scaledDensity
+    }
+    private val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 11f * resources.displayMetrics.scaledDensity
+    }
     private var appliedPalette = hudPalette
+    private var hudLang = ""
+    private var hudContext: Context = context
+    private val labeledButtons = mutableListOf<Pair<TextView, Int>>()
+    private val labeledIcons = mutableListOf<Pair<ImageView, Int>>()
+    private var menuIsClose = false
     private var lastDrawerWire = ""
     private var lastDockWire = ""
     private var lastSafeWire = ""
@@ -75,23 +92,42 @@ internal class TouchHud(
         dock.alpha = 0.7f
     }
 
-    private val stats = text()
-    private val chat = button(R.string.hud_chat, ::openChat)
-    private val top = row().apply {
-        addView(stats, wrap())
-        addView(chat, wrap())
-        addView(button(R.string.hud_menu, ::requestMenu), wrap())
+    private val powerIcon = hudStatIcon(R.drawable.ic_hud_power)
+    private val powerValue = valueText()
+    private val powerBlock = row().apply {
+        background = hudBackground(PanelColor)
+        setPadding(dp(4), 0, dp(8), 0)
+        addView(powerIcon, LinearLayout.LayoutParams(dp(24), dp(44)))
+        addView(powerValue, wrap())
     }
-    private val event = button(R.string.hud_alert) { command("event") }
+    private val moneyIcon = hudStatIcon(R.drawable.ic_hud_money)
+    private val moneyValue = valueText()
+    private val moneyBlock = row().apply {
+        background = hudBackground(PanelColor)
+        setPadding(dp(4), 0, dp(8), 0)
+        addView(moneyIcon, LinearLayout.LayoutParams(dp(24), dp(44)))
+        addView(moneyValue, wrap())
+    }
+    private val chat = hudIcon(R.drawable.ic_hud_chat, R.string.hud_chat, ::openChat)
+    private val menu = hudIcon(R.drawable.ic_hud_menu, R.string.hud_menu, ::requestMenu)
+    private val top = row().apply {
+        addView(moneyBlock, wrap())
+        addView(powerBlock, wrap())
+        addView(chat, wrap())
+        addView(menu, wrap())
+    }
+    private val event = hudIcon(R.drawable.ic_hud_alert, R.string.hud_alert) { command("event") }
     private val mapTools = row().apply {
-        addView(button(R.string.hud_base) { command("base") }, wrap())
+        addView(hudIcon(R.drawable.ic_hud_base, R.string.hud_base) { command("base") }, wrap())
         addView(event, wrap())
     }
-    private val build = toggle(R.string.hud_build, Panel.Build)
-    private val orders = toggle(R.string.hud_orders, Panel.Orders)
-    private val teams = toggle(R.string.hud_teams, Panel.Teams)
-    private val units = toggle(R.string.hud_units, Panel.Units)
-    private val powers = toggle(R.string.hud_powers, Panel.Powers)
+    private val repair = hudIcon(R.drawable.ic_hud_repair, R.string.hud_repair) { command("repair") }
+    private val sell = hudIcon(R.drawable.ic_hud_sell, R.string.hud_sell) { command("sell") }
+    private val build = dockIcon(R.drawable.ic_hud_factory, R.string.hud_build, Panel.Build)
+    private val orders = dockIcon(R.drawable.ic_hud_orders, R.string.hud_orders, Panel.Orders)
+    private val teams = dockIcon(R.drawable.ic_hud_teams, R.string.hud_teams, Panel.Teams)
+    private val units = dockIcon(R.drawable.ic_hud_units, R.string.hud_units, Panel.Units)
+    private val powers = dockIcon(R.drawable.ic_hud_powers, R.string.hud_powers, Panel.Powers)
     private val dockGrip = text().apply {
         text = "\u22ee\u22ee"
         setPadding(dp(4), 0, dp(4), 0)
@@ -99,7 +135,12 @@ internal class TouchHud(
     }
     private val dock = row().apply {
         addView(dockGrip, wrap())
-        listOf(build, orders, teams, units, powers).forEach { addView(it, wrap()) }
+        addView(repair, LinearLayout.LayoutParams(dp(44), dp(44)))
+        addView(sell, LinearLayout.LayoutParams(dp(44), dp(44)))
+        listOf(build, orders, teams, units).forEach {
+            addView(it, LinearLayout.LayoutParams(dp(44), dp(44)))
+        }
+        addView(powers, LinearLayout.LayoutParams(dp(44), dp(44)))
     }
     private val tabs = row()
     private val list = column()
@@ -148,6 +189,8 @@ internal class TouchHud(
                 (panel == Panel.Build || panel == Panel.Powers)
             ) {
                 panel?.let(::renderPanel)
+            } else if (flashing) {
+                render()
             }
             main.postDelayed(
                 this,
@@ -166,14 +209,40 @@ internal class TouchHud(
         visibility = GONE
         isMotionEventSplittingEnabled = false
         controls.forEach { addView(it) }
-        listOf(R.string.hud_structures, R.string.hud_defences, R.string.hud_infantry, R.string.hud_vehicles)
-            .forEachIndexed { index, label ->
-                tabs.addView(button(label) {
+        listOf(
+            R.drawable.ic_hud_structures,
+            R.drawable.ic_hud_defences,
+            R.drawable.ic_hud_infantry,
+            R.drawable.ic_hud_vehicles,
+        ).forEachIndexed { index, icon ->
+            val label = listOf(
+                R.string.hud_structures,
+                R.string.hud_defences,
+                R.string.hud_infantry,
+                R.string.hud_vehicles,
+            )[index]
+            val button = ImageView(context).apply {
+                setImageResource(icon)
+                scaleType = ImageView.ScaleType.CENTER
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                minimumWidth = dp(44)
+                minimumHeight = dp(44)
+                isClickable = true
+                isFocusable = true
+                background = hudBackground(PanelColor)
+                imageTintList = ColorStateList.valueOf(TextColor)
+                contentDescription = hudContext.getString(label)
+                tooltipText = contentDescription
+                setOnClickListener {
                     activeTab = index
                     command("tab", "tab" to index)
                     render()
-                }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                }
             }
+            labeledIcons += button to label
+            tabs.addView(button, LinearLayout.LayoutParams(0, dp(44), 1f))
+        }
+        layoutTabs()
         setOnApplyWindowInsetsListener { _, insets ->
             updateSafeInsets(insets)
             placeControls()
@@ -258,8 +327,18 @@ internal class TouchHud(
 
     override fun onConfigurationChanged(newConfig: Configuration?) {
         super.onConfigurationChanged(newConfig)
+        if (hudLang.isNotEmpty()) {
+            hudContext = localizedContext(hudLang)
+        }
+        titlePaint.textSize = 13f * resources.displayMetrics.scaledDensity
+        detailPaint.textSize = 11f * resources.displayMetrics.scaledDensity
+        layoutTabs()
+        drawerRequiredWidth = 0
         cancelDockDrag()
-        dockGrip.show(wideScreen && !state.optBoolean("observer") && !state.optBoolean("replay"))
+        dockGrip.show(
+            wideScreen && !state.optBoolean("observer") && !state.optBoolean("replay") &&
+                !state.optBoolean("watching"),
+        )
         placeControls()
     }
 
@@ -290,8 +369,12 @@ internal class TouchHud(
             dp(108)
         }
         val mapTop = (radarBottom + margin).coerceIn(upper, maxOf(upper, height - lower - dp(128)))
-        val drawerWidth = minOf(width - start - end - dp(92), (width * 0.44f).roundToInt()
-            .coerceIn(dp(228), dp(360))).coerceAtLeast(dp(128))
+        val drawerWidth = drawerWidthPx(
+            drawerRequiredWidth,
+            width - start - end,
+            resources.configuration.fontScale,
+            resources.displayMetrics.density,
+        )
         place(top, Gravity.TOP or Gravity.RIGHT, right = end, top = upper)
         top.measure(
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
@@ -337,7 +420,7 @@ internal class TouchHud(
 
     private fun canDragDock(): Boolean =
         wideScreen && !state.optBoolean("observer") && !state.optBoolean("replay") &&
-            state.isNull("aim") && !state.optBoolean("menu")
+            !state.optBoolean("watching") && state.isNull("aim") && !state.optBoolean("menu")
 
     private fun cancelDockDrag() {
         main.removeCallbacks(dockDragDelay)
@@ -487,6 +570,7 @@ internal class TouchHud(
     }
 
     private fun render() {
+        applyLanguage(state.optString("lang"))
         applyPalette(state.optString("side", "allied"))
         val visible = foreground && playing && !state.optBoolean("menu")
         show(visible)
@@ -496,20 +580,40 @@ internal class TouchHud(
             return
         }
         val power = state.optJSONObject("power")
-        stats.text = if (power == null) money(state.optInt("credits")) else {
-            money(state.optInt("credits")) + "\n" +
-                context.getString(R.string.hud_power_values, power.optInt("out"), power.optInt("drain"))
+        val credits = state.optInt("credits")
+        moneyValue.text = java.text.NumberFormat.getIntegerInstance(
+            hudContext.resources.configuration.locales[0],
+        ).format(credits)
+        moneyValue.setTextColor(TextColor)
+        moneyIcon.contentDescription = hudContext.getString(R.string.hud_money, credits)
+        powerBlock.show(power != null)
+        if (power != null) {
+            powerValue.text = "${power.optInt("out")} / ${power.optInt("drain")}"
+            powerValue.setTextColor(if (power.optBoolean("low")) WarningColor else TextColor)
+            powerIcon.contentDescription = hudContext.getString(
+                R.string.hud_power_values,
+                power.optInt("out"),
+                power.optInt("drain"),
+            )
         }
-        stats.setTextColor(if (power?.optBoolean("low") == true) WarningColor else TextColor)
         val replay = state.optBoolean("replay")
-        val observer = state.optBoolean("observer") || replay
+        val watching = state.optBoolean("watching")
+        val observer = state.optBoolean("observer") || replay || watching
         chat.show(!replay)
+        applyMenuIcon(replay || watching)
         val aiming = !state.isNull("aim")
         if (observer || aiming) cancelDockDrag()
         val alert = state.optJSONArray("alert")
         event.show(alert != null)
         aim.show(aiming && !observer)
         dockGrip.show(wideScreen && !observer)
+        repair.show(!observer)
+        sell.show(!observer)
+        repair.background = hudBackground(if (state.optBoolean("repair")) ActiveColor else PanelColor)
+        sell.background = hudBackground(if (state.optBoolean("sell")) ActiveColor else PanelColor)
+        val factoryReady = state.optBoolean("factoryReady")
+        val superReady = state.optBoolean("superReady")
+        flashing = factoryReady || superReady
         build.show(!observer)
         orders.show(!observer)
         teams.show(!observer)
@@ -517,10 +621,29 @@ internal class TouchHud(
         powers.show(state.optJSONArray("supers").objects().isNotEmpty() && !observer)
         val displayed = panel?.takeIf { !observer && !aiming }
         drawer.show(displayed != null)
+        val lit = flashLit()
         listOf(build, orders, teams, units, powers).forEachIndexed { i, button ->
-            button.background = hudBackground(if (displayed?.ordinal == i) ActiveColor else PanelColor)
+            val selected = displayed?.ordinal == i
+            val flash = when (i) {
+                0 -> factoryReady && displayed != Panel.Build
+                4 -> superReady && displayed != Panel.Powers
+                else -> false
+            }
+            button.background = hudBackground(
+                if (selected || (flash && lit)) ActiveColor else PanelColor,
+            )
         }
         if (displayed != null) renderPanel(displayed)
+        if (displayed == Panel.Build) {
+            val readyTabs = readyBuildTabs()
+            val lit = flashLit()
+            for (i in 0..1) {
+                val tab = tabs.getChildAt(i) as? ImageView ?: continue
+                val active = i == activeTab
+                val blink = readyTabs[i] && !active
+                tab.background = hudBackground(if (active || (blink && lit)) ActiveColor else PanelColor)
+            }
+        }
         renderInfo(state.optJSONObject("info").takeUnless { aiming })
         placeControls()
         if (!isLayoutRequested) {
@@ -609,13 +732,70 @@ internal class TouchHud(
         }
     }
 
+    private fun localizedContext(tag: String): Context {
+        val locale = Locale.forLanguageTag(tag)
+        val config = Configuration(resources.configuration).apply {
+            setLocale(locale)
+            setLayoutDirection(locale)
+        }
+        return context.createConfigurationContext(config)
+    }
+
+    /**
+     * Follow the engine's selected language (which can differ from the Android
+     * system locale and change inside the in-game pause menu) for every static
+     * button, formatted row string, RTL layout direction, and drawer width.
+     */
+    private fun applyLanguage(tag: String) {
+        if (tag.isEmpty() || tag == hudLang) return
+        hudLang = tag
+        hudContext = localizedContext(tag)
+        val locale = Locale.forLanguageTag(tag)
+        layoutDirection = if (TextUtils.getLayoutDirectionFromLocale(locale) == LAYOUT_DIRECTION_RTL) {
+            LAYOUT_DIRECTION_RTL
+        } else {
+            LAYOUT_DIRECTION_LTR
+        }
+        for ((button, label) in labeledButtons) {
+            button.text = hudContext.getString(label)
+        }
+        for ((icon, label) in labeledIcons) {
+            icon.contentDescription = hudContext.getString(label)
+            icon.tooltipText = icon.contentDescription
+        }
+        updateMenuLabel()
+        camera.updateLabels(hudContext)
+        drawerRequiredWidth = 0
+        layoutTabs()
+        tabs.requestLayout()
+        requestLayout()
+    }
+
+    private fun applyMenuIcon(close: Boolean) {
+        if (menuIsClose == close) return
+        menuIsClose = close
+        menu.setImageResource(if (close) R.drawable.ic_hud_close else R.drawable.ic_hud_menu)
+        updateMenuLabel()
+    }
+
+    private fun updateMenuLabel() {
+        val label = if (menuIsClose) R.string.hud_close else R.string.hud_menu
+        menu.contentDescription = hudContext.getString(label)
+        menu.tooltipText = menu.contentDescription
+    }
+
     private fun applyPalette(side: String) {
+        moneyIcon.setImageResource(
+            if (side == "allied") R.drawable.ic_hud_money else R.drawable.ic_hud_ruble,
+        )
         val next = HudPalette.forSide(side)
         if (next == appliedPalette && next == hudPalette) return
         hudPalette = next
         appliedPalette = next
         drawer.background = hudBackground(PanelColor)
         info.background = hudBackground(PanelColor)
+        powerBlock.background = hudBackground(PanelColor)
+        moneyBlock.background = hudBackground(PanelColor)
         for (group in listOf(top, mapTools, dock, tabs, aim, info)) retint(group)
         camera.invalidate()
         rowViews.forEach { it.applyPalette() }
@@ -625,6 +805,10 @@ internal class TouchHud(
         if (view is TextView) {
             if (view.background is GradientDrawable) view.background = hudBackground(PanelColor)
             view.setTextColor(TextColor)
+        }
+        if (view is ImageView) {
+            if (view.background is GradientDrawable) view.background = hudBackground(PanelColor)
+            view.imageTintList = ColorStateList.valueOf(TextColor)
         }
         if (view is android.view.ViewGroup) {
             for (index in 0 until view.childCount) retint(view.getChildAt(index))
@@ -648,13 +832,13 @@ internal class TouchHud(
             Panel.Teams -> teamRows()
             Panel.Units -> unitRows()
             Panel.Powers -> powerRows()
-        }.ifEmpty { listOf(Row("empty", context.getString(R.string.hud_empty), enabled = false)) }
+        }.ifEmpty { listOf(Row("empty", hudContext.getString(R.string.hud_empty), enabled = false)) }
         val keys = data.map { it.key }
         if (panel != renderedPanel || activeTab != renderedTab || keys != panelKeys) {
             list.removeAllViews()
             rowViews = data.map {
                 HudRow(context).also { view ->
-                    list.addView(view, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(49)))
+                    list.addView(view, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
                 }
             }
             if (panel != renderedPanel || activeTab != renderedTab) scroll.scrollTo(0, 0)
@@ -663,9 +847,61 @@ internal class TouchHud(
             renderedPanel = panel
             renderedTab = activeTab
         }
+        val lit = flashLit()
         data.zip(rowViews).forEach { (row, view) ->
             view.bind(row, row.picture?.let(::picture))
+            view.setReadyBlink(row.ready, lit)
         }
+        rememberDrawerWidth(data)
+    }
+
+    /**
+     * Measure the widest title/detail this panel has shown so far and let the
+     * drawer grow to it, up to the soft cap. Monotonic so paging or unlocking a
+     * building never makes the drawer jump narrower.
+     */
+    private fun readyBuildTabs(): BooleanArray {
+        val ready = BooleanArray(4)
+        state.optJSONArray("items")?.objects()?.forEach { item ->
+            if (item.optBoolean("ready")) {
+                val tab = item.optInt("tab", -1)
+                if (tab in ready.indices) ready[tab] = true
+            }
+        }
+        return ready
+    }
+
+    /** Fixed 1.33 s full cycle (0.665 s lit, 0.665 s idle), independent of sim speed. */
+    private fun flashLit(): Boolean =
+        (android.os.SystemClock.uptimeMillis() / 665L) % 2L == 0L
+
+    private fun rememberDrawerWidth(rows: List<Row>) {
+        var required = minOf(tabDesiredWidth, dp(DRAWER_SOFT_MAX_DP))
+        for (row in rows) {
+            val text = maxOf(
+                titlePaint.measureText(row.title),
+                detailPaint.measureText(row.detail),
+            )
+            val chrome = if (row.picture != null) dp(74) else dp(25)
+            required = maxOf(required, chrome + text.roundToInt() + dp(8))
+        }
+        if (required > drawerRequiredWidth) {
+            drawerRequiredWidth = required
+            placeControls()
+        }
+    }
+
+    /**
+     * Give the four tabs widths proportional to their text, but never below the
+     * 44 dp touch target. A long label wraps to two lines inside its share
+     * instead of widening the drawer past the soft cap.
+     */
+    private fun layoutTabs() {
+        // Four 44 dp icon targets plus the drawer's 8 dp padding: constant 184 dp.
+        for (index in 0 until tabs.childCount) {
+            (tabs.getChildAt(index).layoutParams as LinearLayout.LayoutParams).weight = 1f
+        }
+        tabDesiredWidth = dp(184)
     }
 
     private fun buildRows(): List<Row> = state.optJSONArray("items").objects()
@@ -677,25 +913,26 @@ internal class TouchHud(
             val hold = item.optBoolean("hold")
             val ready = item.optBoolean("ready")
             val status = when {
-                ready -> context.getString(R.string.hud_ready)
-                hold -> context.getString(R.string.hud_held)
+                ready -> hudContext.getString(R.string.hud_ready)
+                hold -> hudContext.getString(R.string.hud_held)
                 else -> money(item.optInt("cost"))
             }
             Row(id, item.optString("name", id), status + if (count > 0) "  ×$count" else "",
                 picture = id, progress = if (busy || hold) progress(item) else null,
                 enabled = item.optBoolean("enabled") || ready || busy || hold || count > 0,
                 tap = { command("cameo", "id" to id) },
-                hold = { command("cameo", "id" to id, "right" to true) })
+                hold = { command("cameo", "id" to id, "right" to true) },
+                ready = ready)
         }
 
     private fun orderRows(): List<Row> {
         fun order(id: String, label: Int, lockable: Boolean = false): Row {
             val lock = state.optString("orderLock") == id
             val active = state.optBoolean(id)
-            return Row(id, context.getString(label),
+            return Row(id, hudContext.getString(label),
                 when {
-                    lock -> context.getString(R.string.hud_locked)
-                    active -> context.getString(R.string.hud_armed)
+                    lock -> hudContext.getString(R.string.hud_locked)
+                    active -> hudContext.getString(R.string.hud_armed)
                     else -> ""
                 },
                 tap = { command("order", "order" to id) },
@@ -704,13 +941,13 @@ internal class TouchHud(
         val building = state.optJSONObject("building")
         val actions = if (building != null) {
             val options = mutableListOf(
-                Row("repairBuilding", context.getString(R.string.hud_repair_selected),
+                Row("repairBuilding", hudContext.getString(R.string.hud_repair_selected),
                     tap = { command("building", "action" to "repair") }),
-                Row("sellBuilding", context.getString(R.string.hud_sell_selected),
+                Row("sellBuilding", hudContext.getString(R.string.hud_sell_selected),
                     tap = { command("building", "action" to "sell") }),
             )
             if (building.optBoolean("factory")) options.add(
-                Row("primary", context.getString(R.string.hud_primary),
+                Row("primary", hudContext.getString(R.string.hud_primary),
                     tap = { command("building", "action" to "primary") }),
             )
             options
@@ -721,21 +958,21 @@ internal class TouchHud(
             order("stop", R.string.hud_stop), order("guard", R.string.hud_guard),
             order("deploy", R.string.hud_deploy), order("scatter", R.string.hud_scatter),
             order("follow", R.string.hud_follow), order("formation", R.string.hud_formation),
-            Row("repair", context.getString(R.string.hud_repair), mode("repair"), tap = { command("repair") }),
-            Row("sell", context.getString(R.string.hud_sell), mode("sell"), tap = { command("sell") }),
+            Row("repair", hudContext.getString(R.string.hud_repair), mode("repair"), tap = { command("repair") }),
+            Row("sell", hudContext.getString(R.string.hud_sell), mode("sell"), tap = { command("sell") }),
         ) + actions
     }
 
     private fun teamRows(): List<Row> = (1..5).map { team ->
         val size = state.optJSONArray("groups")?.optInt(team - 1) ?: 0
-        Row("team$team", context.getString(R.string.hud_team_number, team),
-            context.getString(R.string.hud_team_size, size),
+        Row("team$team", hudContext.getString(R.string.hud_team_number, team),
+            hudContext.getString(R.string.hud_team_size, size),
             tap = { command("group", "n" to team) },
             hold = { command("group", "n" to team, "assign" to true) })
     }
 
     private fun unitRows(): List<Row> {
-        fun combat(key: String, label: Int) = Row(key, context.getString(label), tap = {
+        fun combat(key: String, label: Int) = Row(key, hudContext.getString(label), tap = {
             if (key == "all") command("combat") else command("combat", "kind" to key)
         })
         val selected = state.optJSONArray("selection").objects().map { selected ->
@@ -743,14 +980,14 @@ internal class TouchHud(
             val count = selected.optInt("count")
             val hp = (selected.optDouble("hp", 0.0) * 100).roundToInt()
             Row("selected:$id", selected.optString("name", id),
-                context.getString(R.string.hud_selection_status, count, hp),
+                hudContext.getString(R.string.hud_selection_status, count, hp),
                 tap = { command("selectType", "id" to id) },
                 hold = { command("selectAllType", "id" to id) })
         }
         return selected + listOf(
             combat("all", R.string.hud_combatants), combat("infantry", R.string.hud_infantry),
             combat("vehicle", R.string.hud_vehicles), combat("aircraft", R.string.hud_aircraft),
-            Row("deselect", context.getString(R.string.hud_deselect), tap = { command("deselect") }),
+            Row("deselect", hudContext.getString(R.string.hud_deselect), tap = { command("deselect") }),
         )
     }
 
@@ -764,9 +1001,9 @@ internal class TouchHud(
             ready -> R.string.hud_ready
             else -> R.string.hud_charging
         }
-        Row(section, power.optString("name", section), context.getString(status),
+        Row(section, power.optString("name", section), hudContext.getString(status),
             picture = section, enabled = online && ready, progress = progress(power),
-            tap = { command("super", "section" to section) })
+            tap = { command("super", "section" to section) }, ready = ready)
     }
 
     private fun renderInfo(objectInfo: JSONObject?) {
@@ -774,7 +1011,7 @@ internal class TouchHud(
         if (objectInfo == null) return
         val name = objectInfo.optString("name", objectInfo.optString("type"))
         val cost = if (objectInfo.isNull("cost")) "" else " · " + money(objectInfo.optInt("cost"))
-        infoName.text = name + "\n" + context.getString(
+        infoName.text = name + "\n" + hudContext.getString(
             R.string.hud_health_values, objectInfo.optInt("hp"), objectInfo.optInt("max"),
         ) + cost
         val mine = objectInfo.optBoolean("mine")
@@ -821,9 +1058,12 @@ internal class TouchHud(
             setSingleLine(true)
             imeOptions = EditorInfo.IME_ACTION_SEND
         }
-        val dialog = AlertDialog.Builder(context).setTitle(R.string.hud_chat).setView(input)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.hud_send) { _, _ -> sendChat(input) }.create()
+        val dialog = AlertDialog.Builder(context)
+            .setTitle(hudContext.getString(R.string.hud_chat))
+            .setView(input)
+            .setNegativeButton(hudContext.getString(android.R.string.cancel), null)
+            .setPositiveButton(hudContext.getString(R.string.hud_send)) { _, _ -> sendChat(input) }
+            .create()
         input.setOnEditorActionListener { _, id, _ ->
             if (id != EditorInfo.IME_ACTION_SEND) false else {
                 sendChat(input)
@@ -845,6 +1085,7 @@ internal class TouchHud(
 
     private fun resetMatch() {
         cancelDockDrag()
+        drawerRequiredWidth = 0
         camera.release()
         panel = null
         activeTab = 0
@@ -855,15 +1096,57 @@ internal class TouchHud(
         bitmaps.clear()
         waitingPictures.clear()
         chatDialog?.dismiss()
+        applyMenuIcon(false)
     }
 
-    private fun toggle(label: Int, destination: Panel) = button(label) {
-        panel = if (panel == destination) null else destination
-        render()
+    private fun valueText() = text().apply {
+        background = null
+        setPadding(dp(2), 0, dp(4), 0)
+        maxLines = 1
     }
 
-    private fun money(amount: Int) = context.getString(R.string.hud_money, amount)
-    private fun mode(key: String) = if (state.optBoolean(key)) context.getString(R.string.hud_armed) else ""
+    private fun hudStatIcon(icon: Int) = ImageView(context).apply {
+        setImageResource(icon)
+        scaleType = ImageView.ScaleType.CENTER
+        imageTintList = ColorStateList.valueOf(TextColor)
+    }
+
+    private fun hudIcon(icon: Int, label: Int, action: () -> Unit) = ImageView(context).apply {
+        setImageResource(icon)
+        scaleType = ImageView.ScaleType.CENTER
+        setPadding(dp(10), dp(10), dp(10), dp(10))
+        minimumWidth = dp(44)
+        minimumHeight = dp(44)
+        isClickable = true
+        isFocusable = true
+        background = hudBackground(PanelColor)
+        imageTintList = ColorStateList.valueOf(TextColor)
+        contentDescription = hudContext.getString(label)
+        tooltipText = contentDescription
+        setOnClickListener { action() }
+    }.also { labeledIcons += it to label }
+
+    private fun dockIcon(icon: Int, label: Int, destination: Panel) = ImageView(context).apply {
+        setImageResource(icon)
+        scaleType = ImageView.ScaleType.CENTER
+        setPadding(dp(10), dp(10), dp(10), dp(10))
+        minimumWidth = dp(44)
+        minimumHeight = dp(44)
+        isClickable = true
+        isFocusable = true
+        background = hudBackground(PanelColor)
+        imageTintList = ColorStateList.valueOf(TextColor)
+        contentDescription = hudContext.getString(label)
+        tooltipText = contentDescription
+        setOnClickListener {
+            panel = if (panel == destination) null else destination
+            render()
+        }
+    }.also { labeledIcons += it to label }
+
+
+    private fun money(amount: Int) = hudContext.getString(R.string.hud_money, amount)
+    private fun mode(key: String) = if (state.optBoolean(key)) hudContext.getString(R.string.hud_armed) else ""
     private fun progress(item: JSONObject) = (100 * item.optDouble("progress", 0.0)).coerceIn(0.0, 100.0).roundToInt()
 
     private fun row() = LinearLayout(context).apply {
@@ -884,7 +1167,8 @@ internal class TouchHud(
     }
 
     private fun button(label: Int, action: () -> Unit) = text().apply {
-        setText(label)
+        text = hudContext.getString(label)
+        labeledButtons += this to label
         gravity = Gravity.CENTER
         minWidth = dp(44)
         maxLines = 1
@@ -955,6 +1239,7 @@ internal data class Row(
     val key: String, val title: String, val detail: String = "", val picture: String? = null,
     val enabled: Boolean = true, val progress: Int? = null,
     val tap: (() -> Unit)? = null, val hold: (() -> Unit)? = null,
+    val ready: Boolean = false,
 )
 
 /** Reused while the game updates a queue so progress never steals a pending long press. */
@@ -964,8 +1249,12 @@ internal class HudRow(context: Context) : LinearLayout(context) {
     private val title = TextView(context).apply {
         setTextColor(TextColor)
         textSize = 13f
-        maxLines = 1
+        maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
+        includeFontPadding = false
+        setLineSpacing(0f, 0.92f)
+        breakStrategy = Layout.BREAK_STRATEGY_BALANCED
+        hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NORMAL
     }
     private val detail = TextView(context).apply {
         setTextColor(WarningColor)
@@ -977,11 +1266,12 @@ internal class HudRow(context: Context) : LinearLayout(context) {
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(5), 0, dp(5), 0)
+        setPaddingRelative(dp(5), 0, dp(5), 0)
+        minimumHeight = dp(49)
         addView(icon, LayoutParams(dp(49), dp(36)))
         addView(LinearLayout(context).apply {
             orientation = VERTICAL
-            setPadding(dp(5), 0, dp(2), 0)
+            setPaddingRelative(dp(5), 0, dp(2), 0)
             addView(title)
             addView(detail)
             addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, dp(5)))
@@ -993,6 +1283,14 @@ internal class HudRow(context: Context) : LinearLayout(context) {
             true
         }
         applyPalette()
+    }
+
+    fun setReadyBlink(ready: Boolean, lit: Boolean) {
+        background = if (ready) {
+            hudBackground(if (lit) ActiveColor else PanelColor)
+        } else {
+            null
+        }
     }
 
     fun bind(row: Row, bitmap: Bitmap?) {

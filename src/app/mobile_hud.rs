@@ -259,6 +259,13 @@ enum OrderLock {
     ForceFire,
 }
 
+/// A leave request the HUD raises; the frame loop owns what it means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LeaveRequest {
+    Replay,
+    Watching,
+}
+
 /// The overlay's own input state: none of it is the match's.
 #[derive(Default)]
 struct Hud {
@@ -268,6 +275,8 @@ struct Hud {
     /// tap on the same type within [`DOUBLE_TAP_MS`] pairs with.
     last_tap: Option<(f64, String)>,
     lock: Option<OrderLock>,
+    /// A replay/watching exit waiting for the frame loop to apply.
+    leave: Option<LeaveRequest>,
     /// A building or a superweapon was being aimed at the last tick.
     aiming: bool,
     /// The placing building's SHP bounds, by type and theater; read once.
@@ -281,6 +290,15 @@ const DOUBLE_TAP_MS: f64 = 350.0;
 thread_local! {
     static PUBLISHED: std::cell::RefCell<Published> = std::cell::RefCell::default();
     static HUD: std::cell::RefCell<Hud> = std::cell::RefCell::default();
+}
+
+fn request_leave(request: LeaveRequest) {
+    hud(|hud| hud.leave = Some(request));
+}
+
+/// Take the HUD's pending replay/watching exit request, if any.
+pub(crate) fn take_leave_request() -> Option<LeaveRequest> {
+    hud(|hud| hud.leave.take())
 }
 
 fn hud<T>(f: impl FnOnce(&mut Hud) -> T) -> T {
@@ -298,6 +316,8 @@ pub(crate) fn tick(state: &mut AppState) {
         && state.match_state.sim_runtime.runtime().is_some();
     #[cfg(target_os = "android")]
     let replay = state.match_state.match_diagnostics.is_replay_playback();
+    #[cfg(target_os = "android")]
+    let watching = !replay && crate::app::match_runtime::watching::active(&state.match_state);
     while let Some(line) = crate::touch_hud::take_command() {
         if !in_game {
             continue;
@@ -314,7 +334,7 @@ pub(crate) fn tick(state: &mut AppState) {
             Ok(_) if !gestures(state) => {}
             #[cfg(target_os = "android")]
             Ok(command)
-                if replay
+                if (replay || watching)
                     && !matches!(
                         &command,
                         Command::Menu | Command::Pan { .. } | Command::Base | Command::Event
@@ -530,7 +550,17 @@ fn apply(state: &mut AppState, command: Command) {
         }
         Command::Base => dispatch_hud_hotkey(state, HotkeyCommand::CenterBase),
         Command::Event => dispatch_hud_hotkey(state, HotkeyCommand::CenterOnRadarEvent),
-        Command::Menu => dispatch_hud_hotkey(state, HotkeyCommand::Options),
+        Command::Menu => {
+            if state.match_state.match_diagnostics.is_replay_playback() {
+                if state.frontend.replays.playing() {
+                    request_leave(LeaveRequest::Replay);
+                }
+            } else if crate::app::match_runtime::watching::active(&state.match_state) {
+                request_leave(LeaveRequest::Watching);
+            } else {
+                dispatch_hud_hotkey(state, HotkeyCommand::Options);
+            }
+        }
         Command::Chat { text } => crate::app::input::chat::send_line(state, &text),
         Command::Repair => sidebar(state, SidebarAction::ToggleRepairMode),
         Command::Sell => sidebar(state, SidebarAction::ToggleSellMode),
@@ -1258,8 +1288,20 @@ fn snapshot(state: &mut AppState) -> Value {
         OrderLock::AttackMove => "attackMove",
         OrderLock::ForceFire => "forceFire",
     });
+    let factory_ready = items.iter().any(|item| {
+        item.get("tab")
+            .and_then(Value::as_u64)
+            .is_some_and(|tab| tab <= 1)
+            && item.get("ready") == Some(&Value::Bool(true))
+    });
+    let super_ready = supers
+        .iter()
+        .any(|item| item.get("ready") == Some(&Value::Bool(true)));
     let mut out = json!({
         "v": crate::touch_hud::PROTOCOL,
+        "factoryReady": factory_ready,
+        "superReady": super_ready,
+        "lang": crate::i18n::selected_language(),
         "side": side,
         "inGame": true,
         "menu": presentation.in_game_menu.is_open(),
@@ -1289,6 +1331,7 @@ fn snapshot(state: &mut AppState) -> Value {
             out["aimAt"] = aim_at;
         }
         out["replay"] = json!(match_state.match_diagnostics.is_replay_playback());
+        out["watching"] = json!(crate::app::match_runtime::watching::active(match_state));
     }
 
     if let Some(view) = presentation.sidebar_projection.view() {
@@ -1302,7 +1345,13 @@ fn snapshot(state: &mut AppState) -> Value {
         out["tabs"] = Value::Array(
             view.tabs
                 .iter()
-                .map(|tab| json!({ "active": tab.active, "disabled": tab.disabled }))
+                .map(|tab| {
+                    json!({
+                        "active": tab.active,
+                        "disabled": tab.disabled,
+                        "flash": tab.frame_index >= 3,
+                    })
+                })
                 .collect(),
         );
     }

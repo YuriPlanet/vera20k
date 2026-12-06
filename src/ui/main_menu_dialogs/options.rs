@@ -1873,6 +1873,19 @@ impl OptionsDialogState {
         self.in_match = true;
     }
 
+    /// After a language or String Keys change: refresh the in-game Game Speed
+    /// and Sound captions without moving the Game Speed slider.
+    pub(crate) fn set_in_game_labels(
+        &mut self,
+        speed_caption: String,
+        speed_names: Vec<String>,
+        sound_label: String,
+    ) {
+        self.game_speed_caption = speed_caption;
+        self.game_speed_names = speed_names;
+        self.in_game_sound_label = sound_label;
+    }
+
     /// The slider's last position. VERA: the in-game Game Speed slider ends
     /// at its last named speed, which under the relay's clock is the lobby's
     /// (`app::input::in_game_options`).
