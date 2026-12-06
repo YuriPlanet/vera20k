@@ -191,7 +191,12 @@ fn scale_pieces(
                     .collect();
                 parts
                     .into_iter()
-                    .flat_map(|part| part.join().unwrap_or_default())
+                    // A chunk that panicked panics here too: an empty chunk
+                    // would shift every later piece onto the wrong rectangle.
+                    .flat_map(|part| {
+                        part.join()
+                            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                    })
                     .collect()
             });
         }
