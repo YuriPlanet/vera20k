@@ -4,7 +4,9 @@
 //! the active-game parent and button art; outside, the seed browser over
 //! `0x105`, VERA's Setups page and Single Player's Load `0xB7`.
 
-use super::gui_paint::{ButtonArt, CellRow, GuiStyle, paint_gui_into};
+use super::gui_paint::{
+    ButtonArt, CellRow, GuiStyle, TextLook, in_game_status_text, paint_gui_into,
+};
 use super::in_game_shell::{
     InGamePaint, ShellFrameArt, ShellFrameCursor, ShellFrameOverlay, render_shell_frame,
 };
@@ -120,6 +122,7 @@ pub(crate) fn paint_saved_browser<I>(
     };
     let style = GuiStyle {
         buttons,
+        in_game_menu: buttons == ButtonArt::Host,
         text_of: Some(&text_of),
         cells_of: Some(&cells),
         caret_of: Some(&caret),
@@ -313,18 +316,35 @@ pub(crate) fn render_saved_game_shell<R>(
             .filter(|b| b.is_naming_conversion())
             .and_then(SavedSeedBrowserState::hovered_help)
         {
-            paint
-                .texts
-                .push(crate::render::shell_text::draw_in_rect_scaled(
+            let label = strings.text(key);
+            let depth = super::SHELL_CONTROL_TEXT_DEPTH;
+            let help = if bit_font.uses_noto() {
+                let look = TextLook {
+                    align: ShellAlign::NONE,
+                    glyph: 1.0,
+                    rgb: SHELL_LABEL_TEXT_RGB,
+                };
+                in_game_status_text(
                     bit_font,
-                    &strings.text(key),
+                    &label,
+                    paint.shell.layout.closed_status_strip(),
+                    look,
+                    depth,
+                    None,
+                )
+            } else {
+                crate::render::shell_text::draw_in_rect_scaled(
+                    bit_font,
+                    &label,
                     crate::render::shell_text::TextRect::of(layout.blank),
                     SHELL_LABEL_TEXT_RGB,
                     ShellAlign::NONE,
                     [0.0, 0.0],
-                    super::SHELL_CONTROL_TEXT_DEPTH,
+                    depth,
                     1.0,
-                ));
+                )
+            };
+            paint.texts.push(help);
         }
         // Action, Convert and Back from their nodes on the side's type-2 art.
         // They keep the pushed look while they hold the press, on the pointer
