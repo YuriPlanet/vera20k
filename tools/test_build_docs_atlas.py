@@ -252,6 +252,7 @@ class BuildDocsAtlasTest(unittest.TestCase):
             ("\n", crlf_hash, False, False),
             ("\r\n", lf_hash, False, False),
             ("\n", lf_hash, True, True),
+            ("\n", crlf_hash, True, True),
         ]:
             with self.subTest(checkout=repr(checkout), edited=edited), \
                     tempfile.TemporaryDirectory() as tmp:
