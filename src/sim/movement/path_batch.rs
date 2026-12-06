@@ -183,22 +183,23 @@
 //!
 //! The batch runs Find_Path's own steps up to its redirect
 //! ([`Simulation::find_path_target_answer`]) and the core search, without
-//! their effects. A redirect retargets the Foot's NavCom, which the core
-//! search reads, so a request that redirects is left to the Foot's own
-//! Find_Path. That Find_Path still runs at the Foot's turn, in native order,
-//! and takes the answer in place of its core search only when the request
-//! and the Foot's own search inputs are the ones the answer was computed for
-//! ([`FootSearchKey`]); otherwise it searches as usual. The key holds the
-//! search's start and goal cells, urgency and layer, the Foot's cell, and
-//! each fact of the Foot the search reads: its type, House, rank, mission
-//! (current, else queued), playfield state, threat coefficient and so on. A
-//! fact read only under a condition the key's other facts decide is kept
-//! only under it: the coordinate for a Unit or a train; the 8-way direction
-//! of the body facing, not the facing itself, for those and for an
-//! urgency-1 or -2 search; NavCom for an infantryman whose mission tests
-//! targets and for a Unit that enters or is eaten, and Target for that
-//! infantryman alone; ArchiveTarget for an AreaGuard escort. So a Foot keeps
-//! its answer when only what its search does not read changes.
+//! their effects. A redirect retargets the Foot's NavCom before its search,
+//! and some core searches read NavCom (below), so a request that redirects
+//! is left to the Foot's own Find_Path. That Find_Path still runs at the
+//! Foot's turn, in native order, and takes the answer in place of its core
+//! search only when the request and the Foot's own search inputs are the
+//! ones the answer was computed for ([`FootSearchKey`]); otherwise it
+//! searches as usual. The key holds the search's start and goal cells,
+//! urgency and layer, the Foot's cell, and each fact of the Foot the search
+//! reads: its type, House, rank, mission (current, else queued), playfield
+//! state, threat coefficient and so on. A fact read only under a condition
+//! the key's other facts decide is kept only under it: the coordinate for a
+//! Unit or a train; the 8-way direction of the body facing, not the facing
+//! itself, for those and for an urgency-1 or -2 search; NavCom for an
+//! infantryman whose mission tests targets and for a Unit that enters or is
+//! eaten, and Target for that infantryman alone; ArchiveTarget for an
+//! AreaGuard escort. So a Foot keeps its answer when only what its search
+//! does not read changes.
 //!
 //! The batch searches before Mark0 lifts the Foot off its cell; see
 //! [`MoverLift::Emulated`] for what the search emulates and drops. The
@@ -679,6 +680,23 @@ struct BatchedSearch {
 /// A fact the search reads only under a condition is kept only under it,
 /// and `None` (or false) otherwise; each condition is decided by the key's
 /// other facts, so equal keys read equal facts.
+///
+/// The search reads its mover in these places, and any mover fact read
+/// there needs its place here:
+/// - [`foot_core_search`]: the cell, facing, layer, type and urgency the
+///   bridge markers read (`path_markers::build_bridge_passability_search`),
+///   the cell the batch lifts the Foot off, the train pose, the Passive
+///   test, the threat coefficient and allowHS
+///   ([`foot_search_allows_hierarchy`]);
+/// - `FootPathRequest::search`: the start and goal cells
+///   (`movement_tick::core_search_cells`), the layer and the snapshot's
+///   MovementZone;
+/// - Can_Enter_Cell in `world::object_entry`: `EntryMover::new` (rank,
+///   weapon 0 and crusher), `plain_entry` (the tether), and
+///   `full_foot_entry` with what it calls, among them
+///   `infantry_target_admission` (mission, NavCom and Target), `head_on`
+///   (direction and coordinate) and `unit_post_walk_tail` (House, crusher,
+///   train and weapon 0).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct FootSearchKey {
     /// The search's start and goal cells.
@@ -707,7 +725,8 @@ struct FootSearchKey {
     in_playfield: bool,
     /// Foot+0x320 as Can_Enter_Cell's playfield test asks it.
     outside_playfield: bool,
-    /// Get_Mission: the current mission, else the queued one.
+    /// `MissionClass::Get_Mission @ 0x005B3040`: the current mission, else
+    /// the queued one.
     mission: MissionId,
     /// NavCom, which an infantryman whose mission tests targets and a Unit
     /// that enters or is eaten read.

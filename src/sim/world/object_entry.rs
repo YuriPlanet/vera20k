@@ -1,7 +1,9 @@
 //! Shared live cell-entry authority for search, movement and repair +1AC receivers.
 //! Infantry and Unit retain numeric accumulators; consumers project only the
 //! answers they need. Both classes use Foot4D9C60's height/list prelude.
-//! Ordered terminal answers remain significant.
+//! Ordered terminal answers remain significant. A Foot receiver's fact read
+//! here needs its place in a batched path answer's key too
+//! (`path_batch::FootSearchKey`, which lists these reads).
 //! Numeric Unit evidence: tools/spatial_oracle/unit_entry.{py,json,meta.json}.
 use super::Simulation;
 use crate::map::{
@@ -1400,9 +1402,7 @@ fn backstep_is(live: &EntryReadContext<'_>, target: usize, direction: i32, sourc
 
 /// Infantry 0x0051BF90 / Unit 0x0073F0A0, every branch. [`plain_entry`]
 /// answers the steps that pass every test here before the land row; a test
-/// added before the land row needs its condition there too. A receiver fact
-/// read here needs its place in a batched path answer's key
-/// (`path_batch::FootSearchKey`) too.
+/// added before the land row needs its condition there too.
 fn full_foot_entry<'a>(
     live: &EntryReadContext<'a>,
     mover: &EntryMover<'a>,
