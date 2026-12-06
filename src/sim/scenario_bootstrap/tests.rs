@@ -1548,3 +1548,379 @@ fn quick_coop_starts_seat_humans_first_and_ignore_preset_ai_starts() {
         vec![Some(1), Some(3), Some(0), Some(2), Some(2)]
     );
 }
+
+/// Online play: every seated player can deploy their own MCV, whatever their
+/// lobby place, colour order or shared start, through both the deploy key's
+/// DEPLOY record and the self-click Unload record, and every peer agrees.
+mod online_mcv_deploy {
+    use super::*;
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::command::Command;
+    use crate::sim::runtime::{SimResources, SimRuntime};
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::sim::world::{FrameEffects, TickLane};
+    use crate::skirmish_launch::LaunchStartPosition;
+
+    #[derive(Clone, Copy, Debug)]
+    enum Producer {
+        DeployKey,
+        SelfClick,
+    }
+
+    #[derive(Clone, Copy)]
+    struct Seat {
+        name: &'static str,
+        color: u8,
+        start: Option<u8>,
+        observer: bool,
+    }
+
+    const SPOTS: [(u16, u16); 4] = [(6, 6), (22, 6), (6, 22), (22, 22)];
+
+    fn rules() -> RuleSet {
+        let ini = launch_fixture_ini(
+            "[InfantryTypes]\n[AircraftTypes]\n[VehicleTypes]\n0=AMCV\n[BuildingTypes]\n0=YARD\n[AMCV]\nStrength=1000\nSpeed=5\nROT=5\nSight=4\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nDeploysInto=YARD\n[YARD]\nStrength=1000\nConstructionYard=yes\nDeployFacing=4\n[Unload]\nRate=0.016\n[Clear]\nBuildable=yes\n",
+        );
+        RuleSet::from_ini_with_fixed_art_for_test(
+            &ini,
+            &IniFile::from_str("[YARD]\nFoundation=4x3\n"),
+        )
+        .unwrap()
+    }
+
+    /// One peer's world: `local` is this process's human. Returns each
+    /// House's MCV, in seat order.
+    fn perspective(local: usize, seats: &[Seat]) -> (SimRuntime, Vec<(String, u64)>) {
+        let rules = rules();
+        let mut session = one_player_battle_launch("shared-world.map")
+            .session()
+            .clone();
+        let template = session.humans[0].clone();
+        session.humans = seats
+            .iter()
+            .enumerate()
+            .map(|(index, seat)| {
+                let mut human = template.clone();
+                human.name = seat.name.into();
+                human.raw_slot_index = Some(index as u8);
+                human.set_observer(seat.observer);
+                human.slot.color_index = seat.color;
+                human.slot.start_position = seat
+                    .start
+                    .map_or(LaunchStartPosition::Auto, LaunchStartPosition::Position);
+                human
+            })
+            .collect();
+        session.local_player_index = local;
+        session.options.short_game = false;
+        session.options.bases = false;
+        session.options.unit_count = 0;
+        let launch = MatchLaunchDescriptor::from_resolved(session).unwrap();
+        let mut sim = Simulation::with_seed(91);
+        sim.session.set_game_mode(ScenarioGameMode::Wol);
+        sim.session.install_network_timing(10);
+        initialize_skirmish_launch_houses(&mut sim, &HouseRoster::default(), &rules, &launch);
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        *sim.fog = crate::sim::vision::FogState::new(32, 32);
+        let mut mcvs = Vec::new();
+        for seat in seats {
+            let Some(id) = sim.interner.get(seat.name) else {
+                continue;
+            };
+            if seat.observer || !sim.houses.contains_key(&id) {
+                continue;
+            }
+            let (x, y) = SPOTS[mcvs.len()];
+            let mcv = sim
+                .spawn_object("AMCV", seat.name, x, y, 0, &rules)
+                .unwrap();
+            mcvs.push((seat.name.to_string(), mcv));
+        }
+        sim.finalize_scenario_post_map(crate::sim::scenario_post_map::ScenarioPostMapInput {
+            map_width: 32,
+            map_height: 32,
+            fill_silos: false,
+            rules: &rules,
+            overlay_registry: rules.overlay_registry(),
+            house_roster: &HouseRoster::default(),
+            construction_rules: sim.session.rule_policy(),
+            skirmish_session: Some(&launch),
+            campaign_map: None,
+            stage_home_global: None,
+        })
+        .unwrap();
+        sim.hash_state_every(std::num::NonZeroU64::MIN);
+        (
+            SimRuntime {
+                simulation: sim,
+                resources: std::sync::Arc::new(SimResources::new(rules)),
+            },
+            mcvs,
+        )
+    }
+
+    fn yards_of(sim: &Simulation) -> Vec<String> {
+        let mut owners: Vec<String> = sim
+            .entities()
+            .values()
+            .filter(|e| !e.death.is_dying() && sim.interner.resolve(e.type_ref()) == "YARD")
+            .map(|e| sim.interner.resolve(e.owner()).to_string())
+            .collect();
+        owners.sort();
+        owners
+    }
+
+    /// Each `deployers` human, on its own peer, makes the order the client
+    /// would make for its House's MCV; every peer, an observer's too,
+    /// receives every record.
+    fn run(seats: &[Seat], deployers: &[usize], producer: Producer) {
+        let mut peers: Vec<_> = (0..seats.len())
+            .map(|index| (index, perspective(index, seats)))
+            .collect();
+        let mcvs = peers[0].1.1.clone();
+        for (_, (_, other)) in &peers {
+            assert_eq!(*other, mcvs, "every peer builds the same MCVs");
+        }
+        let rules = rules();
+        let mut records = Vec::new();
+        let mut expected = Vec::new();
+        for &deployer in deployers {
+            let (_, (runtime, _)) = peers
+                .iter()
+                .find(|(index, _)| *index == deployer)
+                .expect("deployer peer");
+            let sim = &runtime.simulation;
+            let control = sim.control_projection();
+            let owner = control
+                .local_command_house()
+                .unwrap_or_else(|| panic!("{} has no command House", seats[deployer].name));
+            let owner_name = sim.interner.resolve(owner).to_string();
+            let &(_, mcv) = mcvs
+                .iter()
+                .find(|(name, _)| *name == owner_name)
+                .unwrap_or_else(|| panic!("{owner_name} has no MCV"));
+            let who = format!("{} ({owner_name}) {producer:?}", seats[deployer].name);
+            let mcv_owner = sim.entities().get(mcv).unwrap().owner();
+            assert!(
+                control.can_order_from(mcv_owner, owner),
+                "{who}: can_order_from"
+            );
+            assert!(
+                sim.local_techno_controllable_with(&control, mcv, &rules)
+                    || sim.local_techno_is_active_with(&control, mcv, &rules),
+                "{who}: controllable"
+            );
+            assert!(
+                sim.can_deploy_slash_unload(mcv, &rules),
+                "{who}: CanDeploySlashUnload"
+            );
+            assert!(
+                !sim.unit_self_deploy_site_refused(mcv, &rules, None),
+                "{who}: self-click NoDeploy"
+            );
+            assert!(
+                sim.can_issue_local_command(&Command::DeployMcv { entity_id: mcv }, &rules),
+                "{who}: can_issue_local_command"
+            );
+            let record = match producer {
+                Producer::DeployKey => sim.encode_deploy_record(owner, mcv),
+                Producer::SelfClick => {
+                    sim.encode_megamission_record(owner, &Command::DeployMcv { entity_id: mcv })
+                }
+            }
+            .unwrap_or_else(|| panic!("{who}: no record"));
+            records.push(record);
+            expected.push(owner_name);
+        }
+        expected.sort();
+        for (_, (runtime, _)) in &mut peers {
+            for record in &records {
+                assert!(
+                    runtime
+                        .simulation
+                        .admit_native_command_record(record.clone())
+                );
+            }
+        }
+        for frame in 0..300 {
+            let mut hashes = Vec::new();
+            for (index, (runtime, _)) in &mut peers {
+                let view = seats[*index].name;
+                let current = runtime
+                    .simulation
+                    .session
+                    .current_house()
+                    .map(|house| runtime.simulation.interner.resolve(house).to_string())
+                    .unwrap_or_else(|| view.to_string());
+                let _ = prepare_fog_view_for(
+                    &runtime.simulation.interner,
+                    &mut runtime.simulation.fog,
+                    &current,
+                );
+                let step = runtime
+                    .advance_frame(&[], 33, TickLane::Ordinary, &mut FrameEffects::empty())
+                    .unwrap();
+                assert!(step.tick.frame_committed);
+                hashes.push(step.tick.state_hash);
+            }
+            assert!(
+                hashes.windows(2).all(|pair| pair[0] == pair[1]),
+                "peers differ at frame {frame}: {hashes:?}"
+            );
+        }
+        for (index, (runtime, _)) in &peers {
+            assert_eq!(
+                yards_of(&runtime.simulation),
+                expected,
+                "{producer:?}: yards on {}'s peer",
+                seats[*index].name
+            );
+        }
+    }
+
+    fn four_reversed_colours() -> [Seat; 4] {
+        // Colours run against lobby order, so House order (sorted by colour)
+        // and each player's sender differ from their lobby place.
+        [
+            Seat {
+                name: "Host",
+                color: 6,
+                start: None,
+                observer: false,
+            },
+            Seat {
+                name: "Guest",
+                color: 4,
+                start: None,
+                observer: false,
+            },
+            Seat {
+                name: "Third",
+                color: 2,
+                start: None,
+                observer: false,
+            },
+            Seat {
+                name: "Fourth",
+                color: 0,
+                start: None,
+                observer: false,
+            },
+        ]
+    }
+
+    /// Control: the harness must refuse a seat's deploy of another seat's
+    /// MCV, so the passing runs below prove admission, not a no-op check.
+    #[test]
+    fn a_seat_cannot_deploy_another_seats_mcv() {
+        let seats = four_reversed_colours();
+        let (mut host, mcvs) = perspective(0, &seats);
+        let sim = &host.simulation;
+        let owner = sim.control_projection().local_command_house().unwrap();
+        let owner_name = sim.interner.resolve(owner).to_string();
+        // The sender byte is the colour-sorted House index, not the lobby place.
+        let houses: Vec<String> = sim
+            .houses
+            .order()
+            .iter()
+            .map(|house| sim.interner.resolve(*house).to_string())
+            .collect();
+        assert_eq!(&houses[..4], ["Fourth", "Third", "Guest", "Host"]);
+        let &(_, foreign) = mcvs.iter().find(|(name, _)| *name != owner_name).unwrap();
+        let record = sim.encode_deploy_record(owner, foreign).unwrap();
+        assert_eq!(record.house_id(), 3, "Host sends as House 3");
+        assert!(host.simulation.admit_native_command_record(record));
+        for _ in 0..300 {
+            let _ =
+                prepare_fog_view_for(&host.simulation.interner, &mut host.simulation.fog, "Host");
+            host.advance_frame(&[], 33, TickLane::Ordinary, &mut FrameEffects::empty())
+                .unwrap();
+        }
+        assert!(yards_of(&host.simulation).is_empty());
+    }
+
+    #[test]
+    fn every_seat_deploys_its_mcv_with_the_deploy_key() {
+        run(&four_reversed_colours(), &[0, 1, 2, 3], Producer::DeployKey);
+    }
+
+    #[test]
+    fn every_seat_deploys_its_mcv_by_self_click() {
+        run(&four_reversed_colours(), &[0, 1, 2, 3], Producer::SelfClick);
+    }
+
+    #[test]
+    fn seats_after_an_observer_deploy_their_mcvs() {
+        let seats = [
+            Seat {
+                name: "Host",
+                color: 3,
+                start: None,
+                observer: false,
+            },
+            Seat {
+                name: "Watcher",
+                color: 8,
+                start: None,
+                observer: true,
+            },
+            Seat {
+                name: "Guest",
+                color: 1,
+                start: None,
+                observer: false,
+            },
+            Seat {
+                name: "Third",
+                color: 0,
+                start: None,
+                observer: false,
+            },
+        ];
+        run(&seats, &[0, 2, 3], Producer::DeployKey);
+        run(&seats, &[0, 2, 3], Producer::SelfClick);
+    }
+
+    #[test]
+    fn the_second_player_on_a_shared_start_deploys_its_mcv() {
+        let seats = [
+            Seat {
+                name: "Host",
+                color: 0,
+                start: Some(0),
+                observer: false,
+            },
+            Seat {
+                name: "Guest",
+                color: 1,
+                start: Some(1),
+                observer: false,
+            },
+            Seat {
+                name: "Mate",
+                color: 2,
+                start: Some(0),
+                observer: false,
+            },
+        ];
+        // Mate shares Host's House: no House of its own, and its orders go
+        // out under its own sender (2), which only the shared-House table
+        // maps to Host's House (0).
+        let (mate, mcvs) = perspective(2, &seats);
+        let sim = &mate.simulation;
+        assert!(
+            sim.interner
+                .get("Mate")
+                .is_none_or(|id| !sim.houses.contains_key(&id))
+        );
+        assert_eq!(mcvs.len(), 2);
+        let owner = sim.control_projection().local_command_house().unwrap();
+        assert_eq!(sim.interner.resolve(owner), "Host");
+        assert_eq!(sim.houses.index_of(owner), Some(0));
+        let record = sim.encode_deploy_record(owner, mcvs[0].1).unwrap();
+        assert_eq!(record.house_id(), 2, "Mate sends as its own source");
+        // Mate and Guest deploy.
+        run(&seats, &[2, 1], Producer::DeployKey);
+        run(&seats, &[2, 1], Producer::SelfClick);
+    }
+}
