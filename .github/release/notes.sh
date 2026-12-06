@@ -78,6 +78,6 @@ You need your own copy of Yuri's Revenge.
 - **Linux:** make the `.AppImage` executable and start it.
 EOF
   echo
-  echo "Free software under the [GNU GPL version 3]($repo_url/blob/$COMMIT/LICENSE-GPL)."
+  echo "Source code is free software under the [GNU GPL version 3]($repo_url/blob/$COMMIT/LICENSE-GPL) (see [LEGAL.md]($repo_url/blob/$COMMIT/LEGAL.md))."
 } > "$out"
 cat "$out"

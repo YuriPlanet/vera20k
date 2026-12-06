@@ -296,7 +296,10 @@ struct Answers {
 }
 
 impl Answers {
-    fn of(entity: &GameEntity) -> Self {
+    fn of(
+        entity: &GameEntity,
+        unit_death_counter: crate::sim::animation::UnitDeathCounter,
+    ) -> Self {
         Self {
             is_fully_deployed: entity.is_fully_deployed(),
             unit_deploying: entity.unit_deploying(),
@@ -318,7 +321,7 @@ impl Answers {
             #[cfg(feature = "phobos")]
             is_power_plant_enhancer_active: entity.is_power_plant_enhancer_active(),
             emp_remaining: entity.emp_remaining(),
-            is_under_emp: entity.is_under_emp(),
+            is_under_emp: entity.is_under_emp(unit_death_counter),
             #[cfg(feature = "phobos")]
             shield: entity.shield().cloned(),
             #[cfg(feature = "phobos")]
@@ -740,8 +743,18 @@ impl Seen {
 
 impl ObjectRecord {
     fn capture(entity: &GameEntity, at: &Capture<'_>) -> Self {
-        let pose = RenderPose::read(entity, at.binary_frame, at.high_terrain);
-        let answers = Answers::of(entity);
+        let hot = at
+            .sim
+            .entities()
+            .hot_of(entity.stable_id())
+            .expect("captured entity is stored");
+        let pose = RenderPose::read(
+            entity,
+            hot.ion_blast_lift_pixels(),
+            at.binary_frame,
+            at.high_terrain,
+        );
+        let answers = Answers::of(entity, hot.unit_death_counter());
         // `object_location` on the live map, which placing, the HUD and the
         // radar all read.
         let location =
@@ -761,20 +774,20 @@ impl ObjectRecord {
             owner: entity.owner(),
             is_voxel: entity.is_voxel(),
             on_bridge: entity.on_bridge(),
-            ion_blast_lift: entity.ion_blast_lift_pixels(),
+            ion_blast_lift: hot.ion_blast_lift_pixels(),
             position: entity.position,
             body_facing: entity.body_facing,
-            body_frame_counter: entity.body_frame_counter,
-            unit_firing_counter: entity.unit_firing_counter,
-            unit_death_counter: entity.unit_death_counter,
-            foot_occupation_enabled: entity.foot_occupation_enabled(),
+            body_frame_counter: hot.body_frame_counter(),
+            unit_firing_counter: hot.unit_firing_counter(),
+            unit_death_counter: hot.unit_death_counter(),
+            foot_occupation_enabled: hot.foot_occupation_enabled_flag(),
             on_carryall: entity.is_on_carryall(),
             parasite_infested: entity.parasite.is_infested(),
-            turret_anim_frame: entity.turret_anim_frame,
+            turret_anim_frame: hot.turret_anim_frame(),
             health: entity.health,
             veterancy: entity.veterancy,
             flashing: Flashing {
-                frames: entity.flashing.frames(),
+                frames: hot.flashing().frames(),
             },
             deactivated: Deactivated {
                 offline: entity.deactivated.is_offline(),
@@ -793,7 +806,7 @@ impl ObjectRecord {
             navigation: Navigation {
                 nav_com: entity.navigation.nav_com(),
             },
-            last_fire_frame: entity.last_fire_frame,
+            last_fire_frame: hot.last_fire_frame(),
             // The frame owns what it draws: the simulation moves on before
             // the frame reaches the screen. Only a Structure holds art.
             building_art: entity.building_art.clone(),
@@ -819,7 +832,7 @@ impl ObjectRecord {
                 docked: manager.count_docked_spawns(),
             }),
             invulnerability: entity.invulnerability,
-            airstrike_tint: entity.airstrike_tint,
+            airstrike_tint: hot.airstrike_tint(),
             temporal: Temporal {
                 warped: entity.temporal.is_warped(),
             },
@@ -1784,6 +1797,12 @@ impl ObjectRecord {
             None,
             crate::rules::ruleset::RuleSet::empty_for_test(),
         )
+    }
+
+    /// Inject a flash countdown into a test record without an `EntityStore`.
+    pub(crate) fn with_flashing_frames_for_test(mut self, frames: i32) -> Self {
+        self.flashing = Flashing { frames };
+        self
     }
 
     /// Inject the simulation module's tint into a test record, as a module

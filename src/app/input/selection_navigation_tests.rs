@@ -591,9 +591,13 @@ fn replay_category_history(
         .entities()
         .values()
         .map(|entity| {
+            let id = entity.stable_id();
             (
-                entity.stable_id(),
-                (entity.veterancy.rank_cache(), entity.flashing.frames()),
+                id,
+                (
+                    entity.veterancy.rank_cache(),
+                    sim.entities().flashing(id).unwrap().frames(),
+                ),
             )
         })
         .collect();
@@ -940,11 +944,14 @@ fn replay_category_history(
             );
         }
         for entity in sim.entities().values() {
+            let id = entity.stable_id();
             assert_eq!(
-                (entity.veterancy.rank_cache(), entity.flashing.frames()),
-                rank_cache[&entity.stable_id()],
-                "{label}: navigation samples raw without announcing/promoting {}",
-                entity.stable_id()
+                (
+                    entity.veterancy.rank_cache(),
+                    sim.entities().flashing(id).unwrap().frames(),
+                ),
+                rank_cache[&id],
+                "{label}: navigation samples raw without announcing/promoting {id}",
             );
         }
     }
@@ -1085,7 +1092,7 @@ fn veterancy_navigation_samples_original_raw_rank_without_cached_rank_writes() {
             .veterancy
             .set_rank_cache_for_test(((row["rank"].as_u64().unwrap() + 1) % 3) as i8);
         let cache = entity.veterancy.rank_cache();
-        let flash = entity.flashing.frames();
+        let flash = sim.entities().flashing(id).unwrap().frames();
         let before_rng = sim.rng_state();
         assert_eq!(
             entity_navigation_category(&sim, &rules, id, CategoryNavigationKind::Veterancy),
@@ -1096,7 +1103,10 @@ fn veterancy_navigation_samples_original_raw_rank_without_cached_rank_writes() {
         assert_eq!(sim.rng_state(), before_rng, "{}: no RNG", row["id"]);
         let entity = sim.entities().get(id).unwrap();
         assert_eq!(
-            (entity.veterancy.rank_cache(), entity.flashing.frames()),
+            (
+                entity.veterancy.rank_cache(),
+                sim.entities().flashing(id).unwrap().frames(),
+            ),
             (cache, flash),
             "{}: read-only raw rank",
             row["id"]

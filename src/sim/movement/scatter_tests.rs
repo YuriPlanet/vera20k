@@ -134,7 +134,6 @@ fn unit_checks_active_locomotor_and_body_rotation_not_stashed_slot_or_turret() {
         100
     ));
     assert!(crate::sim::movement::locomotor_owner::begin_drive_for_teleporter(&mut actor, 100));
-    actor.turret_rotation_latch.set_for_test(true);
     actor
         .navigation
         .set_nav_com_for_test(Some(NavTargetRef::cell(8, 8)));
@@ -613,9 +612,6 @@ fn unit_source_arm_matches_original_execution() {
                 .attack_target
                 .set_for_test(Some(TargetKind::Cell(5, 5)));
         }
-        actor
-            .turret_rotation_latch
-            .set_for_test(flag("turret_latch"));
         if flag("unload_active") {
             let mut miner = crate::sim::miner::Miner::new(
                 crate::sim::miner::MinerKind::War,
@@ -644,6 +640,12 @@ fn unit_source_arm_matches_original_execution() {
             );
         }
         let nav_before = actor.navigation.nav_com();
+        let actor_id = actor.stable_id();
+        sim.substrate
+            .entities
+            .turret_rotation_latch_mut_for_test(actor_id)
+            .unwrap()
+            .set_for_test(flag("turret_latch"));
         *sim.scenario_rng = crate::sim::rng::SimRng::new(input["seed"].as_u64().unwrap_or(1));
         let checks = row["checks"].as_array().unwrap();
         fresh_oracle_seam::install(

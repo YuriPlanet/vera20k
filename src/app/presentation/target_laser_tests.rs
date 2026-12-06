@@ -74,9 +74,13 @@ fn first_shot(
     let palette = palette();
     for _ in 0..300 {
         sim.advance_tick(&[], Some(rules), None, None, 67);
-        let entity = sim.entities().get(firer).unwrap();
-        if entity.last_fire_frame.frame() >= 0 {
-            return entity.last_fire_frame.frame() as u32;
+        let last_fire = sim
+            .entities()
+            .last_fire_frame(firer)
+            .unwrap_or_default()
+            .frame();
+        if last_fire >= 0 {
+            return last_fire as u32;
         }
         let frame = PresentationFrame::of_test(sim, rules);
         let record = frame.object(firer).unwrap();

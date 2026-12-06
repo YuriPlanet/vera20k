@@ -174,7 +174,11 @@ fn npatch_tech_derrick_pump_starts_on_capture_not_placement() {
         None,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    assert!(pump(&sim, owned).is_some(), "an owned derrick pumps");
+    let owned_anim = pump(&sim, owned).expect("an owned derrick pumps");
+    assert!(
+        !sim.anim(owned_anim).unwrap().runtime().paused,
+        "NPatch real-house derrick runs unpaused even with default PauseUncapturedTechAnims"
+    );
 
     // The gate is scoped to `NeedsEngineer=`: a non-tech building still
     // animates from its first opening while neutral-owned.

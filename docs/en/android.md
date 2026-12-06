@@ -294,6 +294,10 @@ compiled into the package, so Android carries both instead:
   star the release packages already ship, which unticking the VERA Icon box
   selects.
 
+The generated `ic_launcher_vera*.png` files and `res/drawable-nodpi/splash_hero.jpg`
+are standalone VERA20K branding assets (All Rights Reserved, not licensed under the
+GPLv3; see [`LEGAL.md`](../../LEGAL.md#vera20k-branding)).
+
 The red star is game art, not ours: Command & Conquer, Red Alert and Yuri's
 Revenge are trademarks of Electronic Arts Inc., and the program icon is Red
 Alert 2's red star, owned by Electronic Arts. VERA20k is not affiliated with or
@@ -738,7 +742,7 @@ the one edit outside the GUI trees, still paints its own. The library's
 `ImeEvent` (`Preedit`/`Commit`/`Enabled`, `focus_rect`) is specified but not yet
 used by the engine, and replaces this once its owner wires it.
 
-The edits belong to the GUI library (`gui/`, `docs/en/gui-library-api.md`): each shell
+The edits belong to the GUI library (`crates/gui/`, `docs/en/gui-library-api.md`): each shell
 page keeps its `Edit` nodes in a `vera20k_gui` tree — the shell's one
 `DialogController`, the WOL lobby's own tree, the Setups page and the saved-seed
 browser, and the saved-game browsers' — so the

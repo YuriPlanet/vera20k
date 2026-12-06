@@ -92,9 +92,8 @@ fn a_tank_whose_scan_cannot_be_due_is_looked_up_once() {
     sim.session.set_binary_frame_for_test(100);
     sim.substrate
         .entities
-        .get_mut(tank)
+        .passive_scan_mut_for_test(tank)
         .unwrap()
-        .passive_scan
         .timer_mut_for_test()
         .arm(100, 30);
     batch_target_scans(&mut sim.scan_batch);
@@ -259,7 +258,12 @@ fn a_deployed_gi_rescans_live_beside_its_slots_answer() {
     sim.session.set_binary_frame_for_test(100);
     let actor = sim.substrate.entities.get_mut(gi).unwrap();
     actor.mission_leaf = crate::sim::mission::leaf::MissionLeafState::infantry_raw_for_test(0, 28);
-    actor.passive_scan.timer_mut_for_test().arm(100, 0);
+    sim.substrate
+        .entities
+        .passive_scan_mut_for_test(gi)
+        .unwrap()
+        .timer_mut_for_test()
+        .arm(100, 0);
     refresh_object_sight(
         sim.playfield_bounds(),
         sim.playfield_size_height(),

@@ -394,8 +394,6 @@ fn ambient_action_relights_no_cell_before_the_fade() {
 
 /// A radiation site's bound type drives the field's cell light: the same
 /// scene lights purple for a `255,0,255` type and green for the default one.
-/// Phobos builds only: other builds never read `[RadiationTypes]`.
-#[cfg(feature = "phobos")]
 #[test]
 fn a_bound_radiation_type_tints_the_field_with_its_own_color() {
     let rules = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(
@@ -465,5 +463,8 @@ fn the_module_tint_folds_into_the_custom_tint() {
         with_module_tint((0x001F, 250), Some(([0xFF, 0x00, 0x00], 0.5))),
         (0xF81F, 750)
     );
-    assert_eq!(with_module_tint((0, 0), Some(([0, 0, 0], -0.25))), (0, -250));
+    assert_eq!(
+        with_module_tint((0, 0), Some(([0, 0, 0], -0.25))),
+        (0, -250)
+    );
 }

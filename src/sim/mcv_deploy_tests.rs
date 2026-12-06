@@ -291,7 +291,7 @@ fn pending_turn_roundtrips_through_save_and_hashes_its_latches() {
         .mcv_deploy_pending
         .set_for_test(true);
     assert!(rules.object("AMCV").unwrap().move_sound.is_empty());
-    let sound = sim.substrate.entities.get(id).unwrap().move_sound;
+    let sound = sim.substrate.entities.move_sound(id).unwrap();
     assert!(!sound.is_active());
     assert_eq!(sound.countdown(), 3);
     let data = crate::sim::snapshot::GameSnapshot::save_validated(&sim, 1, 2, "pending MCV", 0);
@@ -302,7 +302,7 @@ fn pending_turn_roundtrips_through_save_and_hashes_its_latches() {
     // Retail's save reader deliberately reinitializes Scenario RNG. Align the
     // control run to that documented load contract before comparing continuation.
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
-    let loaded_sound = restored.substrate.entities.get(id).unwrap().move_sound;
+    let loaded_sound = restored.substrate.entities.move_sound(id).unwrap();
     assert!(!loaded_sound.is_active());
     assert_eq!(loaded_sound.countdown(), 0);
     // The turn refreshed Foot+540 despite the empty MoveSound vector.
@@ -434,7 +434,10 @@ fn deploy_admission_matches_the_original_rows() {
         let (mut sim, rules, id) = fixture("AMCV", 64, 5, 4);
         let unit = sim.substrate.entities.get_mut(id).unwrap();
         unit.set_emp_remaining_for_test(int(&row["emp_counter"]));
-        unit.unit_death_counter
+        sim.substrate
+            .entities
+            .unit_death_counter_mut_for_test(id)
+            .unwrap()
             .set_for_test(int(&row["death_frame"]));
         let allowed = row["result"]["allowed"].as_bool().unwrap();
         assert_eq!(

@@ -176,6 +176,18 @@ const RA2_BASE_DEFENSE_AND_MANAGER_STORES: u32 = 0xAF52_7369;
 // pointer: their airstrike markers were the Structure-only Techno+294 link,
 // and a converted non-building target has no marker to colour.
 const PHOBOS_AIRSTRIKE_MARKER: u32 = 0xFA6F_5E61;
+// The Phobos AlternateFLH writer stores the sixth AlternateFLH5 port, UnitType
+// multi-turret counts/offsets and BurstPerTurret, and the AlternateFLH.OnTurret
+// and AlternateFLH.ApplyVehicle ART gates in `WeaponOffsets` (PR #5731). Older
+// worlds hold none of these fields: they convert with zero/None/empty defaults,
+// matching how those matches played when saved.
+const PHOBOS_ALTERNATE_FLH: u32 = 0x9F61_3D16;
+// The custom-radiation writer keys active sites by identity and records each
+// Phobos cell contribution per site. Retail's center-keyed `sites` and
+// `creation_order` keep their positions in the wire form, so an older save
+// restores its stock sites and gains identities on conversion. The identity
+// maps, per-site cells and `RadSite.id` are absent before this writer.
+const RADIATION_SITE_IDS: u32 = 0x8AE7_3344;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -215,7 +227,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_AIRSTRIKE_MARKER
+        && snapshot_layout() == RADIATION_SITE_IDS
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -298,6 +310,33 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // Phobos' single marker owner, absent from every world written before this
     // branch. Its field sits between the Techno+294 link and the manager.
     const AIRSTRIKE_MARKER: (&str, &[&str]) = ("AirstrikeState", &["marker_owner"]);
+    // Phobos' sixth AlternateFLH port, UnitType multi-turret fields and
+    // AlternateFLH ART gates, absent from every world written before PR #5731.
+    const PHOBOS_ALTERNATE_FLH_OFFSETS: (&str, &[&str]) = (
+        "WeaponOffsets",
+        &[
+            "alternate5",
+            "extra_turret_count",
+            "extra_turret_offsets",
+            "burst_per_turret",
+            "alternate_flh_on_turret",
+            "alternate_flh_apply_vehicle",
+        ],
+    );
+    // Custom radiation stores its identity-keyed site registry and per-site
+    // cell contributions after retail's center-keyed fields.
+    const RADIATION_WIRE_FIELDS: (&str, &[&str]) = (
+        "RadiationStateWire",
+        &[
+            "site_cells",
+            "sites_by_id",
+            "creation_order_by_id",
+            "next_site_id",
+        ],
+    );
+    // The per-site identity joined `RadSite` with this writer; the type,
+    // owner and invoker already existed in the previous layout.
+    const RADIATION_SITE_ID_FIELD: (&str, &[&str]) = ("RadSite", &["id"]);
     let absent_fields: &'static [_] = match source {
         V0_3_8_AND_0_3_9 | V0_4_0 => &[
             STORM_MORE,
@@ -342,6 +381,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         ALPHA_SHAPE_LISTENER => &[
             STORM_MORE,
@@ -385,6 +427,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         ALTERNATE_THEATER_ART => &[
             STORM_MORE,
@@ -427,6 +472,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         BRIDGE_DECK_AND_FLY_SPIN => &[
             STORM_MORE,
@@ -466,6 +514,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         HOUSE_DEGRADES => &[
             STORM_MORE,
@@ -504,6 +555,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         TS_ICE => &[
             STORM_MORE,
@@ -539,6 +593,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         TERRAIN_DENT => &[
             STORM_MORE,
@@ -573,6 +630,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         TS_LIMPETS => &[
             STORM_MORE,
@@ -605,6 +665,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         TS_ANIM_SOUNDS => &[
             STORM_MORE,
@@ -636,6 +699,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         KRATOS_FLH => &[
             STORM_MORE,
@@ -665,6 +731,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         TS_WEBS => &[
             STORM_MORE,
@@ -690,6 +759,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         WASM_MODULES => &[
             STORM_MORE,
@@ -716,6 +788,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         ART_IMAGE_SWAP => &[
             STORM_MORE,
@@ -740,6 +815,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         MODULES_AND_IMAGE_SWAP => &[
             STORM_MORE,
@@ -765,6 +843,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         CONTROL_POINTS => &[
             STORM_MORE,
@@ -789,6 +870,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         NPATCH_INPUTS => &[
             STORM_MORE,
@@ -814,6 +898,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         MODULES_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -839,6 +926,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         CONTROL_POINTS_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -862,6 +952,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         CLIENT_MESSAGES => &[
             STORM_MORE,
@@ -884,6 +977,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         HELD_ANIMS => &[
             STORM_MORE,
@@ -906,6 +1002,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         HELD_DOORS => &[
             STORM_MORE,
@@ -928,6 +1027,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         HELD_IMAGES => &[
             STORM_MORE,
@@ -949,6 +1051,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         DRIVER_POLICY => &[
             STORM_MORE,
@@ -969,6 +1074,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -988,6 +1096,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         NPATCH_SETTING => &[
             STORM_MORE,
@@ -1011,6 +1122,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         NPATCH_SETTING_AND_SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -1028,6 +1142,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[
             STORM_MORE,
@@ -1041,6 +1158,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => &[
             STORM_MORE,
@@ -1053,6 +1173,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         STORM_INSTANCES => &[
             NPATCH_DEPOSIT,
@@ -1064,6 +1187,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         NPATCH_SENSOR_DEPOSIT => &[
             HOUSE_AI,
@@ -1074,6 +1200,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         VERA_AI_PROFILE | BUNKER_AIR => &[
             HOUSE_COMMANDER,
@@ -1083,6 +1212,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         VERA_AI_COMMANDER => &[
             PHOBOS_KEYS,
@@ -1091,6 +1223,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         RA2_BUILDING_DROP => &[
             HOUSE_COMMANDER,
@@ -1099,6 +1234,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         COMMANDER_AND_BUILDING_DROP => &[
             PHOBOS_KEYS,
@@ -1106,20 +1244,48 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         PHOBOS_INPUTS | COMMANDER_FACTORY_ORDERS => &[
             NPATCH_SIDE_FIELDS,
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
         ],
         NPATCH_SIDE_FEATURES
         | COMMANDER_ORDERS_AND_NPATCH_SIDES
         | DERELICT_POWER_LATCH
         | NPATCH_MANAGER_STORES
-        | DERELICT_MANAGER_STORES => &[RA2_DEFENSE, AIRSTRIKE_MARKER],
-        RA2_BASE_DEFENSE_AND_MANAGER_STORES => &[AIRSTRIKE_MARKER],
-        RA2_BASE_DEFENSE => &[AIRSTRIKE_MARKER],
+        | DERELICT_MANAGER_STORES => &[
+            RA2_DEFENSE,
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+        ],
+        RA2_BASE_DEFENSE_AND_MANAGER_STORES => &[
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+        ],
+        RA2_BASE_DEFENSE => &[
+            AIRSTRIKE_MARKER,
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+        ],
+        PHOBOS_AIRSTRIKE_MARKER => &[
+            PHOBOS_ALTERNATE_FLH_OFFSETS,
+            RADIATION_WIRE_FIELDS,
+            RADIATION_SITE_ID_FIELD,
+        ],
+        PHOBOS_ALTERNATE_FLH => &[RADIATION_WIRE_FIELDS, RADIATION_SITE_ID_FIELD],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -1129,7 +1295,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         removed_fields: match source {
             NPATCH_MANAGER_STORES
             | DERELICT_MANAGER_STORES
-            | RA2_BASE_DEFENSE_AND_MANAGER_STORES => &[],
+            | RA2_BASE_DEFENSE_AND_MANAGER_STORES
+            | PHOBOS_AIRSTRIKE_MARKER => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -1157,6 +1324,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | NPATCH_MANAGER_STORES
             | DERELICT_MANAGER_STORES
             | RA2_BASE_DEFENSE_AND_MANAGER_STORES
+            | PHOBOS_AIRSTRIKE_MARKER
             | NPATCH_SIDE_FEATURES => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
@@ -1186,8 +1354,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     // from its own bytes, so drop that state before this decode can add to it.
     crate::sim::game_entity::clear_legacy_bomb_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_AIRSTRIKE_MARKER
-    {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != RADIATION_SITE_IDS {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -1216,7 +1383,10 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
         }
         if !matches!(
             preamble.layout,
-            DERELICT_POWER_LATCH | DERELICT_MANAGER_STORES | RA2_BASE_DEFENSE_AND_MANAGER_STORES
+            DERELICT_POWER_LATCH
+                | DERELICT_MANAGER_STORES
+                | RA2_BASE_DEFENSE_AND_MANAGER_STORES
+                | PHOBOS_AIRSTRIKE_MARKER
         ) {
             validate_old_power_latches(&decoded)?;
         }
@@ -1229,6 +1399,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
                 | NPATCH_MANAGER_STORES
                 | DERELICT_MANAGER_STORES
                 | RA2_BASE_DEFENSE_AND_MANAGER_STORES
+                | PHOBOS_AIRSTRIKE_MARKER
         ) && decoded
             .sim
             .production
@@ -1384,15 +1555,37 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_AIRSTRIKE_MARKER);
+        assert_eq!(snapshot_layout(), RADIATION_SITE_IDS);
     }
 
     #[test]
-    fn the_previous_ra2_manager_writer_needs_only_the_marker() {
-        let previous = previous_layout(RA2_BASE_DEFENSE_AND_MANAGER_STORES).unwrap();
+    fn the_previous_airstrike_marker_writer_needs_only_alternate_flh() {
+        let previous = previous_layout(PHOBOS_AIRSTRIKE_MARKER).unwrap();
         assert_eq!(
             previous.absent_fields,
-            &[("AirstrikeState", &["marker_owner"][..])]
+            &[
+                (
+                    "WeaponOffsets",
+                    &[
+                        "alternate5",
+                        "extra_turret_count",
+                        "extra_turret_offsets",
+                        "burst_per_turret",
+                        "alternate_flh_on_turret",
+                        "alternate_flh_apply_vehicle",
+                    ][..]
+                ),
+                (
+                    "RadiationStateWire",
+                    &[
+                        "site_cells",
+                        "sites_by_id",
+                        "creation_order_by_id",
+                        "next_site_id",
+                    ][..]
+                ),
+                ("RadSite", &["id"][..]),
+            ]
         );
         assert!(previous.removed_fields.is_empty());
     }
@@ -1406,15 +1599,36 @@ mod tests {
             let original = super::super::storage::decode(&stored).unwrap();
             let preamble = GameSnapshot::read_preamble(&original).unwrap();
             assert_eq!(preamble.layout, NPATCH_MANAGER_STORES);
-            // Only RA2 Mode's base defense values and the airstrike marker are
-            // back-filled; every other byte, including the envelope manager
-            // stores, stays unchanged.
+            // Only RA2 Mode's base defense values, the airstrike marker and
+            // Phobos' AlternateFLH weapon offsets are back-filled; every other
+            // byte, including the envelope manager stores, stays unchanged.
             let previous = previous_layout(NPATCH_MANAGER_STORES).unwrap();
             assert_eq!(
                 previous.absent_fields,
                 &[
                     ("ProcessedType", &["ra2_base_defense"][..]),
                     ("AirstrikeState", &["marker_owner"][..]),
+                    (
+                        "WeaponOffsets",
+                        &[
+                            "alternate5",
+                            "extra_turret_count",
+                            "extra_turret_offsets",
+                            "burst_per_turret",
+                            "alternate_flh_on_turret",
+                            "alternate_flh_apply_vehicle",
+                        ][..]
+                    ),
+                    (
+                        "RadiationStateWire",
+                        &[
+                            "site_cells",
+                            "sites_by_id",
+                            "creation_order_by_id",
+                            "next_site_id",
+                        ][..]
+                    ),
+                    ("RadSite", &["id"][..]),
                 ]
             );
             assert!(previous.removed_fields.is_empty());
@@ -1454,7 +1668,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_AIRSTRIKE_MARKER);
+            assert_eq!(migrated.layout, RADIATION_SITE_IDS);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -1468,8 +1682,9 @@ mod tests {
             previous_layout(NO_HARVESTER_AUTO_ATTACK).expect("the last inline-facts writer");
         // Later saves added the storm, sensor deposit, AI profile, commander,
         // Phobos key reads, deployment cue, NPatch's side rules fields, its
-        // extra-Side reader flag, RA2 Mode's base defense values and the single
-        // airstrike marker. The building facts keep their original bytes.
+        // extra-Side reader flag, RA2 Mode's base defense values, the single
+        // airstrike marker and Phobos' AlternateFLH weapon offsets. The
+        // building facts keep their original bytes.
         let owners: Vec<_> = previous
             .absent_fields
             .iter()
@@ -1487,7 +1702,10 @@ mod tests {
                 "GeneralBuildingTypes",
                 "NativeRulesRegistryState",
                 "ProcessedType",
-                "AirstrikeState"
+                "AirstrikeState",
+                "WeaponOffsets",
+                "RadiationStateWire",
+                "RadSite"
             ]
         );
         // A Building stamps all six facts; nesting them one struct deeper
@@ -1520,7 +1738,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_AIRSTRIKE_MARKER
+            || snapshot_layout() != RADIATION_SITE_IDS
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -1545,12 +1763,16 @@ mod tests {
         bytes[..old_preamble.len()].copy_from_slice(&old_preamble);
         let before = bytes.clone();
         assert!(supports(&GameSnapshot::read_metadata(&before).unwrap()));
-        assert!(matches!(
-            migrate(&mut bytes),
-            Err(MigrationError::HeaderOrState(
-                SnapshotError::MissingScenarioResources
-            ))
-        ));
+        let error = migrate(&mut bytes).err();
+        assert!(
+            matches!(
+                error,
+                Some(MigrationError::HeaderOrState(
+                    SnapshotError::MissingScenarioResources
+                ))
+            ),
+            "{error:?}"
+        );
         assert_eq!(bytes, before);
 
         bytes.push(0);

@@ -7,7 +7,9 @@ Part of the [NPExt bug-fix chains](npatch-features.md).
 - #2931 (NPExt changelog item 79): scenario transitions clear the screen
   shake. Native's offset is the global Map's `+4`/`+8` (`0x0087F7E8`), which
   only decays while battle input runs (`0x004F4BB0`), so quitting mid-shake
-  started the next game with leftover camera movement.
+  started the next game with leftover camera movement. Enabled by default in
+  VERA via `[General] ResetScenarioScreenShake=` (default `yes`, set `no` for
+  stock behavior when `NPatch=yes` is off).
 - #2932 (NPExt changelog items 82-83): a country's initial-veteran lists
   apply to every trainable category in the side bar, and a naval type never
   takes the spy-granted war-factory veteran flag (only its country's initial
@@ -18,10 +20,14 @@ Part of the [NPExt bug-fix chains](npatch-features.md).
   `0x00731205`).
 - #2941 (NPExt changelog item 95): a key release clears the held-key state
   even while the pause gate refuses the edge, so a held scroll key cannot
-  keep the camera moving after a pause or focus loss.
+  keep the camera moving after a pause or focus loss. Enabled by default in
+  VERA via `[General] ClearHeldScrollKeysOnPause=` (default `yes`, set `no`
+  for stock behavior when `NPatch=yes` is off).
 - #2970 (NPExt changelog item 73): a building entering the Selling mission
   releases its gattling `Report=` loop immediately, instead of waiting for
   stage 2's limbo release (`0x006F6C6B`), so a sold Gatling cannon is silent.
+  Enabled by default in VERA via `[General] StopSoldGattlingSound=` (default
+  `yes`, set `no` for stock behavior when `NPatch=yes` is off).
 - #2979 (NPExt changelog item 28): the action determination's warp rung also
   catches a still-warping-in actor over an entity target. Native limits the
   warp-in arm to Cell targets, so a pre-emergence chrono legionnaire fell
@@ -42,4 +48,6 @@ Part of the [NPExt bug-fix chains](npatch-features.md).
   `Selectable=`, and its `TechnoClass::IsControllable` (0x00700C40) refusal
   left the type selectable by a drag box; NPExt's ext173 hook
   (`0x5F6C5C -> 0xC2D1DB`, `WhatAmI==2`, `[type+0xD54]`) closes that. Only
-  NPExt builds change; NPSE 2.0 keeps the original behavior.
+  NPExt builds change; NPSE 2.0 keeps the original behavior. Enabled by
+  default in VERA via `[General] UnselectableSpawnedAircraft=` (default
+  `yes`, set `no` for stock behavior when `NPatch=yes` is off).

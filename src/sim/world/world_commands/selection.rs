@@ -241,11 +241,12 @@ pub fn object_is_selectable(
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return true;
     };
-    // NPExt item 15 / hook ext173 (0x5F6C5C -> 0xC2D1DB): an Aircraft whose
+    // VERA improvement (`[General] UnselectableSpawnedAircraft=`, default true)
+    // and NPExt item 15 / hook ext173 (0x5F6C5C -> 0xC2D1DB): an Aircraft whose
     // type holds Spawned=yes (TechnoType+0xD54) never joins the selection.
     // Stock's ObjectClass::CanBeSelected reads only Selectable=;
     // TechnoClass::IsControllable already refuses its orders.
-    if rules.npatch_fixes()
+    if (rules.npatch_fixes() || rules.general.unselectable_spawned_aircraft)
         && entity.category() == crate::map::entities::EntityCategory::Aircraft
         && object.spawned
     {

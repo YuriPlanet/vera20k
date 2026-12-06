@@ -159,7 +159,7 @@ fn queued_retail_mtnk_ground_attack_reaches_exploding_rock() {
         ),
         sim.entities().get(tank).unwrap().attack_target.target(),
         sim.entities().get(tank).unwrap().barrel_facing,
-        sim.entities().get(tank).unwrap().turret_rotation_latch,
+        sim.entities().turret_rotation_latch(tank).unwrap(),
     );
     assert!(
         bullet,

@@ -254,6 +254,12 @@ pub(crate) fn choose(
                         (!rules.npatch() || ty.naval == (kind == UnitChoiceKind::NavalUnit))
                             && available(ty)
                     })
+        })
+        .filter(|&index| {
+            !commander
+                || !smart_macro_defers_harvester(
+                    entities, interner, production, &*houses, rules, owner, index,
+                )
         }) {
         // NPSE 2.0 C339D0..C33A34 returns from the harvester branch even
         // for the other channel's type: no team fallback or chooser RNG.
@@ -535,6 +541,127 @@ fn harvester_choice(
         },
         rules.ares_form(),
     )
+}
+
+/// VERA improvement (`SmartMacro=yes` only): avoids early harvester/refinery
+/// cash deadlocks and protects combat vehicle production when the house
+/// already has active gatherers.
+///
+/// Never defers when the house has zero gatherers (emergency economy recovery).
+/// With `>= 1` gatherer:
+/// - Defers while a refinery is actively building or chosen as the next
+///   building (which already provides a free harvester and needs the cash)
+///   unless credits cover both the refinery and the harvester.
+/// - With `>= 2` gatherers: respects the commander's non-defense building
+///   reserve (`Plan::reserve`), and prioritizes basic combat vehicle presence
+///   (`combat_vehicles < gatherers`) before queuing extra harvesters unless
+///   credits exceed twice the harvester's cost.
+fn smart_macro_defers_harvester(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &ProductionState,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+    harvester_index: i32,
+) -> bool {
+    let Some(house) = houses.get(&owner) else {
+        return false;
+    };
+    if !house
+        .ai_rules(rules)
+        .vera_brain_tuning()
+        .is_some_and(|brain| brain.smart_macro)
+    {
+        return false;
+    }
+    let gatherers = house.tracking().resource_gatherers();
+    if gatherers <= 0 {
+        return false;
+    }
+    let Some(harvester_ty) = rules.type_array_at(ObjectCategory::Vehicle, harvester_index) else {
+        return false;
+    };
+    let harvester_cost = cost_of(interner, houses, owner, harvester_ty, rules).max(0);
+    let money = crate::sim::credit_income::available_money(houses, owner);
+    let reserve = house
+        .vera_commander()
+        .map_or(0, |commander| commander.plan().reserve.max(0));
+
+    // Check if a refinery is actively under construction (giving its remaining
+    // balance owed) or chosen as the next building.
+    let mut refinery_owed = 0i32;
+    let mut refinery_pending = false;
+    for (_, factory) in production.factories().holders_insertion_ordered() {
+        if factory.owner() == owner
+            && factory.category() == crate::sim::production::ProductionCategory::Building
+            && factory
+                .object()
+                .and_then(|object| interner.object_type(object.type_id, rules))
+                .is_some_and(|ty| crate::sim::vera_commander::model::is_refinery(rules, ty))
+        {
+            refinery_pending = true;
+            refinery_owed = refinery_owed.max(factory.balance().max(0));
+        }
+    }
+    if !refinery_pending
+        && let Some(chosen) = rules.building_type_at(house.ai_production().building_choice())
+        && crate::sim::vera_commander::model::is_refinery(rules, chosen)
+    {
+        refinery_pending = true;
+        refinery_owed = cost_of(interner, houses, owner, chosen, rules).max(0);
+    }
+    if !refinery_pending
+        && gatherers == 1
+        && let Some(idx) = house
+            .vera_commander()
+            .and_then(|commander| commander.wanted_building())
+        && !house.base_plan().nodes().iter().any(|node| {
+            node.type_or_control == idx
+                && node.retry_count >= crate::sim::vera_commander::FAILED_SITES
+        })
+        && let Some(wanted) = rules.building_type_at(idx)
+        && crate::sim::vera_commander::model::is_refinery(rules, wanted)
+    {
+        refinery_pending = true;
+        refinery_owed = cost_of(interner, houses, owner, wanted, rules).max(0);
+    }
+    if refinery_pending {
+        let needed = refinery_owed.max(reserve).saturating_add(harvester_cost);
+        if money < needed {
+            return true;
+        }
+    }
+
+    if gatherers >= 2 {
+        if reserve > 0 && money < reserve.saturating_add(harvester_cost) {
+            return true;
+        }
+        if money < harvester_cost.saturating_mul(2) {
+            let combat_vehicles = entities
+                .values()
+                .filter(|entity| {
+                    entity.is_alive()
+                        && !entity.in_limbo()
+                        && entity.owner() == owner
+                        && entity.category() == EntityCategory::Unit
+                        && interner
+                            .object_type(entity.type_ref(), rules)
+                            .is_some_and(|obj| {
+                                !obj.harvester
+                                    && !obj.resource_gatherer
+                                    && !obj.naval
+                                    && obj.deploys_into.is_none()
+                                    && obj.weapon_list.iter().any(Option::is_some)
+                            })
+                })
+                .count() as i32;
+            if combat_vehicles < gatherers {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// What the Unit chooser's harvester branch reads.

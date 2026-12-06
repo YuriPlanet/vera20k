@@ -1753,7 +1753,7 @@ fn spawn_resolved_object_limbo_at_height_with_init(
         return Ok(None);
     };
 
-    let stable_id = Simulation::create_limbo(substrate, houses, ge);
+    let stable_id = Simulation::create_limbo(substrate, houses, ge, Some(obj));
     commit_constructor_owned_techno_children(
         substrate,
         interner,
@@ -2726,6 +2726,7 @@ impl Simulation {
         substrate: &mut ObjectSubstrate,
         houses: &mut Houses,
         mut ge: GameEntity,
+        obj: Option<&ObjectType>,
     ) -> u64 {
         let stable_id = ge.stable_id();
 
@@ -2744,7 +2745,14 @@ impl Simulation {
         ge.seldom.in_logic_vector.mark(false);
         ge.seldom.kill_record.reset_constructed();
 
-        substrate.entities.insert(ge);
+        let mut hot = crate::sim::entity_store::HotRow::constructed(
+            ge.construction_frame_hint(),
+            ge.health.current(),
+        );
+        if let Some(object) = obj {
+            hot.stamp_mover_facts(MoverFacts::stamp(object));
+        }
+        substrate.entities.insert_with_hot(ge, hot);
         substrate.import_capture_manager_cache(stable_id);
         substrate.import_spawn_manager_cache(stable_id);
         substrate.import_slave_manager_cache(stable_id);
@@ -2823,8 +2831,9 @@ impl Simulation {
         substrate: &mut ObjectSubstrate,
         houses: &mut Houses,
         ge: GameEntity,
+        obj: Option<&ObjectType>,
     ) -> u64 {
-        Self::store_spawned_limbo(substrate, houses, ge)
+        Self::store_spawned_limbo(substrate, houses, ge, obj)
     }
 
     /// Store a new object, then place it through active
@@ -2835,7 +2844,7 @@ impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn unlimbo(&mut self, ge: GameEntity) -> (u64, RevealOutcome) {
         let position = ge.position;
-        let stable_id = Self::store_spawned_limbo(&mut self.substrate, &mut self.houses, ge);
+        let stable_id = Self::store_spawned_limbo(&mut self.substrate, &mut self.houses, ge, None);
         let outcome = self.try_reveal_entity(
             stable_id,
             RevealRequest {
@@ -2896,7 +2905,8 @@ fn store_with_constructor_managers(
     frame_effects: &mut FrameEffects<'_>,
 ) -> (u64, RevealPosition) {
     let position = ge.position;
-    let stable_id = Simulation::store_spawned_limbo(substrate, houses, ge);
+    let obj = entity_object_type(interner, &ge, rules);
+    let stable_id = Simulation::store_spawned_limbo(substrate, houses, ge, obj);
     commit_constructor_owned_techno_children(
         substrate,
         interner,
@@ -4115,7 +4125,7 @@ impl Simulation {
         // Conversion and construction admission precede Unlimbo's completed-
         // slot initialization. Otherwise full-health animations consume IDs/RNG
         // here and ActuallyPlaced suppresses the real completion callback.
-        converted_health.apply(&mut destination);
+        converted_health.apply_before_store(&mut destination);
         if let Some(source) = self.substrate.entities.get(stable_id) {
             crate::sim::limpet::carry(source, &mut destination);
         }
@@ -4668,8 +4678,8 @@ impl Simulation {
             new_sid,
             rules,
         );
+        converted_health.apply_in_store(&mut self.substrate.entities, new_sid);
         if let Some(unit) = self.substrate.entities.get_mut(new_sid) {
-            converted_health.apply(unit);
             // RESIDUAL: native Selects the new unit (vt+0x14C, `0x0044A137`)
             // with the voice latch cleared (`0x0044A123`); this raw flag
             // skips its discovery/IsHumanPlayer gate, ObjectClass::Select and

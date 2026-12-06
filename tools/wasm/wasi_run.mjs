@@ -4,7 +4,7 @@
 //   node tools/wasm/wasi_run.mjs <program.wasm> [--dir <guest>=<host>]... -- <args...>
 //
 // Each --dir opens a host folder to the program at a guest path, for example
-// `--dir "/game=$RA2_DIR"`. For ice maps also pass `--dir "/Terrain=$PWD/Terrain"`
+// `--dir "/game=$RA2_DIR"`. For ice maps also pass `--dir "/Terrain=$PWD/data/Terrain"`
 // from the checkout. The program sees only its preopens and returns its exit code.
 // Use Node 24 or newer: Node 22.23.5 crashes (SIGSEGV) running sim-bench.wasm on
 // Linux and macOS.

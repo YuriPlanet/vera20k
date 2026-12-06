@@ -35,7 +35,10 @@ Part of the [NPExt bug-fix chains](npatch-features.md).
   Native fills them at first opening (`0x0044632E..0x00446374`) with no
   ownership arm, so an un-owned oil derrick pumped from scenario placement.
   Placement for a real house keeps the native fill; a building handed back
-  to a passive house keeps the slots it has.
+  to a passive house keeps the slots it has. Outside `NPatch=yes`, VERA keeps
+  unengineered `NeedsEngineer=` buildings idle by default without skipping
+  slot allocation via `[General] PauseUncapturedTechAnims=` (default `yes`,
+  documented in [Ares building hooks](ares-building-house-hooks.md#buildings)).
 - #2978 (NPExt changelog item 18): the prism supporter walk
   (`0x0044B357..0x0044B4BD`) refuses a tower in body state 0
   (Building+534), so unfinished towers no longer contribute beams during

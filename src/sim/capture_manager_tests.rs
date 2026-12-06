@@ -1047,7 +1047,12 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
                 row["context"]["mission"]
             );
             assert_eq!(
-                actor.passive_scan.timer(),
+                world
+                    .substrate
+                    .entities
+                    .passive_scan(actor.stable_id())
+                    .unwrap()
+                    .timer(),
                 crate::sim::mission::MissionTimer::armed(
                     row["context"]["passive_timer"][0].as_u64().unwrap() as u32,
                     row["context"]["passive_timer"][2].as_u64().unwrap() as u32,

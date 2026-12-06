@@ -303,6 +303,26 @@ impl RuleSet {
         }
         if self.phobos {
             self.parallel_ai_queues.hash_into(&mut hasher);
+            // Phobos gained-self-heal: the caps and sharing switches change
+            // how much a building heals; the pips are presentation only and
+            // `SelfHealGainType` selects the arm. Tagged so stock data adds
+            // nothing to the digest.
+            b"phobos-self-heal-v1".hash(&mut hasher);
+            self.general.infantry_gain_self_heal_cap.hash(&mut hasher);
+            self.general.units_gain_self_heal_cap.hash(&mut hasher);
+            self.general
+                .gain_self_heal_allow_multiplay_passive
+                .hash(&mut hasher);
+            self.general
+                .gain_self_heal_from_player_control
+                .hash(&mut hasher);
+            self.general.gain_self_heal_from_allies.hash(&mut hasher);
+            Self::by_upper_id(
+                self.object_list
+                    .iter()
+                    .map(|object| (&object.id, object.self_heal_gain_type)),
+            )
+            .hash(&mut hasher);
         }
         if self.ares {
             b"ares-side-defaults-v1".hash(&mut hasher);
@@ -328,18 +348,42 @@ impl RuleSet {
             b"phobos-sidebar-gdi-positions-v1".hash(&mut hasher);
             self.side_gdi_positions.hash(&mut hasher);
         }
-        #[cfg(feature = "phobos")]
-        {
+        if self.phobos {
             b"phobos-radiation-types-v1".hash(&mut hasher);
             self.radiation.radiation_types.hash(&mut hasher);
-            // Bound weapon `RadType=` names, by weapon ID: the map's
-            // iteration order differs between targets.
+            // The remaining global radiation values have no catalog entry of
+            // their own but change the site, its decay, its light and its
+            // damage. Hash them together so a room that only edits one of
+            // them still refuses the start.
+            b"phobos-radiation-globals-v1".hash(&mut hasher);
+            self.radiation
+                .use_global_rad_application_delay
+                .hash(&mut hasher);
+            self.radiation.duration_multiple.hash(&mut hasher);
+            self.radiation.application_delay.hash(&mut hasher);
+            self.radiation.application_delay_building.hash(&mut hasher);
+            self.radiation.level_max.hash(&mut hasher);
+            self.radiation.level_delay.hash(&mut hasher);
+            self.radiation.light_delay.hash(&mut hasher);
+            self.radiation.level_factor.to_bits().hash(&mut hasher);
+            self.radiation.light_factor.to_bits().hash(&mut hasher);
+            self.radiation.tint_factor.to_bits().hash(&mut hasher);
+            self.radiation.color.hash(&mut hasher);
+            self.radiation.site_warhead_detonate.hash(&mut hasher);
+            self.radiation.site_warhead_detonate_full.hash(&mut hasher);
+            self.radiation.has_owner.hash(&mut hasher);
+            self.radiation.has_invoker.hash(&mut hasher);
+            // Bound weapon `RadType=` names and `RadLevel=` values, by weapon
+            // ID: the map's iteration order differs between targets.
             let mut rad_types: Vec<_> = self
                 .weapon_entries()
-                .map(|(id, weapon)| (id, &weapon.rad_type))
+                .map(|(id, weapon)| (id, &weapon.rad_type, weapon.rad_level))
                 .collect();
-            rad_types.sort_unstable_by_key(|&(id, _)| id);
+            rad_types.sort_unstable_by_key(|&(id, _, _)| id);
             rad_types.hash(&mut hasher);
+        }
+        #[cfg(feature = "phobos")]
+        {
             b"phobos-shield-types-v1".hash(&mut hasher);
             self.shield_types.hash(&mut hasher);
             self.shield_globals.apply_armor_mult.hash(&mut hasher);
@@ -1484,6 +1528,24 @@ impl RuleSet {
         if !self.general.collapse_isolated_fences {
             b"no-collapse-isolated-fences".hash(&mut hasher);
         }
+        if !self.general.pause_uncaptured_tech_anims {
+            b"no-pause-uncaptured-tech-anims".hash(&mut hasher);
+        }
+        if !self.general.stop_sold_gattling_sound {
+            b"no-stop-sold-gattling-sound".hash(&mut hasher);
+        }
+        if !self.general.alternate_single_burst_unit_sides {
+            b"no-alternate-single-burst-unit-sides".hash(&mut hasher);
+        }
+        if !self.general.unselectable_spawned_aircraft {
+            b"no-unselectable-spawned-aircraft".hash(&mut hasher);
+        }
+        if !self.general.reset_scenario_screen_shake {
+            b"no-reset-scenario-screen-shake".hash(&mut hasher);
+        }
+        if !self.general.clear_held_scroll_keys_on_pause {
+            b"no-clear-held-scroll-keys-on-pause".hash(&mut hasher);
+        }
         if self.phobos {
             b"phobos-ai-dehardcode-v1".hash(&mut hasher);
             self.general.ai_fire_sale.hash(&mut hasher);
@@ -1491,6 +1553,44 @@ impl RuleSet {
             self.general.ai_all_to_hunt.hash(&mut hasher);
             self.general.gather_when_mcv_deploy.hash(&mut hasher);
             self.general.art_image_swap.hash(&mut hasher);
+            b"phobos-alternate-flh-v1".hash(&mut hasher);
+            self.general.alternate_flh_on_turret.hash(&mut hasher);
+            self.general.alternate_flh_apply_vehicle.hash(&mut hasher);
+            Self::by_upper_id(self.object_list.iter().map(|object| {
+                (
+                    &object.id,
+                    (
+                        object.alternate_flh_on_turret(),
+                        object.alternate_flh_apply_vehicle(),
+                    ),
+                )
+            }))
+            .hash(&mut hasher);
+            let alternate5 = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                object
+                    .alternate_fire_flh_five()
+                    .map(|port| (&object.id, port))
+            }));
+            if !alternate5.is_empty() {
+                b"phobos-alternate-flh5-v1".hash(&mut hasher);
+                alternate5.hash(&mut hasher);
+            }
+            let multi_turret = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                (object.extra_turret_count() > 0).then(|| {
+                    (
+                        &object.id,
+                        (
+                            object.extra_turret_count(),
+                            object.burst_per_turret(),
+                            object.extra_turret_offsets(),
+                        ),
+                    )
+                })
+            }));
+            if !multi_turret.is_empty() {
+                b"phobos-unit-multi-turret-v1".hash(&mut hasher);
+                multi_turret.hash(&mut hasher);
+            }
             b"phobos-power-surplus-v1".hash(&mut hasher);
             self.general.enable_power_surplus.hash(&mut hasher);
             self.general.power_surplus.hash(&mut hasher);
@@ -1761,7 +1861,9 @@ impl RuleSet {
                         .map(|port| object.alternate_fire_flh(port))
                         .collect::<Vec<_>>()
                 });
-                let consumed = (art.map_or(0, |art| art.turret_offset), slots, ports);
+                let turret_offset =
+                    art.map_or([0; 3], |art| art.effective_turret_offset(self.phobos()));
+                let consumed = (turret_offset, slots, ports);
                 (object.id.to_ascii_uppercase(), consumed)
             })
             .collect::<BTreeMap<_, _>>()

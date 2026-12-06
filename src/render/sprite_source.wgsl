@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // The source page every SHP-family blitter reads. An RGBA page binds its
 // colour at binding 0 and, when it has one, its palette-index plane at
 // binding 3 (a 1x1 placeholder otherwise). A palette-indexed SHP atlas page

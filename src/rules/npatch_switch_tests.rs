@@ -276,6 +276,30 @@ fn npatch_superweapon_action_names_follow_the_switch() {
     );
 }
 
+/// Saving and restoring processed rules with an NPatch superweapon `Action=`
+/// preserves the recorded key and keeps NPatch enabled.
+#[test]
+fn saved_npatch_superweapon_action_restores_the_switch() {
+    use crate::util::save_codec;
+
+    let processed = RulesLayerStack::new(IniFile::from_str(NPATCH_ACTION_INI))
+        .with_npatch_setting(NpatchSetting::Auto)
+        .process()
+        .unwrap();
+    let bytes = save_codec::serialize(&processed).unwrap();
+    let restored =
+        RuleSet::from_processed_rules(&save_codec::deserialize(&bytes).unwrap()).unwrap();
+    assert!(restored.npatch());
+    assert_eq!(
+        restored
+            .super_weapon("IronCurtainSpecial")
+            .unwrap()
+            .action
+            .as_deref(),
+        Some("NewIronCurtain")
+    );
+}
+
 /// A retail skirmish map holds no key that only an NPatch reader reads, so the
 /// switch stays off where Ares stays off.
 #[test]
@@ -312,4 +336,95 @@ fn retail_data_keeps_npatch_off() {
         .0;
     assert!(!rules.ares(), "{}", mode.override_file);
     assert!(!rules.npatch(), "{}", mode.override_file);
+}
+
+/// VERA improvement: all six default-on polish switches read `true` by default
+/// (and on explicit `=yes`), read `false` on explicit `=no`, preserve stock
+/// default `simulation_config_hash` when on, and produce distinct
+/// `simulation_config_hash` values when explicitly turned off.
+#[test]
+fn default_polish_switches_preserve_default_config_hash_and_differ_when_off() {
+    let base = RuleSet::from_ini(&IniFile::from_str("[General]\n")).unwrap();
+    assert!(base.general.pause_uncaptured_tech_anims);
+    assert!(base.general.stop_sold_gattling_sound);
+    assert!(base.general.alternate_single_burst_unit_sides);
+    assert!(base.general.unselectable_spawned_aircraft);
+    assert!(base.general.reset_scenario_screen_shake);
+    assert!(base.general.clear_held_scroll_keys_on_pause);
+
+    type FieldAccessor = fn(&crate::rules::ruleset::GeneralRules) -> bool;
+    type FieldMutator = fn(&mut crate::rules::ruleset::GeneralRules, bool);
+    let switches: [(&str, FieldAccessor, FieldMutator); 6] = [
+        (
+            "PauseUncapturedTechAnims",
+            |g| g.pause_uncaptured_tech_anims,
+            |g, v| g.pause_uncaptured_tech_anims = v,
+        ),
+        (
+            "StopSoldGattlingSound",
+            |g| g.stop_sold_gattling_sound,
+            |g, v| g.stop_sold_gattling_sound = v,
+        ),
+        (
+            "AlternateSingleBurstUnitSides",
+            |g| g.alternate_single_burst_unit_sides,
+            |g, v| g.alternate_single_burst_unit_sides = v,
+        ),
+        (
+            "UnselectableSpawnedAircraft",
+            |g| g.unselectable_spawned_aircraft,
+            |g, v| g.unselectable_spawned_aircraft = v,
+        ),
+        (
+            "ResetScenarioScreenShake",
+            |g| g.reset_scenario_screen_shake,
+            |g, v| g.reset_scenario_screen_shake = v,
+        ),
+        (
+            "ClearHeldScrollKeysOnPause",
+            |g| g.clear_held_scroll_keys_on_pause,
+            |g, v| g.clear_held_scroll_keys_on_pause = v,
+        ),
+    ];
+
+    let mut seen_hashes = std::collections::HashSet::new();
+    let base_hash = base.simulation_config_hash();
+    seen_hashes.insert(base_hash);
+    for (key, get, set) in switches {
+        let explicit_yes =
+            RuleSet::from_ini(&IniFile::from_str(&format!("[General]\n{key}=yes\n"))).unwrap();
+        assert!(get(&explicit_yes.general), "{key}=yes must parse as true");
+        assert!(
+            !explicit_yes.npatch() && !explicit_yes.ares(),
+            "{key}=yes must not activate NPatch or Ares"
+        );
+
+        let explicit_no =
+            RuleSet::from_ini(&IniFile::from_str(&format!("[General]\n{key}=no\n"))).unwrap();
+        assert!(!get(&explicit_no.general), "{key}=no must parse as false");
+        assert!(
+            !explicit_no.npatch() && !explicit_no.ares(),
+            "{key}=no must not activate NPatch or Ares"
+        );
+
+        // Compare on a clone of `base` (identical `source_ini_hash`) so we
+        // verify the switch's own hash domain directly.
+        let mut flipped = base.clone();
+        set(&mut flipped.general, false);
+        let off_hash = flipped.simulation_config_hash();
+        assert_ne!(
+            off_hash, base_hash,
+            "explicit {key}=no must hash differently from default"
+        );
+        assert!(
+            seen_hashes.insert(off_hash),
+            "explicit {key}=no must have its own distinct simulation_config_hash tag"
+        );
+        set(&mut flipped.general, true);
+        assert_eq!(
+            flipped.simulation_config_hash(),
+            base_hash,
+            "re-enabling {key} must restore the default simulation_config_hash"
+        );
+    }
 }

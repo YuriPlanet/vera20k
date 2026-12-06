@@ -364,8 +364,9 @@ impl PassScans<'_> {
     ) -> Option<ScanAnswer> {
         // Only the Logic list's objects take a turn.
         let id = *logic.as_slice().get(index)?;
-        let (entity, quiet) = entities.get_and_quiet(id)?;
-        if !scan_may_be_due(entity, self.now) {
+        let (slot, entity, quiet) = entities.get_in_hot_slot_and_quiet(id)?;
+        let passive_scan = entities.passive_scan_at(slot);
+        if !scan_may_be_due(entity, passive_scan, self.now) {
             return None;
         }
         self.scan(
@@ -415,6 +416,7 @@ impl PassScans<'_> {
                     planning,
                     id,
                     entity,
+                    passive_scan,
                     quiet,
                     self.rules,
                     self.overlay_registry,
@@ -761,6 +763,7 @@ fn scan_ahead(
     planning: &PlanningState,
     id: u64,
     entity: &GameEntity,
+    passive_scan: crate::sim::world::PassiveScan,
     quiet: bool,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
@@ -793,7 +796,11 @@ fn scan_ahead(
         return Some((ScanMission::Hunt, None));
     }
     let unheld = entity.attack_target.target().is_none();
-    let scans = match super::target_scan::targeting_slot(entity, session.binary_frame()) {
+    let scans = match super::target_scan::targeting_slot(
+        entity,
+        passive_scan,
+        session.binary_frame(),
+    ) {
         TargetingSlot::Skip => false,
         TargetingSlot::ArrivalHandler => matches!(
             foot_arrival_step(occupancy, entities, bombs, voxel_anims, interner, terrain_objects, session, fog, alliances, active_wave_links, houses, terrain, overlays, power_states, id, rules, overlay_registry),
@@ -977,7 +984,11 @@ pub(crate) fn batched_scans_used(
 /// [`Simulation::scan_ahead`] foresees needs one of these, so the pass skips
 /// an object that fails them before its type lookup and the handlers' own
 /// lookups (VERA-only; the same answers).
-fn scan_may_be_due(entity: &GameEntity, now: u32) -> bool {
+fn scan_may_be_due(
+    entity: &GameEntity,
+    passive_scan: crate::sim::world::PassiveScan,
+    now: u32,
+) -> bool {
     use crate::sim::mission::MissionType;
     let unheld = entity.attack_target.target().is_none();
     let handler_scans = unheld
@@ -991,7 +1002,7 @@ fn scan_may_be_due(entity: &GameEntity, now: u32) -> bool {
         )
         && entity.mission_handler_due(now);
     handler_scans
-        || match super::target_scan::targeting_slot(entity, now) {
+        || match super::target_scan::targeting_slot(entity, passive_scan, now) {
             TargetingSlot::Skip => false,
             TargetingSlot::ArrivalHandler => true,
             TargetingSlot::PassiveAcquire => unheld,

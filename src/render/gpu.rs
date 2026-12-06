@@ -50,11 +50,12 @@ pub(crate) const SHARED_MEMORY_TEXTURE_DIM: u32 = 8_192;
 /// at a cost in every iteration; the shaders built here loop only over
 /// counts the CPU already caps. A combat light replays at most `PASS_LIGHTS`
 /// earlier lights (`combat_light`), a terrain edit at most one window of
-/// commands and as many shadow halves (`terrain_batch::WINDOW`), and a scaled
-/// copy covers at most the frame pixels one window pixel spans, bounded by
-/// the zoom range (`scaled_copy`). The bounds and integer-division checks
-/// stay on. Unmeasured on the integrated GPUs it is for; this Mac draws no
-/// scene with lights and edits in the background.
+/// commands and as many shadow halves (`terrain_batch::WINDOW`), a translucent
+/// SHP shifts four 32-bit earlier masks down to zero (`terrain_translucent`),
+/// and a scaled copy covers at most the frame pixels one window pixel spans,
+/// bounded by the zoom range (`scaled_copy`). The bounds and integer-division
+/// checks stay on. Unmeasured on the integrated GPUs it is for; this Mac draws
+/// no scene with lights and edits in the background.
 ///
 /// # Safety
 ///

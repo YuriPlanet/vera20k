@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 #[path = "src/app/shell_network_setup/network_build.rs"]
 mod network_build;
 #[path = "src/ice_build.rs"]
@@ -82,7 +86,7 @@ fn multiplayer_build_identity() {
     }
     // The MIX is binary; hash its raw identity instead of normalizing CRLF
     // as the source walk does. The runtime checks these exact release bytes.
-    for (name, _, digest) in ice_build::identities(&root.join("Terrain")) {
+    for (name, _, digest) in ice_build::identities(&root.join("data/Terrain")) {
         network_build::add_source(&mut input, &format!("Terrain/{name}"), sha256::digest_hex(digest).as_bytes());
     }
     let variables = std::env::vars().map(|(name, _)| name);

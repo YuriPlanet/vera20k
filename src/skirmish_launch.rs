@@ -296,6 +296,36 @@ impl SkirmishLaunchMode {
         })
     }
 
+    /// Stock classic Red Alert 2 `MPModes.ini` row `id` after its override INI.
+    pub fn stock_ra2(id: i32) -> Option<Self> {
+        use crate::skirmish_modes::MpModeClass::{
+            Battle, Cooperative, FreeForAll, ManBattle, Unholy,
+        };
+        #[rustfmt::skip]
+        let (class, name, override_file, map_filter, random_maps, allies, must_ally) = match id {
+            1 => (Battle, "Battle", "MPBattle.ini", "standard", true, true, false),
+            2 => (FreeForAll, "FreeForAll", "MPFreeForAll.ini", "standard", true, true, false),
+            3 => (Cooperative, "Cooperative", "MPCoop.ini", "cooperative", false, false, false),
+            4 => (Unholy, "UnholyAlliance", "MPUnholy.ini", "standard", false, true, false),
+            5 => (ManBattle, "Megawealth", "MPMW.ini", "megawealth", false, true, false),
+            6 => (ManBattle, "Duel", "MPDuel.ini", "duel", false, true, false),
+            7 => (ManBattle, "MeatGrind", "MPMeat.ini", "meatgrind", false, true, false),
+            8 => (ManBattle, "NavalWar", "MPNaval.ini", "navalwar", false, true, false),
+            _ => return None,
+        };
+        Some(Self {
+            class,
+            id,
+            ui_name_key: format!("GUI:{name}"),
+            tooltip_key: format!("STT:Mode{name}"),
+            override_file: override_file.to_owned(),
+            map_filter: map_filter.to_owned(),
+            random_maps_allowed: random_maps,
+            allies_allowed: allies,
+            must_ally,
+        })
+    }
+
     /// The stock row of this id when every consumed field matches it, keys
     /// and file names compared ASCII case-insensitively. The class is not
     /// compared; the stock row supplies it.

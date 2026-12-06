@@ -395,7 +395,6 @@ fn place_slave(
     // The oracle writes the row's health to both Strength and EstimatedHealth.
     let health = node["health"].as_i64().unwrap_or(125) as i32;
     entity.health.set_for_test(health);
-    entity.estimated_health.reset(health);
     if let Some(doing) = node["doing"].as_i64() {
         entity
             .mission_leaf
@@ -420,6 +419,11 @@ fn place_slave(
         }
     }
     *entity.seldom.slave = SlaveLink::for_test(Some(master), cargo);
+    sim.substrate
+        .entities
+        .estimated_health_mut_for_test(id)
+        .unwrap()
+        .reset(health);
     id
 }
 
@@ -632,7 +636,15 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
             "{context}: Strength"
         );
         assert_eq!(
-            i64::from(entity.estimated_health.get()),
+            i64::from(
+                s.scene
+                    .sim
+                    .substrate
+                    .entities
+                    .estimated_health(entity.stable_id())
+                    .unwrap()
+                    .get()
+            ),
             expected["health"][1].as_i64().unwrap(),
             "{context}: EstimatedHealth"
         );

@@ -96,6 +96,28 @@ pub fn native_flh_world_delta(
     burst_index: u8,
     basis: FlhBasis,
 ) -> Option<(i32, i32, i32)> {
+    native_flh_world_delta_xyz(
+        forward,
+        lateral,
+        height,
+        [turret_offset as f32, 0., 0.],
+        facings,
+        burst_index,
+        basis,
+    )
+}
+
+/// [`native_flh_world_delta`] with the full three-axis turret pivot used by
+/// Phobos `ExtraTurretOffsetN=`; stock `TurretOffset` is its X-only case.
+pub fn native_flh_world_delta_xyz(
+    forward: i32,
+    lateral: i32,
+    height: i32,
+    turret_offset: [f32; 3],
+    facings: FlhFacings,
+    burst_index: u8,
+    basis: FlhBasis,
+) -> Option<(i32, i32, i32)> {
     use crate::util::direction_tables::step32_from_facing16;
     use crate::util::native_affine::{rotate_z, translate_xyz};
     use crate::util::native_trig::native_sin_cos_by_step;
@@ -118,7 +140,7 @@ pub fn native_flh_world_delta(
             )
         }
     };
-    let matrix = translate_xyz(basis, [turret_offset as f32, 0., 0.]);
+    let matrix = translate_xyz(basis, turret_offset);
     let (sin, cos) = native_sin_cos_by_step(relative_step)?;
     let matrix = rotate_z(matrix, sin, cos);
     let matrix = translate_xyz(

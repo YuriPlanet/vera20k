@@ -1200,8 +1200,11 @@ fn restore_clears_move_sound_without_playback_or_rng_draw() {
     let mut entity = GameEntity::test_default(entity_id, "TEST", "AMERICANS", 7, 9);
     entity.set_owner_for_test(owner);
     entity.set_type_ref_for_test(type_ref);
-    entity.move_sound = crate::sim::world::MoveSoundState::from_raw_for_test(true, 2);
     sim.substrate.entities.insert(entity);
+    *sim.substrate
+        .entities
+        .move_sound_mut_for_test(entity_id)
+        .unwrap() = crate::sim::world::MoveSoundState::from_raw_for_test(true, 2);
 
     let bytes = GameSnapshot::save_validated(&sim, 17, 18, "Move sound fixture", 19);
     let mut restored = GameSnapshot::load_validated(&bytes, 17, 18, "MOVESOUND.MAP")
@@ -1224,9 +1227,13 @@ fn restore_clears_move_sound_without_playback_or_rng_draw() {
         ),
         rng_before
     );
-    let entity = restored.substrate.entities.get(entity_id).expect("entity");
-    assert!(!entity.move_sound.is_active());
-    assert_eq!(entity.move_sound.countdown(), 0);
+    let sound = restored
+        .substrate
+        .entities
+        .move_sound(entity_id)
+        .expect("entity");
+    assert!(!sound.is_active());
+    assert_eq!(sound.countdown(), 0);
     assert!(restored.sound_events.is_empty());
 }
 

@@ -11,7 +11,7 @@ lang: zh-CN
 这份教程在对局画面上做一个按钮：“Reinforcements: Rhino tank, $2000”（增援：犀牛坦克，2000 块）。
 点一下就买一辆犀牛坦克，每个玩家只能买一次；买完按钮消失，EVA 播报增援已到达。它要两个模块配合完成：
 客户端模块（`ui.wasm`）负责按钮，模拟模块（`rules.wasm`）负责坦克。
-完整代码在 VERA20K 源码的 `sdk/examples/ui-reinforcements` 里。
+完整代码在 [wasm-sdk](https://github.com/YuriPlanet/wasm-sdk) 仓库的 `examples/rust/ui-reinforcements` 里。
 
 - 写给谁：做过[模拟模块教程](rust-tutorial.md)，或者 Rust 熟到能看懂它。
 - 参考资料：[Rust SDK 参考](rust-sdk.md)、[模块指南](guide.md)；
@@ -43,11 +43,11 @@ ui.wasm（你的机器）               rules.wasm（每台机器）
 
 ## 2. 建项目
 
-你需要装好带 `wasm32-unknown-unknown` 目标的 Rust，并拿到 VERA20K 源码，做法和
-[模拟模块教程](rust-tutorial.md#2-准备环境)的 2.1 节、2.2 节一样。复制示例：
+你需要装好带 `wasm32-unknown-unknown` 目标的 Rust，并拿到 wasm-sdk 仓库，做法和
+[模拟模块教程](rust-tutorial.md#2-准备环境)的 2.1 节、2.2 节一样。在 wasm-sdk 文件夹里复制示例：
 
 ```sh
-cp -R sdk/examples/ui-reinforcements sdk/examples/my-reinforcements
+cp -R examples/rust/ui-reinforcements examples/rust/my-reinforcements
 ```
 
 它是一个 Cargo 工作区，每个模块一个 crate：
@@ -65,7 +65,7 @@ my-reinforcements/
 ```
 
 想改名的话，在 `rules/Cargo.toml` 和 `ui/Cargo.toml` 里改这两个包名（`.wasm` 文件按包名命名）。
-两个包都用 `vera20k-sdk = { path = "../../../rust/vera20k-sdk" }` 依赖 SDK；项目放在别处时改一下这个路径。
+两个包都用 `vera20k-sdk = { path = "../../../../rust/vera20k-sdk" }` 依赖 SDK；项目放在别处时改一下这个路径。
 
 ## 3. 模拟模块
 
@@ -224,7 +224,7 @@ vera20k_sdk::on_client_event!(
 ## 5. 编译和试玩
 
 ```sh
-cd sdk/examples/my-reinforcements
+cd examples/rust/my-reinforcements
 cargo build --release
 ```
 
@@ -360,4 +360,4 @@ if !hint_seen {
 - 目前请把客户端模块放在 mod 里发布：`asset wasm-embed` 还不能写入地图的 `ui.wasm`。
 
 限制、调试和其他事件见[模块指南](guide.md)和 [SDK 参考](rust-sdk.md)。
-`sdk/examples/ui-ping` 是最小的一对模块；`sdk/examples/muster-field/ui` 是一个完整界面，带面板、卡片和图片。
+`wasm-sdk/examples/rust/ui-ping` 是最小的一对模块；`wasm-sdk/examples/rust/muster-field/ui` 是一个完整界面，带面板、卡片和图片。

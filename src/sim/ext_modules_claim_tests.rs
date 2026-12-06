@@ -145,6 +145,8 @@ fn a_stopped_module_releases_and_a_save_keeps_its_claims() {
         0
     );
     assert!(!scene.sim().module_claims(owner, DOMAIN_PRODUCTION));
+    // The house stays a seat: its sight map goes on (RFC 6i "Seat sight").
+    assert_eq!(scene.sim().houses.module_seats(), [owner]);
 }
 
 /// A "mod AI" seat's house starts with every domain claimed by the mod
@@ -164,10 +166,10 @@ fn a_mod_ai_seat_starts_claimed_only_under_a_controller() {
         wat::parse_str(r#"(module (memory (export "memory") 1))"#).expect("test module parses");
     install(&mut scene, ModuleSource::Mod, &module);
     let sim = &mut scene.runtime.simulation;
-    seat_mod_ai_houses(&sim.interner, &sim.houses, &mut sim.ext_modules, &seats);
+    seat_mod_ai_houses(&sim.interner, &mut sim.houses, &mut sim.ext_modules, &seats);
     assert_eq!(sim.ext_modules().claimed_seats(ModuleSource::Mod), 0);
     sim.ext_modules.controller = true;
-    seat_mod_ai_houses(&sim.interner, &sim.houses, &mut sim.ext_modules, &seats);
+    seat_mod_ai_houses(&sim.interner, &mut sim.houses, &mut sim.ext_modules, &seats);
     assert_eq!(sim.ext_modules().claimed_seats(ModuleSource::Mod), 1);
     assert_eq!(sim.ext_modules.claims.mask(computer), DOMAIN_ALL);
 }

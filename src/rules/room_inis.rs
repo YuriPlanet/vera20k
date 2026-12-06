@@ -635,4 +635,142 @@ mod tests {
         };
         assert!(BoundRoomInis::bind(&guest, &manifest, &bytes, "").is_err());
     }
+
+    #[test]
+    fn official_ruleset_accepts_ra2_roots_rejects_mixed_or_custom_roots_and_checks_edition() {
+        use crate::rules::room_inis::official::OfficialFile;
+        use crate::util::ini_roots::IniRoots;
+
+        let file = |name: &str| {
+            Some(OfficialFile {
+                name: name.to_owned(),
+                byte_length: 12,
+                source_sha256: "11".repeat(32),
+            })
+        };
+        let pin = |files: [Option<OfficialFile>; 5]| OfficialRuleset {
+            version: "ra2-1.006-v1".into(),
+            source_sha256: "22".repeat(32),
+            byte_length: 128,
+            files,
+        };
+
+        let ra2 = pin([
+            file("rules.ini"),
+            file("art.ini"),
+            file("ai.ini"),
+            file("mpbattle.ini"),
+            None,
+        ]);
+        ra2.validate("MPBattle.ini").unwrap();
+        assert!(ra2.matches_gameplay_roots(&IniRoots::ra2()));
+        assert!(!ra2.matches_gameplay_roots(&IniRoots::default()));
+
+        let yr = pin([
+            file("rulesmd.ini"),
+            file("artmd.ini"),
+            file("aimd.ini"),
+            file("mpbattlemd.ini"),
+            None,
+        ]);
+        yr.validate("MPBattleMD.ini").unwrap();
+        assert!(yr.matches_gameplay_roots(&IniRoots::default()));
+        assert!(!yr.matches_gameplay_roots(&IniRoots::ra2()));
+
+        let mixed = pin([
+            file("rules.ini"),
+            file("artmd.ini"),
+            file("ai.ini"),
+            file("mpbattle.ini"),
+            None,
+        ]);
+        assert!(mixed.validate("MPBattle.ini").is_err());
+
+        let custom = pin([
+            file("my-rules.ini"),
+            file("art.ini"),
+            file("ai.ini"),
+            file("mpbattle.ini"),
+            None,
+        ]);
+        assert!(custom.validate("MPBattle.ini").is_err());
+        assert!(!custom.matches_gameplay_roots(&IniRoots::ra2()));
+    }
+
+    #[test]
+    fn retail_ra2_modes_and_local_pack_build_from_ra2_local_mix() {
+        use crate::rules::room_inis::official::OfficialFile;
+        use crate::util::ini_roots::{IniProfile, IniRootConfig};
+        let Some((retail_dir, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        let assets = AssetManager::with_mod(&retail_dir, None, MediaArchiveMode::STOCK_DIGITAL)
+            .unwrap()
+            .with_ini_roots(&IniRootConfig {
+                profile: IniProfile::Ra2,
+                ..Default::default()
+            })
+            .unwrap();
+        let modes = crate::skirmish_modes::skirmish_modes_from_assets(&assets).unwrap();
+        assert_eq!(modes.len(), 8);
+        let shipped = ShippedInis::new(&assets);
+        for mode in &modes {
+            let expected =
+                crate::skirmish_launch::SkirmishLaunchMode::stock_ra2(mode.id).expect("RA2 mode");
+            assert_eq!(
+                crate::skirmish_launch::SkirmishLaunchMode::from_game_mode(mode),
+                expected
+            );
+            let names = [
+                "rules.ini",
+                "art.ini",
+                "ai.ini",
+                &mode.override_file.to_ascii_lowercase(),
+                "langrule.ini",
+            ];
+            let mut files: [Option<OfficialFile>; 5] = [None, None, None, None, None];
+            let mut roots = [None, None, None, None, None];
+            for (i, name) in names.iter().enumerate() {
+                if *name == "langrule.ini" {
+                    continue;
+                }
+                let (archive, bytes) = shipped.shipped(name).expect("shipped RA2 INI");
+                assert_eq!(archive, "ra2.mix");
+                files[i] = Some(OfficialFile {
+                    name: (*name).to_owned(),
+                    byte_length: bytes.len(),
+                    source_sha256: sha256_hex(bytes),
+                });
+                roots[i] = Some(Content::File(base64_encode(bytes)));
+            }
+            let bytes = serde_json::to_vec(&Sources {
+                version: 1,
+                names: names.map(str::to_owned),
+                roots,
+                includes: Default::default(),
+                mod_rules: false,
+            })
+            .unwrap();
+            let pin = OfficialRuleset {
+                version: "ra2-1.006-v1".into(),
+                source_sha256: sha256_hex(&bytes),
+                byte_length: bytes.len(),
+                files,
+            };
+            let pack = pin
+                .local_pack(&assets, &mode.override_file)
+                .unwrap()
+                .expect("retail RA2 local_pack");
+            assert_eq!(pack.manifest, pin.manifest());
+            let bound = BoundRoomInis::bind_for_room(
+                &assets,
+                &pack.manifest,
+                &pack.bytes,
+                &mode.override_file,
+                true,
+            )
+            .unwrap();
+            assert!(bound.get("rules.ini").is_some_and(Option::is_some));
+        }
+    }
 }
