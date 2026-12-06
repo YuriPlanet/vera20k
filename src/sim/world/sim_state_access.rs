@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 use crate::map::houses::HouseAllianceMap;
 use crate::map::resolved_terrain::RealCellBridgeFlags0x1180;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::map::resolved_terrain::SavedCellLandValues;
 use crate::map::resolved_terrain::SharedCellDummy;
 #[cfg(any(test, feature = "test-support"))]
 use crate::rules::ruleset::RuleSet;
@@ -492,34 +491,6 @@ pub(crate) fn crate_slot_updates<'w>(
     crate_authority: &'w mut crate::sim::crates::CrateAuthority,
 ) -> crate::sim::crates::CrateSlotUpdates<'w> {
     crate::sim::crates::CrateSlotUpdates::new(&mut *crate_authority, &mut *rng)
-}
-
-impl Simulation {
-    pub(in crate::sim) fn reset_crates_after_user_load(
-        &mut self,
-        saved_land: &SavedCellLandValues,
-    ) -> Result<(), crate::sim::snapshot::SnapshotRestoreError> {
-        reset_crates_after_user_load(
-            &mut self.map.overlay_grid,
-            &mut self.map.crate_authority,
-            saved_land,
-        )
-    }
-}
-
-pub(in crate::sim) fn reset_crates_after_user_load(
-    overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
-    crate_authority: &mut crate::sim::crates::CrateAuthority,
-    saved_land: &SavedCellLandValues,
-) -> Result<(), crate::sim::snapshot::SnapshotRestoreError> {
-    let overlays = overlay_grid.as_mut().ok_or(
-        crate::sim::snapshot::SnapshotRestoreError::MissingMapAuthorityComponent {
-            component: "OverlayGrid",
-        },
-    )?;
-    crate_authority.reset_coordinates_after_user_load();
-    overlays.reset_crate_fields_after_user_load(saved_land.allocated_cells());
-    Ok(())
 }
 
 impl Simulation {

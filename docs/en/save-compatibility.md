@@ -16,6 +16,19 @@ with the rules and assets this game has, and its next ordinary save records
 the current digest. A save from a modded game should be converted with the
 same mod installed.
 
+A loaded game keeps its crates. gamemd's player load clears every CRATE and
+WCRATE overlay (`CellClass::Load`) and empties all crate slots (Map's no-init
+constructor), so the map's crates are gone and their slots never regenerate;
+only a trigger's or a `CrateBeneath=` building's crate can appear again. Ares
+skips both; VERA does so in every game, without a switch (the `0x483BF1` row
+of [Ares bug fixes](ares-bugfixes.md)). A file an older build wrote holds its
+crates and loads with them, unless that game had itself been loaded before
+the older build saved it: the old load had already emptied it.
+
+As with Phobos, a load also keeps the game mode options, which gamemd can
+corrupt (Phobos P001, such as Build Off Ally), and a teleporting unit's
+warp-in timer, which gamemd's load clears (P103, the Chrono Legionnaire).
+
 ## Changing the save format
 
 Compare the source and target with `snapshot-layout --describe` to see the
