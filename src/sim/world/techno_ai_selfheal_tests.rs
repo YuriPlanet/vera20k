@@ -112,8 +112,39 @@ fn phobos_scene(general_extra: &str) -> (Simulation, RuleSet, InternedId) {
     scene
 }
 
-fn run_heal(sim: &mut Simulation, rules: &RuleSet, id: u64) {
-    house_self_heal_step(
+/// A Phobos building whose `ActiveAnim` and `ActiveAnimDamaged` are real bound
+/// anims, so the `ToggleDamagedAnims` arm can be observed through slot 3.
+fn phobos_building_art_rules(condition_yellow: &str, amount: i32) -> RuleSet {
+    let art_ini = IniFile::from_str(
+        "[B]\nActiveAnim=N\nActiveAnimDamaged=D\n\
+         [N]\nLoopCount=-1\nRate=150\n[D]\nLoopCount=-1\nRate=150\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
+        &IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n\
+             SelfHealUnitFrames=1\nSelfHealUnitAmount={amount}\n\
+             [AudioVisual]\nConditionYellow={condition_yellow}\n\
+             [BuildingTypes]\n0=B\n\
+             [B]\nStrength=100\nCost=1000\nFoundation=1x1\n\
+             SelfHealGainType=units\nUnitsGainSelfHeal=1\n\
+             [Animations]\n0=N\n1=D\n"
+        )),
+        &art_ini,
+        &[],
+    )
+    .expect("Phobos building art rules");
+    // `slot_test_fixture` installs the same registry explicitly; the fixed
+    // process above leaves building anim slots unresolved without it.
+    let mut art = crate::rules::art_data::ArtRegistry::from_ini(&art_ini);
+    for name in ["N", "D"] {
+        art.bind_anim_frame_count_for_test(name, 40);
+    }
+    rules.install_art_data(art);
+    rules
+}
+
+fn run_heal(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
+    let refresh_building_art = house_self_heal_step(
         &sim.interner,
         &sim.session,
         &mut sim.substrate,
@@ -123,6 +154,10 @@ fn run_heal(sim: &mut Simulation, rules: &RuleSet, id: u64) {
         id,
         rules,
     );
+    if refresh_building_art {
+        sim.toggle_building_damaged_anims(id, false, rules);
+    }
+    refresh_building_art
 }
 
 fn self_heal_contributors(
@@ -243,6 +278,119 @@ fn only_infantry_and_units_reach_a_house_heal_arm() {
             .current(),
         40,
         "an Aircraft never house-heals"
+    );
+}
+
+/// Phobos `TechnoExt::ApplyGainedSelfHeal` (`Body.Update.cpp`): a building that
+/// was damaged and now stands above `ConditionYellow` calls
+/// `ToggleDamagedAnims(false)`, returning slot 3 to its normal animation.
+#[test]
+fn phobos_self_heal_clears_building_damaged_anims_above_the_band() {
+    let (mut sim, rules, owner) = scene_with(phobos_building_art_rules(".25", 10));
+    let building = spawn(&mut sim, &rules, "B");
+    assert_eq!(sim.houses[&owner].self_heal_units(), 1);
+
+    let normal = sim
+        .set_building_anim_slot(building, 3, false, false, 0, &rules)
+        .expect("the ActiveAnim slot is bound");
+    sim.substrate
+        .entities
+        .get_mut(building)
+        .unwrap()
+        .health
+        .set_for_test(20);
+    sim.refresh_building_damage_state(building, &rules);
+    let damaged = sim
+        .entities()
+        .get(building)
+        .unwrap()
+        .building_art
+        .anim_slots()[3]
+        .expect("the damaged ActiveAnim slot is bound");
+    assert!(
+        sim.entities()
+            .get(building)
+            .unwrap()
+            .building_art
+            .damage_state_active()
+    );
+    assert_ne!(damaged, normal, "the damage arm replaced the normal anim");
+
+    sim.session.set_binary_frame_for_test(0);
+    let refreshed = run_heal(&mut sim, &rules, building);
+    let health_after = sim.entities().get(building).unwrap().health.current();
+    let category = sim.entities().get(building).unwrap().category();
+    assert!(
+        refreshed,
+        "a damaged building above the band asks for ToggleDamagedAnims(false); \
+         health_after={health_after}, category={category:?}, \
+         units_contributors={}",
+        self_heal_contributors(
+            &sim,
+            owner,
+            crate::sim::self_heal::SelfHealArm::Units,
+            &rules
+        )
+    );
+    assert_eq!(sim.entities().get(building).unwrap().health.current(), 30);
+    let art = &sim.entities().get(building).unwrap().building_art;
+    assert!(
+        !art.damage_state_active(),
+        "the building left the damage arm"
+    );
+    assert_ne!(
+        art.anim_slots()[3],
+        Some(damaged),
+        "slot 3 no longer holds the damaged anim"
+    );
+}
+
+/// The `GetHeight() < -10` arm forces the normal animation even while health
+/// still reads damaged, so this is `ToggleDamagedAnims(false)`, not a health
+/// refresh.
+#[test]
+fn phobos_self_heal_forces_normal_art_below_minus_ten_in_the_band() {
+    let (mut sim, rules, owner) = scene_with(phobos_building_art_rules(".50", 1));
+    let building = spawn(&mut sim, &rules, "B");
+    assert_eq!(sim.houses[&owner].self_heal_units(), 1);
+    sim.substrate
+        .entities
+        .get_mut(building)
+        .unwrap()
+        .health
+        .set_for_test(40);
+    sim.refresh_building_damage_state(building, &rules);
+    assert!(
+        sim.entities()
+            .get(building)
+            .unwrap()
+            .building_art
+            .damage_state_active()
+    );
+    sim.substrate
+        .entities
+        .get_mut(building)
+        .unwrap()
+        .position
+        .set_exact_z_leptons_for_test(Some(-20));
+
+    sim.session.set_binary_frame_for_test(0);
+    assert!(
+        run_heal(&mut sim, &rules, building),
+        "the below-minus-ten arm asks for ToggleDamagedAnims(false)"
+    );
+    assert_eq!(
+        sim.entities().get(building).unwrap().health.current(),
+        41,
+        "health still reads damaged"
+    );
+    assert!(
+        !sim.entities()
+            .get(building)
+            .unwrap()
+            .building_art
+            .damage_state_active(),
+        "the height arm cleared the damage art without a health crossing"
     );
 }
 

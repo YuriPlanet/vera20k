@@ -112,7 +112,9 @@ period (`CurrentFrame % period <= 5`), using ordinary draw state otherwise.
 ## Native sites
 
 - `Ext/Techno/Body.Update.cpp`, `TechnoExt::ApplyGainedSelfHeal`, is the
-  healing body: arm selection, cap, contributor walk and the health clamp.
+  healing body: arm selection, cap, contributor walk, the health clamp and the
+  `ToggleDamagedAnims(false)` tail (`BuildingClass::ToggleDamagedAnims`,
+  `0x00451EE0`).
 - `Ext/Techno/Body.Visuals.cpp`, `TechnoExt::DrawSelfHealPips`, selects the
   frame pair, offsets and destination-halving selector.
 - `Ext/Techno/Hooks.cpp:146` hooks `0x6FA793` and resumes at `0x6FA941`,
@@ -136,18 +138,22 @@ period (`CurrentFrame % period <= 5`), using ordinary draw state otherwise.
   gate, campaign/ally sharing and the cap.
 - `sim/world/techno_ai/common_body.rs` — the Phobos pulse and the stock
   two-arm fallback.
+- `sim/particles/spawn.rs` — `self_heal_tail_applies`, shared by the smoke
+  retirement and the building art tail.
+- `sim/building_art.rs` — `toggle_building_damaged_anims`, the explicit
+  `0x00451EE0` arm.
 - `app/presentation/ui_overlays.rs` — the Phobos pip frame, offset, blinking
   selector and the building foundation/height position.
 - `rules/ruleset/config_hash.rs` — the caps, sharing switches and per-type
   `SelfHealGainType` in the Phobos rules digest.
 
-## Residual
+## Building art tail
 
 The healing tail retires the damage smoke through VERA's existing owner. Phobos
 also calls `Mark(Change)` and `ToggleDamagedAnims(false)` on a building whose
-self-heal crosses `ConditionYellow`; VERA leaves the building's damaged-animation
-state with its existing art owner rather than rebuilding that state from the
-self-heal step. Effect: a building restored above the threshold can keep its
-damaged artwork until another damage-state update; it is visual only, limited
-to buildings whose self-heal crosses the threshold. The smoke tail itself is
-ported.
+self-heal was damaged and now has `Health% > ConditionYellow` or
+`GetHeight() < -10`. VERA calls `toggle_building_damaged_anims(false)` on the
+`0x00451EE0` owner after the pulse, so an occupied damage arm is replaced even
+when the height arm keeps the health reading damaged. The renderer reads
+`building_art` every frame, so the native `Mark(Change)` needs no separate VERA
+operation. The earlier building-art residual is closed.

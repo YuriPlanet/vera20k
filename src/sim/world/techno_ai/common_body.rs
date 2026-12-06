@@ -178,12 +178,12 @@ pub(super) fn house_self_heal_step(
     resolved_terrain: &Option<ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
-) {
+) -> bool {
     // Phobos TechnoClass_AI_SelfHealGain (hook 0x6FA793) replaces both stock
     // arms with one ApplyGainedSelfHeal call; stock play keeps the exact two
     // arms below.
     if rules.phobos() {
-        phobos_house_self_heal_step(
+        return phobos_house_self_heal_step(
             interner,
             session,
             substrate,
@@ -193,7 +193,6 @@ pub(super) fn house_self_heal_step(
             id,
             rules,
         );
-        return;
     }
 
     house_heal_arm(
@@ -216,6 +215,7 @@ pub(super) fn house_self_heal_step(
         rules,
         true,
     );
+    false
 }
 
 /// `TechnoExt::ApplyGainedSelfHeal` (`Body.Update.cpp`), the one pulse Phobos
@@ -232,28 +232,28 @@ fn phobos_house_self_heal_step(
     resolved_terrain: &Option<ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
-) {
+) -> bool {
     let Some(entity) = substrate.entities.get(id) else {
-        return;
+        return false;
     };
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
-        return;
+        return false;
     };
     let Some(arm) = gain_arm(object) else {
-        return;
+        return false;
     };
     let health = entity.health.current();
     if health <= 0 {
-        return;
+        return false;
     }
     let deficit = object.strength.wrapping_sub(health);
     if deficit <= 0 {
-        return;
+        return false;
     }
     // `CurrentFrame % …Frames`: a zero or MIN/-1 period traps in native; VERA
     // treats such authored data as never due, as the stock path does.
     if (session.binary_frame() as i32).checked_rem(arm.frames(rules)) != Some(0) {
-        return;
+        return false;
     }
     let cap = match arm {
         SelfHealArm::Infantry => rules.general.infantry_gain_self_heal_cap,
@@ -272,11 +272,12 @@ fn phobos_house_self_heal_step(
     );
     let mut amount = arm.amount(rules).wrapping_mul(count);
     if amount == 0 {
-        return;
+        return false;
     }
     if amount >= deficit {
         amount = deficit;
     }
+    let is_building = entity.category() == EntityCategory::Structure;
     let was_damaged = entity
         .health
         .compare_ratio(object.strength, rules.general.condition_yellow)
@@ -284,11 +285,9 @@ fn phobos_house_self_heal_step(
     if let Some(entity) = substrate.entities.get_mut(id) {
         entity.health.heal(amount);
     }
-    if was_damaged {
-        // The tail retires smoke once health rises above ConditionYellow or
-        // the object is below -10 leptons. Building damaged-animation refresh
-        // is a separate art owner and stays a recorded residual until its
-        // long owner list is wired to this pulse.
+    let tail = was_damaged
+        && Simulation::self_heal_tail_applies(interner, substrate, resolved_terrain, id, rules);
+    if tail {
         Simulation::retire_damage_smoke_after_self_heal(
             interner,
             substrate,
@@ -297,6 +296,11 @@ fn phobos_house_self_heal_step(
             rules,
         );
     }
+    // Phobos `TechnoExt::ApplyGainedSelfHeal` (`Body.Update.cpp`): a building
+    // that crosses ConditionYellow (or sits below -10 leptons) calls
+    // `ToggleDamagedAnims(false)` after `Mark(Change)`. VERA's renderer reads
+    // building_art every frame, so the art refresh carries the native mark.
+    tail && is_building
 }
 
 /// One arm of [`house_self_heal_step`]. `infantry` selects the hospital arm:
@@ -1823,7 +1827,7 @@ pub(super) fn techno_after_acquisition(
             id,
             rules,
         );
-        house_self_heal_step(
+        if house_self_heal_step(
             &sim.interner,
             &sim.session,
             &mut sim.substrate,
@@ -1832,7 +1836,9 @@ pub(super) fn techno_after_acquisition(
             &sim.map.resolved_terrain,
             id,
             rules,
-        );
+        ) {
+            sim.toggle_building_damaged_anims(id, false, rules);
+        }
     }
     if !quiet {
         super::techno_ai_cloak::tick_stock_cloak_producer(

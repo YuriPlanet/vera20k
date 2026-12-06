@@ -99,7 +99,9 @@ y = offset.Y - 30/2 * foundationHeight - ArtHeight * 30/2
 ## 原版位置
 
 - `Ext/Techno/Body.Update.cpp` 的 `TechnoExt::ApplyGainedSelfHeal` 是治疗体：
-  选择治疗臂、应用上限、遍历贡献者并限制生命值。
+  选择治疗臂、应用上限、遍历贡献者、限制生命值，并执行
+  `ToggleDamagedAnims(false)` 尾部（`BuildingClass::ToggleDamagedAnims`，
+  `0x00451EE0`）。
 - `Ext/Techno/Body.Visuals.cpp` 的 `TechnoExt::DrawSelfHealPips` 选择帧对、
   偏移和目标减半 selector。
 - `Ext/Techno/Hooks.cpp:146` 挂接 `0x6FA793` 并恢复到 `0x6FA941`，替换
@@ -123,15 +125,21 @@ y = offset.Y - 30/2 * foundationHeight - ArtHeight * 30/2
 - `sim/self_heal.rs` — `gain_arm`、共享贡献遍历、被动限制、战役/盟友共享
   和上限。
 - `sim/world/techno_ai/common_body.rs` — Phobos 脉冲与原版双臂回退。
+- `sim/particles/spawn.rs` — `self_heal_tail_applies`，由烟雾停用和建筑
+  美术尾部共用。
+- `sim/building_art.rs` — `toggle_building_damaged_anims`，显式的
+  `0x00451EE0` 臂。
 - `app/presentation/ui_overlays.rs` — Phobos pip 帧、偏移、闪烁 selector
   和建筑地基/高度位置。
 - `rules/ruleset/config_hash.rs` — 上限、共享开关和逐类型
   `SelfHealGainType` 进入 Phobos 规则摘要。
 
-## 残留
+## 建筑美术尾部
 
-治疗尾部通过 VERA 既有的归属者停用受伤烟雾。Phobos 还会对自愈后生命值越过
-`ConditionYellow` 的建筑调用 `Mark(Change)` 和 `ToggleDamagedAnims(false)`；
-VERA 把建筑的受损动画状态留给其现有美术归属者，而不是从自愈步重建该状态。
-影响：恢复到阈值以上的建筑可能保留受损外观，直到下一次受伤状态更新；仅为
-视觉差异，且只涉及自愈后越过阈值的建筑。烟雾尾部本身已移植。
+治疗尾部通过 VERA 既有的归属者停用受伤烟雾。Phobos 还会对自愈前受损、且
+治疗后 `Health% > ConditionYellow` 或 `GetHeight() < -10` 的建筑调用
+`Mark(Change)` 和 `ToggleDamagedAnims(false)`。VERA 在脉冲后对 `0x00451EE0`
+的归属者调用 `toggle_building_damaged_anims(false)`，因此即使高度臂让生命值
+仍停在受损区间，也会将已占用的受损动画替换回普通动画。渲染每帧读取
+`building_art`，所以原版的 `Mark(Change)` 不需要单独的 VERA 操作。此前记录的
+建筑美术残留已关闭。

@@ -1087,6 +1087,46 @@ pub(crate) fn set_building_damage_state(
 }
 
 impl Simulation {
+    /// `BuildingClass::ToggleDamagedAnims @ 0x00451EE0` with the arm Phobos
+    /// asks for at `TechnoExt::ApplyGainedSelfHeal` (`Body.Update.cpp`): after a
+    /// damaged building crosses `ConditionYellow` (or sits below -10 leptons),
+    /// force the normal animation arm even if its health still reads damaged.
+    pub(crate) fn toggle_building_damaged_anims(
+        &mut self,
+        id: u64,
+        damaged: bool,
+        rules: &RuleSet,
+    ) {
+        set_building_damage_state(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.building_upgrade_art_names,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+            &mut self.dirty_cells,
+            &self.power_states,
+            &mut self.alpha_shapes,
+            id,
+            damaged,
+            rules,
+        );
+    }
+
     /// `TechnoClass::EngineerRepair @ 0x00701410` passes `GetHealthRatio <= ConditionYellow`
     /// to `0x00451EE0`; `ReceiveDamage` tests the same ratio at `0x00442AA3..0x00442AC4`.
     pub fn refresh_building_damage_state(&mut self, id: u64, rules: &RuleSet) {
