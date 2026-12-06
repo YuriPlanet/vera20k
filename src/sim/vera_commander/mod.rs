@@ -102,9 +102,19 @@ impl CommanderState {
         &mut self.plan
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_wanted_building_for_test(&mut self, building: Option<i32>) {
+        self.wanted_building = building;
+    }
+
     /// What its factories build next.
     pub(crate) fn plan(&self) -> &Plan {
         &self.plan
+    }
+
+    /// The building the commander wants moved ahead in the base plan, if any.
+    pub(crate) fn wanted_building(&self) -> Option<i32> {
+        self.wanted_building
     }
 }
 
@@ -803,6 +813,8 @@ fn think(
         && econ_ready
         && own_army_value >= 8000
         && (money >= 2500 || (frame >= 15000 && money >= 1500));
+    let wants_offensive_sw = wants_tactical_buildings
+        && (money >= 4000 || (frame >= 18_000 && money >= 2000));
     let tech = || {
         if wants_radar {
             wanted_building(
@@ -813,6 +825,7 @@ fn think(
                 wants_lab,
                 tuning.smart_macro,
                 wants_tactical_buildings,
+                wants_offensive_sw,
                 factories.airfields,
             )
         } else {
@@ -834,13 +847,30 @@ fn think(
     let (mut plan, notes) =
         production::plan(sim, rules, &view, profiles, &factories, &situation, tuning);
     // The factories leave the credits the base's next building needs, unless
-    // it is a defense or a wall.
+    // it is a defense or a wall. Under `SmartMacro=yes`, never freeze combat
+    // production for superweapons, and once the core economy is online, only
+    // reserve for power while the standing army is depleted.
     plan.reserve = sim.houses.get(&owner).map_or(0, |house| {
         let choice = house.ai_production().building_choice();
-        rules
+        let Some(ty) = rules
             .building_type_at(choice)
             .filter(|ty| !ty.is_base_defense && !ty.wall && !ty.gate)
-            .map_or(0, |ty| ty.cost.max(0))
+        else {
+            return 0;
+        };
+        if tuning.smart_macro {
+            if ty.super_weapon.is_some() {
+                return 0;
+            }
+            if factories.war_factories > 0
+                && refineries >= first_refineries
+                && own_army_value < 4000
+                && ty.power <= 0
+            {
+                return 0;
+            }
+        }
+        ty.cost.max(0)
     });
     let tops = |plan: &Plan| {
         (
@@ -1050,6 +1080,25 @@ fn is_tactical_superweapon_building(
                 sw.kind,
                 crate::rules::superweapon_type::SuperWeaponKind::IronCurtain
                     | crate::rules::superweapon_type::SuperWeaponKind::ChronoSphere
+                    | crate::rules::superweapon_type::SuperWeaponKind::GeneticConverter
+            )
+        })
+}
+
+fn is_offensive_superweapon_building(
+    rules: &RuleSet,
+    building: &crate::rules::object_type::ObjectType,
+) -> bool {
+    building
+        .super_weapon
+        .as_deref()
+        .and_then(|name| rules.super_weapon(name))
+        .is_some_and(|sw| {
+            matches!(
+                sw.kind,
+                crate::rules::superweapon_type::SuperWeaponKind::PsychicDominator
+                    | crate::rules::superweapon_type::SuperWeaponKind::MultiMissile
+                    | crate::rules::superweapon_type::SuperWeaponKind::LightningStorm
             )
         })
 }
@@ -1070,6 +1119,7 @@ fn wanted_building(
     lab: bool,
     smart_macro: bool,
     tactical_buildings: bool,
+    offensive_superweapons: bool,
     airfields: i32,
 ) -> Option<i32> {
     let house = sim.houses.get(&view.owner)?;
@@ -1154,6 +1204,39 @@ fn wanted_building(
                     continue;
                 };
                 if !is_tactical_superweapon_building(rules, building) {
+                    continue;
+                }
+                let owned = view.own.iter().any(|object| {
+                    sim.interner
+                        .resolve(object.type_id)
+                        .eq_ignore_ascii_case(&building.id)
+                });
+                if owned {
+                    continue;
+                }
+                let index = building.base_plan_type_index;
+                let failed = house
+                    .base_plan()
+                    .nodes()
+                    .iter()
+                    .any(|node| node.type_or_control == index && node.retry_count >= FAILED_SITES);
+                if failed || (building.naval && !house.ai_production().naval_allowed()) {
+                    continue;
+                }
+                if production::buildable(sim, rules, view.owner, building) {
+                    return Some(index);
+                }
+            }
+        }
+        if super_weapons && offensive_superweapons {
+            for id in rules.type_array_ids(crate::rules::object_type::ObjectCategory::Building) {
+                let Some(building) = rules.object_in_category(
+                    crate::rules::object_type::ObjectCategory::Building,
+                    id,
+                ) else {
+                    continue;
+                };
+                if !is_offensive_superweapon_building(rules, building) {
                     continue;
                 }
                 let owned = view.own.iter().any(|object| {

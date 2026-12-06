@@ -1465,12 +1465,12 @@ fn smart_macro_wants_ore_purifier_without_starving_opening_infantry() {
     // After Radar + Battle Lab stand, SmartMacro wants GAOREP (OrePurifier).
     let gaorep_idx = rules.object("GAOREP").unwrap().base_plan_type_index;
     assert_eq!(
-        wanted_building(&sim, &rules, &view, false, true, true, false, 0),
+        wanted_building(&sim, &rules, &view, false, true, true, false, false, 0),
         Some(gaorep_idx),
         "SmartMacro=yes should select GAOREP (OrePurifier) once Battle Lab stands"
     );
     assert_eq!(
-        wanted_building(&sim, &rules, &view, false, true, false, false, 0),
+        wanted_building(&sim, &rules, &view, false, true, false, false, false, 0),
         None,
         "SmartMacro=no keeps legacy wanted_building without OrePurifier"
     );
@@ -3252,5 +3252,456 @@ fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
         fog_state.army.hut_trips.get(&eng_id).map(|t| t.hut),
         Some(oil_id),
         "once engineer gets sight of destroyed fogged target, trip must terminate immediately"
+    );
+}
+
+#[test]
+fn view_remember_credits_visible_uninit_deaths_captures_and_skips_fog_or_miner_morphs() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[AI]\nBuildRefinery=YAREFN\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Gun]\nDamage=50\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n\
+         [VehicleTypes]\n0=MTNK\n1=SMIN\n\
+         [MTNK]\nStrength=300\nCost=700\nSpeed=7\nSight=8\nOwner=Americans,Russians\nPrimary=Gun\n\
+         [SMIN]\nStrength=1000\nCost=1500\nSpeed=4\nSight=5\nOwner=Russians\nHarvester=yes\nResourceGatherer=yes\nDeploysInto=YAREFN\n\
+         [BuildingTypes]\n0=GAPILE\n1=YAREFN\n\
+         [GAPILE]\nStrength=500\nCost=500\nSight=8\nOwner=Americans\n\
+         [YAREFN]\nStrength=1000\nCost=1500\nSight=5\nOwner=Russians\nRefinery=yes\nUndeploysInto=SMIN\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 73, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Americans").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+    }
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    assert!(
+        profiles
+            .get(sim.interner.get("YAREFN").unwrap())
+            .is_some_and(|p| p.mobile_refinery),
+        "YAREFN must be classified as mobile_refinery"
+    );
+
+    // Observer at (20, 20) with Sight=8.
+    let observer = sim.spawn_object("GAPILE", "Americans", 20, 20, 0, &rules).unwrap();
+    let mut memory = view::Memory::default();
+
+    // 1. Visible mobile unit removed (uninit death) between 30-frame thinks -> credited.
+    let tank1 = sim.spawn_object("MTNK", "Russians", 24, 20, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(100);
+    let v1 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let _ = v1.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+    assert!(memory.objects.contains_key(&tank1));
+
+    sim.substrate.entities.remove(tank1);
+    sim.session.set_binary_frame_for_test(130);
+    let mut destroyed_at = Vec::new();
+    let v2 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let _ = v2.remember(&sim, &profiles, &mut memory, 9000, &mut destroyed_at);
+    assert_eq!(memory.destroyed, 700, "visible uninit death must credit destroyed");
+    assert_eq!(memory.destroyed_units, 700);
+    assert!(!memory.objects.contains_key(&tank1));
+    assert_eq!(destroyed_at, vec![(24, 20)]);
+
+    // 2. Unit seen at range 7 (outside 5-cell in_sight, inside Sight=8), walks into fog,
+    //    then dies in fog -> must NOT be credited (marks lost on empty cell, no fog peek).
+    let tank2 = sim.spawn_object("MTNK", "Russians", 27, 20, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(200);
+    let v3 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let _ = v3.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+    assert!(memory.objects.contains_key(&tank2));
+
+    // Move tank2 into fog (50, 50) at frame 230 while observer still watches (27, 20).
+    sim.substrate
+        .entities
+        .get_mut(tank2)
+        .unwrap()
+        .position
+        .put_world_xy([50 * 256 + 128, 50 * 256 + 128]);
+    sim.session.set_binary_frame_for_test(230);
+    let v4 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let _ = v4.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+    assert_eq!(memory.destroyed, 700, "moving into fog must not credit death");
+    assert!(
+        memory.objects.get(&tank2).is_some_and(|obj| obj.lost),
+        "watching an empty cell at range 7 must mark the mobile sighting lost"
+    );
+
+    // Tank2 dies in fog at frame 260 -> still must NOT credit!
+    sim.substrate.entities.remove(tank2);
+    sim.session.set_binary_frame_for_test(260);
+    let v5 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let _ = v5.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+    assert_eq!(
+        memory.destroyed, 700,
+        "unit that left sight and died in fog must never be credited"
+    );
+
+    // 3. Mind-controlled / captured enemy unit switched to our house -> credited and forgotten.
+    let tank3 = sim.spawn_object("MTNK", "Russians", 23, 20, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(300);
+    let v6 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let _ = v6.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+    sim.substrate
+        .entities
+        .get_mut(tank3)
+        .unwrap()
+        .set_owner_for_test(owner);
+    sim.session.set_binary_frame_for_test(330);
+    let v7 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let _ = v7.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+    assert_eq!(memory.destroyed, 1400, "captured enemy unit must credit destroyed");
+    assert!(!memory.objects.contains_key(&tank3));
+
+    // 4. Packed-up YAREFN -> SMIN nearby: forgotten WITHOUT fake +1500 credit.
+    let yarefn = sim.spawn_object("YAREFN", "Russians", 23, 22, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(400);
+    let v8 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let _ = v8.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+    sim.substrate.entities.remove(yarefn);
+    let smin = sim.spawn_object("SMIN", "Russians", 24, 22, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(430);
+    let v9 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let _ = v9.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+    assert_eq!(
+        memory.destroyed, 1400,
+        "packing YAREFN into nearby SMIN must not fake-credit destroyed"
+    );
+    assert!(!memory.objects.contains_key(&yarefn));
+    assert!(memory.objects.contains_key(&smin));
+
+    // 5. Deployed SMIN -> YAREFN nearby: forgotten WITHOUT fake +1500 credit.
+    sim.substrate.entities.remove(smin);
+    let yarefn2 = sim.spawn_object("YAREFN", "Russians", 25, 22, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(460);
+    let v10 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let _ = v10.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+    assert_eq!(
+        memory.destroyed, 1400,
+        "deploying SMIN into nearby YAREFN must not fake-credit destroyed"
+    );
+    assert!(!memory.objects.contains_key(&smin));
+    assert!(memory.objects.contains_key(&yarefn2));
+
+    // 6. Uninit death when observer is gone (no sight of last cell) -> must NOT credit.
+    let _far_base = sim.spawn_object("GAPILE", "Americans", 2, 2, 0, &rules).unwrap();
+    let tank4 = sim.spawn_object("MTNK", "Russians", 22, 20, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(500);
+    let v11 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let _ = v11.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+    sim.substrate.entities.remove(observer);
+    sim.substrate.entities.remove(tank3);
+    sim.substrate.entities.remove(tank4);
+    sim.session.set_binary_frame_for_test(530);
+    let v12 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let _ = v12.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+    assert_eq!(
+        memory.destroyed, 1400,
+        "removing enemy unit after losing sight of its cell must not credit death"
+    );
+}
+
+#[test]
+fn smart_macro_superweapon_staging_and_reserve_rules() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[AI]\nBuildRefinery=YAREFN\nBuildWeapons=YAWEAP\nBuildRadar=NAPSIS\nBuildTech=YATECH\n\
+         [Countries]\n0=Russians\n1=Americans\n\
+         [Russians]\nSide=ThirdSide\n[Americans]\nSide=GDI\n\
+         [SuperWeaponTypes]\n0=GeneticMutatorSpecial\n1=PsychicDominatorSpecial\n\
+         [GeneticMutatorSpecial]\nType=GeneticConverter\nRechargeTime=5\n\
+         [PsychicDominatorSpecial]\nType=PsychicDominator\nRechargeTime=10\n\
+         [BuildingTypes]\n0=YACNST\n1=YAPOWR\n2=YAREFN\n3=YAWEAP\n4=NAPSIS\n5=YATECH\n6=YAGNTC\n7=YAPPET\n\
+         [YACNST]\nStrength=1000\nCost=2500\nOwner=Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\n\
+         [YAPOWR]\nStrength=600\nCost=600\nPower=250\nOwner=Russians\nTechLevel=1\n\
+         [YAREFN]\nStrength=900\nCost=1500\nOwner=Russians\nRefinery=yes\nUndeploysInto=SMIN\nTechLevel=1\n\
+         [YAWEAP]\nStrength=1000\nCost=2000\nOwner=Russians\nFactory=UnitType\nTechLevel=1\n\
+         [NAPSIS]\nStrength=600\nCost=1000\nOwner=Russians\nTechLevel=1\n\
+         [YATECH]\nStrength=600\nCost=2000\nOwner=Russians\nTechLevel=1\n\
+         [YAGNTC]\nStrength=800\nCost=2500\nOwner=Russians\nPrerequisite=YATECH\nSuperWeapon=GeneticMutatorSpecial\nTechLevel=1\n\
+         [YAPPET]\nStrength=1000\nCost=5000\nOwner=Russians\nPrerequisite=YATECH\nSuperWeapon=PsychicDominatorSpecial\nTechLevel=1\n\
+         [VehicleTypes]\n0=SMIN\n\
+         [SMIN]\nStrength=1000\nCost=1500\nSpeed=4\nOwner=Russians\nHarvester=yes\nResourceGatherer=yes\nDeploysInto=YAREFN\nTechLevel=1\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 75, 48);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    sim.session.game_options_mut_for_test().super_weapons = true;
+    let owner = sim.interner.get("Russians").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.economy_mut().add_credits(6_000);
+    }
+    sim.spawn_object("YACNST", "Russians", 6, 6, 0, &rules).unwrap();
+    sim.spawn_object("YAREFN", "Russians", 10, 6, 0, &rules).unwrap();
+    sim.spawn_object("YAWEAP", "Russians", 14, 6, 0, &rules).unwrap();
+    sim.spawn_object("NAPSIS", "Russians", 18, 6, 0, &rules).unwrap();
+    sim.spawn_object("YATECH", "Russians", 22, 6, 0, &rules).unwrap();
+
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let yagntc_idx = rules.object("YAGNTC").unwrap().base_plan_type_index;
+    let yappet_idx = rules.object("YAPPET").unwrap().base_plan_type_index;
+    let yapowr_idx = rules.object("YAPOWR").unwrap().base_plan_type_index;
+    let yatech_idx = rules.object("YATECH").unwrap().base_plan_type_index;
+
+    // 1. Tactical superweapons now include GeneticConverter (YAGNTC).
+    assert_eq!(
+        wanted_building(&sim, &rules, &view, false, true, true, true, false, 0),
+        Some(yagntc_idx),
+        "tactical superweapons must select GeneticConverter (YAGNTC)"
+    );
+
+    // 2. Once YAGNTC stands, offensive_superweapons=true selects YAPPET; false returns None.
+    sim.spawn_object("YAGNTC", "Russians", 26, 6, 0, &rules).unwrap();
+    let view_with_gntc = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    assert_eq!(
+        wanted_building(&sim, &rules, &view_with_gntc, false, true, true, true, false, 0),
+        None,
+        "offensive_superweapons=false must not stage YAPPET"
+    );
+    assert_eq!(
+        wanted_building(&sim, &rules, &view_with_gntc, false, true, true, true, true, 0),
+        Some(yappet_idx),
+        "offensive_superweapons=true must stage YAPPET once Battle Lab stands"
+    );
+
+    // 3. plan.reserve under SmartMacro=yes:
+    //    - 0 for superweapons (YAPPET), so War Factories never freeze for $5000.
+    //    - 0 for non-power buildings (YATECH) when war_factories > 0, refineries >= first, army < 4000.
+    //    - non-zero (cost) for power plants (YAPOWR) and when SmartMacro=no.
+    let mut state = CommanderState::default();
+    let smart_tuning = BrainTuning {
+        smart_macro: true,
+        ..BrainTuning::default()
+    };
+    let legacy_tuning = BrainTuning {
+        smart_macro: false,
+        ..BrainTuning::default()
+    };
+
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .ai_production_mut()
+        .set_for_test(0, yappet_idx, true);
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &smart_tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert_eq!(
+        state.plan().reserve,
+        0,
+        "SmartMacro must not reserve 5000 credits for a superweapon"
+    );
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &legacy_tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert_eq!(
+        state.plan().reserve,
+        5000,
+        "SmartMacro=no preserves legacy full-cost reserve"
+    );
+
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .ai_production_mut()
+        .set_for_test(0, yatech_idx, true);
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &smart_tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert_eq!(
+        state.plan().reserve,
+        0,
+        "SmartMacro must not freeze combat production for non-power buildings while army < 4000"
+    );
+
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .ai_production_mut()
+        .set_for_test(0, yapowr_idx, true);
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &smart_tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert_eq!(
+        state.plan().reserve,
+        600,
+        "SmartMacro still reserves credits for power plants even when army < 4000"
+    );
+}
+
+#[test]
+fn siege_pressure_boosts_draining_flier_and_damps_non_building_support() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=ThirdSide\n[Russians]\nSide=Nod\n\
+         [Warheads]\n0=AP\n1=ChaosWH\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [ChaosWH]\nVerses=100%,100%,100%,100%,100%,0%,0%,0%,0%,0%,0%\n\
+         [ShortGun]\nDamage=55\nROF=45\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [DiskLaser]\nDamage=75\nROF=55\nRange=6\nWarhead=AP\nProjectile=SHELL\n\
+         [DiskDrain]\nDamage=1\nROF=50\nRange=2\nWarhead=AP\nProjectile=SHELL\nDrainWeapon=yes\n\
+         [ChaosGas]\nDamage=60\nROF=40\nRange=5\nWarhead=ChaosWH\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [InfantryTypes]\n0=INIT\n\
+         [INIT]\nStrength=125\nCost=150\nSpeed=4\nOwner=Americans\nTechLevel=1\nPrimary=ShortGun\n\
+         [VehicleTypes]\n0=LTNK\n1=DISK\n2=CAOS\n\
+         [LTNK]\nStrength=300\nCost=700\nSpeed=7\nOwner=Americans\nTechLevel=1\nPrimary=ShortGun\n\
+         [DISK]\nStrength=500\nCost=1750\nSpeed=8\nJumpJet=yes\nOwner=Americans\nTechLevel=1\nPrimary=DiskLaser\nSecondary=DiskDrain\n\
+         [CAOS]\nStrength=250\nCost=600\nSpeed=7\nOwner=Americans\nTechLevel=1\nPrimary=ChaosGas\n\
+         [BuildingTypes]\n0=YABRCK\n1=YAWEAP\n2=TESLA\n\
+         [YABRCK]\nStrength=500\nCost=500\nFactory=InfantryType\nOwner=Americans\nTechLevel=1\n\
+         [YAWEAP]\nStrength=1000\nCost=2000\nFactory=UnitType\nOwner=Americans\nTechLevel=1\n\
+         [TESLA]\nStrength=600\nCost=1500\nArmor=steel\nIsBaseDefense=yes\nPrimary=ShortGun\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 79, 48);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Americans").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.economy_mut().add_credits(10_000);
+    }
+    sim.spawn_object("YABRCK", "Americans", 8, 8, 0, &rules).unwrap();
+    sim.spawn_object("YAWEAP", "Americans", 12, 8, 0, &rules).unwrap();
+    for i in 0..4u16 {
+        sim.spawn_object("LTNK", "Americans", 8 + i, 12, 0, &rules).unwrap();
+    }
+
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let disk_id = sim.interner.get("DISK").unwrap();
+    let caos_id = sim.interner.get("CAOS").unwrap();
+    assert!(profiles.get(disk_id).is_some_and(|p| p.drains_buildings && p.rate_vs_buildings() > 0));
+    assert!(profiles.get(caos_id).is_some_and(|p| p.rate_vs_buildings() == 0 && !p.hits_air()));
+
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let factories = production::Factories::of(&view, &profiles, &rules, &sim);
+    let tesla = sim.interner.get("TESLA").unwrap();
+    let tesla_p = profiles.get(tesla).unwrap();
+    let mut enemy_static = model::Force::default();
+    for _ in 0..4 {
+        enemy_static.add(tesla, tesla_p, tesla_p.hp);
+    }
+    let ltnk = sim.interner.get("LTNK").unwrap();
+    let ltnk_p = profiles.get(ltnk).unwrap();
+    let mut enemy_units = model::Force::default();
+    enemy_units.add(ltnk, ltnk_p, ltnk_p.hp);
+    let mut enemy_all = enemy_units.clone();
+    enemy_all.merge(&enemy_static);
+
+    let situation = production::Situation {
+        enemy: enemy_all,
+        enemy_units,
+        enemy_static,
+        land_reach: true,
+        balance: true,
+        siege_pressure: true,
+        ..production::Situation::default()
+    };
+    let tuning = BrainTuning {
+        smart_macro: true,
+        multi_tactics: true,
+        rich_infantry_credits: 3000,
+        ..BrainTuning::default()
+    };
+    let (plan, _) = production::plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning);
+    let disk_idx = rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "DISK").unwrap();
+    let caos_idx = rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "CAOS").unwrap();
+    assert_eq!(
+        plan.unit.first().copied(),
+        Some(disk_idx),
+        "siege_pressure against heavy static defenses must prioritize draining Floating Disc"
+    );
+    let disk_pos = plan.unit.iter().position(|&idx| idx == disk_idx).unwrap();
+    let caos_pos = plan.unit.iter().position(|&idx| idx == caos_idx).unwrap();
+    assert!(
+        disk_pos < caos_pos,
+        "non-building support (CAOS) must rank below siege-breaker DISK under siege_pressure"
+    );
+
+    // RichInfantryCredits bypass under SmartMacro=yes stops once infantry_share >= 45%.
+    // Currently 4x LTNK = 2800. Spawn 20x INIT = 3000 -> infantry_share = 3000/5800 = 51%.
+    for i in 0..20u16 {
+        sim.spawn_object("INIT", "Americans", 10 + (i % 5), 14 + (i / 5), 0, &rules)
+            .unwrap();
+    }
+    let view_inf = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let (plan_smart, _) =
+        production::plan(&sim, &rules, &view_inf, &profiles, &factories, &situation, &tuning);
+    assert!(
+        plan_smart.infantry.is_empty(),
+        "SmartMacro must cap RichInfantryCredits bypass once infantry_share >= 45%"
+    );
+    let legacy_tuning = BrainTuning {
+        smart_macro: false,
+        rich_infantry_credits: 3000,
+        ..BrainTuning::default()
+    };
+    let (plan_legacy, _) = production::plan(
+        &sim,
+        &rules,
+        &view_inf,
+        &profiles,
+        &factories,
+        &situation,
+        &legacy_tuning,
+    );
+    assert!(
+        !plan_legacy.infantry.is_empty(),
+        "SmartMacro=no preserves legacy RichInfantryCredits bypass"
     );
 }

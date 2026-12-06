@@ -372,3 +372,145 @@ fn ra2_chooses_production_on_every_frame() {
     rules.set_ra2_for_test(false);
     assert_eq!(chooser_block_unit_choice(&rules, 1, 2), -1);
 }
+
+#[test]
+fn smart_macro_defers_harvester_behavior_and_isolation() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[General]\nHarvesterUnit=HARV\nHarvestersPerRefinery=2,2,2\n\
+         [IQ]\nHarvester=0\n\
+         [AI]\nBuildRefinery=NAREFN\n\
+         [Countries]\n0=Russians\n1=Americans\n\
+         [Russians]\nSide=Nod\n[Americans]\nSide=GDI\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [120mm]\nDamage=90\nROF=60\nRange=5\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n\
+         [VehicleTypes]\n0=HTNK\n1=HARV\n\
+         [HTNK]\nStrength=400\nCost=900\nSpeed=6\nOwner=Russians\nTechLevel=1\nPrimary=120mm\n\
+         [HARV]\nStrength=600\nCost=1400\nSpeed=4\nOwner=Russians\nTechLevel=1\nHarvester=yes\nResourceGatherer=yes\n\
+         [BuildingTypes]\n0=NAREFN\n1=NAWEAP\n\
+         [NAREFN]\nStrength=900\nCost=2000\nOwner=Russians\nTechLevel=1\nRefinery=yes\n\
+         [NAWEAP]\nStrength=1000\nCost=2000\nOwner=Russians\nTechLevel=1\nFactory=UnitType\n",
+    ))
+    .unwrap();
+
+    let mut sim = rival_arena_with_size(&rules, 71, 48);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    let ref_idx = rules.object("NAREFN").unwrap().base_plan_type_index;
+    let harv_idx = rules
+        .type_array_index(ObjectCategory::Vehicle, "HARV")
+        .unwrap();
+
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.economy_mut().add_credits(2_000);
+        house.ai_production_mut().set_for_test(0, ref_idx, true);
+    }
+    sim.spawn_object("NAREFN", "Russians", 8, 8, 0, &rules).unwrap();
+
+    let defers = |sim: &Simulation| {
+        smart_macro_defers_harvester(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.production,
+            &sim.houses,
+            &rules,
+            owner,
+            harv_idx,
+        )
+    };
+
+    // 0 gatherers: never defer (emergency economy recovery), even with refinery chosen.
+    assert!(
+        !defers(&sim),
+        "must never defer harvester when the house has zero gatherers"
+    );
+
+    // 1 gatherer + chosen refinery (cost 2000) + harvester (1400): defers at 2000, allows at 3400.
+    sim.spawn_object("HARV", "Russians", 12, 8, 0, &rules).unwrap();
+    assert!(
+        defers(&sim),
+        "1 gatherer with chosen refinery and 2000 credits must defer harvester"
+    );
+    sim.houses.get_mut(&owner).unwrap().economy_mut().add_credits(1_400);
+    assert!(
+        !defers(&sim),
+        "1 gatherer with credits covering both chosen refinery and harvester must not defer"
+    );
+
+    // 1 gatherer + commander.wanted_building() == refinery (not yet chosen): still defers.
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.economy_mut().spend_money(1_400);
+        house.ai_production_mut().clear_building_choice();
+        house
+            .vera_commander_mut()
+            .unwrap()
+            .set_wanted_building_for_test(Some(ref_idx));
+    }
+    assert!(
+        defers(&sim),
+        "1 gatherer with wanted_building refinery must defer to prevent refinery/harvester deadlock"
+    );
+
+    // 2 gatherers: wanted_building alone does NOT defer once combat_vehicles >= gatherers,
+    // but combat_vehicles < gatherers DOES defer when cash < 2 * harvester_cost (2800).
+    sim.spawn_object("HARV", "Russians", 14, 8, 0, &rules).unwrap();
+    assert!(
+        defers(&sim),
+        "2 gatherers with 0 combat vehicles and 2000 credits (< 2800) must defer extra harvester"
+    );
+    sim.spawn_object("HTNK", "Russians", 16, 8, 0, &rules).unwrap();
+    sim.spawn_object("HTNK", "Russians", 18, 8, 0, &rules).unwrap();
+    assert!(
+        !defers(&sim),
+        "2 gatherers with 2 combat vehicles must not be deferred solely by wanted_building refinery"
+    );
+
+    // 2 gatherers + Plan::reserve = 1500: defers at 2000 (< 1500 + 1400), allows at 2900.
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .vera_commander_mut()
+        .unwrap()
+        .plan_mut_for_test()
+        .reserve = 1_500;
+    assert!(
+        defers(&sim),
+        "2 gatherers must respect commander Plan::reserve"
+    );
+    sim.houses.get_mut(&owner).unwrap().economy_mut().add_credits(900);
+    assert!(
+        !defers(&sim),
+        "2 gatherers with credits >= reserve + harvester_cost must not defer"
+    );
+
+    // Strict isolation: Original AI never defers, and Normal VERA AI (`plays_commander == false`)
+    // skips the commander filter in `choose`.
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.economy_mut().spend_money(1_500);
+        house.ai_production_mut().set_for_test(0, ref_idx, true);
+        house.play_ai_profile(AiProfile::Original, &rules, 0, 0);
+    }
+    assert!(
+        !defers(&sim),
+        "Original AI must never be deferred by smart_macro_defers_harvester"
+    );
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Normal);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        assert!(
+            !house.plays_commander(),
+            "VERA Normal difficulty does not run the commander"
+        );
+    }
+}

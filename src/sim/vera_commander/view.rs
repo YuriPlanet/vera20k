@@ -677,7 +677,8 @@ impl View {
                 return true;
             }
             // Its cell well in sight and it not seen there: a building is
-            // gone. Keep a missing mobile unit as a last sighting.
+            // gone. Keep a missing mobile unit as a last sighting unless we
+            // witnessed its death or captured it.
             let in_sight = own.iter().any(|source| {
                 let reach = profiles.get(source.type_id).map_or(1, |p| p.sight).min(5);
                 distance_sq(source.cell, object.cell) <= reach * reach
@@ -685,26 +686,65 @@ impl View {
             if object.building {
                 if in_sight {
                     forgotten.push((object.type_id, object.cell));
-                    *destroyed += cost(object.type_id);
-                    destroyed_at.push(object.cell);
+                    let packed_up_miner = profiles
+                        .get(object.type_id)
+                        .is_some_and(|profile| profile.mobile_refinery)
+                        && self.seen.iter().any(|seen| {
+                            seen.kind == Kind::Harvester && distance_sq(seen.cell, object.cell) <= 36
+                        });
+                    if !packed_up_miner {
+                        *destroyed += cost(object.type_id);
+                        destroyed_at.push(object.cell);
+                    }
                 }
                 return !in_sight;
             }
-            // A missing unit may have moved or cloaked. Only credit a death
-            // when the house can actually see the dying object at its cell.
-            let witnessed_death = in_sight
-                && sim.substrate.entities.get(id).is_some_and(|entity| {
-                    !entity.is_alive()
-                        && !entity.in_limbo()
-                        && (entity.position.rx(), entity.position.ry()) == object.cell
-                });
-            if witnessed_death {
-                *destroyed += cost(object.type_id);
-                *destroyed_units += cost(object.type_id);
-                destroyed_at.push(object.cell);
+            let sees_cell = self.sight.sees(object.cell);
+            let witnessed_removal = match sim.substrate.entities.get(id) {
+                Some(entity) => {
+                    if !entity.is_alive() && !entity.in_limbo() {
+                        let death_cell = (entity.position.rx(), entity.position.ry());
+                        self.sight.sees(death_cell)
+                    } else if entity.is_alive()
+                        && (entity.owner() == self.owner
+                            || (sim
+                                .house_alliances
+                                .is_allied(&sim.interner, self.owner, entity.owner())
+                                && self
+                                    .sight
+                                    .sees((entity.position.rx(), entity.position.ry()))))
+                    {
+                        // Mind-controlled or captured into our own/allied force:
+                        // no longer an enemy unit.
+                        true
+                    } else {
+                        false
+                    }
+                }
+                // Dead entities are removed from `substrate.entities` on uninit
+                // between 30-frame commander thinks. Only credit the kill when
+                // we saw the unit recently and still have active un-gapped sight
+                // of its last cell (never peeking at deaths in the fog).
+                None => !object.lost && frame.saturating_sub(object.seen) <= 90 && sees_cell,
+            };
+            if witnessed_removal {
+                let deployed_miner = profiles
+                    .get(object.type_id)
+                    .is_some_and(|profile| profile.kind == Kind::Harvester)
+                    && self.seen.iter().any(|seen| {
+                        profiles
+                            .get(seen.type_id)
+                            .is_some_and(|profile| profile.mobile_refinery)
+                            && distance_sq(seen.cell, object.cell) <= 36
+                    });
+                if !deployed_miner {
+                    *destroyed += cost(object.type_id);
+                    *destroyed_units += cost(object.type_id);
+                    destroyed_at.push(object.cell);
+                }
                 return false;
             }
-            if in_sight {
+            if sees_cell {
                 object.lost = true;
             }
             frame.saturating_sub(object.seen) <= memory_frames.max(0) as u32
