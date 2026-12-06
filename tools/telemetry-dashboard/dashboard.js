@@ -273,6 +273,9 @@ function updateHeader(snapshot) {
     }
     updateStartButton(session ? session.held : null);
     updatePauseButton(session ? session.held : null, session ? session.paused : null);
+    // The file follows the match: a paused match is one still frame, and the
+    // recording has nothing to show until it runs again.
+    followMatchPause(session?.paused === true);
     updateScreenMeta();
     const meta = document.getElementById("session-meta");
     if (meta)
@@ -2586,6 +2589,8 @@ function startRecording(sink) {
     }
     recordSink = sink;
     recordNotice = "";
+    recordPausedMs = 0;
+    recordPausedAt = 0;
     recorder.ondataavailable = (event) => {
         if (event.data.size > 0)
             recordSink?.write(event.data);
@@ -2613,6 +2618,32 @@ function startRecording(sink) {
 let recordArmed = false;
 /** Why the current file is smaller than asked for, shown on the button. */
 let recordNotice = "";
+/** Time the file has spent paused with the match, so its clock counts the
+ *  match's own time rather than the wall clock. */
+let recordPausedMs = 0;
+/** When the file was paused, `0` while it is not. */
+let recordPausedAt = 0;
+/** Couple the file to the match's own pause: a paused match is a frozen
+ *  picture, and filming it would spend minutes of bitrate on one still frame.
+ *  The container simply skips the span, so the file's timeline is the match's
+ *  timeline. */
+function followMatchPause(paused) {
+    if (!recorder)
+        return;
+    if (paused && recorder.state === "recording") {
+        recorder.pause();
+        recordPausedAt = Date.now();
+        updateRecordUi();
+        return;
+    }
+    if (!paused && recorder.state === "paused") {
+        if (recordPausedAt !== 0)
+            recordPausedMs += Date.now() - recordPausedAt;
+        recordPausedAt = 0;
+        recorder.resume();
+        updateRecordUi();
+    }
+}
 function stopRecording() {
     if (recorder && recorder.state !== "inactive")
         recorder.stop();
@@ -2729,14 +2760,18 @@ function updateRecordUi() {
         button.title = recordNotice || t("screen.recordHint");
         return;
     }
-    const seconds = Math.floor((Date.now() - recordStartedAt) / 1000);
+    const pausedNow = recordPausedAt !== 0 ? Date.now() - recordPausedAt : 0;
+    const seconds = Math.floor((Date.now() - recordStartedAt - recordPausedMs - pausedNow) / 1000);
     const mm = String(Math.floor(seconds / 60)).padStart(2, "0");
     const ss = String(seconds % 60).padStart(2, "0");
-    button.textContent = t("screen.recording", { time: `${mm}:${ss}` });
+    button.textContent = t(recordPausedAt !== 0 ? "screen.recordingPaused" : "screen.recording", {
+        time: `${mm}:${ss}`,
+    });
     // Where the bytes are going, and how many so far: the difference between a
     // file that grows on disk and a tab that is filling with video.
     const size = formatBytes(recordSink?.bytes ?? 0);
-    button.title = t(recordSink?.toDisk ? "screen.toDisk" : "screen.toMemory", { size });
+    const place = recordSink?.toDisk ? "screen.toDisk" : "screen.toMemory";
+    button.title = t(place, { size });
 }
 /** Bytes as `840 MB`, the way a file manager writes them. */
 function formatBytes(bytes) {
