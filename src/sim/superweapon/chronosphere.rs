@@ -36,6 +36,14 @@
 //! RESIDUALS:
 //! - An off-map cell of either block reads the shared dummy cell's
 //!   coordinates natively; VERA reads the requested cell's.
+//! - VERA deviation from gamemd (#5751): case 4 never tests the playfield,
+//!   so natively a Foot whose destination lies past the map edge lands in
+//!   the margin, where the Teleport's arrival (`0x00719A99`) clears
+//!   IsInPlayfield: no selection, auto-targeting or sight until it drives
+//!   back in. VERA shifts the destination block inward by the smallest
+//!   shift that keeps every warped Foot in the playfield
+//!   (`shift_target_into_playfield`), and moves single Foots inward when
+//!   no shift fits (`clamp_unit_cell_into_playfield`).
 //!
 //! The other warp-latch writers, Foot4DF7F0 and Infantry522FE0, share the
 //! same Teleport state through `Simulation::foot_chrono_warp_to`; House
