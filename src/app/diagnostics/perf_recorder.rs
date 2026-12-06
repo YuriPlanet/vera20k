@@ -459,7 +459,17 @@ mod tests {
             sim_particles: with_sim.then_some(Duration::from_micros(500)),
             sim,
             render: None,
-            render_stats: RenderPerfStats::default(),
+            render_stats: RenderPerfStats {
+                render_particles: Duration::from_micros(750),
+                particles_drawn: 340,
+                translucent_particles_drawn: 320,
+                render_passes: 14,
+                render_submissions: 1,
+                packed_stages: 1,
+                packed_waves: 3,
+                packed_passes: 6,
+                packed_pieces: 320,
+            },
             path: None,
             gpu_ms: Some(3.25),
         }
@@ -483,10 +493,21 @@ mod tests {
             "40.000",
             "SIM total from the snapshot"
         );
+        let particle_base = 5 + PHASE_KEYS.len() + 1 + RENDER_PHASE_KEYS.len();
+        assert_eq!(
+            &cells[particle_base..particle_base + 12],
+            [
+                "12", "340", "0.500", "0.750", "340", "320", "14", "1", "1", "3", "6", "320"
+            ],
+            "particle and packed-pass cells match recorded counters"
+        );
         let without = recorder.row(perf_row(false));
         let cells: Vec<&str> = without.trim_end().split(',').collect();
         assert_eq!(cells[5], "", "no snapshot leaves SIM cells blank");
         assert_eq!(cells[5 + PHASE_KEYS.len()], "", "and no SIM total");
+        assert_eq!(cells[particle_base], "0", "no SIM particle systems");
+        assert_eq!(cells[particle_base + 1], "0", "no SIM particles");
+        assert_eq!(cells[particle_base + 2], "", "blank sim_particles_ms");
         // Both rows keep the base columns and the GPU value.
         assert_eq!(cells[0], "7");
         assert_eq!(cells[3], "100", "objects");

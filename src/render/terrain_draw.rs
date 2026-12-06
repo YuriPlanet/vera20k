@@ -1932,10 +1932,12 @@ fn piece_scissor(
     tactical: [u32; 4],
 ) -> Option<[u32; 4]> {
     // Include the same half-screen-pixel zoom padding as the SHP vertex path.
-    // Zoomed in (`docs/en/zoom-one-pass.md`), the blitters snap each vertex to a
-    // world pixel, `floor(pos - camera_pos + 0.5) * zoom`, up to half a world
-    // pixel (`zoom / 2` target pixels) outside the unsnapped edge.
-    let pad = if (camera.zoom - 1.0).abs() >= 0.001 {
+    // Zoomed (`camera.zoom != 1.0`, `docs/en/zoom-one-pass.md`), the blitters
+    // snap each vertex to a world pixel plus `ZOOM_BLOCK_SHIFT`, up to half a
+    // world pixel (`zoom / 2` target pixels) outside the unsnapped edge. Match
+    // `world_block_corner`'s exact `!= 1.0` switch so zooms near 1.0 never
+    // escape the conservative footprint.
+    let pad = if camera.zoom != 1.0 {
         0.5 * camera.zoom.max(1.0)
     } else {
         0.0

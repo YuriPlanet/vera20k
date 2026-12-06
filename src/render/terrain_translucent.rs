@@ -122,8 +122,14 @@ fn instance_replayable(
 ) -> bool {
     let whole = |value: f32| value.is_finite() && value.fract() == 0.0;
     if !instance.position.into_iter().all(whole)
-        || !instance.size.into_iter().all(|v| whole(v) && v >= 1.0)
+        || !instance
+            .size
+            .into_iter()
+            .all(|v| whole(v) && (1.0..=16_384.0).contains(&v))
     {
+        return false;
+    }
+    if !(0..2).all(|axis| (instance.position[axis] - camera.camera_pos[axis]).abs() <= 16_384.0) {
         return false;
     }
     let snapped_span_exact = (0..2).all(|axis| {
@@ -135,11 +141,14 @@ fn instance_replayable(
     if !snapped_span_exact {
         return false;
     }
+    // Keep UV drift strictly below the `1 / (64 * zoom)` pixel-centre margin
+    // guaranteed by `ZOOM_BLOCK_SHIFT`.
+    let tol = 1.0 / (128.0 * camera.zoom.max(1.0));
     let size = [page.width as f32, page.height as f32];
     (0..2).all(|axis| {
         let origin = instance.uv_origin[axis] * size[axis];
-        (instance.uv_size[axis] * size[axis] - instance.size[axis]).abs() < 1.0 / 64.0
-            && (origin - origin.round()).abs() < 1.0 / 64.0
+        (instance.uv_size[axis] * size[axis] - instance.size[axis]).abs() < tol
+            && (origin - origin.round()).abs() < tol
     })
 }
 
@@ -580,19 +589,21 @@ impl TerrainDrawRenderer {
         let size = self.targets.as_ref().map_or([0, 0], |t| {
             [t.source_color.width(), t.source_color.height()]
         });
-        let mut batches = std::mem::take(&mut self.translucent.batches);
-        batches.begin_span(size);
         let camera = self.camera;
-        let camera_ok = camera_supports_replay(&camera);
+        let max_w = size[0].min(camera.screen_size[0].max(0.0) as u32);
+        let max_h = size[1].min(camera.screen_size[1].max(0.0) as u32);
         let scissor = [
-            tactical[0].min(size[0]),
-            tactical[1].min(size[1]),
-            tactical[2].min(size[0].saturating_sub(tactical[0])),
-            tactical[3].min(size[1].saturating_sub(tactical[1])),
+            tactical[0].min(max_w),
+            tactical[1].min(max_h),
+            tactical[2].min(max_w.saturating_sub(tactical[0])),
+            tactical[3].min(max_h.saturating_sub(tactical[1])),
         ];
         if scissor[2] == 0 || scissor[3] == 0 {
             return (TerrainBatchStats::default(), None);
         }
+        let mut batches = std::mem::take(&mut self.translucent.batches);
+        batches.begin_span(size);
+        let camera_ok = camera_supports_replay(&camera);
         let mut stats = TerrainBatchStats::default();
         let mut tail: Option<LiveTail> = None;
 
@@ -1055,5 +1066,94 @@ mod tests {
         let per_wave = (MAX_REPLAY as usize + 1).min(WINDOW);
         assert_eq!(batches.wave_count, 20_000usize.div_ceil(per_wave));
         assert!(batches.tile_dependencies <= 160_000);
+    }
+
+    /// Mixed replayable and non-replayable draws preserve exact causality: a
+    /// non-replayable draw may replay an earlier replayable draw in the same
+    /// wave, but any later overlapping draw must move to the next wave and
+    /// never set the non-replayable draw's bit in `earlier`.
+    #[test]
+    fn non_replayable_draws_fence_later_overlaps_to_next_wave() {
+        let mut batches = TranslucentBatches::default();
+        batches.begin_span([128, 128]);
+        assert!(batches.push(cmd(0, 1), [10, 10, 24, 24], true));
+        assert!(batches.push(cmd(1, 1), [14, 14, 24, 24], false));
+        assert!(batches.push(cmd(2, 1), [16, 16, 24, 24], true));
+        assert_eq!(batches.commands[0].wave, 0);
+        assert_eq!(batches.commands[1].wave, 0);
+        assert_eq!(batches.commands[1].earlier, 1u128);
+        assert_eq!(batches.commands[2].wave, 1);
+        assert_eq!(batches.commands[2].earlier, 0u128);
+    }
+
+    /// Out-of-bounds, zero-size and >65535 rects are rejected cleanly, and >128
+    /// disjoint rects in one tile safely advance `forgotten_end` without panic.
+    #[test]
+    fn bounds_validation_and_tile_forgetting_behave_safely() {
+        let mut batches = TranslucentBatches::default();
+        batches.begin_span([128, 128]);
+        assert!(!batches.push(cmd(0, 1), [0, 0, 0, 8], true));
+        assert!(!batches.push(cmd(1, 1), [0, 0, 8, 0], true));
+        assert!(!batches.push(cmd(2, 1), [120, 0, 16, 8], true));
+        assert!(!batches.push(cmd(3, 1), [u32::MAX, 0, 2, 2], true));
+        assert_eq!(batches.commands.len(), 0);
+
+        // 160 disjoint 1x1 rects inside tile (0,0) exceed TILE_LIST (128).
+        for i in 0..160u32 {
+            let x = i % 32;
+            let y = i / 32;
+            assert!(batches.push(cmd(i, 1), [x, y, 1, 1], true));
+        }
+        assert!(batches.wave_count >= 2);
+        // Every rect was scheduled exactly once.
+        assert_eq!(batches.commands.len(), 160);
+    }
+
+    #[test]
+    fn eligibility_and_camera_replay_guards_reject_exotic_inputs() {
+        use crate::render::draw_state::DrawState;
+
+        let mut inst = SpriteInstance::default();
+        inst.draw_state = DrawState::from_native_selector(0, 4);
+        assert!(translucent_shp_eligible(&inst, RenderZPolicy::ReadOnly));
+        assert!(translucent_shp_eligible(&inst, RenderZPolicy::None));
+        assert!(!translucent_shp_eligible(&inst, RenderZPolicy::ReadWrite));
+        assert!(!translucent_shp_eligible(
+            &inst,
+            RenderZPolicy::AlphaReadWrite
+        ));
+        // Warp bit (8) stays on PackedAlone.
+        inst.draw_state = DrawState::from_native_selector(0, 4 | 8);
+        assert!(!translucent_shp_eligible(&inst, RenderZPolicy::ReadOnly));
+        // Z-shape / unit-composite gradient bits stay on Packed.
+        inst.draw_state = DrawState::from_native_selector(0, 4);
+        inst.z_gradient = 0x100;
+        assert!(!translucent_shp_eligible(&inst, RenderZPolicy::ReadOnly));
+        inst.z_gradient = 0x1000;
+        assert!(!translucent_shp_eligible(&inst, RenderZPolicy::ReadOnly));
+        // Raw-frame bit (0x400) is plain and eligible.
+        inst.z_gradient = 0x400;
+        assert!(translucent_shp_eligible(&inst, RenderZPolicy::ReadOnly));
+
+        let mut cam = CameraUniform {
+            screen_size: [1024.0, 768.0],
+            camera_pos: [0.0, 0.0],
+            zoom: 1.0,
+            world_origin_y: 0.0,
+            world_height: 1.0,
+            _pad: 0.0,
+            native_z_origin_y: 0.0,
+            native_z_pan: 0.0,
+        };
+        assert!(camera_supports_replay(&cam));
+        cam.zoom = 1.5;
+        assert!(camera_supports_replay(&cam));
+        cam.zoom = 0.9991;
+        assert!(!camera_supports_replay(&cam));
+        cam.zoom = 2.0f32.powf(0.25);
+        assert!(!camera_supports_replay(&cam));
+        cam.zoom = 1.0;
+        cam.camera_pos = [f32::NAN, 0.0];
+        assert!(!camera_supports_replay(&cam));
     }
 }

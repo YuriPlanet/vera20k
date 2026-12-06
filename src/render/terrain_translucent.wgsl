@@ -120,6 +120,14 @@ fn blend_packed_word(source: u32, destination: u32, selector_bits: u32) -> u32 {
     return select(s + d * 3u, s * 3u + d, selector == 2u) & 0xffffu;
 }
 
+fn in_packed_rect(p: vec2u, rect_packed: vec2u) -> bool {
+    let rx = rect_packed.x & 0xffffu;
+    let ry = rect_packed.x >> 16u;
+    let rw = rect_packed.y & 0xffffu;
+    let rh = rect_packed.y >> 16u;
+    return p.x >= rx && p.y >= ry && p.x < rx + rw && p.y < ry + rh;
+}
+
 fn apply_replayed(
     rec: TranslucentRecord,
     position: vec2f,
@@ -127,12 +135,7 @@ fn apply_replayed(
     a: u32,
     dst: u32,
 ) -> u32 {
-    let p = vec2u(position);
-    let rx = rec.rect_packed.x & 0xffffu;
-    let ry = rec.rect_packed.x >> 16u;
-    let rw = rec.rect_packed.y & 0xffffu;
-    let rh = rec.rect_packed.y >> 16u;
-    if p.x < rx || p.y < ry || p.x >= rx + rw || p.y >= ry + rh {
+    if !in_packed_rect(vec2u(position), rec.rect_packed) {
         return dst;
     }
     let p0 = world_block_corner(rec.quad.xy - camera.camera_pos);
@@ -212,14 +215,15 @@ fn translucent_finish(
     return vec4f(retail_linear(word), 1.0);
 }
 
-// Keep both discards at top level of the fragment entry point: nesting the
-// depth discard inside `if reads_depth { ... }` miscompiles under Naga/Metal
+// Keep all discards at top level of the fragment entry point: nesting a
+// discard inside `if reads_depth { ... }` miscompiles under Naga/Metal
 // (writing zero alpha instead of discarding) and also hits FXC discard limits.
 @fragment
 fn fs_translucent(input: TranslucentVertexOutput) -> @location(0) vec4f {
+    let rec = records[input.slot];
+    if !in_packed_rect(vec2u(input.position.xy), rec.rect_packed) { discard; }
     let index = textureLoad(source_indices, source_texel(input.uv), 0).r;
     if index == 0u { discard; }
-    let rec = records[input.slot];
     let p = vec2i(input.position.xy);
     let old_z = decoded_native_z(textureLoad(old_depth, p, 0).r);
     let candidate = translucent_z(
