@@ -379,4 +379,66 @@ mod tests {
             AnimPlan::UpdateRuntime(ref rt) if rt.current_frame == 3
         ));
     }
+
+    #[test]
+    fn loop_damage_and_middle_anim_classify_pure_vs_deferred() {
+        let rules_ini = clear_ground_ini("[Animations]\n0=LOOP\n1=HURT\n2=MID\n");
+        let art_ini = IniFile::from_str(
+            "[LOOP]\nRate=900\nStart=0\nEnd=2\nLoopStart=0\nLoopEnd=2\nLoopCount=3\n\
+             [HURT]\nRate=900\nStart=0\nEnd=4\nDamage=10\n\
+             [MID]\nRate=900\nStart=0\nEnd=4\nMiddleFrame=2\nNext=LOOP\n",
+        );
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini)
+            .expect("parse anim rules");
+        let mut art = ArtRegistry::from_ini(&art_ini);
+        art.bind_anim_frame_count_for_test("LOOP", 3);
+        art.bind_anim_frame_count_for_test("HURT", 5);
+        art.bind_anim_frame_count_for_test("MID", 5);
+        rules.install_art_fixture(art);
+
+        let mut sim = rival_arena(&rules, 0x83);
+        let looping = spawn_anim(&mut sim, &rules, "LOOP", 0);
+        let hurt = spawn_anim(&mut sim, &rules, "HURT", 0);
+        let mid = spawn_anim(&mut sim, &rules, "MID", 0);
+        if let Some(a) = sim.substrate.anims.get_mut(looping) {
+            a.runtime.first_ai_guard = false;
+            a.runtime.rate_reload = 1;
+            a.runtime.frame_timer.start(0, 0);
+            a.runtime.current_frame = 2;
+            a.effective_end = 2;
+            a.runtime.loop_remaining = 3;
+        }
+        if let Some(a) = sim.substrate.anims.get_mut(hurt) {
+            a.runtime.first_ai_guard = false;
+            a.runtime.rate_reload = 1;
+            a.runtime.frame_timer.start(0, 0);
+            a.runtime.current_frame = 1;
+            a.effective_end = 4;
+        }
+        if let Some(a) = sim.substrate.anims.get_mut(mid) {
+            a.runtime.first_ai_guard = false;
+            a.runtime.rate_reload = 1;
+            a.runtime.frame_timer.start(0, 0);
+            a.runtime.current_frame = 1;
+            a.effective_end = 4;
+        }
+
+        let plans = {
+            let view = ParallelAnimView {
+                anims: &sim.substrate.anims,
+                pending_delete: &sim.substrate.pending_delete,
+                interner: &sim.interner,
+                rules: &rules,
+                binary_frame: 1,
+                has_overlay_registry: false,
+            };
+            compute_anim_batch(&view, &[looping, hurt, mid])
+        };
+        assert!(matches!(
+            plans[0],
+            AnimPlan::UpdateRuntime(ref rt) if rt.current_frame == 0 && rt.loop_remaining == 2
+        ));
+        assert_eq!(plans[1], AnimPlan::Deferred);
+        assert_eq!(plans[2], AnimPlan::Deferred);
+    }
 }

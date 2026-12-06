@@ -1995,8 +1995,9 @@ impl Simulation {
                                 || self.substrate.entities.owner_changes() != owner_changes_before
                                 || outcome.bridge_state_changed
                                 || (house_heal_due
-                                    && self.substrate.occupancy.building_entries()
-                                        != building_entries_before);
+                                    && (self.substrate.occupancy.building_entries()
+                                        != building_entries_before
+                                        || outcome.destroyed_structure));
                             if let Some(candidate) = super::parallel_ai::try_commit_pure_steady_foot(
                                 &mut self.substrate.entities,
                                 &self.bombs,

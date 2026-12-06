@@ -49,8 +49,8 @@ use crate::sim::movement::ground_pose::{
     position_world_coord, query_object_cell, terrain_projection_differs,
 };
 use crate::sim::movement::infantry_action::{
-    DO_CRAWL, DO_FLY, DO_HOVER, DO_PARADROP, DO_SWIM, DO_WALK, doing_owns_sequence,
-    in_death_sequence, is_prone, uses_jumpjet_locomotor,
+    DO_CRAWL, DO_FLY, DO_HOVER, DO_PARADROP, DO_SWIM, DO_WALK, PANIC_FEAR_THRESHOLD,
+    doing_owns_sequence, in_death_sequence, is_prone, uses_jumpjet_locomotor,
 };
 use crate::sim::movement::locomotor_owner::piggyback_end_admitted;
 use crate::sim::movement::motion_query::{is_moving, is_really_moving_now};
@@ -756,9 +756,11 @@ fn compute_pure_infantry(
             } else {
                 DO_WALK
             };
-            // `apply_infantry_do_action` is guaranteed a no-op when `requested == doing`
-            // and neither slave-full Walk->Carry nor AmphibiousDestroyer water checks apply.
+            // `apply_infantry_do_action` is guaranteed a no-op when `requested == doing`,
+            // fear will not remap `DO_WALK -> DO_PANIC`, and neither slave-full Walk->Carry
+            // nor AmphibiousDestroyer water checks apply.
             if requested != doing
+                || (requested == DO_WALK && next_fear >= PANIC_FEAR_THRESHOLD)
                 || (requested == DO_WALK && entity.seldom.slave.owner().is_some())
                 || obj.movement_zone == MovementZone::AmphibiousDestroyer
             {
@@ -1237,6 +1239,134 @@ mod tests {
                 .unwrap()
                 .fear_level(),
             29
+        );
+    }
+
+    #[test]
+    fn fearful_infantry_panic_remap_prone_transitions_and_fraidycat_classify_accurately() {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[InfantryTypes]\n0=E1\n1=CIV\n2=BRUTE\n\
+             [E1]\nStrength=125\nArmor=none\nSpeed=4\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
+             [CIV]\nStrength=50\nArmor=none\nSpeed=4\nFraidycat=yes\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
+             [BRUTE]\nStrength=300\nArmor=none\nSpeed=4\nFearless=yes\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n",
+        ))
+        .expect("parse fear rules");
+        let mut sim = rival_arena(&rules, 0x48);
+        let prone_stay = sim
+            .spawn_object("E1", "Russians", 8, 8, 0, &rules)
+            .expect("prone staying prone");
+        let prone_up = sim
+            .spawn_object("E1", "Russians", 9, 8, 0, &rules)
+            .expect("prone standing up");
+        let fraidy = sim
+            .spawn_object("CIV", "Russians", 10, 8, 0, &rules)
+            .expect("fraidycat");
+        let fearless = sim
+            .spawn_object("BRUTE", "Russians", 11, 8, 0, &rules)
+            .expect("fearless");
+        let human_panic = sim
+            .spawn_object("E1", "Americans", 12, 8, 0, &rules)
+            .expect("human walking panic");
+        let human_walk_under = sim
+            .spawn_object("E1", "Americans", 13, 8, 0, &rules)
+            .expect("human walking under panic threshold");
+
+        // Prone with fear 60 -> 59 >= PRONE_THRESHOLD: stays prone, pure decrement.
+        if let Some(e) = sim.substrate.entities.get_mut(prone_stay) {
+            e.mission_leaf.set_infantry_doing_verified(2).unwrap();
+            e.set_native_stage_value(-1);
+            let inf = e.infantry.as_mut().unwrap();
+            inf.set_is_prone_for_test(true);
+            inf.set_fear_level_for_test(60);
+        }
+        // Prone with fear 50 -> 49 < PRONE_THRESHOLD: DO_GET_UP -> Deferred.
+        if let Some(e) = sim.substrate.entities.get_mut(prone_up) {
+            e.mission_leaf.set_infantry_doing_verified(2).unwrap();
+            e.set_native_stage_value(-1);
+            let inf = e.infantry.as_mut().unwrap();
+            inf.set_is_prone_for_test(true);
+            inf.set_fear_level_for_test(50);
+        }
+        // Fraidycat with fear > 0: always Deferred.
+        if let Some(e) = sim.substrate.entities.get_mut(fraidy) {
+            e.mission_leaf.set_infantry_doing_verified(0).unwrap();
+            e.set_native_stage_value(-1);
+            e.infantry.as_mut().unwrap().set_fear_level_for_test(30);
+        }
+        // Fearless with fear 30: does not decay (decrement_fear = false), runs pure.
+        if let Some(e) = sim.substrate.entities.get_mut(fearless) {
+            e.mission_leaf.set_infantry_doing_verified(0).unwrap();
+            e.set_native_stage_value(-1);
+            e.infantry.as_mut().unwrap().set_fear_level_for_test(30);
+        }
+        // Standing human walking infantry with fear 201 -> 200 >= PANIC_FEAR_THRESHOLD:
+        // must Defer so `infantry_do_action` remaps `DO_WALK -> DO_PANIC`.
+        for (id, fear) in [(human_panic, 201), (human_walk_under, 199)] {
+            if let Some(e) = sim.substrate.entities.get_mut(id) {
+                e.mission_leaf.set_infantry_doing_verified(DO_WALK).unwrap();
+                e.set_native_stage_value(-1);
+                e.navigation
+                    .set_nav_com_for_test(Some(NavTargetRef::Cell { rx: 16, ry: 8 }));
+                if let Some(loco) = e.locomotor.as_mut() {
+                    loco.set_step_head_for_test(Some(crate::sim::components::DriveCoord::cell(
+                        14, 8, 0,
+                    )));
+                    loco.begin_walk_motion();
+                }
+                e.infantry.as_mut().unwrap().set_fear_level_for_test(fear);
+            }
+        }
+
+        let make_cand = |sim: &Simulation, id: u64| MoveCandidate {
+            id,
+            slot: sim.substrate.entities.get_in_hot_slot(id).unwrap().0,
+            entered_quiet: false,
+            body_frame_before_process: Some(0),
+        };
+        let candidates = [
+            make_cand(&sim, prone_stay),
+            make_cand(&sim, prone_up),
+            make_cand(&sim, fraidy),
+            make_cand(&sim, fearless),
+            make_cand(&sim, human_panic),
+            make_cand(&sim, human_walk_under),
+        ];
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let custom_sounds = BTreeMap::new();
+        let planning = PlanningState::default();
+        let plans = {
+            let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, false);
+            compute_post_turn_batch(&view, &candidates, &[true; 6])
+        };
+        assert_eq!(
+            plans[0],
+            PostTurnPlan::PureInfantry {
+                slot: candidates[0].slot,
+                decrement_fear: true,
+                sleep: None,
+            }
+        );
+        assert_eq!(plans[1], PostTurnPlan::Deferred);
+        assert_eq!(plans[2], PostTurnPlan::Deferred);
+        assert_eq!(
+            plans[3],
+            PostTurnPlan::PureInfantry {
+                slot: candidates[3].slot,
+                decrement_fear: false,
+                sleep: None,
+            }
+        );
+        assert_eq!(plans[4], PostTurnPlan::Deferred);
+        assert_eq!(
+            plans[5],
+            PostTurnPlan::PureInfantry {
+                slot: candidates[5].slot,
+                decrement_fear: true,
+                sleep: None,
+            }
         );
     }
 

@@ -2197,6 +2197,13 @@ impl ProjectileStore {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_awaiting_anim_for_test(&mut self, id: u64, awaiting: bool) {
+        if let Some(projectile) = self.get_mut(id) {
+            projectile.awaiting_anim = awaiting;
+        }
+    }
+
     /// Bullet `+0x114` as `BulletClass::Construct` leaves it.
     pub(crate) fn set_firer_house(&mut self, id: u64, house: Option<InternedId>) {
         if let Some(projectile) = self.get_mut(id) {

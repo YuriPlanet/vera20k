@@ -239,16 +239,19 @@ impl Simulation {
     /// Otherwise the move target falls back to the mission target. Stock
     /// actions outside `0..=0x40` do nothing; a game Ares plays in also
     /// admits68.
+    /// Returns `true` when the script step destroyed the team or ran an action
+    /// outside the pure-order allowlist so [`super::parallel_team::TeamPassPrep`]
+    /// invalidates its precomputed centers and recruit buckets.
     pub(super) fn team_step_script(
         &mut self,
         team_id: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) {
+    ) -> bool {
         let vm = &mut *self.team_script_vm;
         let Some(team) = vm.teams.get_mut(&team_id) else {
-            return;
+            return false;
         };
         let mut first = false;
         if team.advance_pending {
@@ -289,7 +292,7 @@ impl Simulation {
                     rules,
                 );
                 self.apply_call_follow_ups(rules, frame_effects);
-                return;
+                return true;
             }
             team_assign_mission_target(
                 self.playfield_bounds(),
@@ -349,7 +352,7 @@ impl Simulation {
         }
         let vm = &self.team_script_vm;
         let Some(team) = vm.teams.get(&team_id) else {
-            return;
+            return false;
         };
         let action = script_action_at(vm.scripts.get(&team.script_id), team.cursor).unwrap_or(
             TeamScriptAction {
@@ -358,9 +361,13 @@ impl Simulation {
             },
         );
         if action.action_id as u32 > 0x40 && !(rules.ares() && action.action_id == 68) {
-            return;
+            return false;
         }
         self.team_run_action(team_id, action, first, rules, registry, frame_effects);
+        !matches!(
+            action.action_id,
+            0 | 1 | 2 | 3 | 4 | 5 | 6 | 10 | 16 | 22 | 46 | 47 | 48 | 53 | 54 | 58 | 59
+        )
     }
 
     /// The jump table's cases.

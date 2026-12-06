@@ -540,6 +540,7 @@ impl Simulation {
         // `0x006E917B`: a changed membership is recounted; an emptied team
         // that has been full is destroyed there.
         if team.altered && !self.team_recalc(team_id, rules, registry, frame_effects) {
+            prep.invalidate();
             return;
         }
         let Some(team) = self.team_script_vm.teams.get(&team_id) else {
@@ -547,6 +548,7 @@ impl Simulation {
         };
         if team.formed && team.under_strength {
             self.team_under_strength_retreat(team_id, rules, registry, frame_effects);
+            prep.invalidate();
         }
         let vm = &mut self.team_script_vm;
         let Some(team) = vm.teams.get_mut(&team_id) else {
@@ -640,6 +642,7 @@ impl Simulation {
                 rules,
             );
             self.apply_call_follow_ups(rules, frame_effects);
+            prep.invalidate();
             return;
         }
         // The head member's warp-in (`vt+0x1D8`, Techno `+0x271`).
@@ -659,7 +662,9 @@ impl Simulation {
             }
             return;
         }
-        self.team_step_script(team_id, rules, registry, frame_effects);
+        if self.team_step_script(team_id, rules, registry, frame_effects) {
+            prep.invalidate();
+        }
     }
 }
 
@@ -707,7 +712,7 @@ impl Simulation {
                 return;
             };
             if super::membership::entry_short(entry.count, team.slot_counts[slot]) {
-                team_recruit(
+                let recruited = team_recruit(
                     self.playfield_bounds(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
@@ -734,6 +739,20 @@ impl Simulation {
                     rules,
                 );
                 self.apply_call_follow_ups(rules, frame_effects);
+                // Read the member's post-`TeamJoin` `object_group` AFTER
+                // `apply_call_follow_ups` finishes any stolen-member transfer.
+                if let Some(winner) = recruited {
+                    if let Some(new_group) = self
+                        .substrate
+                        .entities
+                        .get(winner)
+                        .map(GameEntity::object_group)
+                    {
+                        prep.note_recruited(winner, new_group);
+                    } else {
+                        prep.invalidate();
+                    }
+                }
             }
             slot += 1;
         }

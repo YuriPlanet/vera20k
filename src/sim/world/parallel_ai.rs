@@ -342,10 +342,11 @@ pub(super) fn try_commit_pure_steady_foot(
     advance_stage: bool,
     body_frame_before_process: Option<u32>,
 ) -> Option<MoveCandidate> {
-    if world_invalidated
-        || unit_voice_visit_interest.contains(&stable_id)
-        || bombs.has_bomb(stable_id)
-    {
+    if bombs.has_bomb(stable_id) {
+        entities.wake(stable_id);
+        return None;
+    }
+    if world_invalidated || unit_voice_visit_interest.contains(&stable_id) {
         return None;
     }
     let (actual_slot, _) = entities.get_at_slot(slot, stable_id)?;
@@ -822,5 +823,71 @@ mod tests {
             compute_pre_move_batch(&view, &[tank])[0],
             PreMovePlan::Deferred
         ));
+    }
+
+    #[test]
+    fn bombed_steady_unit_wakes_on_attach_and_commit_fallback() {
+        let rules = minimal_rules();
+        let mut sim = rival_arena(&rules, 0x37);
+        sim.sleep_idle_objects(true);
+        let planter = sim
+            .spawn_object("E1", "Russians", 10, 10, 0, &rules)
+            .expect("spawn planter");
+        let target = sim
+            .spawn_object("MTNK", "Americans", 12, 10, 0, &rules)
+            .expect("spawn target");
+        let slot = sim
+            .substrate
+            .entities
+            .get_in_hot_slot(target)
+            .expect("slot")
+            .0;
+
+        // 1. `bomb_attach` wakes a steady carrier immediately.
+        sim.substrate.entities.set_steady(target);
+        assert!(sim.substrate.entities.is_steady_at(slot));
+        crate::sim::bomb::bomb_attach(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.bombs,
+            sim.session.binary_frame(),
+            planter,
+            Some(target),
+            None,
+            &rules,
+        );
+        assert!(sim.bombs.has_bomb(target));
+        assert!(
+            !sim.substrate.entities.is_steady_at(slot),
+            "bomb_attach must wake steady carrier so bomb_fuse_step is not skipped"
+        );
+
+        // 2. Defense-in-depth: even if `STEADY` was set while a bomb is present,
+        // `try_commit_pure_steady_foot` wakes the slot and returns `None`.
+        sim.substrate.entities.set_steady(target);
+        assert!(sim.substrate.entities.is_steady_at(slot));
+        assert!(
+            try_commit_pure_steady_foot(
+                &mut sim.substrate.entities,
+                &sim.bombs,
+                &sim.unit_voice_visit_interest,
+                &mut sim.idle_sleep,
+                sim.session.binary_frame(),
+                false,
+                target,
+                slot,
+                false,
+                false,
+                Some(0),
+            )
+            .is_none()
+        );
+        assert!(
+            !sim.substrate.entities.is_steady_at(slot),
+            "try_commit_pure_steady_foot must wake bombed unit before serial fallback"
+        );
     }
 }

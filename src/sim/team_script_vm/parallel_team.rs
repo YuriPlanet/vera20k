@@ -139,6 +139,14 @@ impl TeamPassPrep {
         self.group_overrides.insert(entity_id, group);
     }
 
+    /// Drop all precomputed centers and recruit buckets after any team action,
+    /// destruction, retreat, or trigger that may have mutated world/entity/team
+    /// fields outside the monotonic watermarks.
+    #[inline]
+    pub(super) fn invalidate(&mut self) {
+        self.valid = false;
+    }
+
     /// Return the pre-indexed matching `RecruitCandidate` list for one short
     /// TaskForce slot in exact ascending `owned_ids` order, or `None` if the
     /// bucket was not prebuilt or world state changed since pass start.
@@ -716,5 +724,197 @@ mod tests {
             .expect("precomputed center present");
         assert_eq!(got_center, expected_center);
         assert_eq!(got_center.1, Some(e1_a));
+    }
+
+    #[test]
+    fn stealing_recruit_updates_group_override_after_team_join_and_actions_invalidate() {
+        use crate::rules::locomotor_type::MovementZone;
+        use crate::sim::team_script_vm::{
+            TeamAiDefinitionSource, TeamLimitScope, TeamScriptAction, TeamScriptDefinition,
+            TeamTaskForceDefinition, TeamTypeDefinition,
+        };
+        use crate::sim::world::FrameEffects;
+
+        let rules = team_rules();
+        let mut sim = rival_arena(&rules, 0x94);
+        let e1_a = sim
+            .spawn_object("E1", "Russians", 16, 16, 0, &rules)
+            .unwrap();
+        let e1_b = sim
+            .spawn_object("E1", "Russians", 18, 16, 0, &rules)
+            .unwrap();
+        sim.resolve_type_handles(&rules);
+        let owner = sim.interner.intern("Russians");
+        let script_idle = sim.interner.intern("S_STEAL_IDLE");
+        let script_reveal = sim.interner.intern("S_STEAL_REVEAL");
+        let tf_low = sim.interner.intern("TF_STEAL_LOW");
+        let tf_high = sim.interner.intern("TF_STEAL_HIGH");
+        let tt_low = sim.interner.intern("TT_STEAL_LOW");
+        let tt_high = sim.interner.intern("TT_STEAL_HIGH");
+        let e1_type = TeamMemberTypeIdentity {
+            category: ObjectCategory::Infantry,
+            id: sim.interner.intern("E1"),
+        };
+        sim.team_script_vm.register_script(TeamScriptDefinition {
+            id: script_idle,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![TeamScriptAction {
+                action_id: 2,
+                argument: 0,
+            }],
+        });
+        sim.team_script_vm.register_script(TeamScriptDefinition {
+            id: script_reveal,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![TeamScriptAction {
+                action_id: 36,
+                argument: 0,
+            }],
+        });
+        sim.team_script_vm
+            .register_task_force(TeamTaskForceDefinition {
+                id: tf_low,
+                source: TeamAiDefinitionSource::FixedAimd,
+                group: 2,
+                entries: vec![TeamTaskForceEntry {
+                    member_type: e1_type,
+                    count: 1,
+                }],
+            });
+        sim.team_script_vm
+            .register_task_force(TeamTaskForceDefinition {
+                id: tf_high,
+                source: TeamAiDefinitionSource::FixedAimd,
+                group: -2,
+                entries: vec![TeamTaskForceEntry {
+                    member_type: e1_type,
+                    count: 2,
+                }],
+            });
+        sim.team_script_vm.register_team_type(TeamTypeDefinition {
+            id: tt_low,
+            script_id: script_reveal,
+            task_force_id: tf_low,
+            priority: 1,
+            is_base_defense: false,
+            suicide: false,
+            aggressive: false,
+            combined_movement_zone: MovementZone::Normal,
+            base_zone_relation_enforced: true,
+            transport_crossing_required: false,
+        });
+        sim.team_script_vm.register_team_type(TeamTypeDefinition {
+            id: tt_high,
+            script_id: script_idle,
+            task_force_id: tf_high,
+            priority: 10,
+            is_base_defense: false,
+            suicide: false,
+            aggressive: false,
+            combined_movement_zone: MovementZone::Normal,
+            base_zone_relation_enforced: true,
+            transport_crossing_required: false,
+        });
+        let low_team = sim
+            .team_script_vm
+            .construct_team(tt_low, owner, TeamLimitScope::PerHouse, 0, false, None)
+            .unwrap();
+        let high_team = sim
+            .team_script_vm
+            .construct_team(tt_high, owner, TeamLimitScope::PerHouse, 0, false, None)
+            .unwrap();
+        // Place e1_a in low_team (group 2); leave e1_b free (group -1), and give
+        // high_team recruiter=false / priority 10, with e1_a matching high_team via
+        // recruit_short_entries when low_team is lower priority.
+        assert!(sim.team_add_member(low_team, e1_a, false, &rules));
+        assert_eq!(sim.substrate.entities.get(e1_a).unwrap().object_group(), 2);
+        // Mark `e1_a` recruitable so higher-priority `high_team` (`group = -2`,
+        // accepts any group) steals `e1_a` from `low_team` via `CallFollowUp::TeamJoin`
+        // and rewrites its `object_group` from `2` -> `-2`.
+        if let Some(e) = sim.substrate.entities.get_mut(e1_a) {
+            e.seldom.base_defense_response.set_team_recruitable(true);
+        }
+
+        let dummy = effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let mut prep = {
+            let view = TeamPrepView {
+                playfield_bounds: sim.playfield_bounds(),
+                object_placement_scope_depth: sim.object_placement_scope_depth(),
+                occupancy: &sim.substrate.occupancy,
+                raw_occupation: &sim.substrate.raw_cell_occupation,
+                entities: &sim.substrate.entities,
+                voxel_anims: &sim.substrate.voxel_anims,
+                interner: &sim.interner,
+                type_tech_levels: &sim.type_tech_levels,
+                terrain_objects: &sim.terrain_objects,
+                session: &sim.session,
+                debug_tools: &sim.debug_tools,
+                fog: &sim.fog,
+                alliances: &sim.house_alliances,
+                teams: &sim.team_script_vm,
+                houses: &sim.houses,
+                ext_modules: &sim.ext_modules,
+                scan_batch: &sim.scan_batch,
+                resolved_terrain: sim.map.resolved_terrain.as_ref(),
+                overlays: sim.map.overlay_grid.as_ref(),
+                ares_firestorm: &sim.ares_firestorm,
+                rules: &rules,
+                dummy: &dummy,
+            };
+            prepare_team_pass(&view, &[high_team, low_team])
+        };
+
+        // High-priority team steals e1_a (closer to origin than e1_b) from low_team
+        // via CallFollowUp::TeamJoin on pass 1, then recruits e1_b on pass 2;
+        // post-follow-up group override must reflect group -2, NOT stale 2.
+        sim.team_recruit_short_entries(high_team, &rules, &mut FrameEffects::default(), &mut prep);
+        assert_eq!(sim.substrate.entities.get(e1_a).unwrap().object_group(), -2);
+        let entries = [TeamTaskForceEntry {
+            member_type: e1_type,
+            count: 2,
+        }];
+        let cands = prep
+            .recruit_candidates(
+                owner,
+                EntityCategory::Infantry,
+                &entries,
+                e1_type,
+                &sim.substrate.entities,
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+            )
+            .expect("prep still valid after recruit");
+        let a_cand = cands.iter().find(|c| c.id == e1_a).expect("e1_a indexed");
+        assert_eq!(
+            a_cand.group, -2,
+            "stolen member group override must be recorded after CallFollowUp::TeamJoin"
+        );
+        // Second call recruits `e1_b` using the updated prep cache without panicking.
+        sim.team_recruit_short_entries(high_team, &rules, &mut FrameEffects::default(), &mut prep);
+        assert_eq!(sim.substrate.entities.get(e1_b).unwrap().object_group(), -2);
+
+        // Non-allowlisted script action (36 = RevealEntireMap) invalidates prep cleanly.
+        if let Some(team) = sim.team_script_vm.teams.get_mut(&low_team) {
+            team.formed = true;
+            team.cursor = 0;
+            team.advance_pending = false;
+        }
+        assert!(sim.team_step_script(low_team, &rules, None, &mut FrameEffects::default()));
+        prep.invalidate();
+        assert!(
+            prep.recruit_candidates(
+                owner,
+                EntityCategory::Infantry,
+                &entries,
+                e1_type,
+                &sim.substrate.entities,
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+            )
+            .is_none()
+        );
     }
 }

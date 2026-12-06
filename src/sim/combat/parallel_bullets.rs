@@ -418,4 +418,40 @@ mod tests {
         let deferred = apply_pure_bullet_batch(&mut sim.projectiles, &[501, 502, 503], plans);
         assert_eq!(deferred, vec![501, 502, 503]);
     }
+
+    #[test]
+    fn awaiting_anim_bullet_waits_while_anim_present_and_defers_when_cleared() {
+        let rules = bullet_rules();
+        let mut sim = rival_arena(&rules, 0x73);
+        sim.interner.cover_types(&rules);
+        let wh = sim.interner.intern("AP");
+        let cannon = sim.interner.intern("Cannon");
+        let spawn = test_spawn(
+            ProjectileCoord::new(16 * 256 + 128, 16 * 256 + 128, 128),
+            ProjectileTarget::Cell { rx: 20, ry: 16 },
+            ProjectileCoord::new(20 * 256 + 128, 16 * 256 + 128, 128),
+            wh,
+            cannon,
+            Some(20),
+        );
+        sim.projectiles.spawn(601, spawn);
+        sim.projectiles.spawn(602, spawn);
+        sim.projectiles.set_awaiting_anim_for_test(601, true);
+        sim.projectiles.await_anim(601, Some(900));
+        sim.projectiles.set_awaiting_anim_for_test(602, true);
+        sim.projectiles.await_anim(602, None);
+
+        let dummy = effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let plans = {
+            let view = make_view(&sim, &rules, &dummy);
+            compute_bullet_batch(&view, &[601, 602])
+        };
+        assert!(matches!(plans[0], BulletPlan::Waiting));
+        assert!(matches!(plans[1], BulletPlan::Deferred));
+        let deferred = apply_pure_bullet_batch(&mut sim.projectiles, &[601, 602], plans);
+        assert_eq!(deferred, vec![602]);
+    }
 }

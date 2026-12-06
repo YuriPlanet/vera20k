@@ -814,11 +814,9 @@ pub(super) fn team_recruit(
     walks: &mut RecruitWalks,
     mut prep: Option<&mut super::parallel_team::TeamPassPrep>,
     rules: &RuleSet,
-) -> bool {
+) -> Option<u64> {
     let vm = &*teams;
-    let Some(team) = vm.teams.get(&team_id) else {
-        return false;
-    };
+    let team = vm.teams.get(&team_id)?;
     let waypoint = team
         .team_type_id
         .and_then(|id| vm.team_type_ini.get(&id))
@@ -844,11 +842,9 @@ pub(super) fn team_recruit(
         origin = [center.x, center.y];
     }
     let entries = vm.task_force_entries(team);
-    let Some(&entry) = entries.get(slot) else {
-        return false;
-    };
+    let &entry = entries.get(slot)?;
     if !entry_short(entry.count, team.slot_counts[slot]) {
-        return false;
+        return None;
     }
     let group = vm.team_group(team);
     let recruiter = team
@@ -857,7 +853,7 @@ pub(super) fn team_recruit(
         .is_some_and(|metadata| metadata.recruiter);
     let class = EntityCategory::from(entry.member_type.category);
     if class == EntityCategory::Structure {
-        return false;
+        return None;
     }
     // VERA walks only the team's house's objects of the class, in the
     // same order. Another house's object can neither win nor move the
@@ -989,9 +985,7 @@ pub(super) fn team_recruit(
         }
         winner
     };
-    let Some(winner) = winner else {
-        return false;
-    };
+    let winner = winner?;
     team_member_clear_target(
         &*entity_store,
         &mut *call_follow_ups,
@@ -1006,7 +1000,7 @@ pub(super) fn team_recruit(
         winner,
         rules,
     );
-    if team_add_member(
+    let added = team_add_member(
         playfield_bounds,
         occupancy,
         raw_occupation,
@@ -1030,12 +1024,8 @@ pub(super) fn team_recruit(
         winner,
         false,
         rules,
-    ) && let Some(prep) = prep
-        && let Some(new_group) = entity_store.get(winner).map(GameEntity::object_group)
-    {
-        prep.note_recruited(winner, new_group);
-    }
-    true
+    );
+    added.then_some(winner)
 }
 
 /// `TeamClass::~TeamClass @ 0x006E8DE0`, reached through the scalar
