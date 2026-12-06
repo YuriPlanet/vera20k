@@ -630,25 +630,31 @@ fn off_grid_cells_through_both_threat_writers_change_no_grid() {
 }
 
 /// A game with a tank whose threat cell is off the grid plays on. No
-/// normal game makes one: placement admits only a cell with a real
-/// CellClass, an X past the 512 packed width aliases a real cell (whose
-/// kernel is on the grid), and movement stays on the map. A damaged or
-/// edited save can hold one, so the tank's Foot+55C is set as a save would
-/// hold it. It then meets the game's own threat writers: an alliance (the
-/// rebuild), a mind control (owner change) and Limbo. Each enemy grid keeps
-/// exactly the on-grid tank's kernel, and the game keeps running.
+/// normal game makes one: an object's cell never goes below 0
+/// (`put_world_xy` clamps it), objects stay on the map or at its edge
+/// (aircraft past it are removed there), and every map cell lies on the
+/// grid. A save holds Foot+55C as written, so a damaged one can; here the
+/// tank's Foot+55C is set as such a save would hold it. The tank then meets
+/// the game's own threat writers: an alliance (the rebuild) and a mind
+/// control (owner change: a removal for its old enemies and an add for its
+/// new ones, both at the saved cell). No off-grid write lands anywhere, the
+/// next frame runs, and the next rebuild finds the tank at its own cell.
 #[test]
 fn a_tank_whose_threat_cell_is_off_the_grid_plays_on() {
-    // A Civilian side, so none of the three Houses is one and they may ally.
+    // Without a Civilian side every House's type matches the missing side
+    // (`house_type_is_civilian`), and Make_Ally refuses a civilian.
     let (mut sim, rules, registry) = fixture_with_additions(
         7,
         "[Sides]\nCivilian=Neutral\n",
         &crate::rules::ini_parser::IniFile::from_str(""),
     );
-    actor(&mut sim, &rules, (13, 15));
-    let stray = actor(&mut sim, &rules, (16, 15));
     let [americans, russians, other] =
         ["Americans", "Russians", "Other"].map(|name| sim.interner.get(name).unwrap());
+    // A Russian tank, so the Americans' grid has a kernel to keep.
+    sim.spawn_object("MTNK", "Russians", 20, 20, 0, &rules)
+        .unwrap();
+    actor(&mut sim, &rules, (13, 15));
+    let stray = actor(&mut sim, &rules, (16, 15));
     set_threat_cell(&mut sim, stray, (0, 600));
     let mut effects = crate::sim::world::FrameEffects::default();
     sim.make_ally(
@@ -659,45 +665,67 @@ fn a_tank_whose_threat_cell_is_off_the_grid_plays_on() {
         &mut effects,
         false,
     );
-    let kernel = |cells: &[(i16, i16)]| {
-        let mut grid = HouseSpatialThreat::default();
-        for &cell in cells {
-            grid.adjust(cell, 7, rules.ares_form());
-        }
-        grid.values().to_vec()
-    };
+    let mut kernel = HouseSpatialThreat::default();
+    kernel.adjust((13, 15), 7, rules.ares_form());
     assert_eq!(
         sim.houses[&russians].spatial_threat_values(),
-        kernel(&[(13, 15)]),
+        kernel.values(),
         "the rebuild skips the stray tank"
     );
-    let russian_grid = sim.houses[&russians].spatial_threat_values().to_vec();
-    sim.change_owner_by_mind_control(stray, other, &rules, Some(&registry), &mut effects);
-    assert_eq!(sim.substrate.entities.get(stray).unwrap().owner(), other);
-    assert_eq!(sim.houses[&russians].spatial_threat_values(), russian_grid);
+    let before = all_grids(&sim);
     assert!(
         sim.houses[&americans]
             .spatial_threat_values()
             .iter()
-            .all(|value| *value == 0)
+            .any(|value| *value != 0)
     );
-    sim.techno_limbo_with_rules(stray, &rules);
-    assert_eq!(sim.houses[&russians].spatial_threat_values(), russian_grid);
+    sim.change_owner_by_mind_control(stray, russians, &rules, Some(&registry), &mut effects);
+    assert_eq!(sim.substrate.entities.get(stray).unwrap().owner(), russians);
+    assert_eq!(all_grids(&sim), before, "the owner change writes nowhere");
+    // Foot ChangeOwner then stores the tank's own cell in Foot+55C, with no
+    // threat write, so the tank's threat now sits on no grid.
+    let threat_cell = |sim: &Simulation| {
+        sim.substrate
+            .entities
+            .get(stray)
+            .unwrap()
+            .navigation
+            .neighbor_state()
+            .cell()
+    };
+    assert_eq!(threat_cell(&sim), (16, 15));
+    // The game plays on. A standing tank has no cell process (PerCell), so
+    // the next frame writes no threat either.
     let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
-    for _ in 0..30 {
-        sim.advance_tick(&[], Some(&rules), Some(&grid), Some(&registry), 67);
+    let commands = sim.take_due_commands();
+    sim.advance_tick(&commands, Some(&rules), Some(&grid), Some(&registry), 67);
+    assert_eq!(threat_cell(&sim), (16, 15));
+    assert_eq!(all_grids(&sim), before, "the frame writes nowhere");
+    // The next rebuild finds the tank at its own cell: the Americans' grid
+    // gains its kernel, and the Russians' grid is the one the game kept.
+    let mut americans_grid = HouseSpatialThreat::default();
+    for cell in [(20, 20), (16, 15)] {
+        americans_grid.adjust(cell, 7, rules.ares_form());
     }
-    // The grid the game kept is the one a rebuild finds.
-    let kept = sim.houses[&russians].spatial_threat_values().to_vec();
-    rebuild_house_spatial_threat(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.session,
-        &sim.house_alliances,
-        &mut sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        russians,
-        &rules,
-    );
-    assert_eq!(sim.houses[&russians].spatial_threat_values(), kept);
+    for (owner, expected) in [
+        (americans, americans_grid.values().to_vec()),
+        (russians, kernel.values().to_vec()),
+    ] {
+        rebuild_house_spatial_threat(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            owner,
+            &rules,
+        );
+        assert_eq!(
+            sim.houses[&owner].spatial_threat_values(),
+            expected,
+            "{}",
+            sim.interner.resolve(owner)
+        );
+    }
 }
