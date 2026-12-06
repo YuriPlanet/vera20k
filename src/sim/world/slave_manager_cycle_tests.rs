@@ -812,13 +812,13 @@ fn area_guard_starts_an_idle_slave_miners_hunt_at_once() {
 /// Phobos P124 (`TemporalClass_Release_SlaveTargetFix`, `0x0071ADE4`):
 /// gamemd can crash when a Temporal weapon goes for a `Slaved=yes`
 /// infantryman, through a chain release whose link has no target left.
-/// VERA's ClearLinkedList stops on such a link. A Chrono Legionnaire warps a
-/// working slave out; in one game it erases it, in the other its master is
-/// destroyed mid-warp by the Legionnaire's own house, so the slave being
-/// warped passes to that house and is let go. Both play on without a
-/// dangling link or a half-warped slave. This shows the game; neither game
-/// reaches the target-less link itself, which
-/// `temporal::tests::a_chain_release_stops_on_a_link_whose_target_is_gone`
+/// VERA's ClearLinkedList skips that link's target and walks on. A Chrono
+/// Legionnaire warps a working slave out; in one game it erases it, in the
+/// other its master is destroyed mid-warp by the Legionnaire's own house, so
+/// the slave being warped passes to that house and is let go. Both play on
+/// without a dangling link or a half-warped slave. This shows the game;
+/// neither game reaches the target-less link itself, which
+/// `temporal::tests::a_chain_release_walks_past_links_whose_target_is_gone`
 /// drives.
 #[test]
 fn a_temporal_attack_on_a_slave_erases_it_or_lets_it_go_when_freed() {

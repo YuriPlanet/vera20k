@@ -826,60 +826,84 @@ fn pointer_expiry_passes_the_chain_on() {
 /// ClearLinkedList (`0x0071ADE0`) writes through its link's target at
 /// `0x0071ADE9`, so a release that walks onto a chain link whose target is
 /// already gone (as a slave's can be when it is freed mid-warp) crashes
-/// gamemd. VERA's ClearLinkedList stops on such a link. Each release here
-/// walks onto one: the head's Update release (`0x0071A76B`) through its Prev,
-/// and the house blow-up release (`0x0071AD40`) through its Next. Neither
-/// panics, the victim is let go, and no link is left pointing anywhere.
-/// Without the stop (the link's target unwrapped), both panic.
+/// gamemd. Phobos returns from the call there (`0x0071AE47`), so the links
+/// past it keep pointing at the released target. VERA's ClearLinkedList
+/// skips that link's target write and idle, walks on and clears it.
+/// Each chain here is released both ways a release walks it: the house
+/// blow-up release (`0x0071AD40`) of a head with the chain after it, through
+/// Next, and the Update release (`0x0071A76B`) of a head with the chain
+/// before it (a predecessor), through Prev. The target-less links sit at the
+/// end, in the middle, and twice in a longer chain. No release panics, the
+/// victim is let go, no link outlives the release on any side, and only the
+/// links that held the target are idled, in the order the walk unwinds.
+/// With the old stop restored (return on a link without a target) the middle
+/// chain keeps a link on the victim and fails.
 #[test]
-fn a_chain_release_stops_on_a_link_whose_target_is_gone() {
+fn a_chain_release_walks_past_links_whose_target_is_gone() {
     let rules = rules();
-    for through_prev in [true, false] {
-        let mut sim = sim(0x124);
-        let victim = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
-        let head = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-        let stale = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 12);
-        chain(&mut sim, &rules, victim, &[head], 500);
-        // The stale link sits on the head's Prev or Next with no target.
-        let (prev, next) = if through_prev {
-            (None, Some(head))
-        } else {
-            (Some(head), None)
-        };
-        sim.substrate.entities.get_mut(stale).unwrap().temporal.link =
-            Some(Box::new(TemporalLink {
-                target: None,
-                prev,
-                next,
-                warp_remaining: 0,
-            }));
-        let head_link = sim.substrate.temporal_link_mut(head).unwrap();
-        if through_prev {
-            head_link.prev = Some(stale);
-        } else {
-            head_link.next = Some(stale);
-        }
-        assert!(entity(&sim, victim).is_warped_out());
+    // The links from the head outward; false marks a link without a target.
+    let shapes: [&[bool]; 3] = [
+        &[true, false],
+        &[true, false, true],
+        &[true, false, true, false, true],
+    ];
+    for shape in shapes {
+        for through_prev in [true, false] {
+            let case = format!("shape={shape:?} through_prev={through_prev}");
+            let mut sim = sim(0x124);
+            let victim = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
+            let outward: Vec<u64> = (0..shape.len())
+                .map(|n| spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10 + n as u16))
+                .collect();
+            let head = outward[0];
+            // Through Next the head is the first link; through Prev (a head
+            // with a predecessor) it is the last, its chain behind it.
+            let mut order = outward.clone();
+            if through_prev {
+                order.reverse();
+            }
+            chain(&mut sim, &rules, victim, &order, 500);
+            sim.substrate
+                .entities
+                .get_mut(victim)
+                .unwrap()
+                .temporal
+                .head = Some(head);
+            for (&attacker, &has_target) in outward.iter().zip(shape) {
+                if !has_target {
+                    sim.substrate.temporal_link_mut(attacker).unwrap().target = None;
+                }
+            }
+            let targeted = |id: u64| shape[outward.iter().position(|&o| o == id).unwrap()];
+            assert!(entity(&sim, victim).is_warped_out(), "{case}");
+            let _ = take_idle_trace();
 
-        let mut effects = FrameEffects::default();
-        if through_prev {
-            sim.temporal_update_head(head, &rules, None, &mut effects);
-        } else {
-            temporal_release_chain_no_idle(&mut sim.substrate, head, &rules, &mut effects);
-            sim.apply_call_follow_ups(&rules, &mut effects);
-        }
+            let mut effects = FrameEffects::default();
+            if through_prev {
+                sim.temporal_update_head(head, &rules, None, &mut effects);
+            } else {
+                temporal_release_chain_no_idle(&mut sim.substrate, head, &rules, &mut effects);
+                sim.apply_call_follow_ups(&rules, &mut effects);
+            }
 
-        assert!(
-            !entity(&sim, victim).is_warped_out(),
-            "through_prev={through_prev}"
-        );
-        assert_eq!(head_of(&sim, victim), None, "through_prev={through_prev}");
-        for attacker in [head, stale] {
-            assert_eq!(
-                entity(&sim, attacker).temporal.references().next(),
-                None,
-                "through_prev={through_prev}: no link outlives the release"
-            );
+            assert!(!entity(&sim, victim).is_warped_out(), "{case}");
+            assert_eq!(head_of(&sim, victim), None, "{case}");
+            for &attacker in &order {
+                assert_eq!(
+                    entity(&sim, attacker).temporal.references().next(),
+                    None,
+                    "{case}: no link of {attacker} outlives the release"
+                );
+            }
+            // The walk idles from the far end back to the head; the house
+            // blow-up release never idles its own head.
+            let expected: Vec<u64> = outward
+                .iter()
+                .rev()
+                .copied()
+                .filter(|&id| targeted(id) && (through_prev || id != head))
+                .collect();
+            assert_eq!(take_idle_trace(), expected, "{case}");
         }
     }
 }
