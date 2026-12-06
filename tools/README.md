@@ -29,6 +29,8 @@ oracle families index their own fixtures and producers.
 | Inspect exact retail INI values through production sources and readers | [INI lookup](ini_lookup.md), `asset ini-get` |
 | Select media archives without ambient argument parsing | [media policy](media_policy.md) |
 | Inspect/extract/render assets | [asset browser](asset_browser/README.md), `asset` binary |
+| Convert a game folder's Bink movies to AV1 WebM replacements in rebuilt movie archives | [WebM movies](../docs/en/webm-movies.md), `python3 -m tools.movies_webm --game-dir <game> --out <dir>` |
+| Convert an HD art pack's PNG pictures to WebP twins a viewer cannot tell apart at 1:1 | [HD art](../docs/en/hd-art.md#install-an-hd-art-pack), `python3 -m tools.webp_twins <pack> <out>` |
 | Make a smaller copy of a game folder whose sounds, music and taunts are Opus (docs/en/opus-audio.md) | `python3 -m tools.opus_pack --asset <asset> --src <game> --out <new>`; `asset mix-rebuild`, `asset audio-export` |
 | Convert RA3's end-game art into `[EndGameScreens]` pictures: banners unclipped, score pages filled | `python -m tools.end_game_cards --sources <dir> --out <dir>` |
 | Reproduce FireAt-tail launch goldens | [projectile fixture family](projectile_oracle/README.md) |

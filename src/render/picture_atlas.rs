@@ -976,9 +976,17 @@ impl PictureSources {
                     .then(|| (key, bytes.clone(), &source.decl))
             })
             .collect();
+        let started = crate::util::time::Instant::now();
         let decoded = crate::sim::parallel::map(&files, |((file, _), bytes, decl)| {
             decode_file(file, bytes.clone(), decl, asset_manager)
         });
+        if !files.is_empty() {
+            log::info!(
+                "Picture art: {} files decoded in {} ms",
+                files.len(),
+                started.elapsed().as_millis()
+            );
+        }
         for ((key, _, _), decoded) in files.into_iter().zip(decoded) {
             self.files.insert(key, decoded);
         }

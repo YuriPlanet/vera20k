@@ -449,9 +449,10 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/world/entry_facts.rs",
-        8,
-        "a path batch's facts table, each entry kept once and read by every worker; \
-         emptied each batch, never saved or hashed",
+        10,
+        "a path batch's facts table, each entry kept once and read by every worker, \
+         with its kept-entry marks and their words' marks; emptied each batch, never \
+         saved or hashed",
     ),
 ];
 

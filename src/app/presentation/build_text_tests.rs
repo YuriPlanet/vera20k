@@ -1,8 +1,8 @@
 //! Build description placement and content tests.
 
 use super::*;
+use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 
-#[cfg(feature = "phobos")]
 #[test]
 fn description_is_the_native_version_description() {
     assert_eq!(
@@ -10,6 +10,29 @@ fn description_is_the_native_version_description() {
         "Phobos v0.5.0.0-alpha1. Please test the build before shipping.",
         "the native product name, version and build warning"
     );
+}
+
+#[test]
+fn only_a_phobos_game_draws_the_description() {
+    let phobos = RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n"))
+        .expect("Phobos rules read");
+    assert!(phobos.phobos());
+    assert_eq!(
+        shows_description(Some(&phobos), &GameScreen::InGame, false),
+        phobos_version::SHOWS_DESCRIPTION
+    );
+    assert!(!shows_description(
+        Some(RuleSet::empty_for_test()),
+        &GameScreen::InGame,
+        false
+    ));
+    assert!(!shows_description(None, &GameScreen::InGame, false));
+    assert!(!shows_description(
+        Some(&phobos),
+        &GameScreen::MainMenu,
+        false
+    ));
+    assert!(!shows_description(Some(&phobos), &GameScreen::InGame, true));
 }
 
 #[test]
