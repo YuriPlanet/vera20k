@@ -23,7 +23,6 @@ pub(in crate::sim::strategy::assist) struct Director {
     raid_districts:BTreeMap<Cell,u64>,
     raid_clear_samples:BTreeMap<Cell,(u64,u64)>,
     raid_review_cursor:usize,
-    raid_dirty:bool,
 }
 
 const RAID_MEMORY_FRAMES:u64=3600;
@@ -47,16 +46,15 @@ fn clear_witness(old:Option<(u64,u64)>,now:u64,clear:bool)->(Option<(u64,u64)>,b
 
 impl Director {
     pub(in crate::sim::strategy::assist) fn note_raid(&mut self,now:u64,at:Cell) {
-        if !super::super::p3_economy_enabled(){
-            self.raid_districts.retain(|_,end|now<*end);
-        }
+        // The original finite lease is a safety bound, not a clearance
+        // witness. A fresh attack can renew it; missing sight cannot.
+        self.expire_raids(now,true);
         // 4-cell bins prevent a moving miner from creating a row each step.
         let district=(at.0/4*4+2,at.1/4*4+2);
         let end=now.saturating_add(RAID_MEMORY_FRAMES);
         let first=self.raid_districts.insert(district,end).is_none();
         self.raid_clear_samples.remove(&district);
         if first {
-            if super::super::p3_economy_enabled(){self.raid_dirty=true;}
             log::info!("auto play: field_mine_district tick={now} district={district:?} until={end}");
         }
         if self.raid_districts.len()>RAID_DISTRICT_CAP {
@@ -65,10 +63,21 @@ impl Director {
                     self.raid_districts.remove(&old);
                     self.raid_clear_samples.remove(&old);
                     if super::super::p3_economy_enabled(){
-                        self.raid_dirty=true;
                         log::info!("auto play: p3_mine_memory_evicted tick={now} district={old:?}");
                     }
                 }
+        }
+    }
+
+    fn expire_raids(&mut self,now:u64,report:bool) {
+        let before=self.raid_districts.len();
+        self.raid_districts.retain(|_,end|now<*end);
+        if self.raid_districts.len()!=before {
+            self.raid_clear_samples.retain(|cell,_|self.raid_districts.contains_key(cell));
+            if report && super::super::p3_economy_enabled(){
+                log::info!("auto play: p3_mine_district_expired tick={now} count={}",
+                    before-self.raid_districts.len());
+            }
         }
     }
 
@@ -95,32 +104,30 @@ impl Director {
 }
 
 /// Reuse the existing ore-survey owner. Only currently visible coverage
-/// can clear a remembered district. A missing actor ID or elapsed lease
-/// is not evidence of safety. Scan a rotating bounded quota.
+/// can clear a remembered district EARLY. Expiry of its ordinary lease
+/// merely restores eligibility for the existing current-risk/route checks.
+/// It is never a proof of safety. Scan a rotating bounded quota.
 pub(in crate::sim::strategy::assist) fn review_raid_districts(
-    brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>)->bool{
-    if !super::super::p3_economy_enabled()||obs.tick()%RAID_REVIEW_TERM!=0{return false;}
+    brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>){
+    if !super::super::p3_economy_enabled()||obs.tick()%RAID_REVIEW_TERM!=0{return;}
     let now=obs.tick();
+    brain.mining.expire_raids(now,true);
     let mut state=std::mem::take(&mut brain.mining);
     let mut districts:Vec<_>=state.raid_districts.keys().copied().collect();
     let n=districts.len();
     if n>0{
         districts.rotate_left(state.raid_review_cursor%n);
         state.raid_review_cursor=(state.raid_review_cursor+RAID_REVIEW_QUOTA)%n;
-        // Broad live weapon/control range, rather than assuming every
-        // attacker could only hit the miner at its old recorded position.
-        let threats:Vec<_>=obs.visible_enemy_entities().map(|e|{
-            let (reach,control)=obs.observed_weapon_ranges(rules,e.entity_id);
-            (e.cell,reach.max(control.unwrap_or(0)).max(8))
-        }).collect();
+        // Do not query the whole visible enemy weapon roster when every
+        // sampled district is still too recent or cannot be fully seen.
+        // One immutable observation, one lazily built set for this review.
+        let mut threats:Option<Vec<(Cell,i32)>>=None;
         for district in districts.into_iter().take(RAID_REVIEW_QUOTA){
             let radius=RAID_RADIUS+2;
             let recently_raided=state.raid_districts.get(&district).is_some_and(|end|
                 now.saturating_sub(end.saturating_sub(RAID_MEMORY_FRAMES))<RAID_CLEAR_SPAN);
-            let threat=threats.iter().any(|(at,reach)|
-                cell_distance(*at,district)<=radius.saturating_add(*reach));
             let mut seen=0usize;
-            let covered=!recently_raided&&!threat && (-radius..=radius).all(|dy|
+            let covered=!recently_raided && (-radius..=radius).all(|dy|
                 (-radius..=radius).all(|dx|{
                     let (Ok(x),Ok(y))=(u16::try_from(i32::from(district.0)+dx),
                         u16::try_from(i32::from(district.1)+dy))else{return true;};
@@ -128,12 +135,17 @@ pub(in crate::sim::strategy::assist) fn review_raid_districts(
                     seen+=1;
                     obs.is_cell_visible(x,y)
                 }));
+            let clear=covered&&seen>0&&!threats.get_or_insert_with(||
+                obs.visible_enemy_entities().map(|e|{
+                    let (reach,control)=obs.observed_weapon_ranges(rules,e.entity_id);
+                    (e.cell,reach.max(control.unwrap_or(0)).max(8))
+                }).collect()).iter().any(|(at,reach)|
+                    cell_distance(*at,district)<=radius.saturating_add(*reach));
             let (sample,reopen)=clear_witness(state.raid_clear_samples.get(&district).copied(),
-                now,covered&&seen>0);
+                now,clear);
             if reopen{
                 state.raid_districts.remove(&district);
                 state.raid_clear_samples.remove(&district);
-                state.raid_dirty=true;
                 log::info!("auto play: p3_mine_district_reopened tick={now} district={district:?} cells={seen}");
             }else if let Some(sample)=sample{
                 state.raid_clear_samples.insert(district,sample);
@@ -146,9 +158,7 @@ pub(in crate::sim::strategy::assist) fn review_raid_districts(
                 state.raid_districts.len(),state.raid_clear_samples.len());
         }
     }
-    let dirty=std::mem::take(&mut state.raid_dirty);
     brain.mining=state;
-    dirty
 }
 
 /// Park without giving the native Harvest scanner permission to seek an
@@ -230,9 +240,7 @@ pub(in crate::sim::strategy::assist) fn harvester_safety(
 ) {
     let now = obs.tick();
     brain.miner_avoid_until.retain(|_,until| *until > now);
-    if !super::super::p3_economy_enabled(){
-        brain.mining.raid_districts.retain(|_,end|now<*end);
-    }
+    brain.mining.expire_raids(now,true);
     if brain.census.refinery_cells.is_empty() {
         return;
     }
@@ -679,6 +687,33 @@ mod field_feedback_tests {
         assert_eq!(clear_witness(b,220,false),(None,false));
         assert!(!clear_witness(b,1500,true).1);
         assert!(!clear_witness(None,10000,true).1);
+    }
+
+    #[test]
+    fn ap020_p3_recovery_raid_expiry_does_not_depend_on_visibility(){
+        let mut d=Director::default();
+        d.note_raid(100,(40,40));
+        d.raid_clear_samples.insert((42,42),(220,250));
+        d.expire_raids(3699,false);
+        assert!(d.raid_at((40,40)));
+        d.expire_raids(3700,false);
+        assert!(!d.raid_at((40,40)));
+        assert!(d.raid_clear_samples.is_empty());
+    }
+
+    #[test]
+    fn ap020_p3_recovery_fresh_raid_renews_only_its_district(){
+        let mut d=Director::default();
+        d.note_raid(100,(40,40));
+        d.note_raid(100,(80,80));
+        d.raid_clear_samples.insert((42,42),(220,250));
+        d.note_raid(200,(40,40));
+        assert!(!d.raid_clear_samples.contains_key(&(42,42)));
+        d.expire_raids(3700,false);
+        assert!(d.raid_at((40,40)));
+        assert!(!d.raid_at((80,80)));
+        d.expire_raids(3800,false);
+        assert!(d.raid_districts.is_empty());
     }
 
     #[test]

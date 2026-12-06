@@ -75,6 +75,41 @@ class EconomyTests(unittest.TestCase):
             self.assertEqual(tuple(b.economy_diagnostics(s).values()),(None,)*len(b.P3_ECONOMY_FIELDS))
         self.assertEqual(tuple(b.economy_diagnostics(self.receipt()).values()),(0,)*len(b.P3_ECONOMY_FIELDS))
 
+    def test_original_budget_columns_are_not_shadowed(self):
+        self.assertIn("budget_samples", b.ECONOMY_FIELDS)
+        self.assertEqual(len(b.CSV_FIELDS), len(set(b.CSV_FIELDS)))
+        self.assertTrue(set(b.ECONOMY_FIELDS).issubset(b.CSV_FIELDS))
+        self.assertTrue(set(b.P3_ECONOMY_FIELDS).issubset(b.CSV_FIELDS))
+        self.assertTrue(set(b.RECOVERY_FIELDS).issubset(b.CSV_FIELDS))
+
+    def test_recovery_expiry_and_receipts_are_distinct(self):
+        s=self.receipt()+(
+            "auto play: p3_economy_revision version=finite_lease_v2\n"
+            "auto play: p3_mine_district_expired tick=100 count=3\n"
+            "auto play: p3_mine_district_expired tick=110 count=2\n"
+            "auto play: p3_mine_district_reopened tick=120 district=(42,42) cells=441\n"
+            "auto play: p3_expansion_deploy_requested tick=100 maker=17 plot=(80,90)\n"
+            "auto play: p3_expansion_deploy_filtered tick=100 maker=17\n"
+            "auto play: p3_expansion_deploy_requested tick=115 maker=17 plot=(80,90)\n"
+            "auto play: p3_expansion_deploy_admitted tick=115 maker=17\n")
+        d=b.diagnostics(s)
+        self.assertEqual(d["p3_mine_district_expirations"],5)
+        self.assertEqual(d["p3_mine_district_reopens"],1)
+        self.assertEqual(d["p3_expansion_deploy_requests"],2)
+        self.assertEqual(d["p3_expansion_deploy_filtered"],1)
+        self.assertEqual(d["p3_expansion_deploy_admitted"],1)
+        self.assertIsNone(d["p3_expansion_plot_samples"])
+        self.assertIsNone(d["p3_expansion_replans"])
+        self.assertEqual(b.native_profile_receipt(s,"original","1")["p3_economy_revision"],
+                         "finite_lease_v2")
+        self.assertTrue(all(v is None for v in b.recovery_diagnostics(self.receipt()).values()))
+
+    def test_recovery_revision_conflict_and_disabled_counters(self):
+        revision="auto play: p3_economy_revision version=finite_lease_v2\n"
+        conflict=revision+"auto play: p3_economy_revision version=other\n"
+        for s in (self.receipt("false")+revision,self.receipt()+conflict,""):
+            self.assertTrue(all(v is None for v in b.recovery_diagnostics(s).values()))
+
     def test_suite_preserves_frozen_cases_and_config(self):
         old=b.ROOT/"autoplay/benchmarks/p3-field15.json"
         new=b.ROOT/"autoplay/benchmarks/p3-economy15.json"

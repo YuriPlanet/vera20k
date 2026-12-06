@@ -152,7 +152,8 @@ pub(super) fn p3_transport_enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P3_TRANSPORT").ok().as_deref() != Some("0"))
 }
 
-/// P3-07A: observed mining recovery and economic expansion evidence.
+/// P3-07B recovery: bounded early clearance and ordinary deploy retry
+/// debounce. The p29 permanent quarantine and expansion gates are retired.
 pub(super) fn p3_economy_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P3_ECONOMY").ok().as_deref() != Some("0"))
@@ -445,6 +446,9 @@ pub struct AssistBrain {
     /// does not share the ready-production site's lifecycle.
     pub(super) maker_site_attempts:BTreeMap<u64,u32>,
     pub(super) maker_probe_after:BTreeMap<u64,((u16,u16),u64)>,
+    /// Last normal expansion Deploy proposal; deliberately not an admission
+    /// receipt or a new task owner. Only a brief retry debounce.
+    pub(super) expansion_deploy_attempt:BTreeMap<u64,u64>,
     /// Queue-time preflight failed: do not buy a structure with no legal cell,
     /// and do not rescan a dense base every frame just to discover that fact.
     pub(super) site_preflight_after: BTreeMap<InternedId, u64>,
@@ -839,6 +843,8 @@ impl AssistBrain {
         log::info!("auto play: p3_endgame_policy enabled={}",p3_endgame_enabled());
         log::info!("auto play: p3_transport_policy enabled={}",p3_transport_enabled());
         log::info!("auto play: p3_economy_policy enabled={}",p3_economy_enabled());
+        log::info!("auto play: p3_economy_revision version=finite_lease_v2");
+        log::info!("auto play: p3_recovery_revision version=preflight_v1");
         Self {
             rng: SimRng::new(seed),
             tracked: Tracker::new(),
@@ -863,6 +869,7 @@ impl AssistBrain {
             outpost_builds: BTreeMap::new(),
             maker_site_attempts:BTreeMap::new(),
             maker_probe_after:BTreeMap::new(),
+            expansion_deploy_attempt:BTreeMap::new(),
             site_preflight_after: BTreeMap::new(),
             site_exit_page:BTreeMap::new(),
             grid_settle:None,
@@ -1040,7 +1047,7 @@ impl AssistBrain {
     /// field that miners had already given up on.
     fn refresh_ore(&mut self, rules: &RuleSet, obs: &Observation<'_>) {
         orders::observe_mining_territory(self,rules,obs);
-        let district_changed=orders::review_raid_districts(self,rules,obs);
+        orders::review_raid_districts(self,rules,obs);
         let mut anchors = self.census.refinery_cells.clone();
         if anchors.is_empty() {
             if let Some(home) = self.census.base_cell {
@@ -1051,7 +1058,7 @@ impl AssistBrain {
         let stale = self.ore_scan.as_ref().is_none_or(|scan| {
             scan.at.saturating_add(ore::SCAN_TERM) <= obs.tick() || scan.anchors != anchors
         });
-        if stale || district_changed {
+        if stale {
             // Only the first survey imports the immutable map receipt.
             // Later scans may update visible cells only: a mined-out hidden
             // seam must never be silently resurrected by the opening map.
@@ -1089,7 +1096,7 @@ impl AssistBrain {
             // Preserve the raw ore memory for future liberation of a field.
             // Only currently workable territory may drive economic expansion.
             let workable:BTreeMap<_,_>=self.ore_known.iter().filter(|(cell,_)|
-                !orders::economic_ground_blocked(self,**cell))
+                !orders::hostile_mining_ground(self,**cell))
                 .map(|(cell,stage)|(*cell,*stage)).collect();
             let survey=ore::Survey::read(rules,obs,&self.census,anchors,zone,&workable);
             self.expansion_ore=survey.fields.iter().filter_map(|cell|
@@ -1177,6 +1184,7 @@ impl AssistBrain {
     }
 
     fn release_actor_to_player(&mut self, actor: u64) {
+        self.expansion_deploy_attempt.remove(&actor);
         self.specialist_shuttles.retain(|carrier, task|
             *carrier != actor && !task.has_passenger(actor));
         self.maritime.tasks.remove(&actor);
@@ -1971,6 +1979,16 @@ impl Brain for AssistBrain {
             ||out.commands.iter().any(|c|matches!(c,
                 crate::sim::command::Command::UndeployBuilding{entity_id} if entity_id==actor)));
 
+        // Distinguish a normal expansion's proposal from a final output.
+        // Do not turn a removed request into an accepted deployment.
+        if p3_economy_enabled(){
+            for (&maker,&at) in &self.expansion_deploy_attempt{
+                if at==now&&!out.orders.iter().any(|o|o.actor==maker&&o.goal==Goal::Deploy){
+                    log::info!("auto play: p3_expansion_deploy_filtered tick={now} maker={maker}");
+                }
+            }
+        }
+
         for intent in &out.intents {
             if let crate::sim::control::intent::Intent::QueueProduction {type_id}=intent {
                 if let Some(ty)=obs.object_type(rules,*type_id) {
@@ -2137,6 +2155,9 @@ impl Brain for AssistBrain {
                 self.asset_ops.settle_proposal(self.last_tick,*actor,target,false);
             }
             // A real scope transfer retires existing owners, not a native refusal.
+            if *goal==Goal::Deploy&&self.expansion_deploy_attempt.get(actor)==Some(&self.last_tick){
+                log::info!("auto play: p3_expansion_deploy_suppressed tick={} maker={actor}",self.last_tick);
+            }
             self.release_actor_to_player(*actor);
             self.unsubmitted_job_effects(*actor,*goal);
         }
@@ -2173,6 +2194,10 @@ impl Brain for AssistBrain {
         for &(actor,goal) in queued.iter().chain(standing.iter()){
             self.tracked.admit_proposal(self.last_tick,actor,goal);
             let now=self.last_tick;
+            if goal==Goal::Deploy&&self.expansion_deploy_attempt.get(&actor)==Some(&now){
+                expand::settle_expansion_deploy_plot(self,actor,now);
+                log::info!("auto play: p3_expansion_deploy_admitted tick={now} maker={actor}");
+            }
             orders::settle_ferry_handoff(self,now,actor,goal,true);
             advanced::settle_guard_proposal(self,actor,goal,true);
             if let Goal::Capture{target}=goal{
@@ -2202,6 +2227,9 @@ impl Brain for AssistBrain {
         self.fallback_receipts.observe(self.last_tick,deferred,fallback::ReceiptKind::Deferred);
         self.joint_ops.observe_receipts(self.last_tick,deferred,false);
         for &(actor,goal) in deferred{
+            if goal==Goal::Deploy&&self.expansion_deploy_attempt.get(&actor)==Some(&self.last_tick){
+                log::info!("auto play: p3_expansion_deploy_deferred tick={} maker={actor}",self.last_tick);
+            }
             match goal {
                 Goal::Capture{target}=>log::info!(
                     "auto play: rc12_capture_deferred tick={} engineer={actor} prize={target}",self.last_tick),
@@ -2219,6 +2247,9 @@ impl Brain for AssistBrain {
         self.fallback_receipts.observe(self.last_tick,refused,fallback::ReceiptKind::Refused);
         self.joint_ops.observe_receipts(self.last_tick,refused,false);
         for (actor, goal) in refused {
+            if *goal==Goal::Deploy&&self.expansion_deploy_attempt.get(actor)==Some(&self.last_tick){
+                log::info!("auto play: p3_expansion_deploy_refused tick={} maker={actor}",self.last_tick);
+            }
             match *goal {
                 Goal::Capture{target}=>log::info!(
                     "auto play: rc12_capture_refused tick={} engineer={actor} prize={target}",self.last_tick),

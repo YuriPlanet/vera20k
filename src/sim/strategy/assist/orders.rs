@@ -3469,13 +3469,6 @@ pub(super) fn hostile_mining_ground(brain:&AssistBrain,cell:(u16,u16))->bool {
         || brain.mine_incidents.values().any(|(at,_)|cell_distance(*at,cell)<=8)
 }
 
-/// Keep the economic survey, mobile refineries and expansion on the same
-/// quarantine as ordinary ore trucks, without changing unrelated ferry posts.
-pub(super) fn economic_ground_blocked(brain:&AssistBrain,cell:(u16,u16))->bool {
-    hostile_mining_ground(brain,cell)
-        ||(super::p3_economy_enabled()&&brain.mining.raid_at(cell))
-}
-
 fn mining_leg_safe(brain:&AssistBrain,obs:&Observation<'_>,zone:MovementZone,
     from:(u16,u16),to:(u16,u16),guns:&[super::safety::Envelope])->bool {
     obs.is_cell_in_playfield(to.0,to.1) && obs.can_reach(zone,from,to)
@@ -3528,7 +3521,7 @@ fn slave_work_site(
         .filter(|p| p.stock >= 6
             && super::advance::cell_distance(from, p.cell) <= super::ore::REMOTE_WORK_CELLS
             && space.ground_at(p.cell).buildable()
-            && !economic_ground_blocked(brain,p.cell))
+            && !hostile_mining_ground(brain,p.cell))
         .collect();
     let visible:Vec<_>=obs.visible_enemy_entities().collect();
     let guns=super::safety::envelopes(rules,obs,miner,&visible,true);
@@ -3669,7 +3662,7 @@ pub(super) fn slave_miners(
             survey.patches.iter().any(|p|
                 slave_relocation_worthwhile(local_stock,p.stock,
                     super::advance::cell_distance(unit.cell,p.cell),scan)
-                && !economic_ground_blocked(brain,p.cell)
+                && !hostile_mining_ground(brain,p.cell)
                 && !brain.census.enemies.iter().any(|enemy|
                     obs.is_cell_visible(enemy.cell.0,enemy.cell.1)
                     && super::squared_distance(enemy.cell,p.cell) <= 12*12)));

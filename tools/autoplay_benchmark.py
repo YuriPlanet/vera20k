@@ -129,8 +129,8 @@ def transport_diagnostics(text: str) -> dict:
         count("p3_ferry_capture_handoff"),count("p3_ferry_combat_handoff"))))
 
 P3_ECONOMY_FIELDS = ("p3_mine_district_reopens", "p3_mine_memory_evictions",
-                     "p3_mine_quarantine_samples", "p3_expansion_plot_samples",
-                     "p3_expansion_replans", "p3_expansion_deploy_requests")
+                  "p3_mine_quarantine_samples", "p3_expansion_plot_samples",
+                  "p3_expansion_replans", "p3_expansion_deploy_requests")
 
 def economy_diagnostics(text: str) -> dict:
     modes = set(re.findall(r"auto play: p3_economy_policy enabled=(true|false)\b", text))
@@ -139,7 +139,33 @@ def economy_diagnostics(text: str) -> dict:
     markers = ("p3_mine_district_reopened", "p3_mine_memory_evicted",
                "p3_mine_quarantine", "p3_expansion_plot",
                "p3_expansion_replan", "p3_expansion_deploy_requested")
-    return dict(zip(P3_ECONOMY_FIELDS, (text.count("auto play: "+m+" tick=") for m in markers)))
+    result = dict(zip(P3_ECONOMY_FIELDS, (text.count("auto play: "+m+" tick=") for m in markers)))
+    if economy_revision(text) == "finite_lease_v2":
+        # The p29-specific plot gates were removed, not exercised zero times.
+        result["p3_expansion_plot_samples"] = None
+        result["p3_expansion_replans"] = None
+    return result
+
+
+RECOVERY_FIELDS = ("p3_mine_district_expirations", "p3_expansion_deploy_filtered",
+                   "p3_expansion_deploy_admitted", "p3_expansion_deploy_deferred",
+                   "p3_expansion_deploy_refused", "p3_expansion_deploy_suppressed")
+
+
+def economy_revision(text: str) -> str | None:
+    versions = set(re.findall(r"auto play: p3_economy_revision version=([a-zA-Z0-9_]+)\b", text))
+    return next(iter(versions)) if len(versions) == 1 else None
+
+
+def recovery_diagnostics(text: str) -> dict:
+    modes = set(re.findall(r"auto play: p3_economy_policy enabled=(true|false)\b", text))
+    if modes != {"true"} or economy_revision(text) != "finite_lease_v2":
+        return dict.fromkeys(RECOVERY_FIELDS)
+    expired = sum(int(n) for n in re.findall(
+        r"auto play: p3_mine_district_expired tick=\d+ count=(\d+)\b", text))
+    return dict(zip(RECOVERY_FIELDS, (expired, *(text.count("auto play: "+m+" tick=")
+                                             for m in RECOVERY_FIELDS[1:]))))
+
 
 FEEDBACK_FIELDS = ("assault_feedback_reports", "assault_missing_owned", "assault_removed_value", "assault_damage_value", "assault_target_damage", "assault_max_retry_cooldown")
 BUDGET = re.compile(r"auto play: economy_budget tick=(\d+) cash=(-?\d+) spent=(-?\d+) committed=(\d+) bank=(\d+) proposed=(\d+) rest=(true|false)")
@@ -199,7 +225,7 @@ def diagnostics(text: str) -> dict:
     feedback_observed = bool(feedback) or "auto play: combat_feedback tick=" in text
     policy_observed = "auto play: p3_standoff_policy enabled=" in text
     standoff = [int(v) for v in re.findall(r"auto play: p3_standoff_sample tick=\d+ eligible_pairs=(\d+)", text)]
-    return dict(**continuity_diagnostics(text), **core_diagnostics(text), **asset_diagnostics(text), **endgame_diagnostics(text), **transport_diagnostics(text), **economy_diagnostics(text),
+    return dict(**continuity_diagnostics(text), **core_diagnostics(text), **asset_diagnostics(text), **endgame_diagnostics(text), **transport_diagnostics(text), **economy_diagnostics(text), **recovery_diagnostics(text),
                 p3_standoff_samples=len(standoff) if policy_observed else None,
                 p3_standoff_peak_pairs=max(standoff, default=0) if policy_observed else None,
                 psychic_escape_requests=text.count("auto play: stable_u20_psychic_escape tick=") if safety_observed or policy_observed else None,
@@ -327,7 +353,7 @@ def import_v41(archive: Path) -> dict:
                 raise ValueError(f"result mismatch: {name}")
             # Keep the V41 manifest byte-identical to the original importer;
             # the new fields are not historical measurements.
-            for k in (*MOBILIZATION_FIELDS, *SAFETY_FIELDS, *READINESS_FIELDS, *CONVERGENCE_FIELDS, *FACTORY_FIELDS, *ASSAULT_FIELDS, *ECONOMY_FIELDS, *FEEDBACK_FIELDS):
+            for k in (*MOBILIZATION_FIELDS, *SAFETY_FIELDS, *READINESS_FIELDS, *CONVERGENCE_FIELDS, *FACTORY_FIELDS, *ASSAULT_FIELDS, *ECONOMY_FIELDS, *FEEDBACK_FIELDS, *P3_ECONOMY_FIELDS, *RECOVERY_FIELDS):
                 d.pop(k, None)
             # V41 never emitted the new recovery event schema. Missing is not zero.
             for k in ("site_release_requests", "recovery_entries", "recovery_ready_exits", "recovery_timeout_exits", "wall_product_departures"):
@@ -360,6 +386,28 @@ def load_manifest(path: Path, suite: str) -> tuple[dict, list[dict]]:
     if not seeds or len(set(seeds)) != len(seeds) or not set(seeds) <= by_seed.keys():
         raise ValueError("invalid suite membership")
     return data, [by_seed[s] for s in seeds]
+
+
+def select_stage_cases(path: Path, cases: list[dict], stage: str | None,
+                       stage_seeds: list[int] | None) -> list[dict]:
+    by_seed = {c["seed"]: c for c in cases}
+    if stage_seeds is not None:
+        if stage is not None:
+            raise ValueError("choose --stage or --stage-seeds, not both")
+        if not stage_seeds or len(set(stage_seeds)) != len(stage_seeds) or not set(stage_seeds) <= by_seed.keys():
+            raise ValueError("stage seeds must be unique members of the fixed target suite")
+        return [by_seed[s] for s in stage_seeds]
+    if stage is None:
+        return cases
+    _, subset = load_manifest(path, stage)
+    if not {c["seed"] for c in subset} <= by_seed.keys():
+        raise ValueError("stage must be a subset of the target suite")
+    return subset
+
+
+def recovery_revision(text: str) -> str | None:
+    versions = set(re.findall(r"auto play: p3_recovery_revision version=([a-zA-Z0-9_]+)\b", text))
+    return next(iter(versions)) if len(versions) == 1 else None
 
 
 def command(binary: Path, ra2: Path, case: dict, config: dict,
@@ -398,7 +446,9 @@ def native_profile_receipt(text: str, ai_profile: str | None, policy: str | None
     transport_mode = next(iter(transport_modes)) if len(transport_modes) == 1 else None
     economy_modes = set(re.findall(r"auto play: p3_economy_policy enabled=(true|false)\b", text))
     economy_mode = next(iter(economy_modes)) if len(economy_modes) == 1 else None
-    return dict(p3_economy_observed=economy_mode,
+    return dict(p3_recovery_revision=recovery_revision(text),
+                p3_economy_revision=economy_revision(text),
+                p3_economy_observed=economy_mode,
                 p3_economy_verified=(economy_mode == {"0":"false","1":"true"}.get(economy))
                                     if economy in ("0","1") else None,
                 p3_transport_observed=transport_mode,
@@ -497,7 +547,8 @@ def classify(text: str, case: dict, config: dict, exit_code: int | None, timed_o
 
 
 def run_case(binary: Path, ra2: Path, case: dict, config: dict, run_dir: Path,
-             run_id: str, stop: threading.Event, ai_profile: str | None = None) -> dict | None:
+             run_id: str, stop: threading.Event, ai_profile: str | None = None,
+             required_recovery_revision: str | None = None) -> dict | None:
     if stop.is_set():
         return None
     seed = case["seed"]
@@ -552,6 +603,8 @@ def run_case(binary: Path, ra2: Path, case: dict, config: dict, run_dir: Path,
             "profile_verified", "p3_policy_verified", "p3_continuity_verified", "p3_core_verified", "p3_asset_verified", "p3_endgame_verified", "p3_transport_verified", "p3_economy_verified")):
         row["outcome"] = "protocol_error"
         row["error"] = "native AI profile or P3 policy receipt missing/mismatched"
+    if required_recovery_revision is not None and row["p3_recovery_revision"] != required_recovery_revision and row["outcome"] in OUTCOMES[:4]:
+        row.update(outcome="protocol_error", error="recovery revision receipt missing or mismatched")
     if error:
         row.update(outcome="launch_error", error=error)
     row.update({k: case[k] for k in ("seed", "map", "local", "opponent")},
@@ -598,7 +651,7 @@ def load_receipts(run_dir: Path, cases: list[dict], run_id: str) -> dict:
     return rows
 
 
-CSV_FIELDS = ("seed", "map", "local", "opponent", "outcome", "tick", "tick_source", "seconds", "exit_code", "opening_matches", "last_sample_tick", "own", "enemy", "credits", "power", "peak_pts", "last_yards", "negative_power_samples", "wall_warnings", "site_release_requests", "recovery_entries", "recovery_ready_exits", "recovery_timeout_exits", "wall_product_departures", *MOBILIZATION_FIELDS, *SAFETY_FIELDS, *READINESS_FIELDS, *CONVERGENCE_FIELDS, *FACTORY_FIELDS, *ASSAULT_FIELDS, *ECONOMY_FIELDS, *FEEDBACK_FIELDS, *P3_FIELDS, *CONTINUITY_FIELDS, *CORE_FIELDS, *ASSET_FIELDS, *ENDGAME_FIELDS, *TRANSPORT_FIELDS, *P3_ECONOMY_FIELDS, "p3_economy_observed", "p3_economy_verified", "p3_transport_observed", "p3_transport_verified", "p3_endgame_observed", "p3_endgame_verified", "p3_asset_observed", "p3_asset_verified", "p3_core_observed", "p3_core_verified", "p3_continuity_observed", "p3_continuity_verified", "ai_profile_requested", "ai_profile_observed", "profile_rules_hash", "profile_verified", "p3_policy_observed", "p3_policy_verified", "run_id", "log", "log_sha256")
+CSV_FIELDS = ("seed", "map", "local", "opponent", "outcome", "tick", "tick_source", "seconds", "exit_code", "opening_matches", "last_sample_tick", "own", "enemy", "credits", "power", "peak_pts", "last_yards", "negative_power_samples", "wall_warnings", "site_release_requests", "recovery_entries", "recovery_ready_exits", "recovery_timeout_exits", "wall_product_departures", *MOBILIZATION_FIELDS, *SAFETY_FIELDS, *READINESS_FIELDS, *CONVERGENCE_FIELDS, *FACTORY_FIELDS, *ASSAULT_FIELDS, *ECONOMY_FIELDS, *FEEDBACK_FIELDS, *P3_FIELDS, *CONTINUITY_FIELDS, *CORE_FIELDS, *ASSET_FIELDS, *ENDGAME_FIELDS, *TRANSPORT_FIELDS, *P3_ECONOMY_FIELDS, *RECOVERY_FIELDS, "p3_recovery_revision", "p3_economy_revision", "p3_economy_observed", "p3_economy_verified", "p3_transport_observed", "p3_transport_verified", "p3_endgame_observed", "p3_endgame_verified", "p3_asset_observed", "p3_asset_verified", "p3_core_observed", "p3_core_verified", "p3_continuity_observed", "p3_continuity_verified", "ai_profile_requested", "ai_profile_observed", "profile_rules_hash", "profile_verified", "p3_policy_observed", "p3_policy_verified", "run_id", "log", "log_sha256")
 
 
 def export_csv(path: Path, rows: dict) -> None:
@@ -617,11 +670,13 @@ def execute(args) -> int:
     for key in ("AUTOPLAY_P3_STANDOFF", "AUTOPLAY_P3_CONTINUITY", "AUTOPLAY_P3_CORE", "AUTOPLAY_P3_ASSET", "AUTOPLAY_P3_ENDGAME", "AUTOPLAY_P3_TRANSPORT", "AUTOPLAY_P3_ECONOMY"):
         if os.environ.get(key) not in (None, "0", "1"):
             raise ValueError(f"{key} must be 0 or 1")
-    stage = args.stage or args.suite
-    _, stage_cases = load_manifest(args.manifest, stage)
+    custom_seeds = getattr(args, "stage_seeds", None)
+    stage_cases = select_stage_cases(args.manifest, cases, args.stage, custom_seeds)
+    stage = "selected seeds" if custom_seeds is not None else args.stage or args.suite
     stage_seeds = {c["seed"] for c in stage_cases}
-    if not stage_seeds <= {c["seed"] for c in cases}:
-        raise ValueError("stage must be a subset of the target suite")
+    required_revision = getattr(args, "require_recovery_revision", None)
+    if required_revision not in (None, "preflight_v1"):
+        raise ValueError("unsupported required recovery revision")
     binary = args.binary.resolve()
     ra2 = args.ra2_dir.resolve()
     run_dir = args.run_dir.resolve()
@@ -654,6 +709,8 @@ def execute(args) -> int:
                              "AUTOPLAY_P1_ORDER_INDEX", "AUTOPLAY_P1_CAPABILITY_RECEIPT",
                              "AUTOPLAY_P1_SUPPLY_CREDIT",
                              "AUTOPLAY_P1_RESUME_INDEX", "AUTOPLAY_P1_MISSION_CONTINUITY", "AUTOPLAY_P2_KNOWN_ENEMY_RANGE", "AUTOPLAY_P2_TASK_TARGET_INDEX", "AUTOPLAY_P2_SQUAD_SELECTION", "AUTOPLAY_P2_FRONT_DISTANCE")})
+        if required_revision is not None:
+            identity["required_recovery_revision"] = required_revision
         meta = run_dir / "run.json"
         if meta.exists():
             old = json.loads(meta.read_text(encoding="utf-8"))
@@ -673,7 +730,7 @@ def execute(args) -> int:
         stop = threading.Event()
         pool = ThreadPoolExecutor(max_workers=args.jobs)
         try:
-            futures = [pool.submit(run_case, binary, ra2, c, data["config"], run_dir, run_id, stop, ai_profile) for c in remaining]
+            futures = [pool.submit(run_case, binary, ra2, c, data["config"], run_dir, run_id, stop, ai_profile, required_revision) for c in remaining]
             for future in as_completed(futures):
                 row = future.result()
                 if row is None:
@@ -827,7 +884,7 @@ def compare(args) -> int:
                     **{key: median(key) for key in ("native_spent_delta","peak_committed_credits","peak_investment_bank","assault_max_retry_cooldown")},
                     **{key: total(key) for key in ("p3_standoff_samples", "psychic_escape_requests", "counter_commitment_reports")},
                     median_p3_standoff_peak_pairs=median("p3_standoff_peak_pairs"),
-                    **{key: total(key) for key in (*CONTINUITY_FIELDS, *CORE_FIELDS, *ASSET_FIELDS, *ENDGAME_FIELDS, *TRANSPORT_FIELDS, *P3_ECONOMY_FIELDS)},
+                    **{key: total(key) for key in (*CONTINUITY_FIELDS, *CORE_FIELDS, *ASSET_FIELDS, *ENDGAME_FIELDS, *TRANSPORT_FIELDS, *P3_ECONOMY_FIELDS, *RECOVERY_FIELDS)},
                     median_observed_tick_rate=median("observed_tick_rate"),
                     losses_without_yard_sample=sum(r["outcome"] == "lost" and r.get("last_yards") == 0 for r in rows))
     print("paired diagnostics before:", diagnostic_summary([a for _, a, _ in valid]))
@@ -865,8 +922,13 @@ def main(argv=None):
         p.add_argument("--suite", choices=("smoke", "dev", "holdout", "all"), default="smoke")
         p.add_argument("--run-dir", type=Path, required=True)
         if name == "run":
-            p.add_argument("--stage", choices=("smoke", "dev", "holdout", "all"),
-                           help="run only this subset of the fixed target suite; later stages reuse receipts")
+            stages = p.add_mutually_exclusive_group()
+            stages.add_argument("--stage", choices=("smoke", "dev", "holdout", "all"),
+                                help="run only this subset of the fixed target suite; later stages reuse receipts")
+            stages.add_argument("--stage-seeds", nargs="+", type=int,
+                                help="run these unique seeds within the fixed target suite; reuse receipts later")
+            p.add_argument("--require-recovery-revision", choices=("preflight_v1",),
+                           help="reject missing or mismatched native recovery revision receipts")
             p.add_argument("--binary", type=Path, required=True, help="explicit freshly built autoplay-match executable")
             p.add_argument("--ra2-dir", type=Path, default=Path(os.environ["RA2_DIR"]) if os.environ.get("RA2_DIR") else None, required=not os.environ.get("RA2_DIR"))
             p.add_argument("--label", required=True, help="source/version description; no implicit build")

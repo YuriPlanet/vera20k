@@ -260,6 +260,7 @@ pub(super) fn deploy_yard_maker(
     brain.maker_journeys.retain(|id,_|live_makers.contains(id));
     brain.maker_site_attempts.retain(|id,_|live_makers.contains(id));
     brain.maker_probe_after.retain(|id,_|live_makers.contains(id));
+    brain.expansion_deploy_attempt.retain(|id,_|live_makers.contains(id));
     brain.foreign_ready_makers.retain(|id|makers.iter().any(|maker|maker.0==*id)
         ||(brain.asset_recovery.homes_contains_for_scope(*id)&&obs.owns_object(*id)));
     brain.maker_obstructed.retain(|id,_|makers.iter().any(|maker|maker.0==*id));
@@ -807,7 +808,7 @@ pub(super) fn wants_a_maker(
     // house paid 2500 credits for and then watches stand in the factory's
     // doorway for the rest of the match, so the house only buys one when
     // there is a patch of ground a second yard fits on.
-    let Some(yard) = expansion_yard_type(brain,rules,obs) else {
+    let Some(yard) = yard_type(rules, obs) else {
         return false;
     };
     // Without a map there is no answer, and no answer is not a refusal: the
@@ -851,19 +852,8 @@ pub(super) fn expansion_is_worth_saving_for(
         || obs.power_blackout_active() || obs.power_balance()<0
         || !yard_stands(&brain.census)||owns_yard_maker(&brain.census){return false;}
     if brain.director.initialized() {
-        if economic_expansion_evidence(brain,obs) {
-            // Before saving for a discretionary MCV, require its exact
-            // legal producer, zone and a connected, unserved mineral seam.
-            let Some((entry,zone))=expansion_factory_entry(brain,rules,obs)else{return false;};
-            if !brain.expansion_ore.keys().any(|&ore|
-                fresh_expansion_ore(brain,rules,obs,ore)
-                &&obs.can_reach(zone,entry,ore)
-                &&brain.mining.raid_leg(entry,ore)){
-                return false;
-            }
-        }
         let stock=brain.expansion_ore.iter().filter(|(cell,_)|
-            !super::orders::economic_ground_blocked(brain,**cell)
+            !super::orders::hostile_mining_ground(brain,**cell)
             && brain.census.yard_cells.iter().all(|at|cell_distance(**cell,*at)>22)
             && brain.census.refinery_cells.iter().all(|at|cell_distance(**cell,*at)>16))
             .fold(0u32,|n,(_,stage)|n.saturating_add(u32::from(*stage)+1));
@@ -878,92 +868,18 @@ pub(super) fn expansion_is_worth_saving_for(
         if !viable||brain.census.refineries==0||brain.census.harvesters==0
             ||home_points<home_need||stock==0{return false;}
     }
-    expansion_yard_type(brain,rules,obs).is_some()
+    yard_type(rules,obs).is_some()
 }
 
 /// What a second base costs before it produces anything: the maker plus the
 /// first structure that follows it out of the new yard.
 pub(super) fn expansion_price(rules: &RuleSet, obs: &Observation<'_>) -> i32 {
-    if super::p3_economy_enabled(){
-        if let Some((ty,_))=yard_maker(rules,obs).filter(|(ty,_)|
-            obs.can_build(rules,ty,true)==crate::sim::production::CanBuild::Yes
-                &&obs.has_producer(rules,ty)){
-            return obs.cost_of(rules,ty).saturating_add(EXPAND_FIRST_STRUCTURE)
-                .max(EXPAND_MIN_CREDITS / 2);
-        }
-    }
     let maker = super::build::all_class_types(rules, obs, ObjectCategory::Vehicle)
         .filter(|(ty, _)| makes_a_yard(rules, ty))
         .map(|(ty, _)| obs.cost_of(rules, ty))
         .min()
         .unwrap_or(EXPAND_MIN_CREDITS);
     (maker + EXPAND_FIRST_STRUCTURE).max(EXPAND_MIN_CREDITS / 2)
-}
-
-fn economic_expansion_evidence(brain:&AssistBrain,obs:&Observation<'_>)->bool {
-    super::p3_economy_enabled()&&brain.director.initialized()&&obs.map_extent().0>0
-}
-
-fn expansion_yard_type<'r>(brain:&AssistBrain,rules:&'r RuleSet,obs:&Observation<'_>)
-    ->Option<&'r ObjectType>{
-    if economic_expansion_evidence(brain,obs){
-        let (maker,_)=yard_maker(rules,obs).filter(|(ty,_)|
-            obs.can_build(rules,ty,true)==crate::sim::production::CanBuild::Yes
-                &&obs.has_producer(rules,ty))?;
-        rules.object(maker.deploys_into.as_deref()?).filter(|yard|yard.build_const_eligible())
-    }else{yard_type(rules,obs)}
-}
-
-fn expansion_factory_entry(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>)
-    ->Option<((u16,u16),crate::rules::locomotor_type::MovementZone)>{
-    if !obs.has_zone_grid(){return None;}
-    let (maker,_)=yard_maker(rules,obs).filter(|(ty,_)|
-        obs.can_build(rules,ty,true)==crate::sim::production::CanBuild::Yes
-            &&obs.has_producer(rules,ty))?;
-    let factory=obs.current_producer(rules,maker)?;
-    let origin=obs.observed_object_cell(factory)?;
-    let entry=super::census::rally_near(obs,origin,&brain.census.home_cells)?;
-    Some((entry,maker.movement_zone))
-}
-
-fn unserved_expansion_ore(ore:(u16,u16),yards:&[(u16,u16)],bays:&[(u16,u16)])->bool{
-    yards.iter().all(|at|cell_distance(ore,*at)>22)
-        &&bays.iter().all(|at|cell_distance(ore,*at)>16)
-}
-
-fn fresh_expansion_ore(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,ore:(u16,u16))->bool{
-    !super::orders::economic_ground_blocked(brain,ore)
-        &&unserved_expansion_ore(ore,&brain.census.yard_cells,&brain.census.refinery_cells)
-        &&(!obs.is_cell_visible(ore.0,ore.1)||super::ore::at(rules,obs,ore))
-}
-
-fn economic_plot_value(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,site:(u16,u16))->bool{
-    if !economic_expansion_evidence(brain,obs){return true;}
-    if !obs.has_zone_grid()||super::orders::economic_ground_blocked(brain,site)
-        ||brain.census.yard_cells.iter().any(|at|cell_distance(*at,site)<22){return false;}
-    // Bounded coordinate slice around this one plot, not a new map scan.
-    // Read visible depletion immediately; use only the legal ore memory in fog.
-    let r=EXPAND_ORE_RING as u16;
-    let stock=brain.expansion_ore.range((site.0.saturating_sub(r),0)..=(site.0.saturating_add(r),u16::MAX))
-        .filter(|(ore,_)|cell_distance(**ore,site)<=EXPAND_ORE_RING
-            &&fresh_expansion_ore(brain,rules,obs,**ore))
-        .fold(0u32,|n,(ore,stage)|{
-            let current=if obs.is_cell_visible(ore.0,ore.1){
-                obs.overlay_data_at(ore.0,ore.1).unwrap_or(*stage)
-            }else{*stage};
-            n.saturating_add(u32::from(current)+1)
-        });
-    stock>=8
-}
-
-#[cfg(all(test,tests_sim_p_s))]
-#[test]
-fn ap020_p3_expansion_ore_is_not_already_served_by_another_base(){
-    assert!(!unserved_expansion_ore((42,20),&[(20,20)],&[]));
-    assert!(unserved_expansion_ore((43,20),&[(20,20)],&[]));
-    assert!(!unserved_expansion_ore((60,60),&[(20,20)],&[(44,60)]));
-    assert!(unserved_expansion_ore((61,60),&[(20,20)],&[(44,60)]));
-    assert!(!unserved_expansion_ore((80,80),&[(20,20),(70,70)],&[(18,20)]));
 }
 
 /// The yard type the house's maker deploys into, when the house has one.
@@ -983,6 +899,62 @@ fn yard_type<'r>(rules: &'r RuleSet, obs: &Observation<'_>) -> Option<&'r Object
 /// A second yard beside the first is not an expansion, it is the same base with
 /// more of it — the sweep's own job is to keep one base from becoming a block,
 /// so the second one is started far enough away to be its own.
+const EXPANSION_DEPLOY_RETRY_FRAMES:u64=15;
+
+fn expansion_retry_due(now:u64,previous:Option<u64>)->bool{
+    previous.is_none_or(|at|now.saturating_sub(at)>=EXPANSION_DEPLOY_RETRY_FRAMES)
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn ap020_p3_recovery_expansion_retry_is_short_and_actor_local(){
+    let mut attempts=std::collections::BTreeMap::new();
+    attempts.insert(17u64,100u64);
+    assert!(!expansion_retry_due(100,attempts.get(&17).copied()));
+    assert!(!expansion_retry_due(114,attempts.get(&17).copied()));
+    assert!(expansion_retry_due(115,attempts.get(&17).copied()));
+    assert!(expansion_retry_due(100,attempts.get(&18).copied()));
+}
+
+/// After a positive native receipt, the result/retry owner must keep
+/// the actual submitted cell, not the nearby survey's original waypoint.
+/// Repeated acceptance on the same cell is not additional travel progress.
+fn bind_admitted_expansion_plot(journey:&mut ((u16,u16),(u16,u16),u64),
+    site:(u16,u16),now:u64){
+    if journey.0!=site{*journey=(site,site,now);}
+}
+
+pub(super) fn settle_expansion_deploy_plot(brain:&mut AssistBrain,actor:u64,now:u64){
+    if brain.expansion_deploy_attempt.get(&actor)!=Some(&now)
+        ||brain.yard_commit.get(&actor)!=Some(&now)
+        ||!brain.tracked.tasks.yard_result_pending(now,actor,Some(now)){return;}
+    let Some(site)=brain.tracked.tasks.get(actor).and_then(|job|job.cell)else{return;};
+    // Do not resurrect a journey explicitly released by a later owner.
+    if let Some(journey)=brain.maker_journeys.get_mut(&actor){
+        bind_admitted_expansion_plot(journey,site,now);
+    }
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn ap020_p3_preflight_admitted_plot_preserves_yard_retry(){
+    use super::tasks::TaskLedger;
+    let mut ledger=TaskLedger::new();
+    let mut journey=((80,80),(79,80),10);
+    let actor=17;
+    let actual=(79,80);
+    ledger.yard_site(10,actor,journey.0,actual);
+    ledger.yard_site(20,actor,actual,actual);
+    ledger.yard_requested(20,actor);
+    assert!(ledger.settle_request(20,actor,Goal::Deploy,true));
+    bind_admitted_expansion_plot(&mut journey,actual,20);
+    assert_eq!(journey,(actual,actual,20));
+    ledger.yard_site(170,actor,journey.0,actual);
+    assert!(ledger.yard_retry_due(170,actor));
+    bind_admitted_expansion_plot(&mut journey,actual,170);
+    assert_eq!(journey.2,20,"same-site receipt is not travel progress");
+}
+
 fn deploy_second_yard(
     brain: &mut AssistBrain,
     rules: &RuleSet,
@@ -1020,11 +992,8 @@ fn deploy_second_yard(
         let (last_cell,progress)=expansion_progress(site,last_cell,progress,cell,obs.tick());
         let reachable = obs.entity_type(rules, entity_id).is_some_and(|ty|
             obs.can_reach(ty.movement_zone, cell, site));
-        let economic_valid=economic_plot_value(brain,rules,obs,site)
-            &&(!economic_expansion_evidence(brain,obs)||brain.mining.raid_leg(cell,site));
         if !risk.settled_site(&brain.census,Some(cell),site,8)
-            || !economic_valid
-            || super::orders::economic_ground_blocked(brain,site)
+            || super::orders::hostile_mining_ground(brain,site)
             || brain.blocked_expansion_sites.contains_key(&site)
             || !reachable || maker_trip_stalled(obs.tick(), progress)
         {
@@ -1033,20 +1002,7 @@ fn deploy_second_yard(
                 obs.tick().saturating_add(MCV_REJECT_SITE_FRAMES));
             brain.expansion_probe = None;
             log::info!("auto play: MCV {entity_id} abandons stalled expansion plot {site:?}");
-            let alternate=expansion_site(brain, rules, obs, yard, Some(entity_id));
-            if !economic_valid{
-                log::info!("auto play: p3_expansion_replan tick={} maker={entity_id} plot={site:?} alternate={alternate:?}",
-                    obs.tick());
-                // An invalid mineral appointment must not keep driving merely
-                // because there is still a native destination. No unrelated
-                // movement is canceled. Leave a valid alternate to normal Move.
-                if alternate.is_none()&&obs.destination(entity_id)==Some(site)
-                    &&!out.ordered_this_frame(entity_id){
-                    brain.tracked.cancel_for_safety(entity_id);
-                    let _=out.want(entity_id,0,Goal::Stop);
-                }
-            }
-            alternate
+            expansion_site(brain, rules, obs, yard, Some(entity_id))
         } else {
             brain.maker_journeys.insert(entity_id, (site, last_cell, progress));
             Some(site)
@@ -1085,11 +1041,16 @@ fn deploy_second_yard(
         && obs.destination(entity_id).is_none_or(|dest|
             dest == cell || selected == Some(dest))
         && cell_distance(cell, home) >= EXPAND_MIN_CELLS
-        && economic_plot_value(brain,rules,obs,cell)
         && space.ground_at(cell) != super::terrain::Ground::Enemy
         && risk.settled_site(&brain.census,Some(cell),cell,8)
         && obs.deploy_site_admits(rules, entity_id, yard)
     {
+        if super::p3_economy_enabled()&&!expansion_retry_due(obs.tick(),
+            brain.expansion_deploy_attempt.get(&entity_id).copied()){
+            // Accepted requests still use the existing native result window.
+            // Rejected/filtered proposals cannot immediately storm the queue.
+            return;
+        }
         if (!yard_committed(brain, obs.tick(), entity_id)
                 || brain.tracked.tasks.yard_retry_due(obs.tick(), entity_id))
             && super::orders::issue(brain, out, rules, obs, entity_id, Goal::Deploy)
@@ -1097,9 +1058,18 @@ fn deploy_second_yard(
             brain.tracked.tasks.yard_site(obs.tick(),entity_id,cell,cell);
             brain.tracked.tasks.yard_requested_observed(obs.tick(),entity_id,obs);
             brain.yard_commit.insert(entity_id, obs.tick());
-            brain.maker_journeys.remove(&entity_id);
-            if economic_expansion_evidence(brain,obs){
-                log::info!("auto play: p3_expansion_deploy_requested tick={} maker={entity_id} plot={cell:?}",obs.tick());
+            if super::p3_economy_enabled(){
+                let now=obs.tick();
+                brain.expansion_deploy_attempt.insert(entity_id,now);
+                // Keep the actual appointment until conversion or the
+                // original bounded stall/safety replan. A mere proposal
+                // should not erase it and force a new search next frame.
+                if let Some(site)=selected{
+                    brain.maker_journeys.entry(entity_id).or_insert((site,cell,now));
+                }
+                log::info!("auto play: p3_expansion_deploy_requested tick={now} maker={entity_id} plot={cell:?}");
+            }else{
+                brain.maker_journeys.remove(&entity_id);
             }
         }
         return;
@@ -1117,23 +1087,15 @@ fn deploy_second_yard(
         // *beside* the base rather than inside it. The maker is not spent: the
         // next frame asks the search again, and a house that finds ground later
         // still deploys.
-        if economic_expansion_evidence(brain,obs)&&out.ordered_this_frame(entity_id){return;}
         if obs.destination(entity_id).is_some_and(|dest|
-            risk.settled_site(&brain.census,Some(cell),dest,8)
-            &&(!economic_expansion_evidence(brain,obs)
-                ||(cell_distance(dest,home)<=EXPAND_MIN_CELLS
-                    &&!super::orders::economic_ground_blocked(brain,dest)
-                    &&brain.mining.raid_leg(cell,dest)))) {
+            risk.settled_site(&brain.census,Some(cell),dest,8)) {
             return;
         }
         let Some(home) = brain.census.base_cell else {
             return;
         };
         let Some(rally) = super::census::rally_near(obs, home, &brain.census.home_cells)
-            .filter(|rally|risk.site(&brain.census,Some(cell),*rally)
-                &&(!economic_expansion_evidence(brain,obs)
-                    ||(brain.mining.raid_leg(cell,*rally)
-                        &&!super::orders::economic_ground_blocked(brain,*rally)))) else {
+            .filter(|rally|risk.site(&brain.census,Some(cell),*rally)) else {
             return;
         };
         if cell_distance(rally, cell) <= 2 {
@@ -1294,20 +1256,15 @@ pub(super) fn expansion_site(
             let entry=super::census::rally_near(obs,at,&brain.census.home_cells)?;
             Some((entry,ty.movement_zone))
         });
-    if economic_expansion_evidence(brain,obs)&&(!obs.has_zone_grid()||maker_position.is_none()){
-        return None;
-    }
     let risk=super::site_risk::YardSurvey::read(rules,obs,yard,maker);
     let route_safe=|cell:(u16,u16)|maker_position.is_none_or(|(from,zone)|
-        obs.can_reach(zone,from,cell)
-        &&(!economic_expansion_evidence(brain,obs)||brain.mining.raid_leg(from,cell))
-        && brain.mining_hostile_sites.values().all(|(at,radius,_)|
+        obs.can_reach(zone,from,cell) && brain.mining_hostile_sites.values().all(|(at,radius,_)|
             !super::tactics::path_enters_control_box(from,cell,*at,*radius)));
     let other_plots:Vec<_>=brain.maker_journeys.iter()
         .filter(|(id,_)|Some(**id)!=maker).map(|(_,journey)|journey.0).collect();
     let separated=|cell:(u16,u16)|other_plots.iter().all(|at|cell_distance(*at,cell)>4);
     let admits = |cell: (u16, u16)| {
-        if !separated(cell)||rejected.contains(&cell) || super::orders::economic_ground_blocked(brain,cell)
+        if !separated(cell)||rejected.contains(&cell) || super::orders::hostile_mining_ground(brain,cell)
             || !obs.is_cell_visible(cell.0,cell.1)
             || !risk.settled_site(&brain.census,maker_position.map(|p|p.0),cell,8)
         {return false;}
@@ -1328,11 +1285,10 @@ pub(super) fn expansion_site(
         let travelling_to_site = maker.is_some_and(|id|
             obs.destination(id) == Some(site));
         if separated(site)&&!rejected.contains(&site)
-            && economic_plot_value(brain,rules,obs,site)
-            && !super::orders::economic_ground_blocked(brain,site)
+            && !super::orders::hostile_mining_ground(brain,site)
             && (!brain.director.initialized() || brain.expansion_ore.keys().any(|ore|
                 cell_distance(*ore,site)<=EXPAND_ORE_RING
-                && !super::orders::economic_ground_blocked(brain,*ore)))
+                && !super::orders::hostile_mining_ground(brain,*ore)))
             && risk.settled_site(&brain.census,maker_position.map(|p|p.0),site,8)
             && reachable
             && (travelling_to_site
@@ -1351,7 +1307,7 @@ pub(super) fn expansion_site(
         &brain.expansion_ore
     }else{&brain.ore_known};
     let usable:std::collections::BTreeMap<_,_>=known.iter()
-        .filter(|(cell,_)|!super::orders::economic_ground_blocked(brain,**cell)
+        .filter(|(cell,_)|!super::orders::hostile_mining_ground(brain,**cell)
             && (!brain.director.initialized()
                 || brain.census.refinery_cells.iter().all(|bay|cell_distance(**cell,*bay)>16))
             && (!obs.is_cell_visible(cell.0,cell.1) || super::ore::at(rules,obs,**cell)))
@@ -1370,16 +1326,12 @@ pub(super) fn expansion_site(
         patches.into_iter().take(6).find_map(|patch|
             search_rings_from(obs,&brain.census.home_cells,patch.cell,0,EXPAND_ORE_RING,
                 &|site|admits(site) && brain.census.yard_cells.iter().all(|at|
-                    cell_distance(*at,site)>=22),&space)
-                .filter(|&site|economic_plot_value(brain,rules,obs,site)))
+                    cell_distance(*at,site)>=22),&space))
     }else{
         search_expansion_site(&usable,obs,home,&brain.census.home_cells,yard,&admits,&space)
     };
     if found.is_some() {
         log::info!("auto play: second base site at {found:?}",);
-        if economic_expansion_evidence(brain,obs){
-            log::info!("auto play: p3_expansion_plot tick={tick} maker={maker:?} plot={found:?}");
-        }
     }
     brain.expansion_probe = Some((tick, found));
     found
