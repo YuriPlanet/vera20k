@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Translucent non-Z-writing SHP replay (VERA scheduling only).
 // Original Convert490E50 / 004984D0 / 004986D0 / 004988C0 / 004950C0 /
 // 00495250 / 00494F20 pixel semantics. Overlapping non-warping, non-Z-writing
