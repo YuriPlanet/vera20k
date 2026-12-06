@@ -1360,7 +1360,36 @@ impl OccupancyGrid {
     }
 }
 
+/// One cell's raw bytes with the InfantryClass owner each write recorded.
+///
+/// An Infantry mark stores the owner's index; `AnimClass`'s MakeInfantry
+/// reservation writes -1 instead, which lands here as `None`. That difference
+/// is the only way to tell a stale infantry sub-cell from an anim's.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RawPlanes {
+    pub(crate) ground: u8,
+    pub(crate) deck: u8,
+    pub(crate) ground_infantry_owner: Option<InternedId>,
+    pub(crate) deck_infantry_owner: Option<InternedId>,
+}
+
 impl RawCellOccupationGrid {
+    /// Every cell that still carries a raw byte. A zeroed entry is pruned on
+    /// write, so this is the whole set.
+    pub(crate) fn planes(&self) -> impl Iterator<Item = ((u16, u16), RawPlanes)> + '_ {
+        self.cells.iter().map(|(key, raw)| {
+            (
+                key,
+                RawPlanes {
+                    ground: raw.ground,
+                    deck: raw.deck,
+                    ground_infantry_owner: raw.ground_infantry_owner,
+                    deck_infantry_owner: raw.deck_infantry_owner,
+                },
+            )
+        })
+    }
+
     /// Bring `mirror`, the presentation copy, up to this grid.
     pub(crate) fn sync_into(&mut self, mirror: &mut Self) {
         let Self {
