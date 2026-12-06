@@ -445,7 +445,8 @@ fn smart_macro_defers_harvester_behavior_and_isolation() {
         "1 gatherer with credits covering both chosen refinery and harvester must not defer"
     );
 
-    // 1 gatherer + commander.wanted_building() == refinery (not yet chosen): still defers.
+    // 1 gatherer + commander.wanted_building() == refinery (not yet chosen): still defers,
+    // UNLESS the refinery's BasePlanNode already reached FAILED_SITES retries.
     {
         let house = sim.houses.get_mut(&owner).unwrap();
         house.economy_mut().spend_money(1_400);
@@ -459,6 +460,25 @@ fn smart_macro_defers_harvester_behavior_and_isolation() {
         defers(&sim),
         "1 gatherer with wanted_building refinery must defer to prevent refinery/harvester deadlock"
     );
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .base_plan_mut()
+        .set_nodes_for_test(vec![crate::sim::base_plan::BasePlanNode {
+            type_or_control: ref_idx,
+            packed_cell: 0,
+            filled: false,
+            retry_count: crate::sim::vera_commander::FAILED_SITES,
+        }]);
+    assert!(
+        !defers(&sim),
+        "1 gatherer must NOT defer when wanted_building refinery has exhausted FAILED_SITES"
+    );
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .base_plan_mut()
+        .set_nodes_for_test(Vec::new());
 
     // 2 gatherers: wanted_building alone does NOT defer once combat_vehicles >= gatherers,
     // but combat_vehicles < gatherers DOES defer when cash < 2 * harvester_cost (2800).

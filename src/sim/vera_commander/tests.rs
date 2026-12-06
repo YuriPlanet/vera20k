@@ -3256,10 +3256,12 @@ fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
 }
 
 #[test]
-fn view_remember_credits_visible_uninit_deaths_captures_and_skips_fog_or_miner_morphs() {
+fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
     use crate::rules::vera_ai::AiProfile;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::combat::{KillCallback, KillSource};
     use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::world::UninitContext;
 
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[AI]\nBuildRefinery=YAREFN\n\
@@ -3267,22 +3269,29 @@ fn view_remember_credits_visible_uninit_deaths_captures_and_skips_fog_or_miner_m
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
          [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
          [Gun]\nDamage=50\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n\
-         [VehicleTypes]\n0=MTNK\n1=SMIN\n\
+         [InfantryTypes]\n0=SLAV\n\
+         [SLAV]\nStrength=125\nCost=10\nSpeed=4\nOwner=Americans\nSlaved=yes\nDontScore=yes\n\
+         [VehicleTypes]\n0=MTNK\n1=SMIN\n2=AMCV\n\
          [MTNK]\nStrength=300\nCost=700\nSpeed=7\nSight=8\nOwner=Americans,Russians\nPrimary=Gun\n\
-         [SMIN]\nStrength=1000\nCost=1500\nSpeed=4\nSight=5\nOwner=Russians\nHarvester=yes\nResourceGatherer=yes\nDeploysInto=YAREFN\n\
-         [BuildingTypes]\n0=GAPILE\n1=YAREFN\n\
-         [GAPILE]\nStrength=500\nCost=500\nSight=8\nOwner=Americans\n\
-         [YAREFN]\nStrength=1000\nCost=1500\nSight=5\nOwner=Russians\nRefinery=yes\nUndeploysInto=SMIN\n",
+         [SMIN]\nStrength=1000\nCost=1500\nSpeed=4\nSight=5\nOwner=Americans\nHarvester=yes\nResourceGatherer=yes\nDeploysInto=YAREFN\n\
+         [AMCV]\nStrength=1000\nCost=3000\nSpeed=4\nSight=6\nOwner=Americans\nDeploysInto=GACNST\n\
+         [BuildingTypes]\n0=GAPILE\n1=YAREFN\n2=GACNST\n3=GAGAP\n\
+         [GAPILE]\nStrength=500\nCost=500\nSight=8\nOwner=Americans,Russians\n\
+         [YAREFN]\nStrength=1000\nCost=1500\nSight=5\nOwner=Americans\nRefinery=yes\nUndeploysInto=SMIN\n\
+         [GACNST]\nStrength=1000\nCost=2500\nSight=6\nOwner=Americans\nConstructionYard=yes\n\
+         [GAGAP]\nStrength=600\nCost=1000\nSight=5\nPower=-100\nOwner=Americans\nGapGenerator=yes\nGapRadiusInCells=8\n",
     ))
     .unwrap();
     let mut sim = rival_arena_with_size(&rules, 73, 64);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
-    let owner = sim.interner.get("Americans").unwrap();
+    let owner = sim.interner.get("Russians").unwrap();
+    let enemy = sim.interner.get("Americans").unwrap();
     {
         let house = sim.houses.get_mut(&owner).unwrap();
         house.set_difficulty_for_test(HouseDifficulty::Hard);
         house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        assert!(house.plays_commander());
     }
     let profiles = model::Profiles::new(&sim.interner, &rules);
     assert!(
@@ -3292,122 +3301,266 @@ fn view_remember_credits_visible_uninit_deaths_captures_and_skips_fog_or_miner_m
         "YAREFN must be classified as mobile_refinery"
     );
 
-    // Observer at (20, 20) with Sight=8.
-    let observer = sim.spawn_object("GAPILE", "Americans", 20, 20, 0, &rules).unwrap();
-    let mut memory = view::Memory::default();
+    // Observer at (20, 20) with Sight=8 and an advancing wave tank at (22, 20).
+    let _observer = sim.spawn_object("GAPILE", "Russians", 20, 20, 0, &rules).unwrap();
+    let wave_tank = sim.spawn_object("MTNK", "Russians", 22, 20, 0, &rules).unwrap();
+    {
+        let cmd = sim.houses.get_mut(&owner).unwrap().vera_commander_mut().unwrap();
+        cmd.army.mode = army::Mode::Advance;
+        cmd.army.wave = vec![wave_tank];
+        cmd.army.progress_frame = 50;
+    }
 
-    // 1. Visible mobile unit removed (uninit death) between 30-frame thinks -> credited.
-    let tank1 = sim.spawn_object("MTNK", "Russians", 24, 20, 0, &rules).unwrap();
+    let remember_once = |sim: &mut Simulation| {
+        let mut memory = sim.houses[&owner].vera_commander().unwrap().memory.clone();
+        let view = view::View::read(sim, &rules, &profiles, owner, false, false).unwrap();
+        let _ = view.remember(sim, &profiles, &mut memory, 9000, &mut Vec::new());
+        sim.houses.get_mut(&owner).unwrap().vera_commander_mut().unwrap().memory = memory;
+    };
+
+    // 1. Visible terminal kill via record_the_kill_by_warhead credits destroyed & destroyed_units,
+    //    removes from memory.objects, updates advance progress_frame, and ignores duplicate calls.
+    let tank1 = sim.spawn_object("MTNK", "Americans", 24, 20, 0, &rules).unwrap();
     sim.session.set_binary_frame_for_test(100);
-    let v1 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
-    let _ = v1.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
-    assert!(memory.objects.contains_key(&tank1));
+    remember_once(&mut sim);
+    assert!(sim.houses[&owner].vera_commander().unwrap().memory.objects.contains_key(&tank1));
 
+    sim.session.set_binary_frame_for_test(115);
+    sim.record_the_kill_by_warhead(
+        tank1,
+        KillSource::Techno(Some(wave_tank)),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
+    // Second terminal callback on already-recorded victim must NOT double-credit.
+    sim.record_the_kill_by_warhead(
+        tank1,
+        KillSource::Techno(Some(wave_tank)),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
     sim.substrate.entities.remove(tank1);
-    sim.session.set_binary_frame_for_test(130);
-    let mut destroyed_at = Vec::new();
-    let v2 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
-    let _ = v2.remember(&sim, &profiles, &mut memory, 9000, &mut destroyed_at);
-    assert_eq!(memory.destroyed, 700, "visible uninit death must credit destroyed");
-    assert_eq!(memory.destroyed_units, 700);
-    assert!(!memory.objects.contains_key(&tank1));
-    assert_eq!(destroyed_at, vec![(24, 20)]);
+    {
+        let cmd = sim.houses[&owner].vera_commander().unwrap();
+        assert_eq!(cmd.memory.destroyed, 700, "visible terminal kill must credit once");
+        assert_eq!(cmd.memory.destroyed_units, 700);
+        assert!(!cmd.memory.objects.contains_key(&tank1));
+        assert_eq!(
+            cmd.army.progress_frame, 115,
+            "visible kill near advancing wave must refresh progress_frame"
+        );
+    }
 
-    // 2. Unit seen at range 7 (outside 5-cell in_sight, inside Sight=8), walks into fog,
-    //    then dies in fog -> must NOT be credited (marks lost on empty cell, no fog peek).
-    let tank2 = sim.spawn_object("MTNK", "Russians", 27, 20, 0, &rules).unwrap();
+    // 2. Unit seen at range 7 leaves sight into fog and dies in fog -> ZERO leak & ZERO credit,
+    //    even if cell (27, 20) is still watched or re-seen within 30..90 frames.
+    let tank2 = sim.spawn_object("MTNK", "Americans", 27, 20, 0, &rules).unwrap();
     sim.session.set_binary_frame_for_test(200);
-    let v3 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
-    let _ = v3.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
-    assert!(memory.objects.contains_key(&tank2));
-
-    // Move tank2 into fog (50, 50) at frame 230 while observer still watches (27, 20).
+    remember_once(&mut sim);
     sim.substrate
         .entities
         .get_mut(tank2)
         .unwrap()
         .position
         .put_world_xy([50 * 256 + 128, 50 * 256 + 128]);
-    sim.session.set_binary_frame_for_test(230);
-    let v4 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
-    let _ = v4.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
-    assert_eq!(memory.destroyed, 700, "moving into fog must not credit death");
-    assert!(
-        memory.objects.get(&tank2).is_some_and(|obj| obj.lost),
-        "watching an empty cell at range 7 must mark the mobile sighting lost"
+    sim.session.set_binary_frame_for_test(210);
+    sim.record_the_kill_by_warhead(
+        tank2,
+        KillSource::Techno(None),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
     );
-
-    // Tank2 dies in fog at frame 260 -> still must NOT credit!
     sim.substrate.entities.remove(tank2);
-    sim.session.set_binary_frame_for_test(260);
-    let v5 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
-    let _ = v5.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+    sim.session.set_binary_frame_for_test(230);
+    remember_once(&mut sim);
     assert_eq!(
-        memory.destroyed, 700,
-        "unit that left sight and died in fog must never be credited"
+        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        700,
+        "unit that left sight into fog and died must NOT leak through entities.get(id) == None"
     );
 
-    // 3. Mind-controlled / captured enemy unit switched to our house -> credited and forgotten.
-    let tank3 = sim.spawn_object("MTNK", "Russians", 23, 20, 0, &rules).unwrap();
+    // 3. Spy Satellite active: death inside hostile Gap Generator MUST NOT credit;
+    //    death outside hostile Gap Generator DOES credit.
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .set_spy_sat_active_for_test(true);
+    let _gap = sim.spawn_object("GAGAP", "Americans", 50, 50, 0, &rules).unwrap();
+    let tank_gapped = sim.spawn_object("MTNK", "Americans", 52, 50, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(260);
+    sim.record_the_kill_by_warhead(
+        tank_gapped,
+        KillSource::Techno(None),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
+    sim.substrate.entities.remove(tank_gapped);
+    assert_eq!(
+        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        700,
+        "death inside hostile Gap Generator must NOT be credited under Spy Satellite"
+    );
+
+    let tank_sat = sim.spawn_object("MTNK", "Americans", 10, 55, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(270);
+    sim.record_the_kill_by_warhead(
+        tank_sat,
+        KillSource::Techno(None),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
+    sim.substrate.entities.remove(tank_sat);
+    assert_eq!(
+        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        1400,
+        "un-gapped death under Spy Satellite must credit"
+    );
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .set_spy_sat_active_for_test(false);
+
+    // 4. Enemy MCV deploying in sight (removed without record_the_kill) -> ZERO fake +3000 credit.
+    let mcv = sim.spawn_object("AMCV", "Americans", 25, 20, 0, &rules).unwrap();
     sim.session.set_binary_frame_for_test(300);
-    let v6 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
-    let _ = v6.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+    remember_once(&mut sim);
+    sim.substrate.entities.remove(mcv);
+    let _cnst = sim.spawn_object("GACNST", "Americans", 25, 24, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(330);
+    remember_once(&mut sim);
+    assert_eq!(
+        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        1400,
+        "MCV deploying into ConYard must NOT fake-credit +3000 destroyed"
+    );
+
+    // 5. Real YAREFN kill next to enemy SLAVs and another SMIN -> MUST credit +1500!
+    let _slav = sim.spawn_object("SLAV", "Americans", 23, 21, 0, &rules).unwrap();
+    let other_smin = sim.spawn_object("SMIN", "Americans", 24, 21, 0, &rules).unwrap();
+    let yarefn_real = sim.spawn_object("YAREFN", "Americans", 23, 22, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(400);
+    remember_once(&mut sim);
+    sim.record_the_kill_by_warhead(
+        yarefn_real,
+        KillSource::Techno(Some(wave_tank)),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
+    sim.substrate.entities.remove(yarefn_real);
+    sim.session.set_binary_frame_for_test(430);
+    remember_once(&mut sim);
+    assert_eq!(
+        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        2900,
+        "destroying a real YAREFN next to SLAVs/SMINs must credit +1500"
+    );
+
+    // 6. Real SMIN kill next to another YAREFN -> MUST credit +1500!
+    let yarefn_pack = sim.spawn_object("YAREFN", "Americans", 16, 22, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(450);
+    remember_once(&mut sim);
+    sim.record_the_kill_by_warhead(
+        other_smin,
+        KillSource::Techno(Some(wave_tank)),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
+    sim.substrate.entities.remove(other_smin);
+    assert_eq!(
+        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        4400,
+        "destroying a real SMIN near another YAREFN must credit +1500"
+    );
+
+    // 7. Packing up YAREFN -> SMIN (no record_the_kill): forgotten WITHOUT fake +1500 credit.
+    sim.substrate.entities.remove(yarefn_pack);
+    sim.session.set_binary_frame_for_test(480);
+    remember_once(&mut sim);
+    {
+        let mem = &sim.houses[&owner].vera_commander().unwrap().memory;
+        assert_eq!(
+            mem.destroyed, 4400,
+            "packing up YAREFN without terminal kill must NOT fake-credit +1500"
+        );
+        assert!(!mem.objects.contains_key(&yarefn_pack));
+    }
+
+    // 8. Temporary mind-control (OwnerChange -> revert -> real kill): forgets while controlled
+    //    WITHOUT crediting, then credits ONCE on actual death (zero double-counting).
+    let tank_mc = sim.spawn_object("MTNK", "Americans", 23, 18, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(500);
+    remember_once(&mut sim);
+    sim.record_the_kill_by_warhead(
+        tank_mc,
+        KillSource::Techno(None),
+        KillCallback::OwnerChange,
+        -1,
+        UninitContext::new(&rules),
+    );
     sim.substrate
         .entities
-        .get_mut(tank3)
+        .get_mut(tank_mc)
         .unwrap()
         .set_owner_for_test(owner);
-    sim.session.set_binary_frame_for_test(330);
-    let v7 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
-    let _ = v7.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
-    assert_eq!(memory.destroyed, 1400, "captured enemy unit must credit destroyed");
-    assert!(!memory.objects.contains_key(&tank3));
-
-    // 4. Packed-up YAREFN -> SMIN nearby: forgotten WITHOUT fake +1500 credit.
-    let yarefn = sim.spawn_object("YAREFN", "Russians", 23, 22, 0, &rules).unwrap();
-    sim.session.set_binary_frame_for_test(400);
-    let v8 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
-    let _ = v8.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
-    sim.substrate.entities.remove(yarefn);
-    let smin = sim.spawn_object("SMIN", "Russians", 24, 22, 0, &rules).unwrap();
-    sim.session.set_binary_frame_for_test(430);
-    let v9 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
-    let _ = v9.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
-    assert_eq!(
-        memory.destroyed, 1400,
-        "packing YAREFN into nearby SMIN must not fake-credit destroyed"
-    );
-    assert!(!memory.objects.contains_key(&yarefn));
-    assert!(memory.objects.contains_key(&smin));
-
-    // 5. Deployed SMIN -> YAREFN nearby: forgotten WITHOUT fake +1500 credit.
-    sim.substrate.entities.remove(smin);
-    let yarefn2 = sim.spawn_object("YAREFN", "Russians", 25, 22, 0, &rules).unwrap();
-    sim.session.set_binary_frame_for_test(460);
-    let v10 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
-    let _ = v10.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
-    assert_eq!(
-        memory.destroyed, 1400,
-        "deploying SMIN into nearby YAREFN must not fake-credit destroyed"
-    );
-    assert!(!memory.objects.contains_key(&smin));
-    assert!(memory.objects.contains_key(&yarefn2));
-
-    // 6. Uninit death when observer is gone (no sight of last cell) -> must NOT credit.
-    let _far_base = sim.spawn_object("GAPILE", "Americans", 2, 2, 0, &rules).unwrap();
-    let tank4 = sim.spawn_object("MTNK", "Russians", 22, 20, 0, &rules).unwrap();
-    sim.session.set_binary_frame_for_test(500);
-    let v11 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
-    let _ = v11.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
-    sim.substrate.entities.remove(observer);
-    sim.substrate.entities.remove(tank3);
-    sim.substrate.entities.remove(tank4);
     sim.session.set_binary_frame_for_test(530);
-    let v12 = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
-    let _ = v12.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+    remember_once(&mut sim);
+    {
+        let mem = &sim.houses[&owner].vera_commander().unwrap().memory;
+        assert_eq!(
+            mem.destroyed, 4400,
+            "temporary mind control must NOT permanently credit destroyed"
+        );
+        assert!(
+            !mem.objects.contains_key(&tank_mc),
+            "mind-controlled unit must be dropped from enemy memory while we control it"
+        );
+    }
+    // Revert to enemy, then actually kill it -> credits +700 exactly once.
+    sim.substrate
+        .entities
+        .get_mut(tank_mc)
+        .unwrap()
+        .set_owner_for_test(enemy);
+    sim.session.set_binary_frame_for_test(560);
+    remember_once(&mut sim);
+    sim.record_the_kill_by_warhead(
+        tank_mc,
+        KillSource::Techno(Some(wave_tank)),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
+    sim.substrate.entities.remove(tank_mc);
     assert_eq!(
-        memory.destroyed, 1400,
-        "removing enemy unit after losing sight of its cell must not credit death"
+        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        5100,
+        "reverted mind-controlled unit killed later must credit once"
+    );
+
+    // 9. Building sale (suppress_building_sale_loss) is skipped by witness_kill.
+    let sold_rax = sim.spawn_object("GAPILE", "Americans", 16, 18, 0, &rules).unwrap();
+    sim.substrate
+        .entities
+        .get_mut(sold_rax)
+        .unwrap()
+        .suppress_building_sale_loss();
+    sim.record_the_kill_by_warhead(
+        sold_rax,
+        KillSource::Techno(None),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
+    assert_eq!(
+        sim.houses[&owner].vera_commander().unwrap().memory.destroyed,
+        5100,
+        "building sale must be skipped by witness_kill"
     );
 }
 
@@ -3421,20 +3574,25 @@ fn smart_macro_superweapon_staging_and_reserve_rules() {
         "[AI]\nBuildRefinery=YAREFN\nBuildWeapons=YAWEAP\nBuildRadar=NAPSIS\nBuildTech=YATECH\n\
          [Countries]\n0=Russians\n1=Americans\n\
          [Russians]\nSide=ThirdSide\n[Americans]\nSide=GDI\n\
-         [SuperWeaponTypes]\n0=GeneticMutatorSpecial\n1=PsychicDominatorSpecial\n\
+         [SuperWeaponTypes]\n0=GeneticMutatorSpecial\n1=PsychicDominatorSpecial\n2=ForceShieldSpecial\n3=PsychicRevealSpecial\n\
          [GeneticMutatorSpecial]\nType=GeneticConverter\nRechargeTime=5\n\
          [PsychicDominatorSpecial]\nType=PsychicDominator\nRechargeTime=10\n\
+         [ForceShieldSpecial]\nType=ForceShield\nRechargeTime=5\n\
+         [PsychicRevealSpecial]\nType=PsychicReveal\nRechargeTime=3\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Gun]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n\
          [BuildingTypes]\n0=YACNST\n1=YAPOWR\n2=YAREFN\n3=YAWEAP\n4=NAPSIS\n5=YATECH\n6=YAGNTC\n7=YAPPET\n\
          [YACNST]\nStrength=1000\nCost=2500\nOwner=Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\n\
          [YAPOWR]\nStrength=600\nCost=600\nPower=250\nOwner=Russians\nTechLevel=1\n\
          [YAREFN]\nStrength=900\nCost=1500\nOwner=Russians\nRefinery=yes\nUndeploysInto=SMIN\nTechLevel=1\n\
          [YAWEAP]\nStrength=1000\nCost=2000\nOwner=Russians\nFactory=UnitType\nTechLevel=1\n\
-         [NAPSIS]\nStrength=600\nCost=1000\nOwner=Russians\nTechLevel=1\n\
-         [YATECH]\nStrength=600\nCost=2000\nOwner=Russians\nTechLevel=1\n\
+         [NAPSIS]\nStrength=600\nCost=1000\nOwner=Russians\nSuperWeapon=PsychicRevealSpecial\nTechLevel=1\n\
+         [YATECH]\nStrength=600\nCost=2000\nOwner=Russians\nSuperWeapon=ForceShieldSpecial\nTechLevel=1\n\
          [YAGNTC]\nStrength=800\nCost=2500\nOwner=Russians\nPrerequisite=YATECH\nSuperWeapon=GeneticMutatorSpecial\nTechLevel=1\n\
          [YAPPET]\nStrength=1000\nCost=5000\nOwner=Russians\nPrerequisite=YATECH\nSuperWeapon=PsychicDominatorSpecial\nTechLevel=1\n\
-         [VehicleTypes]\n0=SMIN\n\
-         [SMIN]\nStrength=1000\nCost=1500\nSpeed=4\nOwner=Russians\nHarvester=yes\nResourceGatherer=yes\nDeploysInto=YAREFN\nTechLevel=1\n",
+         [VehicleTypes]\n0=SMIN\n1=LTNK\n\
+         [SMIN]\nStrength=1000\nCost=1500\nSpeed=4\nOwner=Russians\nHarvester=yes\nResourceGatherer=yes\nDeploysInto=YAREFN\nTechLevel=1\n\
+         [LTNK]\nStrength=400\nCost=1000\nSpeed=7\nOwner=Russians\nPrimary=Gun\nTechLevel=1\n",
     ))
     .unwrap();
     let mut sim = rival_arena_with_size(&rules, 75, 48);
@@ -3573,6 +3731,53 @@ fn smart_macro_superweapon_staging_and_reserve_rules() {
         state.plan().reserve,
         600,
         "SmartMacro still reserves credits for power plants even when army < 4000"
+    );
+
+    // With standing army >= 4000 (5x LTNK = 5000), a Battle Lab with retail
+    // SuperWeapon=ForceShieldSpecial STILL reserves its 2000 cost, whereas
+    // true tactical/offensive superweapons (YAPPET/YAGNTC) still reserve 0.
+    for i in 0..5u16 {
+        sim.spawn_object("LTNK", "Russians", 6 + i, 12, 0, &rules).unwrap();
+    }
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .ai_production_mut()
+        .set_for_test(0, yatech_idx, true);
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &smart_tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert_eq!(
+        state.plan().reserve,
+        2000,
+        "SmartMacro must keep reserving credits for retail Battle Lab (ForceShield) once army >= 4000"
+    );
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .ai_production_mut()
+        .set_for_test(0, yagntc_idx, true);
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &smart_tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    assert_eq!(
+        state.plan().reserve,
+        0,
+        "SmartMacro must still reserve 0 for tactical superweapon (YAGNTC) even when army >= 4000"
     );
 }
 

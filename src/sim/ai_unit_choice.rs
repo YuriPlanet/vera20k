@@ -613,10 +613,14 @@ fn smart_macro_defers_harvester(
     }
     if !refinery_pending
         && gatherers == 1
-        && let Some(wanted) = house
+        && let Some(idx) = house
             .vera_commander()
             .and_then(|commander| commander.wanted_building())
-            .and_then(|idx| rules.building_type_at(idx))
+        && !house.base_plan().nodes().iter().any(|node| {
+            node.type_or_control == idx
+                && node.retry_count >= crate::sim::vera_commander::FAILED_SITES
+        })
+        && let Some(wanted) = rules.building_type_at(idx)
         && crate::sim::vera_commander::model::is_refinery(rules, wanted)
     {
         refinery_pending = true;

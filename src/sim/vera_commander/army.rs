@@ -369,7 +369,7 @@ const DISTRUST_STEP: i64 = 10;
 
 /// Enemies destroyed this close to an attack's middle count as its
 /// progress.
-const PROGRESS_CELLS: i32 = 20;
+pub(super) const PROGRESS_CELLS: i32 = 20;
 
 /// The frames a place where an attack was beaten back is remembered, how
 /// many such places, and how many of the enemy units there.
