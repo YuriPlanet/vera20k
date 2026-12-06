@@ -297,6 +297,7 @@ pub fn capture_snapshot(
             .map(|outcome| outcome.kind),
         build_stamp: BUILD_STAMP.to_owned(),
         held: match_state.spectate_hold,
+        paused: match_state.spectate_pause,
     });
     snapshot.debug = Some(capture_debug(
         &diag.overlays,
@@ -438,6 +439,45 @@ pub(crate) fn service_match_start(state: &mut crate::app::state::AppState) {
     state.platform.frame_pacer.reset_for_immediate_frame();
     state.platform.window.request_redraw();
     log::info!("Spectator start: the held match is running from tick zero");
+}
+
+/// Apply a dashboard's pause or resume request.
+///
+/// This is the same pause the game's own menu takes: the simulation, the
+/// credit clock and the audio pump all read [`MatchState::local_paused`], and
+/// the picture keeps being streamed so the dashboard shows the frozen frame
+/// instead of a stalled canvas. A request against a match that never got
+/// started is dropped — pausing a held match cannot tell "waiting for start"
+/// from "paused", and the console's start button is the control there.
+pub(crate) fn service_match_pause(state: &mut crate::app::state::AppState) {
+    let Some(pause) = state
+        .diag
+        .telemetry_server
+        .as_ref()
+        .and_then(crate::app::telemetry_server::TelemetryServer::take_match_pause)
+    else {
+        return;
+    };
+    if state.match_state.spectate_hold {
+        log::info!("Dashboard pause ignored: the match is still waiting to start");
+        return;
+    }
+    if state.match_state.spectate_pause == pause {
+        return;
+    }
+    state.match_state.spectate_pause = pause;
+    // Neither edge may buy a catch-up frame or a burst of ticks on resume.
+    state.platform.frame_pacer.reset_for_immediate_frame();
+    state.platform.window.request_redraw();
+    log::info!(
+        "Dashboard {}: the match {}",
+        if pause { "pause" } else { "resume" },
+        if state.match_state.paused() {
+            "is paused"
+        } else {
+            "is running"
+        }
+    );
 }
 
 /// Render-loop cadence also publishes paused worlds. No snapshot work or

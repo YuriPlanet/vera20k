@@ -106,6 +106,12 @@ pub(crate) struct MatchState {
     /// simulation all read [`MatchState::paused`] — but it is not a modal and
     /// nothing but the start request (or leaving the match) clears it.
     pub(crate) spectate_hold: bool,
+    /// A dashboard's pause (`vera-match.pause`): the same pause as the hold,
+    /// taken mid-match by an operator watching the stream, and cleared by
+    /// `vera-match.resume` or by leaving the match. Kept apart from
+    /// [`Self::spectate_hold`] so the console can tell "waiting to start"
+    /// from "paused while running".
+    pub(crate) spectate_pause: bool,
 }
 
 impl MatchState {
@@ -147,6 +153,7 @@ impl MatchState {
             || self.match_presentation.narrative_sync.pending()
             || self.debug_pause
             || self.spectate_hold
+            || self.spectate_pause
             || self
                 .match_presentation
                 .radar_anim

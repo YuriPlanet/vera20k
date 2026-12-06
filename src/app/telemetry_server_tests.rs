@@ -254,6 +254,39 @@ fn a_debug_build_routes_the_start_button_to_the_start_latch() {
 }
 
 #[test]
+fn the_pause_button_latches_the_latest_request_and_subscribes_to_nothing() {
+    let pause = masked(1, MATCH_PAUSE);
+    assert_eq!(
+        parse_client_frame(&pause),
+        Ok(Some((ControlFrame::MatchPause(true), pause.len())))
+    );
+    let resume = masked(1, MATCH_RESUME);
+    assert_eq!(
+        parse_client_frame(&resume),
+        Ok(Some((ControlFrame::MatchPause(false), resume.len())))
+    );
+    // A near miss is still refused: the two names are the whole vocabulary.
+    assert_eq!(
+        parse_client_frame(&masked(1, b"vera-match.paused")),
+        Err(1008)
+    );
+    let fixture = Fixture::new();
+    let mut stream = websocket(&fixture.server);
+    assert_eq!(fixture.server.take_match_pause(), None);
+    stream.write_all(&masked(1, MATCH_PAUSE)).unwrap();
+    // The app takes the latch on its next frame, so asking twice before that
+    // frame is one pause.
+    wait_until(|| fixture.server.take_match_pause() == Some(true));
+    assert_eq!(fixture.server.take_match_pause(), None);
+    stream.write_all(&masked(1, MATCH_RESUME)).unwrap();
+    wait_until(|| fixture.server.take_match_pause() == Some(false));
+    // Pausing changes no stream: the picture keeps flowing so the dashboard
+    // shows the frozen frame instead of a stalled canvas.
+    assert!(!fixture.server.has_screen_clients());
+    assert!(!fixture.server.has_audio_clients());
+}
+
+#[test]
 fn the_start_button_latches_once_and_subscribes_to_nothing() {
     let fixture = Fixture::new();
     let mut stream = websocket(&fixture.server);

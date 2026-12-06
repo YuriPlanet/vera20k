@@ -1474,6 +1474,7 @@ impl App {
                         // installs (`app::match_hold::arm`): a save load and a
                         // netgame must never wait for it.
                         spectate_hold: false,
+                        spectate_pause: false,
                         ui_modules: None,
                     },
 

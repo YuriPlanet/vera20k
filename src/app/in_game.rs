@@ -165,6 +165,7 @@ impl App {
         // The pre-match hold belongs to the match that took it; the next one
         // must not inherit it.
         state.match_state.spectate_hold = false;
+        state.match_state.spectate_pause = false;
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.shell_route,
             &state.frontend.screen,

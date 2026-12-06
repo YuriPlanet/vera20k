@@ -1473,6 +1473,10 @@ impl App {
         // the world advances.
         #[cfg(feature = "telemetry-dashboard")]
         crate::app::telemetry_capture::service_match_start(state);
+        // A dashboard's pause or resume rides the same pass, so the world
+        // either advances this frame or it does not.
+        #[cfg(feature = "telemetry-dashboard")]
+        crate::app::telemetry_capture::service_match_pause(state);
         if let Some(session) = hidden_run.as_deref_mut() {
             session.drive_before_render(state)?;
         }

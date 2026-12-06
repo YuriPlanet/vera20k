@@ -2,6 +2,10 @@
 //! snapshots; browsers can only receive them in dashboard-only builds. The
 //! separate `debug-tools` feature admits bounded commands only while the app
 //! explicitly enables an offline world, and binds them to that world epoch.
+//! The one exception is the match latch: a dashboard may release the pre-match
+//! hold and pause or resume the match, which are controls the game's own menu
+//! also offers, not world edits. They are admitted without `debug-tools` and
+//! never reach the command inbox.
 //!
 //! Admission follows RFC 6455 with a per-server OS-random credential and exact
 //! Host/Origin checks. Only fixed public dashboard assets are served over HTTP.
@@ -14,7 +18,7 @@ use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -63,6 +67,18 @@ const AUDIO_OFF: &[u8] = b"vera-audio.off";
 /// only ever clears a hold this process set, so a match that already runs is
 /// untouched.
 const MATCH_START: &[u8] = b"vera-match.start";
+/// Pause or resume the running match from a dashboard (`vera-match.pause`,
+/// `vera-match.resume`). Like the start latch, it only ever changes what the
+/// engine itself exposes to the dashboard: a pause the operator could take
+/// with the game's own menu.
+const MATCH_PAUSE: &[u8] = b"vera-match.pause";
+const MATCH_RESUME: &[u8] = b"vera-match.resume";
+/// No pause request is waiting.
+const PAUSE_NONE: u8 = 0;
+/// The latest request is "pause".
+const PAUSE_ON: u8 = 1;
+/// The latest request is "resume".
+const PAUSE_OFF: u8 = 2;
 /// A subscribed socket must drain its picture queue faster than the HTTP
 /// accept poll, or a 60 Hz producer would stall behind a 50 ms read.
 const WRITER_POLL: Duration = Duration::from_millis(2);
@@ -195,6 +211,10 @@ struct Shared {
     /// Set by a dashboard that pressed "start"; the app swaps it back to false
     /// when it releases the pre-match hold.
     match_start: AtomicBool,
+    /// The latest pause request from a dashboard: [`PAUSE_NONE`], [`PAUSE_ON`]
+    /// or [`PAUSE_OFF`]. A latch: the app swaps it back to `PAUSE_NONE` once it
+    /// has applied it.
+    match_pause: AtomicU8,
     admission: Admission,
     web_root: PathBuf,
     #[cfg(feature = "debug-tools")]
@@ -334,6 +354,7 @@ impl TelemetryServer {
             stop: AtomicBool::new(false),
             attached: AtomicU64::new(0),
             match_start: AtomicBool::new(false),
+            match_pause: AtomicU8::new(PAUSE_NONE),
             admission: Admission {
                 authority: addr.to_string(),
                 localhost: format!("localhost:{}", addr.port()),
@@ -411,6 +432,16 @@ impl TelemetryServer {
     /// frame; `true` means a dashboard pressed the button since the last call.
     pub fn take_match_start(&self) -> bool {
         self.shared.match_start.swap(false, Ordering::AcqRel)
+    }
+
+    /// Take a pending pause request: `Some(true)` to pause, `Some(false)` to
+    /// resume, `None` when no dashboard asked since the last call.
+    pub fn take_match_pause(&self) -> Option<bool> {
+        match self.shared.match_pause.swap(PAUSE_NONE, Ordering::AcqRel) {
+            PAUSE_ON => Some(true),
+            PAUSE_OFF => Some(false),
+            _ => None,
+        }
     }
 
     /// Whether any attached dashboard currently wants live map pictures. The
@@ -764,6 +795,8 @@ enum ControlFrame {
     /// Ask the app to release the pre-match hold, so a recording starts on
     /// frame zero instead of wherever the match happened to be.
     MatchStart,
+    /// Pause (`true`) or resume (`false`) the running match.
+    MatchPause(bool),
     #[cfg(feature = "debug-tools")]
     Command(Vec<u8>),
 }
@@ -867,6 +900,8 @@ fn parse_screen_frame(bytes: &[u8]) -> Result<Option<(ControlFrame, usize)>, u16
         AUDIO_ON => ControlFrame::Audio(true),
         AUDIO_OFF => ControlFrame::Audio(false),
         MATCH_START => ControlFrame::MatchStart,
+        MATCH_PAUSE => ControlFrame::MatchPause(true),
+        MATCH_RESUME => ControlFrame::MatchPause(false),
         _ => return Err(1008),
     };
     Ok(Some((frame, end)))
@@ -925,6 +960,12 @@ fn parse_debug_frame(bytes: &[u8]) -> Result<Option<(ControlFrame, usize)>, u16>
     // dashboard's start button into a trainer request and close the socket.
     if payload.as_slice() == MATCH_START {
         return Ok(Some((ControlFrame::MatchStart, end)));
+    }
+    if payload.as_slice() == MATCH_PAUSE {
+        return Ok(Some((ControlFrame::MatchPause(true), end)));
+    }
+    if payload.as_slice() == MATCH_RESUME {
+        return Ok(Some((ControlFrame::MatchPause(false), end)));
     }
     Ok(Some((ControlFrame::Command(payload), end)))
 }
@@ -1017,6 +1058,17 @@ fn writer_loop(
                     // frame, so two dashboards clicking at once are one start.
                     shared.match_start.store(true, Ordering::Release);
                     log::info!("Dashboard asked for the held match to start");
+                }
+                ControlFrame::MatchPause(pause) => {
+                    // Only the latest request matters; the app applies it on
+                    // its next frame and reports the result in the snapshot.
+                    shared
+                        .match_pause
+                        .store(if pause { PAUSE_ON } else { PAUSE_OFF }, Ordering::Release);
+                    log::info!(
+                        "Dashboard asked for the match to {}",
+                        if pause { "pause" } else { "resume" }
+                    );
                 }
                 #[cfg(feature = "debug-tools")]
                 ControlFrame::Command(payload) => {
