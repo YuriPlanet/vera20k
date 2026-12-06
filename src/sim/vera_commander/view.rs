@@ -662,7 +662,6 @@ impl View {
         let Memory {
             objects,
             destroyed,
-            destroyed_units,
             ..
         } = memory;
         let cost = |type_id: InternedId| i64::from(profiles.get(type_id).map_or(0, |p| p.cost));
@@ -677,7 +676,8 @@ impl View {
                 return true;
             }
             // Its cell well in sight and it not seen there: a building is
-            // gone. Keep a missing mobile unit as a last sighting.
+            // gone. Keep a missing mobile unit as a last sighting unless we
+            // witnessed its death or captured it.
             let in_sight = own.iter().any(|source| {
                 let reach = profiles.get(source.type_id).map_or(1, |p| p.sight).min(5);
                 distance_sq(source.cell, object.cell) <= reach * reach
@@ -685,23 +685,38 @@ impl View {
             if object.building {
                 if in_sight {
                     forgotten.push((object.type_id, object.cell));
-                    *destroyed += cost(object.type_id);
-                    destroyed_at.push(object.cell);
+                    // Real witnessed building kills (including `YAREFN`) are
+                    // credited and removed at kill time by `witness_kill`. A
+                    // `mobile_refinery` disappearing without a terminal kill
+                    // packed up into its mobile miner, so never fake-credit it.
+                    let mobile_refinery = profiles
+                        .get(object.type_id)
+                        .is_some_and(|profile| profile.mobile_refinery);
+                    if !mobile_refinery {
+                        *destroyed += cost(object.type_id);
+                        destroyed_at.push(object.cell);
+                    }
                 }
                 return !in_sight;
             }
-            // A missing unit may have moved or cloaked. Only credit a death
-            // when the house can actually see the dying object at its cell.
-            let witnessed_death = in_sight
-                && sim.substrate.entities.get(id).is_some_and(|entity| {
-                    !entity.is_alive()
-                        && !entity.in_limbo()
-                        && (entity.position.rx(), entity.position.ry()) == object.cell
-                });
-            if witnessed_death {
-                *destroyed += cost(object.type_id);
-                *destroyed_units += cost(object.type_id);
-                destroyed_at.push(object.cell);
+            // Real mobile unit deaths are credited at kill time by
+            // `witness_kill` when fairly seen; never infer death from
+            // `entities.get(id) == None` here (that would leak fogged/gapped
+            // deaths or fake-credit morphs like MCV/SMIN deploy). If an enemy
+            // unit was captured or mind-controlled into our own/visible-allied
+            // force, drop the stale enemy sighting without crediting a
+            // permanent kill (temporary mind control can revert).
+            if let Some(entity) = sim.substrate.entities.get(id)
+                && entity.is_alive()
+                && !entity.in_limbo()
+                && (entity.owner() == self.owner
+                    || (sim
+                        .house_alliances
+                        .is_allied(&sim.interner, self.owner, entity.owner())
+                        && self
+                            .sight
+                            .sees((entity.position.rx(), entity.position.ry()))))
+            {
                 return false;
             }
             if in_sight {
