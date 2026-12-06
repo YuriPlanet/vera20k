@@ -2188,6 +2188,16 @@ pub(crate) fn tactical_viewport_px(
     presentation: &MatchPresentationState,
     settings: &RetailOptionsProfile,
 ) -> (u32, u32, u32, u32) {
+    // The spectator's whole-map frame has no sidebar: the match is drawn at
+    // the dedicated 1080p size and the picture is the frame itself. Leaving
+    // the sidebar column in the battlefield would leave that band of the frame
+    // undrawn and squeeze the map's visible area into the rest.
+    #[cfg(feature = "telemetry-dashboard")]
+    if *screen == GameScreen::InGame
+        && let Some((width, height)) = renderer.spectator_view_size
+    {
+        return (0, 0, width, height);
+    }
     crate::app::state::sidebar_frame(
         platform,
         settings,
@@ -2228,6 +2238,14 @@ pub(crate) fn tactical_viewport_size(
     presentation: &MatchPresentationState,
     settings: &RetailOptionsProfile,
 ) -> (u32, u32) {
+    // The spectator's whole-map frame has no sidebar: the tactical viewport
+    // is the entire dedicated render target, so the scissor covers the map.
+    #[cfg(feature = "telemetry-dashboard")]
+    if *screen == GameScreen::InGame
+        && let Some(size) = renderer.spectator_view_size
+    {
+        return size;
+    }
     crate::app::state::sidebar_frame(
         platform,
         settings,
@@ -2654,6 +2672,14 @@ pub(crate) fn clamp_camera_to_playable_area(
     sw: f32,
     sh: f32,
 ) {
+    // The whole-map spectator owns the camera and the zoom: it frames one fixed
+    // world rectangle at a fixed zoom, and the clamp would re-centre an
+    // oversized view on the playable area, moving the picture off the rectangle
+    // the stream crops to.
+    #[cfg(feature = "telemetry-dashboard")]
+    if renderer.spectator_view_size.is_some() {
+        return;
+    }
     constrain_zoom_to_texture(renderer, &mut match_state.input, sw, sh);
     let (camera_x, camera_y) = clamp_camera_point_for_state(
         platform,
@@ -2676,17 +2702,27 @@ fn constrain_zoom_to_texture(
     // VERA-only zoom: the complete logical view must fit the one A source.
     // A truncated texture would make its missing edge appear fully revealed.
     // Native1x is unaffected: the render target itself already fits this limit.
-    let texture_floor = extent_zoom_floor(
-        [sw, sh],
-        renderer.gpu.device().limits().max_texture_dimension_2d,
-    );
+    let texture_limit = renderer.gpu.device().limits().max_texture_dimension_2d;
+    let texture_floor = extent_zoom_floor([sw, sh], texture_limit);
     #[cfg(feature = "video")]
-    let minimum_zoom = input
+    let player_floor = input
         .zoom_floor_override
         .unwrap_or(MIN_ZOOM)
         .max(texture_floor);
     #[cfg(not(feature = "video"))]
-    let minimum_zoom = MIN_ZOOM.max(texture_floor);
+    let player_floor = MIN_ZOOM.max(texture_floor);
+    // The whole-map spectator draws into its own dedicated frame, never into a
+    // larger source texture, so framing a big map in one render may go below
+    // the player-facing floor. A too-small zoom only reduces coverage; it never
+    // leaves a target or a camera uniform at an invalid size.
+    #[cfg(feature = "telemetry-dashboard")]
+    let minimum_zoom = if renderer.spectator_view_size.is_some() {
+        (sw.max(sh) / texture_limit as f32).max(0.02)
+    } else {
+        player_floor
+    };
+    #[cfg(not(feature = "telemetry-dashboard"))]
+    let minimum_zoom = player_floor;
     input.zoom_level = input.zoom_level.clamp(minimum_zoom, MAX_ZOOM);
     input.zoom_target = input.zoom_target.clamp(minimum_zoom, MAX_ZOOM);
 }

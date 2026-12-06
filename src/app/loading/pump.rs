@@ -1459,6 +1459,19 @@ fn play_startup_personal_rules(
 pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     // Retiring the Radar FIFO can record an outgoing scenario service.
     crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
+    // gamemd reaches Play_Movie only from the shell, whose own Bink loop ends
+    // the clip before any caller can start a match, so a scenario load never
+    // runs behind a playing movie. VERA's quickplay shortcut loads one while
+    // `Init_Game`'s logo (`0x0052C5E2`) still owns the screen; an orphaned clip
+    // keeps the movie audio hold, the sound-event suspension (`0x005BEE3E`)
+    // and the audio pump's movie gate, which then silences every sound event
+    // for the whole match.
+    if state.movie_player.finish().is_some() {
+        log::info!("Scenario load retired the full-screen movie");
+        state
+            .audio
+            .retire_movie_audio(crate::app::match_runtime::frame_pacer::wall_clock_ms());
+    }
     if matches!(
         request.startup(),
         LoadingStartup::Replay { .. } | LoadingStartup::AuthoredCampaignReplay { .. }
@@ -1958,7 +1971,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                 show_progress,
                 &state.renderer.gpu,
                 &state.renderer.shell_surface_presenter,
-                state.renderer.depth_target.view(),
+                state.renderer.depth_target.surface_view(),
                 &state.renderer.batch_renderer,
                 &state.renderer.bit_font,
                 &state.renderer.performance_overlay,
@@ -2025,7 +2038,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                         network,
                         &state.renderer.gpu,
                         &state.renderer.shell_surface_presenter,
-                        state.renderer.depth_target.view(),
+                        state.renderer.depth_target.surface_view(),
                         &state.renderer.batch_renderer,
                         &state.renderer.bit_font,
                         &state.renderer.performance_overlay,
@@ -2229,7 +2242,7 @@ fn pump_map_construction(
                     network,
                     &renderer.gpu,
                     &renderer.shell_surface_presenter,
-                    renderer.depth_target.view(),
+                    renderer.depth_target.surface_view(),
                     &renderer.batch_renderer,
                     &renderer.bit_font,
                     &renderer.performance_overlay,
@@ -2323,7 +2336,7 @@ fn publish_load_complete(
             show_progress,
             &renderer.gpu,
             &renderer.shell_surface_presenter,
-            renderer.depth_target.view(),
+            renderer.depth_target.surface_view(),
             &renderer.batch_renderer,
             &renderer.bit_font,
             &renderer.performance_overlay,

@@ -123,8 +123,8 @@ pub(crate) fn render_lan_lobby<R>(
     // The message box on its widgets (built as it opened) before it paints.
     let notice = lan_notice(&frontend.lan, strings);
     let size = (
-        renderer.render_width(&frontend.screen) as i32,
-        renderer.render_height(&frontend.screen) as i32,
+        renderer.window_chrome_width(&frontend.screen) as i32,
+        renderer.window_chrome_height(&frontend.screen) as i32,
     );
     let notice_parts = notice
         .as_ref()
@@ -139,8 +139,8 @@ pub(crate) fn render_lan_lobby<R>(
     let layout = crate::app::shell_lan::layout(&renderer.gpu, shell_layout.wide())
         .with_touch_send(platform.touch_send());
     let scale = layout.page.scale;
-    let width = renderer.render_width(&frontend.screen);
-    let height = renderer.render_height(&frontend.screen);
+    let width = renderer.window_chrome_width(&frontend.screen);
+    let height = renderer.window_chrome_height(&frontend.screen);
     let exit = crate::app::frontend::shell_transition::shell_exit_wave(
         &frontend.shell_exit,
         ShellSlideKind::LanLobby,

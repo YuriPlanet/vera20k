@@ -191,7 +191,7 @@ fn raster(
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: renderer.depth_target.view(),
+                view: renderer.depth_target.surface_view(),
                 stencil_ops: None,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Load,
