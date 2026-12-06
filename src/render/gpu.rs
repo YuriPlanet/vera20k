@@ -1117,12 +1117,18 @@ impl GpuContext {
     /// Must be recreated whenever the window is resized (surface dimensions change).
     /// Uses Depth32Float format matching the batch pipeline's depth_stencil state.
     pub fn create_depth_texture(&self) -> wgpu::TextureView {
+        self.create_depth_texture_of((self.config.width, self.config.height))
+    }
+
+    /// A depth texture of `size`, for a frame that draws at a resolution other
+    /// than the window's (the telemetry spectator's whole-map picture).
+    pub fn create_depth_texture_of(&self, size: (u32, u32)) -> wgpu::TextureView {
         let texture: wgpu::Texture = self.device.create_texture(&wgpu::TextureDescriptor {
             texture_binding_view_dimension: None,
             label: Some("Depth Texture"),
             size: wgpu::Extent3d {
-                width: self.config.width.max(1),
-                height: self.config.height.max(1),
+                width: size.0.max(1),
+                height: size.1.max(1),
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,

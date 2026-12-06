@@ -80,8 +80,10 @@ pub(crate) struct RendererState {
 /// a zoomed match frame draws, the zoom pass's own.
 pub(crate) struct DepthTarget {
     /// The window-sized target. Recreated on window resize
-    /// ([`RendererState::resize_surface`]).
+    /// ([`RendererState::resize_surface`]) and when a match draws at another
+    /// resolution than the window's ([`RendererState::ensure_depth_target`]).
     window: wgpu::TextureView,
+    window_size: (u32, u32),
     /// The zoom pass's target, while a zoomed match frame draws.
     zoomed: Option<wgpu::TextureView>,
 }
@@ -317,6 +319,7 @@ impl RendererState {
             depth_view,
             shell_surface_presenter,
         } = parts;
+        let window_size = (gpu.config().width, gpu.config().height);
         Self {
             gpu,
             batch_renderer,
@@ -328,6 +331,7 @@ impl RendererState {
             instance_pool: crate::render::batch::InstanceBufferPool::new(),
             depth_target: DepthTarget {
                 window: depth_view,
+                window_size,
                 zoomed: None,
             },
             shell_surface_presenter,
@@ -356,7 +360,20 @@ impl RendererState {
     pub(crate) fn resize_surface(&mut self, width: u32, height: u32) {
         self.gpu.resize(width, height);
         self.depth_target.window = self.gpu.create_depth_texture();
+        self.depth_target.window_size = (width.max(1), height.max(1));
         self.shell_surface_presenter.resize(&self.gpu);
+    }
+
+    /// Give the depth target `size`, the resolution this frame draws at. The
+    /// tactical frame's color comes from the render size, which is the window's
+    /// except for the telemetry spectator's whole-map picture; its depth must
+    /// match it or the terrain pass's attachment check refuses the frame.
+    pub(crate) fn ensure_depth_target(&mut self, size: (u32, u32)) {
+        let size = (size.0.max(1), size.1.max(1));
+        if self.depth_target.window_size != size {
+            self.depth_target.window = self.gpu.create_depth_texture_of(size);
+            self.depth_target.window_size = size;
+        }
     }
 
     /// Draw every interface text in `fnt` from now on, unless this font was

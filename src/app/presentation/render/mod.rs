@@ -351,6 +351,7 @@ pub(crate) fn render_game(
         state.renderer.render_width(&state.frontend.screen) as f32,
         state.renderer.render_height(&state.frontend.screen) as f32,
     );
+    state.renderer.ensure_depth_target((sw as u32, sh as u32));
     // What this picture draws of the world (`presentation::frame`).
     state.match_state.sim_runtime.ensure_frame();
     // The sidebar chrome of the side the local player draws, built on the
