@@ -328,13 +328,14 @@ fn think(
     mut dice: Dice,
     controls_forces: bool,
 ) -> Vec<Vec<CommandEnvelope>> {
-    let Some(view) = view::View::read(
+    let Some(view) = view::View::read_with_memory(
         sim,
         rules,
         profiles,
         owner,
         tuning.rate_garrisons,
         tuning.multi_tactics,
+        Some(&state.memory),
     ) else {
         return Vec::new();
     };
@@ -419,19 +420,33 @@ fn think(
     // enemy (`BlowBridges=`).
     let enemy_way =
         (state.army.land_reach.is_some() && tuning.mend_ways).then_some(state.army.reach_cell);
+    let home_infantry_reach = army::infantry_reach_near(sim, view.base_center);
+    let safe_tech = |cell: (u16, u16)| {
+        !view.seen.iter().any(|enemy| {
+            (enemy.kind.fights() && model::distance_sq(enemy.cell, cell) <= 64)
+                || ((enemy.kind == model::Kind::Defense || !enemy.cargo.is_empty())
+                    && model::distance_sq(enemy.cell, cell) <= 100)
+        })
+    };
+    let reachable_tech = |&(id, cell): &(u64, (u16, u16))| {
+        !army::hut_given_up(&state.army, id, view.frame)
+            && safe_tech(cell)
+            && home_infantry_reach.is_none_or(|reach| army::reaches(sim, reach, cell, 3))
+    };
     let wants_tech_engineer = if tuning.smart_macro {
         let nearby_tech = view
             .tech
             .iter()
-            .filter(|&&(_, cell)| model::distance_sq(cell, view.base_center) <= 65 * 65)
+            .filter(|tech| {
+                model::distance_sq(tech.1, view.base_center) <= 65 * 65 && reachable_tech(tech)
+            })
             .count();
         free_engineers < nearby_tech.min(2)
     } else {
         !has_engineer
-            && view
-                .tech
-                .iter()
-                .any(|&(_, cell)| model::distance_sq(cell, view.base_center) <= 45 * 45)
+            && view.tech.iter().any(|tech| {
+                model::distance_sq(tech.1, view.base_center) <= 45 * 45 && reachable_tech(tech)
+            })
     };
     let wants_engineer = wants_tech_engineer
         || (!has_engineer

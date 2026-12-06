@@ -580,7 +580,10 @@ impl Orders {
                             | MissionType::None
                     )
                 ) || (self.commander_control
-                    && matches!(unit.mission, Some(MissionType::Rescue))));
+                    && matches!(
+                        unit.mission,
+                        Some(MissionType::Rescue | MissionType::Hunt)
+                    )));
             let away = destination.is_none_or(|cell| distance_sq(cell, unit.cell) > 9);
             let fresh = state
                 .orders
@@ -967,6 +970,12 @@ pub(crate) fn reachable_near(
         None if zone == MovementZone::Fly => Some(around),
         None => None,
     }
+}
+
+/// Infantry reach from a valid infantry cell near `around`.
+pub(crate) fn infantry_reach_near(sim: &Simulation, around: (u16, u16)) -> Option<Reach> {
+    let cell = zone_cell(sim, MovementZone::Infantry, around)?;
+    reach_at(sim, MovementZone::Infantry, cell)
 }
 
 /// A cell of `zone` near `around`, for a unit of that zone to start from.
@@ -2756,7 +2765,7 @@ pub(crate) fn think(
         );
     }
     engineers(
-        sim, profiles, view, tuning, state, orders, dangers, home_reach, log,
+        sim, rules, profiles, view, tuning, state, orders, dangers, home_reach, log,
     );
 }
 
@@ -4442,20 +4451,19 @@ fn fill_carriers(
         state.crew_wait.clear();
         return Vec::new();
     }
-    // Engineers that no building waits for: none sent to capture or mend
-    // one, nor on their way there ([`bridges::engineer_goes`] leads them turn by
-    // turn).
+    // Engineers that no building waits for: none currently on a hut/tech trip
+    // nor actively capturing/repairing a building.
     let engineers: Vec<&Own> = view
         .own
         .iter()
         .filter(|unit| unit.kind == Kind::Engineer && !unit.in_team && !unit.docked)
         .filter(|unit| {
             state.boarding.contains_key(&unit.id)
-                || state.orders.get(&unit.id).is_none_or(|last| {
-                    last.kind != CAPTURE
-                        && !(last.kind == MOVE
+                || (!state.hut_trips.contains_key(&unit.id)
+                    && state.orders.get(&unit.id).is_none_or(|last| {
+                        !(last.kind == CAPTURE
                             && frame.saturating_sub(last.frame) < ENGINEER_TRIP_FRAMES)
-                })
+                    }))
         })
         .collect();
     let pool: Vec<&Own> = free

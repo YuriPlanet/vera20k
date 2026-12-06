@@ -114,6 +114,10 @@ pub(crate) fn mission_capture(
     let hunts = sim.substrate.entities.get(id).is_some_and(|entity| {
         entity.attack_target.target().is_none()
             && !owner_is_human(&sim.session, &sim.houses, entity.owner())
+            && !sim
+                .houses
+                .get(&entity.owner())
+                .is_some_and(|house| house.commander_controls_units(rules))
             && !(entity.category() == EntityCategory::Infantry
                 && sim
                     .object_type(entity.type_ref(), rules)
