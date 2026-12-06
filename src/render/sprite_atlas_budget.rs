@@ -904,8 +904,9 @@ impl PictureBudget {
     }
 
     /// Take new frame `id` on `canvas`, drawn as `sprite`: on a page while
-    /// the budget has room, else on the blank page until it is drawn. Its
-    /// place, or None when it draws nothing (larger than a page, or no
+    /// the budget has room, else on the blank page until it is drawn. Returns
+    /// its place and the exact GPU texel bytes uploaded (0 when placed on the
+    /// blank page), or None when it draws nothing (larger than a page, or no
     /// atlas page is left for the blank one).
     pub(super) fn add_frame(
         &mut self,
@@ -914,7 +915,7 @@ impl PictureBudget {
         id: &PictureFrameId,
         canvas: [u32; 2],
         sprite: &PageSprite,
-    ) -> Option<PictureFramePlace> {
+    ) -> Option<(PictureFramePlace, u64)> {
         if !self.pool.fits(tile_extent(sprite.size)) {
             let side = self.pool.side - 2 * PAGE_GAP;
             log::warn!(
@@ -942,12 +943,14 @@ impl PictureBudget {
             origin: sprite.origin,
             size: sprite.size,
         };
-        if let Some((_, resident)) = self.upload(gpu, atlas, slot, sprite, true) {
+        let mut uploaded = 0u64;
+        if let Some((bytes, resident)) = self.upload(gpu, atlas, slot, sprite, true) {
             place.page = resident.page;
             place.uv_origin = resident.uv_origin;
             place.uv_size = resident.uv_size;
+            uploaded = bytes;
         }
-        Some(place)
+        Some((place, uploaded))
     }
 
     /// The frame's hook, before the world's instances are built: draw the

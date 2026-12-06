@@ -151,7 +151,7 @@ impl PictureBatch {
             #[cfg(picture_budget)]
             result.redraw.push((
                 (file.file.clone(), size),
-                file.bytes.clone(),
+                file.bytes,
                 file.source.decl.size.map(|s| s.map(i32::unsigned_abs)),
             ));
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]

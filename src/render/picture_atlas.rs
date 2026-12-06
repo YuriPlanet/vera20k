@@ -1053,6 +1053,22 @@ impl PictureSources {
         self.decoded_frames(source)?.hd_source()
     }
 
+    /// What the picture budget draws `source`'s frames again from once their
+    /// page is emptied (`sprite_atlas_budget.rs`): clones the decoded picture's
+    /// already-mapped bytes and mask without opening or mapping the file again,
+    /// and skips files whose decode failed.
+    #[cfg(picture_budget)]
+    pub(crate) fn redraw_source(
+        &self,
+        source: &PictureSource,
+    ) -> Option<(PictureBytes, Option<[u32; 2]>)> {
+        let frames = self.decoded_frames(source)?;
+        Some((
+            frames.bytes.clone(),
+            source.decl.size.map(|s| s.map(i32::unsigned_abs)),
+        ))
+    }
+
     /// `source`'s picture if [`Self::frames`] decoded it.
     fn decoded_frames(&self, source: &PictureSource) -> Option<&GamePictureFrames> {
         self.decoded.get(source).and_then(Option::as_deref)
@@ -1148,22 +1164,6 @@ fn picture_bytes(
     })
     .map(|(_, mask)| mask);
     PictureBytes { picture, mask }
-}
-
-/// What the picture budget draws `file`'s frames again from once their page
-/// is emptied (`sprite_atlas_budget.rs`): its bytes and mask, and its canvas.
-#[cfg(picture_budget)]
-pub(crate) fn redraw_source(
-    file: &PictureFile,
-    source: &PictureSource,
-    asset_manager: &crate::assets::asset_manager::AssetManager,
-) -> Option<(PictureFile, PictureBytes, Option<[u32; 2]>)> {
-    let bytes = asset_manager.get_shared(&file.0)?;
-    Some((
-        file.clone(),
-        picture_bytes(&file.0, bytes, asset_manager),
-        source.decl.size.map(|s| s.map(i32::unsigned_abs)),
-    ))
 }
 
 /// Log `source`'s picture `file` as decoded, or why it cannot be drawn, as

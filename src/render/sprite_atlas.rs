@@ -1085,7 +1085,7 @@ impl SpriteAtlas {
         // A phone's staging copies of the page uploads, retired a page's
         // worth at a time (`retire_page_upload`).
         #[cfg(target_os = "android")]
-        let mut staged = 0usize;
+        let mut staged = 0u64;
         for (id, mut frame) in frames {
             // As the budget draws a frame again (`redraw_page_sprites`): a
             // house layer without a house-colour texel goes on a page
@@ -1095,24 +1095,30 @@ impl SpriteAtlas {
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             self.picture_stream
                 .add_frame(&id, frame.sprite.origin, frame.sprite.size);
-            let place =
+            let placed =
                 self.picture_budget
                     .add_frame(&gpu, &mut atlas, &id, frame.canvas, &frame.sprite);
-            #[cfg(target_os = "android")]
-            {
-                staged += frame.sprite.rgba.len() + frame.sprite.indices.len();
-                if staged >= 32 << 20 {
-                    crate::render::picture_zoom::retire_page_upload(device, queue);
-                    staged = 0;
-                }
-            }
             drop(frame);
-            if let Some(place) = place {
+            if let Some((place, uploaded)) = placed {
+                #[cfg(target_os = "android")]
+                if uploaded > 0 {
+                    staged += uploaded;
+                    if staged >= 32 << 20 {
+                        crate::render::picture_zoom::retire_page_upload(device, queue);
+                        staged = 0;
+                    }
+                }
+                #[cfg(not(target_os = "android"))]
+                let _ = uploaded;
                 if Some(place.page) != self.picture_budget.blank() {
                     on_pages += 1;
                 }
                 atlas.frames.insert(id, Some(place));
             }
+        }
+        #[cfg(target_os = "android")]
+        if staged > 0 {
+            crate::render::picture_zoom::retire_page_upload(device, queue);
         }
         log::info!(
             "Sprite atlas pictures: {count} new frames, {on_pages} on pages, the rest drawn in \

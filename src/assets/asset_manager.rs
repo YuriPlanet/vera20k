@@ -150,11 +150,7 @@ impl LooseAsset {
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
             target_os = "wasi"
         )))]
-<<<<<<< HEAD
         if std::fs::metadata(&self.path).is_ok_and(|meta| mapped_loose(&self.path, meta.len()))
-=======
-        if std::fs::metadata(&self.path).is_ok_and(|meta| meta.len() >= MAPPED_LOOSE_BYTES)
->>>>>>> origin/main
             && let Ok(mapped) = SharedBytes::map_file(&self.path)
         {
             return Some(mapped);
@@ -3094,13 +3090,10 @@ mod tests {
             Some(&b"small"[..])
         );
         let kept = |name| manager.loose_asset(name).unwrap().bytes.get().is_some();
-<<<<<<< HEAD
-=======
         #[cfg(not(any(
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
             target_os = "wasi"
         )))]
->>>>>>> origin/main
         assert!(!kept("big.png"));
         assert!(kept("small.png"));
         std::fs::write(dir.path().join("small.png"), b"other").unwrap();
