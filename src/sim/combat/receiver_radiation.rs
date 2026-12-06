@@ -6,11 +6,9 @@
 use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::entity_store::EntityStore;
-#[cfg(not(feature = "phobos"))]
 use crate::sim::radiation::RadiationState;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
-#[cfg(not(feature = "phobos"))]
 use crate::sim::world::gated::ReceiverFixture;
 
 /// FootClass::AI `0x004DA554..0x004DA635`: after the whole Techno AI and
@@ -615,4 +613,40 @@ pub(crate) fn radiation_reaches_foot(
             Some(crate::sim::cell_rect::CellRef::Real(cell))
                 if cell_radiation_level(radiation, rules, cell) > 0
         )
+}
+
+/// Fast read-only check whether [`apply_foot_radiation`] could apply damage to
+/// `stable_id` on `binary_frame`. Returns `false` in O(1) whenever radiation is
+/// disabled, off-cadence, or absent from the map; under Phobos defers conservatively
+/// whenever radiation is present on an application frame.
+pub(crate) fn foot_radiation_could_apply(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    receiver_fixture: &ReceiverFixture,
+    terrain: Option<&ResolvedTerrainGrid>,
+    radiation: &RadiationState,
+    binary_frame: u32,
+    rules: &RuleSet,
+    stable_id: u64,
+) -> bool {
+    if !radiation_enabled(receiver_fixture)
+        || !radiation_delay_admits(binary_frame, rules)
+        || radiation.is_empty()
+    {
+        return false;
+    }
+    #[cfg(feature = "phobos")]
+    {
+        let _ = (entities, voxel_anims, terrain_objects, terrain, stable_id);
+        true
+    }
+    #[cfg(not(feature = "phobos"))]
+    {
+        matches!(
+            foot_radiation_cell(entities, voxel_anims, terrain_objects, terrain, stable_id),
+            Some(crate::sim::cell_rect::CellRef::Real(cell))
+                if cell_radiation_level(radiation, rules, cell) > 0
+        )
+    }
 }

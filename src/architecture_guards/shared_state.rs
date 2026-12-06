@@ -74,6 +74,12 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          scores the list again one by one when any candidate stamped",
     ),
     (
+        "sim/combat/parallel_fire.rs",
+        1,
+        "detached: Phase 3 post-movement firing/facing/action/sleep evaluation wraps \
+         every task in `detached_stamps` and defers any task that stamped",
+    ),
+    (
         "sim/entity_store.rs",
         7,
         "defines `par_select`, `par_map` and `par_filter_map`, whose closures are \
@@ -159,6 +165,12 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          searches or by themselves. Each scan runs inside `detached_stamps`, one \
          that stamped is dropped for its turn, and the due check before it reads \
          the object (`techno_ai::scan_batch`)",
+    ),
+    (
+        "sim/world/parallel_ai.rs",
+        1,
+        "detached: Phase 1 pre-movement sleep/steady evaluation wraps every task in \
+         `detached_stamps` and defers any task that stamped",
     ),
     (
         "sim/world/sim_construction.rs",

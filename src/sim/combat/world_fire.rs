@@ -890,7 +890,7 @@ fn admit_attacker_fire<'r>(
 /// (`0x007362FB..0x0073635A`), which a Temporal chain and the teleport's
 /// warp-out both set, and gates the update on IsAlive (`+0x90`,
 /// `0x007365BB`), so a crashing Unit's wreck still reaches it at Health 0.
-fn unit_reaches_fire_update(entities: &EntityStore, id: u64) -> bool {
+pub(crate) fn unit_reaches_fire_update(entities: &EntityStore, id: u64) -> bool {
     entities.get(id).is_some_and(|entity| {
         entity.category() == EntityCategory::Unit && entity.is_ai_alive() && !entity.is_warped_out()
     })
@@ -899,7 +899,7 @@ fn unit_reaches_fire_update(entities: &EntityStore, id: u64) -> bool {
 /// Whether a Unit's fire visit runs at all: it reaches the firing update
 /// ([`unit_reaches_fire_update`]) and is not shut inside a transport; an
 /// open-topped transport's rider fires.
-fn unit_fire_visit_admitted(entities: &EntityStore, id: u64) -> bool {
+pub(crate) fn unit_fire_visit_admitted(entities: &EntityStore, id: u64) -> bool {
     unit_reaches_fire_update(entities, id)
         && entities.get(id).is_some_and(|actor| {
             !(actor.passenger_role().is_inside_transport()
@@ -1060,7 +1060,7 @@ pub(crate) fn visit_without_target(
 /// ratio below `Rules+0x16F8`, 1.0; a NaN ratio keeps); any other target is
 /// dropped. Every other weapon keeps it for `TechnoClass::AI`'s 16-frame
 /// check.
-fn heal_weapon_drops_target(
+pub(crate) fn heal_weapon_drops_target(
     entities: &EntityStore,
     interner: &crate::sim::intern::StringInterner,
     rules: &RuleSet,
@@ -3495,7 +3495,7 @@ fn fireat_tail(
 /// request carries the target its visit fired at ([`super::BuildingShot`]);
 /// any other firer fires at its live target, the Target (`+0x2B4`) that
 /// `UnitClass::Fire_At_Target` (`0x00736DF0`) and an aircraft's Mission_Attack read.
-fn shot_target(
+pub(crate) fn shot_target(
     entity: &crate::sim::game_entity::GameEntity,
     building_shot: Option<super::BuildingShot>,
 ) -> Option<TargetKind> {

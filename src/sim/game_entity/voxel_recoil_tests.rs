@@ -144,7 +144,7 @@ fn boxed_recoil_keeps_the_record_ceiling_and_old_wire_encoding() {
     assert_eq!(std::mem::size_of::<VoxelRecoil>(), 64);
     assert_eq!(std::mem::size_of::<Option<Box<VoxelRecoil>>>(), 8);
     let size = std::mem::size_of::<GameEntity>();
-    assert!(size <= 912, "GameEntity is {size} bytes");
+    assert!(size <= 848, "GameEntity is {size} bytes");
 
     let native = corpus();
     let mut entity = GameEntity::test_default(1, "control-3", "French", 10, 10);

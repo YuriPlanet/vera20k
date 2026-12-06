@@ -422,7 +422,9 @@ impl Simulation {
         if let Some(manager) = crate::sim::capture_manager::init_capture_manager(obj, rules) {
             ge.install_capture_manager(Box::new(manager));
         }
-        ge.temporal = crate::sim::temporal::init_temporal(obj, rules);
+        ge.temporal = crate::util::sparse::Sparse::from_value(crate::sim::temporal::init_temporal(
+            obj, rules,
+        ));
         if let Some(manager) = crate::sim::spawn_manager::init_spawn_manager(
             obj,
             rules,

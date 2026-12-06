@@ -1,0 +1,584 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
+//! Narrow-component parallel ECS Phase 1: pre-movement entity AI admission.
+//!
+//! Evaluates sleeping objects (`world::idle_sleep`) and steady Foot AI visits
+//! (`world::steady_ai`) plus their read-only Foot prelude gates across worker
+//! threads without borrowing `Simulation`. Any object that wakes, acts beyond
+//! its mission counter/stage clock, enters Ares/radiation/balloon/high-flying
+//! side effects, or stamps the shared cell Dummy defers to the deterministic
+//! serial Phase 1 path.
+
+use std::collections::BTreeSet;
+
+use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::{ResolvedTerrainGrid, SharedCellDummy};
+use crate::rules::ruleset::RuleSet;
+use crate::sim::bomb::BombList;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::combat::world_receiver::foot_radiation_could_apply;
+use crate::sim::entity_store::{EntitySlot, EntityStore};
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::movement::air_movement::is_high_flying;
+use crate::sim::movement::parallel_pass::MoveCandidate;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::radiation::RadiationState;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::ActiveWaveLinks;
+use crate::sim::world::TypeTechLevels;
+use crate::sim::world::gated::ReceiverFixture;
+use crate::sim::world::idle_sleep::{IdleSleep, infantry_disturbed, power_note};
+use crate::sim::world::planning::PlanningState;
+#[cfg(debug_assertions)]
+use crate::sim::world::quiet_units::check_quiet;
+use crate::sim::world::steady_ai::steady_visit_acts;
+
+/// Narrow read-only component snapshot for parallel Phase 1 pre-movement AI
+/// admission. Holds zero `&Simulation` references.
+pub(super) struct PreMoveView<'a> {
+    pub(super) playfield_bounds: Option<PlayfieldBounds>,
+    pub(super) playfield_size_height: Option<i32>,
+    pub(super) occupancy: &'a OccupancyGrid,
+    pub(super) entities: &'a EntityStore,
+    pub(super) bombs: &'a BombList,
+    pub(super) voxel_anims: &'a VoxelAnimStore,
+    pub(super) interner: &'a StringInterner,
+    pub(super) type_tech_levels: &'a TypeTechLevels,
+    pub(super) terrain_objects: &'a TerrainObjectStore,
+    pub(super) session: &'a ScenarioSession,
+    pub(super) fog: &'a FogState,
+    pub(super) alliances: &'a HouseAlliances,
+    pub(super) unit_voice_visit_interest: &'a BTreeSet<u64>,
+    pub(super) active_wave_links: &'a ActiveWaveLinks,
+    pub(super) teams: &'a TeamScriptVm,
+    pub(super) houses: &'a Houses,
+    pub(super) zone_grid: Option<&'a crate::sim::pathfinding::zone_map::ZoneGrid>,
+    pub(super) resolved_terrain: Option<&'a ResolvedTerrainGrid>,
+    pub(super) overlay_grid: Option<&'a OverlayGrid>,
+    pub(super) power_states: &'a PowerStates,
+    pub(super) planning: &'a PlanningState,
+    pub(super) receiver_fixture: &'a ReceiverFixture,
+    pub(super) radiation: &'a RadiationState,
+    pub(super) idle_sleep_on: bool,
+    pub(super) rules: &'a RuleSet,
+    pub(super) dummy: &'a SharedCellDummy,
+}
+
+/// Deterministic Phase 1 plan produced for one `LogicVector` slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PreMovePlan {
+    /// Slot is a non-Entity Logic object (Bullet, Wave, Anim, etc.) for Phase 4.
+    NonEntity,
+    /// Sleeping entity stays undisturbed and only owes one AI visit.
+    SleepCounted {
+        slot: EntitySlot,
+        wake_at: u32,
+        note: u8,
+        category: EntityCategory,
+    },
+    /// Steady Foot skips full Techno AI and Foot prelude, advancing only its
+    /// mission AI visit counter (and optional stage tick) before Phase 2.
+    SteadyFoot {
+        slot: EntitySlot,
+        entered_quiet: bool,
+        advance_stage: bool,
+        body_frame_before_process: Option<u32>,
+    },
+    /// Needs serial Phase 1 execution (`visit_live_object(PreMovement)`).
+    Deferred,
+}
+
+/// Evaluate all Phase 1 `LogicVector` slots in parallel without mutating any
+/// simulation owner or stamping the shared cell Dummy.
+pub(super) fn compute_pre_move_batch(
+    view: &PreMoveView<'_>,
+    logic_ids: &[u64],
+) -> Vec<PreMovePlan> {
+    crate::sim::parallel::map(logic_ids, |&stable_id| {
+        let (plan, stamped) = view
+            .dummy
+            .detached_stamps(|| compute_pre_move_one(view, stable_id));
+        if stamped { PreMovePlan::Deferred } else { plan }
+    })
+}
+
+fn compute_pre_move_one(view: &PreMoveView<'_>, stable_id: u64) -> PreMovePlan {
+    let Some((slot, entity)) = view.entities.get_in_hot_slot(stable_id) else {
+        return PreMovePlan::NonEntity;
+    };
+    if cfg!(feature = "debug-tools") {
+        return PreMovePlan::Deferred;
+    }
+    let frame = view.session.binary_frame();
+    if view.idle_sleep_on
+        && let Some((wake_at, note)) = view.entities.sleeps_until_at(slot)
+    {
+        let category = view.entities.category_at(slot);
+        let sleeps_on = frame < wake_at
+            && !view.unit_voice_visit_interest.contains(&stable_id)
+            && match category {
+                EntityCategory::Structure => {
+                    power_note(view.power_states, frame, view.entities.owner_at(slot)) == note
+                }
+                EntityCategory::Infantry => !infantry_disturbed(
+                    view.occupancy,
+                    view.entities,
+                    view.voxel_anims,
+                    view.terrain_objects,
+                    view.receiver_fixture,
+                    view.resolved_terrain,
+                    view.radiation,
+                    frame,
+                    stable_id,
+                    view.rules,
+                ),
+                _ => false,
+            };
+        return if sleeps_on {
+            PreMovePlan::SleepCounted {
+                slot,
+                wake_at,
+                note,
+                category,
+            }
+        } else {
+            PreMovePlan::Deferred
+        };
+    }
+
+    if !view.entities.is_steady_at(slot) {
+        return PreMovePlan::Deferred;
+    }
+    let category = entity.category();
+    if !matches!(category, EntityCategory::Unit | EntityCategory::Infantry) {
+        return PreMovePlan::Deferred;
+    }
+    let entered_quiet = view.entities.is_quiet_at(slot);
+    #[cfg(debug_assertions)]
+    if entered_quiet {
+        check_quiet(
+            view.entities,
+            view.bombs,
+            view.interner,
+            view.houses,
+            frame,
+            stable_id,
+            view.rules,
+        );
+    }
+    if entity.death.is_dying()
+        || !entity.lifecycle.object_alive()
+        || (!entered_quiet && (entity.ai_frozen() || entity.active_tube().is_some()))
+    {
+        return PreMovePlan::Deferred;
+    }
+    if steady_visit_acts(
+        view.playfield_bounds,
+        view.playfield_size_height,
+        view.occupancy,
+        view.entities,
+        view.bombs,
+        view.voxel_anims,
+        view.interner,
+        view.type_tech_levels,
+        view.terrain_objects,
+        view.session,
+        view.fog,
+        view.alliances,
+        view.unit_voice_visit_interest,
+        view.active_wave_links,
+        view.teams,
+        view.houses,
+        view.zone_grid,
+        view.resolved_terrain,
+        view.overlay_grid,
+        view.power_states,
+        view.planning,
+        stable_id,
+        view.rules,
+    ) {
+        return PreMovePlan::Deferred;
+    }
+    if view.rules.ares() {
+        return PreMovePlan::Deferred;
+    }
+    if !entered_quiet && entity.mission_leaf.foot_idle_entry_latch() != 0 {
+        return PreMovePlan::Deferred;
+    }
+    if foot_radiation_could_apply(
+        view.entities,
+        view.voxel_anims,
+        view.terrain_objects,
+        view.receiver_fixture,
+        view.resolved_terrain,
+        view.radiation,
+        frame,
+        view.rules,
+        stable_id,
+    ) {
+        return PreMovePlan::Deferred;
+    }
+    if !entity.in_playfield()
+        && view
+            .interner
+            .object_type(entity.type_ref(), view.rules)
+            .is_some_and(|object| object.balloon_hover)
+    {
+        return PreMovePlan::Deferred;
+    }
+    if is_high_flying(
+        entity,
+        view.resolved_terrain,
+        Some((view.rules, view.interner)),
+    ) {
+        return PreMovePlan::Deferred;
+    }
+
+    let advance_stage = !entered_quiet && entity.native_stage().advances(frame as i32);
+    let body_frame_before_process = if entered_quiet {
+        None
+    } else {
+        Some(view.entities.body_frame_counter_at(slot).get())
+    };
+    PreMovePlan::SteadyFoot {
+        slot,
+        entered_quiet,
+        advance_stage,
+        body_frame_before_process,
+    }
+}
+
+/// Apply one validated `PreMovePlan::SleepCounted` directly at its slot when no
+/// earlier deferred Phase 1 turn disturbed it. Returns `true` if handled purely,
+/// or `false` if the caller must fall back to serial `visit_live_object`.
+pub(super) fn try_commit_pure_sleeper(
+    entities: &mut EntityStore,
+    power_states: &PowerStates,
+    unit_voice_visit_interest: &BTreeSet<u64>,
+    idle_sleep: &mut IdleSleep,
+    binary_frame: u32,
+    radiation_appeared: bool,
+    stable_id: u64,
+    slot: EntitySlot,
+    expected_wake_at: u32,
+    expected_note: u8,
+    category: EntityCategory,
+) -> bool {
+    if unit_voice_visit_interest.contains(&stable_id) {
+        return false;
+    }
+    if radiation_appeared && category == EntityCategory::Infantry {
+        return false;
+    }
+    let Some((actual_slot, _)) = entities.get_at_slot(slot, stable_id) else {
+        return false;
+    };
+    if entities.sleeps_until_at(actual_slot) != Some((expected_wake_at, expected_note)) {
+        return false;
+    }
+    if category == EntityCategory::Structure
+        && power_note(power_states, binary_frame, entities.owner_at(actual_slot)) != expected_note
+    {
+        return false;
+    }
+    entities.owe_visit_at_slot(actual_slot, stable_id);
+    idle_sleep.counted += 1;
+    true
+}
+
+/// Apply one validated `PreMovePlan::SteadyFoot` directly at its slot when no
+/// earlier deferred Phase 1 turn mutated or woke it. Returns `Some(MoveCandidate)`
+/// if handled purely, or `None` if the caller must fall back to serial
+/// `visit_live_object`.
+pub(super) fn try_commit_pure_steady_foot(
+    entities: &mut EntityStore,
+    unit_voice_visit_interest: &BTreeSet<u64>,
+    idle_sleep: &mut IdleSleep,
+    binary_frame: u32,
+    radiation_appeared: bool,
+    ownership_changed: bool,
+    stable_id: u64,
+    slot: EntitySlot,
+    entered_quiet: bool,
+    advance_stage: bool,
+    body_frame_before_process: Option<u32>,
+) -> Option<MoveCandidate> {
+    if radiation_appeared || ownership_changed || unit_voice_visit_interest.contains(&stable_id) {
+        return None;
+    }
+    let (actual_slot, _) = entities.get_at_slot(slot, stable_id)?;
+    if !entities.is_steady_at(actual_slot) {
+        return None;
+    }
+    idle_sleep.steady += 1;
+    entities.count_mission_ai_visit_at_slot(actual_slot, stable_id);
+    if advance_stage {
+        entities.tick_native_stage_at_slot(actual_slot, stable_id, binary_frame as i32);
+    }
+    Some(MoveCandidate {
+        id: stable_id,
+        slot: actual_slot,
+        entered_quiet,
+        body_frame_before_process,
+    })
+}
+
+#[cfg(all(test, tests_sim_world_p_s))]
+mod tests {
+    use super::*;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::world::Simulation;
+
+    fn make_view<'a>(
+        sim: &'a Simulation,
+        rules: &'a RuleSet,
+        dummy: &'a SharedCellDummy,
+    ) -> PreMoveView<'a> {
+        PreMoveView {
+            playfield_bounds: sim.playfield_bounds(),
+            playfield_size_height: sim.playfield_size_height(),
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            bombs: &sim.bombs,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            type_tech_levels: &sim.type_tech_levels,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            fog: &sim.fog,
+            alliances: &sim.house_alliances,
+            unit_voice_visit_interest: &sim.unit_voice_visit_interest,
+            active_wave_links: &sim.active_wave_links,
+            teams: &sim.team_script_vm,
+            houses: &sim.houses,
+            zone_grid: sim.map.zone_grid.as_ref(),
+            resolved_terrain: sim.map.resolved_terrain.as_ref(),
+            overlay_grid: sim.map.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
+            planning: &sim.planning,
+            receiver_fixture: &sim.receiver_fixture,
+            radiation: &sim.radiation,
+            idle_sleep_on: sim.idle_sleep.is_on(),
+            rules,
+            dummy,
+        }
+    }
+
+    fn minimal_rules() -> RuleSet {
+        RuleSet::from_ini(&clear_ground_ini(
+            "[VehicleTypes]\n0=MTNK\n\
+             [InfantryTypes]\n0=E1\n\
+             [BuildingTypes]\n0=GAPOWR\n\
+             [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nSpeedType=Track\n\
+             MovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [E1]\nStrength=125\nArmor=none\nSpeed=4\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
+             [GAPOWR]\nStrength=750\nPower=200\nHasStupidGuardMode=yes\n",
+        ))
+        .expect("parse rules")
+    }
+
+    #[test]
+    fn non_entity_and_sleeping_structure_classify_cleanly() {
+        let rules = minimal_rules();
+        let mut sim = rival_arena(&rules, 0x11);
+        sim.sleep_idle_objects(true);
+        let bld = sim
+            .spawn_object("GAPOWR", "Americans", 10, 10, 0, &rules)
+            .expect("spawn power plant");
+        let slot = sim.substrate.entities.get_in_hot_slot(bld).expect("slot").0;
+        let owner = sim.substrate.entities.owner_at(slot);
+        let note = power_note(&sim.power_states, sim.session.binary_frame(), owner);
+        sim.substrate.entities.sleep_until(bld, 50, note);
+
+        let dummy = crate::sim::world::sim_state_access::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let view = make_view(&sim, &rules, &dummy);
+        let plans = compute_pre_move_batch(&view, &[999_999, bld]);
+        assert_eq!(plans[0], PreMovePlan::NonEntity);
+        assert_eq!(
+            plans[1],
+            PreMovePlan::SleepCounted {
+                slot,
+                wake_at: 50,
+                note,
+                category: EntityCategory::Structure,
+            }
+        );
+
+        let counted_before = sim.idle_sleep.counted;
+        assert!(try_commit_pure_sleeper(
+            &mut sim.substrate.entities,
+            &sim.power_states,
+            &sim.unit_voice_visit_interest,
+            &mut sim.idle_sleep,
+            sim.session.binary_frame(),
+            false,
+            bld,
+            slot,
+            50,
+            note,
+            EntityCategory::Structure,
+        ));
+        assert_eq!(sim.idle_sleep.counted, counted_before + 1);
+        assert_eq!(sim.substrate.entities.owed_visits(bld), 1);
+
+        // Waking the sleeper invalidates a stale SleepCounted plan cleanly.
+        sim.substrate.entities.wake(bld);
+        assert!(!try_commit_pure_sleeper(
+            &mut sim.substrate.entities,
+            &sim.power_states,
+            &sim.unit_voice_visit_interest,
+            &mut sim.idle_sleep,
+            sim.session.binary_frame(),
+            false,
+            bld,
+            slot,
+            50,
+            note,
+            EntityCategory::Structure,
+        ));
+    }
+
+    #[test]
+    fn steady_unit_plans_pure_foot_and_advances_visit_counter() {
+        let rules = minimal_rules();
+        let mut sim = rival_arena(&rules, 0x22);
+        sim.session_mut_for_test()
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+        sim.sleep_idle_objects(true);
+        let tank = sim
+            .spawn_object("MTNK", "Americans", 12, 12, 0, &rules)
+            .expect("spawn tank");
+        // Advance frames until the tank naturally settles into steady state
+        // with armed mission/scan timers and cleared entry latches.
+        let mut settled = false;
+        for _ in 0..8 {
+            sim.advance_app_frame(
+                &[],
+                &rules,
+                33,
+                crate::sim::world::TickLane::Ordinary,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .expect("frame advances");
+            if sim.substrate.entities.is_steady(tank) {
+                let dummy = crate::sim::world::sim_state_access::effective_shared_cell_dummy(
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.map.shared_cell_dummy,
+                );
+                let view = make_view(&sim, &rules, &dummy);
+                if matches!(
+                    compute_pre_move_batch(&view, &[tank])[0],
+                    PreMovePlan::SteadyFoot { .. }
+                ) {
+                    settled = true;
+                    break;
+                }
+            }
+        }
+        assert!(settled, "tank should settle into a pure SteadyFoot frame");
+        let frame = sim.session.binary_frame();
+        let slot = sim
+            .substrate
+            .entities
+            .get_in_hot_slot(tank)
+            .expect("slot")
+            .0;
+
+        let dummy = crate::sim::world::sim_state_access::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let view = make_view(&sim, &rules, &dummy);
+        let plans = compute_pre_move_batch(&view, &[tank]);
+        let PreMovePlan::SteadyFoot {
+            slot: planned_slot,
+            entered_quiet,
+            advance_stage,
+            body_frame_before_process,
+        } = plans[0]
+        else {
+            panic!("expected SteadyFoot, got {:?}", plans[0]);
+        };
+        assert_eq!(planned_slot, slot);
+
+        let before_visits = sim
+            .substrate
+            .entities
+            .get(tank)
+            .expect("tank")
+            .mission
+            .ai_counter();
+        let candidate = try_commit_pure_steady_foot(
+            &mut sim.substrate.entities,
+            &sim.unit_voice_visit_interest,
+            &mut sim.idle_sleep,
+            frame,
+            false,
+            false,
+            tank,
+            planned_slot,
+            entered_quiet,
+            advance_stage,
+            body_frame_before_process,
+        )
+        .expect("pure steady foot commits");
+        assert_eq!(candidate.id, tank);
+        let after_visits = sim
+            .substrate
+            .entities
+            .get(tank)
+            .expect("tank")
+            .mission
+            .ai_counter();
+        assert_eq!(after_visits, before_visits + 1);
+    }
+
+    #[test]
+    fn mutated_steady_unit_rejects_pure_commit_and_falls_back() {
+        let rules = minimal_rules();
+        let mut sim = rival_arena(&rules, 0x33);
+        sim.sleep_idle_objects(true);
+        let tank = sim
+            .spawn_object("MTNK", "Americans", 12, 12, 0, &rules)
+            .expect("spawn tank");
+        sim.substrate.entities.set_steady(tank);
+        let slot = sim
+            .substrate
+            .entities
+            .get_in_hot_slot(tank)
+            .expect("slot")
+            .0;
+        // Simulate an earlier deferred Phase 1 entity mutating (waking) `tank`.
+        let _ = sim.substrate.entities.get_mut(tank);
+        assert!(!sim.substrate.entities.is_steady_at(slot));
+        assert!(
+            try_commit_pure_steady_foot(
+                &mut sim.substrate.entities,
+                &sim.unit_voice_visit_interest,
+                &mut sim.idle_sleep,
+                sim.session.binary_frame(),
+                false,
+                false,
+                tank,
+                slot,
+                false,
+                false,
+                Some(0),
+            )
+            .is_none()
+        );
+    }
+}

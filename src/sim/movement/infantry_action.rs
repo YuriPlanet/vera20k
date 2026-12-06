@@ -150,7 +150,7 @@ pub(crate) fn takes_default_arm(action: i32) -> bool {
     )
 }
 
-fn is_prone(entity: &GameEntity) -> bool {
+pub(crate) fn is_prone(entity: &GameEntity) -> bool {
     entity
         .infantry
         .as_ref()

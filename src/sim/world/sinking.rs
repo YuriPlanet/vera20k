@@ -61,6 +61,12 @@ impl SinkingState {
         self.active
     }
 
+    /// Whether [`Simulation::sinking_edge_sounds`] has an unobserved transition
+    /// to emit or latch this frame.
+    pub(crate) const fn sound_edge_pending(self) -> bool {
+        self.active != self.sound_edge_seen
+    }
+
     pub(crate) fn is_default(self) -> bool {
         self == Self::default()
     }

@@ -1043,7 +1043,7 @@ pub(super) fn hash_entity_owed(
     // TemporalImUsing (+274) and TemporalTargetingMe (+278). Objects
     // with neither fold nothing, so worlds without a Temporal firer
     // keep their hashes.
-    if entity.temporal != crate::sim::temporal::TemporalState::default() {
+    if *entity.temporal != crate::sim::temporal::TemporalState::default() {
         0x274_u32.hash(hasher);
         entity.temporal.hash(hasher);
     }
@@ -1054,7 +1054,7 @@ pub(super) fn hash_entity_owed(
     }
     // Gattling stage, value and report latch (+140, +144, +4B8); an
     // object that never spun folds nothing.
-    if entity.gattling != crate::sim::combat::gattling::GattlingState::default() {
+    if *entity.gattling != crate::sim::combat::gattling::GattlingState::default() {
         0x140_u32.hash(hasher);
         entity.gattling.hash(hasher);
     }

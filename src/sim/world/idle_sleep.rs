@@ -81,7 +81,7 @@ pub(crate) struct IdleSleep {
     on: bool,
     pub(super) check: bool,
     /// Visits counted instead of run (or, when checking, run and compared).
-    counted: u64,
+    pub(super) counted: u64,
     /// Steady objects' AI visits counted instead of run (or, when checking,
     /// run and compared; `world::steady_ai`).
     pub(super) steady: u64,
@@ -518,7 +518,7 @@ pub(super) fn sleep_after_turn(
 /// (`BuildingClass::IsPowerOnline @ 0x004555D0`, through
 /// [`Simulation::building_operational_state`]): full power, a blackout
 /// still running at this frame, a drained power source.
-fn power_note(power_states: &PowerStates, binary_frame: u32, owner: InternedId) -> u8 {
+pub(super) fn power_note(power_states: &PowerStates, binary_frame: u32, owner: InternedId) -> u8 {
     power_states.get(&owner).map_or(0x80, |state| {
         u8::from(state.has_full_power())
             | u8::from(state.blackout_remaining(binary_frame) > 0) << 1
@@ -666,7 +666,7 @@ fn building_sleep(
 /// act on: a ground building in its cell, which InfantryClass::AI
 /// scatters it out of (`0x0051BCB2..0x0051BDCF`), or radiation there on a
 /// frame FootClass::AI applies it (`0x004DA554..0x004DA629`).
-fn infantry_disturbed(
+pub(super) fn infantry_disturbed(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     voxel_anims: &VoxelAnimStore,
@@ -705,7 +705,7 @@ fn infantry_disturbed(
 /// The frame standing infantryman `id` may sleep until, or `None` to
 /// stay awake. The note is unused: what it reads outside itself is
 /// checked at each visit ([`Self::infantry_disturbed`]).
-fn infantry_sleep(
+pub(crate) fn infantry_sleep(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     bombs: &crate::sim::bomb::BombList,

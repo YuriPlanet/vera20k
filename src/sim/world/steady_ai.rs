@@ -79,10 +79,15 @@ use crate::sim::world::idle_sleep::extension_steps_unsorted;
 use crate::sim::world::planning::PlanningState;
 use crate::sim::world::quiet_units::quiet_candidate;
 
-/// One object's resting marks to publish: its id, whether it goes quiet and
-/// then whether its ground Process rests too
+/// One object's resting marks to publish: its slot, id, whether it goes quiet
+/// and then whether its ground Process rests too
 /// ([`Simulation::quiet_candidate`]), and whether it goes steady.
-type RestMark = (u64, Option<bool>, bool);
+type RestMark = (
+    crate::sim::entity_store::EntitySlot,
+    u64,
+    Option<bool>,
+    bool,
+);
 
 impl Simulation {
     /// Whether `id` is steady now: its AI visit may be counted while nothing
@@ -103,6 +108,7 @@ impl Simulation {
         if !self.substrate.entities.is_steady(id)
             || steady_visit_acts(
                 self.playfield_bounds(),
+                self.playfield_size_height(),
                 &self.substrate.occupancy,
                 &self.substrate.entities,
                 &self.bombs,
@@ -117,6 +123,7 @@ impl Simulation {
                 &self.active_wave_links,
                 &self.team_script_vm,
                 &self.houses,
+                self.map.zone_grid.as_ref(),
                 self.map.resolved_terrain.as_ref(),
                 self.map.overlay_grid.as_ref(),
                 &self.power_states,
@@ -166,8 +173,9 @@ impl Simulation {
 /// clock this frame: its mission handler or passive block is due, its
 /// estimated health moves, the client waits on its voice, a target step
 /// that reads more than the object asks, or a house heal arm heals it.
-fn steady_visit_acts(
+pub(super) fn steady_visit_acts(
     playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     bombs: &crate::sim::bomb::BombList,
@@ -182,6 +190,7 @@ fn steady_visit_acts(
     active_wave_links: &ActiveWaveLinks,
     teams: &TeamScriptVm,
     houses: &Houses,
+    zone_grid: Option<&crate::sim::pathfinding::zone_map::ZoneGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     power_states: &PowerStates,
@@ -191,7 +200,7 @@ fn steady_visit_acts(
 ) -> bool {
     use super::techno_ai::{
         allied_target_drops, house_heal_frame, house_heals, illegal_target_drop_frame,
-        target_reach_asks,
+        target_reach_acts,
     };
     let frame = session.binary_frame();
     let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
@@ -225,7 +234,21 @@ fn steady_visit_acts(
         || unit_voice_visit_interest.contains(&id)
         || (entity.attack_target.target().is_some()
             && (illegal_target_drop_frame(frame)
-                || target_reach_asks(teams, id, entity)
+                || target_reach_acts(
+                    playfield_bounds,
+                    playfield_size_height,
+                    entities,
+                    voxel_anims,
+                    interner,
+                    terrain_objects,
+                    session,
+                    teams,
+                    zone_grid,
+                    terrain,
+                    id,
+                    entity,
+                    rules,
+                )
                 || allied_target_drops(
                     playfield_bounds,
                     entities,
@@ -283,6 +306,9 @@ fn steady_check(
 pub(super) fn steady_candidate(
     hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
+    slot: crate::sim::entity_store::EntitySlot,
+    entity: &GameEntity,
+    object: &ObjectType,
     bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -295,10 +321,10 @@ pub(super) fn steady_candidate(
 ) -> bool {
     if !idle_sleep.is_on()
         || !matches!(
-            entities.category_of(id),
-            Some(EntityCategory::Unit | EntityCategory::Infantry)
+            entities.category_at(slot),
+            EntityCategory::Unit | EntityCategory::Infantry
         )
-        || entities.is_steady(id)
+        || entities.is_steady_at(slot)
         || object_custom_sounds.contains_key(&id)
         || extension_steps_unsorted(rules)
         || session.uses_local_player_shroud()
@@ -307,32 +333,30 @@ pub(super) fn steady_candidate(
         return false;
     }
     let frame = session.binary_frame();
-    entities.get_in_hot_slot(id).is_some_and(|(slot, entity)| {
-        interner
-            .object_type(entity.type_ref(), rules)
-            .is_some_and(|object| {
-                ai_rests(
-                    entity,
-                    entities,
-                    slot,
-                    object,
-                    frame,
-                    rules,
-                    bombs.has_bomb(entity.stable_id()),
-                )
-                    // The healer drops (`0x006FA9D8`): only a healer's
-                    // target goes.
-                    && (entity.attack_target.target().is_none()
-                        || !super::techno_ai::combat_damage_heals(entities, interner, entity, object, rules))
-                    // The Behind indicator: no Cell of its that could
-                    // hide it, whatever stands there.
-                    && super::techno_ai::behind_indicator_coord(hidden_occupation, entities, terrain_objects, terrain, id, entity, object)
-                        .and_then(super::techno_ai::behind_indicator_cell)
-                        .is_none_or(|(rx, ry)| {
-                            hidden_occupation.count(rx, ry) == 0
-                        })
-            })
-    })
+    ai_rests(
+        entity,
+        entities,
+        slot,
+        object,
+        frame,
+        rules,
+        bombs.has_bomb(id),
+    )
+        // The healer drops (`0x006FA9D8`): only a healer's target goes.
+        && (entity.attack_target.target().is_none()
+            || !super::techno_ai::combat_damage_heals(entities, interner, entity, object, rules))
+        // The Behind indicator: no Cell of its that could hide it, whatever stands there.
+        && super::techno_ai::behind_indicator_coord(
+            hidden_occupation,
+            entities,
+            terrain_objects,
+            terrain,
+            id,
+            entity,
+            object,
+        )
+        .and_then(super::techno_ai::behind_indicator_cell)
+        .is_none_or(|(rx, ry)| hidden_occupation.count(rx, ry) == 0)
 }
 
 /// The resting marks of the object at `index` in the live Logic order,
@@ -353,10 +377,23 @@ fn resting_candidate_at(
     speed: crate::sim::movement::SpeedRules<'_>,
 ) -> Option<RestMark> {
     let id = *logic.as_slice().get(index)?;
+    let (slot, entity) = entities.get_in_hot_slot(id)?;
+    let category = entities.category_at(slot);
+    if !matches!(category, EntityCategory::Unit | EntityCategory::Infantry) {
+        return None;
+    }
+    if entities.is_steady_at(slot)
+        && (category != EntityCategory::Unit || entities.is_quiet_at(slot))
+    {
+        return None;
+    }
+    let object = interner.object_type(entity.type_ref(), rules)?;
     let quiet = quiet_candidate(
         entities,
+        slot,
+        entity,
+        object,
         bombs,
-        interner,
         idle_sleep,
         session.binary_frame(),
         id,
@@ -366,6 +403,9 @@ fn resting_candidate_at(
     let steady = steady_candidate(
         hidden_occupation,
         entities,
+        slot,
+        entity,
+        object,
         bombs,
         interner,
         terrain_objects,
@@ -376,7 +416,7 @@ fn resting_candidate_at(
         id,
         rules,
     );
-    (quiet.is_some() || steady).then_some((id, quiet, steady))
+    (quiet.is_some() || steady).then_some((slot, id, quiet, steady))
 }
 
 /// Ask every live object, after the object pass, whether it goes quiet
@@ -433,16 +473,8 @@ pub(super) fn mark_resting_after_pass(
             )
         })
     };
-    for (id, quiet, steady) in marks {
-        if let Some(locomotor_rests) = quiet {
-            entities.set_quiet(id);
-            if locomotor_rests {
-                entities.set_locomotor_resting(id);
-            }
-        }
-        if steady {
-            entities.set_steady(id);
-        }
+    for (slot, id, quiet, steady) in marks {
+        entities.publish_resting_marks_at_slot(slot, id, quiet, steady);
     }
 }
 

@@ -544,11 +544,83 @@ impl EntityStore {
         (cell.wake_at != 0).then_some((cell.wake_at, cell.note))
     }
 
+    /// Direct-slot check for sleep state without hashing `stable_id`.
+    #[inline]
+    pub(crate) fn sleeps_until_at(&self, slot: EntitySlot) -> Option<(u32, u8)> {
+        let idx = slot.index();
+        let cell = match self.view.as_deref() {
+            Some(view) => {
+                let id = view.base.ids[idx];
+                view.cell(id, id == self.focus.0, slot.raw())
+            }
+            None => self.cols.sleep[idx],
+        };
+        (cell.wake_at != 0).then_some((cell.wake_at, cell.note))
+    }
+
     /// Count the visit the pass makes to sleeping `stable_id` instead of
     /// running its turn.
     pub(crate) fn owe_visit(&mut self, stable_id: u64) {
         if let Some(cell) = self.cell_mut(stable_id) {
             cell.owed = cell.owed.wrapping_add(1);
+        }
+    }
+
+    /// Direct-slot [`Self::owe_visit`] avoiding id-index hashing when `slot`
+    /// still holds `stable_id` in an unshared store.
+    #[inline]
+    pub(crate) fn owe_visit_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
+        let idx = slot.index();
+        if self.view.is_none()
+            && self.cols.ids.get(idx).copied() == Some(stable_id)
+            && self.cols.entities[idx].is_some()
+        {
+            let cell = &mut self.cols.sleep[idx];
+            cell.written = self.pass;
+            cell.owed = cell.owed.wrapping_add(1);
+            return;
+        }
+        self.owe_visit(stable_id);
+    }
+
+    /// Direct-slot sleep record after a pure post-movement turn, preserving the
+    /// exact `unfit_to_sleep` / `fit_to_sleep` / `sleep_until` state machine.
+    #[inline]
+    pub(crate) fn record_sleep_after_turn_at_slot(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+        frame: u32,
+        sleep: Option<(u32, u8)>,
+    ) {
+        let idx = slot.index();
+        if self.view.is_none()
+            && self.cols.ids.get(idx).copied() == Some(stable_id)
+            && self.cols.entities[idx].is_some()
+        {
+            let cell = &mut self.cols.sleep[idx];
+            cell.written = self.pass;
+            match sleep {
+                None => cell.fit_until = 0,
+                Some((wake_at, note)) => {
+                    debug_assert!(wake_at != 0, "wake frame 0 means awake");
+                    let rested = cell.fit_until == frame;
+                    cell.fit_until = frame.wrapping_add(1);
+                    if rested {
+                        cell.wake_at = wake_at;
+                        cell.note = note;
+                    }
+                }
+            }
+            return;
+        }
+        match sleep {
+            None => self.unfit_to_sleep(stable_id),
+            Some((wake_at, note)) => {
+                if self.fit_to_sleep(stable_id, frame) {
+                    self.sleep_until(stable_id, wake_at, note);
+                }
+            }
         }
     }
 
@@ -687,9 +759,47 @@ impl EntityStore {
     }
 
     /// Mark `stable_id` quiet until its next mutable hand-out.
+    #[cfg(test)]
     pub(crate) fn set_quiet(&mut self, stable_id: u64) {
         if let Some(cell) = self.cell_mut(stable_id) {
             cell.marks |= QUIET;
+        }
+    }
+
+    /// Direct-slot resting mark publication for [`crate::sim::world::steady_ai::mark_resting_after_pass`].
+    #[inline]
+    pub(crate) fn publish_resting_marks_at_slot(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+        quiet: Option<bool>,
+        steady: bool,
+    ) {
+        let mut bits = 0u8;
+        if let Some(locomotor_rests) = quiet {
+            bits |= QUIET;
+            if locomotor_rests {
+                bits |= LOCOMOTOR_RESTS;
+            }
+        }
+        if steady {
+            bits |= STEADY;
+        }
+        if bits == 0 {
+            return;
+        }
+        let idx = slot.index();
+        if self.view.is_none()
+            && self.cols.ids.get(idx).copied() == Some(stable_id)
+            && self.cols.entities[idx].is_some()
+        {
+            let cell = &mut self.cols.sleep[idx];
+            cell.written = self.pass;
+            cell.marks |= bits;
+            return;
+        }
+        if let Some(cell) = self.cell_mut(stable_id) {
+            cell.marks |= bits;
         }
     }
 
@@ -726,13 +836,6 @@ impl EntityStore {
         }
     }
 
-    /// Mark `stable_id`'s ground Process resting until its next mutable hand-out.
-    pub(crate) fn set_locomotor_resting(&mut self, stable_id: u64) {
-        if let Some(cell) = self.cell_mut(stable_id) {
-            cell.marks |= LOCOMOTOR_RESTS;
-        }
-    }
-
     /// Whether `stable_id` is steady: its last turn left it so, and nothing
     /// has been handed it for writing since (`world::steady_ai`).
     #[inline]
@@ -741,7 +844,33 @@ impl EntityStore {
             .is_some_and(|cell| cell.marks & STEADY != 0)
     }
 
+    /// Direct-slot check for `STEADY` without hashing `stable_id`.
+    #[inline]
+    pub(crate) fn is_steady_at(&self, slot: EntitySlot) -> bool {
+        let idx = slot.index();
+        match self.view.as_deref() {
+            Some(view) => {
+                let id = view.base.ids[idx];
+                view.cell(id, id == self.focus.0, slot.raw()).marks & STEADY != 0
+            }
+            None => self.cols.sleep[idx].marks & STEADY != 0,
+        }
+    }
+
+    /// Direct-slot owner read without hashing `stable_id`.
+    #[inline]
+    pub(crate) fn owner_at(&self, slot: EntitySlot) -> InternedId {
+        self.columns().owners[slot.index()]
+    }
+
+    /// Direct-slot category read without hashing `stable_id`.
+    #[inline]
+    pub(crate) fn category_at(&self, slot: EntitySlot) -> EntityCategory {
+        self.columns().categories[slot.index()]
+    }
+
     /// Mark `stable_id` steady until its next mutable hand-out.
+    #[cfg(test)]
     pub(crate) fn set_steady(&mut self, stable_id: u64) {
         if let Some(cell) = self.cell_mut(stable_id) {
             cell.marks |= STEADY;
@@ -1156,13 +1285,6 @@ impl EntityStore {
         }
     }
 
-    /// Focus `stable_id` and return its current storage slot if stored.
-    #[inline]
-    pub(crate) fn focus_get_slot(&mut self, stable_id: u64) -> Option<EntitySlot> {
-        self.focus(stable_id);
-        self.focus.1.map(EntitySlot::from_raw)
-    }
-
     /// Return `stable_id`'s already-focused storage slot, falling back to `slot`.
     #[inline]
     pub(crate) fn focused_slot(&self, stable_id: u64) -> Option<EntitySlot> {
@@ -1430,6 +1552,27 @@ impl EntityStore {
             slot,
             HotRow::turret_rotation_latch,
             HotComponents::turret_rotation_latch,
+        )
+    }
+
+    /// Single-column `LastFireFrame` read at `slot`.
+    #[inline]
+    pub(crate) fn last_fire_frame_at(&self, slot: EntitySlot) -> LastFireFrame {
+        self.read_col_at(
+            slot,
+            HotRow::last_fire_frame,
+            HotComponents::last_fire_frame,
+        )
+    }
+
+    /// Single-column `TurretAnimCounter` read at `slot`.
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn turret_anim_frame_at(&self, slot: EntitySlot) -> TurretAnimCounter {
+        self.read_col_at(
+            slot,
+            HotRow::turret_anim_frame,
+            HotComponents::turret_anim_frame,
         )
     }
 
@@ -1992,6 +2135,84 @@ impl EntityStore {
         self.cols.hot.clear_ion_blast_lift(idx);
     }
 
+    /// Direct-slot [`Self::clear_ion_blast_lift`] avoiding id-index hashing.
+    #[inline]
+    pub(crate) fn clear_ion_blast_lift_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
+        let idx = slot.index();
+        if self.view.is_none()
+            && self.cols.ids.get(idx).copied() == Some(stable_id)
+            && self.cols.entities[idx].is_some()
+        {
+            if self.cols.hot.ion_blast_lift(idx) != 0 {
+                self.wake_slot(idx);
+                self.cols.hot.clear_ion_blast_lift(idx);
+            }
+            return;
+        }
+        self.clear_ion_blast_lift(stable_id);
+    }
+
+    /// Direct-slot `+0x148` turret animation counter advance (`0x007370D5`).
+    #[inline]
+    pub(crate) fn advance_turret_anim_frame_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
+        let idx = slot.index();
+        if self.view.is_none()
+            && self.cols.ids.get(idx).copied() == Some(stable_id)
+            && self.cols.entities[idx].is_some()
+        {
+            self.wake_slot(idx);
+            self.cols.hot.turret_anim_frame_mut(idx).advance();
+            return;
+        }
+        if let Some(counter) = self.turret_anim_frame_mut(stable_id) {
+            counter.advance();
+        }
+    }
+
+    /// Apply a precomputed Unit facing delta directly at `slot`, preserving
+    /// exact wake and touch-log semantics of [`crate::sim::world::unit_post::apply_unit_facing`].
+    #[inline]
+    pub(crate) fn apply_pure_unit_facing_at_slot(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+        write: crate::sim::world::unit_post::PureFacingWrite,
+    ) {
+        let idx = slot.index();
+        if self.view.is_none()
+            && self.cols.ids.get(idx).copied() == Some(stable_id)
+            && self.cols.entities[idx].is_some()
+        {
+            if write.facing_changed() {
+                self.note_hand_out(stable_id, idx);
+                self.wake_slot(idx);
+                if let Some(entity) = entity_mut(&mut self.cols.entities[idx]) {
+                    entity.body_facing = write.hull();
+                    entity.barrel_facing = write.barrel();
+                }
+            }
+            if write.latch_changed() {
+                self.wake_slot(idx);
+                self.cols
+                    .hot
+                    .turret_rotation_latch_mut(idx)
+                    .record_arc_latch(write.latch());
+            }
+            return;
+        }
+        if write.facing_changed()
+            && let Some(entity) = self.get_mut(stable_id)
+        {
+            entity.body_facing = write.hull();
+            entity.barrel_facing = write.barrel();
+        }
+        if write.latch_changed()
+            && let Some(latch) = self.turret_rotation_latch_mut(stable_id)
+        {
+            latch.record_arc_latch(write.latch());
+        }
+    }
+
     #[inline]
     pub(super) fn flashing_mut(&mut self, stable_id: u64) -> Option<&mut Flashing> {
         if self.view.is_some() {
@@ -2322,6 +2543,45 @@ impl EntityStore {
             if let Some(entity) = entity_mut(&mut self.cols.entities[slot]) {
                 entity.mission.count_ai_visit();
             }
+        }
+    }
+
+    /// Direct-slot [`Self::count_mission_ai_visit`] avoiding id-index hashing.
+    #[inline]
+    pub(crate) fn count_mission_ai_visit_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
+        let idx = slot.index();
+        if self.view.is_none()
+            && self.cols.ids.get(idx).copied() == Some(stable_id)
+            && self.cols.entities[idx].is_some()
+        {
+            self.cols.sleep[idx].written = self.pass;
+            if let Some(entity) = entity_mut(&mut self.cols.entities[idx]) {
+                entity.mission.count_ai_visit();
+            }
+            return;
+        }
+        self.count_mission_ai_visit(stable_id);
+    }
+
+    /// Direct-slot [`crate::sim::world::techno_ai::stage_step`] for a non-quiet,
+    /// non-building entity whose stage advances at `now`. Preserves exact wake
+    /// and touch-log semantics of `get_mut_if`.
+    #[inline]
+    pub(crate) fn tick_native_stage_at_slot(&mut self, slot: EntitySlot, stable_id: u64, now: i32) {
+        let idx = slot.index();
+        if self.view.is_none()
+            && self.cols.ids.get(idx).copied() == Some(stable_id)
+            && self.cols.entities[idx].is_some()
+        {
+            self.note_hand_out(stable_id, idx);
+            self.wake_slot(idx);
+            if let Some(entity) = entity_mut(&mut self.cols.entities[idx]) {
+                entity.tick_native_stage(now);
+            }
+            return;
+        }
+        if let Some(entity) = self.get_mut(stable_id) {
+            entity.tick_native_stage(now);
         }
     }
 
