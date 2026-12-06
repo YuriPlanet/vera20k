@@ -197,8 +197,8 @@ pub(crate) struct RetailOptionsProfile {
     right_click_orders: bool,
     /// `[VERA] LockCursor=`: keep the pointer inside the game window. Off
     /// unless the player turns it on, so a new install leaves the pointer free.
-    /// In the browser the page may make it on for a profile that has not
-    /// chosen (`web::set_lock_cursor_default`, the page's `?lock-cursor=on`).
+    /// The browser's lock is its own choice (`LOCK_CURSOR_KEY`), whose default
+    /// the page may make on (`web::set_lock_cursor_default`, `?lock-cursor=on`).
     lock_cursor: bool,
     /// `[VERA] VeraIcon=`: the window, taskbar and Dock show VERA's artwork
     /// instead of Red Alert 2's red star. Off by default on the desktop, where
@@ -826,7 +826,7 @@ impl RetailOptionsProfile {
             self.mouse_wheel_zoom = vera.read_bool("MouseWheelZoom", self.mouse_wheel_zoom);
             self.touch_controls = vera.read_bool("TouchControls", self.touch_controls);
             self.right_click_orders = vera.read_bool("RightClickOrders", self.right_click_orders);
-            self.lock_cursor = vera.read_bool("LockCursor", self.lock_cursor);
+            self.lock_cursor = vera.read_bool(LOCK_CURSOR_KEY, self.lock_cursor);
             self.vera_icon = vera.read_bool("VeraIcon", self.vera_icon);
             if let Some(value) = vera.read_name("GraphicsAPI", 32) {
                 self.graphics_api = GraphicsApi::from_ini_value(value);
@@ -1093,7 +1093,7 @@ impl RetailOptionsProfile {
                 ("HouseColorStrength", self.house_color_strength.to_string()),
                 ("Display", self.display.ini_value().to_owned()),
                 ("AudioOutput", self.audio_output.clone()),
-                ("LockCursor", format_bool(self.lock_cursor).to_string()),
+                (LOCK_CURSOR_KEY, format_bool(self.lock_cursor).to_string()),
                 ("VeraIcon", format_bool(self.vera_icon).to_string()),
                 ("GraphicsAPI", self.graphics_api.ini_value().to_owned()),
                 ("HealthBars", self.health_bars.ini_value().to_string()),
@@ -2059,6 +2059,15 @@ fn upper_only_volume(value: f64) -> f32 {
     // false, so NaN passes through instead of `min` selecting the other input.
     if value >= 1.0 { 1.0 } else { value as f32 }
 }
+
+/// The Lock Cursor box's key. The browser cannot confine the pointer: its
+/// lock takes the whole pointer and holds only during a match, a different
+/// choice from the desktop's clip, so it keeps a key of its own. A `LockCursor=no`
+/// every save wrote before the browser could lock means no choice for it.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+const LOCK_CURSOR_KEY: &str = "LockCursor";
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+const LOCK_CURSOR_KEY: &str = "LockCursorInMatch";
 
 fn format_bool(value: bool) -> &'static str {
     if value { "yes" } else { "no" }
