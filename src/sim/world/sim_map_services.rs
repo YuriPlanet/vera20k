@@ -998,6 +998,16 @@ pub fn change_visible_map_area(
                 );
             }
         } else if !clients.is_empty() {
+            // VERA-only: a Wasm module seat's object Sees on the seat's own
+            // map alone, which no player's client shares.
+            let seat = match &clients {
+                super::HumanPlayerClients::Own(house)
+                    if super::computer_seat_map(session, houses, *house) =>
+                {
+                    Some(*house)
+                }
+                _ => None,
+            };
             reveal_uncached_object_sight(
                 *playfield_bounds,
                 playfield_size_height,
@@ -1019,7 +1029,7 @@ pub fn change_visible_map_area(
                 stable_id,
                 false,
                 false,
-                None,
+                seat,
                 context.reborrow(),
             );
         }

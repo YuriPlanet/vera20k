@@ -1,3 +1,13 @@
+---
+layout: default
+title: "Optional Phobos skirmish AI dehardcoding"
+lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
 # Optional Phobos skirmish AI dehardcoding
 
 These keys tune the hardcoded last-legs behavior of a skirmish computer house

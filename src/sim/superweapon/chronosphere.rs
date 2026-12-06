@@ -36,14 +36,26 @@
 //! RESIDUALS:
 //! - An off-map cell of either block reads the shared dummy cell's
 //!   coordinates natively; VERA reads the requested cell's.
+//! - VERA deviation from gamemd (#5751): case 4 never tests the playfield,
+//!   so natively a Foot whose destination lies outside the height-aware
+//!   playfield lands in the map's margin, where the Teleport's arrival
+//!   (`0x00719A99`) clears IsInPlayfield: no selection, auto-targeting or
+//!   sight until it drives back in. VERA moves the destination block (the
+//!   Ares area too, buildings and all) inward by the nearest shift that
+//!   keeps every warped Foot inside (`shift_target_into_playfield`), and
+//!   when no shift fits moves single Foots inward, onto cells no other Foot
+//!   lands on (`clamp_unit_cell_into_playfield`). The shift tests the
+//!   playfield only, not what stands on or covers the new cells.
 //!
 //! The other warp-latch writers, Foot4DF7F0 and Infantry522FE0, share the
 //! same Teleport state through `Simulation::foot_chrono_warp_to`; House
 //! Action128 uses that owner without running the Super's area/eater path.
 
+use std::collections::BTreeSet;
+
 use crate::map::entities::EntityCategory;
-use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::map::resolved_terrain::SharedCellDummy;
+use crate::map::playfield::PlayfieldBounds;
+use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid, SharedCellDummy};
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -52,13 +64,16 @@ use crate::sim::anim_class::AnimStore;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::force_track;
+use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -317,6 +332,17 @@ pub(super) fn launch_warp(
     else {
         return;
     };
+    let (target, mut claimed) = stock_warp_target_in_playfield(
+        &sim.substrate.entities,
+        &sim.substrate.occupancy,
+        &sim.interner,
+        sim.map.resolved_terrain.as_ref(),
+        sim.playfield_bounds(),
+        sim.session.binary_frame(),
+        rules,
+        source,
+        target,
+    );
     for (rx, ry) in [source, target] {
         sim.sound_events.emit(SimSoundEvent::RadarEvent {
             radar: RadarEventRequest::new(RadarEventType::ImpactSilent, rx, ry),
@@ -395,7 +421,15 @@ pub(super) fn launch_warp(
                 target,
                 destination_cell,
             };
-            warp_object(sim, rules, &warp, id, overlay_registry, frame_effects);
+            warp_object(
+                sim,
+                rules,
+                &warp,
+                id,
+                overlay_registry,
+                frame_effects,
+                &mut claimed,
+            );
             next = live_successor(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
@@ -447,6 +481,7 @@ fn warp_object(
     id: u64,
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
+    claimed: &mut BTreeSet<(i32, i32)>,
 ) {
     let in_air = |sim: &Simulation, id: u64| {
         sim.substrate.entities.get(id).is_some_and(|entity| {
@@ -532,7 +567,15 @@ fn warp_object(
     {
         return;
     }
-    arm_chrono_warp(sim, rules, warp, id, overlay_registry, frame_effects);
+    arm_chrono_warp(
+        sim,
+        rules,
+        warp,
+        id,
+        overlay_registry,
+        frame_effects,
+        claimed,
+    );
 }
 
 /// Case 4's arming of one Foot (`0x006CC91D..0x006CCCA8`):
@@ -558,6 +601,7 @@ fn arm_chrono_warp(
     id: u64,
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
+    claimed: &mut BTreeSet<(i32, i32)>,
 ) {
     let Some(entity) = sim.substrate.entities.get(id) else {
         return;
@@ -602,7 +646,17 @@ fn arm_chrono_warp(
             rules,
         );
     }
-    let (cx, cy) = warp.destination_cell;
+    let (mut cx, mut cy) = warp.destination_cell;
+    if category == EntityCategory::Unit
+        && let Some(clamped) = clamp_unit_cell_into_playfield(
+            sim.playfield_bounds(),
+            sim.map.resolved_terrain.as_ref(),
+            (i32::from(cx), i32::from(cy)),
+            claimed,
+        )
+    {
+        (cx, cy) = clamped;
+    }
     let [x, y, z] = deck_coords(sim.map.resolved_terrain.as_ref(), (cx as u16, cy as u16));
     let mut destination = DriveCoord { x, y, z };
     if category == EntityCategory::Unit {
@@ -674,14 +728,40 @@ fn arm_chrono_warp(
             y: target.y.wrapping_add(here.y.wrapping_sub(source.y)),
             z: target.z.wrapping_add(here.z.wrapping_sub(source.z)),
         };
-        // `MapClass::GetCellAt(CoordStruct) @ 0x00565730`.
+        // `MapClass::GetCellAt(CoordStruct) @ 0x00565730` truncates toward
+        // zero (`cdq; and edx, 0xFF; add; sar 8`).
+        let mut dest_cell = ((destination.x / 256) as i16, (destination.y / 256) as i16);
+        // The clamp moves the coordinate by whole cells into the playfield,
+        // where it is positive, so it measures from the floor cell: a
+        // negative coordinate truncates one cell high.
+        let floor_cell = (destination.x.div_euclid(256), destination.y.div_euclid(256));
+        if let Some(clamped) = clamp_unit_cell_into_playfield(
+            sim.playfield_bounds(),
+            sim.map.resolved_terrain.as_ref(),
+            floor_cell,
+            claimed,
+        ) {
+            let shift_x = i32::from(clamped.0).wrapping_sub(floor_cell.0);
+            let shift_y = i32::from(clamped.1).wrapping_sub(floor_cell.1);
+            destination.x = destination.x.wrapping_add(shift_x.wrapping_mul(256));
+            destination.y = destination.y.wrapping_add(shift_y.wrapping_mul(256));
+            let clamped_ground = crate::sim::projectile::cell_ground_coord(
+                terrain,
+                clamped.0 as u16,
+                clamped.1 as u16,
+            );
+            destination.z = clamped_ground.z.wrapping_add(here.z.wrapping_sub(source.z));
+            dest_cell = clamped;
+            (cx, cy) = clamped;
+        }
         destination.z = super::cell_grid::bridge_adjusted_z(
             sim.map.resolved_terrain.as_ref(),
-            (destination.x / 256) as i16,
-            (destination.y / 256) as i16,
+            dest_cell.0,
+            dest_cell.1,
             destination.z,
         );
     }
+    claimed.insert((i32::from(cx), i32::from(cy)));
     let Some(runtime) = sim
         .substrate
         .entities
@@ -892,6 +972,34 @@ pub(super) fn ares_launch_warp(
     let launch = metadata.launch();
     let targeting = metadata.targeting();
     let chrono = launch.chronosphere();
+    let range = match launch.range() {
+        (width, height) if width < 0.0 && height < 0 => (3.0, 3),
+        range => range,
+    };
+    let technos = super::protect::area_technos(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+        range,
+        source,
+    );
+    let (target, mut claimed) = ares_warp_target_in_playfield(
+        &sim.substrate.entities,
+        &sim.substrate.occupancy,
+        &sim.interner,
+        &sim.house_alliances,
+        sim.map.resolved_terrain.as_ref(),
+        sim.playfield_bounds(),
+        sim.session.binary_frame(),
+        rules,
+        owner,
+        source,
+        target,
+        chrono,
+        targeting,
+        &technos,
+    );
     if launch.radar_event() {
         for (rx, ry) in [source, target] {
             sim.sound_events.emit(SimSoundEvent::RadarEvent {
@@ -943,24 +1051,13 @@ pub(super) fn ares_launch_warp(
             [x, y, z.wrapping_add(height)],
         );
     }
-    let range = match launch.range() {
-        (width, height) if width < 0.0 && height < 0 => (3.0, 3),
-        range => range,
-    };
     let warp = AresChronoWarp {
         owner,
         source,
         target,
     };
     let mut buildings = Vec::new();
-    for id in super::protect::area_technos(
-        &sim.substrate.occupancy,
-        &sim.substrate.entities,
-        &sim.terrain_objects,
-        sim.map.resolved_terrain.as_ref(),
-        range,
-        source,
-    ) {
+    for id in technos {
         ares_chronoport(
             sim,
             rules,
@@ -971,6 +1068,7 @@ pub(super) fn ares_launch_warp(
             overlay_registry,
             frame_effects,
             &mut buildings,
+            &mut claimed,
         );
     }
     // `newStateMachine(ChronoDelay + 1, Coords, pSource, ...)`: the machine
@@ -1028,6 +1126,7 @@ fn ares_chronoport(
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
     buildings: &mut Vec<AresChronoWarpBuilding>,
+    claimed: &mut BTreeSet<(i32, i32)>,
 ) {
     use crate::rules::superweapon_targeting::TargetMask;
     let Some(entity) = sim.substrate.entities.get(id) else {
@@ -1268,7 +1367,15 @@ fn ares_chronoport(
         }
         return;
     }
-    ares_arm_chrono_warp(sim, rules, warp, id, overlay_registry, frame_effects);
+    ares_arm_chrono_warp(
+        sim,
+        rules,
+        warp,
+        id,
+        overlay_registry,
+        frame_effects,
+        claimed,
+    );
 }
 
 /// One building a ChronoWarpStateMachine moves (Ares
@@ -1642,6 +1749,7 @@ fn ares_arm_chrono_warp(
     id: u64,
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
+    claimed: &mut BTreeSet<(i32, i32)>,
 ) {
     let Some(entity) = sim.substrate.entities.get(id) else {
         return;
@@ -1657,7 +1765,7 @@ fn ares_arm_chrono_warp(
         i32::from(warp.target.0 as i16) - i32::from(warp.source.0 as i16),
         i32::from(warp.target.1 as i16) - i32::from(warp.source.1 as i16),
     );
-    let (cx, cy) = (
+    let (mut cx, mut cy) = (
         (i32::from(entity.position.rx() as i16) + dx) as i16,
         (i32::from(entity.position.ry() as i16) + dy) as i16,
     );
@@ -1666,6 +1774,19 @@ fn ares_arm_chrono_warp(
         y: here.y.wrapping_add(dy.wrapping_mul(256)),
         z: here.z,
     };
+    if let Some(clamped) = clamp_unit_cell_into_playfield(
+        sim.playfield_bounds(),
+        sim.map.resolved_terrain.as_ref(),
+        (i32::from(cx), i32::from(cy)),
+        claimed,
+    ) {
+        let shift_x = i32::from(clamped.0).wrapping_sub(i32::from(cx));
+        let shift_y = i32::from(clamped.1).wrapping_sub(i32::from(cy));
+        destination.x = destination.x.wrapping_add(shift_x.wrapping_mul(256));
+        destination.y = destination.y.wrapping_add(shift_y.wrapping_mul(256));
+        (cx, cy) = clamped;
+    }
+    claimed.insert((i32::from(cx), i32::from(cy)));
     destination.z = super::cell_grid::bridge_adjusted_z(
         sim.map.resolved_terrain.as_ref(),
         cx,
@@ -1754,4 +1875,483 @@ fn ares_arm_chrono_warp(
     ) {
         log::debug!("ares chrono warp {id} destination: {error:?}");
     }
+}
+
+/// Read-only real-cell lookup for pre-scanning a Chronosphere source block
+/// without stamping the shared fallback Dummy cell.
+fn selected_cell_list_isolated(
+    terrain: Option<&ResolvedTerrainGrid>,
+    query: Option<&NativeCellQuery<'_>>,
+    x: i16,
+    y: i16,
+) -> Option<((u16, u16), MovementLayer)> {
+    let terrain = terrain?;
+    let query = query?;
+    match query.lookup((x, y)) {
+        crate::map::cell_index::NativeCellIdentity::Real(index) => {
+            let cell = &terrain.cells()[index];
+            let layer = if cell.bridge_facts.raw_flags
+                & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL
+                != 0
+            {
+                MovementLayer::Bridge
+            } else {
+                MovementLayer::Ground
+            };
+            Some(((cell.rx, cell.ry), layer))
+        }
+        crate::map::cell_index::NativeCellIdentity::Dummy => None,
+    }
+}
+
+/// The walk's high-flight test for a pre-scan, through an isolated query: the
+/// pre-scan is VERA's own read, so its height lookups must not stamp the
+/// shared fallback Dummy cell (`object_flight_predicate`).
+fn is_high_flying_isolated(
+    entity: &crate::sim::game_entity::GameEntity,
+    query: Option<&NativeCellQuery<'_>>,
+    rules_context: Option<(&RuleSet, &StringInterner)>,
+) -> bool {
+    match query {
+        Some(cells) => crate::sim::movement::air_movement::is_high_flying_in_query(
+            entity,
+            cells,
+            rules_context,
+        ),
+        None => crate::sim::movement::air_movement::is_high_flying(entity, None, rules_context),
+    }
+}
+
+fn cell_in_playfield_isolated(
+    bounds: PlayfieldBounds,
+    terrain: Option<&ResolvedTerrainGrid>,
+    query: Option<&NativeCellQuery<'_>>,
+    x: i32,
+    y: i32,
+) -> bool {
+    x >= 0
+        && y >= 0
+        && u16::try_from(x).is_ok()
+        && u16::try_from(y).is_ok()
+        && crate::sim::cell_rect::cell_is_in_playfield_height_aware_in_query(
+            (x, y),
+            Some(bounds),
+            terrain,
+            query,
+        )
+}
+
+/// Estimate the minimal `(sx, sy)` shift needed to pull every cell in `cells`
+/// inside `bounds`'s isometric playfield diamond before checking real terrain
+/// heights around that shifted neighborhood.
+fn initial_playfield_shift(
+    bounds: PlayfieldBounds,
+    terrain: Option<&ResolvedTerrainGrid>,
+    query: Option<&NativeCellQuery<'_>>,
+    cells: &[(i32, i32)],
+) -> (i32, i32) {
+    let right = bounds
+        .off_104
+        .wrapping_add(bounds.off_fc)
+        .wrapping_mul(2)
+        .wrapping_sub(bounds.base);
+    let left = bounds.base.wrapping_sub(bounds.off_fc.wrapping_mul(2));
+
+    let mut min_delta_sum = i32::MIN;
+    let mut max_delta_sum = i32::MAX;
+    let mut min_delta_diff = i32::MIN;
+    let mut max_delta_diff = i32::MAX;
+
+    for &(x, y) in cells {
+        let sum = x.wrapping_add(y);
+        let diff = x.wrapping_sub(y);
+        let (level, slope) =
+            match crate::sim::cell_rect::get_cellclass_in_query(terrain, x, y, query) {
+                crate::sim::cell_rect::CellRef::Real(cell) => (cell.level as i8, cell.slope_type),
+                crate::sim::cell_rect::CellRef::Dummy { cell } => {
+                    let snapshot = cell.snapshot();
+                    (snapshot.level, snapshot.slope_type)
+                }
+            };
+        let height = bounds.slope_adjusted_height(sum, level, slope);
+        let low = bounds
+            .base
+            .wrapping_add(bounds.off_100.wrapping_mul(2))
+            .wrapping_add(height);
+        let high = bounds
+            .base
+            .wrapping_add(2)
+            .wrapping_add(bounds.off_108.wrapping_add(bounds.off_100).wrapping_mul(2))
+            .wrapping_add(height);
+        min_delta_sum = min_delta_sum.max(low.saturating_add(1).saturating_sub(sum));
+        max_delta_sum = max_delta_sum.min(high.saturating_sub(sum));
+        min_delta_diff = min_delta_diff.max(1_i32.saturating_sub(left).saturating_sub(diff));
+        max_delta_diff = max_delta_diff.min(right.saturating_sub(1).saturating_sub(diff));
+    }
+
+    let delta_sum = if min_delta_sum > 0 {
+        min_delta_sum
+    } else if max_delta_sum < 0 {
+        max_delta_sum
+    } else {
+        0
+    };
+    let delta_diff = if min_delta_diff > 0 {
+        min_delta_diff
+    } else if max_delta_diff < 0 {
+        max_delta_diff
+    } else {
+        0
+    };
+    let base_sx = delta_sum.saturating_add(delta_diff) / 2;
+    let base_sy = delta_sum.saturating_sub(base_sx);
+    (base_sx, base_sy)
+}
+
+/// Shift a ChronoWarp `target` minimally inward when any warped Foot would
+/// otherwise land outside `PlayfieldBounds` (which clears `in_playfield` on
+/// arrival and leaves the unit unselectable and stuck at the map edge).
+///
+/// Leaves `target` unchanged whenever every destination cell is already inside
+/// the playfield, preserving native behavior everywhere else.
+fn shift_target_into_playfield(
+    playfield_bounds: Option<PlayfieldBounds>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    target: (u16, u16),
+    dest_cells: &[(i32, i32)],
+) -> (u16, u16) {
+    let Some(bounds) = playfield_bounds else {
+        return target;
+    };
+    if dest_cells.is_empty() || bounds.off_104 <= 0 || bounds.off_108 <= 0 {
+        return target;
+    }
+    let query = terrain.map(NativeCellQuery::isolated);
+    if dest_cells
+        .iter()
+        .all(|&(x, y)| cell_in_playfield_isolated(bounds, terrain, query.as_ref(), x, y))
+    {
+        return target;
+    }
+
+    let (base_sx, base_sy) = initial_playfield_shift(bounds, terrain, query.as_ref(), dest_cells);
+    let candidate_target = |sx: i32, sy: i32| -> Option<(u16, u16)> {
+        let tx = u16::try_from(i32::from(target.0).checked_add(sx)?).ok()?;
+        let ty = u16::try_from(i32::from(target.1).checked_add(sy)?).ok()?;
+        dest_cells
+            .iter()
+            .all(|&(x, y)| {
+                let (Some(nx), Some(ny)) = (x.checked_add(sx), y.checked_add(sy)) else {
+                    return false;
+                };
+                cell_in_playfield_isolated(bounds, terrain, query.as_ref(), nx, ny)
+            })
+            .then_some((tx, ty))
+    };
+
+    // The estimate reads each destination's height before the shift, so it
+    // overshoots where the margin stands higher than the cells inside. Try
+    // every shift out to just past it, nearest the clicked target first.
+    if let Some(shifted) = nearest_shifts(shift_reach(base_sx, base_sy))
+        .into_iter()
+        .find_map(|(sx, sy)| candidate_target(sx, sy))
+    {
+        return shifted;
+    }
+
+    // Steep elevation steps near the top/bottom edge can shift the height-aware
+    // boundary by several cells; spiral outward from the analytic estimate.
+    for (ox, oy) in crate::sim::cell_rect::cell_spread_offsets(16) {
+        let sx = base_sx.saturating_add(i32::from(ox));
+        let sy = base_sy.saturating_add(i32::from(oy));
+        if let Some(shifted) = candidate_target(sx, sy) {
+            return shifted;
+        }
+    }
+    target
+}
+
+/// How far [`nearest_shifts`] looks: just past the analytic estimate, and no
+/// farther than the spiral that follows it.
+fn shift_reach(base_sx: i32, base_sy: i32) -> i32 {
+    base_sx
+        .unsigned_abs()
+        .max(base_sy.unsigned_abs())
+        .saturating_add(3)
+        .min(16) as i32
+}
+
+/// Every shift with both steps within `reach`, nearest no shift first: by
+/// squared distance, then by steps, then by `sx` and `sy`, so a tie falls the
+/// same way on every peer.
+fn nearest_shifts(reach: i32) -> Vec<(i32, i32)> {
+    let mut shifts: Vec<(i32, i32)> = (-reach..=reach)
+        .flat_map(|sy| (-reach..=reach).map(move |sx| (sx, sy)))
+        .collect();
+    shifts.sort_unstable_by_key(|&(sx, sy)| {
+        (
+            i64::from(sx) * i64::from(sx) + i64::from(sy) * i64::from(sy),
+            sx.abs() + sy.abs(),
+            sx,
+            sy,
+        )
+    });
+    shifts
+}
+
+/// The cells the pre-scanned Foots land on inside the playfield once `target`
+/// has moved to `shifted`. The walk starts its `claimed` set from them, so a
+/// Foot the clamp moves inward never takes the cell of a Foot that lands where
+/// it was sent, whichever of the two the walk reaches first.
+pub(super) fn destinations_in_playfield(
+    playfield_bounds: Option<PlayfieldBounds>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    target: (u16, u16),
+    shifted: (u16, u16),
+    dest_cells: &[(i32, i32)],
+) -> BTreeSet<(i32, i32)> {
+    let Some(bounds) = playfield_bounds else {
+        return BTreeSet::new();
+    };
+    let query = terrain.map(NativeCellQuery::isolated);
+    let sx = i32::from(shifted.0) - i32::from(target.0);
+    let sy = i32::from(shifted.1) - i32::from(target.1);
+    dest_cells
+        .iter()
+        .filter_map(|&(x, y)| {
+            let (nx, ny) = (x.checked_add(sx)?, y.checked_add(sy)?);
+            cell_in_playfield_isolated(bounds, terrain, query.as_ref(), nx, ny).then_some((nx, ny))
+        })
+        .collect()
+}
+
+/// Per-unit fallback when a single rigid shift could not fit every warped Foot
+/// simultaneously (for example, an oversized Ares `SW.Range` larger than the
+/// playfield). Returns `None` when `cell` is already inside `PlayfieldBounds`;
+/// otherwise the nearest cell inside that is not `claimed`.
+pub(super) fn clamp_unit_cell_into_playfield(
+    playfield_bounds: Option<PlayfieldBounds>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    cell: (i32, i32),
+    claimed: &BTreeSet<(i32, i32)>,
+) -> Option<(i16, i16)> {
+    let bounds = playfield_bounds?;
+    if bounds.off_104 <= 0 || bounds.off_108 <= 0 {
+        return None;
+    }
+    let query = terrain.map(NativeCellQuery::isolated);
+    if cell_in_playfield_isolated(bounds, terrain, query.as_ref(), cell.0, cell.1) {
+        return None;
+    }
+    let free = |nx: i32, ny: i32| {
+        !claimed.contains(&(nx, ny))
+            && cell_in_playfield_isolated(bounds, terrain, query.as_ref(), nx, ny)
+    };
+    let (base_sx, base_sy) = initial_playfield_shift(bounds, terrain, query.as_ref(), &[cell]);
+    for (sx, sy) in nearest_shifts(shift_reach(base_sx, base_sy)) {
+        let (nx, ny) = (cell.0.saturating_add(sx), cell.1.saturating_add(sy));
+        if free(nx, ny) {
+            return Some((nx as i16, ny as i16));
+        }
+    }
+    let anchor_x = cell.0.saturating_add(base_sx);
+    let anchor_y = cell.1.saturating_add(base_sy);
+    for (ox, oy) in crate::sim::cell_rect::cell_spread_offsets(16) {
+        let nx = anchor_x.saturating_add(i32::from(ox));
+        let ny = anchor_y.saturating_add(i32::from(oy));
+        if free(nx, ny) {
+            return Some((nx as i16, ny as i16));
+        }
+    }
+    None
+}
+
+/// Pre-scan the stock Chronosphere 3x3 source block and shift `target` inward
+/// if any Foot that will be warped would otherwise land outside the playfield.
+/// Also answers the walk's first `claimed` cells
+/// ([`destinations_in_playfield`]).
+fn stock_warp_target_in_playfield(
+    entities: &EntityStore,
+    occupancy: &OccupancyGrid,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    playfield_bounds: Option<PlayfieldBounds>,
+    frame: u32,
+    rules: &RuleSet,
+    source: (u16, u16),
+    target: (u16, u16),
+) -> ((u16, u16), BTreeSet<(i32, i32)>) {
+    if playfield_bounds.is_none() {
+        return (target, BTreeSet::new());
+    }
+    let query = terrain.map(NativeCellQuery::isolated);
+    let source_origin_x = i32::from(source.0 as i16)
+        .wrapping_mul(256)
+        .wrapping_add(128);
+    let source_origin_y = i32::from(source.1 as i16)
+        .wrapping_mul(256)
+        .wrapping_add(128);
+    let target_origin_x = i32::from(target.0 as i16)
+        .wrapping_mul(256)
+        .wrapping_add(128);
+    let target_origin_y = i32::from(target.1 as i16)
+        .wrapping_mul(256)
+        .wrapping_add(128);
+
+    let mut dest_cells = Vec::new();
+    for ((x, y), destination_cell) in
+        native_cells_3x3(source.0, source.1).zip(native_cells_3x3(target.0, target.1))
+    {
+        let Some(((rx, ry), layer)) = selected_cell_list_isolated(terrain, query.as_ref(), x, y)
+        else {
+            continue;
+        };
+        let Some(cell_occupancy) = occupancy.get(rx, ry) else {
+            continue;
+        };
+        for member in cell_occupancy.iter_layer(layer) {
+            let id = member.entity_id;
+            let Some(entity) = entities.get(id) else {
+                continue;
+            };
+            let category = entity.category();
+            if !matches!(
+                category,
+                EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
+            ) || entity.locomotor.is_none()
+                || is_high_flying_isolated(entity, query.as_ref(), Some((rules, interner)))
+            {
+                continue;
+            }
+            let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+                continue;
+            };
+            if object.organic && !object.teleporter {
+                continue;
+            }
+            let on_factory = category == EntityCategory::Unit
+                && unit_in_contact_war_factory(occupancy, entities, interner, id, rules);
+            if crate::sim::superweapon::invulnerability::is_invulnerable(
+                entity.invulnerability.as_ref(),
+                frame,
+            ) || entity.chrono_warp_latch()
+                || entity.is_warped_out()
+                || entity.is_warping_in()
+                || on_factory
+            {
+                continue;
+            }
+            let dest = if category == EntityCategory::Unit {
+                (i32::from(destination_cell.0), i32::from(destination_cell.1))
+            } else {
+                let here = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+                let dest_x = target_origin_x.wrapping_add(here.x.wrapping_sub(source_origin_x));
+                let dest_y = target_origin_y.wrapping_add(here.y.wrapping_sub(source_origin_y));
+                // A shift moves this coordinate by whole cells into the
+                // playfield, where it is positive and the walk's truncating
+                // `GetCellAt` floors, so predict with the floor cell: a
+                // negative coordinate truncates one cell high.
+                (dest_x.div_euclid(256), dest_y.div_euclid(256))
+            };
+            dest_cells.push(dest);
+        }
+    }
+    let shifted = shift_target_into_playfield(playfield_bounds, terrain, target, &dest_cells);
+    let claimed =
+        destinations_in_playfield(playfield_bounds, terrain, target, shifted, &dest_cells);
+    (shifted, claimed)
+}
+
+/// Pre-scan the Ares Chronosphere source selection and shift `target` inward if
+/// any Foot that will be warped would otherwise land outside the playfield.
+/// Also answers the walk's first `claimed` cells
+/// ([`destinations_in_playfield`]).
+fn ares_warp_target_in_playfield(
+    entities: &EntityStore,
+    occupancy: &OccupancyGrid,
+    interner: &StringInterner,
+    house_alliances: &HouseAlliances,
+    terrain: Option<&ResolvedTerrainGrid>,
+    playfield_bounds: Option<PlayfieldBounds>,
+    frame: u32,
+    rules: &RuleSet,
+    owner: InternedId,
+    source: (u16, u16),
+    target: (u16, u16),
+    chrono: &crate::rules::superweapon_type::AresChronosphereRules,
+    targeting: crate::rules::superweapon_targeting::AresSuperWeaponTargetingState,
+    technos: &[u64],
+) -> ((u16, u16), BTreeSet<(i32, i32)>) {
+    if playfield_bounds.is_none() {
+        return (target, BTreeSet::new());
+    }
+    let query = terrain.map(NativeCellQuery::isolated);
+    let (dx, dy) = (
+        i32::from(target.0 as i16) - i32::from(source.0 as i16),
+        i32::from(target.1 as i16) - i32::from(source.1 as i16),
+    );
+    let mut dest_cells = Vec::new();
+    for &id in technos {
+        let Some(entity) = entities.get(id) else {
+            continue;
+        };
+        let category = entity.category();
+        if category == EntityCategory::Structure || entity.locomotor.is_none() {
+            continue;
+        }
+        let relation = ares_house_relation(interner, house_alliances, owner, entity.owner());
+        if !targeting.affects_house().intersects(relation)
+            || !super::protect::techno_affected(terrain, entity, targeting.affects_target())
+        {
+            continue;
+        }
+        let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+            continue;
+        };
+        if !object.ares_chronoshift().allow {
+            continue;
+        }
+        let warpable = !entity.module_immune(
+            crate::sim::ext_modules::modifiers::Immunity::Chrono,
+            !object.warpable,
+        );
+        let in_air = is_high_flying_isolated(entity, query.as_ref(), Some((rules, interner)));
+        if entity.chrono_warp_latch()
+            || in_air
+            || entity.is_warped_out()
+            || entity.is_warping_in()
+            || (!warpable && !chrono.affect_unwarpable)
+            || (crate::sim::superweapon::invulnerability::is_invulnerable(
+                entity.invulnerability.as_ref(),
+                frame,
+            ) && !chrono.affect_iron_curtain)
+        {
+            continue;
+        }
+        let naval_factory = entity
+            .seldom
+            .radio_contacts
+            .slot(0)
+            .and_then(|contact| entities.get(contact))
+            .and_then(|building| interner.object_type(building.type_ref(), rules))
+            .is_some_and(|building| building.naval);
+        if category == EntityCategory::Unit
+            && unit_in_contact_war_factory(occupancy, entities, interner, id, rules)
+            && !naval_factory
+        {
+            continue;
+        }
+        if object.organic && chrono.kill_organic && (!object.teleporter || chrono.kill_teleporters)
+        {
+            continue;
+        }
+        dest_cells.push((
+            i32::from(entity.position.rx() as i16) + dx,
+            i32::from(entity.position.ry() as i16) + dy,
+        ));
+    }
+    let shifted = shift_target_into_playfield(playfield_bounds, terrain, target, &dest_cells);
+    let claimed =
+        destinations_in_playfield(playfield_bounds, terrain, target, shifted, &dest_cells);
+    (shifted, claimed)
 }

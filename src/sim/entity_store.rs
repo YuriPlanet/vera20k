@@ -485,9 +485,17 @@ impl EntityStore {
                 Touched::All
             }
             Touched::Ids(mut ids) => {
+                // Most logged entities were noted at no earlier hand-out
+                // either, or are logged again: the note is read before the
+                // entity is taken for writing to forget it.
                 ids.retain(|id| match cols.slot_of.get(id) {
-                    Some(&slot) => entity_mut(&mut cols.entities[slot as usize])
-                        .is_some_and(|entity| entity.take_names_unread(UnreadNamesAuthority(()))),
+                    Some(&slot) => {
+                        let entity = &mut cols.entities[slot as usize];
+                        entity.as_deref().is_some_and(GameEntity::names_unread)
+                            && entity_mut(entity).is_some_and(|entity| {
+                                entity.take_names_unread(UnreadNamesAuthority(()))
+                            })
+                    }
                     None => true,
                 });
                 Touched::Ids(ids)
@@ -2225,6 +2233,28 @@ impl EntityStore {
         }
     }
 
+    /// Decay an infantryman's `fear_level` by one directly at its storage slot
+    /// during parallel Phase 3 commit (`InfantryClass::Update_Panic @ 0x005200CF`).
+    pub(crate) fn decrement_infantry_fear_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
+        let idx = slot.index();
+        if self.view.is_none()
+            && self.cols.ids.get(idx).copied() == Some(stable_id)
+            && self.cols.entities[idx].is_some()
+        {
+            self.note_hand_out(stable_id, idx);
+            self.wake_slot(idx);
+            if let Some(infantry) =
+                entity_mut(&mut self.cols.entities[idx]).and_then(|e| e.infantry.as_mut())
+            {
+                infantry.decrement_fear_level();
+            }
+            return;
+        }
+        if let Some(infantry) = self.get_mut(stable_id).and_then(|e| e.infantry.as_mut()) {
+            infantry.decrement_fear_level();
+        }
+    }
+
     #[inline]
     pub(super) fn flashing_mut(&mut self, stable_id: u64) -> Option<&mut Flashing> {
         if self.view.is_some() {
@@ -2745,6 +2775,46 @@ impl EntityStore {
             let entity = overlay.map_or(entity, |overlay| overlay.entity_of(id, entity));
             pick(id, entity)
         })
+    }
+
+    /// [`Self::par_filter_map`] over the entities whose owner `keep` takes,
+    /// chosen by the owner column without loading the others. Both run on
+    /// worker threads once the store holds [`OWNER_WALK_POOLED_FROM`] slots,
+    /// so they only read. Debug builds check every stored owner against its
+    /// entity (the live-read check).
+    pub(crate) fn par_filter_map_of_owners<'a, R: Send>(
+        &'a self,
+        keep: impl Fn(InternedId) -> bool + Sync,
+        pick: impl Fn(u64, &'a GameEntity) -> Option<R> + Sync,
+    ) -> Vec<R> {
+        let cols = self.columns();
+        let overlay = self.written_overlay();
+        let check_owners = crate::sim::touch_log::live_read_check_enabled();
+        let pick_slot = |slot: usize| {
+            let owner = cols.owners[slot];
+            let kept = keep(owner);
+            // Debug builds check every stored slot's owner, so a stale
+            // column cannot leave out an object its owner would keep.
+            if !kept && !check_owners {
+                return None;
+            }
+            let entity = cols.entities[slot].as_deref()?;
+            let id = cols.ids[slot];
+            let entity = overlay.map_or(entity, |overlay| overlay.entity_of(id, entity));
+            debug_assert!(
+                !check_owners || entity.owner() == owner,
+                "the owner column disagrees with entity {id}"
+            );
+            if !kept {
+                return None;
+            }
+            pick(id, entity)
+        };
+        // Waking the workers costs more than a small store's walk.
+        if cols.ids.len() < OWNER_WALK_POOLED_FROM {
+            return (0..cols.ids.len()).filter_map(pick_slot).collect();
+        }
+        crate::sim::parallel::filter_map_indices(cols.ids.len(), pick_slot)
     }
 
     /// Action14's full Techno array, independent of Logic and Display order.
@@ -3845,6 +3915,10 @@ impl Default for EntityStore {
     }
 }
 
+/// The fewest slots [`EntityStore::par_filter_map_of_owners`] walks on the
+/// worker pool: a small store's walk costs less than waking the workers.
+const OWNER_WALK_POOLED_FROM: usize = 4096;
+
 /// A stored entity for writing. Only a fork's own copy of the columns shares
 /// entities ([`EntityStore::materialise`]), so only there does this copy the
 /// entity it hands out; elsewhere it checks the count and hands it out.
@@ -3979,6 +4053,54 @@ mod tests {
 
     fn make_entity(id: u64) -> GameEntity {
         GameEntity::test_default(id, "HTNK", "Americans", 10, 10)
+    }
+
+    /// The owner walk on the worker pool picks what the owner walk on this
+    /// thread selects, in the same ascending order: only the owners kept,
+    /// an owner change seen, removed entities passed over.
+    #[test]
+    fn par_filter_map_of_owners_picks_as_values_of_owners() {
+        let mut store = EntityStore::new();
+        for id in 1..=40 {
+            store.insert(make_entity(id));
+        }
+        let russians = crate::sim::intern::test_intern("Russians");
+        for id in (3..=40).step_by(3) {
+            store.change_owner(id, russians);
+        }
+        store.remove(9);
+        store.remove(10);
+        let here: Vec<u64> = store
+            .values_of_owners(|_, owner| owner == russians)
+            .map(GameEntity::stable_id)
+            .collect();
+        let pooled = store.par_filter_map_of_owners(
+            |owner| owner == russians,
+            |id, entity| {
+                assert_eq!(entity.owner(), russians);
+                Some(id)
+            },
+        );
+        assert_eq!(pooled, here);
+        assert_eq!(pooled, [3, 6, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39]);
+
+        // A store big enough for the worker pool answers the same way.
+        let mut big = EntityStore::new();
+        let last = OWNER_WALK_POOLED_FROM as u64 + 100;
+        for id in 1..=last {
+            big.insert(make_entity(id));
+            if id % 7 == 0 {
+                big.change_owner(id, russians);
+            }
+        }
+        big.remove(14);
+        let here: Vec<u64> = big
+            .values_of_owners(|_, owner| owner == russians)
+            .map(GameEntity::stable_id)
+            .collect();
+        let pooled = big.par_filter_map_of_owners(|owner| owner == russians, |id, _| Some(id));
+        assert_eq!(pooled, here);
+        assert_eq!(pooled.len() as u64, last / 7 - 1);
     }
 
     /// A save writes the store as the former `BTreeMap` storage did, so the
@@ -4191,6 +4313,9 @@ mod tests {
             store.par_map(|_, entity| fact(entity)).join(" "),
             store
                 .par_filter_map(|_, entity| Some(fact(entity)))
+                .join(" "),
+            store
+                .par_filter_map_of_owners(|_| true, |_, entity| Some(fact(entity)))
                 .join(" "),
             format!(
                 "{:?} {:?} {}",

@@ -600,11 +600,14 @@ pub(crate) fn plan(
             .sum();
         infantry * 100 / army.value.max(1)
     };
+    let is_siege_breaker = |profile: &Profile| {
+        (profile.siege_range >= 8 || profile.drains_buildings) && profile.rate_vs_buildings() > 0
+    };
     let siege_share = {
         let siege: i64 = view
             .army()
             .filter_map(|object| profiles.get(object.type_id))
-            .filter(|profile| profile.siege_range >= 8)
+            .filter(|profile| is_siege_breaker(profile))
             .map(|profile| i64::from(profile.cost))
             .sum();
         siege * 100 / army.value.max(1)
@@ -788,12 +791,22 @@ pub(crate) fn plan(
             let mut with = army.clone();
             with.add(type_id, profile, profile.hp);
             let mut score = worth(&with, situation, base, profile.speed, cost, profiles);
-            if situation.siege_pressure
-                && situation.enemy_static.value >= 3000
-                && profile.siege_range >= 8
-                && siege_share < 35
-            {
-                score = score * 125 / 100;
+            if situation.siege_pressure && situation.enemy_static.value >= 3000 {
+                if is_siege_breaker(profile) && siege_share < 35 {
+                    let boost = if situation.enemy_static.value >= 5000 && siege_share < 30 {
+                        220
+                    } else if situation.enemy_static.value >= 5000 {
+                        150
+                    } else {
+                        135
+                    };
+                    score = score * boost / 100;
+                } else if profile.rate_vs_buildings() == 0
+                    && !profile.hits_air()
+                    && siege_share < 30
+                {
+                    score = score * 70 / 100;
+                }
             }
             let mut entry = (score, index as i32, type_id, None, false);
             // A carrier that fires with infantry aboard counts with the
@@ -847,7 +860,8 @@ pub(crate) fn plan(
                     && infantry_share >= INFANTRY_SHARE
                     && (tuning.rich_infantry_credits <= 0
                         || money < tuning.rich_infantry_credits
-                        || !situation.land_reach))
+                        || !situation.land_reach
+                        || (tuning.smart_macro && infantry_share >= 45)))
         {
             scored.retain(|entry| entry.4);
         }

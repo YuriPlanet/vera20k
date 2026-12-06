@@ -956,8 +956,7 @@ fn vera_ai_ignores_factory_miss(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    !house.is_human()
-        && house.ai_profile() == crate::rules::vera_ai::AiProfile::Vera
+    super::no_ore_rescan::vera_ai_computer(house)
         && entities
             .get(id)
             .and_then(|miner| miner.seldom.radio_contacts.slot(0))

@@ -1573,12 +1573,21 @@ fn upload_to_gpu(
     }
 
     // GScreenClass_DrawText's Phobos build description, the tactical view's
-    // top-right identity box; empty outside Phobos builds.
+    // top-right identity box; empty when Phobos does not play in this game.
+    let build_rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let (build_text_fill, build_text_text) = crate::app::presentation::build_text::build_instances(
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
         &state.match_state,
+        build_rules,
         &state.settings,
     );
     state.renderer.bit_font.set_raster(frame_raster);

@@ -87,6 +87,9 @@ pub(crate) const DO_IDLE1: i32 = 9;
 pub(crate) const DO_IDLE2: i32 = 0x0A;
 pub(crate) const DO_TREAD: i32 = 0x10;
 pub(crate) const DO_SWIM: i32 = 0x11;
+/// `InfantryClass::Do_Action @ 0x0051D6F0`: `DO_WALK` remaps to `DO_PANIC`
+/// once fear reaches this threshold.
+pub(crate) const PANIC_FEAR_THRESHOLD: u16 = 200;
 pub(crate) const DO_HOVER: i32 = 0x17;
 pub(crate) const DO_FLY: i32 = 0x18;
 pub(crate) const DO_FIRE_FLY: i32 = 0x1A;
@@ -749,7 +752,7 @@ pub(super) fn apply_infantry_do_action(
         .infantry
         .as_ref()
         .map_or(0, |infantry| infantry.fear_level());
-    if requested == DO_WALK && fear >= 200 {
+    if requested == DO_WALK && fear >= PANIC_FEAR_THRESHOLD {
         requested = DO_PANIC;
     }
     if !do_action_admits(current, requested, force) {

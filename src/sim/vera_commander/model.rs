@@ -126,6 +126,8 @@ pub(crate) struct Profile {
     pub capturable_tech: bool,
     /// A building that takes in ore ([`is_refinery`]).
     pub refinery: bool,
+    /// A mobile/undeploying refinery (Yuri's Slave Miner, `YAREFN`).
+    pub mobile_refinery: bool,
     /// What a building makes (positive) or draws (negative) of power
     /// (`Power=`), and whether it stops while its owner draws more than it
     /// makes (`Powered=`): a prism tower, a tesla coil, a psychic tower.
@@ -478,6 +480,9 @@ impl Profile {
                 && object.capturable
                 && object.needs_engineer,
             refinery: object.category == ObjectCategory::Building && is_refinery(rules, object),
+            mobile_refinery: object.category == ObjectCategory::Building
+                && is_refinery(rules, object)
+                && object.undeploys_into.is_some(),
             bridge_hut: object.bridge_repair_hut,
             bridge_blow: 0,
             power: if object.category == ObjectCategory::Building {

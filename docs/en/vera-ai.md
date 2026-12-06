@@ -134,7 +134,20 @@ harvester that comes with it.
 
 A VERA AI computer ignores a miss by a harvester that is still leaving its
 war factory. Once out, the harvester looks again, so a computer with no ore in
-reach still stops building harvesters. Original AI keeps the original game's
+reach still stops building harvesters.
+
+A VERA AI computer that has stopped building harvesters also looks for ore
+again every 450 frames: within a harvester's long scan (`TiberiumLongScan=`,
+in RA2 Mode `TiberiumFarScan=`, or the harvester's Ares `Harvester.LongScan=`)
+of each of its refineries and harvesters, for ore a harvester could drive to
+and enter. This also works when it has no harvesters left. Once it finds
+some, for example after the ore grows back or a new refinery stands by a
+fresh field, it builds harvesters again, and its idle harvesters that have
+ore within their own long scan go back to it. A harvester still looks for ore
+only around itself, so one parked far from that ore stops again and the
+computer stops building harvesters until its next look. It does not destroy
+walls or expand to other islands to reach ore: ore behind a wall or across
+water counts once a way leads to it. Original AI keeps the original game's
 behavior.
 
 ## Brutal VERA AI's commander
@@ -421,8 +434,10 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   (`base_plan_generation.rs`), extra war factories (`vera_extra_factory` in
   `ai_base_building.rs`), superweapon defense (`superweapon/fire.rs`),
   disguise detection (`combat/greatest_threat.rs`), infantry auto-deploy
-  (`techno_ai/mission_handlers.rs`) and the war factory harvester's no-ore
-  miss (`vera_ai_ignores_factory_miss` in `miner/miner_system.rs`).
+  (`techno_ai/mission_handlers.rs`), the war factory harvester's no-ore
+  miss (`vera_ai_ignores_factory_miss` in `miner/miner_system.rs`) and the
+  no-ore rescan (`miner/no_ore_rescan.rs`, run from the house update in
+  `world/house_defeat.rs`).
 - `PersonalRules::original_ai` and `vera_ai::mod_scenario_root`: the Original AI
   box and the default for a mod's own rules (`AssetManager::mod_supplies`), both
   composed into the scenario's rules root.

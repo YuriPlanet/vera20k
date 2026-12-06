@@ -24,6 +24,7 @@ const POOL_ENTRIES: &[&str] = &[
     "par_select",
     "par_map",
     "par_filter_map",
+    "par_filter_map_of_owners",
     "rayon",
     "thread",
 ];
@@ -68,10 +69,22 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          stamp the Dummy enter the pool",
     ),
     (
+        "sim/anim_class/parallel_anim.rs",
+        1,
+        "never looks a cell up: Phase 4b pure Anim evaluation reads only AnimStore, \
+         PendingDeleteQueue, and AnimTypeRuntimeConfig, deferring cell/world anims",
+    ),
+    (
         "sim/combat/greatest_threat.rs",
         1,
         "detached: `flat_scores` scores each candidate inside `detached_stamps` and \
          scores the list again one by one when any candidate stamped",
+    ),
+    (
+        "sim/combat/parallel_bullets.rs",
+        1,
+        "detached: Phase 4a projectile flight and collision probing wraps every task \
+         in `detached_stamps` and defers any bullet that stamped or targeted DummyCell",
     ),
     (
         "sim/combat/parallel_fire.rs",
@@ -81,9 +94,10 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/entity_store.rs",
-        7,
-        "defines `par_select`, `par_map` and `par_filter_map`, whose closures are \
-         their callers' (pinned here); its own debug check reads held Anims only",
+        9,
+        "defines `par_select`, `par_map`, `par_filter_map` and \
+         `par_filter_map_of_owners`, whose closures are their callers' (pinned \
+         here); its own debug check reads held Anims only",
     ),
     (
         "sim/house_threat.rs",
@@ -141,6 +155,18 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "sim/state_hasher.rs",
         3,
         "never looks a cell up: digests of the items its callers hash",
+    ),
+    (
+        "sim/team_script_vm/parallel_team.rs",
+        2,
+        "detached: team center precomputation wraps every task in `detached_stamps` \
+         and drops any team that stamped; recruit candidate indexing never looks a cell up",
+    ),
+    (
+        "sim/vera_commander/mod.rs",
+        1,
+        "never looks a cell up: a VERA commander's witness walk reads each \
+         object's owner, life, limbo, its type's Sight and its position",
     ),
     (
         "sim/vision/planes.rs",
@@ -404,7 +430,7 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/pathfinding/zone_hierarchy.rs",
-        7,
+        6,
         "the precheck memo path-batch workers share, whose answers are exact whatever \
          order fills it, and this thread's precheck scratch",
     ),
@@ -423,9 +449,10 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/world/entry_facts.rs",
-        8,
-        "a path batch's facts table, each entry kept once and read by every worker; \
-         emptied each batch, never saved or hashed",
+        10,
+        "a path batch's facts table, each entry kept once and read by every worker, \
+         with its kept-entry marks and their words' marks; emptied each batch, never \
+         saved or hashed",
     ),
 ];
 
