@@ -2214,9 +2214,9 @@ impl Reader<'_> {
         };
         let centre = match query.area {
             Area::Map => None,
-            Area::Circle { cell, .. } | Area::Rect { cell, .. } => match decode_ref(cell)? {
-                Some(Ref::Cell { x, y }) => Some((x, y)),
-                _ => return Err(Invalid(format!("{cell:#x} is not a cell reference"))),
+            Area::Circle { cell, .. } | Area::Rect { cell, .. } => match self.area_cell(cell)? {
+                Some((x, y)) => Some((x as u16, y as u16)),
+                None => return Ok((FindPage::default(), Status::NotFound)),
             },
         };
         let after = u64::try_from(query.after).unwrap_or(0);
@@ -2787,6 +2787,8 @@ pub(crate) fn restore_ext_modules(
     ext_modules
         .modifiers
         .refresh_all(&mut *entities, &mut *houses);
+    // The seats follow the saved claims; their sight maps are in the fog.
+    claims::sync_module_seats(houses, &ext_modules.claims);
     if !ext_modules.slots.is_empty() {
         triggers.set_client_forwarding(true);
     }
@@ -3139,6 +3141,9 @@ fn disable_ext_module(
     slot.orders.clear();
     let source = slot.source;
     // Its house domain claims; the native AI takes them back (RFC 6i).
+    // The seats stay seats (`claims::SEAT_SIGHT`), so the seat list does
+    // not change here; a house claimed earlier in this object pass is
+    // seated, with its sight, at the pass's end (`settle_module_seats`).
     ext_modules.claims.release(source);
     // Its waiting client messages.
     ext_modules.messages.clear(source);
@@ -3204,6 +3209,10 @@ mod claim_tests;
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_drive_tests.rs"]
 mod drive_tests;
+
+#[cfg(all(test, tests_sim_c_g))]
+#[path = "ext_modules_waypoint_tests.rs"]
+mod waypoint_tests;
 
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_order_tests.rs"]

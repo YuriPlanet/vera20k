@@ -1077,6 +1077,11 @@ pub struct ScenarioSession {
     /// private, saved table rather than maintaining subsystem copies. Omitted
     /// slots retain the native zero coordinate.
     waypoints: BTreeMap<u32, (i16, i16)>,
+    /// Each cell's lowest defined waypoint ([`Self::waypoint_at`]), derived
+    /// from `waypoints` on first use. Not saved: a load rebuilds it, and
+    /// `install_waypoints` resets it.
+    #[serde(skip)]
+    waypoint_cells: std::sync::OnceLock<BTreeMap<(i16, i16), u32>>,
     /// Start waypoint index -> owning house, filled during launch application
     /// (after the random-assignment draws), before tick 0.
     start_slot_houses: BTreeMap<u32, InternedId>,
@@ -1986,6 +1991,28 @@ impl ScenarioSession {
                 (index < crate::map::waypoints::WAYPOINT_SLOT_COUNT)
                     .then_some((index, (waypoint.rx as i16, waypoint.ry as i16)))
             }));
+        self.waypoint_cells = std::sync::OnceLock::new();
+    }
+
+    /// The lowest defined waypoint ([`Self::waypoint_is_valid`]) on `cell`,
+    /// from an index of the waypoint table built on first use, so a read
+    /// costs one lookup however many waypoint slots there are.
+    pub(crate) fn waypoint_at(&self, cell: (i16, i16)) -> Option<u32> {
+        self.waypoint_cells
+            .get_or_init(|| {
+                let mut cells = BTreeMap::new();
+                for (&index, &at) in self
+                    .waypoints
+                    .range(..crate::map::waypoints::WAYPOINT_SLOT_COUNT)
+                {
+                    if at != (0, 0) {
+                        cells.entry(at).or_insert(index);
+                    }
+                }
+                cells
+            })
+            .get(&cell)
+            .copied()
     }
 
     /// Scenario::GetWaypointCoords68BCC0 copies the packed signed words. An
@@ -2589,6 +2616,7 @@ impl ScenarioSession {
             map_height: desc.map_height,
             mp_start_waypoints: desc.mp_start_waypoints.clone(),
             waypoints: BTreeMap::new(),
+            waypoint_cells: std::sync::OnceLock::new(),
             start_slot_houses: BTreeMap::new(),
             victory_requested: false,
             defeat_requested: false,

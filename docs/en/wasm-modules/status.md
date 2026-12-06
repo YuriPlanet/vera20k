@@ -250,11 +250,16 @@ module (merge timers into one function).
   `HealthPercent`, `X`, `Y`, `Z`, `Cell`, `Rank`, the three wired multipliers; houses
   `Index`, `Money`, `PowerOutput`, `PowerDrain`, `LowPower`, `IsDefeated`, `IsHuman`;
   TechnoType `Strength`, `Cost`; cells (by cell or waypoint reference) `LandType`,
-  `Height`, `Overlay`, `Ore` (Get_Tiberium_Value `0x00485020`), `Waypoint`, `CellTag`;
-  global `Frame`, `PlayerCount`, `GameSpeed`.
+  `Height`, `Overlay`, `Ore` (Get_Tiberium_Value `0x00485020`), `Waypoint` (the
+  lowest waypoint on the cell, from `ScenarioSession::waypoint_at`'s index of the
+  waypoint table, one lookup a read), `Cell` (the cell's own reference, so a
+  waypoint reference reads its cell), `CellTag`; global `Frame`, `PlayerCount`,
+  `GameSpeed`.
 - `lookup`/`name_of`: TechnoType, Weapon, Warhead, SuperWeapon, Country, TeamType,
   Variable, ModuleAction, Property, ActionKind. `find`: Objects, Houses, Cells (cell
-  index order, map, circle or rectangle), Modifiers.
+  index order, map, circle or rectangle), Modifiers. An area's centre may be a cell
+  or a waypoint reference (`Reader::area_cell`; `NotFound` for a waypoint the map
+  does not set).
 - One reference decoder (`decode_ref`): waypoints (kind 3) and the global reference
   (kind 4, payload 0) decode there; `run_action` uses it too.
 - Rust SDK: raw bindings for every import, wrappers for the above (`Order` and
@@ -398,6 +403,34 @@ seat budgets are separate work).
   calls `Simulation::seat_mod_ai_houses`, which claims all four bits for the mod
   module when the mod's `[VeraWasm] Controller=yes` (`WasmPolicy::controller`) and
   its module runs; otherwise the native AI keeps the seat and the log says so.
+- Seat sight (RFC 0.4.1): every house a module claims keeps a player's sight map
+  to the end of the match (a released house keeps the claim store's `SEAT_SIGHT`
+  bit). `Houses::module_seats` mirrors the claim store
+  (`claims::sync_module_seats`, called by every claim write and by the load; a
+  release keeps every seat) and
+  `shroud_refresh::fog_viewers` lists the seats after the players' maps, so the
+  sight sources, gap generators, whole-map transitions (Spy Satellite) and the
+  alliance walks write their maps as a player's (`walk_map_sight` gives a seat's
+  own objects the Human arm on its map). `Simulation::admit_module_seat_sight`
+  fills a map when a house becomes a seat during a match. A seat's map notifies
+  nothing (`reveal_notifies_viewer`, the 120-frame edge pass): discovery and its
+  Tags stay with the players' maps (`represented_player_maps`).
+  `computer_seat_map` (a seat that is not a represented player's map, the same on
+  every peer online) also keeps a seat's drop-zone reveal and playfield See on
+  its own map. Its planes are kept out of the object pass's
+  deferred writes, since decisions may read them. A claim made inside the object
+  pass (an atomic `SetProperty` at a safe point) seats the house at the pass's end
+  (`settle_module_seats`), since the pass keeps its viewers. Offline, a seat's map
+  notifies nothing even where a caller admits it as the notification viewer (fire
+  disclosure, RevealToAll), and it takes its sight borders as a represented map does
+  online. A house claimed during a match with a clear map (Spy Satellite, Reveal
+  crate) takes the whole map. The scenario's first sight walk visits the seats.
+  Residuals: trigger and script actions that reveal, shroud or grow the shroud for
+  the player (trigger 16, 17, 31, 51, 101, the waypoint zone; script 35, 36), the
+  timed shroud regrowth and the talk-bubble reveal reach only the players' maps;
+  in a campaign under fog of war the regrowth does not treat a seat's own objects
+  as its player's. Tests: `ext_modules_drive_tests.rs` (`a_seat_*`,
+  `a_house_claimed_during_the_match_sees_at_once`).
 - Native AI gates (`Simulation::module_claims`, one emptiness check without
   claims):
   - `Production`: the chooser block of `HouseClass::Update`
