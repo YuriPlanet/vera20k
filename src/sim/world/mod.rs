@@ -699,6 +699,7 @@ pub(crate) use object_entry::foot_can_enter;
 pub(crate) use object_entry::foot_can_enter_with_facts;
 pub(crate) use object_entry::foot_entry_receiver;
 pub(crate) use object_entry::infantry_can_enter;
+pub(crate) use object_entry::infantry_mission_tests_targets;
 pub(crate) use object_entry::mover_can_enter;
 pub(crate) use object_sound::emit_trigger_sound;
 pub(crate) use object_sound::trigger_play_sound_at_random_waypoint;

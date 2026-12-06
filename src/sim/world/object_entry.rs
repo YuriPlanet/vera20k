@@ -426,7 +426,11 @@ enum InfantryTargetAdmission {
 /// 51C2E1..51C37D: the missions whose list walk compares each object with
 /// NavCom and Target. InfantryType EC2=C4 (52453D/825978), EC3=Engineer
 /// (524571/82596C). `ares` is [`RuleSet::ares`].
-fn infantry_mission_tests_targets(mover: &GameEntity, obj: &ObjectType, ares: bool) -> bool {
+pub(crate) fn infantry_mission_tests_targets(
+    mover: &GameEntity,
+    obj: &ObjectType,
+    ares: bool,
+) -> bool {
     // Get_Mission (vt+0x184, 0x005B3040): current, else the queued mission.
     match mover.mission.effective().known() {
         Some(MissionType::Enter | MissionType::Capture | MissionType::Eaten) => true,
@@ -1396,7 +1400,9 @@ fn backstep_is(live: &EntryReadContext<'_>, target: usize, direction: i32, sourc
 
 /// Infantry 0x0051BF90 / Unit 0x0073F0A0, every branch. [`plain_entry`]
 /// answers the steps that pass every test here before the land row; a test
-/// added before the land row needs its condition there too.
+/// added before the land row needs its condition there too. A receiver fact
+/// read here needs its place in a batched path answer's key
+/// (`path_batch::FootSearchKey`) too.
 fn full_foot_entry<'a>(
     live: &EntryReadContext<'a>,
     mover: &EntryMover<'a>,

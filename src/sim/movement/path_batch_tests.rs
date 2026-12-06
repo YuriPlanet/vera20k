@@ -645,3 +645,143 @@ fn a_foot_registered_every_pass_gets_its_turn_within_one_sweep() {
         }
     }
 }
+
+/// A Foot of `type_name` at (10,10) sent to (20,10), beside two huts it can
+/// name, set up by `set`, whose no-queue request the pass has answered.
+fn answered(
+    rules: &RuleSet,
+    type_name: &str,
+    set: impl FnOnce(&mut GameEntity, [u64; 2]),
+) -> (Simulation, u64, [u64; 2]) {
+    let (mut sim, _) = arena(rules);
+    let huts = [(5, 5), (5, 15)].map(|cell| spawn(&mut sim, rules, "HUT", cell));
+    let foot = spawn(&mut sim, rules, type_name, (10, 10));
+    send(&mut sim, rules, foot, (20, 10));
+    set(sim.substrate.entities.get_mut(foot).unwrap(), huts);
+    batch_path_searches(&mut sim.path_batch);
+    register_as(&mut sim, &[foot], WaitingRequest::NoQueue);
+    sim.answer_searches_within(rules, RepathBounds::PASS);
+    assert!(
+        sim.path_batch.as_ref().unwrap().ready[&foot]
+            .answer
+            .is_some(),
+        "the pass answers {type_name}"
+    );
+    (sim, foot, huts)
+}
+
+/// Whether `foot`'s own Find_Path takes the answer to its no-queue request
+/// once `set` has changed it; taking the answer uses it up.
+fn takes_answer(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    foot: u64,
+    set: impl FnOnce(&mut GameEntity),
+) -> bool {
+    set(sim.substrate.entities.get_mut(foot).unwrap());
+    let request = no_queue_request(sim.playfield_bounds(), &sim.substrate.entities, foot)
+        .expect("the Foot still has its destination");
+    take_batched_search(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.team_script_vm,
+        &mut sim.path_batch,
+        sim.map.resolved_terrain.as_ref(),
+        &request,
+        request.destination,
+        rules,
+    )
+    .is_some()
+}
+
+/// Can_Enter_Cell reads Get_Mission (`0x005B3040`), the queued mission of a
+/// Foot with no current one: a new queued mission refuses the answer, and
+/// the answer serves again once the mission is back.
+#[test]
+fn a_new_queued_mission_refuses_the_answer() {
+    let rules = rules();
+    let queue = |mission| {
+        move |foot: &mut GameEntity| {
+            crate::sim::mission::authority::queue_entity_mission_deferred(
+                foot,
+                MissionId::from_known(mission),
+            );
+        }
+    };
+    let (mut sim, infantry, _) = answered(&rules, "E1", |foot, _| {
+        foot.mission.set_current_for_test(MissionId::NONE, 0);
+        queue(MissionType::Guard)(foot);
+    });
+    assert!(!takes_answer(
+        &mut sim,
+        &rules,
+        infantry,
+        queue(MissionType::AreaGuard)
+    ));
+    assert!(takes_answer(
+        &mut sim,
+        &rules,
+        infantry,
+        queue(MissionType::Guard)
+    ));
+}
+
+/// An AreaGuard escort refuses the cell of what its ArchiveTarget names
+/// (Unit `0x0073F84A..0x0073F85F`), so a new one refuses its answer; a Unit
+/// on another mission does not read it.
+#[test]
+fn a_new_archive_target_refuses_only_an_escorts_answer() {
+    let rules = rules();
+    for (mission, escort) in [(MissionType::AreaGuard, true), (MissionType::Guard, false)] {
+        let (mut sim, tank, huts) = answered(&rules, "TANK", |foot, huts| {
+            foot.mission
+                .set_current_for_test(MissionId::from_known(mission), 0);
+            foot.set_archive_target(Some(TargetKind::Entity(huts[0])));
+        });
+        let guard = |hut| {
+            move |foot: &mut GameEntity| {
+                foot.set_archive_target(Some(TargetKind::Entity(hut)));
+            }
+        };
+        if escort {
+            assert!(!takes_answer(&mut sim, &rules, tank, guard(huts[1])));
+            assert!(takes_answer(&mut sim, &rules, tank, guard(huts[0])));
+        } else {
+            assert!(takes_answer(&mut sim, &rules, tank, guard(huts[1])));
+        }
+    }
+}
+
+/// An infantryman's Can_Enter_Cell reads its tether latch (Techno+0x418;
+/// Infantry `0x0051C553..0x0051C573` and the land row), so releasing it
+/// refuses the answer. Native keeps a bool, so a latch another partner set
+/// keeps it.
+#[test]
+fn a_released_tether_refuses_an_infantrymans_answer() {
+    let rules = rules();
+    let (mut sim, infantry, huts) = answered(&rules, "E1", |foot, huts| {
+        foot.seldom.tether.set_for_test(Some(huts[0]));
+    });
+    assert!(!takes_answer(&mut sim, &rules, infantry, |foot| {
+        foot.seldom.tether.set_for_test(None)
+    }));
+    assert!(takes_answer(&mut sim, &rules, infantry, |foot| {
+        foot.seldom.tether.set_for_test(Some(huts[1]))
+    }));
+}
+
+/// A Unit's head-on test reads the 8-way direction of its body facing, not
+/// the facing: a turn within the direction keeps its answer and one past it
+/// refuses it. An infantryman's search at urgency 0 reads neither.
+#[test]
+fn only_a_new_direction_refuses_a_units_answer() {
+    let rules = rules();
+    let facing = |to| move |foot: &mut GameEntity| foot.body_facing = FacingClass::new(to, 0);
+    let (mut sim, tank, _) = answered(&rules, "TANK", |foot, _| facing(EAST)(foot));
+    assert!(!takes_answer(&mut sim, &rules, tank, facing(EAST + 0x1000)));
+    assert!(takes_answer(&mut sim, &rules, tank, facing(EAST - 0x0800)));
+    let (mut sim, infantry, _) = answered(&rules, "E1", |foot, _| facing(EAST)(foot));
+    assert!(takes_answer(&mut sim, &rules, infantry, facing(WEST)));
+}
