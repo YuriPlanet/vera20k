@@ -860,8 +860,9 @@ fn retail_chrono_warp_destinations_match_native_rows() {
     assert_eq!(rows.len(), 8);
 }
 
-/// Minimal self-contained Chronosphere + tank rules so edge-bounds regression
-/// tests always run without needing extracted retail `ini/` files.
+/// Minimal self-contained Chronosphere, tank and Chrono Legionnaire rules so
+/// edge-bounds regression tests always run without needing extracted retail
+/// `ini/` files.
 fn chrono_edge_rules(ares: bool) -> RuleSet {
     const RULES: &str = "\
 [General]\nChronoDelay=4\n\
@@ -876,11 +877,14 @@ fn chrono_edge_rules(ares: bool) -> RuleSet {
 Type=ChronoSphere\nAction=ChronoSphere\nPreClick=yes\nIsPowered=no\nRechargeTime=1\n\
 [ChronoWarpSpecial]\n\
 Type=ChronoWarp\nAction=ChronoWarp\nPostClick=yes\nPreDependent=ChronoSphere\nIsPowered=no\nRechargeTime=1\n\
+[InfantryTypes]\n0=CLEG\n\
 [VehicleTypes]\n0=MTNK\n\
 [Warheads]\n0=Super\n\
 [Super]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
 [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nSelectable=yes\nSpeedType=Track\nMovementZone=Normal\n\
-Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n";
+Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+[CLEG]\nStrength=125\nArmor=none\nSpeed=4\nSelectable=yes\nTeleporter=yes\nOrganic=yes\n\
+Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n";
     let _ares = crate::rules::ares_switch::read_ares_way(ares);
     let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(RULES))
         .expect("chrono edge rules");
@@ -1199,4 +1203,36 @@ fn chrono_clamp_takes_the_nearest_cell_no_other_foot_lands_on() {
         ),
         BTreeSet::from([(18, 19)])
     );
+}
+
+#[test]
+fn chrono_warp_predicts_a_negative_coordinate_by_its_floor_cell() {
+    // Target (0, 33): the Legionnaire one cell left of the source lands left
+    // of x = 0, in cell -1 by floor but 0 by truncation. The playfield needs
+    // x + y >= 37 and x - y >= -27 (`edge_playfield_world`), so for
+    // (-1, 33) and the tank's (0, 33) the nearest shift is (6, -1).
+    // Truncation would pick (5, -1) and leave the Legionnaire on (4, 32),
+    // outside.
+    let (rules, mut sim, americans, _) = edge_playfield_world(false, &[]);
+    let source = (30u16, 30u16);
+    let legionnaire = spawn(&mut sim, &rules, "CLEG", "Americans", (29, 30));
+    let tank = spawn(&mut sim, &rules, "MTNK", "Americans", source);
+    charge_chronosphere(&mut sim, americans);
+    click(&mut sim, &rules, americans, "ChronoSphereSpecial", source);
+    step(&mut sim, &rules);
+    click(&mut sim, &rules, americans, "ChronoWarpSpecial", (0, 33));
+    for _ in 0..85 {
+        step(&mut sim, &rules);
+    }
+    assert_eq!(cell(&sim, legionnaire), (5, 32));
+    assert_eq!(cell(&sim, tank), (6, 32));
+    for id in [legionnaire, tank] {
+        assert!(
+            sim.substrate
+                .entities
+                .get(id)
+                .expect("alive")
+                .in_playfield()
+        );
+    }
 }

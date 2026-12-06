@@ -728,16 +728,21 @@ fn arm_chrono_warp(
             y: target.y.wrapping_add(here.y.wrapping_sub(source.y)),
             z: target.z.wrapping_add(here.z.wrapping_sub(source.z)),
         };
-        // `MapClass::GetCellAt(CoordStruct) @ 0x00565730`.
+        // `MapClass::GetCellAt(CoordStruct) @ 0x00565730` truncates toward
+        // zero (`cdq; and edx, 0xFF; add; sar 8`).
         let mut dest_cell = ((destination.x / 256) as i16, (destination.y / 256) as i16);
+        // The clamp moves the coordinate by whole cells into the playfield,
+        // where it is positive, so it measures from the floor cell: a
+        // negative coordinate truncates one cell high.
+        let floor_cell = (destination.x.div_euclid(256), destination.y.div_euclid(256));
         if let Some(clamped) = clamp_unit_cell_into_playfield(
             sim.playfield_bounds(),
             sim.map.resolved_terrain.as_ref(),
-            (i32::from(dest_cell.0), i32::from(dest_cell.1)),
+            floor_cell,
             claimed,
         ) {
-            let shift_x = i32::from(clamped.0).wrapping_sub(i32::from(dest_cell.0));
-            let shift_y = i32::from(clamped.1).wrapping_sub(i32::from(dest_cell.1));
+            let shift_x = i32::from(clamped.0).wrapping_sub(floor_cell.0);
+            let shift_y = i32::from(clamped.1).wrapping_sub(floor_cell.1);
             destination.x = destination.x.wrapping_add(shift_x.wrapping_mul(256));
             destination.y = destination.y.wrapping_add(shift_y.wrapping_mul(256));
             let clamped_ground = crate::sim::projectile::cell_ground_coord(
@@ -1899,6 +1904,24 @@ fn selected_cell_list_isolated(
     }
 }
 
+/// The walk's high-flight test for a pre-scan, through an isolated query: the
+/// pre-scan is VERA's own read, so its height lookups must not stamp the
+/// shared fallback Dummy cell (`object_flight_predicate`).
+fn is_high_flying_isolated(
+    entity: &crate::sim::game_entity::GameEntity,
+    query: Option<&NativeCellQuery<'_>>,
+    rules_context: Option<(&RuleSet, &StringInterner)>,
+) -> bool {
+    match query {
+        Some(cells) => crate::sim::movement::air_movement::is_high_flying_in_query(
+            entity,
+            cells,
+            rules_context,
+        ),
+        None => crate::sim::movement::air_movement::is_high_flying(entity, None, rules_context),
+    }
+}
+
 fn cell_in_playfield_isolated(
     bounds: PlayfieldBounds,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -2196,11 +2219,7 @@ fn stock_warp_target_in_playfield(
                 category,
                 EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
             ) || entity.locomotor.is_none()
-                || crate::sim::movement::air_movement::is_high_flying(
-                    entity,
-                    terrain,
-                    Some((rules, interner)),
-                )
+                || is_high_flying_isolated(entity, query.as_ref(), Some((rules, interner)))
             {
                 continue;
             }
@@ -2228,7 +2247,11 @@ fn stock_warp_target_in_playfield(
                 let here = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
                 let dest_x = target_origin_x.wrapping_add(here.x.wrapping_sub(source_origin_x));
                 let dest_y = target_origin_y.wrapping_add(here.y.wrapping_sub(source_origin_y));
-                (dest_x / 256, dest_y / 256)
+                // A shift moves this coordinate by whole cells into the
+                // playfield, where it is positive and the walk's truncating
+                // `GetCellAt` floors, so predict with the floor cell: a
+                // negative coordinate truncates one cell high.
+                (dest_x.div_euclid(256), dest_y.div_euclid(256))
             };
             dest_cells.push(dest);
         }
@@ -2262,6 +2285,7 @@ fn ares_warp_target_in_playfield(
     if playfield_bounds.is_none() {
         return (target, BTreeSet::new());
     }
+    let query = terrain.map(NativeCellQuery::isolated);
     let (dx, dy) = (
         i32::from(target.0 as i16) - i32::from(source.0 as i16),
         i32::from(target.1 as i16) - i32::from(source.1 as i16),
@@ -2291,11 +2315,7 @@ fn ares_warp_target_in_playfield(
             crate::sim::ext_modules::modifiers::Immunity::Chrono,
             !object.warpable,
         );
-        let in_air = crate::sim::movement::air_movement::is_high_flying(
-            entity,
-            terrain,
-            Some((rules, interner)),
-        );
+        let in_air = is_high_flying_isolated(entity, query.as_ref(), Some((rules, interner)));
         if entity.chrono_warp_latch()
             || in_air
             || entity.is_warped_out()
