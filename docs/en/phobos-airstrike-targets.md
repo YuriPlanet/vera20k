@@ -1,6 +1,14 @@
-# Optional Phobos airstrike target eligibility
+---
+layout: default
+title: "Optional Phobos airstrike target eligibility"
+lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
 
-> **Support status: implemented, optional.** “Optional” means the feature can be turned off at run time by the Phobos switch; it does not mean unported.
+# Optional Phobos airstrike target eligibility
 
 This feature is in every build. A game plays it when its rules, mode or map
 hold `AllowAirstrike=` or `AirstrikeTargets=`, or when `[General] Phobos=yes`

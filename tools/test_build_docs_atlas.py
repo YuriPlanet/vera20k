@@ -12,6 +12,59 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class BuildDocsAtlasTest(unittest.TestCase):
+    def test_support_metadata_is_shared_with_translations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            docs = Path(tmp) / "docs"
+            (docs / "en").mkdir(parents=True)
+            (docs / "zh-CN").mkdir()
+            (docs / "en" / "feature.md").write_text(
+                "---\n"
+                "title: Feature\n"
+                "support:\n"
+                "  - extension: Phobos\n"
+                "    state: implemented\n"
+                "    optional: true\n"
+                "  - extension: npatch\n"
+                "    state: partial\n"
+                "  - extension: Ares\n"
+                "    state: shipped\n"
+                "---\n\n"
+                "# Feature\n\nText.\n",
+                encoding="utf-8",
+            )
+            (docs / "zh-CN" / "feature.md").write_text(
+                "# 功能\n\n译文。\n", encoding="utf-8"
+            )
+            (docs / "index.md").write_text("# Docs\n", encoding="utf-8")
+            atlas = docs / "atlas"
+            env = os.environ.copy()
+            env["VERA_DOCS_ROOT"] = str(docs)
+            subprocess.run(
+                [sys.executable, "-m", "tools.build_docs_atlas"],
+                cwd=ROOT,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            data = json.loads((atlas / "atlas-data.json").read_text(encoding="utf-8"))
+            expected = [
+                {"extension": "Phobos", "state": "implemented", "optional": True},
+                {"extension": "NPatch", "state": "partial", "optional": False},
+                {"extension": "Ares", "state": "unknown", "optional": False},
+            ]
+            canonical = next(d for d in data["docs"] if d["path"] == "en/feature.md")
+            translation = next(d for d in data["docs"] if d["path"] == "zh-CN/feature.md")
+            self.assertEqual(canonical["support"], expected)
+            self.assertEqual(translation["support"], expected)
+            records = {r["path"]: r for r in data["files"]}
+            self.assertEqual(records["en/feature.md"]["support"], expected)
+            self.assertEqual(records["zh-CN/feature.md"]["support"], expected)
+            html = (atlas / "index.html").read_text(encoding="utf-8")
+            self.assertIn("function supportTagHtml", html)
+            self.assertIn("data-sup-ext", html)
+            self.assertIn("s-implemented", html)
+
     def test_index_and_bodies_are_split_and_stable(self):
         with tempfile.TemporaryDirectory() as tmp:
             docs = Path(tmp) / "docs"

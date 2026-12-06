@@ -1,6 +1,14 @@
-# Optional Phobos airstrike flare
+---
+layout: default
+title: "Optional Phobos airstrike flare"
+lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
 
-> **Support status: implemented, optional.** “Optional” means the feature can be turned off at run time by the Phobos switch; it does not mean unported.
+# Optional Phobos airstrike flare
 
 This Phobos feature is in every build, the release build too, and plays in a
 game whose rules, mode or map hold one of its keys. It colours an airstrike's

@@ -2,11 +2,13 @@
 layout: default
 title: "Optional Phobos custom radiation types"
 lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Optional Phobos custom radiation types
-
-> **Support status: implemented, optional.** “Optional” means the feature can be turned off at run time by the Phobos switch; it does not mean unported.
 
 With the Phobos switch on, the game registers `[RadiationTypes]`, binds object
 weapons with `RadType=`, and reads the per-type radiation keys. With the switch
