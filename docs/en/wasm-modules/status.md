@@ -401,16 +401,18 @@ seat budgets are separate work).
 - Seat sight (RFC 0.4.1): every house a module claims keeps a player's sight map
   to the end of the match (a released house keeps the claim store's `SEAT_SIGHT`
   bit). `Houses::module_seats` mirrors the claim store
-  (`claims::sync_module_seats`, called by every claim write and release and by
-  the load) and
+  (`claims::sync_module_seats`, called by every claim write and by the load; a
+  release keeps every seat) and
   `shroud_refresh::fog_viewers` lists the seats after the players' maps, so the
   sight sources, gap generators, whole-map transitions (Spy Satellite) and the
   alliance walks write their maps as a player's (`walk_map_sight` gives a seat's
   own objects the Human arm on its map). `Simulation::admit_module_seat_sight`
   fills a map when a house becomes a seat during a match. A seat's map notifies
-  nothing (`reveal_notifies_viewer`, the 120-frame edge pass's
-  `computer_seat_map`): discovery and its Tags stay with the players' maps
-  (`represented_player_maps`). Its planes are kept out of the object pass's
+  nothing (`reveal_notifies_viewer`, the 120-frame edge pass): discovery and its
+  Tags stay with the players' maps (`represented_player_maps`).
+  `computer_seat_map` (a seat that is not a represented player's map, the same on
+  every peer online) also keeps a seat's drop-zone reveal and playfield See on
+  its own map. Its planes are kept out of the object pass's
   deferred writes, since decisions may read them. A claim made inside the object
   pass (an atomic `SetProperty` at a safe point) seats the house at the pass's end
   (`settle_module_seats`), since the pass keeps its viewers. Offline, a seat's map

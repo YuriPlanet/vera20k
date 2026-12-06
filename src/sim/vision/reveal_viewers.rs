@@ -14,8 +14,9 @@ use crate::sim::intern::{InternedId, StringInterner};
 /// the fog pass. The client maps depend on the game mode, the current House,
 /// the House order, each House's human flags, which only scenario setup and
 /// loads write, and the Wasm module seats, which change only outside the
-/// object pass (`Simulation::settle_module_seats`). An answer depends on the owner, the client maps, the ally
-/// graph, `AllyReveal=` and the interned names. A change of client maps
+/// object pass (`Simulation::settle_module_seats`). An answer depends on the
+/// owner, the client maps, the ally graph, `AllyReveal=` and the interned
+/// names. A change of client maps
 /// forgets every answer; inside the bracket names only grow, so their count
 /// keys the answers, with `AllyReveal=` beside each direct one; the ally
 /// graph's writers (`install_house_alliances`, `set_ally_bit`) forget them.

@@ -34,8 +34,8 @@
 //! what that player's screen would show. It stays a seat to the end of the
 //! match, also once its claims are released ([`SEAT_SIGHT`]): its map keeps
 //! following its sight and never notifies. [`sync_module_seats`] derives
-//! the seats from the claims after every claim write and release and after
-//! a load; a house that becomes a seat during a match first takes every
+//! the seats from the claims after every claim write and after a load (a
+//! release keeps every seat); a house that becomes a seat during a match first takes every
 //! source's sight on its map (`Simulation::admit_module_seat_sight`).
 //!
 //! Where the native AI yields (each gate asks [`Simulation::module_claims`]
@@ -406,9 +406,10 @@ pub fn seat_mod_ai_houses(
 }
 
 /// Derive [`Houses::module_seats`] from `claims`: the houses with a claim,
-/// in registration order. Every claim writer and release calls it, and so
-/// does a load (`restore_ext_modules`), so the seats always
-/// follow the saved claims. Returns the houses that became seats.
+/// in registration order. Every claim writer calls it, and so does a load
+/// (`restore_ext_modules`), so the seats always follow the saved claims; a
+/// release keeps every seat ([`SEAT_SIGHT`]). Returns the houses that became
+/// seats.
 pub(crate) fn sync_module_seats(houses: &mut Houses, claims: &DomainClaims) -> Vec<InternedId> {
     if claims.is_empty() && houses.module_seats().is_empty() {
         return Vec::new();

@@ -2913,7 +2913,6 @@ impl Simulation {
                         disable_ext_module(
                             &mut self.trigger_effects,
                             &mut self.trigger_runtime,
-                            &mut self.houses,
                             &mut self.ext_modules,
                             index,
                             Export::Events,
@@ -2926,7 +2925,6 @@ impl Simulation {
                     disable_ext_module(
                         &mut self.trigger_effects,
                         &mut self.trigger_runtime,
-                        &mut self.houses,
                         &mut self.ext_modules,
                         index,
                         Export::ScenarioStart,
@@ -2945,7 +2943,6 @@ impl Simulation {
                     disable_ext_module(
                         &mut self.trigger_effects,
                         &mut self.trigger_runtime,
-                        &mut self.houses,
                         &mut self.ext_modules,
                         index,
                         Export::ScenarioStart,
@@ -2965,7 +2962,6 @@ impl Simulation {
                     disable_ext_module(
                         &mut self.trigger_effects,
                         &mut self.trigger_runtime,
-                        &mut self.houses,
                         &mut self.ext_modules,
                         index,
                         Export::Message,
@@ -2984,7 +2980,6 @@ impl Simulation {
                 disable_ext_module(
                     &mut self.trigger_effects,
                     &mut self.trigger_runtime,
-                    &mut self.houses,
                     &mut self.ext_modules,
                     index,
                     Export::Events,
@@ -3010,7 +3005,6 @@ impl Simulation {
                 Err(fault) => disable_ext_module(
                     &mut self.trigger_effects,
                     &mut self.trigger_runtime,
-                    &mut self.houses,
                     &mut self.ext_modules,
                     index,
                     Export::Frame,
@@ -3128,7 +3122,6 @@ fn stop_reason(reason: String, last_log: Option<&str>) -> String {
 fn disable_ext_module(
     trigger_effects: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
     triggers: &mut TriggerRuntime,
-    houses: &mut crate::sim::houses::Houses,
     ext_modules: &mut crate::sim::ext_modules::ExtModules,
     index: usize,
     export: Export,
@@ -3147,8 +3140,10 @@ fn disable_ext_module(
     slot.orders.clear();
     let source = slot.source;
     // Its house domain claims; the native AI takes them back (RFC 6i).
+    // The seats stay seats (`claims::SEAT_SIGHT`), so the seat list does
+    // not change here; a house claimed earlier in this object pass is
+    // seated, with its sight, at the pass's end (`settle_module_seats`).
     ext_modules.claims.release(source);
-    claims::sync_module_seats(houses, &ext_modules.claims);
     // Its waiting client messages.
     ext_modules.messages.clear(source);
     ext_modules.keep_log(reason.clone());

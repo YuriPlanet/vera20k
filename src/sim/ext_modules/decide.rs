@@ -565,7 +565,6 @@ impl Simulation {
                 disable_ext_module(
                     &mut self.trigger_effects,
                     &mut self.trigger_runtime,
-                    &mut self.houses,
                     &mut self.ext_modules,
                     index,
                     Export::Decide,
