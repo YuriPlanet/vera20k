@@ -1734,7 +1734,7 @@ impl Simulation {
         // A failed visit stops the pass before the next object; the writes
         // of the visits before it remain (this is not a rollback).
         let mut walked = Ok(());
-        if self.idle_sleep.check {
+        if !*self.turn_streams || self.idle_sleep.check {
             let mut walk = super::sim_object_admission::LiveObjectWalk::default();
             while let Some(stable_id) =
                 next_live_object(&self.substrate.logic, &self.substrate.entities, &mut walk)
@@ -1875,6 +1875,21 @@ impl Simulation {
                 for idx in deferred {
                     let candidate = candidates[idx];
                     let stable_id = candidate.id;
+                    let quiet = candidate.entered_quiet && self.quiet(stable_id);
+                    let still_admitted = self
+                        .substrate
+                        .entities
+                        .get_at_slot(candidate.slot, stable_id)
+                        .is_some_and(|(_, e)| {
+                            e.lifecycle.object_alive()
+                                && !e.death.is_dying()
+                                && (quiet || (!e.ai_frozen() && !tube_active(e)))
+                        });
+                    if !still_admitted {
+                        admitted[idx] = false;
+                        ended[idx] = true;
+                        continue;
+                    }
                     #[cfg(any(test, feature = "test-support"))]
                     let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
                     self.substrate
@@ -2215,8 +2230,20 @@ impl Simulation {
         // here the store answers for it without its id index (VERA-only,
         // every answer unchanged).
         sim.substrate.entities.focus(stable_id);
+        let full_salted = matches!(stage, TurnStage::Full) && *sim.turn_streams;
+        let phase1_entry_rng = full_salted.then(|| sim.scenario_rng.state());
+        let mut full_drew_scenario_rng = false;
+        let mut full_switched_phase = false;
         let entered_quiet = match stage {
-            TurnStage::PostMovement { entered_quiet } => entered_quiet,
+            TurnStage::PostMovement { entered_quiet } => {
+                let quiet = entered_quiet && sim.quiet(stable_id);
+                if sim.substrate.entities.get(stable_id).is_none_or(|e| {
+                    e.death.is_dying() || !e.lifecycle.object_alive() || (!quiet && e.ai_frozen())
+                }) {
+                    return Ok(outcome);
+                }
+                entered_quiet
+            }
             TurnStage::Full | TurnStage::PreMovement => {
                 // UnitClass::AI / InfantryClass::AI give an active TubeMovement
                 // object the whole live-object turn.  Capture before the leaf:
@@ -2502,6 +2529,19 @@ impl Simulation {
 
                 // An entry-active TubeMovement leaf runs in place of the Foot AI and
                 // its Process.
+                let phase2_entry_rng = if full_salted && !tube_active_at_entry {
+                    full_drew_scenario_rng |= Some(sim.scenario_rng.state()) != phase1_entry_rng;
+                    enter_turn_stream_phase(
+                        &mut sim.scenario_rng,
+                        *sim.turn_streams,
+                        stable_id,
+                        PHASE_MOVEMENT_RNG_SALT,
+                    );
+                    full_switched_phase = true;
+                    Some(sim.scenario_rng.state())
+                } else {
+                    None
+                };
                 let process = if tube_active_at_entry {
                     outcome.tube_turn = true;
                     let tube = sim.tube_object_turn(
@@ -2519,6 +2559,9 @@ impl Simulation {
                 } else {
                     sim.process_active_locomotor(stable_id, rules, object_ctx)?
                 };
+                if let Some(before) = phase2_entry_rng {
+                    full_drew_scenario_rng |= sim.scenario_rng.state() != before;
+                }
                 outcome.movement.merge(process.movement);
                 outcome.bridge_state_changed |= process.bridge_state_changed;
                 // `0x004DA87A`: the Process may have converted or removed the owner.
@@ -2529,6 +2572,9 @@ impl Simulation {
                         .get(stable_id)
                         .is_none_or(|e| e.death.is_dying() || !e.lifecycle.object_alive())
                 {
+                    if full_switched_phase && !full_drew_scenario_rng {
+                        enter_turn_stream(&mut sim.scenario_rng, *sim.turn_streams, stable_id);
+                    }
                     return Ok(outcome);
                 }
 
@@ -2621,262 +2667,35 @@ impl Simulation {
                 entered_quiet
             }
         };
+        let phase3_entry_rng = if full_switched_phase {
+            enter_turn_stream_phase(
+                &mut sim.scenario_rng,
+                *sim.turn_streams,
+                stable_id,
+                PHASE_POST_MOVE_RNG_SALT,
+            );
+            Some(sim.scenario_rng.state())
+        } else {
+            None
+        };
         let quiet = |sim: &Simulation| entered_quiet && sim.quiet(stable_id);
-        sim.foot_edge_sounds(stable_id, quiet(sim), rules, &mut object_ctx.effects);
+        'post: {
+            sim.foot_edge_sounds(stable_id, quiet(sim), rules, &mut object_ctx.effects);
 
-        // FootClass::AI 0x004DADF5..0x004DAE59: the64-frame idle Scatter.
-        foot_idle_scatter(
-            &sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            sim.map.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
-            stable_id,
-        );
-        sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
-        // FootClass::AI 0x004DAE5F..0x004DAEC3: the active IPiggyback ends
-        // when its Is_Ok_To_End allows.
-        try_end_piggyback(
-            &sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &sim.interner,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
-            stable_id,
-            rules,
-        );
-        // Foot4DAECA clears the transient draw lift after piggyback callbacks,
-        // before the warp-in/pending-entry predicate and ParasiteAI.
-        sim.substrate.entities.clear_ion_blast_lift(stable_id);
-        sim.foot_pending_entry_and_parasite(
-            stable_id,
-            quiet(sim),
-            rules,
-            overlay_registry,
-            &mut object_ctx.effects,
-        );
-
-        // Unit73649C follows the complete Foot tail. Its disguise pick must
-        // follow Foot's own Scenario draws and precede Unit's firing suffix.
-        update_unit_disguise(
-            &mut sim.substrate,
-            &mut sim.interner,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &sim.house_alliances,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            stable_id,
-            rules,
-        )
-        .map_err(|cause| super::FrameAdvanceError {
-            tick: sim.session.tick(),
-            binary_frame: sim.session.binary_frame(),
-            entity_id: stable_id,
-            cause,
-        })?;
-
-        // FootClass::AI4DA806..4DAEF3 adds no PerCell for a bare coordinate
-        // change. Keep sensors/uncloak/Temporal under actual class arrivals;
-        // airborne Jumpjet54AEC0 can retain a sensor circle at its old cell.
-
-        // Aircraft414DA8..414DB0 rereads Object+90 after the complete Foot
-        // tail. A dead aircraft returns before descent, wake draws and the
-        // remaining class suffix, regardless of which callback cleared Alive.
-        let category = sim.substrate.entities.category_of(stable_id);
-        if category == Some(EntityCategory::Aircraft)
-            && sim
-                .substrate
-                .entities
-                .get(stable_id)
-                .is_some_and(|entity| !entity.lifecycle.object_alive())
-        {
-            return Ok(outcome);
-        }
-        if sim.tick_ship_sinking(stable_id, rules, overlay_registry, &mut object_ctx.effects) {
-            return Ok(outcome);
-        }
-        // Aircraft414ED0..414F42 emits after sinking, before the off-map
-        // removal below. Its independent child survives that removal.
-        if category == Some(EntityCategory::Aircraft) {
-            emit_aircraft_trailer(
-                sim.object_placement_scope_depth(),
-                &mut sim.substrate,
-                &mut sim.interner,
-                &mut sim.terrain_objects,
-                &sim.ore_growth_config,
-                &mut sim.ore_growth_state,
-                &sim.session,
-                &mut sim.scenario_rng,
-                &mut sim.native_unique_ids,
-                &mut sim.lifecycle_test_events,
-                &mut sim.sound_events,
-                &mut sim.projectiles,
-                &mut sim.waves,
-                &mut sim.map.resolved_terrain,
-                &sim.map.shared_cell_dummy,
-                &mut sim.map.overlay_grid,
-                &mut sim.map.smudge_grid,
-                &mut sim.dirty_cells,
-                &mut sim.alpha_shapes,
-                stable_id,
-                rules,
-            )
-            .map_err(|cause| super::FrameAdvanceError {
-                tick: sim.session.tick(),
-                binary_frame: sim.session.binary_frame(),
-                entity_id: stable_id,
-                cause,
-            })?;
-        }
-        // Infantry51BDE7..51BF80 follows the Foot tail: rate-zero fire
-        // cancellation, its second Ready/Commence, Fear, firing51BF59,
-        // sequencer51BF6A and locomotion actions51BF7B. Inline FireAt
-        // consequences join the dynamic Logic suffix before its next slot.
-        let infantry = category == Some(EntityCategory::Infantry);
-        if infantry {
-            // Installed Ares InfantryClass_Update_Reload10047980 replaces
-            // gamemd51BCB2: out of limbo, Reload(+424) before idle Scatter.
-            // The shared Techno owner supplies count/clock semantics; the
-            // Unit-only MobileFire pause is deliberately not used here.
-            if rules.ares()
-                && let Some(entity) = sim.substrate.entities.get_mut(stable_id)
-                && entity.is_object_alive()
-                && !entity.lifecycle.in_limbo()
-                && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
-            {
-                entity.reload_techno_ammo(obj, sim.session.binary_frame() as i32, rules.ares());
-            }
-            //51BCA4..51BDCF follows the entire FootAI, including Process and
-            // its tails. A successful Scatter invokes Process a second time
-            // synchronously, before the Infantry Ready/Commence/fire suffix.
-            scatter_idle_infantry_from_building(
-                &sim.substrate.occupancy,
+            // FootClass::AI 0x004DADF5..0x004DAE59: the64-frame idle Scatter.
+            foot_idle_scatter(
                 &sim.substrate.entities,
                 &mut sim.substrate.call_follow_ups,
-                &sim.interner,
                 sim.map.resolved_terrain.as_ref(),
-                &sim.ares_firestorm,
+                sim.session.binary_frame(),
                 stable_id,
-                rules,
-            )
-            .map_err(|cause| super::FrameAdvanceError {
-                tick: sim.session.tick(),
-                binary_frame: sim.session.binary_frame(),
-                entity_id: stable_id,
-                cause,
-            })?;
-            sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
-            let receipt = sim
-                .infantry_action_turn(stable_id, rules, overlay_registry, &mut object_ctx.effects)
-                .map_err(|cause| super::FrameAdvanceError {
-                    tick: sim.session.tick(),
-                    binary_frame: sim.session.binary_frame(),
-                    entity_id: stable_id,
-                    cause,
-                })?;
-            outcome.bridge_state_changed |= receipt.bridge_state_changed;
-            outcome.destroyed_structure |= receipt.structure_destroyed;
-            if sim
-                .substrate
-                .entities
-                .get(stable_id)
-                .is_none_or(|actor| !actor.is_ai_alive())
-            {
-                return Ok(outcome);
-            }
-        }
-        // AircraftClass::AI after FootClass::AI: past the map's edge the
-        // aircraft may be removed (`0x00414F47..0x00414FDE`), ending its AI.
-        if category == Some(EntityCategory::Aircraft) {
-            if remove_aircraft_off_map(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                &sim.substrate.entities,
-                &mut sim.substrate.call_follow_ups,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.team_script_vm,
-                sim.map.resolved_terrain.as_ref(),
-                stable_id,
-                rules,
-            ) {
-                sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
-                return Ok(outcome);
-            }
-            // Aircraft414FDF..415046 follows removal, before its Ready/Commence.
-            sim.cleanup_aircraft_dummy_cells(stable_id, rules, &mut object_ctx.effects);
-        }
-        // UnitClass::AI after FootClass::AI, before its second Ready/Commence.
-        crate::sim::miner::miner_system::unit_ai_clear_harvesting(&mut sim.substrate, stable_id);
-        // Unit7365E1 Fire_At_Target then7365E8 Facing_Update precede
-        // its second Ready/Commence. FireAt appends into the live Logic walk.
-        if !infantry {
-            // A quiet unit's fire visit fires nothing and changes nothing
-            // (`world::quiet_units`); its commit remains.
-            let receipt = if quiet(sim) {
-                sim.commit_no_fire(rules, &mut object_ctx.effects)
-            } else {
-                sim.commit_fire_visit(
-                    crate::sim::combat::world_fire::FireVisit::UnitTarget(stable_id),
-                    rules,
-                    overlay_registry,
-                    &mut object_ctx.effects,
-                )
-            };
-            outcome.bridge_state_changed |= receipt.bridge_state_changed;
-            outcome.destroyed_structure |= receipt.structure_destroyed;
-            // Unit73666B..736685: a visceroid's UpdateVisceroid737180.
-            unit_update_visceroid(
-                sim.playfield_bounds(),
-                &sim.substrate.occupancy,
-                &sim.substrate.raw_cell_occupation,
-                &mut sim.substrate.entities,
-                &mut sim.substrate.call_follow_ups,
-                &sim.substrate.voxel_anims,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.debug_tools,
-                &sim.object_placement_scope,
-                &mut sim.scenario_rng,
-                &sim.fog,
-                &sim.house_alliances,
-                &sim.team_script_vm,
-                &sim.houses,
-                &sim.map,
-                &sim.ares_firestorm,
-                stable_id,
-                rules,
             );
             sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
-            // Firestorm 2.0 follows it with the Limpet Drone's Stage wrap.
-            wrap_drone_stage(&mut sim.substrate.entities, &sim.interner, stable_id, rules);
-            // UnitAI736689 Reload+424 follows FireAtTarget/Facing and
-            // precedes the second Ready/Commence. Aircraft/Infantry have
-            // no corresponding ordinary Reload dispatch here. The native
-            // post-Foot alive gate precedes firing; no second gate is added.
-            let now = sim.session.binary_frame() as i32;
-            if let Some(entity) = sim.substrate.entities.get_mut_if(stable_id, |entity| {
-                entity.category() == EntityCategory::Unit
-                    && sim
-                        .interner
-                        .object_type(entity.type_ref(), rules)
-                        .is_some_and(|obj| entity.reload_unit_ammo_writes(obj, now))
-            }) && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
-            {
-                entity
-                    .reload_unit_ammo(obj, sim.session.binary_frame() as i32, rules.ares())
-                    .map_err(|cause| super::FrameAdvanceError {
-                        tick: sim.session.tick(),
-                        binary_frame: sim.session.binary_frame(),
-                        entity_id: stable_id,
-                        cause,
-                    })?;
-            }
-            object_ai_post_movement_promote_one(
-                &mut sim.substrate,
+            // FootClass::AI 0x004DAE5F..0x004DAEC3: the active IPiggyback ends
+            // when its Is_Ok_To_End allows.
+            try_end_piggyback(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
                 &sim.interner,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
@@ -2884,87 +2703,341 @@ impl Simulation {
                 stable_id,
                 rules,
             );
-            // Unit73671F..736817 follows that Commence (the CTF flag block
-            // between them is unreachable).
-            unit_ai_seek_repair(
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.house_alliances,
-                &mut sim.lifecycle_test_events,
-                &sim.houses,
-                &sim.map,
-                &sim.ares_tunnels,
-                &sim.ext_modules,
+            // Foot4DAECA clears the transient draw lift after piggyback callbacks,
+            // before the warp-in/pending-entry predicate and ParasiteAI.
+            sim.substrate.entities.clear_ion_blast_lift(stable_id);
+            sim.foot_pending_entry_and_parasite(
                 stable_id,
-                rules,
-            );
-            sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
-            // Unit73681D..73697B, the last block of UnitClass::AI.
-            crate::sim::miner::miner_system::unit_ai_nudge_off_refinery_pad(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.house_alliances,
-                &mut sim.lifecycle_test_events,
-                &sim.houses,
-                &sim.map,
-                &sim.ares_tunnels,
-                stable_id,
-                rules,
-            );
-            sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
-        }
-        if category == Some(EntityCategory::Aircraft) {
-            aircraft_crash_smoke(
-                sim.object_placement_scope_depth(),
-                &mut sim.substrate,
-                &mut sim.interner,
-                &mut sim.terrain_objects,
-                &sim.ore_growth_config,
-                &mut sim.ore_growth_state,
-                &sim.session,
-                &mut sim.scenario_rng,
-                &mut sim.native_unique_ids,
-                &mut sim.lifecycle_test_events,
-                &mut sim.sound_events,
-                &mut sim.projectiles,
-                &mut sim.waves,
-                &mut sim.houses,
-                &mut sim.map.resolved_terrain,
-                &sim.map.shared_cell_dummy,
-                &mut sim.map.overlay_grid,
-                &mut sim.map.smudge_grid,
-                &mut sim.dirty_cells,
-                &mut sim.alpha_shapes,
-                stable_id,
-                rules,
-            );
-            // Aircraft415136..415184, the last block of AircraftClass::AI.
-            carryall_carry_cargo(
-                sim.playfield_bounds(),
-                sim.object_placement_scope_depth(),
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.session,
-                &sim.fog,
-                &mut sim.lifecycle_test_events,
-                &mut sim.houses,
-                &mut sim.map.zone_grid,
-                &mut sim.map.path_grid,
-                &sim.map.structure_navigation_cells,
-                &mut sim.map.resolved_terrain,
-                &mut sim.map.overlay_grid,
-                &mut sim.power_states,
-                &sim.trigger_runtime,
-                stable_id,
+                quiet(sim),
                 rules,
                 overlay_registry,
+                &mut object_ctx.effects,
             );
+
+            // Unit73649C follows the complete Foot tail. Its disguise pick must
+            // follow Foot's own Scenario draws and precede Unit's firing suffix.
+            update_unit_disguise(
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                stable_id,
+                rules,
+            )
+            .map_err(|cause| super::FrameAdvanceError {
+                tick: sim.session.tick(),
+                binary_frame: sim.session.binary_frame(),
+                entity_id: stable_id,
+                cause,
+            })?;
+
+            // FootClass::AI4DA806..4DAEF3 adds no PerCell for a bare coordinate
+            // change. Keep sensors/uncloak/Temporal under actual class arrivals;
+            // airborne Jumpjet54AEC0 can retain a sensor circle at its old cell.
+
+            // Aircraft414DA8..414DB0 rereads Object+90 after the complete Foot
+            // tail. A dead aircraft returns before descent, wake draws and the
+            // remaining class suffix, regardless of which callback cleared Alive.
+            let category = sim.substrate.entities.category_of(stable_id);
+            if category == Some(EntityCategory::Aircraft)
+                && sim
+                    .substrate
+                    .entities
+                    .get(stable_id)
+                    .is_some_and(|entity| !entity.lifecycle.object_alive())
+            {
+                break 'post;
+            }
+            if sim.tick_ship_sinking(stable_id, rules, overlay_registry, &mut object_ctx.effects) {
+                break 'post;
+            }
+            // Aircraft414ED0..414F42 emits after sinking, before the off-map
+            // removal below. Its independent child survives that removal.
+            if category == Some(EntityCategory::Aircraft) {
+                emit_aircraft_trailer(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
+                    stable_id,
+                    rules,
+                )
+                .map_err(|cause| super::FrameAdvanceError {
+                    tick: sim.session.tick(),
+                    binary_frame: sim.session.binary_frame(),
+                    entity_id: stable_id,
+                    cause,
+                })?;
+            }
+            // Infantry51BDE7..51BF80 follows the Foot tail: rate-zero fire
+            // cancellation, its second Ready/Commence, Fear, firing51BF59,
+            // sequencer51BF6A and locomotion actions51BF7B. Inline FireAt
+            // consequences join the dynamic Logic suffix before its next slot.
+            let infantry = category == Some(EntityCategory::Infantry);
+            if infantry {
+                // Installed Ares InfantryClass_Update_Reload10047980 replaces
+                // gamemd51BCB2: out of limbo, Reload(+424) before idle Scatter.
+                // The shared Techno owner supplies count/clock semantics; the
+                // Unit-only MobileFire pause is deliberately not used here.
+                if rules.ares()
+                    && let Some(entity) = sim.substrate.entities.get_mut(stable_id)
+                    && entity.is_object_alive()
+                    && !entity.lifecycle.in_limbo()
+                    && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
+                {
+                    entity.reload_techno_ammo(obj, sim.session.binary_frame() as i32, rules.ares());
+                }
+                //51BCA4..51BDCF follows the entire FootAI, including Process and
+                // its tails. A successful Scatter invokes Process a second time
+                // synchronously, before the Infantry Ready/Commence/fire suffix.
+                scatter_idle_infantry_from_building(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.interner,
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.ares_firestorm,
+                    stable_id,
+                    rules,
+                )
+                .map_err(|cause| super::FrameAdvanceError {
+                    tick: sim.session.tick(),
+                    binary_frame: sim.session.binary_frame(),
+                    entity_id: stable_id,
+                    cause,
+                })?;
+                sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
+                let receipt = sim
+                    .infantry_action_turn(
+                        stable_id,
+                        rules,
+                        overlay_registry,
+                        &mut object_ctx.effects,
+                    )
+                    .map_err(|cause| super::FrameAdvanceError {
+                        tick: sim.session.tick(),
+                        binary_frame: sim.session.binary_frame(),
+                        entity_id: stable_id,
+                        cause,
+                    })?;
+                outcome.bridge_state_changed |= receipt.bridge_state_changed;
+                outcome.destroyed_structure |= receipt.structure_destroyed;
+                if sim
+                    .substrate
+                    .entities
+                    .get(stable_id)
+                    .is_none_or(|actor| !actor.is_ai_alive())
+                {
+                    break 'post;
+                }
+            }
+            // AircraftClass::AI after FootClass::AI: past the map's edge the
+            // aircraft may be removed (`0x00414F47..0x00414FDE`), ending its AI.
+            if category == Some(EntityCategory::Aircraft) {
+                if remove_aircraft_off_map(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.team_script_vm,
+                    sim.map.resolved_terrain.as_ref(),
+                    stable_id,
+                    rules,
+                ) {
+                    sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
+                    break 'post;
+                }
+                // Aircraft414FDF..415046 follows removal, before its Ready/Commence.
+                sim.cleanup_aircraft_dummy_cells(stable_id, rules, &mut object_ctx.effects);
+            }
+            // UnitClass::AI after FootClass::AI, before its second Ready/Commence.
+            crate::sim::miner::miner_system::unit_ai_clear_harvesting(
+                &mut sim.substrate,
+                stable_id,
+            );
+            // Unit7365E1 Fire_At_Target then7365E8 Facing_Update precede
+            // its second Ready/Commence. FireAt appends into the live Logic walk.
+            if !infantry {
+                // A quiet unit's fire visit fires nothing and changes nothing
+                // (`world::quiet_units`); its commit remains.
+                let receipt = if quiet(sim) {
+                    sim.commit_no_fire(rules, &mut object_ctx.effects)
+                } else {
+                    sim.commit_fire_visit(
+                        crate::sim::combat::world_fire::FireVisit::UnitTarget(stable_id),
+                        rules,
+                        overlay_registry,
+                        &mut object_ctx.effects,
+                    )
+                };
+                outcome.bridge_state_changed |= receipt.bridge_state_changed;
+                outcome.destroyed_structure |= receipt.structure_destroyed;
+                // Unit73666B..736685: a visceroid's UpdateVisceroid737180.
+                unit_update_visceroid(
+                    sim.playfield_bounds(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.object_placement_scope,
+                    &mut sim.scenario_rng,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    &sim.map,
+                    &sim.ares_firestorm,
+                    stable_id,
+                    rules,
+                );
+                sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
+                // Firestorm 2.0 follows it with the Limpet Drone's Stage wrap.
+                wrap_drone_stage(&mut sim.substrate.entities, &sim.interner, stable_id, rules);
+                // UnitAI736689 Reload+424 follows FireAtTarget/Facing and
+                // precedes the second Ready/Commence. Aircraft/Infantry have
+                // no corresponding ordinary Reload dispatch here. The native
+                // post-Foot alive gate precedes firing; no second gate is added.
+                let now = sim.session.binary_frame() as i32;
+                if let Some(entity) = sim.substrate.entities.get_mut_if(stable_id, |entity| {
+                    entity.category() == EntityCategory::Unit
+                        && sim
+                            .interner
+                            .object_type(entity.type_ref(), rules)
+                            .is_some_and(|obj| entity.reload_unit_ammo_writes(obj, now))
+                }) && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
+                {
+                    entity
+                        .reload_unit_ammo(obj, sim.session.binary_frame() as i32, rules.ares())
+                        .map_err(|cause| super::FrameAdvanceError {
+                            tick: sim.session.tick(),
+                            binary_frame: sim.session.binary_frame(),
+                            entity_id: stable_id,
+                            cause,
+                        })?;
+                }
+                object_ai_post_movement_promote_one(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.houses,
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.session.binary_frame(),
+                    stable_id,
+                    rules,
+                );
+                // Unit73671F..736817 follows that Commence (the CTF flag block
+                // between them is unreachable).
+                unit_ai_seek_repair(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.house_alliances,
+                    &mut sim.lifecycle_test_events,
+                    &sim.houses,
+                    &sim.map,
+                    &sim.ares_tunnels,
+                    &sim.ext_modules,
+                    stable_id,
+                    rules,
+                );
+                sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
+                // Unit73681D..73697B, the last block of UnitClass::AI.
+                crate::sim::miner::miner_system::unit_ai_nudge_off_refinery_pad(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.house_alliances,
+                    &mut sim.lifecycle_test_events,
+                    &sim.houses,
+                    &sim.map,
+                    &sim.ares_tunnels,
+                    stable_id,
+                    rules,
+                );
+                sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
+            }
+            if category == Some(EntityCategory::Aircraft) {
+                aircraft_crash_smoke(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.houses,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
+                    stable_id,
+                    rules,
+                );
+                // Aircraft415136..415184, the last block of AircraftClass::AI.
+                carryall_carry_cargo(
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.houses,
+                    &mut sim.map.zone_grid,
+                    &mut sim.map.path_grid,
+                    &sim.map.structure_navigation_cells,
+                    &mut sim.map.resolved_terrain,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.power_states,
+                    &sim.trigger_runtime,
+                    stable_id,
+                    rules,
+                    overlay_registry,
+                );
+            }
+        }
+        if let Some(before) = phase3_entry_rng {
+            full_drew_scenario_rng |= sim.scenario_rng.state() != before;
+            if !full_drew_scenario_rng {
+                enter_turn_stream(&mut sim.scenario_rng, *sim.turn_streams, stable_id);
+            }
         }
         Ok(outcome)
     }

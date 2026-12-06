@@ -1253,6 +1253,44 @@ pub(super) fn track_occupation_cleared(
         .collect()
 }
 
+/// Pure RawTrack occupation handoff coordinate for a non-reversed turning track
+/// whose cursor has not yet passed `occupation_handoff_point_index`.
+pub(super) fn track_handoff_coord(
+    family: TrackFamily,
+    state: &TrackProgress,
+    retained_head: DriveCoord,
+    current_z: i32,
+) -> Option<DriveCoord> {
+    if state.reversed() || state.turn_index() == -1 {
+        return None;
+    }
+    let index = usize::try_from(state.turn_index()).ok()?;
+    if family == TrackFamily::Ship && index >= 64 {
+        return None;
+    }
+    let turn = super::drive_track::turn_track_at(index)?;
+    if turn.normal_track == 0 {
+        return None;
+    }
+    let raw = super::drive_track::raw_track_meta(turn.normal_track)?;
+    if raw.occupation_handoff_point_index < 0
+        || state.cursor() >= i32::from(raw.occupation_handoff_point_index)
+    {
+        return None;
+    }
+    let point = super::drive_track::raw_track_points(turn.normal_track)
+        .get(raw.occupation_handoff_point_index as usize)?;
+    let (x, y, _) =
+        super::drive_track::transform_track_point(point.x, point.y, point.facing, turn.flags);
+    Some(DriveCoord {
+        // Transform4B47E2/E5 reloads class head after the crate
+        // receiver; Apply's final mark still uses supplied XYZ.
+        x: retained_head.x.wrapping_add(i32::from(x)),
+        y: retained_head.y.wrapping_add(i32::from(y)),
+        z: current_z,
+    })
+}
+
 impl Simulation {
     /// The coordinates Apply_Track_Occupation_Mode marks or clears for
     /// `supplied`, in its order: the RawTrack handoff point while the turn
@@ -1270,39 +1308,7 @@ impl Simulation {
         if supplied == (DriveCoord { x: 0, y: 0, z: 0 }) {
             return [None, None];
         }
-        let handoff = (!state.reversed() && state.turn_index() != -1)
-            .then(|| {
-                let index = usize::try_from(state.turn_index()).ok()?;
-                if family == TrackFamily::Ship && index >= 64 {
-                    return None;
-                }
-                let turn = super::drive_track::turn_track_at(index)?;
-                if turn.normal_track == 0 {
-                    return None;
-                }
-                let raw = super::drive_track::raw_track_meta(turn.normal_track)?;
-                if raw.occupation_handoff_point_index < 0
-                    || state.cursor() >= i32::from(raw.occupation_handoff_point_index)
-                {
-                    return None;
-                }
-                let point = super::drive_track::raw_track_points(turn.normal_track)
-                    .get(raw.occupation_handoff_point_index as usize)?;
-                let (x, y, _) = super::drive_track::transform_track_point(
-                    point.x,
-                    point.y,
-                    point.facing,
-                    turn.flags,
-                );
-                Some(DriveCoord {
-                    // Transform4B47E2/E5 reloads class head after the crate
-                    // receiver; Apply's final mark still uses supplied XYZ.
-                    x: retained_head.x.wrapping_add(i32::from(x)),
-                    y: retained_head.y.wrapping_add(i32::from(y)),
-                    z: current.z,
-                })
-            })
-            .flatten();
+        let handoff = track_handoff_coord(family, &state, retained_head, current.z);
         [handoff, Some(supplied)]
     }
 

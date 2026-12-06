@@ -4207,17 +4207,33 @@ mod tests {
         fork.focus(3);
         fork.body_frame_counter_mut(3).unwrap().set_for_test(33);
         fork.last_fire_frame_mut(3).unwrap().set_for_test(333);
+        fork.suspend_foot_occupation(3);
+        fork.lift_by_ion_blast(3, -6);
+        fork.flashing_mut(3).unwrap().start(11);
         assert!(fork.sleeps_until(3).is_none());
         assert_eq!(fork.owed_visits(3), 0);
         assert_eq!(fork.get(3).unwrap().mission.ai_counter(), visits_before + 2);
         fork.focus(1);
         assert_eq!(fork.body_frame_counter(3).unwrap().get(), 33);
+        assert!(!fork.foot_occupation_enabled(3));
+        assert_eq!(fork.ion_blast_lift_pixels(3), -6);
+        assert_eq!(fork.flashing(3).unwrap().frames(), 11);
         assert_eq!(store.body_frame_counter(3).unwrap().get(), 0);
+        assert!(store.foot_occupation_enabled(3));
+        assert_eq!(store.ion_blast_lift_pixels(3), 0);
+        assert_eq!(store.flashing(3).unwrap().frames(), 0);
         assert_eq!(store.owed_visits(3), 2);
         {
             let (entity, cash) = fork.get_mut_with_produce_cash(1).unwrap();
             entity.position.set_rx_for_test(19);
             cash.arm_for_test(25, 45);
+        }
+        {
+            let (entity, flashing) = fork.get_mut_with_flashing(1).unwrap();
+            entity.set_emp_remaining_for_test(42);
+            entity.begin_bomb_fall();
+            entity.retain_behind_anim(777);
+            flashing.start(5);
         }
         {
             let (_, scan) = fork.get_mut_with_passive_scan(3).unwrap();
@@ -4241,6 +4257,13 @@ mod tests {
         store.commit_writes(writes);
         assert_eq!(store.body_frame_counter(3).unwrap().get(), 33);
         assert_eq!(store.last_fire_frame(3).unwrap().frame(), 333);
+        assert!(!store.foot_occupation_enabled(3));
+        assert_eq!(store.ion_blast_lift_pixels(3), -6);
+        assert_eq!(store.flashing(3).unwrap().frames(), 11);
+        assert_eq!(store.flashing(1).unwrap().frames(), 5);
+        assert_eq!(store.get(1).unwrap().emp_remaining(), 42);
+        assert!(store.get(1).unwrap().was_dropped_as_bomb());
+        assert_eq!(store.get(1).unwrap().behind_anim(), Some(777));
         assert!(store.sleeps_until(3).is_none());
         assert_eq!(store.owed_visits(3), 0);
         assert_eq!(
@@ -4260,10 +4283,15 @@ mod tests {
         assert_eq!(store.hot_of(2), None);
         assert_eq!(store.hot_of(3), Some(expected_3));
 
-        // Wire round-trip preserves every extracted hot column identically.
+        // Wire round-trip preserves every extracted hot column and boxed cold field identically.
         let bytes = save(&store);
         let loaded: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
         assert_eq!(loaded.hot_of(1), Some(expected_1));
         assert_eq!(loaded.hot_of(3), Some(expected_3));
+        assert_eq!(loaded.get(1).unwrap().emp_remaining(), 42);
+        assert!(loaded.get(1).unwrap().was_dropped_as_bomb());
+        assert_eq!(loaded.get(1).unwrap().behind_anim(), Some(777));
+        assert_eq!(loaded.get(3).unwrap().emp_remaining(), 0);
+        assert_eq!(loaded.get(3).unwrap().air_spatial_enter_order(), 3);
     }
 }
