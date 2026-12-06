@@ -1969,11 +1969,17 @@ impl ProjectileStore {
         })
     }
 
+    /// Store a flight a worker computed. The log's one reader reads only
+    /// [`Projectile::expiry_names`], so a flight that keeps them is not
+    /// logged.
     pub(crate) fn commit_pure_flight(&mut self, id: u64, updated: Projectile) {
         let stored = self.projectiles.len();
         if let Some(slot) = self.projectiles.get_mut(&id) {
+            let renamed = slot.expiry_names() != updated.expiry_names();
             *slot = updated;
-            self.touched.note(id, stored);
+            if renamed {
+                self.touched.note(id, stored);
+            }
         }
     }
 
@@ -4071,6 +4077,56 @@ mod tests {
                 .to_bits()),
                 "{row}"
             );
+        }
+    }
+
+    /// A worker's flight is logged for the pointer-expiry index only when it
+    /// changes a name the index reads ([`Projectile::expiry_names`]): a
+    /// flight that only moves the bullet is stored and leaves the log alone.
+    #[test]
+    fn a_pure_flight_is_logged_only_when_it_changes_a_name() {
+        let mut store = ProjectileStore::default();
+        store.spawn(
+            100,
+            ProjectileSpawn {
+                native_unique_id: 0,
+                line_trail: None,
+                flat: false,
+                source_id: 1,
+                origin: ProjectileCoord::new(0, 0, 0),
+                target: ProjectileTarget::Cell { rx: 16, ry: 0 },
+                initial_target_position: ProjectileCoord::new(4096, 0, 0),
+                payload: ProjectilePayload::new(1, InternedId::from_index(0), None, false),
+                speed_leptons_per_frame: 64,
+                velocity: ProjectileVelocity::new(64, 0, 0),
+                trajectory: ProjectileTrajectory::Straight,
+                guidance: None,
+                visual: ProjectileVisualState::new(0, 0, 0),
+                arm_frames: 0,
+                fuse_frames: None,
+                ranged_fuse: false,
+                tracks_target: false,
+                target_expiry: TargetExpiryPolicy::Expire,
+                collision: ProjectileCollisionPolicy::NONE,
+            },
+        );
+        store.take_touched();
+        let mut flown = store.get(100).unwrap().clone();
+        flown.set_position_for_test(ProjectileCoord::new(64, 0, 0));
+        store.commit_pure_flight(100, flown.clone());
+        assert_eq!(store.get(100), Some(&flown));
+        assert_eq!(store.take_touched(), Touched::Ids(Vec::new()));
+        let renames: [fn(&mut Projectile); 3] = [
+            |bullet| bullet.set_target_for_test(ProjectileTarget::Entity(7)),
+            |bullet| bullet.set_source_id_for_test(2),
+            |bullet| bullet.awaited_anim = Some(9),
+        ];
+        for rename in renames {
+            let mut renamed = store.get(100).unwrap().clone();
+            rename(&mut renamed);
+            assert_ne!(renamed.expiry_names(), flown.expiry_names());
+            store.commit_pure_flight(100, renamed);
+            assert_eq!(store.take_touched(), Touched::Ids(vec![100]));
         }
     }
 }

@@ -167,10 +167,17 @@ impl<'a> FireSubject<'a> {
     }
 
     /// `GetWeaponDamageValue(-1) @ 0x006F3970` through this subject's
-    /// GetWeapon, so an occupied building reads its occupant's weapon.
-    pub(crate) fn weapon_damage_value(&self) -> i32 {
+    /// GetWeapon, so an occupied building reads its occupant's weapon; the
+    /// firer's half of the facts read already, as for
+    /// [`Self::fire_error_with`].
+    pub(crate) fn weapon_damage_value_with(&self, firer: &FirerPart) -> i32 {
+        debug_assert!(
+            !live_read_check_enabled() || *firer == self.firer_part(),
+            "the firer part of {} went stale",
+            self.firer.stable_id()
+        );
         let mut query = WorldQuery::new(self);
-        let facts = self.facts(&self.firer_part(), query.target);
+        let facts = self.facts(firer, query.target);
         super::fire_error::weapon_value(&facts, &mut query)
     }
 
