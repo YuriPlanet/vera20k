@@ -1103,6 +1103,23 @@ pub(crate) enum ExactStepError {
 /// `Play_Movie @ 0x005BED40` also suspends the sound events (`0x00406EA0`,
 /// resumed by `0x00406EC0`). The movie routes apply both through
 /// `AppAudioRuntime`; the SFX player combines their reasons with this pause.
+///
+/// `tick_ms` is `Some` for Main_Tick's own pump: the paced start of that tick
+/// ([`LocalFramePacer::last_frame_start`]). The `> 33 ms` gate measures it,
+/// not `now_ms`, because the pass that runs the pump follows the display, not
+/// the tick. `Main::ThrottleFrame @ 0x0055E160` starts each offline Main_Tick
+/// on a 16 ms bucket, so at Fast (two buckets, 32 ms) `AudioSystem::Pump`
+/// passes its gate on every other tick, and a cue requested on every draw
+/// restarts only there: `[AudioVisual] MessageCharTyped` (`TextBleep`,
+/// `Limit=1`, `Control=interrupt`), requested by `TextLabelClass::Draw_Me @
+/// 0x0072A4A0`, beeps every 64 ms while a message types. gamemd reads its
+/// clock after Logic, so its gate also sees Logic's own jitter, which the
+/// paced start leaves out. A start before the last pump, which a pump outside
+/// the match frame can leave when it hands over, wraps as the unsigned native
+/// gate does and passes once. `None` measures `now_ms`, as every pump outside
+/// the match frame does.
+///
+/// [`LocalFramePacer::last_frame_start`]: super::frame_pacer::LocalFramePacer::last_frame_start
 pub(crate) fn pump_audio_service<R>(
     platform: &crate::app::PlatformState,
     renderer: &RendererState,
@@ -1115,6 +1132,7 @@ pub(crate) fn pump_audio_service<R>(
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     random: &crate::app::process_random::ProcessRandom,
     now_ms: u64,
+    tick_ms: Option<u64>,
 ) {
     // `Play_Movie @ 0x005BED40`'s Bink loop (`0x00432C70`) never reaches
     // `Network_ServiceLoop`, so a full-screen movie runs no pump: Theme AI
@@ -1143,6 +1161,7 @@ pub(crate) fn pump_audio_service<R>(
     let mut main = crate::app::state::process_main_draws(random.main());
     audio.service_audio(
         now_ms,
+        tick_ms,
         paused,
         assets,
         process_assets.audio_catalog(),
@@ -1633,6 +1652,7 @@ fn advance_in_game_runtime_mode(
                 &state.settings,
                 &state.random,
                 wall_ms,
+                Some(frame_start_ms),
             );
         }
         super::scenario_pause::apply_chrono_screen_step(state);
@@ -2034,6 +2054,10 @@ fn finish_frame_pass(state: &mut AppState, frame_committed: bool) {
         &state.settings,
     );
     if main_tick_owns_audio_pump(&state.frontend.screen, &state.match_state, true) {
+        // No frame is admitted while a tick is out, so the pacer's last start
+        // is this tick's: the frame the pacer admitted, or the movie resume's
+        // reanchor.
+        let now_ms = super::frame_pacer::wall_clock_ms();
         pump_audio_service(
             &state.platform,
             &state.renderer,
@@ -2045,7 +2069,8 @@ fn finish_frame_pass(state: &mut AppState, frame_committed: bool) {
             &mut state.audio,
             &state.settings,
             &state.random,
-            super::frame_pacer::wall_clock_ms(),
+            now_ms,
+            state.platform.frame_pacer.last_frame_start(now_ms),
         );
     }
 }
@@ -2292,6 +2317,16 @@ fn after_simulation_pass<R>(
     // simulation thread has delivered none yet: its pump runs when it
     // finishes ([`finish_threaded_frame`]).
     if decision.run_sim && main_tick_pumps_audio && !match_state.sim_runtime.is_lent() {
+        // A frame the pacer admitted recorded its paced start this pass; a
+        // frame step measures the clock.
+        let tick_ms = decision
+            .admitted_by_pacer
+            .then(|| {
+                platform
+                    .frame_pacer
+                    .last_frame_start(crate::app::match_runtime::frame_pacer::wall_clock_ms())
+            })
+            .flatten();
         pump_audio_service(
             platform,
             renderer,
@@ -2304,6 +2339,7 @@ fn after_simulation_pass<R>(
             settings,
             random,
             music_now_ms,
+            tick_ms,
         );
     }
     crate::app::input::camera::queue_keyboard_scroll(match_state, scroll_steps);
