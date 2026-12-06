@@ -12,6 +12,7 @@ mod harvest_mission;
 #[cfg(all(test, tests_sim_h_o))]
 pub mod miner_dock;
 pub(crate) mod miner_system;
+pub(crate) mod no_ore_rescan;
 pub(crate) mod ore_scan;
 mod refinery_dock;
 mod store;
@@ -33,6 +34,10 @@ mod no_ore_park_tests;
 #[cfg(all(test, tests_sim_h_o))]
 #[path = "factory_miss_tests.rs"]
 mod factory_miss_tests;
+
+#[cfg(all(test, tests_sim_h_o))]
+#[path = "no_ore_rescan_tests.rs"]
+mod no_ore_rescan_tests;
 
 #[cfg(all(test, tests_sim_h_o))]
 #[path = "refinery_reach_tests.rs"]

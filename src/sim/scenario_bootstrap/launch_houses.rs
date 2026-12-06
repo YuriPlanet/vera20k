@@ -365,10 +365,13 @@ pub fn initialize_skirmish_launch_houses(
     // before the houses existed, so their claims are given here.
     seat_mod_ai_houses(
         &sim.interner,
-        &sim.houses,
+        &mut sim.houses,
         &mut sim.ext_modules,
         &session.mod_ai_house_names(),
     );
+    // Each seat keeps its sight map from here on (RFC 0001 6i "Seat
+    // sight"): no object exists yet, so its objects reveal on it as they
+    // unlimbo, and the scenario's first sight walk visits it.
 }
 
 /// VERA shared control: when players share Houses, record which House each
