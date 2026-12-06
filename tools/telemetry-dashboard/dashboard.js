@@ -273,9 +273,10 @@ function updateHeader(snapshot) {
     }
     updateStartButton(session ? session.held : null);
     updatePauseButton(session ? session.held : null, session ? session.paused : null);
-    // The file follows the match: a paused match is one still frame, and the
-    // recording has nothing to show until it runs again.
-    followMatchPause(session?.paused === true);
+    // The file follows the match: a paused world — this console's pause, the
+    // game's own menu, a network hold — is one still frame, and the recording
+    // has nothing to show until it runs again.
+    followMatchPause(session?.world_paused === true);
     updateScreenMeta();
     const meta = document.getElementById("session-meta");
     if (meta)

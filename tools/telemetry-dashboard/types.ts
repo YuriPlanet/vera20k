@@ -392,6 +392,9 @@ export interface SessionContext {
   held: boolean;
   /** Paused by this console (`vera-match.pause`), not by the game's menu. */
   paused: boolean;
+  /** The world is not advancing for any reason: this console's pause, the
+   *  game's own menu, a debug pause or a network hold. Recording follows this. */
+  world_paused: boolean;
 }
 
 export interface TelemetrySnapshot {

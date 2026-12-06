@@ -298,6 +298,7 @@ pub fn capture_snapshot(
         build_stamp: BUILD_STAMP.to_owned(),
         held: match_state.spectate_hold,
         paused: match_state.spectate_pause,
+        world_paused: match_state.paused(),
     });
     snapshot.debug = Some(capture_debug(
         &diag.overlays,

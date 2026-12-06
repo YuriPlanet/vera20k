@@ -468,6 +468,8 @@ fn main() -> Result<(), String> {
                 // ... and nothing a dashboard could pause: its clock runs on
                 // its own.
                 paused: false,
+                // Its own world always advances.
+                world_paused: false,
             });
             snapshot.profile = runtime.simulation.frame_profile().report();
             // A client that attached since the last publish needs the elevation

@@ -116,10 +116,12 @@ same pause the game's own menu takes: the world, the credit clock and the audio
 pump stop, the picture keeps streaming, and the button follows the engine's own
 `session.paused` report. It is separate from the pre-match hold, so the console
 can always tell "waiting to start" from "paused while running"; a request
-against a match that is still held is ignored. The recording follows it:
-`MediaRecorder` pauses with the match and resumes with it, so the file's
-timeline is the match's timeline and a pause costs no bitrate on a frozen
-picture — the button's clock stops with it and reads "paused with the match".
+against a match that is still held is ignored. The recording follows the
+world, not just that button: the snapshot's `session.world_paused` is true for
+any pause — this console's, the game's own Esc menu, a network hold — and
+`MediaRecorder` pauses there and resumes with it, so the file's timeline is the
+match's timeline and a pause costs no bitrate on a frozen picture. The button's
+clock counts recorded time and reads "paused with the match" while it waits.
 
 The whole-map picture mode does none of this work when no viewer is attached.
 The mode starts only during an in-game match without an Options zoom pass. It

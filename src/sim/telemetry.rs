@@ -667,6 +667,10 @@ pub struct SessionContext {
     /// shows "resume" while this is true and "pause" otherwise; a pause taken
     /// in the game's own menu is not reported here.
     pub paused: bool,
+    /// The world is not advancing, for any reason: this console's pause, the
+    /// game's own menu, a debug pause or a network hold. The console couples
+    /// its recording to this, so a frozen picture is never filmed.
+    pub world_paused: bool,
 }
 
 /// One dashboard sample: the whole wire payload per snapshot.
