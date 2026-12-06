@@ -265,8 +265,8 @@ impl DisplayLayers {
         let members = &mut self.layers[layer];
         let orders = &mut self.orders[layer];
         // The member is the first of `id` either way: a layer holds an id
-        // once. A stale registration's place finds nothing there, and the
-        // layer is searched member by member as before.
+        // once. A stale registration's place finds nothing there, and then
+        // the layer is searched member by member.
         let placed = order.and_then(|order| {
             let first = orders.partition_point(|&placed| placed < order);
             let run = orders[first..].partition_point(|&placed| placed == order);

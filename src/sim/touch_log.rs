@@ -46,9 +46,11 @@ struct TouchLog {
     /// broad ([`TouchLogs::note_kind`]): their hand-outs are not noted.
     narrow: bool,
     /// For a store that notes by slot ([`TouchLogs::note_kind_at`]): each
-    /// slot's last id `ids` took from it and the take that was in, so an id
-    /// is logged once per take however often it is handed out. Slots may
-    /// move, so an entry speaks only for its own id.
+    /// slot's last id `ids` took from it and the take that was in, so a
+    /// slot's repeated hand-outs of one id are logged once per take. An
+    /// insert, a removal or a slot move can log the id again, which readers
+    /// take as they took repeats. Slots may move, so an entry speaks only for
+    /// its own id.
     logged_at: Vec<(u64, u32)>,
     /// The take the log is filling, from 1; entries of earlier ones are
     /// stale.

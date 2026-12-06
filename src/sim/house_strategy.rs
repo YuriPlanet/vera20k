@@ -757,9 +757,9 @@ pub(crate) fn update_anger_nodes(
         };
         let distance = match origin {
             Some((nearest, origin)) => {
-                // Every peer's centre is still read, in order: its cell
-                // lookup may stamp the shared Dummy. Only the root of one
-                // that cannot win is skipped.
+                // Every peer's centre is read, in order: its cell lookup may
+                // stamp the shared Dummy. Only the root of one that cannot
+                // win is skipped.
                 let centre = nearest.centre(candidate);
                 if score <= best_score && !may_tie {
                     continue;

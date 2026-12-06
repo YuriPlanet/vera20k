@@ -469,8 +469,8 @@ impl EntityStore {
 
     /// Note the hand-out of `stable_id`, stored in `slot`, in the touch logs,
     /// where every object but a building is broad ([`Self::narrow_touched`]).
-    /// A log names it once until its reader takes it, however many hand-outs
-    /// come before.
+    /// Repeated hand-outs from one slot name it once until the log's reader
+    /// takes it.
     #[inline]
     fn note_hand_out(&mut self, stable_id: u64, slot: usize) {
         let broad = self.cols.categories[slot] != EntityCategory::Structure;
@@ -2695,8 +2695,8 @@ impl EntityStore {
             && self.cols.ids.get(idx).copied() == Some(stable_id)
             && self.cols.entities[idx].is_some()
         {
-            // The note comes before the counter step instead of after it:
-            // nothing reads the logs in between.
+            // The note may come before the counter step: nothing reads the
+            // logs in between.
             if stage_now.is_some() {
                 self.note_hand_out(stable_id, idx);
             }
