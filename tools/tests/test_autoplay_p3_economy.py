@@ -68,12 +68,12 @@ class EconomyTests(unittest.TestCase):
             "auto play: p3_expansion_plot tick=1300 maker=None plot=Some((80, 90))\n"
             "auto play: p3_expansion_replan tick=1400 maker=31 plot=(80, 90) alternate=None\n"
             "auto play: p3_expansion_deploy_requested tick=1800 maker=31 plot=(85, 95)\n")
-        self.assertEqual(tuple(b.diagnostics(s)[k] for k in b.ECONOMY_FIELDS),(1,1,2,1,1,1))
+        self.assertEqual(tuple(b.diagnostics(s)[k] for k in b.P3_ECONOMY_FIELDS),(1,1,2,1,1,1))
 
     def test_disabled_unknown_and_conflicting_counters_are_unavailable(self):
         for s in ("",self.receipt("false"),self.receipt()+"auto play: p3_economy_policy enabled=false\n"):
-            self.assertEqual(tuple(b.economy_diagnostics(s).values()),(None,)*len(b.ECONOMY_FIELDS))
-        self.assertEqual(tuple(b.economy_diagnostics(self.receipt()).values()),(0,)*len(b.ECONOMY_FIELDS))
+            self.assertEqual(tuple(b.economy_diagnostics(s).values()),(None,)*len(b.P3_ECONOMY_FIELDS))
+        self.assertEqual(tuple(b.economy_diagnostics(self.receipt()).values()),(0,)*len(b.P3_ECONOMY_FIELDS))
 
     def test_suite_preserves_frozen_cases_and_config(self):
         old=b.ROOT/"autoplay/benchmarks/p3-field15.json"

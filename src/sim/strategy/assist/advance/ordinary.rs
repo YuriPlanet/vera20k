@@ -667,7 +667,7 @@ fn route_possible(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,u:&Unit
         return tactics::psychic_immune(rules,obs,id)
             || (tactics::controller_covering(rules,obs,u.cell).is_none()
                 && (!super::super::p3_standoff_enabled()
-                    ||brain.safety.known_control_leg(rules,obs,id,u.cell,u.cell)))
+                    ||brain.safety.known_control_leg(rules,obs,id,u.cell,u.cell,false)))
             || safety::ready_mobile_standoff(brain,rules,obs,id,e.entity_id);
     }
     if obs.is_deployed(id) || !targets::unit_target_reachable(&e,u,rules,obs) {return false;}

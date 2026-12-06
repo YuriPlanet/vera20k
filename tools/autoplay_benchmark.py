@@ -128,18 +128,18 @@ def transport_diagnostics(text: str) -> dict:
         len(boarded),boarded.count(("true","true")),count("p3_ferry_exit_unconfirmed"),
         count("p3_ferry_capture_handoff"),count("p3_ferry_combat_handoff"))))
 
-ECONOMY_FIELDS = ("p3_mine_district_reopens", "p3_mine_memory_evictions",
-                  "p3_mine_quarantine_samples", "p3_expansion_plot_samples",
-                  "p3_expansion_replans", "p3_expansion_deploy_requests")
+P3_ECONOMY_FIELDS = ("p3_mine_district_reopens", "p3_mine_memory_evictions",
+                     "p3_mine_quarantine_samples", "p3_expansion_plot_samples",
+                     "p3_expansion_replans", "p3_expansion_deploy_requests")
 
 def economy_diagnostics(text: str) -> dict:
     modes = set(re.findall(r"auto play: p3_economy_policy enabled=(true|false)\b", text))
     if modes != {"true"}:
-        return dict.fromkeys(ECONOMY_FIELDS)
+        return dict.fromkeys(P3_ECONOMY_FIELDS)
     markers = ("p3_mine_district_reopened", "p3_mine_memory_evicted",
                "p3_mine_quarantine", "p3_expansion_plot",
                "p3_expansion_replan", "p3_expansion_deploy_requested")
-    return dict(zip(ECONOMY_FIELDS, (text.count("auto play: "+m+" tick=") for m in markers)))
+    return dict(zip(P3_ECONOMY_FIELDS, (text.count("auto play: "+m+" tick=") for m in markers)))
 
 FEEDBACK_FIELDS = ("assault_feedback_reports", "assault_missing_owned", "assault_removed_value", "assault_damage_value", "assault_target_damage", "assault_max_retry_cooldown")
 BUDGET = re.compile(r"auto play: economy_budget tick=(\d+) cash=(-?\d+) spent=(-?\d+) committed=(\d+) bank=(\d+) proposed=(\d+) rest=(true|false)")
@@ -598,7 +598,7 @@ def load_receipts(run_dir: Path, cases: list[dict], run_id: str) -> dict:
     return rows
 
 
-CSV_FIELDS = ("seed", "map", "local", "opponent", "outcome", "tick", "tick_source", "seconds", "exit_code", "opening_matches", "last_sample_tick", "own", "enemy", "credits", "power", "peak_pts", "last_yards", "negative_power_samples", "wall_warnings", "site_release_requests", "recovery_entries", "recovery_ready_exits", "recovery_timeout_exits", "wall_product_departures", *MOBILIZATION_FIELDS, *SAFETY_FIELDS, *READINESS_FIELDS, *CONVERGENCE_FIELDS, *FACTORY_FIELDS, *ASSAULT_FIELDS, *ECONOMY_FIELDS, *FEEDBACK_FIELDS, *P3_FIELDS, *CONTINUITY_FIELDS, *CORE_FIELDS, *ASSET_FIELDS, *ENDGAME_FIELDS, *TRANSPORT_FIELDS, *ECONOMY_FIELDS, "p3_economy_observed", "p3_economy_verified", "p3_transport_observed", "p3_transport_verified", "p3_endgame_observed", "p3_endgame_verified", "p3_asset_observed", "p3_asset_verified", "p3_core_observed", "p3_core_verified", "p3_continuity_observed", "p3_continuity_verified", "ai_profile_requested", "ai_profile_observed", "profile_rules_hash", "profile_verified", "p3_policy_observed", "p3_policy_verified", "run_id", "log", "log_sha256")
+CSV_FIELDS = ("seed", "map", "local", "opponent", "outcome", "tick", "tick_source", "seconds", "exit_code", "opening_matches", "last_sample_tick", "own", "enemy", "credits", "power", "peak_pts", "last_yards", "negative_power_samples", "wall_warnings", "site_release_requests", "recovery_entries", "recovery_ready_exits", "recovery_timeout_exits", "wall_product_departures", *MOBILIZATION_FIELDS, *SAFETY_FIELDS, *READINESS_FIELDS, *CONVERGENCE_FIELDS, *FACTORY_FIELDS, *ASSAULT_FIELDS, *ECONOMY_FIELDS, *FEEDBACK_FIELDS, *P3_FIELDS, *CONTINUITY_FIELDS, *CORE_FIELDS, *ASSET_FIELDS, *ENDGAME_FIELDS, *TRANSPORT_FIELDS, *P3_ECONOMY_FIELDS, "p3_economy_observed", "p3_economy_verified", "p3_transport_observed", "p3_transport_verified", "p3_endgame_observed", "p3_endgame_verified", "p3_asset_observed", "p3_asset_verified", "p3_core_observed", "p3_core_verified", "p3_continuity_observed", "p3_continuity_verified", "ai_profile_requested", "ai_profile_observed", "profile_rules_hash", "profile_verified", "p3_policy_observed", "p3_policy_verified", "run_id", "log", "log_sha256")
 
 
 def export_csv(path: Path, rows: dict) -> None:
@@ -827,7 +827,7 @@ def compare(args) -> int:
                     **{key: median(key) for key in ("native_spent_delta","peak_committed_credits","peak_investment_bank","assault_max_retry_cooldown")},
                     **{key: total(key) for key in ("p3_standoff_samples", "psychic_escape_requests", "counter_commitment_reports")},
                     median_p3_standoff_peak_pairs=median("p3_standoff_peak_pairs"),
-                    **{key: total(key) for key in (*CONTINUITY_FIELDS, *CORE_FIELDS, *ASSET_FIELDS, *ENDGAME_FIELDS, *TRANSPORT_FIELDS, *ECONOMY_FIELDS)},
+                    **{key: total(key) for key in (*CONTINUITY_FIELDS, *CORE_FIELDS, *ASSET_FIELDS, *ENDGAME_FIELDS, *TRANSPORT_FIELDS, *P3_ECONOMY_FIELDS)},
                     median_observed_tick_rate=median("observed_tick_rate"),
                     losses_without_yard_sample=sum(r["outcome"] == "lost" and r.get("last_yards") == 0 for r in rows))
     print("paired diagnostics before:", diagnostic_summary([a for _, a, _ in valid]))
