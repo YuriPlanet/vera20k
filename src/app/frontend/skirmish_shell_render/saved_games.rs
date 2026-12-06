@@ -7,7 +7,9 @@
 use super::gui_paint::{
     ButtonArt, CellRow, GuiStyle, TextLook, in_game_status_text, paint_gui_into,
 };
-use super::in_game_shell::{InGamePaint, render_in_game_shell_frame};
+use super::in_game_shell::{
+    InGamePaint, ShellFrameArt, ShellFrameCursor, ShellFrameOverlay, render_shell_frame,
+};
 use super::shell_box::{BoxLook, push_skirmish_box, skirmish_parts};
 use super::{SHELL_LABEL_TEXT_RGB, SHELL_MODAL_PANEL_RGB};
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
@@ -257,6 +259,7 @@ pub(crate) fn render_saved_game_shell<R>(
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
+    let mut overlay = ShellFrameOverlay::default();
     let frame = {
         let mut paint = InGamePaint::new(
             platform,
@@ -405,8 +408,8 @@ pub(crate) fn render_saved_game_shell<R>(
         let prompt_side = (crate::util::ra2_launch::enabled()
             && matches!(browser.mode, SavedSeedMode::Save | SavedSeedMode::Delete))
         .then_some(paint.theme);
-        // The box's clipping excludes all underlying text, the active-game
-        // title and column labels included.
+        // The box goes over all browser controls and texts in the shell
+        // overlay, as `seed_browser_paint` does.
         push_saved_browser_box(
             ime,
             bit_font,
@@ -422,12 +425,12 @@ pub(crate) fn render_saved_game_shell<R>(
             &layout,
             browser,
             prompt_side,
-            &mut paint.controls,
-            &mut paint.texts,
+            &mut overlay.controls,
+            &mut overlay.texts,
         );
         paint.finish("Active Saved Game Browser")
     };
-    render_in_game_shell_frame(
+    render_shell_frame(
         platform,
         renderer,
         shell_art,
@@ -443,5 +446,8 @@ pub(crate) fn render_saved_game_shell<R>(
         encoder,
         destination,
         frame,
+        ShellFrameArt::Sidebar,
+        overlay,
+        ShellFrameCursor::Visible,
     )
 }

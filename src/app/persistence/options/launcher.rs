@@ -258,13 +258,15 @@ fn apply_box(
             let _ =
                 App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
         }
-        C::MouseWheelZoom if !on => crate::app::input::camera::reset_view_distance(
-            platform,
-            renderer,
-            &frontend.screen,
-            match_state,
-            settings,
-        ),
+        C::MouseWheelZoom if !on && !crate::app::input::camera::player_zooms(settings) => {
+            crate::app::input::camera::reset_view_distance(
+                platform,
+                renderer,
+                &frontend.screen,
+                match_state,
+                settings,
+            )
+        }
         C::LockCursor => platform.choose_cursor_lock(on),
         C::VeraIcon => show_vera_icon(platform, config, settings, on),
         C::VSync => App::sync_present_mode(platform, &mut renderer.gpu, settings),

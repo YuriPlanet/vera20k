@@ -1,7 +1,8 @@
 //! HD map previews: a sharp picture of the whole map in the Skirmish, LAN and
 //! online setup screens' preview boxes, drawn by VERA's own tactical renderer.
-//! VERA-only; gamemd shows the map's own `[PreviewPack]` picture, which stays
-//! when Options' HD Map Previews is off and while a map has no picture yet.
+//! VERA-only; gamemd shows the map's own `[PreviewPack]` picture, which shows
+//! when Options' HD Map Previews is off or a map's picture cannot be drawn.
+//! While the picture is drawn the box shows black in its place.
 //!
 //! The first time a map is shown, the menus start a hidden run of this
 //! executable (`--map-picture`, [`session`]) that loads the map as a quiet
@@ -14,8 +15,8 @@
 //! build never waits for it; each game folder keeps its own
 //! ([`generation_folder`]). Showing the
 //! preview's place in the preview's shape lets the menus fit the picture in
-//! the very rectangle the preview filled, so the map and its start markers
-//! stay put when the picture replaces it.
+//! the very rectangle the preview fills, so the map and its start markers
+//! stay put when the picture replaces the black there.
 //!
 //! The run is a separate process because loading a map changes process-wide
 //! tables a live game must not see, and it keeps the menus responsive.

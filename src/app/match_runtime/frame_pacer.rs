@@ -1049,6 +1049,16 @@ impl LocalFramePacer {
         self.last_frame_start_ms = Some(frame_start_ms as u32);
     }
 
+    /// The start [`Self::record_admitted_frame`] or [`Self::reanchor`] last
+    /// recorded, on the full millisecond clock `now_ms` reads: the paced start
+    /// of the last Main_Tick, from which its audio pump measures its gate
+    /// (`sim_tick::pump_audio_service`). `None` before the first frame and
+    /// after [`Self::reset_for_immediate_frame`].
+    pub(crate) fn last_frame_start(&self, now_ms: u64) -> Option<u64> {
+        self.last_frame_start_ms
+            .map(|start| now_ms.wrapping_sub(u64::from((now_ms as u32).wrapping_sub(start))))
+    }
+
     /// Give the newly committed picture its own interval. Local frames use
     /// the timer Main_Tick armed before Logic; online frames use their
     /// existing playout deadline, even if a whole turn arrived at once.
@@ -1480,5 +1490,70 @@ mod tests {
                 input.name
             );
         }
+    }
+
+    /// Main_Tick's audio pump measures its `> 33 ms` gate at the tick's paced
+    /// start (`sim_tick::pump_audio_service`). At Fast, `Main::ThrottleFrame
+    /// @ 0x0055E160` starts ticks 32 ms apart, so `AudioSystem::Pump @
+    /// 0x00406F70` passes on every other tick, 64 ms apart, on any display.
+    /// The pass that takes a threaded tick back follows the display, and
+    /// measured there the gate also passes sooner.
+    #[test]
+    fn paced_tick_starts_pass_the_audio_gate_every_other_tick_at_fast() {
+        use crate::audio::arbiter::AudioServiceClock;
+        let gaps = |pumps: &[u64]| pumps.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>();
+        for refresh_hz in [60, 75, 120, 144] {
+            let mut pacer = LocalFramePacer::new();
+            let (mut tick_gate, mut pass_gate) =
+                (AudioServiceClock::default(), AudioServiceClock::default());
+            let (mut tick_pumps, mut pass_pumps) = (Vec::new(), Vec::new());
+            let mut tick_out = false;
+            // Ten seconds of display passes.
+            for pass in 0..10 * refresh_hz {
+                let now_ms = 1_000 + pass * 1_000 / refresh_hz;
+                // A pass first takes back the tick the last one admitted.
+                if std::mem::take(&mut tick_out) {
+                    let start = pacer.last_frame_start(now_ms).unwrap();
+                    if tick_gate.admit(start) {
+                        tick_pumps.push(start);
+                    }
+                    if pass_gate.admit(now_ms) {
+                        pass_pumps.push(now_ms);
+                    }
+                }
+                if pacer.should_admit(now_ms, 2, None, false) {
+                    let start = pacer.admitted_frame_start_ms(now_ms, 2, None);
+                    pacer.record_admitted_frame(start);
+                    tick_out = true;
+                }
+            }
+            // The first tick starts off a bucket boundary, the rest on one.
+            let tick_gaps = gaps(&tick_pumps[1..]);
+            assert!(tick_gaps.len() > 100, "{refresh_hz} Hz");
+            assert!(
+                tick_gaps.iter().all(|&gap| gap == 64),
+                "{refresh_hz} Hz: {tick_gaps:?}"
+            );
+            assert!(
+                gaps(&pass_pumps).iter().any(|&gap| gap < 64),
+                "{refresh_hz} Hz"
+            );
+        }
+    }
+
+    /// The pacer keeps a start's low 32-bit word, as Main_Tick does; the
+    /// pump's gate reads it back on the full clock, across the word's wrap.
+    #[test]
+    fn last_frame_start_reads_the_recorded_word_on_the_full_clock() {
+        let mut pacer = LocalFramePacer::new();
+        assert_eq!(pacer.last_frame_start(5_000), None);
+        let start = (1u64 << 32) - 8;
+        pacer.record_admitted_frame(start);
+        assert_eq!(pacer.last_frame_start(start), Some(start));
+        assert_eq!(pacer.last_frame_start(start + 40), Some(start));
+        pacer.reanchor(start + 100);
+        assert_eq!(pacer.last_frame_start(start + 120), Some(start + 100));
+        pacer.reset_for_immediate_frame();
+        assert_eq!(pacer.last_frame_start(start + 140), None);
     }
 }

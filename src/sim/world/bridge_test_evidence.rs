@@ -327,6 +327,9 @@ pub fn visit_starting_mtnk_concrete_attack(
             .advance_frame(&due, 22, TickLane::Ordinary, &mut FrameEffects::default())
             .unwrap();
         assert!(output.tick.frame_committed);
+        // The client takes each frame's radar-terrain batch; take it here
+        // too, so a mark belongs to this frame and not to an earlier reveal.
+        let radar = scene.runtime.take_radar_terrain_dirty();
         let fired = output
             .fire_events
             .iter()
@@ -355,8 +358,14 @@ pub fn visit_starting_mtnk_concrete_attack(
                 // Ordinary bridge publication writes the identity
                 // synchronously and deliberately bypasses the generic
                 // placement dirty/upsert channel. The retained index remains
-                // an anchor whose bridge identity resolves live.
-                assert!(scene.sim().dirty_cells.radar().contains(&(x, 54)));
+                // an anchor whose bridge identity resolves live. Ordinary
+                // damage marks the radar only when the bridge collapses
+                // (`bridge_state::ordinary_damage`).
+                assert_eq!(
+                    radar.contains(&(x, 54)),
+                    phase == stages.len() - 1,
+                    "the radar repaints a bridge cell at its collapse only"
+                );
                 assert!(
                     !output.overlay_removals.contains(&(x, 54)),
                     "collapsed232 is retained empty art"
