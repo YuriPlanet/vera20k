@@ -176,11 +176,12 @@ activity tells the two answers apart by their URI
 
 ## HD map previews
 
-The map list draws its own thumbnail until a sharper picture of the selected map
-arrives, as on the desktop. On Android the hidden `--map-picture` run cannot be
-started the desktop way: `current_exe()` is `/system/bin/app_process64`, and a
-bare app_process aborts with `Error changing dalvik-cache ownership`. The run
-therefore lives in a process of its own.
+Until a sharper picture of the selected map arrives, the preview box shows black
+where the map's own thumbnail would, as on the desktop. On Android the hidden
+`--map-picture` run cannot be started the desktop way: `current_exe()` is
+`/system/bin/app_process64`, and a bare app_process aborts with
+`Error changing dalvik-cache ownership`. The run therefore lives in a process of
+its own.
 
 1. The menus write `files/tmp/mappic-request`: the arguments a desktop run
    gets, one to a line, so the map, its SHA-256, the PNG path, the game's mod
@@ -203,9 +204,9 @@ therefore lives in a process of its own.
    frame (`GpuContext::new_offscreen`, `PlatformWindow::headless`) instead of a
    window, and the process is killed when it finishes so the next picture starts
    from a clean map.
-4. The menus poll for the PNG (`app::map_picture::pictures::poll_helper`) and
-   drop the cached thumbnail when it lands. The helper deletes the request once
-   it holds its lock (`map_picture::take_request_file`), so one that ends
+4. The menus poll for the PNG (`app::map_picture::pictures::poll_helper`), and
+   the picture replaces the black when it lands. The helper deletes the request
+   once it holds its lock (`map_picture::take_request_file`), so one that ends
    without a picture is noticed on the next poll
    (`map_picture::helper_done_with_request`), and one that hangs is timed out
    like a desktop run; either way the map is remembered as failed. A helper
