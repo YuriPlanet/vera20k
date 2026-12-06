@@ -1055,7 +1055,7 @@ pub(crate) fn unit_visitor<'a>(
                             body_frames,
                             turret_offset,
                             body_pictures: hd_voxels.zip(rules).and_then(|(hd, rules)| {
-                                super::hd_units::body_pictures_for(hd, rules, type_str, body_frames)
+                                super::hd_units::body_pictures_for(hd, rules, type_str)
                             }),
                             gun_pictures: match hd_voxels.zip(voxel) {
                                 Some((hd, voxel))
@@ -1120,13 +1120,14 @@ pub(crate) fn unit_visitor<'a>(
                 // VERA-only: HD art's pictures of a level unit (`hd_units`).
                 let level =
                     ground_pose.is_none() && matches!(slope_state, UnitRenderSlopeState::Stable(0));
-                let picture = |pictures: Option<usize>, step| {
+                let picture = |pictures: Option<usize>, step, frame| {
                     let (hd, pictures) = hd_voxels.zip(pictures).filter(|_| level)?;
-                    hd.entry(pictures, step, hc)
+                    hd.entry(pictures, step, frame, hc)
                 };
                 let body_picture = picture(
                     model.body_pictures,
                     crate::render::vxl_raster::voxel_facing_step(body_facing),
+                    anim_frame,
                 );
                 let mut picture_shadow_parts = LiftedShadowParts::default();
                 if let Some(declared) = declared_model {
@@ -1259,7 +1260,7 @@ pub(crate) fn unit_visitor<'a>(
                     let gun_step = crate::render::vxl_raster::voxel_facing_step_u16(turret_facing);
                     let pictures =
                         super::hd_units::turret_pictures(body_picture, model.gun_pictures, |gun| {
-                            picture(Some(gun), gun_step)
+                            picture(Some(gun), gun_step, turret_frame)
                         });
                     emit_turret_unit_sprites(
                         pictures,
