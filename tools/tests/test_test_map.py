@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def regenerate(entry) -> bytes:
     """Run the entry's recorded regeneration command in-process."""
     command = list(entry.regenerate)
-    size, starts, battle, airstrike = 250, None, None, False
+    size, starts, battle, airstrike, radiation = 250, None, None, False, False
     index = 0
     while index < len(command):
         if command[index] == "--size":
@@ -34,9 +34,14 @@ def regenerate(entry) -> bytes:
         elif command[index] == "--airstrike":
             airstrike = True
             index += 1
+        elif command[index] == "--radiation":
+            radiation = True
+            index += 1
         else:
             index += 1
-    return build_map(size, starts, battle=battle, airstrike=airstrike).encode("ascii")
+    return build_map(
+        size, starts, battle=battle, airstrike=airstrike, radiation=radiation
+    ).encode("ascii")
 
 
 class TestMapRegistryTests(unittest.TestCase):
@@ -108,6 +113,11 @@ class TestMapRegistryTests(unittest.TestCase):
             self.assertEqual(
                 launch.call_args.kwargs["env"]["RA2_DEBUG_SPAWN_UNITS"], ""
             )
+
+    def test_radiation_scene_keeps_its_force_and_fills_both_starts_headlessly(self):
+        entry = run_test_map.BY_NAME["radiation"]
+        self.assertEqual(entry.spawn_units, "")
+        self.assertEqual(entry.extra, ("--houses", "2", "--units", "0"))
 
     def test_interactive_build_resolves_owned_binary_before_launch(self):
         executable = ROOT / "target" / "recorded-game"

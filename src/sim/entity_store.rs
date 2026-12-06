@@ -485,9 +485,17 @@ impl EntityStore {
                 Touched::All
             }
             Touched::Ids(mut ids) => {
+                // Most logged entities were noted at no earlier hand-out
+                // either, or are logged again: the note is read before the
+                // entity is taken for writing to forget it.
                 ids.retain(|id| match cols.slot_of.get(id) {
-                    Some(&slot) => entity_mut(&mut cols.entities[slot as usize])
-                        .is_some_and(|entity| entity.take_names_unread(UnreadNamesAuthority(()))),
+                    Some(&slot) => {
+                        let entity = &mut cols.entities[slot as usize];
+                        entity.as_deref().is_some_and(GameEntity::names_unread)
+                            && entity_mut(entity).is_some_and(|entity| {
+                                entity.take_names_unread(UnreadNamesAuthority(()))
+                            })
+                    }
                     None => true,
                 });
                 Touched::Ids(ids)

@@ -55,18 +55,18 @@ plays, or the other capabilities are compiled in — the compatibility rule and 
 extensions touching one native site are in
 [NPatch](npatch.md#cross-extension-compatibility).
 
-The unported code marks a Phobos build in the window title, the startup log, and the build
-description drawn at the tactical view's top right during a match. That description is Phobos's own
-text: the product name, the version and the build-type warning derived exactly as `Phobos.version.h`
-derives them, so a Phobos build prints
+The build description is drawn at the tactical view's top right while Phobos plays in a game.
+That description is Phobos's own text: the product name, the version and the build-type warning
+derived exactly as `Phobos.version.h` derives them, so a Phobos game prints
 
 ```
 Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 ```
 
 in red on black, ten pixels in from the view's right edge — the same string, site and colors as
-Phobos's `GScreenClass::DrawText` hook. Saves retain the build capability and cannot load in the
-other mode, even with identical retail INIs.
+Phobos's `GScreenClass::DrawText` hook. The window title and startup log still come from the
+unported code; a game with Phobos off keeps the retail screen. Saves retain the build capability
+and cannot load in the other mode, even with identical retail INIs.
 
 Supported extensions:
 

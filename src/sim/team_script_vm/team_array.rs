@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{TeamScriptState, TeamTarget};
 use crate::util::lookup_hash::LookupMap;
+use crate::util::small_ids::SmallIds;
 
 /// Live teams in id order. Ids rise with construction, so that is
 /// TeamClass::Array order. Saved as the map of teams by id.
@@ -100,52 +101,17 @@ impl Names {
     }
 }
 
-/// How many of the teams that name one object [`NamedBy`] lists: a dying
-/// unit is named by its own team and the few that attack it.
-const LISTED_TEAMS: usize = 3;
-
-/// The teams that name one object: the first [`LISTED_TEAMS`] to do so, and
-/// how many more, which only a search of every team's names finds.
-#[derive(Debug, Clone, Copy, Default)]
-struct NamedBy {
-    teams: [u64; LISTED_TEAMS],
-    listed: u8,
-    unlisted: u32,
-}
-
-impl NamedBy {
-    fn add(&mut self, team: u64) {
-        match self.teams.get_mut(usize::from(self.listed)) {
-            Some(place) => {
-                *place = team;
-                self.listed += 1;
-            }
-            None => self.unlisted += 1,
-        }
-    }
-
-    /// Take `team` out; true when no team is left.
-    fn remove(&mut self, team: u64) -> bool {
-        let listed = usize::from(self.listed);
-        match self.teams[..listed].iter().position(|&id| id == team) {
-            Some(place) => {
-                self.teams[place] = self.teams[listed - 1];
-                self.listed -= 1;
-            }
-            None => self.unlisted = self.unlisted.saturating_sub(1),
-        }
-        self.listed == 0 && self.unlisted == 0
-    }
-}
+/// The teams that name one object, in no order: most objects are named by
+/// one team, and a dying unit by its own team and the few that attack it,
+/// which stay in place; a target many teams share keeps the rest in a list.
+type NamedBy = SmallIds<3>;
 
 /// What the teams named when each was last read.
 #[derive(Debug, Clone, Default)]
 struct NamedObjects {
     /// The teams that name each object, by object.
     by_object: LookupMap<u64, NamedBy>,
-    /// What each team names. Only looked up, and, for an object with
-    /// unlisted teams, searched for those that name it, which are then
-    /// sorted.
+    /// What each team names. Only looked up.
     by_team: LookupMap<u64, Names>,
     /// The teams marked unread since they were read, some more than once.
     unread: Vec<u64>,
@@ -185,11 +151,17 @@ impl NamedObjects {
             if now.is_some_and(|now| now.names(id)) {
                 continue;
             }
-            if let Entry::Occupied(mut by) = self.by_object.entry(id)
-                && by.get_mut().remove(team)
-            {
-                by.remove();
-            }
+            let listed = match self.by_object.entry(id) {
+                Entry::Occupied(mut by) => {
+                    let listed = by.get_mut().remove(team);
+                    if by.get().is_empty() {
+                        by.remove();
+                    }
+                    listed
+                }
+                Entry::Vacant(_) => false,
+            };
+            debug_assert!(listed, "team {team} was not listed under object {id}");
         }
         for id in now.iter().flat_map(Names::objects) {
             if !before.is_some_and(|before| before.names(id)) {
@@ -318,23 +290,12 @@ impl TeamArray {
         let named = &self.named;
         let mut naming = Vec::new();
         if let Some(by) = named.by_object.get(&expired) {
-            if by.unlisted == 0 {
-                let listed = by.teams[..usize::from(by.listed)].iter().copied();
-                naming.extend(listed.filter(|team| {
-                    named
-                        .by_team
-                        .get(team)
-                        .is_some_and(|names| names.holds(expired, all))
-                }));
-            } else {
-                naming.extend(
-                    named
-                        .by_team
-                        .iter()
-                        .filter(|(_, names)| names.holds(expired, all))
-                        .map(|(&team, _)| team),
-                );
-            }
+            naming.extend(by.iter().filter(|team| {
+                named
+                    .by_team
+                    .get(team)
+                    .is_some_and(|names| names.holds(expired, all))
+            }));
             naming.sort_unstable();
         }
         debug_assert!(
@@ -466,5 +427,57 @@ mod tests {
         let loaded: TeamArray = serde_json::from_str(&saved).unwrap();
         assert_eq!(ids(&loaded), ids(&array));
         assert_eq!(loaded[&4].cursor, 7);
+    }
+
+    /// The teams `PointerExpired` of an object reaches, by a walk of every
+    /// team.
+    fn walked_naming(array: &TeamArray, expired: u64, all: bool) -> Vec<u64> {
+        array
+            .iter()
+            .filter(|(_, team)| TeamScriptState::clone(team).forget(expired, all).0)
+            .map(|(&id, _)| id)
+            .collect()
+    }
+
+    /// An object many teams name, more than stay in place, is found by
+    /// every team naming it, in team order, as teams take it up, drop it and
+    /// go, as a walk of every team finds them.
+    #[test]
+    fn naming_finds_every_team_however_many_share_a_target() {
+        const TARGET: u64 = 1_000;
+        let mut array = TeamArray::default();
+        for id in 1..=9 {
+            let mut team = team(id);
+            match id % 3 {
+                0 => team.mission_target = Some(TeamTarget::Object(TARGET)),
+                1 => team.focus = Some(TeamTarget::Object(TARGET)),
+                _ => team.closest_member = Some(TARGET + id),
+            }
+            array.insert(id, team);
+        }
+        let check = |array: &mut TeamArray, expected: &[u64]| {
+            for all in [false, true] {
+                let naming = array.naming(TARGET, all);
+                assert_eq!(naming, expected, "all: {all}");
+                assert_eq!(naming, walked_naming(array, TARGET, all), "all: {all}");
+            }
+        };
+        check(&mut array, &[1, 3, 4, 6, 7, 9]);
+        for id in [2, 5, 8] {
+            array.get_mut(&id).unwrap().zone = Some(TeamTarget::Object(TARGET));
+        }
+        check(&mut array, &[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        array.get_mut(&1).unwrap().focus = None;
+        array.get_mut(&6).unwrap().mission_target = Some(TeamTarget::Cell { x: 3, y: 4 });
+        array.remove(&4);
+        check(&mut array, &[2, 3, 5, 7, 8, 9]);
+        for id in [2, 3, 5, 7, 8, 9] {
+            let team = array.get_mut(&id).unwrap();
+            team.zone = None;
+            team.mission_target = None;
+            team.focus = None;
+        }
+        check(&mut array, &[]);
+        assert!(array.named.by_object.get(&TARGET).is_none());
     }
 }

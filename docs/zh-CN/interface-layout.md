@@ -400,7 +400,7 @@ Parts=Messages,Timers,Banner,Powers,Tooltip
 
 ### 工具提示
 
-`Tooltip` 是光标处的小文本框。它在战场的 `Parts=` 列表中，但还不能省略。
+`Tooltip` 是光标处的小文本框。它在战场的 `Parts=` 列表中；不含它的列表不绘制工具提示。
 
 | 键 | 含义 | 原版 |
 | --- | --- | --- |
