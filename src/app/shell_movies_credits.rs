@@ -5,7 +5,6 @@
 
 use crate::sim::trigger_runtime::ThemeRequest;
 use crate::util::time::Instant;
-use std::sync::Arc;
 
 use crate::app::frontend::{shell_layout, shell_transition::ShellSlideKind};
 use crate::ui::replays_shell::{self, DIALOG as REPLAYS_DIALOG, WATCH};
@@ -345,28 +344,30 @@ impl App {
             return;
         }
         let file_name = format!("{stem}.BIK");
-        let resolved = state.process_assets.manager().and_then(|assets| {
-            assets
-                .get_with_source_ref(&file_name)
-                .map(|(bytes, source)| (Arc::<[u8]>::from(bytes), source.to_string()))
-        });
-        let Some((bytes, source)) = resolved else {
+        // `<stem>.webm` plays in its place when installed (docs/en/webm-movies.md).
+        let resolved = state
+            .process_assets
+            .manager()
+            .and_then(|assets| crate::assets::movie_media::open_movie(assets, &file_name));
+        let Some(media) = resolved else {
             // No .BIK (and no VQA decoder is needed: retail YR ships none):
             // Play_Movie returns with no visible or audible change.
             log::info!("Play_Movie: {file_name} is not installed");
             Self::return_from_fullscreen_movie(state, return_to);
             return;
         };
-        let surface = match crate::render::bink_movie::BinkMovieSurface::from_bytes(
-            &state.renderer.gpu,
-            &state.renderer.batch_renderer,
-            bytes,
-            source,
-            false,
-            // Fitted windows scale the frame (fullscreen_movie::movie_rect);
-            // at the native 1:1 size linear sampling returns exact texels.
-            wgpu::FilterMode::Linear,
-        ) {
+        let surface = match media.and_then(|(media, source)| {
+            crate::render::bink_movie::BinkMovieSurface::from_media(
+                &state.renderer.gpu,
+                &state.renderer.batch_renderer,
+                media,
+                source,
+                false,
+                // Fitted windows scale the frame (fullscreen_movie::movie_rect);
+                // at the native 1:1 size linear sampling returns exact texels.
+                wgpu::FilterMode::Linear,
+            )
+        }) {
             Ok(surface) => surface,
             Err(err) => {
                 log::warn!("Bink Error: {file_name}: {err:#}");
@@ -385,14 +386,13 @@ impl App {
         // VoiceVolume * 32768.0)) at `0x00432897` (32768 = unity gain).
         let voice_volume = (state.settings.voice_volume()).clamp(0.0, 1.0);
         // 0x006C99D0: the movie's cues, when it has any.
-        let header = &surface.file().header;
         let subtitles =
             crate::app::movie_subtitles::cues_for_movie(state.process_assets.manager(), stem)
                 .and_then(|cues| {
                     crate::app::movie_subtitles::SubtitleTrack::new(
                         cues,
-                        header.fps_num,
-                        header.fps_den,
+                        surface.fps_num(),
+                        surface.fps_den(),
                     )
                 });
         let activity = return_to.activity(&state.platform, state.match_state.session_mode());
@@ -650,6 +650,7 @@ mod tests {
     use crate::assets::bink_file::BinkFile;
     use crate::render::batch::BatchRenderer;
     use crate::render::bink_movie::BinkMovieSurface;
+    use std::sync::Arc;
     use winit::keyboard::KeyCode;
 
     #[test]

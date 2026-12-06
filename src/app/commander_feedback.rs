@@ -1249,13 +1249,13 @@ fn contacts(
     spotted
 }
 
-/// Whether `<video>.BIK` is installed. Catalog presence only: the payload is
-/// read when the clip actually starts.
+/// Whether `<video>.BIK` or its `.webm` replacement is installed. Catalog
+/// presence only: the payload is read when the clip actually starts.
 fn clip_installed(process_assets: &ProcessAssets, video: &str) -> bool {
     let file_name = format!("{video}.BIK");
     process_assets
         .manager()
-        .is_some_and(|assets| assets.contains(&file_name))
+        .is_some_and(|assets| crate::assets::movie_media::movie_installed(assets, &file_name))
 }
 
 /// Stable per-`(house, kind, tick)` selector for the entry draw. Not the

@@ -68,6 +68,7 @@ simulation, session and network command owners.
 - [Widescreen pictures](widescreen.md): a mod's or a player's own pictures for the `[VERA] WideMainMenu=` menus, score pages and loading screens.
 - [HD art](hd-art.md): the `[VERA] HdArt=` switch, AI-upscaled art over the wheel-zoomed battlefield and an HD sidebar (Page Up flips it).
 - [Opus sounds and music](opus-audio.md): a `<name>.opus` file plays in place of a sound, a music track or a taunt.
+- [WebM movies](webm-movies.md): a `<name>.webm` file (AV1 and Opus) plays in place of a Bink movie.
 - [End-game screens](ini-end-game-screens.md): the verdict card, its theme and the score page's own art.
 - [Ferry order](ferry.md): press J and click a drop spot to have a transport carry units there and come back for more.
 - [Formation line](formation-line.md): hold F and drag with the left button to line a group up along a drawn line.
