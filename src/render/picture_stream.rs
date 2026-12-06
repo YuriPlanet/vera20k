@@ -92,7 +92,8 @@ pub(crate) struct PictureStream {
     no_room: Vec<u32>,
     /// Each running job's slots, by file.
     jobs: HashMap<usize, Vec<u32>>,
-    /// The camera zooms in: HD entries are handed out and demand recorded.
+    /// The owner's call this frame ([`Self::frame`]): HD entries are handed
+    /// out and demand recorded.
     active: bool,
     /// Hooks so far: the clock of the pages' last use.
     frame: u64,
@@ -273,8 +274,9 @@ impl PictureStream {
         self.keys.insert(key.clone(), KeyStream { slot, hd });
     }
 
-    /// `key`'s HD entry while the camera zooms in and its frame is on an HD
-    /// page; a frame not there yet is recorded as wanted for the next
+    /// `key`'s HD entry while the stream is active ([`Self::frame`]) and its
+    /// frame is on an HD page; a frame not there yet is recorded as wanted for
+    /// the next
     /// [`Self::frame`]. None otherwise: the game-pixel entry is drawn.
     pub(crate) fn entry(&self, key: &ShpSpriteKey) -> Option<&ShpSpriteEntry> {
         if !self.active {

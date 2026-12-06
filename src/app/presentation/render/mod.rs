@@ -378,14 +378,18 @@ pub(crate) fn render_game(
     // can leave the view outside, until the player scrolls. VERA moves it at once.
     // HD voxels (`render::vxl_raster::VxlHd`): pictures the unit atlas
     // rasterizes from here on (this frame's first draws included) also make
-    // their 2x picture once the camera has zoomed in during this run, so they
-    // show at once when it zooms in again (`UnitAtlas::set_hd_voxels`).
+    // their 2x picture once the camera has zoomed in or HD art has been on
+    // during this run, so they show at once when it zooms in
+    // (`UnitAtlas::set_hd_voxels`). A match starts at 100% with HD art on too.
     let hd_art_on = crate::app::state::hd_art_on(&state.settings).0;
     // The camera's zoom: the wheel's times the Options zoom's.
     let zooms_in = state.match_state.input.zoom_level
         * state.renderer.frame_scale(&state.frontend.screen)
         > 1.0;
-    let hd_voxels = state.renderer.hd_art_zoom.note_camera_zoom(zooms_in);
+    let hd_voxels = state
+        .renderer
+        .hd_art_zoom
+        .note_camera_zoom(zooms_in || hd_art_on);
     if let Some(atlas) = state.match_state.match_presentation.unit_atlas.as_mut() {
         atlas.set_hd_voxels(hd_voxels);
     }
@@ -523,7 +527,7 @@ pub(crate) fn render_game(
     let presentation = &mut state.match_state.match_presentation;
     let (device, batch) = (state.renderer.gpu.device(), &state.renderer.batch_renderer);
     // VERA's HD art (`render::hd_switch`) is sampled inside the ordinary
-    // blitters while the camera zooms in with it on.
+    // blitters while the camera is at 100% or zoomed in with it on.
     crate::render::hd_art::bind_hd_twins(
         device,
         state.renderer.gpu.queue(),

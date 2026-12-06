@@ -175,16 +175,16 @@ impl UnitFrameCaches {
 
 /// What the camera's zoom has done for HD art (`render::hd_switch`) this run.
 pub(crate) struct HdArtZoom {
-    /// Whether the camera has zoomed in during this run: voxels then keep
-    /// making their 2x pictures (`UnitAtlas::set_hd_voxels`,
+    /// Whether the camera has zoomed in, or HD art has been on, during this
+    /// run: voxels then keep making their 2x pictures (`UnitAtlas::set_hd_voxels`,
     /// `VxlPoseFrameCache::set_hd_switches`), so zooming in again shows them
     /// at once.
     voxels_seen: bool,
 }
 
 impl HdArtZoom {
-    /// Note whether the camera zooms in this frame; whether voxels make
-    /// their 2x pictures: once it has zoomed in during this run.
+    /// Note whether the camera zooms in (or HD art is on) this frame; whether
+    /// voxels make their 2x pictures: once either has happened in this run.
     pub(crate) fn note_camera_zoom(&mut self, zooms_in: bool) -> bool {
         self.voxels_seen |= zooms_in;
         self.voxels_seen

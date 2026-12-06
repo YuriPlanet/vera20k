@@ -3,7 +3,7 @@
 A VERA-only switch for the battlefield and the sidebar. With HD art on and an
 HD art pack installed, the battlefield draws buildings, infantry, effects, the
 map's tiles, overlays, trees and voxel units from 2x art (upscaled by AI, for
-example), at every mouse-wheel zoom and sharpest at 200%, and the sidebar
+example), from 100% zoom up and sharpest at 200%, and the sidebar
 draws its cameos and frame from HD pictures. gamemd has nothing like it. It
 is off by default; off, or without a pack, the game draws the original
 picture, byte for byte.
@@ -96,7 +96,7 @@ upscaler turns those into pack files.
 Every indexed frame of the SHP sprite atlas takes part: buildings, their
 animations and bibs, infantry, and the effects (explosions, fire, smoke,
 debris, muzzle flashes, SHP projectiles and particles). A frame drawn while
-zoomed in is asked for (`hd_art::ShpHd`); desktop reader threads
+HD art draws is asked for (`hd_art::ShpHd`); desktop reader threads
 (`render::hd_loader`) open and decode its picture, and once it is back it
 goes on an HD page of the sprite atlas (at most four 2048x2048 pages, each
 with its 4096x4096 2x copy): the frame's 1x indices at its place, and the
@@ -132,8 +132,8 @@ turret has one such file; one with a turret has two, the body without its
 turret, and the turret with its barrel. The hash is FNV-1a 64 over the bytes
 of the body's VXL file, or of the turret's followed by the barrel's when it
 has one (`GTNKTUR.VXL`, then `GTNKBARL.VXL`), so a picture never replaces
-another model. While the camera zooms in with HD art on, the pictures draw in
-place of the voxel pictures. Off, or at 100% or below, the voxels draw.
+another model. At 100% or zoomed in with HD art on, the pictures draw in
+place of the voxel pictures. Off, or zoomed out below 100%, the voxels draw.
 
 - An APNG (or an animated WebP, `.webp`) of exactly 32 whole frames. Frame 0
   points straight up the screen, and each next frame is turned 11.25 degrees

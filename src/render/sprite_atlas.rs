@@ -1171,8 +1171,8 @@ impl SpriteAtlas {
 
     /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): whether this
     /// frame's SHP frames are drawn from VERA's HD art pack
-    /// (`render::hd_art::ShpHd`): `on` while the battlefield draws zoomed in
-    /// with HD art on. On, [`Self::get`] hands out the HD page entry of every
+    /// (`render::hd_art::ShpHd`): `on` while the battlefield draws at 100% or
+    /// zoomed in with HD art on. On, [`Self::get`] hands out the HD page entry of every
     /// frame the pack has art for, and the frames asked for since the last
     /// call that have not been looked at are read from the pack (a few a
     /// frame) and put on the HD pages. Off, every entry is the 1x one. Called

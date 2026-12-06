@@ -52,8 +52,9 @@ const UPLOAD_BYTES_PER_FRAME: usize = 32 << 20;
 /// again by the next frame's draws.
 const KEYS_PER_FRAME: usize = 512;
 
-/// Levels of every HD twin: 2x and 1x. The world draws zoomed in only, so a
-/// target pixel never spans more than one 1x texel.
+/// Levels of every HD twin: 2x and 1x. The world draws HD art only at 100%
+/// or zoomed in ([`HD_MIN_ZOOM`]), so a target pixel never spans more than
+/// one 1x texel.
 pub(crate) const TWIN_LEVELS: u32 = 2;
 
 /// FNV-1a 64 of a frame: width and height (u16 little-endian), then its
@@ -141,8 +142,13 @@ const SHP_DEBUG: [u8; 3] = [0, 255, 0];
 /// is at its own scale or zoomed in ([`HD_MIN_ZOOM`]). Not on the WebGL2
 /// fallback.
 pub(crate) fn twins_on(device: &wgpu::Device, camera_zoom: f32, hd_art_on: bool) -> bool {
-    camera_zoom >= HD_MIN_ZOOM && hd_art_on && !super::gpu::webgl_fallback(device)
+    camera_zoom >= HD_MIN_ZOOM - ZOOM_SLACK && hd_art_on && !super::gpu::webgl_fallback(device)
 }
+
+/// How far under [`HD_MIN_ZOOM`] the camera may be and still count as at it:
+/// the wheel multiplies its zoom by `exp2(±0.25)` a notch, so notches in and
+/// as many out come back a rounding error short of 1.
+const ZOOM_SLACK: f32 = 1e-4;
 
 /// The least camera zoom HD art draws at: 1, so the middle button's reset
 /// (`input::camera::middle_press_resets_view_distance`) keeps it. At 1 a

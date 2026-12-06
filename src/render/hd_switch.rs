@@ -1,11 +1,11 @@
 //! VERA's HD art switch: the original picture, or the HD art pack while the
-//! camera zooms in.
+//! camera is at 100% or zoomed in.
 //!
 //! VERA-only presentation extension, `[VERA] HdArt=` (off by default), the
 //! Options page's HD art list and the HD art key (Page Up), which flip the same
-//! setting. On, every zoom above 1 draws buildings, infantry, effects,
-//! terrain and overlays from the 2x HD art pack, sampled by the ordinary
-//! world blitters at the level the zoom needs (`render::hd_art`,
+//! setting. On, every zoom from 1 up (`hd_art::HD_MIN_ZOOM`) draws buildings,
+//! infantry, effects, terrain and overlays from the 2x HD art pack, sampled by
+//! the ordinary world blitters at the level the zoom needs (`render::hd_art`,
 //! `hd_terrain`; `docs/en/zoom-one-pass.md`), and the smooth sidebar its HD
 //! pictures (`render::sidebar_smoothing`). Voxels show their 2x pictures at
 //! any zoom above 1 whatever the switch (`vxl_raster::VxlHd`). Off, nothing
