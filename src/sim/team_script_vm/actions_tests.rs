@@ -962,12 +962,8 @@ fn the_threat_modes_read_each_building_s_getcoords_cell() {
         let house = sim.houses.get_mut(&russians).unwrap();
         house.clear_spatial_threat();
         if threat {
-            house
-                .adjust_spatial_threat((5, 21), 1000, rules.ares_form())
-                .unwrap();
-            house
-                .adjust_spatial_threat((29, 21), 400, rules.ares_form())
-                .unwrap();
+            house.adjust_spatial_threat((5, 21), 1000, rules.ares_form());
+            house.adjust_spatial_threat((29, 21), 400, rules.ares_form());
         }
         let (_, target) = attack_building_target(&mut sim, &rules, &grid, team);
         assert_eq!(
