@@ -428,12 +428,45 @@ pub(crate) fn capture(
     Ok(true)
 }
 
+/// Fill the window with the console's dark field in spectator mode. The
+/// whole-map picture is another size than the window, so it cannot be copied
+/// into the surface as it is; the dashboard is the picture this frame.
+pub(crate) fn clear_window(encoder: &mut wgpu::CommandEncoder, destination: &wgpu::Texture) {
+    let view = destination.create_view(&Default::default());
+    drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("Spectator window"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: &view,
+            resolve_target: None,
+            depth_slice: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color {
+                    r: 0.027,
+                    g: 0.043,
+                    b: 0.094,
+                    a: 1.0,
+                }),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    }));
+}
+
 /// Pump completed readbacks and publish the finished picture. Called at the
 /// end of the frame, after the submission this copy belongs to was presented.
-pub(crate) fn poll_and_publish(state: &mut AppState) {
-    // The encoder carrying this copy was submitted above. Mapping the buffer
-    // before that submit makes wgpu reject Queue::submit with "buffer is still
-    // mapped"; start it here, after the submission and presentation.
+pub(crate) fn poll_and_publish(
+    state: &mut AppState,
+    submission: &crate::render::frame_handoff::FrameSubmission,
+) {
+    // The encoder carrying this copy was handed off above, on another thread.
+    // Mapping the buffer before that thread reaches `Queue::submit` makes wgpu
+    // reject the submit with "buffer is still mapped"; `index()` returns only
+    // after the hand-off has submitted and presented.
+    let _ = submission.index();
     if let Some(readback) = state.diag.map_view.staged.take() {
         state.diag.map_view.mapping.push_back(readback.begin());
     }
