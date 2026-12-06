@@ -380,12 +380,14 @@ impl RendererState {
     /// again (`FntFont::build`) and draw every glyph into an empty atlas.
     pub(crate) fn use_game_font(&mut self, fnt: &crate::assets::fnt_file::FntFile) {
         if !self.bit_font.is_built_from(fnt) {
+            let noto = self.bit_font.uses_noto();
             self.bit_font = BitFont::from_fnt(
                 self.gpu.device(),
                 self.gpu.queue(),
                 &self.batch_renderer,
                 fnt,
             );
+            self.bit_font.set_noto(noto);
         }
     }
 

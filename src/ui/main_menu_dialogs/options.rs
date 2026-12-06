@@ -829,10 +829,48 @@ impl DisplayTarget {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClientFont {
+    #[default]
+    Classic,
+    Noto,
+}
+
+impl ClientFont {
+    pub(crate) fn uses_noto(self) -> bool {
+        self == Self::Noto
+    }
+
+    pub(crate) const CHOICES: [Self; 2] = [Self::Classic, Self::Noto];
+
+    pub(crate) fn from_ini_value(value: &str) -> Self {
+        if value.eq_ignore_ascii_case("NotoSansCJK") {
+            Self::Noto
+        } else {
+            Self::Classic
+        }
+    }
+
+    pub(crate) const fn ini_value(self) -> &'static str {
+        match self {
+            Self::Classic => "Classic",
+            Self::Noto => "NotoSansCJK",
+        }
+    }
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Classic => "VERA:FontClassic",
+            Self::Noto => "VERA:FontNoto",
+        }
+    }
+}
+
 /// The page's lists. Each list's rows, face and picks come from
 /// `OptionsDialogState::shell_list`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LauncherComboId {
+    Font,
     Zoom,
     Sidebar,
     SidebarColumns,
@@ -1284,6 +1322,7 @@ pub(crate) const ROWS: &[Row] = {
         row!(Controls, Checkbox(TouchControls), "TouchControls"),
         row!(Controls, Checkbox(LockCursor), "LockCursor"),
         row!(General, List(Language), "Language"),
+        row!(General, List(Font), "Font"),
         // VERA's HD art switch; Display is full at 640x480.
         row!(General, List(HdLook), "HdLook"),
         row!(General, Checkbox(YrOriginalStyle), "YrOriginalStyle"),
@@ -1431,6 +1470,7 @@ pub(crate) enum LauncherOptionsEvent {
     ColorVisionModeSelected(ColorVisionMode),
     /// The HD art list's pick, applied to the next frame.
     HdLookSelected(HdLook),
+    FontSelected(ClientFont),
     DisplaySelected(DisplayTarget),
     /// The Output Device list's pick: a device id, empty for the system
     /// default. Both outputs move to it at once.
@@ -1501,6 +1541,7 @@ pub(crate) struct LauncherOptionsValues {
     pub(crate) color_vision: ColorVisionMode,
     /// Whether HD art is on.
     pub(crate) hd_look: HdLook,
+    pub(crate) font: ClientFont,
     /// Whether the running mod brings an HD art pack: without one the list
     /// offers only Off and its help names what it needs.
     pub(crate) hd_look_available: bool,
@@ -1535,6 +1576,7 @@ impl Default for LauncherOptionsValues {
             graphics_api: GraphicsApi::default(),
             color_vision: ColorVisionMode::default(),
             hd_look: HdLook::default(),
+            font: ClientFont::default(),
             hd_look_available: false,
         }
     }
@@ -1978,6 +2020,7 @@ impl OptionsDialogState {
             E::GraphicsApiSelected(api) => v.graphics_api = *api,
             E::ColorVisionModeSelected(mode) => v.color_vision = *mode,
             E::HdLookSelected(look) => v.hd_look = *look,
+            E::FontSelected(font) => v.font = *font,
             E::DisplaySelected(display) if *display == self.display => return,
             E::DisplaySelected(display) => self.display = display.clone(),
             E::AudioOutputSelected(id) if *id == self.audio_output => return,
@@ -2259,16 +2302,16 @@ mod tests {
         assert_eq!(count(|s| matches!(s, Setting::Checkbox(_))), boxes);
         // Every slider but Game Speed and Sidebar Columns, whose slider only
         // the launcher's Enhancements page shows (`shell::launcher_pages`);
-        // these pages keep its list. All eight lists, and Graphics API and
-        // Output Device where the build has them.
+        // these pages keep its list.
         assert_eq!(
             count(|s| matches!(s, Setting::Slider(_))),
             LauncherTrackbarId::COUNT - 2
         );
         assert_eq!(
             count(|s| matches!(s, Setting::List(_))),
-            // HD art's list included.
-            10 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
+            // Eleven common lists, including Font and HD Art, plus the
+            // platform-dependent Graphics API and Output Device lists.
+            11 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
         );
         for (index, setting) in placed.iter().enumerate() {
             assert!(!placed[index + 1..].contains(setting), "{setting:?}");
