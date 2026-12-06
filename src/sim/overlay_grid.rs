@@ -434,8 +434,34 @@ impl OverlayGrid {
         add: bool,
     ) {
         self.bump_mutation_epoch();
-        let counts = &mut self.retained_neighbor_counts;
         let terrain = terrain.expect("retained neighbor counts need native CellClass lookup");
+        // Around an interior source each probe's lookup finds the real cell
+        // its coordinate gives, without a side effect, so its counter's
+        // index is the source's plus the step.
+        if let (Ok(x), Ok(y)) = (u16::try_from(source.0), u16::try_from(source.1))
+            && (self.width, self.height) == (terrain.width(), terrain.height())
+            && terrain
+                .interior_cells()
+                .is_some_and(|interior| interior.contains((x, y)))
+        {
+            let index = usize::from(y) * usize::from(self.width) + usize::from(x);
+            for (dx, dy) in DIRECTION_DELTAS {
+                let step = dy as isize * self.width as isize + dx as isize;
+                self.adjust_foot_neighbor_count(index.wrapping_add_signed(step), add);
+            }
+            return;
+        }
+        self.adjust_foot_neighbors_by_lookup(terrain, source, add);
+    }
+
+    /// [`Self::adjust_foot_neighbor_source`]'s eight probes, each through
+    /// the native lookup.
+    fn adjust_foot_neighbors_by_lookup(
+        &mut self,
+        terrain: &ResolvedTerrainGrid,
+        source: (i16, i16),
+        add: bool,
+    ) {
         for (dx, dy) in DIRECTION_DELTAS {
             let target = native_runtime_overlay_cell_lookup(
                 self.width,
@@ -447,20 +473,26 @@ impl OverlayGrid {
             match target {
                 Some(NativeRuntimeOverlayCell::Real(x, y)) => {
                     let index = usize::from(y) * usize::from(self.width) + usize::from(x);
-                    counts[index] = if add {
-                        counts[index].wrapping_add(1)
-                    } else {
-                        counts[index].wrapping_sub(1)
-                    };
-                    if !self.foot_neighbor_changes.record(index, add) {
-                        self.wall_plane_epoch = self.wall_plane_epoch.wrapping_add(1);
-                    }
+                    self.adjust_foot_neighbor_count(index, add);
                 }
                 Some(NativeRuntimeOverlayCell::Dummy) => {
                     terrain.shared_cell_dummy().adjust_neighbor_count(add)
                 }
                 None => unreachable!("native lookup always yields CellClass"),
             }
+        }
+    }
+
+    /// One Foot source's probe of the real cell at `index`.
+    fn adjust_foot_neighbor_count(&mut self, index: usize, add: bool) {
+        let count = &mut self.retained_neighbor_counts[index];
+        *count = if add {
+            count.wrapping_add(1)
+        } else {
+            count.wrapping_sub(1)
+        };
+        if !self.foot_neighbor_changes.record(index, add) {
+            self.wall_plane_epoch = self.wall_plane_epoch.wrapping_add(1);
         }
     }
 
@@ -2246,6 +2278,67 @@ mod tests {
         assert_eq!(grid.cell(0, 0).wall_owner, owner);
         assert!(grid.pending_dirty_cells().is_empty());
         assert_eq!(grid.take_removed_render_cells(), vec![(0, 0)]);
+    }
+
+    /// The probes around an interior source reach the counters the native
+    /// lookups reach, in the same order, on a holed terrain too: the counts,
+    /// the change journal, the wall epoch and the shared Dummy agree.
+    #[test]
+    fn interior_foot_probes_match_the_native_lookups() {
+        use crate::map::resolved_terrain::test_flat_cell;
+        let (width, height) = (9u16, 7u16);
+        let terrain = || {
+            let mut terrain = ResolvedTerrainGrid::from_cells(
+                width,
+                height,
+                (0..height)
+                    .flat_map(|y| (0..width).map(move |x| test_flat_cell(x, y)))
+                    .collect(),
+            );
+            let allocated: Vec<_> = (0..height)
+                .flat_map(|y| (0..width).map(move |x| (x, y)))
+                .filter(|&cell| cell != (5, 3))
+                .collect();
+            terrain.test_set_native_allocated_cells(&allocated);
+            terrain
+        };
+        let (probed, looked_up) = (terrain(), terrain());
+        assert!(
+            probed
+                .interior_cells()
+                .is_some_and(|interior| interior.contains((2, 2)) && !interior.contains((4, 3)))
+        );
+        let mut fast = OverlayGrid::new(width, height);
+        let mut slow = OverlayGrid::new(width, height);
+        for add in [true, false, true] {
+            for y in -1..=height as i16 {
+                for x in -1..=width as i16 {
+                    fast.adjust_foot_neighbor_source(Some(&probed), (x, y), add);
+                    slow.bump_mutation_epoch();
+                    slow.adjust_foot_neighbors_by_lookup(&looked_up, (x, y), add);
+                }
+            }
+        }
+        assert_eq!(
+            fast.retained_neighbor_counts().to_vec(),
+            slow.retained_neighbor_counts().to_vec()
+        );
+        let journal = |grid: &OverlayGrid| {
+            grid.foot_neighbor_changes_since(0)
+                .map(|changes| changes.collect::<Vec<_>>())
+        };
+        assert_eq!(journal(&fast), journal(&slow));
+        assert_eq!(fast.foot_neighbor_revision(), slow.foot_neighbor_revision());
+        assert_eq!(fast.blocker_plane_epoch(), slow.blocker_plane_epoch());
+        assert_eq!(fast.mutation_epoch, slow.mutation_epoch);
+        assert_eq!(
+            probed.shared_cell_dummy().neighbor_count(),
+            looked_up.shared_cell_dummy().neighbor_count()
+        );
+        assert_eq!(
+            probed.dummy_cell_requested_coord(),
+            looked_up.dummy_cell_requested_coord()
+        );
     }
 
     #[test]
