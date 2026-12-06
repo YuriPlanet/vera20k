@@ -40,17 +40,37 @@ The same values stand in YR's `rulesmd.ini` and RA2's `rules.ini`; both are corr
 
 | Section | Key | Retail | Fixed | Evidence |
 | --- | --- | --- | --- | --- |
-| `[FlakWeaponE]` (elite Flak Cannon) | `Damage` / `Range` | 35 / 10 (rulesmd.ini 24699, rules.ini 17679) | 40 / 12 | It holds `[FlakTrackAAGun]`'s values, not its own base weapon's (`[FlakWeapon]` Damage 40, Range 12). |
-| `[FlakTrackAAGunE]` (elite Flak Track, anti-air) | `Damage` / `Range` | 20 / 8 (24710, 17690) | 35 / 10 | It holds `[FlakGuyAAGun]`'s values; its base `[FlakTrackAAGun]` is Damage 35, Range 10. A veteran Flak Track's anti-air range fell from 10 to 8. |
-| `[FlakGuyAAGunE]` (elite Flak Trooper, anti-air) | `Damage` | 8 (24743, 17723) | 20 | Its base `[FlakGuyAAGun]` is Damage 20. With `Burst=2` an elite trooper did less anti-air damage than a rookie. |
+| `[FlakGuyAAGunE]` (elite Flak Trooper, anti-air) | `Damage` | 8 (rulesmd.ini 24744, rules.ini 17724) | 12 | Balance: with `Burst=2` an elite trooper does less anti-air damage than a veteran (table below). |
+| `[FlakTrackAAGunE]` (elite Flak Track, anti-air) | `Range` | 8 (24713, 17693) | 10 | Balance: a rookie's `[FlakTrackAAGun]` reaches 10, so an elite Flak Track's anti-air range fell by 2 cells. |
+| `[FlakWeaponE]` (elite Flak Cannon) | `Range` | 10 (24702, 17682) | 12 | Consistency: the rookie `[FlakWeapon]` reaches 12. The Flak Cannon is a building, which seldom gains veterancy. |
 | `[SquidPunchE]` (elite Giant Squid) | `Projectile` | `InvisibleAll` (25275, 18121) | `InvisibleLow` | `[SquidPunch]` says why it was changed for the rookie: `Projectile=InvisibleLow ;gs ! Dude! This gives the squid an anti-air weapon! --> was InvisibleAll`. The elite copy was missed, so a veteran squid chased aircraft. |
 
-The rule behind the Flak values: each other elite Flak weapon is its base weapon with `Burst=2`
-(`[FlakGuyGunE]` and `[FlakTrackGunE]` against `[FlakGuyGun]` and `[FlakTrackGun]`), while these
-three hold their neighbour's numbers, shifted down one line. Each takes its own base weapon's
-`Damage=` and `Range=`; `Burst=2` stays. No Westwood comment or patch note says otherwise: RA2 and
-YR carry the same numbers. The Flak Cannon is a building, which seldom gains veterancy; its value
-is fixed for consistency.
+The Flak changes are a small balance correction of clearly unreasonable retail data, not a
+restored original value: an elite Flak Trooper's anti-air gun does less than a veteran's, and an
+elite Flak Track's reaches less far than a rookie's. The rule: an elite weapon's burst neither hits
+less hard nor reaches less far than the rookie's shot, raised only as far as that needs. Each keeps
+`Burst=2` and its other values; the elite Flak Track keeps Damage 20. No Westwood comment or patch
+note gives a reason: RA2 and YR carry the same numbers.
+
+Nominal anti-air damage per frame before the target's armour, `Damage × Burst × firepower / (ROF
+× ROF multiplier)` with `VeteranCombat=1.1` and `VeteranROF=0.6`. The Flak Trooper's veterancy
+brings `FIREPOWER` and `ROF`; the Flak Track's brings `FIREPOWER` and, only when elite, `ROF`:
+
+| Unit | Rookie | Veteran | Elite, retail | Elite, fixed |
+| --- | --- | --- | --- | --- |
+| Flak Trooper (`FLAKT`) | 0.80, range 8 | 1.47, range 8 | 1.17, range 8 | 1.76, range 8 |
+| Flak Track (`HTK`) | 1.40, range 10 | 1.54, range 10 | 2.93, range 8 | 2.93, range 10 |
+
+The nominal figures leave out two delays the game adds: the 3 to 5 frames between a burst's two
+shots (`TechnoClass::GetROF @ 0x006FCFA0`'s mid-burst `RandomRanged(3, 5)`) and the 0 to 2
+random frames added to `ROF=` before the veterancy multiplier. With them the Flak Trooper plays
+about 0.77, 1.43, 0.91 and 1.37 and the Flak Track 1.35, 1.48, 2.28 and 2.28, so a fixed elite
+Flak Trooper still fires slightly less anti-air damage than a veteran one.
+
+Other retail elite anti-air weapons also hit less hard per shot than their rookie forms. Their
+intent is unclear, and they stay as they are: in YR, the Gattling Tank's (`YTNK`) second and third
+anti-air stages (`[AAGattling2E]` Damage 25 against `[AAGattling2]`'s 30, `[AAGattling3E]` 25
+against `[AAGattling3]`'s 40).
 
 ## Known and left as they are
 

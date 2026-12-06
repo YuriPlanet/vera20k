@@ -247,12 +247,16 @@ fn terrain_deformation(root: &IniFile) -> String {
 /// `rulesmd.ini` and RA2's `rules.ini` share, each corrected only where
 /// `root` still holds retail's value, so a mod's own value stays
 /// (docs/en/original-bug-fixes.md lists the evidence):
-/// - The anti-air elite weapons, which hold their neighbour's values: each
-///   other Flak elite weapon is its base weapon plus `Burst=2`
-///   (`[FlakGuyGunE]`, `[FlakTrackGunE]`), but `[FlakWeaponE]` holds
-///   `[FlakTrackAAGun]`'s Damage 35 and Range 10, `[FlakTrackAAGunE]`
-///   `[FlakGuyAAGun]`'s 20 and 8, and `[FlakGuyAAGunE]` Damage 8. Each takes
-///   its own base weapon's Damage and Range and keeps `Burst=2`.
+/// - The anti-air elite weapons, a small balance fix of clearly
+///   unreasonable retail data: an elite Flak Trooper's anti-air gun
+///   (`[FlakGuyAAGunE]`, Damage 8 twice) does less than a veteran's, and an
+///   elite Flak Track's (`[FlakTrackAAGunE]`, Range 8) reaches less far than
+///   a rookie's (`[FlakTrackAAGun]`, Range 10). An elite weapon's burst
+///   neither hits less hard nor reaches less far than the rookie's shot,
+///   raised only as far as that needs: `[FlakGuyAAGunE]` Damage 8 to 12,
+///   `[FlakTrackAAGunE]` Range 8 to 10 and, for consistency (the Flak Cannon
+///   seldom gains veterancy), `[FlakWeaponE]` Range 10 to 12. The others
+///   keep their Damage; all keep `Burst=2`.
 /// - `[SquidPunchE]`, whose `Projectile=InvisibleAll` lets an elite Giant
 ///   Squid attack aircraft, which `[SquidPunch]`'s comment fixed for the
 ///   rookie ("This gives the squid an anti-air weapon! --> was
@@ -279,18 +283,22 @@ fn original_data_fixes(root: &IniFile) -> String {
             weapon.is_present("Range") && weapon.read_double("Range", f64::NAN) == retail
         })
     };
-    for (weapon, retail_damage, damage_fix, retail_range, range_fix) in [
-        ("FlakWeaponE", 35, "40", Some(10.0), "12"),
-        ("FlakTrackAAGunE", 20, "35", Some(8.0), "10"),
-        ("FlakGuyAAGunE", 8, "20", None, ""),
-    ] {
-        if damage(weapon, retail_damage) {
-            fix(weapon, "Damage", damage_fix);
-        }
-        if let Some(retail_range) = retail_range
-            && range(weapon, retail_range)
+    // (weapon, (retail Damage, fix), (retail Range, fix))
+    let flak: [(&str, Option<(i32, &str)>, Option<(f64, &str)>); 3] = [
+        ("FlakWeaponE", None, Some((10.0, "12"))),
+        ("FlakTrackAAGunE", None, Some((8.0, "10"))),
+        ("FlakGuyAAGunE", Some((8, "12")), None),
+    ];
+    for (weapon, damage_fix, range_fix) in flak {
+        if let Some((retail, value)) = damage_fix
+            && damage(weapon, retail)
         {
-            fix(weapon, "Range", range_fix);
+            fix(weapon, "Damage", value);
+        }
+        if let Some((retail, value)) = range_fix
+            && range(weapon, retail)
+        {
+            fix(weapon, "Range", value);
         }
     }
     if root
@@ -600,8 +608,9 @@ mod tests {
         assert_eq!(off.1.as_deref(), Some("InvisibleAll"));
         assert_eq!((off.3, off.4, off.5), (false, false, false));
         let on = scenario(RETAIL_SLIPS.as_bytes(), true);
-        // Each elite weapon is its own base weapon plus Burst=2.
-        assert_eq!(on.0, [(40, 12, 2), (35, 10, 2), (20, 8, 2)]);
+        // No elite Flak burst hits less hard or reaches less far than the
+        // rookie's shot; Burst=2 stays.
+        assert_eq!(on.0, [(35, 12, 2), (20, 10, 2), (12, 8, 2)]);
         assert_eq!(on.1.as_deref(), Some("InvisibleLow"));
         assert_eq!(on.2, off.2, "the Mirage Tank keeps retail's weapons");
         assert_eq!((on.3, on.4, on.5), (true, true, true));
@@ -610,9 +619,10 @@ mod tests {
         // still reads as retail.
         let modded = RETAIL_SLIPS
             .replace("Damage=8\nROF=25", "Damage=11\nROF=25")
+            .replace("Damage=20\nROF=25\nRange=8", "Damage=20\nROF=25\nRange=9")
             .replace("Projectile=InvisibleAll", "Projectile=InvisibleHigh");
         let on = scenario(modded.as_bytes(), true);
-        assert_eq!(on.0, [(40, 12, 2), (35, 10, 2), (11, 8, 2)]);
+        assert_eq!(on.0, [(35, 12, 2), (20, 9, 2), (11, 8, 2)]);
         assert_eq!(on.1.as_deref(), Some("InvisibleHigh"));
     }
 
