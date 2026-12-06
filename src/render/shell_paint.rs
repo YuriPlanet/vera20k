@@ -1018,6 +1018,12 @@ mod tests {
             assert_eq!(panel.stretch(), (1.0, 1.0), "{w}x{h}");
             assert_eq!(panel.tile.w, RIGHT_PANEL_WIDTH, "{w}x{h}");
         }
+
+        // A window smaller than 800x600 shrinks the panel, and its art with it
+        // (a 960x480 window: the map button no longer overhangs).
+        let small = retail.scaled(crate::ui::shell::geom::shell_scale(960, 480));
+        let (x, y) = small.stretch();
+        assert!((x - 0.8).abs() < 0.01 && (y - 0.8).abs() < 0.01, "{x}x{y}");
     }
 
     #[test]
