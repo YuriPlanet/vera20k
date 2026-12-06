@@ -438,7 +438,12 @@ impl MixArchive {
 
     /// Look up a file by its pre-computed hash ID.
     pub fn get_by_id(&self, id: i32) -> Option<&[u8]> {
-        let entry = self.entry_by_id(id)?;
+        self.entry_bytes(self.entry_by_id(id)?)
+    }
+
+    /// Bytes of a specific index entry (preserving distinct payloads when an
+    /// archive holds repeated hash IDs).
+    pub fn entry_bytes(&self, entry: &MixEntry) -> Option<&[u8]> {
         #[cfg(any(
             all(test, feature = "wasm"),
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")

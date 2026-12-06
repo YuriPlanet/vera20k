@@ -31,10 +31,10 @@ vera20k --probe --version
 ## 探测
 
 ```sh
-vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod] [--ares Auto|On|Off]
+vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod] [--ares Auto|On|Off] [--room <room-file> [--service-url <lobby>]]
 ```
 
-它报告多人游戏的 `version`（`[Settings] ExpectedVersion`）及其组成部分（`build_identity`，即[版本](#version)打印的内容）、默认模式的 `rules_digest`（`ExpectedRulesDigest`）和 `game_modes` 中每个已加载模式的摘要、给定 `map` 的信息（`file`、`byte_length`、用于 `ExpectedMapDigest` 的 `source_sha256`、`effective_digest`）及其 `max_start_waypoints`、`Side=` 值（`countries`）、`Color=` 值（`colors`）、单人启动可启动的 `campaigns`，以及构建带有下述随机地图命令时的 `"generate_map": true`。缺少该字段的构建会为 `--generate-map` 启动游戏，因此要先检查它。`max_offline_houses` 是一次仅有一名人类且没有 `[Relay]` 段的启动最多能安排的阵营数，为 120，与离线遭遇战相同：`AIPlayers` 最多 119，AI 行是 `Multi2` 到 `Multi120`，起始点（`[SpawnLocations]`）和 `[HouseTeams]` 编号为 0 到 119。其他启动最多安排 30 个阵营，起始点和队伍编号为 0 到 29。缺少该字段的构建在每次启动中最多安排 30 个。`"shared_starts": true` 表示构建会读取[共享启动](#shared-starts)；没有该字段的构建会拒绝共享启动。游戏文件夹来自 `config.toml`，除非 `--ra2-dir` 指定一个；mod 来自 `config.toml`，除非 `--mod` 或 `--no-mod` 选择；Ares 设置来自 VERA.INI，除非 `--ares` 指定 `spawn.ini` 的 `[Settings] Ares=` 将采用的值；[RA2 模式](ra2-mode.md)来自 VERA.INI 或 `-ra2`，与游戏接受的方式一致；`--generate-map` 也以同样方式采用 RA2 模式。在浏览器中，`probe(map_name)` 返回同样的 JSON 文本。
+它报告多人游戏的 `version`（`[Settings] ExpectedVersion`）及其组成部分（`build_identity`，即[版本](#version)打印的内容）、默认模式的 `rules_digest`（`ExpectedRulesDigest`）和 `game_modes` 中每个已加载模式的摘要、给定 `map` 的信息（`file`、`byte_length`、用于 `ExpectedMapDigest` 的 `source_sha256`、`effective_digest`）及其 `max_start_waypoints`、`Side=` 值（`countries`）、`Color=` 值（`colors`）、单人启动可启动的 `campaigns`，以及构建带有下述随机地图命令时的 `"generate_map": true`。缺少该字段的构建会为 `--generate-map` 启动游戏，因此要先检查它。`max_offline_houses` 是一次仅有一名人类且没有 `[Relay]` 段的启动最多能安排的阵营数，为 120，与离线遭遇战相同：`AIPlayers` 最多 119，AI 行是 `Multi2` 到 `Multi120`，起始点（`[SpawnLocations]`）和 `[HouseTeams]` 编号为 0 到 119。其他启动最多安排 30 个阵营，起始点和队伍编号为 0 到 29。缺少该字段的构建在每次启动中最多安排 30 个。`"shared_starts": true` 表示构建会读取[共享启动](#shared-starts)；没有该字段的构建会拒绝共享启动。游戏文件夹来自 `config.toml`，除非 `--ra2-dir` 指定一个；mod 来自 `config.toml`，除非 `--mod` 或 `--no-mod` 选择；Ares 设置来自 VERA.INI，除非 `--ares` 指定 `spawn.ini` 的 `[Settings] Ares=` 将采用的值；[RA2 模式](ra2-mode.md)来自 VERA.INI 或 `-ra2`，与游戏接受的方式一致；`--generate-map` 也以同样方式采用 RA2 模式。在浏览器中，`probe(map_name)` 返回同样的 JSON 文本。加上 `--room` 时，探测还会报告 `room`，即游戏将告诉[在线房间](#online-rooms)的内容。
 
 模式目录是所选 mod 的 `[Files] Modes`，默认是 `MPModesMD.ini`。当探测器的类别支持遭遇战时，探测器默认使用已加载的模式 1，否则使用第一个已加载的遭遇战模式。选择其他 `GameMode` 的启动应使用 `game_modes` 中对应行的摘要。自定义 ID 也会报告；如果目录没有模式 1，启动器必须在 `spawn.ini` 中显式指定所选 id。
 
@@ -105,6 +105,53 @@ vera20k --generate-map (--code <VR1-…> | --sed <file>) --output <map-file> [--
 该文件只取决于选项、此构建的生成器和游戏文件，因此相同输入在 Windows、macOS、Linux 和浏览器中会生成相同的字节。mod 的文件会改变它：房间会传 `--no-mod`。VERA.INI 的 Ares 设置和选项开关不会被读取。另一个 VERA 版本可能用同一代码生成另一张地图，摘要核对随后会报告这一点。
 
 在浏览器中，`generate_map(input)` 接收代码或 `.SED` 文本，返回 `{ report, bytes }` 的 Promise：`report` 是上面的 JSON 行，`bytes` 是文件。它会读取通过 `import_file` 导入的原版文件，绝不读取 mod，并以说明问题的 `Error` 拒绝。可在启动前或两次启动之间调用，与 `probe` 一样。在线程包上，一旦主机等待 `initThreadPool`，它就在池工作线程上运行，页面线程继续；否则它在页面线程上运行，并一直占用该线程直到地图生成完毕。
+
+## 在线房间 <a id="online-rooms"></a>
+
+启动器可以把玩家安排进 VERA20k 在线大厅的房间（[大厅协议](lobby-protocol.md)），与在游戏内加入的玩家同房。启动器持有房间的会话，比赛开始时像任何中继比赛一样，在 `[Relay]`（`ServiceUrl`、`Token`）中把它交给游戏。两个可选键让游戏像游戏内玩家的游戏那样玩这个房间：
+
+```ini
+[Relay]
+Room=room.json   ; the room's options, in spawn.ini's folder
+Cursor=4096      ; where the launcher stopped reading the session's events
+```
+
+`Room` 指定 spawn.ini 所在文件夹中的一个文件（只有文件名，不含文件夹，最大 256 KiB），其中是大厅最近一次发来的房间 `official_ruleset` 与 `options`：
+
+```json
+{"official_ruleset": {"version": "…", "source_sha256": "…", "byte_length": 0, "files": […]},
+ "options": {"launch": {…}}}
+```
+
+其他字段会被忽略。其中的启动设置按游戏内玩家的方式读取，因此此构建无法游玩的房间会被拒绝。设置了 Teams、并把电脑玩家放在另一名玩家也占用的起始位置上的房间同样会被拒绝：游戏内玩家的游戏会让它在那里紧挨着他们开局，而 `spawn.ini` 无法要求这样做。战役房间（自制战役或合作模式）同样会被拒绝，因为 `spawn.ini` 也无法要求它的战役。有了该文件，游戏会：
+
+- 以房间的模式设置玩房间的 `GameMode`，并拒绝指定其他模式的 `spawn.ini`；
+- 像游戏内玩家的游戏那样完整地玩房间的选项，代替 `spawn.ini` 选项键给出的值（这些键仍须有效），因为每位玩家的世界都会哈希这些选项。其中包括房间的[房主规则](Networking.md#room-rules)、禁用项、No Harvester Auto-Attack 和 Teams 设置，`spawn.ini` 没有这些键，它们代替玩家自己的规则。房间的游戏速度必须与中继时钟一致；
+- 按房间的方式命名地图（`selected_map_file`），因为每位玩家的世界都会哈希这个名字；随机地图房间除外（见下）；
+- 加载大厅固定的[官方规则集](../en/lobby-protocol.md#official-online-rulesets)：游戏文件夹中的文件与之相符时从那里加载，否则从配置档案的 `OfficialRules/` 文件夹加载，游戏内大厅与探测都把下载保存在那里。游戏本身不下载任何内容：缺少这些文件时，它会拒绝启动并说明原因；
+- 然后用它实际玩的规则核对 `ExpectedRulesDigest`。
+
+没有 `Room` 时，启动器的中继比赛与以前一样，让每位玩家玩自己的规则。替换崩溃游戏的进程（`ResumeCursor`）以及该房间比赛的[观战者](#watching)需要同一个 `Room`，因为它们的世界也要玩房间的规则。
+
+`Cursor` 是启动器在该会话中读到的最后一个大厅事件。游戏从它之后继续读取，因此既不会重放启动器的事件，也不会请求大厅已不再保留的事件。省略时为 0，与以前相同；它不能与 `ResumeCursor` 同时出现，返回的游戏改从后者之后读取。
+
+游戏的大厅命令在它随机抽取的前缀下携带 `request_id`，因此永远不会与同一会话中启动器或其他游戏的命令重复（大厅对重复的 ID 只作应答而不执行，或予以拒绝）。如果大厅丢失了会话的事件历史，游戏会停止使用该会话，并把它留给启动器，而不会注销它。它的 `finish` 还会说明是否所有对手都已离开（`opponents_left`），供启动器自己的游戏服务使用；大厅会拒绝该字段，游戏随后会不带它再次发送 `finish`。
+
+探测房间可得知游戏将向它报告什么：
+
+```sh
+vera20k --probe [--map <map-file>] --room <room-file> [--service-url <lobby>]
+```
+
+报告随后增加
+
+```json
+"room": {"rules_digest": "<64 hex digits>", "official_rules_version": "…", "official_rules_digest": "<64 hex digits>"}
+```
+
+`rules_digest` 是在房间官方规则集和房主规则下的规则摘要。把它写作 `ExpectedRulesDigest`，并像游戏内大厅一样，在房间的 `ready`、`map_status` 和 `start` 中与 `official_rules_version`、`official_rules_digest` 一起发送：只有这些值与大厅的固定版本相符、且每位玩家的 `rules_digest` 一致时，大厅才会开始比赛。房间的选项或固定版本改变时，请重新探测。如果游戏文件夹和 `OfficialRules/` 中都没有固定的文件，`--service-url` 指定从哪个大厅获取（`https://` 源，或本机的 `http://`）；探测会校验它们，并为游戏保存在 `OfficialRules/` 中；无法保存时探测会失败。没有该选项时，探测会失败并说明原因。浏览器的 `probe` 不接受房间。
+
+在随机地图房间中，游戏内玩家哈希的是房间的随机地图选择，而启动器的游戏以生成文件自己的名字来玩它。两者摘要不同，因此大厅不会开始混合两者的随机地图房间；所有玩家都使用启动器的随机地图房间可以正常游玩。
 
 ## 观看 <a id="watching"></a>
 

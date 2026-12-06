@@ -270,7 +270,7 @@ impl NativeAllocatedCellCursor {
         let index = self.y.wrapping_shl(grid.shift()).wrapping_add(self.x);
         let selected = grid
             .coord_from_index(i64::from(index))
-            .and_then(|(x, y)| terrain.native_fixed_cell_index(x as i16, y as i16))
+            .and_then(|(x, y)| terrain.canonical_cell_index(x, y))
             .map(NativeCellIdentity::Real);
         self.advance(size_width);
         selected
@@ -378,7 +378,7 @@ impl<'a> NativeCellQuery<'a> {
         let grid = self.terrain.cell_grid();
         let index = y.wrapping_shl(grid.shift()).wrapping_add(x);
         let (rx, ry) = grid.coord_from_index(i64::from(index))?;
-        self.terrain.native_fixed_cell_index(rx as i16, ry as i16)
+        self.terrain.canonical_cell_index(rx, ry)
     }
 
     pub fn coord(&self, cell: NativeCellIdentity) -> (i16, i16) {
@@ -966,6 +966,21 @@ pub(super) fn native_resolved_cell_index(
 ) -> Option<usize> {
     let grid = crate::map::cell_index::CellGrid::for_extent(width, height);
     let (rx, ry) = grid.canonical_coord(x, y)?;
+    canonical_resolved_cell_index(width, height, native_allocated, cell_count, rx, ry)
+}
+
+/// [`native_resolved_cell_index`] past its canonical step, for a coordinate
+/// a fixed-grid index already gave (`CellGrid::coord_from_index`): each
+/// part is below the grid's side, so the canonical step would return it
+/// unchanged.
+fn canonical_resolved_cell_index(
+    width: u16,
+    height: u16,
+    native_allocated: Option<&[bool]>,
+    cell_count: usize,
+    rx: u16,
+    ry: u16,
+) -> Option<usize> {
     let (rx, ry) = (usize::from(rx), usize::from(ry));
     if rx >= usize::from(width) || ry >= usize::from(height) {
         return None;
@@ -986,6 +1001,12 @@ impl ResolvedTerrainGrid {
         self.shared_cell_dummy.clone()
     }
 
+    /// A [`SharedCellDummy::detach`] run on this grid's Dummy, without
+    /// cloning its handle.
+    pub(crate) fn detach_cell_dummy(&self) -> DetachedRun {
+        self.shared_cell_dummy.detach()
+    }
+
     /// Give this grid its own Dummy, a copy of the one it shared: a
     /// presentation copy of the world (`Simulation::presentation_copy`) must
     /// not read the live Dummy the simulation stamps while it ticks.
@@ -1004,6 +1025,24 @@ impl ResolvedTerrainGrid {
             self.cells.len(),
             i32::from(x),
             i32::from(y),
+        )
+    }
+
+    /// [`Self::native_fixed_cell_index`] of a coordinate a fixed-grid index
+    /// of this grid gave ([`Self::cell_grid`]'s `coord_from_index`), without
+    /// normalising it again.
+    fn canonical_cell_index(&self, x: u16, y: u16) -> Option<usize> {
+        debug_assert!(
+            x < self.cell_grid().side() && y < self.cell_grid().side(),
+            "({x}, {y}) is not on the fixed grid"
+        );
+        canonical_resolved_cell_index(
+            self.width,
+            self.height,
+            self.native_allocated.as_deref().map(Vec::as_slice),
+            self.cells.len(),
+            x,
+            y,
         )
     }
 
@@ -1325,5 +1364,101 @@ impl ResolvedTerrainGrid {
                 NativeCellIdentity::Dummy => unreachable!("allocated iterator has no Dummy"),
             })
         })
+    }
+}
+
+#[cfg(all(test, tests_map))]
+mod tests {
+    use super::*;
+
+    /// `find_world` resolves the coordinate a fixed-grid index gives once:
+    /// the cell it finds, and the Dummy stamp of `lookup_world`'s miss, are
+    /// those of the lookup through
+    /// [`ResolvedTerrainGrid::native_fixed_cell_index`], which normalises the
+    /// coordinate again; `find_world` itself stamps nothing. Retail and
+    /// extended grids, with unallocated cells, at their edges and far
+    /// outside them.
+    #[test]
+    fn a_world_lookup_finds_what_the_fixed_lookup_finds() {
+        for (width, height) in [(7, 5), (600, 3)] {
+            let mut grid = crate::map::resolved_terrain::test_grid(
+                width,
+                height,
+                crate::map::resolved_terrain::test_flat_cell,
+            );
+            let allocated: Vec<(u16, u16)> = (0..height)
+                .flat_map(|ry| (0..width).map(move |rx| (rx, ry)))
+                .filter(|&(rx, ry)| (rx + ry) % 3 != 0)
+                .collect();
+            grid.test_set_native_allocated_cells(&allocated);
+            let side = i32::from(grid.cell_grid().side());
+            let mut parts = vec![i32::MIN, i32::MIN + 255, i32::MAX];
+            for cell in [
+                -side * 2,
+                -side - 1,
+                -side,
+                -2,
+                -1,
+                0,
+                1,
+                2,
+                i32::from(height) - 1,
+                i32::from(height),
+                i32::from(width) - 1,
+                i32::from(width),
+                side - 1,
+                side,
+                side + 1,
+                side * 2 + 3,
+                0x8000,
+                0x1_0000 + 1,
+            ] {
+                for offset in [-1, 0, 128, 255] {
+                    parts.push(cell.wrapping_mul(256).wrapping_add(offset));
+                }
+            }
+            let world = NativeCellQuery::isolated(&grid);
+            let fixed = NativeCellQuery::isolated(&grid);
+            for &x in &parts {
+                for &y in &parts {
+                    // A sentinel shows any stamp `find_world` would leave.
+                    world.dummy().stamp_coord(-7, -7);
+                    fixed.dummy().stamp_coord(-7, -7);
+                    let real = world.find_world(x, y);
+                    assert_eq!(
+                        world.dummy().snapshot(),
+                        fixed.dummy().snapshot(),
+                        "{width}x{height} at ({x}, {y}): find_world stamped"
+                    );
+                    let found = world.lookup_world(x, y);
+                    let (cx, cy) = (x / 256, y / 256);
+                    let cells = grid.cell_grid();
+                    let index = cy.wrapping_shl(cells.shift()).wrapping_add(cx);
+                    let expected = match cells
+                        .coord_from_index(i64::from(index))
+                        .and_then(|(rx, ry)| grid.native_fixed_cell_index(rx as i16, ry as i16))
+                    {
+                        Some(real) => NativeCellIdentity::Real(real),
+                        None => {
+                            fixed
+                                .dummy()
+                                .stamp_coord(i32::from(cx as i16), i32::from(cy as i16));
+                            NativeCellIdentity::Dummy
+                        }
+                    };
+                    assert_eq!(found, expected, "{width}x{height} at ({x}, {y})");
+                    assert_eq!(
+                        real.map_or(NativeCellIdentity::Dummy, NativeCellIdentity::Real),
+                        expected,
+                        "{width}x{height} at ({x}, {y})"
+                    );
+                    assert_eq!(
+                        world.dummy().snapshot(),
+                        fixed.dummy().snapshot(),
+                        "{width}x{height} at ({x}, {y})"
+                    );
+                }
+            }
+        }
     }
 }

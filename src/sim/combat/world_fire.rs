@@ -1685,6 +1685,8 @@ fn reveal_on_fire(
     let uses_local_discovery = !session.execution_topology().is_lockstep()
         && session.rule_policy().uses_campaign_discovery();
     for &house in viewers {
+        let _seat =
+            crate::sim::world::seat_map_walk(session, &*houses, resolved_terrain.as_ref(), house);
         let Some(firer) = entities.get(firer_id) else {
             return;
         };

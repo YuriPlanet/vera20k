@@ -1,8 +1,9 @@
 //! Reads HD art pack pictures off the render thread.
 //!
 //! VERA-only presentation extension, part of HD art (`render::hd_switch`).
-//! A pack picture (`<hash>.png`) costs a file open, which a virus scanner
-//! can make several milliseconds the first time, and a PNG decode. Read on
+//! A pack picture (`<hash>.png`, or its `<hash>.webp` twin) costs a file
+//! open, which a virus scanner can make several milliseconds the first
+//! time, and a PNG decode. Read on
 //! the render thread, a screen of new buildings or ground stalls the frames
 //! that meet it; here a few worker threads read and decode them, and the
 //! passes (`render::hd_art`, `render::hd_terrain`) take the finished
@@ -48,9 +49,33 @@ impl Job {
     }
 }
 
-/// `path`'s PNG as RGBA when it is `size` pixels, else `None`.
+/// The file of the pack picture named `path` (`<dir>/<stem>.png`): that PNG,
+/// else its WebP twin `<stem>.webp` (`picture_file::find_picture`, the rule
+/// every picture follows); `None` when neither is there. It looks at the
+/// disk, so a frame's many pictures leave it to the readers
+/// ([`read_picture`]).
+pub(crate) fn resolve(path: &Path) -> Option<PathBuf> {
+    let dir = path.parent()?;
+    let name = path.file_name()?.to_str()?;
+    crate::assets::picture_file::find_picture(name, |name| {
+        let path = dir.join(name);
+        path.is_file().then_some(path)
+    })
+    .map(|(_, path)| path)
+}
+
+/// The picture named `path` (a PNG, or its WebP twin's first frame, as
+/// [`resolve`] finds it) as RGBA when it is `size` pixels, else `None`.
 pub(crate) fn read_picture(path: &Path, size: [u32; 2]) -> Option<Vec<u8>> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = std::fs::read(resolve(path)?).ok()?;
+    if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        let header = crate::assets::picture_file::PictureHeader::read(&bytes).ok()?;
+        if [header.width, header.height] != size {
+            return None;
+        }
+        let mut stream = crate::assets::picture_file::FrameStream::new(&bytes).ok()?;
+        return stream.next_frame()?.ok().map(<[u8]>::to_vec);
+    }
     let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
         .ok()?
         .into_rgba8();
@@ -197,6 +222,38 @@ mod tests {
             Some(32)
         );
         assert!(super::read_picture(&path, [2, 4]).is_none());
+    }
+
+    #[test]
+    fn a_pack_ships_webp_twins_under_png_names() {
+        let dir = crate::assets::asset_manager::test_support::TestDirectory::new("hd-webp-twin");
+        // A lossless 2x1 WebP (libwebp): a red pixel and a half-transparent
+        // blue one.
+        let webp: [u8; 40] = [
+            82, 73, 70, 70, 32, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 19, 0, 0, 0, 47, 1, 0, 0,
+            16, 15, 16, 251, 63, 255, 15, 252, 143, 10, 21, 136, 232, 127, 0, 0,
+        ];
+        std::fs::write(dir.path().join("00000000000000aa.webp"), webp).unwrap();
+        std::fs::write(dir.path().join("00000000000000bb.png"), b"png").unwrap();
+        std::fs::write(dir.path().join("00000000000000bb.webp"), webp).unwrap();
+        // The readers take the PNG name and find the twin themselves.
+        let png = dir.path().join("00000000000000aa.png");
+        assert_eq!(
+            super::resolve(&png),
+            Some(dir.path().join("00000000000000aa.webp"))
+        );
+        assert_eq!(
+            super::read_picture(&png, [2, 1]),
+            Some(vec![255, 0, 0, 255, 0, 0, 255, 128])
+        );
+        assert!(super::read_picture(&png, [1, 2]).is_none());
+        // The PNG wins where both are; neither: nothing.
+        assert_eq!(
+            super::resolve(&dir.path().join("00000000000000bb.png")),
+            Some(dir.path().join("00000000000000bb.png"))
+        );
+        assert!(super::resolve(&dir.path().join("00000000000000cc.png")).is_none());
+        assert!(super::read_picture(&dir.path().join("00000000000000cc.png"), [2, 1]).is_none());
     }
 
     #[test]

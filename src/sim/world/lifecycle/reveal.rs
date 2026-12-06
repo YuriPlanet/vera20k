@@ -951,6 +951,12 @@ impl Simulation {
                 .is_some_and(|entity| entity.category() == EntityCategory::Structure)
         {
             for &viewer in fog_viewers(&self.session, &self.houses, &self.reveal_viewers).iter() {
+                let _seat = crate::sim::world::seat_map_walk(
+                    &self.session,
+                    &self.houses,
+                    context.terrain().or(self.map.resolved_terrain.as_ref()),
+                    viewer,
+                );
                 freeze_building_in_fog(
                     &mut self.substrate.entities,
                     &self.substrate.anims,

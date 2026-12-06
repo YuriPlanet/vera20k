@@ -123,6 +123,13 @@ pub(crate) struct BitFontCaptureObservation<'a> {
     pub(crate) darken_texture_present: bool,
 }
 
+/// Requested weight for one text run. Classic always uses its original face.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextWeight {
+    Regular,
+    Bold,
+}
+
 /// The text engine front: GAME.FNT's metrics for the native paths, the
 /// shaping engine and its glyph atlas.
 ///
@@ -267,6 +274,14 @@ impl BitFont {
         result
     }
 
+    pub(crate) fn set_noto(&mut self, enabled: bool) {
+        self.engine.get_mut().set_noto(enabled);
+    }
+
+    pub(crate) fn uses_noto(&self) -> bool {
+        self.engine.borrow().uses_noto()
+    }
+
     /// Draw every text for `raster` from now on; returns the raster it
     /// replaces, for the caller to put back. Measurement is unchanged.
     pub fn set_raster(&self, raster: TextRaster) -> TextRaster {
@@ -283,6 +298,16 @@ impl BitFont {
     /// as many as the text's own line breaks make; 0 holds any number). The
     /// tightest when none does.
     pub fn fit_box(&self, text: &str, max_width: u32, max_height: u32) -> Fit {
+        self.fit_box_weighted(text, max_width, max_height, TextWeight::Regular)
+    }
+
+    pub(crate) fn fit_box_weighted(
+        &self,
+        text: &str,
+        max_width: u32,
+        max_height: u32,
+        weight: TextWeight,
+    ) -> Fit {
         if max_width == 0 || text.is_empty() {
             return self.fit.get();
         }
@@ -294,7 +319,7 @@ impl BitFont {
         }
         .max(text.split('\n').count());
         self.first_fit(|font| {
-            let layout = font.wrap_layout(text, max_width);
+            let layout = font.wrap_layout_weighted(text, max_width, weight);
             layout.lines.len() <= rows && !layout.split_word && layout.width <= max_width
         })
         .unwrap_or_else(|tightest| {
@@ -307,7 +332,11 @@ impl BitFont {
     /// `text` is no wider than `max_width` native pixels on one line; the
     /// tightest when none is.
     pub fn fit_line(&self, text: &str, max_width: u32) -> Fit {
-        self.first_fit(|font| font.text_width(text) <= max_width)
+        self.fit_line_weighted(text, max_width, TextWeight::Regular)
+    }
+
+    pub(crate) fn fit_line_weighted(&self, text: &str, max_width: u32, weight: TextWeight) -> Fit {
+        self.first_fit(|font| font.text_width_weighted(text, weight) <= max_width)
             .unwrap_or_else(|tightest| {
                 crate::render::text_audit::cut_off(text, max_width);
                 tightest
@@ -352,7 +381,8 @@ impl BitFont {
         if self.cells_only {
             return true;
         }
-        self.fit.get() == Fit::NONE
+        !self.uses_noto()
+            && self.fit.get() == Fit::NONE
             && !self.glyphs.is_empty()
             && text.chars().all(|c| match c {
                 '\t' | '\r' | '\n' | ' ' => true,
@@ -363,10 +393,13 @@ impl BitFont {
             })
     }
 
-    fn shape(&self, text: &str, max_width: u32) -> Arc<ShapedText> {
-        self.engine
-            .borrow_mut()
-            .shape(text, max_width, self.fit.get())
+    fn shape(&self, text: &str, max_width: u32, weight: TextWeight) -> Arc<ShapedText> {
+        self.engine.borrow_mut().shape_weighted(
+            text,
+            max_width,
+            self.fit.get(),
+            weight == TextWeight::Bold,
+        )
     }
 
     /// ComputeTextRect4A59E0: whole-string width, horizontal alignment and
@@ -404,9 +437,37 @@ impl BitFont {
         tint: [f32; 3],
         camera_offset: [f32; 2],
     ) -> Vec<SpriteInstance> {
-        self.emit_text(text, [x, y], scale, depth, camera_offset, false, |_| {
-            Some(tint)
-        })
+        self.build_text_weighted(
+            text,
+            [x, y],
+            scale,
+            depth,
+            tint,
+            camera_offset,
+            TextWeight::Regular,
+        )
+    }
+
+    pub(crate) fn build_text_weighted(
+        &self,
+        text: &str,
+        pen: [f32; 2],
+        scale: f32,
+        depth: f32,
+        tint: [f32; 3],
+        camera_offset: [f32; 2],
+        weight: TextWeight,
+    ) -> Vec<SpriteInstance> {
+        self.emit_text(
+            text,
+            pen,
+            scale,
+            depth,
+            camera_offset,
+            weight,
+            false,
+            |_| Some(tint),
+        )
     }
 
     /// `text` on one line, its pen at `pen` before `camera_offset`:
@@ -421,6 +482,7 @@ impl BitFont {
         scale: f32,
         depth: f32,
         camera_offset: [f32; 2],
+        weight: TextWeight,
         per_unit: bool,
         tint_of: impl Fn(usize) -> Option<[f32; 3]>,
     ) -> Vec<SpriteInstance> {
@@ -458,7 +520,7 @@ impl BitFont {
                 unit += c.len_utf16() as u32;
             }
         }
-        let shaped = self.shape(&line, 0);
+        let shaped = self.shape(&line, 0, weight);
         let mut engine = self.engine.borrow_mut();
         for shaped_line in &shaped.lines {
             engine.emit_line(
@@ -633,6 +695,29 @@ impl BitFont {
         already_consumed: u32,
         reveal: PathAReveal,
     ) -> (Vec<SpriteInstance>, u32) {
+        self.build_text_path_a_weighted(
+            text,
+            [x, y],
+            scale,
+            depth,
+            camera_offset,
+            already_consumed,
+            reveal,
+            TextWeight::Regular,
+        )
+    }
+
+    pub(crate) fn build_text_path_a_weighted(
+        &self,
+        text: &str,
+        pen: [f32; 2],
+        scale: f32,
+        depth: f32,
+        camera_offset: [f32; 2],
+        already_consumed: u32,
+        reveal: PathAReveal,
+        weight: TextWeight,
+    ) -> (Vec<SpriteInstance>, u32) {
         // Each unit's encoded colour, until the reveal cuts the text off.
         let mut unit_rgb: Vec<[u8; 3]> = Vec::with_capacity(text.len());
         let mut consumed = already_consumed;
@@ -648,22 +733,40 @@ impl BitFont {
         }
         // UI tints multiply the encoded texel (`palette_light`), so the
         // encoded COLORREF bytes are the tint.
-        let instances = self.emit_text(text, [x, y], scale, depth, camera_offset, true, |unit| {
-            unit_rgb
-                .get(unit)
-                .map(|rgb| rgb.map(|c| f32::from(c) / 255.0))
-        });
+        let instances = self.emit_text(
+            text,
+            pen,
+            scale,
+            depth,
+            camera_offset,
+            weight,
+            true,
+            |unit| {
+                unit_rgb
+                    .get(unit)
+                    .map(|rgb| rgb.map(|c| f32::from(c) / 255.0))
+            },
+        );
         (instances, consumed)
     }
 
     pub fn wrap_layout(&self, text: &str, max_width: u32) -> WrapLayout {
+        self.wrap_layout_weighted(text, max_width, TextWeight::Regular)
+    }
+
+    pub(crate) fn wrap_layout_weighted(
+        &self,
+        text: &str,
+        max_width: u32,
+        weight: TextWeight,
+    ) -> WrapLayout {
         if text.is_empty() {
             return WrapLayout::default();
         }
         if self.native(text) {
             return self.wrap_layout_native(text, max_width);
         }
-        let shaped = self.shape(text, max_width);
+        let shaped = self.shape(text, max_width, weight);
         let lines: Vec<LineSpan> = shaped
             .lines
             .iter()
@@ -856,8 +959,12 @@ impl BitFont {
     /// dark-strip width and h-center anchor; matches the value
     /// `ComputeTextRect` and `FUN_00434CD0`'s wrap-accumulator use.
     pub fn text_width(&self, text: &str) -> u32 {
+        self.text_width_weighted(text, TextWeight::Regular)
+    }
+
+    pub(crate) fn text_width_weighted(&self, text: &str, weight: TextWeight) -> u32 {
         if !self.native(text) {
-            return self.shape(&single_line(text).0, 0).width().ceil() as u32;
+            return self.shape(&single_line(text).0, 0, weight).width().ceil() as u32;
         }
         self.native_width(text.encode_utf16())
     }

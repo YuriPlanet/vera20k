@@ -354,10 +354,11 @@ pub(super) fn try_commit_pure_steady_foot(
         return None;
     }
     idle_sleep.steady += 1;
-    entities.count_mission_ai_visit_at_slot(actual_slot, stable_id);
-    if advance_stage {
-        entities.tick_native_stage_at_slot(actual_slot, stable_id, binary_frame as i32);
-    }
+    entities.count_visit_and_tick_stage_at_slot(
+        actual_slot,
+        stable_id,
+        advance_stage.then_some(binary_frame as i32),
+    );
     Some(MoveCandidate {
         id: stable_id,
         slot: actual_slot,

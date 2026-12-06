@@ -56,8 +56,13 @@ const MAX_SIDE: u32 = 256;
 /// magnify that level and look blurred.
 const PAGE_LEVELS: u32 = 2;
 
-/// The HD pages' byte budget, about two models a page.
+/// The HD pages' byte budget, about two models a page. Half on a phone or
+/// tablet, whose memory the whole app shares
+/// (`picture_stream::DEFAULT_BUDGET_MB`).
+#[cfg(not(target_os = "android"))]
 const PAGE_BUDGET: u64 = 512 << 20;
+#[cfg(target_os = "android")]
+const PAGE_BUDGET: u64 = 256 << 20;
 
 /// The picture frame of voxel facing `step`: frame 0 points up the screen
 /// and each next one is a step clockwise. Facing step 0 (north) points to

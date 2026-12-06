@@ -117,7 +117,7 @@ impl PictureHdPage {
     /// The browser build's: [`Self::empty`], with a house layer only when
     /// `house`: a page of the picture budget (`sprite_atlas_budget.rs`),
     /// whose frames without house colour go on pages without one.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    #[cfg(picture_budget)]
     pub(crate) fn empty_with(device: &wgpu::Device, side: u32, levels: u32, house: bool) -> Self {
         let texture = |label, format, mip_level_count| {
             device

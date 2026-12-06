@@ -1105,6 +1105,9 @@ impl GameSnapshot {
                 overlay_registry,
             )?;
         }
+        // VERA-only (RFC 0001 6i): a seat whose map an older save lacks
+        // takes it now, before the continuation publishes the saved Dummy.
+        simulation.admit_unmapped_module_seats(rules);
         if let Some(continuation) = self.continuation {
             continuation.restore(&mut simulation)?;
         }

@@ -377,10 +377,13 @@ pub(crate) fn should_retaliate(
         target: Some(TargetKind::Entity(source_id)),
         weapon_index: 0,
     };
+    // The firer's half of the facts, read once for both questions below:
+    // only the weapon changes between them, which it does not read.
+    let firer_part = subject.firer_part();
     // `0x007088A7` GetWeaponDamageValue(-1) > 0 (a healer never retaliates);
     // `0x007088BC` Is_Armed (`BuildingClass::Is_Armed @ 0x00458DB0` answers
     // true for an occupied building).
-    if subject.weapon_damage_value() <= 0
+    if subject.weapon_damage_value_with(&firer_part) <= 0
         || !super::combat_weapon::is_armed(victim, victim_type, entity_store, rules, interner)
     {
         return false;
@@ -400,7 +403,7 @@ pub(crate) fn should_retaliate(
         source_type,
     );
     if matches!(
-        subject.fire_error(false),
+        subject.fire_error_with(&firer_part, false),
         super::fire_error::FireError::Illegal | super::fire_error::FireError::Cant
     ) {
         return false;

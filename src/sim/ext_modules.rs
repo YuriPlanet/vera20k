@@ -2788,6 +2788,9 @@ pub(crate) fn restore_ext_modules(
         .modifiers
         .refresh_all(&mut *entities, &mut *houses);
     // The seats follow the saved claims; their sight maps are in the fog.
+    // A save older than seat sight holds no map for a claimed house: the
+    // end of the load admits it (`Simulation::admit_unmapped_module_seats`),
+    // once the map and the objects are back.
     claims::sync_module_seats(houses, &ext_modules.claims);
     if !ext_modules.slots.is_empty() {
         triggers.set_client_forwarding(true);
