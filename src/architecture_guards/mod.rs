@@ -697,6 +697,9 @@ fn engine_per_client_reads_have_pinned_callers() {
         (
             "observer_houses",
             &[
+                // Launch marks each observer House MultiplayPassive; every peer
+                // holds the same observer list from the room and reads it here.
+                ("sim/scenario_bootstrap/launch_houses.rs", 1),
                 ("sim/scenario_session.rs", 1),
                 ("sim/snapshot/simulation_restore.rs", 1),
                 // `only_ai_play` asks offline whether the match seats an
