@@ -197,6 +197,8 @@ pub(crate) struct RetailOptionsProfile {
     right_click_orders: bool,
     /// `[VERA] LockCursor=`: keep the pointer inside the game window. Off
     /// unless the player turns it on, so a new install leaves the pointer free.
+    /// In the browser the page may make it on for a profile that has not
+    /// chosen (`web::set_lock_cursor_default`, the page's `?lock-cursor=on`).
     lock_cursor: bool,
     /// `[VERA] VeraIcon=`: the window, taskbar and Dock show VERA's artwork
     /// instead of Red Alert 2's red star. Off by default on the desktop, where
@@ -518,7 +520,10 @@ impl Default for RetailOptionsProfile {
             mouse_wheel_zoom: false,
             touch_controls: true,
             right_click_orders: false,
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             lock_cursor: false,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            lock_cursor: crate::web::lock_cursor_default(),
             vera_icon: cfg!(target_os = "android"),
             graphics_api: GraphicsApi::Auto,
             hd_radar: false,

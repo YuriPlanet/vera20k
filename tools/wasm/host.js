@@ -1,4 +1,4 @@
-import init, { fonts_ready, mount_retail, prepare_audio, restore_user_file, set_persistence_callbacks, set_replay_callback, start_game } from './pkg/vera20k.js';
+import init, { fonts_ready, mount_retail, prepare_audio, restore_user_file, set_lock_cursor_default, set_persistence_callbacks, set_replay_callback, start_game } from './pkg/vera20k.js';
 // Only a --threads package exports initThreadPool.
 import * as engine from './pkg/vera20k.js';
 
@@ -159,6 +159,10 @@ try { fullscreen.checked = localStorage.getItem('vera20k-fullscreen') === '1'; }
 fullscreen.addEventListener('change', () => {
     try { localStorage.setItem('vera20k-fullscreen', fullscreen.checked ? '1' : '0'); } catch {}
 });
+
+// `?lock-cursor=on` (a launcher's choice): the Lock Cursor option starts on for a player who has not
+// chosen it, so the pointer is held during a match. A saved choice in the game's Options still wins.
+const lockCursorDefault = /^(on|1|yes|true)$/i.test(new URLSearchParams(location.search).get('lock-cursor') ?? '');
 
 // In full screen the game keeps the keys the browser would otherwise take (Keyboard Lock API,
 // Chrome and Edge). Escape among them: a short press reaches the game's pause menu instead of
@@ -567,6 +571,7 @@ async function launch() {
         await mount_retail(files);
         // The engine began fetching its first fonts when it loaded.
         await fonts_ready();
+        set_lock_cursor_default(lockCursorDefault);
         start_game(canvas, show);
         started = true;
         launcher.classList.add('leaving');
