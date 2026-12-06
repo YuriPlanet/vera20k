@@ -76,8 +76,9 @@ pub(crate) struct FireSubject<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FirerPart {
     ares: bool,
-    npatch: bool,
     refuses_crashing: bool,
+    refuses_shore_trees: bool,
+    refuses_naval_targeting_cells: bool,
     kratos: bool,
     phobos: bool,
     class: FirerClass,
@@ -120,7 +121,8 @@ impl FirerPart {
         firer.temporal = self.temporal_target.map(link);
         FireFacts {
             ares: self.ares,
-            npatch: self.npatch,
+            refuses_shore_trees: self.refuses_shore_trees,
+            refuses_naval_targeting_cells: self.refuses_naval_targeting_cells,
             refuses_crashing: self.refuses_crashing,
             kratos: self.kratos,
             phobos: self.phobos,
@@ -583,7 +585,8 @@ impl<'a> FireSubject<'a> {
         };
         FirerPart {
             ares: self.rules.ares(),
-            npatch: self.rules.npatch_fixes(),
+            refuses_shore_trees: self.rules.refuses_shore_trees_to_submerged(),
+            refuses_naval_targeting_cells: self.rules.refuses_naval_targeting_on_water(),
             refuses_crashing: self.rules.refuses_crashing_techno(),
             kratos: self.rules.kratos(),
             phobos: self.rules.phobos(),

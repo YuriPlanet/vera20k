@@ -317,8 +317,7 @@ fn a_cargo_rider_is_not_bound_to_its_carrier_as_transporter() {
 /// firer refuses a force-attack on open water, which native T41
 /// (`0x006FC7EB..0x006FC868`) admitted; a NavalTargeting=0 firer still fires
 /// at the same water cell.
-#[test]
-fn npatch_naval_targeting_six_refuses_the_water_surface() {
+fn npatch_naval_targeting_six_refuses_the_water_surface_with(npatch: bool, fix: bool) {
     let mut rules = RuleSet::from_ini(&IniFile::from_str(
         "[VehicleTypes]\n0=TANK\n\
          [InfantryTypes]\n0=SQUID\n\
@@ -329,7 +328,8 @@ fn npatch_naval_targeting_six_refuses_the_water_surface() {
          [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
     ))
     .unwrap();
-    rules.set_npatch_for_test(true);
+    rules.set_npatch_for_test(npatch);
+    rules.general.fix_original_bugs = fix;
     let cells = (0..16u16)
         .flat_map(|ry| (0..16u16).map(move |rx| (rx, ry)))
         .map(|(rx, ry)| {
@@ -387,6 +387,17 @@ fn npatch_naval_targeting_six_refuses_the_water_surface() {
     use crate::sim::combat::fire_error::FireError;
     assert_eq!(error(1, "SQUID"), FireError::Illegal, "NavalTargeting=6");
     assert_ne!(error(2, "TANK"), FireError::Illegal, "NavalTargeting=0");
+}
+
+#[test]
+fn npatch_naval_targeting_six_refuses_the_water_surface() {
+    npatch_naval_targeting_six_refuses_the_water_surface_with(true, false);
+}
+
+/// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[test]
+fn fix_original_bugs_naval_targeting_six_refuses_the_water_surface() {
+    npatch_naval_targeting_six_refuses_the_water_surface_with(false, true);
 }
 
 /// NPATCH #2963: a crash-latched aircraft is no firer and no target. Native
@@ -491,8 +502,7 @@ fn fix_original_bugs_a_crashing_firer_or_target_is_illegal() {
 /// NPATCH #2985 (NPExt changelog item 77): a submerged LandTargeting=1 unit
 /// refuses a terrain tree on land. Native T41's land refusal is Cell-only; a
 /// tree is an Object target and its torpedo is AG=yes, so it was admitted.
-#[test]
-fn npatch_a_submerged_unit_refuses_a_shore_tree() {
+fn npatch_a_submerged_unit_refuses_a_shore_tree_with(npatch: bool, fix: bool) {
     let mut rules = RuleSet::from_ini(&IniFile::from_str(
         "[VehicleTypes]\n0=SUB\n\
          [InfantryTypes]\n\
@@ -562,10 +572,22 @@ fn npatch_a_submerged_unit_refuses_a_shore_tree() {
         FireError::Illegal,
         "stock admits the tree force-attack"
     );
-    rules.set_npatch_fixes_for_test(true);
+    rules.set_npatch_fixes_for_test(npatch);
+    rules.general.fix_original_bugs = fix;
     assert_eq!(
         error(&rules, &sim),
         FireError::Illegal,
         "the shore tree is refused under NPatch"
     );
+}
+
+#[test]
+fn npatch_a_submerged_unit_refuses_a_shore_tree() {
+    npatch_a_submerged_unit_refuses_a_shore_tree_with(true, false);
+}
+
+/// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[test]
+fn fix_original_bugs_a_submerged_unit_refuses_a_shore_tree() {
+    npatch_a_submerged_unit_refuses_a_shore_tree_with(false, true);
 }

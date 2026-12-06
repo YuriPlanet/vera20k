@@ -1123,6 +1123,161 @@ impl RuleSet {
         self.npatch_fixes() || (self.fixes_original_bugs() && !self.ares)
     }
 
+    /// Whether a Chronosphere warp chosen before its Chronosphere was held
+    /// (low power, no provider: `IsSuspended`) is refused at the click, as
+    /// NPatch's fix (issue #2936): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively `Fire_SW @ 0x004FAE50`
+    /// launches it through ClickFire's PostClick exemption
+    /// (`0x006CB933..0x006CB95F`) and only then restarts the held
+    /// Chronosphere's countdown (`0x004FAEA6..0x004FAEC1`).
+    #[inline]
+    pub fn refuses_warp_of_held_chronosphere(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether the MCV of a refused yard repack is deleted with the yard, as
+    /// NPatch's fix (issue #2965): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively it stays in limbo,
+    /// unreachable, and its tracking count (`Add_Tracking @ 0x004FF700`)
+    /// feeds ShortGame's BaseUnit sum (`0x004F8E92..0x004F8F77`), so its
+    /// house can never be defeated. The native refund of the sale stays: it
+    /// is the original's own fallback for a refused Put. Ares's forced Put
+    /// with no refund (`1005C5D0`, hook `0x449FF8`) is Ares's alone, since
+    /// it puts the MCV on a cell the original refuses.
+    #[inline]
+    pub fn deletes_refused_repack_unit(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a naval factory's rally point accepts only a water cell, as
+    /// NPatch's fix (issue #2953): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively `SetRallyPoint @
+    /// 0x00443860` resolves the click in the Amphibious zone, so a land cell
+    /// is accepted and the ships beach on their way.
+    #[inline]
+    pub fn refuses_naval_rally_on_land(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a war factory still under construction (`Building+534` is 0)
+    /// holds its finished vehicle, as NPatch's fix (issue #2954): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`].
+    /// Natively `Exit_Object @ 0x00443C60` lets it out into the factory's own
+    /// footprint, where it is stuck.
+    #[inline]
+    pub fn holds_unfinished_war_factory_exit(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a garrison ordered out with no free cell around its building
+    /// stays inside, as NPatch's fix (issue #2967): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively
+    /// the no-exit branch (`0x00458180`) calls `KillOccupants(NULL)`: the
+    /// occupants vanish with no kill record.
+    #[inline]
+    pub fn keeps_garrison_without_exit(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether an ordinary capture of a mind-controlled building ends the
+    /// controller's link, as NPatch's fix (issue #2969): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively
+    /// `TechnoClass::ChangeOwner @ 0x007017A0` clears only `+0x2E0`, so the
+    /// old controller keeps its ring and its control count.
+    #[inline]
+    pub fn capture_dissolves_mind_control(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a captured building stops being others' attack target and
+    /// refuses an ally's fresh C4, as NPatch's fix (issue #2973): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`].
+    /// Natively ChangeOwner resets only the captured object's own orders
+    /// (`0x00448CEF`), so a Tanya keeps attacking a building her house now
+    /// owns or shares with an ally.
+    #[inline]
+    pub fn capture_clears_stale_targets(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a built Psychic Sensor stamps its detection circles and its
+    /// removal takes back exactly those, as NPatch's fix (issue #2972):
+    /// under NPatch's fixes, or under [`Self::fixes_original_bugs`] where
+    /// the game does not take Ares's form ([`Self::ares_form`]). Natively
+    /// `AddSensorArrayAt @ 0x00455820` refuses the Construction mission the
+    /// build still holds, so nothing is stamped, while removal re-reads the
+    /// owner and radius and takes away what was never added. Ares's form
+    /// counts `SensorArray=` activations instead
+    /// (`BuildingClass_SensorArrayActivate`, hook `0x455828`), which such a
+    /// game keeps; there `DetectDisguise=` keeps the native path, so its
+    /// half of the bug stays.
+    #[inline]
+    pub fn stamps_built_sensor_array(&self) -> bool {
+        self.npatch_fixes() || (self.fixes_original_bugs() && !self.reads_ares_way)
+    }
+
+    /// Whether Secret Labs draw their technologies without repeats and keep
+    /// granting when they outnumber them, as NPatch's fix (issue #2933): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`].
+    /// Natively `0x0068C112..0x0068C1B5` indexes the original arrays by the
+    /// drawn position, so labs repeat a technology, and more labs than
+    /// technologies grant nothing.
+    #[inline]
+    pub fn draws_secret_lab_types_fairly(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether the Guard key's harvester arm asks that the issuing house
+    /// controls the harvester, as NPatch's fix (issue #2955): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`].
+    /// Natively `0x00730D60`'s harvester arm has no owner test, so a foreign
+    /// harvester in the selection is put on Area Guard and stalls.
+    #[inline]
+    pub fn guard_key_asks_miner_owner(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a Psychic Dominator strike books its kills to the Dominator's
+    /// owner, as NPatch's fix (issue #2938): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively it passes
+    /// the Lightning Storm's house slot (`0x00A9FACC`), empty without a
+    /// storm, so its kills reach no score.
+    #[inline]
+    pub fn books_dominator_kills_to_owner(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a `NavalTargeting=6` firer (a dog, a Terror or Chaos Drone)
+    /// refuses a water or beach cell, as NPatch's fix (issue #2961): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`].
+    /// Natively GetFireError's T41 (`0x006FC7EB..0x006FC868`) reads only
+    /// `LandTargeting=`, so it force-fires at water.
+    #[inline]
+    pub fn refuses_naval_targeting_on_water(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a `LandTargeting=1` firer refuses a tree standing on land, as
+    /// NPatch's fix (issue #2985): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively T41 reads the land
+    /// type only for a cell target, so a submarine or dolphin force-fires
+    /// at shore trees.
+    #[inline]
+    pub fn refuses_shore_trees_to_submerged(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a parasite whose aircraft host dies in the air is let go at
+    /// the host's air coordinate and crashes, as NPatch's fix (issue #2957): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`].
+    /// Natively `CanPlaceAtVictim` refuses an airborne victim (`0x0062AB52`)
+    /// and `GetReleaseCoords` (`0x0062AC30`) drops the parasite onto the
+    /// ground cell below.
+    #[inline]
+    pub fn keeps_air_parasite_eject_aloft(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
     /// Test hook for chains whose fixture INI is a captured corpus: turn the
     /// per-game switch on after loading. `npatch_switch_tests` covers the
     /// data reading itself.
@@ -1137,6 +1292,14 @@ impl RuleSet {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_ares_for_test(&mut self, ares: bool) {
         self.ares = ares;
+    }
+
+    /// Test hook for whether the game takes Ares's form
+    /// ([`Self::ares_form`]), so a fixture can check that a fix Ares makes in
+    /// its form keeps it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_ares_form_for_test(&mut self, form: bool) {
+        self.reads_ares_way = form;
     }
 
     /// Test hook for the master switch alone, so a fixture can compare games

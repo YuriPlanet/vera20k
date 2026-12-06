@@ -1144,7 +1144,7 @@ fn npatch_air_eject(
     victim: u64,
     rules: &RuleSet,
 ) -> bool {
-    rules.npatch_fixes()
+    rules.keeps_air_parasite_eject_aloft()
         && entities.get(victim).is_some_and(|victim| {
             crate::sim::movement::air_movement::is_high_flying(
                 victim,

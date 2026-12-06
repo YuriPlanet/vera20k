@@ -744,7 +744,7 @@ impl Simulation {
         // and count. `mind_control` marks the release's own transfer.
         if !mind_control
             && category == EntityCategory::Structure
-            && rules.npatch_fixes()
+            && rules.capture_dissolves_mind_control()
             && let Some(controller) = entity.seldom.mind_control.controller()
         {
             self.free_unit(controller, stable_id, rules, registry, effects);
@@ -1553,7 +1553,10 @@ impl Simulation {
             // NPATCH (#2969): an ordinary capture also drops the +2CC house
             // controller; a mind-control release (mind_control) keeps the
             // native write order for its own links.
-            if !mind_control && category == EntityCategory::Structure && rules.npatch_fixes() {
+            if !mind_control
+                && category == EntityCategory::Structure
+                && rules.capture_dissolves_mind_control()
+            {
                 entity.seldom.mind_control.clear_house_controller();
             }
         }
@@ -2097,7 +2100,7 @@ impl Simulation {
         // everyone's current attack target. Native only resets the captured
         // object's own orders, so a Tanya or Boris keeps walking its stale
         // Target into a building its house now owns.
-        if rules.npatch_fixes() {
+        if rules.capture_clears_stale_targets() {
             let attackers: Vec<u64> = self
                 .live_object_order_snapshot()
                 .into_iter()

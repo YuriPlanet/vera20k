@@ -4681,8 +4681,10 @@ impl Simulation {
             // (`0x004FF700`) feeds ShortGame's BaseUnit sum, so the defeat
             // gate (`HouseClass::Update` `0x004F8E92..0x004F8F77`) keeps the
             // empty house alive forever. Delete the phantom with the
-            // building. Native retains the limbo identity.
-            if rules.npatch_fixes() {
+            // building. Native retains the limbo identity. Fix Original
+            // Gameplay Bugs plays this half only: Ares's forced Put and lost
+            // refund above stay Ares's own (docs/en/original-bug-fixes.md).
+            if rules.deletes_refused_repack_unit() {
                 self.uninit_with_context(
                     new_sid,
                     super::UninitContext::new(rules).with_effects(frame_effects),

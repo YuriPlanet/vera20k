@@ -638,10 +638,13 @@ fn ares_a_cloaking_host_keeps_its_drone() {
 /// NPatch NPExt item 26 (#2957): a drone whose aircraft host is killed in
 /// flight releases at the host's air coordinate and crashes there; stock
 /// snaps it to the ground cell under the kill.
-#[test]
-fn npatch_a_drone_ejected_in_flight_stays_at_the_air_position_and_crashes() {
+fn npatch_a_drone_ejected_in_flight_stays_at_the_air_position_and_crashes_with(
+    npatch: bool,
+    fix: bool,
+) {
     let mut rules = rules();
-    rules.set_npatch_fixes_for_test(true);
+    rules.set_npatch_fixes_for_test(npatch);
+    rules.general.fix_original_bugs = fix;
     let mut arena = Arena::new(&rules);
     let drone = arena.spawn(&rules, "DRON", "Russians", (10, 10));
     // The fixture has no AircraftTypes entry: a flier reclassified as an
@@ -705,6 +708,17 @@ fn npatch_a_drone_ejected_in_flight_stays_at_the_air_position_and_crashes() {
     assert_eq!(arena.cell(drone), (20, 20), "at the victim's cell");
     let z = crate::sim::movement::ground_pose::position_world_coord(&released.position).z;
     assert!(z > 1000, "kept the victim's air height, got Z {z}");
+}
+
+#[test]
+fn npatch_a_drone_ejected_in_flight_stays_at_the_air_position_and_crashes() {
+    npatch_a_drone_ejected_in_flight_stays_at_the_air_position_and_crashes_with(true, false);
+}
+
+/// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[test]
+fn fix_original_bugs_a_drone_ejected_in_flight_stays_at_the_air_position_and_crashes() {
+    npatch_a_drone_ejected_in_flight_stays_at_the_air_position_and_crashes_with(false, true);
 }
 
 #[test]

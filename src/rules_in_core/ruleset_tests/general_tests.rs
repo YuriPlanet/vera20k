@@ -665,6 +665,19 @@ fn fix_original_bugs_turns_on_npatch_ports() {
         ("#2962", RuleSet::releases_lift_without_beam),
         ("#2956", RuleSet::lifts_magnetron_victim_unpowered),
         ("#2950", RuleSet::spares_dead_infantry_from_radiation),
+        ("#2936", RuleSet::refuses_warp_of_held_chronosphere),
+        ("#2965", RuleSet::deletes_refused_repack_unit),
+        ("#2953", RuleSet::refuses_naval_rally_on_land),
+        ("#2954", RuleSet::holds_unfinished_war_factory_exit),
+        ("#2967", RuleSet::keeps_garrison_without_exit),
+        ("#2969", RuleSet::capture_dissolves_mind_control),
+        ("#2973", RuleSet::capture_clears_stale_targets),
+        ("#2933", RuleSet::draws_secret_lab_types_fairly),
+        ("#2955", RuleSet::guard_key_asks_miner_owner),
+        ("#2938", RuleSet::books_dominator_kills_to_owner),
+        ("#2961", RuleSet::refuses_naval_targeting_on_water),
+        ("#2985", RuleSet::refuses_shore_trees_to_submerged),
+        ("#2957", RuleSet::keeps_air_parasite_eject_aloft),
     ];
     let unless_ares: &[(&str, Predicate)] = &[
         ("#2986", RuleSet::bounds_magnetic_wave_tracking),
@@ -694,6 +707,17 @@ fn fix_original_bugs_turns_on_npatch_ports() {
                         predicate(&rules),
                         npatch || (fix && !ares),
                         "{issue} {npatch} {fix} {ares}"
+                    );
+                }
+                // #2972 asks the Ares form, which a game Ares turned on by
+                // its keys may not take.
+                for form in [false, true] {
+                    let mut rules = rules.clone();
+                    rules.set_ares_form_for_test(form);
+                    assert_eq!(
+                        rules.stamps_built_sensor_array(),
+                        npatch || (fix && !form),
+                        "#2972 {npatch} {fix} {ares} {form}"
                     );
                 }
             }
