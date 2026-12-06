@@ -448,8 +448,11 @@ pub(crate) fn observe_pass(
                 frame,
             ) == Some(NetworkRecoveryStatus::Reconnecting);
             let delivery = live.delivery_counters().unwrap_or_default();
+            // Use the match's active game speed ceiling (`match_speed`), not
+            // transient relay lag-throttled `pace_fps`.
             let game_speed = live
-                .relay_frames_per_second()
+                .match_speed()
+                .map(|status| status.frames_per_second)
                 .or_else(|| {
                     runtime
                         .simulation
@@ -458,22 +461,30 @@ pub(crate) fn observe_pass(
                         .map(|timing| timing.frames_per_second())
                 })
                 .filter(|&speed| (1..=240).contains(&speed));
-            let desync_parts = (needs_desync && delivery.desync_frame.is_some())
-                .then(|| desync_parts_for(&runtime.simulation));
             (
                 live.relay_head_frame().unwrap_or(0).saturating_sub(frame),
                 live.relay_slowed(),
                 delivery,
                 reconnecting,
                 game_speed,
-                desync_parts,
             )
+        });
+    // Capture `desync_hash` only from the full `home_runtime()`, never a
+    // stripped `presentation_copy` while the sim worker holds the world.
+    let desync_parts = sample
+        .as_ref()
+        .filter(|(_, _, delivery, _, _)| needs_desync && delivery.desync_frame.is_some())
+        .and_then(|_| {
+            match_state
+                .sim_runtime
+                .home_runtime()
+                .map(|runtime| desync_parts_for(&runtime.simulation))
         });
     let pacing = platform.frame_pacer.online_pacing_status();
     let deferrals = platform.frame_pacer.total_render_deferrals();
     let focused = platform.focus.window_active();
     let stats = &mut match_state.network_quality;
-    let Some((backlog, slowed, delivery, reconnecting, game_speed, desync_parts)) = sample else {
+    let Some((backlog, slowed, delivery, reconnecting, game_speed)) = sample else {
         stats.last_pass = None;
         return;
     };
@@ -542,7 +553,8 @@ pub(crate) fn capture_pending_desync(
         return;
     };
     let speed = live
-        .relay_frames_per_second()
+        .match_speed()
+        .map(|status| status.frames_per_second)
         .or_else(|| {
             match_state
                 .sim_runtime
@@ -555,7 +567,7 @@ pub(crate) fn capture_pending_desync(
         .then(|| {
             match_state
                 .sim_runtime
-                .runtime()
+                .home_runtime()
                 .map(|runtime| desync_parts_for(&runtime.simulation))
         })
         .flatten();
@@ -753,6 +765,27 @@ mod tests {
             tag.bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
         );
+    }
+
+    /// `desync_parts_for` stays within the lobby's 64-entry cap and emits only
+    /// valid `reportName` keys alongside `barrier_frame` and `world`.
+    #[test]
+    fn desync_parts_for_emits_valid_lobby_keys_within_cap() {
+        let sim = crate::sim::world::Simulation::new();
+        let parts = desync_parts_for(&sim);
+        assert!(parts.len() <= 64);
+        assert_eq!(parts[0].0, "barrier_frame");
+        assert_eq!(parts[1].0, "world");
+        let mut unique = std::collections::BTreeSet::new();
+        for &(key, _) in &parts {
+            assert!(!key.is_empty() && key.len() <= 32, "invalid key length: {key}");
+            assert!(
+                key.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
+                "invalid key char: {key}"
+            );
+            assert!(unique.insert(key), "duplicate key: {key}");
+        }
     }
 
     /// The relay hop's report reads the uplink's time by state, and the gap
