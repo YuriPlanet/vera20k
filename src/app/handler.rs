@@ -2608,6 +2608,38 @@ impl ApplicationHandler for App {
     #[cfg(not(target_os = "android"))]
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, (): ()) {}
 
+    /// The mouse's own motion, for a Drag pan that holds the pointer still on
+    /// macOS (`input::camera::drag_holds_pointer`). It is not a window event
+    /// and waits for no tick: it only adds to the drag's travel, which the
+    /// next pass takes.
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        #[cfg(target_os = "macos")]
+        if let winit::event::DeviceEvent::MouseMotion { delta } = event
+            && self.shell_capture.is_none()
+            && self.hidden_run.is_none()
+            && let Some(state) = self.state.as_mut()
+        {
+            // Points, as AppKit reports them; the pan measures window pixels.
+            let scale = state.platform.window.scale_factor();
+            let delta = ((delta.0 * scale) as f32, (delta.1 * scale) as f32);
+            if state
+                .match_state
+                .input
+                .tactical_mouse
+                .note_pointer_motion(delta)
+            {
+                state.platform.redraw_gate.note_pointer_motion();
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = event;
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.pending_initialization.is_some() {
             return;
@@ -3835,6 +3867,14 @@ impl ApplicationHandler for App {
             // Windows key, so re-assert the player's choice every frame while
             // the window is focused. Presentation-only, never part of the sim.
             state.platform.reassert_cursor_confinement();
+            // A Drag pan holds the pointer still on macOS; whatever ended the
+            // drag, the pointer is free again this frame.
+            let hold = crate::app::input::camera::drag_holds_pointer(
+                &state.frontend.screen,
+                &state.match_state,
+                &state.settings,
+            );
+            state.platform.hold_pointer_for_drag(hold);
             // Captures keep their sealed input; they never ask for an IME.
             // The browser's composed text waits with the window events a
             // tick on the simulation worker holds, so it cannot overtake a
@@ -4379,6 +4419,8 @@ impl ApplicationHandler for App {
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(state) = self.state.as_mut() {
+            // Before any closing dialog: a Drag pan's hold lets the pointer go.
+            state.platform.hold_pointer_for_drag(false);
             let _ = crate::app::match_runtime::sim_tick::flush_replay_log(state);
             state.maps.stop_pictures_for_exit();
             crate::app::mods::left(&mut state.frontend);

@@ -1127,11 +1127,16 @@ pub(crate) struct TacticalMouseState {
     right_pan_engaged: bool,
     /// Where the Drag methods measure the OS pointer's travel from, in window
     /// pixels: the pointer at the right press, then the point they put it
-    /// back on. `None` for a press no pointer made (a touch).
+    /// back on. `None` for a press no pointer made (a touch). Where the
+    /// window holds the pointer still instead ([`held_drag_pan_pass`]), it
+    /// only says a pointer made the press.
     pub(crate) right_anchor_window: Option<(f32, f32)>,
     /// The Drag methods' view movement owed and not yet made, in the pan's
     /// window pixels: the part pixel a pass leaves for the next.
     right_drag_owed: (f64, f64),
+    /// The mouse's own motion since the last Drag pass, in window pixels,
+    /// gathered from the right press ([`Self::note_pointer_motion`]).
+    pointer_motion: (f32, f32),
     /// The window refused to move the pointer during this drag, which glides
     /// from then on. The next press tries again.
     pointer_warp_refused: bool,
@@ -1271,6 +1276,7 @@ impl TacticalMouseState {
         self.right_anchor = cursor;
         self.right_anchor_window = pointer;
         self.right_drag_owed = (0.0, 0.0);
+        self.pointer_motion = (0.0, 0.0);
         self.pointer_warp_refused = false;
         self.right_threshold_crossed = false;
         self.right_pan_engaged = false;
@@ -1283,6 +1289,7 @@ impl TacticalMouseState {
         self.right_threshold_crossed = false;
         self.right_pan_engaged = false;
         self.right_drag_owed = (0.0, 0.0);
+        self.pointer_motion = (0.0, 0.0);
     }
 
     /// Scroll::Cancel_Mouse6938C0 releases only capture. The physical
@@ -1352,6 +1359,24 @@ impl TacticalMouseState {
         scroll != RightDragScroll::Glide
             && self.right_anchor_window.is_some()
             && !self.pointer_warp_refused
+    }
+
+    /// The engaged right drag pans by pointer travel this pass.
+    fn pans_by_travel(&self, scroll: RightDragScroll) -> bool {
+        self.right_pan_active() && self.drags_by_travel(scroll)
+    }
+
+    /// The mouse moved `delta` window pixels, as the window reports it apart
+    /// from the pointer, which a held pointer does not follow. A right drag a
+    /// pointer made gathers it for [`held_drag_pan_pass`]; true when this one
+    /// did.
+    pub(crate) fn note_pointer_motion(&mut self, delta: (f32, f32)) -> bool {
+        let gathers = self.right_drag_owns_frame() && self.right_anchor_window.is_some();
+        if gathers {
+            self.pointer_motion.0 += delta.0;
+            self.pointer_motion.1 += delta.1;
+        }
+        gathers
     }
 
     /// Add the pointer's `travel` since it was last put back, in window
@@ -1532,29 +1557,23 @@ fn drag_pointer_home(anchor: (f32, f32), window: (f32, f32)) -> (f32, f32) {
 /// one. VERA does it each pass that may scroll and moves by that pass's travel
 /// at once, outside the 16 ms scroll clock: the view keeps up with the hand at
 /// any picture rate, the drawn cursor stays on the press point, and the view
-/// stops in the pass the hand does.
-///
-/// Only a pointer event since the last put-back means the hand moved; then
-/// `pointer_now` says where the pointer is, if the platform can read it
-/// outside the event stream. macOS can deliver an event made before a
-/// put-back after it, which would count that travel twice. `move_pointer`
-/// moves the OS pointer to a window point.
+/// stops in the pass the hand does. Only a pointer event since the last
+/// put-back means the hand moved. `move_pointer` moves the OS pointer to a
+/// window point.
 fn drag_pan_pass<E: std::fmt::Display>(
     input: &mut MatchInputState,
     scroll: RightDragScroll,
     window: (f32, f32),
     resolution_scale: f32,
     scroll_rate: u32,
-    pointer_now: impl FnOnce() -> Option<(f32, f32)>,
     move_pointer: impl FnOnce((f32, f32)) -> Result<(), E>,
 ) -> Option<(f32, f32)> {
     let mouse = &input.tactical_mouse;
-    if !mouse.right_pan_active() || !mouse.drags_by_travel(scroll) {
+    if !mouse.pans_by_travel(scroll) {
         return None;
     }
     let anchor = mouse.right_anchor_window?;
-    if let Some(event) = input.pointer_in_window().filter(|&at| at != anchor) {
-        let pointer = pointer_now().unwrap_or(event);
+    if let Some(pointer) = input.pointer_in_window().filter(|&at| at != anchor) {
         let home = drag_pointer_home(anchor, window);
         if pointer != home
             && let Err(err) = move_pointer(home)
@@ -1584,7 +1603,49 @@ fn drag_pan_pass<E: std::fmt::Display>(
     Some((dx / input.zoom_level, dy / input.zoom_level))
 }
 
-/// [`drag_pan_pass`] on the game window. Locked input pans nothing.
+/// One pass of a Drag pan on a window that holds the pointer still while the
+/// pan runs ([`drag_holds_pointer`]), as a request in world pixels: move by
+/// the mouse's own motion since the last pass
+/// ([`TacticalMouseState::note_pointer_motion`]), the travel
+/// [`drag_pan_pass`] measures, and put nothing back. The pointer and the drawn
+/// cursor stay where the hold caught them, a few pixels past the press. `None`
+/// when the pass pans the stock way: Glide is chosen, or a touch made the
+/// press.
+///
+/// macOS draws the game's cursor itself and moves it with the hand between
+/// passes, so a put-back each pass would make the cursor run ahead of the view
+/// and snap back many times a second.
+fn held_drag_pan_pass(
+    input: &mut MatchInputState,
+    scroll: RightDragScroll,
+    resolution_scale: f32,
+    scroll_rate: u32,
+) -> Option<(f32, f32)> {
+    let mouse = &mut input.tactical_mouse;
+    if !mouse.pans_by_travel(scroll) {
+        return None;
+    }
+    let travel = std::mem::take(&mut mouse.pointer_motion);
+    mouse.add_drag_travel(
+        travel,
+        resolution_scale,
+        scroll == RightDragScroll::DragInverted,
+        scroll_rate,
+    );
+    let (dx, dy) = mouse.take_drag_movement();
+    Some((dx / input.zoom_level, dy / input.zoom_level))
+}
+
+/// Whether the window holds the pointer still while a Drag pan runs and
+/// reports the mouse's own motion ([`held_drag_pan_pass`]), instead of the pan
+/// putting the pointer back each pass: macOS. Windows and X11 keep gamemd's
+/// put-back ([`drag_pan_pass`]): the motion they report apart from the pointer
+/// is the device's raw motion, without the pointer speed the player set, and
+/// X11 cannot hold the pointer in winit 0.30.
+const POINTER_HELD_FOR_DRAG: bool = cfg!(target_os = "macos");
+
+/// This pass's Drag pan on the game window ([`held_drag_pan_pass`] or
+/// [`drag_pan_pass`]). Locked input pans nothing.
 fn drag_pan(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -1599,14 +1660,22 @@ fn drag_pan(
         .tactical_zoom(screen)
         .map_or(1.0, |zoom| zoom.scale());
     let scroll_rate = match_state.match_presentation.in_game_options.scroll_rate;
+    let scroll = settings.right_drag_scroll();
+    if POINTER_HELD_FOR_DRAG {
+        return held_drag_pan_pass(
+            &mut match_state.input,
+            scroll,
+            resolution_scale,
+            scroll_rate,
+        );
+    }
     let size = platform.window.inner_size();
     drag_pan_pass(
         &mut match_state.input,
-        settings.right_drag_scroll(),
+        scroll,
         (size.width as f32, size.height as f32),
         resolution_scale,
         scroll_rate,
-        || live_pointer(platform),
         |(x, y)| {
             let target = winit::dpi::PhysicalPosition::new(f64::from(x), f64::from(y));
             platform.window.set_cursor_position(target)
@@ -1614,20 +1683,24 @@ fn drag_pan(
     )
 }
 
-/// The OS pointer now, in window pixels, where the platform can read it
-/// outside the event stream: macOS.
-fn live_pointer(platform: &PlatformState) -> Option<(f32, f32)> {
-    #[cfg(target_os = "macos")]
-    {
-        let pointer = super::mac_pointer::pointer_in_view(&platform.window)?;
-        let scale = platform.window.scale_factor();
-        Some(((pointer.x * scale) as f32, (pointer.y * scale) as f32))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = platform;
-        None
-    }
+/// Whether a Drag pan holds the OS pointer still this frame
+/// ([`held_drag_pan_pass`]): an engaged right drag a pointer made pans with a
+/// Drag method, in a match whose input is free, on a window that holds the
+/// pointer for it ([`POINTER_HELD_FOR_DRAG`]).
+/// `PlatformState::hold_pointer_for_drag` follows it every frame, so the
+/// pointer is free again the frame the drag ends, however it ends.
+pub(crate) fn drag_holds_pointer(
+    screen: &GameScreen,
+    match_state: &MatchState,
+    settings: &RetailOptionsProfile,
+) -> bool {
+    POINTER_HELD_FOR_DRAG
+        && *screen == GameScreen::InGame
+        && !scroll_input_locked(match_state)
+        && match_state
+            .input
+            .tactical_mouse
+            .pans_by_travel(settings.right_drag_scroll())
 }
 
 /// One admitted input poll of the right-drag owner: 0x692F30 -> 0x693440. It
@@ -1776,7 +1849,7 @@ pub(crate) fn scrolling(input: &crate::app::input::state::MatchInputState) -> bo
 /// committing the view: Main_Tick's input poll (0x55D8AB) writes the right-drag
 /// latch when `input_poll` says this pass is one, then the mouse's step of each
 /// radar-timer unit in `steps` counts by its share; a Drag pan
-/// ([`drag_pan_pass`]) moves by the pass's travel instead. `None` means no
+/// ([`drag_pan`]) moves by the pass's travel instead. `None` means no
 /// step was owed.
 pub(crate) fn sample_mouse_scroll(
     platform: &PlatformState,
@@ -3583,22 +3656,13 @@ mod tests {
     fn drag_pass(
         input: &mut MatchInputState,
         scroll: RightDragScroll,
-        live: Option<(f32, f32)>,
         resolution_scale: f32,
         moves: &mut Vec<(f32, f32)>,
     ) -> Option<(f32, f32)> {
-        drag_pan_pass(
-            input,
-            scroll,
-            DRAG_WINDOW,
-            resolution_scale,
-            3,
-            || live,
-            |to| {
-                moves.push(to);
-                Ok::<(), &str>(())
-            },
-        )
+        drag_pan_pass(input, scroll, DRAG_WINDOW, resolution_scale, 3, |to| {
+            moves.push(to);
+            Ok::<(), &str>(())
+        })
     }
 
     /// A right press with the pointer at window point `at`, its pan engaged.
@@ -3629,7 +3693,7 @@ mod tests {
         input.tactical_mouse.begin_right_drag(press, pointer);
         input.set_cursor_from_window((210.0, 150.0), None, false);
         assert_eq!(
-            drag_pass(&mut input, Drag, None, 1.0, &mut moves),
+            drag_pass(&mut input, Drag, 1.0, &mut moves),
             None,
             "nothing before the pan engages"
         );
@@ -3639,7 +3703,7 @@ mod tests {
                 .poll_right_drag(input.cursor_position(), (4, 4), false, 1.0);
         assert_eq!(poll, RightDragPoll::Pan);
         assert_eq!(
-            drag_pass(&mut input, Drag, None, 1.0, &mut moves),
+            drag_pass(&mut input, Drag, 1.0, &mut moves),
             Some((30.0, 0.0)),
             "the crossing travel moves at once"
         );
@@ -3647,22 +3711,17 @@ mod tests {
         assert_eq!(input.cursor_position(), (200.0, 150.0));
         assert_eq!(input.pointer_in_window(), Some((200.0, 150.0)));
 
-        let at_rest = drag_pass(&mut input, Drag, Some((200.0, 150.0)), 1.0, &mut moves);
+        let at_rest = drag_pass(&mut input, Drag, 1.0, &mut moves);
         assert_eq!(at_rest, Some((0.0, 0.0)));
-        // An event made before the put-back and delivered after it: the live
-        // pointer is on the press point, so that travel does not count twice.
-        input.set_cursor_from_window((210.0, 150.0), None, false);
-        let stale = drag_pass(&mut input, Drag, Some((200.0, 150.0)), 1.0, &mut moves);
-        assert_eq!(stale, Some((0.0, 0.0)));
-        assert_eq!(input.cursor_position(), (200.0, 150.0));
         assert_eq!(moves.len(), 1, "a pointer on the press point stays");
-        // The live pointer has the motion no event has reported yet.
-        input.set_cursor_from_window((202.0, 150.0), None, false);
-        let live = drag_pass(&mut input, Drag, Some((204.0, 149.0)), 1.0, &mut moves);
-        assert_eq!(live, Some((12.0, -3.0)));
+        input.set_cursor_from_window((204.0, 149.0), None, false);
+        assert_eq!(
+            drag_pass(&mut input, Drag, 1.0, &mut moves),
+            Some((12.0, -3.0))
+        );
         input.set_cursor_from_window((195.0, 150.0), None, false);
         assert_eq!(
-            drag_pass(&mut input, DragInverted, None, 1.0, &mut moves),
+            drag_pass(&mut input, DragInverted, 1.0, &mut moves),
             Some((15.0, 0.0))
         );
 
@@ -3671,16 +3730,16 @@ mod tests {
         // and a release drops only a part pixel.
         input.set_cursor_from_window((203.0, 150.0), None, false);
         assert_eq!(
-            drag_pass(&mut input, Drag, None, 2.0, &mut moves),
+            drag_pass(&mut input, Drag, 2.0, &mut moves),
             Some((4.0, 0.0))
         );
         input.set_cursor_from_window((201.0, 150.0), None, false);
         assert_eq!(
-            drag_pass(&mut input, Drag, None, 2.0, &mut moves),
+            drag_pass(&mut input, Drag, 2.0, &mut moves),
             Some((2.0, 0.0))
         );
         assert_eq!(input.tactical_mouse.end_right_press(), Some(false));
-        assert_eq!(drag_pass(&mut input, Drag, None, 1.0, &mut moves), None);
+        assert_eq!(drag_pass(&mut input, Drag, 1.0, &mut moves), None);
     }
 
     /// The pointer goes back to a whole window pixel at least ten inside the
@@ -3694,7 +3753,7 @@ mod tests {
         let mut moves = Vec::new();
         let mut input = engaged_drag((0.0, 150.0));
         assert_eq!(
-            drag_pass(&mut input, Drag, None, 1.0, &mut moves),
+            drag_pass(&mut input, Drag, 1.0, &mut moves),
             Some((0.0, 0.0))
         );
         assert!(moves.is_empty(), "a still hand leaves the pointer alone");
@@ -3702,7 +3761,7 @@ mod tests {
         // to the press point.
         input.set_cursor_from_window((0.0, 153.0), None, false);
         assert_eq!(
-            drag_pass(&mut input, Drag, None, 1.0, &mut moves),
+            drag_pass(&mut input, Drag, 1.0, &mut moves),
             Some((0.0, 9.0))
         );
         assert_eq!(moves, [(10.0, 150.0)]);
@@ -3710,17 +3769,17 @@ mod tests {
         // Outward from there, and still at rest.
         input.set_cursor_from_window((4.0, 150.0), None, false);
         assert_eq!(
-            drag_pass(&mut input, Drag, None, 1.0, &mut moves),
+            drag_pass(&mut input, Drag, 1.0, &mut moves),
             Some((-18.0, 0.0))
         );
         assert_eq!(
-            drag_pass(&mut input, Drag, None, 1.0, &mut moves),
+            drag_pass(&mut input, Drag, 1.0, &mut moves),
             Some((0.0, 0.0))
         );
         let mut input = engaged_drag((799.0, 599.0));
         input.set_cursor_from_window((799.0, 598.0), None, false);
         assert_eq!(
-            drag_pass(&mut input, Drag, None, 1.0, &mut moves),
+            drag_pass(&mut input, Drag, 1.0, &mut moves),
             Some((0.0, -3.0))
         );
         assert_eq!(moves.last(), Some(&(789.0, 589.0)));
@@ -3731,18 +3790,18 @@ mod tests {
         let mut input = engaged_drag((200.6, 150.4));
         input.set_cursor_from_window((203.6, 150.4), None, false);
         assert_eq!(
-            drag_pass(&mut input, Drag, None, 1.0, &mut moves),
+            drag_pass(&mut input, Drag, 1.0, &mut moves),
             Some((9.0, 0.0))
         );
         assert_eq!(moves.last(), Some(&(200.0, 150.0)));
         input.set_cursor_from_window((200.0, 150.0), None, false);
         assert_eq!(
-            drag_pass(&mut input, Drag, None, 1.0, &mut moves),
+            drag_pass(&mut input, Drag, 1.0, &mut moves),
             Some((0.0, 0.0))
         );
         input.set_cursor_from_window((199.0, 150.0), None, false);
         assert_eq!(
-            drag_pass(&mut input, Drag, None, 1.0, &mut moves),
+            drag_pass(&mut input, Drag, 1.0, &mut moves),
             Some((-3.0, 0.0))
         );
     }
@@ -3756,16 +3815,8 @@ mod tests {
         let pass = |input: &mut MatchInputState, to: (f32, f32)| {
             input.set_cursor_from_window(to, None, false);
             let ok = |_: (f32, f32)| Ok::<(), &str>(());
-            drag_pan_pass(
-                input,
-                RightDragScroll::Drag,
-                DRAG_WINDOW,
-                1.0,
-                4,
-                || None,
-                ok,
-            )
-            .expect("a Drag pass")
+            drag_pan_pass(input, RightDragScroll::Drag, DRAG_WINDOW, 1.0, 4, ok)
+                .expect("a Drag pass")
         };
         let mut moved = (0.0, 0.0);
         for _ in 0..5 {
@@ -3787,11 +3838,11 @@ mod tests {
         let mut input = engaged_drag((200.0, 150.0));
         input.set_cursor_from_window((205.0, 150.0), None, false);
         assert!(input.tactical_mouse.drags_by_travel(DragInverted));
-        assert_eq!(drag_pass(&mut input, Glide, None, 1.0, &mut moves), None);
+        assert_eq!(drag_pass(&mut input, Glide, 1.0, &mut moves), None);
         input.tactical_mouse.begin_right_drag((200.0, 150.0), None);
         input.tactical_mouse.right_threshold_crossed = true;
         input.tactical_mouse.right_pan_engaged = true;
-        let touch = drag_pass(&mut input, Drag, None, 1.0, &mut moves);
+        let touch = drag_pass(&mut input, Drag, 1.0, &mut moves);
         assert_eq!(touch, None, "a touch's press has no pointer");
         assert!(moves.is_empty());
 
@@ -3799,7 +3850,7 @@ mod tests {
         input.set_cursor_from_window((205.0, 150.0), None, false);
         let refuse = |_: (f32, f32)| Err::<(), &str>("refused");
         assert_eq!(
-            drag_pan_pass(&mut input, Drag, DRAG_WINDOW, 1.0, 3, || None, refuse),
+            drag_pan_pass(&mut input, Drag, DRAG_WINDOW, 1.0, 3, refuse),
             None
         );
         assert_eq!(
@@ -3807,7 +3858,7 @@ mod tests {
             (205.0, 150.0),
             "the stock pan reads the offset"
         );
-        assert_eq!(drag_pass(&mut input, Drag, None, 1.0, &mut moves), None);
+        assert_eq!(drag_pass(&mut input, Drag, 1.0, &mut moves), None);
         assert!(moves.is_empty(), "no second try this drag");
         input.tactical_mouse.reset_for_new_view();
         input.tactical_mouse.reset_on_focus_loss();
@@ -3819,6 +3870,110 @@ mod tests {
             input.tactical_mouse.drags_by_travel(Drag),
             "the next press tries"
         );
+    }
+
+    /// A pass of the default rate on a window that holds the pointer still.
+    fn held_pass(
+        input: &mut MatchInputState,
+        scroll: RightDragScroll,
+        resolution_scale: f32,
+    ) -> Option<(f32, f32)> {
+        held_drag_pan_pass(input, scroll, resolution_scale, 3)
+    }
+
+    /// Where the window holds the pointer still (macOS), a Drag pass moves by
+    /// the mouse's own motion since the last pass, from the press on, and
+    /// leaves the pointer and the drawn cursor alone. A still hand stops the
+    /// view in that pass, and the part pixel waits as on the put-back path.
+    #[test]
+    fn held_drag_moves_by_the_mouse_motion_and_leaves_the_pointer() {
+        use RightDragScroll::{Drag, DragInverted};
+        let mut input = MatchInputState::new(Default::default());
+        input.set_cursor_from_window((200.0, 150.0), None, false);
+        assert!(
+            !input.tactical_mouse.note_pointer_motion((3.0, 0.0)),
+            "no drag gathers nothing"
+        );
+        input
+            .tactical_mouse
+            .record_physical_button(winit::event::MouseButton::Right, true);
+        let (press, pointer) = (input.cursor_position(), input.pointer_for_press());
+        input.tactical_mouse.begin_right_drag(press, pointer);
+        assert!(input.tactical_mouse.note_pointer_motion((4.0, 0.0)));
+        input.set_cursor_from_window((204.0, 150.0), None, false);
+        assert!(input.tactical_mouse.note_pointer_motion((5.5, 0.0)));
+        input.set_cursor_from_window((209.5, 150.0), None, false);
+        assert_eq!(
+            held_pass(&mut input, Drag, 1.0),
+            None,
+            "nothing before the pan engages"
+        );
+        let poll =
+            input
+                .tactical_mouse
+                .poll_right_drag(input.cursor_position(), (4, 4), false, 1.0);
+        assert_eq!(poll, RightDragPoll::Pan);
+        assert!(input.tactical_mouse.pans_by_travel(Drag));
+        // The travel since the press moves at once: 9.5 pixels, 28.5 of view.
+        assert_eq!(held_pass(&mut input, Drag, 1.0), Some((28.0, 0.0)));
+        assert_eq!(input.cursor_position(), (209.5, 150.0));
+        assert_eq!(input.pointer_in_window(), Some((209.5, 150.0)));
+        // The held pointer's own events carry no travel, and the half pixel
+        // waits for the next motion.
+        input.set_cursor_from_window((209.5, 150.0), None, false);
+        assert_eq!(held_pass(&mut input, Drag, 1.0), Some((0.0, 0.0)));
+        input.tactical_mouse.note_pointer_motion((0.5, -2.0));
+        assert_eq!(held_pass(&mut input, Drag, 1.0), Some((2.0, -6.0)));
+        input.tactical_mouse.note_pointer_motion((-2.0, 4.0));
+        assert_eq!(held_pass(&mut input, DragInverted, 1.0), Some((6.0, -12.0)));
+        // A 200% resolution zoom: a pixel and a half of view a pixel.
+        input.tactical_mouse.note_pointer_motion((1.0, 0.0));
+        assert_eq!(held_pass(&mut input, Drag, 2.0), Some((1.0, 0.0)));
+        input.tactical_mouse.note_pointer_motion((1.0, 0.0));
+        assert_eq!(held_pass(&mut input, Drag, 2.0), Some((2.0, 0.0)));
+
+        // A release ends the drag, and motion after it gathers nothing.
+        assert_eq!(input.tactical_mouse.end_right_press(), Some(false));
+        assert!(!input.tactical_mouse.note_pointer_motion((5.0, 5.0)));
+        assert!(!input.tactical_mouse.pans_by_travel(Drag));
+        assert_eq!(held_pass(&mut input, Drag, 1.0), None);
+    }
+
+    /// A press drops motion left from before it; Glide and a touch's press
+    /// pan the stock way, and a band box's left button takes the frame.
+    #[test]
+    fn held_drag_glides_for_glide_and_a_touch() {
+        use RightDragScroll::{Drag, Glide};
+        let mut input = engaged_drag((200.0, 150.0));
+        assert!(input.tactical_mouse.note_pointer_motion((7.0, 0.0)));
+        input
+            .tactical_mouse
+            .begin_right_drag((200.0, 150.0), Some((200.0, 150.0)));
+        input.tactical_mouse.right_threshold_crossed = true;
+        input.tactical_mouse.right_pan_engaged = true;
+        assert_eq!(
+            held_pass(&mut input, Drag, 1.0),
+            Some((0.0, 0.0)),
+            "a new press starts from nothing"
+        );
+        assert!(input.tactical_mouse.note_pointer_motion((1.0, 0.0)));
+        assert!(!input.tactical_mouse.pans_by_travel(Glide));
+        assert_eq!(held_pass(&mut input, Glide, 1.0), None);
+        input
+            .tactical_mouse
+            .record_physical_button(winit::event::MouseButton::Left, true);
+        assert!(!input.tactical_mouse.note_pointer_motion((1.0, 0.0)));
+        assert_eq!(held_pass(&mut input, Drag, 1.0), None);
+
+        let mut input = engaged_drag((200.0, 150.0));
+        input.tactical_mouse.begin_right_drag((200.0, 150.0), None);
+        input.tactical_mouse.right_threshold_crossed = true;
+        input.tactical_mouse.right_pan_engaged = true;
+        assert!(
+            !input.tactical_mouse.note_pointer_motion((5.0, 0.0)),
+            "a touch's press has no mouse"
+        );
+        assert_eq!(held_pass(&mut input, Drag, 1.0), None);
     }
 }
 

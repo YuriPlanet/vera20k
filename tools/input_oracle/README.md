@@ -387,8 +387,9 @@ integration evidence, not whole-game or whole-map pixel equivalence. Arbitrary
 out-of-range INI settings, mixed-button band-box lifecycle, OS-specific capture
 delivery and network cadence remain outside the stock right-drag comparison.
 The ScrollMethod 1/2 rows certify one step's distance and warp target; how each
-platform reports pointer motion after VERA moves the pointer back is outside
-them. The existing pan cursor probes the committed view
+platform reports pointer motion after VERA moves the pointer back, or while
+it holds the pointer still on macOS, is outside them. The existing pan cursor
+probes the committed view
 rather than retaining the native pre-commit probe, a presentation-only timing
 residual at map limits. No simulation state, RNG draw or simulation timer is
 introduced by the camera's pending request.

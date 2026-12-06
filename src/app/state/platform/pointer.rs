@@ -40,6 +40,15 @@ pub(crate) struct OsPointer {
     /// exactly one unhide (`set_arrow_hidden`).
     #[cfg(target_os = "macos")]
     arrow_hidden: bool,
+    /// Whether a Drag pan holds the OS pointer still: the window stops moving
+    /// it with the mouse, which still reports its motion
+    /// (`input::camera::drag_holds_pointer`). Only
+    /// `PlatformState::hold_pointer_for_drag` and the release below write it.
+    #[cfg(target_os = "macos")]
+    drag_hold: bool,
+    /// A refused hold was logged. Once a run is enough.
+    #[cfg(target_os = "macos")]
+    drag_hold_refusal_logged: bool,
 }
 
 impl Default for OsPointer {
@@ -51,6 +60,10 @@ impl Default for OsPointer {
             os_cursor_visible: None,
             #[cfg(target_os = "macos")]
             arrow_hidden: false,
+            #[cfg(target_os = "macos")]
+            drag_hold: false,
+            #[cfg(target_os = "macos")]
+            drag_hold_refusal_logged: false,
         }
     }
 }
@@ -365,6 +378,11 @@ impl PlatformState {
     /// behaviour). Presentation-only.
     pub(crate) fn release_cursor_confinement(&mut self) {
         self.pointer.held = false;
+        // The grab release below lets go of a Drag pan's hold as well.
+        #[cfg(target_os = "macos")]
+        {
+            self.pointer.drag_hold = false;
+        }
         #[cfg(target_os = "windows")]
         {
             use windows_sys::Win32::UI::WindowsAndMessaging::ClipCursor;
@@ -386,6 +404,38 @@ impl PlatformState {
                 .window
                 .set_cursor_grab(winit::window::CursorGrabMode::None);
         }
+    }
+
+    /// Hold the OS pointer still while a Drag pan moves the map by the mouse's
+    /// own motion, or let it go (`input::camera::drag_holds_pointer`), on
+    /// macOS, where `CursorGrabMode::Locked` stops the pointer and the mouse
+    /// still reports each movement. Only the active window holds it. A
+    /// refusal leaves the pointer free and the pan moving by the motion;
+    /// it is logged once a run. Presentation-only.
+    pub(crate) fn hold_pointer_for_drag(&mut self, hold: bool) {
+        #[cfg(target_os = "macos")]
+        {
+            use winit::window::CursorGrabMode;
+            let hold = hold && self.focus.window_active();
+            if self.pointer.drag_hold == hold {
+                return;
+            }
+            self.pointer.drag_hold = hold;
+            let mode = if hold {
+                CursorGrabMode::Locked
+            } else {
+                CursorGrabMode::None
+            };
+            if let Err(err) = self.window.set_cursor_grab(mode)
+                && !std::mem::replace(&mut self.pointer.drag_hold_refusal_logged, true)
+            {
+                log::warn!(
+                    "Right-Drag Scroll cannot hold the pointer still here ({err}); it moves during right drags"
+                );
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = hold;
     }
 
     /// Lock the cursor again on a click over the active window's client area,
