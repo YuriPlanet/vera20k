@@ -210,6 +210,14 @@
       "updated": "2026-12-06T16:08:54Z",
       "ai": true,
       "human": false
+    },
+    "en/phobos-self-heal.md": {
+      "status": "ok",
+      "note": "AI review after Phobos building-provided self-heal implementation",
+      "hash": "33adbd396873a8555ec0eabb59df2283582dbc3143fd91697d3f20b15f7b331c",
+      "updated": "2026-12-06T16:11:59Z",
+      "ai": true,
+      "human": false
     }
   }
 }
