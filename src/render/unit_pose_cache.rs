@@ -187,7 +187,7 @@ enum PoseTiltKey {
         tunnel_tilt: Option<u32>,
         body_facing: u8,
         slope_blend: Option<crate::map::voxel_pose::VxlSlopeBlend>,
-        turret_offset: i32,
+        turret_offset: [i32; 3],
     },
     /// Sources are immutable atlas bodies or append-only pose-page regions.
     /// begin_frame clears this identity before either source can be reused.
@@ -1120,7 +1120,7 @@ mod tests {
             tunnel_tilt: None,
             body_facing: 64,
             slope_blend: None,
-            turret_offset: 0,
+            turret_offset: [0; 3],
         })
     }
 

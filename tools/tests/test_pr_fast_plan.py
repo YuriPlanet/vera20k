@@ -155,7 +155,8 @@ class TestPrFastPlan(unittest.TestCase):
             self.assertEqual(plan.client_guard_features, 'test-focus,tests-root,tests-app', manifest)
 
     def test_toolchain_terrain_and_tests_fixtures_trigger_rust_gate(self):
-        for path in ('rust-toolchain.toml', 'Terrain/ice.bin', 'tests/maps/battle.map'):
+        for path in ('rust-toolchain.toml', 'data/Terrain/ice.bin', 'tests/maps/battle.map',
+                     'crates/gui/src/lib.rs', 'crates/wasm-ext/src/lib.rs'):
             plan = pr_fast_plan.plan_for_files(self.root, [path])
             self.assertTrue(plan.run_rust, path)
             self.assertFalse(plan.run_python_tools, path)

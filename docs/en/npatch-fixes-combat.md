@@ -105,11 +105,14 @@ Part of the [NPExt bug-fix chains](npatch-features.md).
   the sonic arm is dormant in retail data. Stock keeps the primary and the
   wave's index stays unset, so the stock state hash does not change.
 - #2949 (NPExt changelog item 43): a Unit's `Burst=1` shot consumes a
-  two-slot parity, so the FLH lateral mirror alternates the Aegis's missile
-  launches; native's remainder wrapped the index to 0 and every shot left
-  the same side. Only units take it — the DESO and SHK are infantry and keep
-  the native slot — the stored index stays 0/1, and a multi-slot burst is
-  unchanged.
+  two-slot parity, so the FLH lateral mirror alternates launch sides;
+  native's remainder wrapped the index to 0 and every shot left the same side.
+  Only units take it — the DESO and SHK are infantry and keep the native slot
+  — the stored index stays 0/1, and a multi-slot burst is unchanged. VERA also
+  enables alternating launch sides by default for any `Burst=1` Unit weapon
+  with a non-zero lateral FLH via `[General] AlternateSingleBurstUnitSides=`
+  (default `yes`, set `no` for stock `gamemd.exe` behavior when `NPatch=yes`
+  is off).
 
 ## Weapon, wave and projectile source, path and range
 

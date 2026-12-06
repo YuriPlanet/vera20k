@@ -46,6 +46,7 @@ fn view(frame: u32, own: Vec<Own>, seen: Vec<Seen>) -> View {
         owner: InternedId::default(),
         enemies: Vec::new(),
         own,
+        allies: Vec::new(),
         seen,
         base_center: (10, 10),
         starts: Vec::new(),
@@ -66,6 +67,7 @@ fn tank(interner: &StringInterner, id: u64, cell: (u16, u16)) -> Seen {
         hp: 300,
         on_bridge: false,
         cargo: Vec::new(),
+        invulnerable: false,
     }
 }
 
@@ -86,6 +88,9 @@ fn refinery(interner: &StringInterner, id: u64, cell: (u16, u16)) -> Own {
         cargo: Vec::new(),
         docked: false,
         deployed: false,
+        deploy_transitioning: false,
+        disguised_as_enemy: false,
+        invulnerable: false,
     }
 }
 

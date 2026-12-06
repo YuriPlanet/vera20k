@@ -264,6 +264,11 @@ pub(crate) struct Situation {
     /// Each front weighs by the root of the army's edge there
     /// (`BalanceFronts=`).
     pub balance: bool,
+    /// Enemy defenses are heavy or prior attacks stalled/repulsed (`MultiTactics=`):
+    /// shift factory priority toward siege/artillery units.
+    pub siege_pressure: bool,
+    /// Commander wants one Allied Spy to infiltrate an enemy building (`MultiTactics=`).
+    pub wants_spy: bool,
 }
 
 /// The enemy the factories plan against.
@@ -408,14 +413,19 @@ pub(crate) fn edges(army: &Force, situation: &Situation, profiles: &Profiles) ->
 
 /// The weights of the units front on the ground and in the air: the units
 /// front's, shared by the worth of the enemy's units and fliers.
-fn unit_weights(situation: &Situation) -> (i128, i128) {
+fn unit_weights(situation: &Situation) -> (i128, i128, i128) {
+    let (units_weight, static_weight) = if situation.siege_pressure {
+        (45i128, 55i128)
+    } else {
+        (UNITS_WEIGHT, STATIC_WEIGHT)
+    };
     let air = i128::from(situation.enemy_air.value.max(0));
     let ground = i128::from(situation.enemy_units.value.max(0));
     if air <= 0 {
-        return (UNITS_WEIGHT, 0);
+        return (units_weight, 0, static_weight);
     }
-    let air_weight = UNITS_WEIGHT * air / (air + ground);
-    (UNITS_WEIGHT - air_weight, air_weight)
+    let air_weight = units_weight * air / (air + ground);
+    (units_weight - air_weight, air_weight, static_weight)
 }
 
 /// One candidate's worth: the army's edge it adds on the fronts, per 1000
@@ -430,10 +440,10 @@ pub(crate) fn worth(
     profiles: &Profiles,
 ) -> i128 {
     let now = edges(with, situation, profiles);
-    let (ground_weight, air_weight) = unit_weights(situation);
+    let (ground_weight, air_weight, static_weight) = unit_weights(situation);
     let mut gain = ((now.units - base.units) * ground_weight
         + (now.air - base.air) * air_weight
-        + (now.statics - base.statics) * STATIC_WEIGHT)
+        + (now.statics - base.statics) * static_weight)
         / 100;
     if gain <= 0 {
         gain = (now.whole - base.whole) / 1000;
@@ -590,6 +600,18 @@ pub(crate) fn plan(
             .sum();
         infantry * 100 / army.value.max(1)
     };
+    let is_siege_breaker = |profile: &Profile| {
+        (profile.siege_range >= 8 || profile.drains_buildings) && profile.rate_vs_buildings() > 0
+    };
+    let siege_share = {
+        let siege: i64 = view
+            .army()
+            .filter_map(|object| profiles.get(object.type_id))
+            .filter(|profile| is_siege_breaker(profile))
+            .map(|profile| i64::from(profile.cost))
+            .sum();
+        siege * 100 / army.value.max(1)
+    };
     // Infantry the barracks may build for the carriers that fire with it
     // aboard, and what each costs.
     let crew: Vec<(InternedId, i32)> = if tuning.fill_carriers && factories.barracks > 0 {
@@ -652,12 +674,13 @@ pub(crate) fn plan(
             continue;
         }
         // Infantry waits for money while vehicles can be built, but for
-        // engineers and the seats free in the army's carriers.
+        // engineers, requested spies, and the seats free in the army's carriers.
         let infantry_waits = kind == UnitChoiceKind::Infantry
             && factories.war_factories > 0
             && money < tuning.infantry_credits
             && !situation.wants_engineer
-            && !situation.repair_engineer;
+            && !situation.repair_engineer
+            && !situation.wants_spy;
         if infantry_waits && !seats {
             continue;
         }
@@ -666,6 +689,7 @@ pub(crate) fn plan(
         // carrier infantry counts in, and whether that is a free seat.
         let mut scored: Vec<(i128, i32, InternedId, Option<InternedId>, bool)> = Vec::new();
         let mut engineer = None;
+        let mut spy = None;
         let mut repairer = None;
         let mut transport = None;
         let mut lift = None;
@@ -691,6 +715,12 @@ pub(crate) fn plan(
                     && buildable(sim, rules, owner, object)
                 {
                     engineer = Some(index as i32);
+                }
+                continue;
+            }
+            if tuning.multi_tactics && profile.spy {
+                if situation.wants_spy && spy.is_none() && buildable(sim, rules, owner, object) {
+                    spy = Some(index as i32);
                 }
                 continue;
             }
@@ -760,13 +790,25 @@ pub(crate) fn plan(
             let cost = cost_of(&sim.interner, &sim.houses, owner, object, rules);
             let mut with = army.clone();
             with.add(type_id, profile, profile.hp);
-            let mut entry = (
-                worth(&with, situation, base, profile.speed, cost, profiles),
-                index as i32,
-                type_id,
-                None,
-                false,
-            );
+            let mut score = worth(&with, situation, base, profile.speed, cost, profiles);
+            if situation.siege_pressure && situation.enemy_static.value >= 3000 {
+                if is_siege_breaker(profile) && siege_share < 35 {
+                    let boost = if situation.enemy_static.value >= 5000 && siege_share < 30 {
+                        220
+                    } else if situation.enemy_static.value >= 5000 {
+                        150
+                    } else {
+                        135
+                    };
+                    score = score * boost / 100;
+                } else if profile.rate_vs_buildings() == 0
+                    && !profile.hits_air()
+                    && siege_share < 30
+                {
+                    score = score * 70 / 100;
+                }
+            }
+            let mut entry = (score, index as i32, type_id, None, false);
             // A carrier that fires with infantry aboard counts with the
             // infantry it would carry; infantry, in a free seat of one.
             // While seats of its type wait at home, one more counts empty.
@@ -818,7 +860,8 @@ pub(crate) fn plan(
                     && infantry_share >= INFANTRY_SHARE
                     && (tuning.rich_infantry_credits <= 0
                         || money < tuning.rich_infantry_credits
-                        || !situation.land_reach))
+                        || !situation.land_reach
+                        || (tuning.smart_macro && infantry_share >= 45)))
         {
             scored.retain(|entry| entry.4);
         }
@@ -826,6 +869,7 @@ pub(crate) fn plan(
         let mut list: Vec<i32> = mcv
             .into_iter()
             .chain(engineer)
+            .chain(spy)
             .chain(repairer)
             .chain(transport)
             .chain(lift)

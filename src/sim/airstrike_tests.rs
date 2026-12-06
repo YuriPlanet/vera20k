@@ -640,7 +640,7 @@ fn a_dead_non_building_target_cancels_the_sortie() {
         "the marker is not a Techno+294 aircraft/designator link"
     );
     assert_ne!(
-        f.sim.substrate.entities.get(unit).unwrap().airstrike_tint,
+        f.sim.substrate.entities.airstrike_tint(unit).unwrap(),
         Default::default(),
         "Phobos StartAirstrikeTimer runs on the non-building target"
     );

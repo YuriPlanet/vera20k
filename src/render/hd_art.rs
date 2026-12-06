@@ -231,7 +231,45 @@ pub(crate) fn write_twin(
         return;
     }
     super::atlas_growth::write_texels(queue, texture, origin, size, 4, texels);
-    let half = half_level(texels, size);
+    write_level_one(queue, texture, origin, size, &half_level(texels, size));
+}
+
+/// `texels` (as [`write_twin`] takes them) followed by their level 1, for
+/// [`write_twin_levels`]: made where the work can take its time, such as a
+/// pack reader thread (`hd_loader::Prepare`).
+pub(crate) fn with_half_level(mut texels: Vec<u8>, size: [u32; 2]) -> Vec<u8> {
+    let half = half_level(&texels, size);
+    texels.extend_from_slice(&half);
+    texels
+}
+
+/// [`write_twin`] of texels already followed by their level 1
+/// ([`with_half_level`]): the render thread only copies them.
+pub(crate) fn write_twin_levels(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    origin: [u32; 2],
+    size: [u32; 2],
+    levels: &[u8],
+) {
+    let [width, height] = size;
+    let base = (width * height * 4) as usize;
+    if width == 0 || height == 0 || levels.len() != base + (width / 2 * (height / 2) * 4) as usize {
+        return;
+    }
+    let (level_zero, level_one) = levels.split_at(base);
+    super::atlas_growth::write_texels(queue, texture, origin, size, 4, level_zero);
+    write_level_one(queue, texture, origin, size, level_one);
+}
+
+/// Write `half` at level 1 under the level-0 rectangle `origin`, `size`.
+fn write_level_one(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    origin: [u32; 2],
+    [width, height]: [u32; 2],
+    half: &[u8],
+) {
     let [w, h] = [width / 2, height / 2];
     if w == 0 || h == 0 {
         return;
@@ -247,7 +285,7 @@ pub(crate) fn write_twin(
             },
             aspect: wgpu::TextureAspect::All,
         },
-        &half,
+        half,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(w * 4),

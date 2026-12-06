@@ -411,9 +411,12 @@ const SHIPPED_ARCHIVES: [&str; 5] = [
     "ra2md.mix",
     "ra2.mix",
 ];
-/// The master archive whose nested `localmd.mix` ships most INIs.
+/// The master archive whose nested `localmd.mix` ships most YR INIs, and the
+/// base master whose nested `local.mix` ships classic RA2 INIs.
 const SHIPPED_MASTER: &str = "ra2md.mix";
 const SHIPPED_LOCAL: &str = "localmd.mix";
+const SHIPPED_RA2_MASTER: &str = "ra2.mix";
+const SHIPPED_RA2_LOCAL: &str = "local.mix";
 
 /// Whether a source (`AssetResolutionRef::source_archive`, an archive's name)
 /// is a shipped archive or nested in one. A loose file never is.
@@ -663,6 +666,9 @@ pub struct ShippedInis<'a> {
     /// `ra2md.mix`'s own `localmd.mix`, opened by the first comparison that
     /// needs it.
     local: std::cell::OnceCell<Option<MixArchive>>,
+    /// `ra2.mix`'s own `local.mix`, opened by the first comparison that
+    /// needs it.
+    ra2_local: std::cell::OnceCell<Option<MixArchive>>,
 }
 
 /// One INI as the game reads it ([`ShippedInis::used`]).
@@ -698,6 +704,7 @@ impl<'a> ShippedInis<'a> {
         Self {
             assets,
             local: std::cell::OnceCell::new(),
+            ra2_local: std::cell::OnceCell::new(),
         }
     }
 
@@ -726,7 +733,7 @@ impl<'a> ShippedInis<'a> {
 
     /// The copy of `name` a retail install ships, with the shipped archive
     /// that holds it by outermost name: a shipped archive's own entry, else
-    /// the one in `ra2md.mix`'s own `localmd.mix`.
+    /// `ra2md.mix`'s `localmd.mix`, else `ra2.mix`'s `local.mix`.
     pub(crate) fn shipped(&self, name: &str) -> Option<(&'static str, &[u8])> {
         SHIPPED_ARCHIVES
             .iter()
@@ -737,20 +744,29 @@ impl<'a> ShippedInis<'a> {
                     .map(|bytes| (archive, bytes))
             })
             .or_else(|| Some((SHIPPED_MASTER, self.local()?.get_by_name(name)?)))
+            .or_else(|| Some((SHIPPED_RA2_MASTER, self.ra2_local()?.get_by_name(name)?)))
+    }
+
+    fn nested_local(&self, master: &str, local: &str) -> Option<MixArchive> {
+        self.assets
+            .archive_with_source(master)
+            .and_then(|(_, archive)| {
+                archive
+                    .nested_archive_by_id(crate::assets::mix_hash::mix_hash(local))
+                    .ok()
+                    .flatten()
+            })
     }
 
     fn local(&self) -> Option<&MixArchive> {
         self.local
-            .get_or_init(|| {
-                self.assets
-                    .archive_with_source(SHIPPED_MASTER)
-                    .and_then(|(_, master)| {
-                        master
-                            .nested_archive_by_id(crate::assets::mix_hash::mix_hash(SHIPPED_LOCAL))
-                            .ok()
-                            .flatten()
-                    })
-            })
+            .get_or_init(|| self.nested_local(SHIPPED_MASTER, SHIPPED_LOCAL))
+            .as_ref()
+    }
+
+    fn ra2_local(&self) -> Option<&MixArchive> {
+        self.ra2_local
+            .get_or_init(|| self.nested_local(SHIPPED_RA2_MASTER, SHIPPED_RA2_LOCAL))
             .as_ref()
     }
 }
@@ -1354,5 +1370,26 @@ mod tests {
         assert_eq!(napowr.strength, 750);
         assert!(napowr.can_c4);
         assert_eq!(rules.c4_delay_frames(), 26);
+    }
+
+    #[test]
+    fn shipped_inis_reads_ra2_local_mix_under_loose_override() {
+        use crate::assets::asset_manager::{
+            MediaArchiveMode, test_support::audio_test_install,
+        };
+        let dir = audio_test_install("shipped-ra2-local");
+        let retail_rules = b"[General]\nBuildSpeed=.7\n";
+        let local_mix =
+            crate::map::source::test_support::make_new_format_mix_bytes(&[("rules.ini", &retail_rules[..])]);
+        let ra2_mix =
+            crate::map::source::test_support::make_new_format_mix_bytes(&[("local.mix", local_mix.as_slice())]);
+        std::fs::write(dir.path().join("ra2.mix"), ra2_mix).unwrap();
+        std::fs::write(dir.path().join("rules.ini"), "[General]\nBuildSpeed=9\n").unwrap();
+        let assets =
+            AssetManager::with_mod(dir.path(), None, MediaArchiveMode::STOCK_DIGITAL).unwrap();
+        let shipped = ShippedInis::new(&assets);
+        let (archive, bytes) = shipped.shipped("rules.ini").expect("ra2.mix -> local.mix");
+        assert_eq!(archive, "ra2.mix");
+        assert_eq!(bytes, retail_rules);
     }
 }

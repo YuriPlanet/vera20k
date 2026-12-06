@@ -317,7 +317,9 @@ impl Simulation {
         if rules.phobos() {
             e.seldom.airstrike.marker_owner = Some(owner);
         }
-        e.airstrike_tint.start(frame, 100000);
+        if let Some(tint) = substrate.entities.airstrike_tint_mut(target) {
+            tint.start(frame, 100000);
+        }
     }
 }
 
@@ -364,13 +366,18 @@ fn airstrike_reset_target(
         );
         return;
     }
-    if let Some(old) = old_target.and_then(|id| substrate.entities.get_mut(id)) {
+    if let Some(old_id) = old_target
+        && let Some(old) = substrate.entities.get_mut(old_id)
+    {
         if old.category() == EntityCategory::Structure {
             old.seldom.airstrike.link = None;
         }
         old.seldom.airstrike.marker_owner = None;
-        if old.airstrike_tint != Default::default() {
-            old.airstrike_tint.stop(session.binary_frame() as i32);
+        if let Some(tint) = substrate
+            .entities
+            .airstrike_tint_mut_if(old_id, |t| t != Default::default())
+        {
+            tint.stop(session.binary_frame() as i32);
         }
     }
     substrate.airstrike_manager_mut(owner).unwrap().target = None;
@@ -523,8 +530,12 @@ pub(crate) fn airstrike_clear_target(
                 e.seldom.airstrike.link = replacement;
             }
             e.seldom.airstrike.marker_owner = if rules.phobos() { replacement } else { None };
-            if replacement.is_none() && e.airstrike_tint != Default::default() {
-                e.airstrike_tint.stop(session.binary_frame() as i32);
+            if replacement.is_none()
+                && let Some(tint) = substrate
+                    .entities
+                    .airstrike_tint_mut_if(target, |t| t != Default::default())
+            {
+                tint.stop(session.binary_frame() as i32);
             }
         }
     }
@@ -847,7 +858,7 @@ pub fn airstrike_designation_coordinates(
             &FireSource::of_entity(source),
             obj,
             0,
-            source.seldom.weapon_burst.index() as u8,
+            source.seldom.weapon_burst.index(),
             crate::rules::flh::Flh::default(),
         )
         .coord;

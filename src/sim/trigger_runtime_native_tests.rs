@@ -2127,7 +2127,10 @@ fn native_all01_reactor_damage_uses_retail_rules_and_shared_power_owner() {
     let last = rows.last().unwrap();
     let reactor = sim.substrate.entities.get(1).unwrap();
     assert_eq!(json!(reactor.health.current()), last["health"]);
-    assert_eq!(json!(reactor.estimated_health.get()), last["estimated"]);
+    assert_eq!(
+        json!(sim.substrate.entities.estimated_health(1).unwrap().get()),
+        last["estimated"]
+    );
     assert_eq!(
         u8::from(reactor.building_art.damage_state_active()),
         last["damaged_mode"].as_u64().unwrap() as u8

@@ -821,7 +821,8 @@ pub struct RuleSet {
     /// it never allocates or mutates Type state (see issue1784).
     weapon_array: Vec<(String, bool)>,
     /// All warheads' handles indexed by ID (e.g., "AP" → its
-    /// `warhead_types` index). Built once with the set, never changed.
+    /// `warhead_types` index). Built with the set; the Phobos switch-on path
+    /// appends the reserved unknown-`RadSiteWarhead` default.
     warheads: LookupMap<String, WarheadHandle>,
     /// The warheads `warheads` indexes, one per key.
     warhead_types: Vec<WarheadType>,

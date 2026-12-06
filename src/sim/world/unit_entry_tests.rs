@@ -262,9 +262,6 @@ fn unit_post_walk_tail_matches_original_crush_controls() {
                         .seldom
                         .crushable_facts
                         .set_crushable_for_test(node["crushable"] == true);
-                    target
-                        .mover_facts
-                        .set_omni_crush_resistant_for_test(node["resistant"] == true);
                     // Timer start 90, read at frame 100.
                     let duration = match node["timer"].as_str().unwrap_or("none") {
                         "none" => 0,
@@ -277,6 +274,11 @@ fn unit_post_walk_tail_matches_original_crush_controls() {
                         InvulnKind::IronCurtain,
                     ));
                     sim.substrate.entities.insert(target);
+                    sim.substrate
+                        .entities
+                        .mover_facts_mut_for_test(id)
+                        .unwrap()
+                        .set_omni_crush_resistant_for_test(node["resistant"] == true);
                     id
                 };
                 sim.substrate.occupancy.add(
@@ -671,10 +673,6 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                     .seldom
                     .crushable_facts
                     .set_crushable_for_test(node["crushable"].as_bool().unwrap_or(false));
-                blocker.mover_facts.set_omni_crush_resistant_for_test(
-                    node["resistant"].as_bool().unwrap_or(false),
-                );
-                blocker.set_foot_occupation_enabled(node["occupation"].as_bool().unwrap_or(true));
                 if !building {
                     blocker.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
                 }
@@ -781,6 +779,17 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                     blocker.install_cloak(Some(Box::new(cloak)));
                 }
                 sim.substrate.entities.insert(blocker);
+                sim.substrate.entities.set_foot_occupation_enabled_for_test(
+                    id,
+                    node["occupation"].as_bool().unwrap_or(true),
+                );
+                sim.substrate
+                    .entities
+                    .mover_facts_mut_for_test(id)
+                    .unwrap()
+                    .set_omni_crush_resistant_for_test(
+                        node["resistant"].as_bool().unwrap_or(false),
+                    );
                 id
             };
             ids.push(id);

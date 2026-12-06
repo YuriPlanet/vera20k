@@ -1,7 +1,8 @@
 [package]
 name = "vera20k-core"
-version = "0.4.7"
+version = "0.4.8"
 edition = "2024"
+license.workspace = true
 description = "VERA20k's GPU-free engine: assets, rules, map, simulation, lockstep and the headless scenario"
 publish = false
 # This manifest sits in `src/` so rustc names every file `src/...`, as it did
@@ -127,7 +128,7 @@ tests-util = []
 # Shared authenticated datagram codec used by the standalone relay.
 vera20k-relay-protocol = { path = "../services/relay-protocol" }
 # Wasm extension modules (docs/en/rfcs/0001-wasm-extension-modules.md).
-vera20k-wasm-ext = { path = "../wasm-ext" }
+vera20k-wasm-ext = { path = "../crates/wasm-ext" }
 glam = { workspace = true }
 # Fixed-point arithmetic for simulation positions and other fixed-width mechanisms.
 # Native floating-point mechanisms document their numeric contract at their owner.

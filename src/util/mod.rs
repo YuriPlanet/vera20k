@@ -74,6 +74,7 @@ pub mod sha256;
 pub mod transfer_digest;
 pub mod synced;
 pub mod single_instance;
+pub(crate) mod small_ids;
 pub mod sparse;
 pub mod version;
 // Portable state hashing; `rules` and `sim` both fold identities through it.

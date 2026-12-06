@@ -649,7 +649,7 @@ fn capture_link_coordinates_inner(
                     &FireSource::of_entity_at(controller, origin_entity),
                     object,
                     -1 - (index % 5) as i32,
-                    controller.seldom.weapon_burst.index() as u8,
+                    controller.seldom.weapon_burst.index(),
                     Flh::default(),
                 )
                 .coord;

@@ -76,8 +76,9 @@ impl Recoil {
     }
 }
 
-/// Stored inline only for types enabling TurretRecoil. The two native components
-/// have one entity-owned lifetime; despawning the entity drops them together.
+/// Stored out of line only for types enabling TurretRecoil. The two native
+/// components have one entity-owned lifetime; despawning the entity drops them
+/// together.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct VoxelRecoil {
     parts: [Recoil; 2],
@@ -85,8 +86,10 @@ pub(super) struct VoxelRecoil {
 
 impl GameEntity {
     pub(crate) fn initialize_voxel_recoil(&mut self, config: RecoilConfig) {
-        self.voxel_recoil = config.enabled().then(|| VoxelRecoil {
-            parts: config.controls().map(Recoil::new),
+        self.voxel_recoil = config.enabled().then(|| {
+            Box::new(VoxelRecoil {
+                parts: config.controls().map(Recoil::new),
+            })
         });
     }
 

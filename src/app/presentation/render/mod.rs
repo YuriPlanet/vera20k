@@ -179,6 +179,9 @@ impl RenderPhases {
     }
 }
 
+#[cfg(feature = "perf")]
+use crate::app::diagnostics::perf_recorder::RenderPerfStats;
+
 /// Output retained from one production game render.
 ///
 /// The counts are observation-only evidence derived from the same vectors
@@ -193,6 +196,9 @@ pub(crate) struct GameRenderOutput {
     pub particle_draws: Option<Vec<crate::app::presentation::instances::ParticleDrawObservation>>,
     /// Phase spans of this render, for the dashboard's meter and the performance panel.
     pub phases: Option<RenderPhases>,
+    /// Particle build and GPU pass/packed counters for the `perf` CSV.
+    #[cfg(feature = "perf")]
+    pub perf_stats: RenderPerfStats,
     /// The frame of this render's software cursor sprite, for a zoomed
     /// match's window pass (`window_ui::draw_battlefield`).
     pub software_cursor: Option<crate::app::presentation::ui_overlays::SoftwareCursorDraw>,
@@ -1150,6 +1156,7 @@ pub(crate) fn render_game(
             viewport_rect: &sidebar.viewport_rect,
             smooth_chrome: sidebar.smooth_chrome,
             smooth_command_bar: sidebar.smooth_command_bar,
+            module_field_sheets: &world.module_field.sheet_runs,
         },
     );
     let finished = render_started.map(|_| Instant::now());
@@ -1197,6 +1204,21 @@ pub(crate) fn render_game(
                 .unwrap()
                 .duration_since(after_lights.unwrap()),
     });
+    #[cfg(feature = "perf")]
+    let perf_stats = {
+        let packed = state.renderer.terrain_draw_renderer.packed_frame_stats();
+        RenderPerfStats {
+            render_particles: world.particle_build.build_time,
+            particles_drawn: world.particle_build.particles_drawn,
+            translucent_particles_drawn: world.particle_build.translucent_particles_drawn,
+            render_passes: state.renderer.terrain_draw_renderer.closed_passes(),
+            render_submissions: state.renderer.terrain_draw_renderer.submissions() + 1,
+            packed_stages: packed.stages,
+            packed_waves: packed.waves,
+            packed_passes: packed.passes,
+            packed_pieces: packed.pieces,
+        }
+    };
     state
         .match_state
         .match_presentation
@@ -1208,6 +1230,8 @@ pub(crate) fn render_game(
         times,
         particle_draws: world.particle_draws,
         phases,
+        #[cfg(feature = "perf")]
+        perf_stats,
         software_cursor: ui.software_cursor_draw,
     })
 }
@@ -1534,12 +1558,21 @@ fn upload_to_gpu(
     }
 
     // GScreenClass_DrawText's Phobos build description, the tactical view's
-    // top-right identity box; empty outside Phobos builds.
+    // top-right identity box; empty when Phobos does not play in this game.
+    let build_rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let (build_text_fill, build_text_text) = crate::app::presentation::build_text::build_instances(
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
         &state.match_state,
+        build_rules,
         &state.settings,
     );
     state.renderer.bit_font.set_raster(frame_raster);
@@ -1691,6 +1724,7 @@ fn upload_to_gpu(
     pool.upload("cell_sparkles", &world.cell_sparkles);
     pool.upload("module_field_fill", &world.module_field.fills);
     pool.upload("module_field_art", &world.module_field.pictures);
+    pool.upload("module_field_sheets", &world.module_field.sheet_pictures);
     pool.upload("module_field_text", &world.module_field.text);
     // The parts' pictures come from the sidebar's atlas and zoom with the frame.
     pool.upload(

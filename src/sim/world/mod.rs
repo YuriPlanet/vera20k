@@ -52,10 +52,13 @@ mod frame_effects;
 pub(crate) mod gated;
 mod ice;
 mod idle_sleep;
+pub(crate) use idle_sleep::infantry_sleep;
+pub(crate) use object_turn::ground_building_in_cell;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod idle_sleep_tests;
 mod network_commands;
 mod object_entry;
+mod parallel_ai;
 mod queued_command;
 mod quiet_units;
 #[cfg(all(test, tests_sim_world_p_s))]
@@ -143,7 +146,7 @@ mod move_sound;
 mod object_sound;
 pub use object_sound::{ambient_sound_owner, object_sound_object};
 mod turret_rotate_sound;
-pub(crate) use move_sound::MoveSoundState;
+pub(crate) use move_sound::{MoveSoundPlan, MoveSoundState, plan_move_sound};
 pub(crate) use playfield_membership::PlayfieldMembership;
 pub(crate) use selection_voice::DeployVoiceSuppression;
 pub(crate) use turret_rotate_sound::TurretRotateLatch;
@@ -643,6 +646,7 @@ pub(crate) use follow_ups::{
 pub(crate) use gap_generator::building_operational_state;
 pub(crate) use gap_generator::building_operational_state_ignoring_construction;
 pub(crate) use gap_generator::building_power_outage;
+pub(crate) use gap_generator::hostile_gap_for_viewer;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use house_base::append_house_base_building_for_test;
 pub(crate) use house_base::cost_of;
@@ -692,6 +696,7 @@ pub(crate) use move_cell_input::cell_click_destination;
 pub(crate) use move_cell_input::cell_move_action;
 pub(crate) use move_cell_input::object_coords_cell;
 pub(crate) use object_entry::foot_can_enter;
+pub(crate) use object_entry::foot_can_enter_with_facts;
 pub(crate) use object_entry::foot_entry_receiver;
 pub(crate) use object_entry::infantry_can_enter;
 pub(crate) use object_entry::mover_can_enter;
@@ -700,14 +705,18 @@ pub(crate) use object_sound::trigger_play_sound_at_random_waypoint;
 #[cfg(test)]
 pub(crate) use planning::encode_planning_order_record;
 pub(crate) use playfield_membership::promote_entity_playfield_membership_after_move;
+pub(crate) use projectile_collision::ProjectileCollisionWorld;
 pub(crate) use projectile_collision::map_coordinates_legal;
 pub(crate) use selection_voice::deploy_voice_request;
 #[cfg(test)]
 pub(crate) use selection_voice::selection_voice_request;
+pub(crate) use shroud_refresh::add_module_seats;
 pub(crate) use shroud_refresh::admit_alliance_sight;
+pub(crate) use shroud_refresh::admit_module_seat_sight;
 pub(crate) use shroud_refresh::allocated_map_cells;
 pub(crate) use shroud_refresh::apply_reveal_map_cell;
 pub(crate) use shroud_refresh::close_alliance_walks;
+pub(crate) use shroud_refresh::computer_seat_map;
 pub(crate) use shroud_refresh::deselect_over_player_shroud;
 pub(crate) use shroud_refresh::each_represented_player_map;
 pub(crate) use shroud_refresh::fog_viewers;
@@ -870,9 +879,9 @@ pub(crate) use techno_ai::greatest_threat_represented;
 pub(crate) use techno_ai::infantry_idle_guard_pick_for_test;
 pub(crate) use techno_ai::note_disguise_blink_started;
 pub(crate) use techno_ai::object_ai_post_movement_promote_one;
-pub(crate) use techno_ai::{object_seen_by, object_visible_on_known_cell};
 pub(crate) use techno_ai::selected_weapon_fire_error;
 pub(crate) use techno_ai::target_check;
+pub(crate) use techno_ai::{object_seen_by, object_visible_on_known_cell};
 pub(crate) use terrain_deformation::dig_meteor_craters;
 pub(crate) use terrain_deformation::roll_terrain_deformation;
 pub(crate) use track_cell_recalc::recalculate_track_cell;

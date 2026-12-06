@@ -105,7 +105,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
 use crate::sim::world::cell_overlay;
-use crate::sim::world::foot_can_enter;
+use crate::sim::world::foot_can_enter_with_facts;
 use crate::sim::world::gated::DebugTools;
 use crate::util::direction::TUBE_STEP_DIRECTION;
 use crate::util::lepton::{BRIDGE_DECK_HEIGHT_LEVELS, GROUND_LEVEL_HEIGHT_LEPTONS};
@@ -1405,7 +1405,7 @@ fn track_fresh_finalize(
 }
 
 /// The live Unit+1AC answer for one candidate, arguments (cell, dir, h, 0, 1).
-fn track_can_enter(
+pub(super) fn track_can_enter(
     playfield_bounds: Option<PlayfieldBounds>,
     object_placement_scope_depth: u32,
     occupancy: &OccupancyGrid,
@@ -1428,9 +1428,61 @@ fn track_can_enter(
     direction: u8,
     height: i32,
 ) -> Result<u8, String> {
+    track_can_enter_with_facts(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        rules,
+        cell,
+        direction,
+        height,
+        None,
+    )
+}
+
+/// [`track_can_enter`] reading shared [`crate::sim::world::EntryFacts`] during
+/// a parallel batch over an unchanged world snapshot.
+pub(super) fn track_can_enter_with_facts(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    id: u64,
+    rules: &RuleSet,
+    cell: (i16, i16),
+    direction: u8,
+    height: i32,
+    facts: Option<&crate::sim::world::EntryFacts>,
+) -> Result<u8, String> {
     let terrain = resolved_terrain.ok_or("Drive/Ship candidate query requires map cells")?;
     let native_cell = terrain.native_cell_identity(cell);
-    foot_can_enter(
+    foot_can_enter_with_facts(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
@@ -1455,10 +1507,11 @@ fn track_can_enter(
             previous_cell: None,
         },
         rules,
+        facts,
     )
 }
 
-fn track_object<'r>(
+pub(super) fn track_object<'r>(
     entities: &EntityStore,
     interner: &StringInterner,
     id: u64,
@@ -1471,7 +1524,7 @@ fn track_object<'r>(
 }
 
 /// Cell+44, the overlay index of a Cell (the shared dummy has its own).
-fn track_overlay(
+pub(super) fn track_overlay(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     cell: (i16, i16),
@@ -1486,7 +1539,10 @@ fn track_overlay(
 }
 
 /// OverlayType +22D (Crushable) and +2A8 (Wall).
-fn overlay_flags(registry: Option<&OverlayTypeRegistry>, overlay: u8) -> Option<(bool, bool)> {
+pub(super) fn overlay_flags(
+    registry: Option<&OverlayTypeRegistry>,
+    overlay: u8,
+) -> Option<(bool, bool)> {
     registry
         .and_then(|registry| registry.flags(overlay))
         .map(|flags| (flags.crushable, flags.wall))
@@ -2024,10 +2080,36 @@ impl crate::sim::world::ObjectSubstrate {
         queue.terminate_at(slot);
         true
     }
+    /// Read-only check matching [`ObjectSubstrate::trim_path_for_object_navcom`].
+    pub(super) fn trim_path_for_object_navcom_needed(
+        entities: &EntityStore,
+        actor: &GameEntity,
+        destination: DriveCoord,
+    ) -> bool {
+        let object = match actor.navigation.nav_com() {
+            Some(NavTargetRef::Object { id: object }) => object,
+            _ => return false,
+        };
+        if !entities.get(object).is_some_and(|nav| {
+            matches!(
+                nav.category(),
+                EntityCategory::Unit | EntityCategory::Infantry
+            )
+        }) {
+            return false;
+        }
+        let location = ground_pose::position_world_coord(&actor.position);
+        let distance = crate::util::native_x87::distance_3d_leptons(
+            [location.x, location.y, location.z],
+            [destination.x, destination.y, destination.z],
+        );
+        crate::util::lepton::lepton_to_cell(distance) < 24
+    }
+
     /// 0x4B3607 then 0x4B3AA1..0x4B3C81 for a code other than 2/4/5/7: clear
     /// the head; Foot+68A = 0 and the selector retires. This is a silent
     /// exit, distinct from the code7 sound/retry corridor.
-    fn track_first_rejected_tail(&mut self, id: u64) {
+    pub(super) fn track_first_rejected_tail(&mut self, id: u64) {
         self.clear_track_head_of(id);
         if let Some(actor) = self.entities.get_mut(id) {
             actor.navigation.path_runtime_mut().clear_scold_latch();

@@ -2060,7 +2060,10 @@ impl BattleOpening {
                             let crew = sim.entities().get(id).context("new sale crew")?;
                             ensure!(
                                 crew.health.current() == crew_strength
-                                    && crew.estimated_health.get() == crew_strength
+                                    && sim
+                                        .entities()
+                                        .estimated_health(id)
+                                        .is_some_and(|h| h.get() == crew_strength)
                                     && crew.is_alive()
                                     && !crew.in_limbo()
                                     && sim.logic_order().contains(&id)
@@ -3039,7 +3042,7 @@ fn repair_snapshot(sim_runtime: &SimHost, id: u64, frame: u32) -> Result<RepairS
         id,
         owner: sim.interner().resolve(building.owner()).into(),
         health: building.health.current(),
-        estimated_health: building.estimated_health.get(),
+        estimated_health: sim.entities().estimated_health(id).map_or(0, |h| h.get()),
         repairing: building.building.repairing.is_on(),
         credits: economy.credits(),
         spent: economy.spent_credits(),
@@ -3120,7 +3123,10 @@ fn sale_snapshot(
         .get(producer)
         .map(|building| SaleBuildingSnapshot {
             health: building.health.current(),
-            estimated_health: building.estimated_health.get(),
+            estimated_health: sim
+                .entities()
+                .estimated_health(producer)
+                .map_or(0, |h| h.get()),
             repairing: building.building.repairing.is_on(),
             in_limbo: building.in_limbo(),
             mission: building.mission.current().raw(),
@@ -3174,7 +3180,7 @@ fn sale_crew_snapshot(sim_runtime: &SimHost, id: u64, frame: u32) -> Result<Valu
     Ok(
         json!({"native_frame":frame,"id":id,"owner":sim.interner().resolve(entity.owner()),
         "type":sim.interner().resolve(entity.type_ref()),"health":entity.health.current(),
-        "estimated_health":entity.estimated_health.get(),"nominal":entity.is_nominal_survivor(),
+        "estimated_health":sim.entities().estimated_health(id).map_or(0,|h|h.get()),"nominal":entity.is_nominal_survivor(),
         "in_limbo":entity.in_limbo(),"alive":entity.is_alive(),"position":entity.position,
         "mission":entity.mission.current().raw(),"queued_mission":entity.mission.queued().raw(),
         "destination":entity.navigation.nav_com(),"in_logic":sim.logic_order().contains(&id),

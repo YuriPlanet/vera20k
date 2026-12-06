@@ -167,6 +167,13 @@ impl RulesPassProcessor {
                     slots.turret_count,
                     slots.weapon_count,
                 );
+                // Phobos `UnitTypeExt::LoadFromINIFile` reads the multi-turret
+                // ART fields at the end of the UnitType pass only.
+                if family == RulesTypeFamily::Vehicle {
+                    slots
+                        .offsets
+                        .read_unit_multi_turret(&fixed_art.section_or_empty(&image));
+                }
                 // TechnoRead716090..7160A4 reaches LoadVoxel5F8110 only
                 // with the retained Voxel byte. Later Image changes cannot
                 // rename a resource whose load was skipped.

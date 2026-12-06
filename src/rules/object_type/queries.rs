@@ -8,6 +8,7 @@ use crate::util::native_x87::NativeF64Bits;
 
 #[cfg(feature = "phobos")]
 use super::PhobosOreGathering;
+use super::SelfHealGainType;
 use super::WEAPON_SLOT_PRIMARY;
 #[cfg(any(test, feature = "test-support"))]
 use super::WEAPON_SLOT_SECONDARY;
@@ -15,6 +16,23 @@ use super::{BuildCategory, DOCK_CONTACT_LIMIT, FactoryType, HouseMasks, Infantry
 use super::{InfantryInfiltration, InfantryPips, ObjectCategory, ObjectType, PipScale};
 
 impl ObjectType {
+    /// Phobos `TechnoTypeExt::SelfHealGainType`, resolved to the stock arm it
+    /// replaces. An absent key keeps the original class default: Infantry and
+    /// organic Units use the infantry arm; other Units use the unit arm;
+    /// Buildings and Aircraft get no house self-heal. `NoHeal` refuses both.
+    pub fn self_heal_gain_type(&self) -> Option<SelfHealGainType> {
+        match self.self_heal_gain_type {
+            Some(SelfHealGainType::NoHeal) => None,
+            Some(kind @ (SelfHealGainType::Infantry | SelfHealGainType::Units)) => Some(kind),
+            None => match self.category {
+                ObjectCategory::Infantry => Some(SelfHealGainType::Infantry),
+                ObjectCategory::Vehicle if self.organic => Some(SelfHealGainType::Infantry),
+                ObjectCategory::Vehicle => Some(SelfHealGainType::Units),
+                ObjectCategory::Aircraft | ObjectCategory::Building => None,
+            },
+        }
+    }
+
     pub(crate) fn threat_coefficients(&self) -> super::threat_coefficients::ThreatCoefficients {
         self.threat_coefficients
     }
@@ -72,6 +90,43 @@ impl ObjectType {
     /// GetFLH6F3AF5: an open transport lends its zero-based cargo port.
     pub fn alternate_fire_flh(&self, port: usize) -> crate::rules::flh::Flh {
         self.weapon_offsets.alternate(port)
+    }
+
+    /// Phobos `AlternateFLH5=`, the sixth port; `None` keeps the stock five.
+    pub(crate) fn alternate_fire_flh_five(&self) -> Option<crate::rules::flh::Flh> {
+        self.weapon_offsets.alternate5()
+    }
+
+    /// Phobos UnitType `ExtraTurretCount=`.
+    pub(crate) fn extra_turret_count(&self) -> i32 {
+        self.weapon_offsets.extra_turret_count()
+    }
+
+    /// Phobos UnitType `ExtraTurretOffsetN=`.
+    pub(crate) fn extra_turret_offset(&self, index: usize) -> Option<crate::rules::flh::Flh> {
+        self.weapon_offsets.extra_turret_offset(index)
+    }
+
+    /// The numbered offsets actually read, for the simulation config digest.
+    pub(crate) fn extra_turret_offsets(&self) -> &[(usize, [i32; 3])] {
+        self.weapon_offsets.extra_turret_offsets()
+    }
+
+    /// Phobos UnitType `BurstPerTurret=`.
+    pub(crate) fn burst_per_turret(&self) -> i32 {
+        self.weapon_offsets.burst_per_turret()
+    }
+
+    /// Phobos ART `AlternateFLH.OnTurret=` (`Ext/TechnoType/Body.cpp:1365`);
+    /// `None` asks the `[General]` fallback.
+    pub(crate) fn alternate_flh_on_turret(&self) -> Option<bool> {
+        self.weapon_offsets.alternate_flh_on_turret()
+    }
+
+    /// Phobos ART `AlternateFLH.ApplyVehicle=` (`Ext/TechnoType/Body.cpp:1366`);
+    /// `None` asks the `[General]` fallback.
+    pub(crate) fn alternate_flh_apply_vehicle(&self) -> Option<bool> {
+        self.weapon_offsets.alternate_flh_apply_vehicle()
     }
 
     /// Native TechnoType `PitchSpeed` double used by the normal Fly draw gate.

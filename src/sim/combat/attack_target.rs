@@ -334,8 +334,8 @@ pub fn install_entity_attack_target_for_test(
     if entities.get(target_id).is_none() {
         return false;
     }
-    let attacker = match entities.get_mut(attacker_id) {
-        Some(a) => a,
+    let (attacker, passive_scan) = match entities.get_mut_with_passive_scan(attacker_id) {
+        Some(pair) => pair,
         None => return false,
     };
 
@@ -343,6 +343,7 @@ pub fn install_entity_attack_target_for_test(
     // empty rules a fixture without rules runs on.
     crate::sim::mission::concrete_effects::represented_assign_target_admitted(
         attacker,
+        passive_scan,
         Some(TargetKind::Entity(target_id)),
         Some(TargetKind::Entity(target_id)),
         RuleSet::empty_for_test().ares_form(),
@@ -386,13 +387,14 @@ pub fn install_cell_attack_target_for_test(
         return false;
     }
 
-    let attacker = match entities.get_mut(attacker_id) {
-        Some(a) => a,
+    let (attacker, passive_scan) = match entities.get_mut_with_passive_scan(attacker_id) {
+        Some(pair) => pair,
         None => return false,
     };
 
     crate::sim::mission::concrete_effects::represented_assign_target(
         attacker,
+        passive_scan,
         Some(TargetKind::Cell(target_rx, target_ry)),
         // An armed attacker was read from these rules above.
         rules.is_some_and(RuleSet::ares_form),

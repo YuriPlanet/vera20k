@@ -142,6 +142,41 @@ impl TargetZoneScanType {
     }
 }
 
+/// Phobos `SelfHealGainType=` (`TechnoTypeExt`, `Nullable` enum): which
+/// stock house self-heal arm a techno receives. Unset keeps the original
+/// category/organic default; `NoHeal` explicitly refuses both arms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SelfHealGainType {
+    NoHeal,
+    Infantry,
+    Units,
+}
+
+impl SelfHealGainType {
+    /// Phobos' `Nullable<SelfHealGainType>::Read` (`TemplateDef.h`): a present
+    /// `<default>`, `none` or `<none>` clears the field; an empty `Key=` keeps
+    /// the current value because Phobos' `ReadString` never sees it. Other
+    /// text matches `noheal`, `infantry` or `units` case-insensitively, and
+    /// unknown text keeps the prior value.
+    fn read_ini(section: &IniSection, current: Option<Self>) -> Option<Self> {
+        section.read_phobos_nullable_with("SelfHealGainType", current, |value| {
+            if value.eq_ignore_ascii_case("noheal") {
+                Some(Self::NoHeal)
+            } else if value.eq_ignore_ascii_case("infantry") {
+                Some(Self::Infantry)
+            } else if value.eq_ignore_ascii_case("units") {
+                Some(Self::Units)
+            } else {
+                log::warn!(
+                    "[{}] SelfHealGainType={value}: expected noheal, infantry or units",
+                    section.name
+                );
+                None
+            }
+        })
+    }
+}
+
 /// Sidebar/build-queue classification for buildable buildings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuildCategory {
@@ -2278,6 +2313,10 @@ pub struct ObjectType {
     /// InfantryType constructor stores 1 (`0x00523911`); Unit, Aircraft and
     /// Building constructors leave 0.
     pub organic: bool,
+
+    /// Phobos `SelfHealGainType=` (`TechnoTypeExt`). `None` keeps the stock
+    /// category/organic default; [`Self::self_heal_gain_type`] resolves it.
+    pub self_heal_gain_type: Option<SelfHealGainType>,
 
     /// `Parasiteable=` (`TechnoTypeClass+0xD38`, ReadINI `0x00714F9A`),
     /// read by ParasiteClass CanInfect `0x0062A8E0`. Infantry (`0x0052390A`),

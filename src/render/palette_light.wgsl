@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Shared native palette conversion: 00556090 -> 007DE200 (active MMX565),
 // row LUT 00420140. Sources and executable oracle are cited in palette_light.rs.
 // Source colours here are encoded: the palette's bytes over 255. Tile, palette

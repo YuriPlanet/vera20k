@@ -793,10 +793,23 @@ pub(crate) fn dispatch_foot_mission(
                 ) else {
                     return Ok(bridge_changed);
                 };
-                let below = sim.radiation.site_at(at).is_none_or(|site| {
-                    crate::sim::radiation::RadiationState::current_site_level(site)
-                        < weapon.weapon.rad_level / 3
-                });
+                let below = {
+                    let spread = weapon
+                        .weapon
+                        .warhead
+                        .as_deref()
+                        .and_then(|id| rules.warhead(id))
+                        .map_or(0, |warhead| {
+                            crate::sim::combat::cell_spread::whole_cells(warhead.cell_spread_f64)
+                        });
+                    let level = sim.radiation.deployment_site_level(
+                        at,
+                        spread,
+                        weapon.weapon.rad_type.as_deref(),
+                        rules,
+                    );
+                    level < weapon.weapon.rad_level / 3
+                };
                 let mut fired = false;
                 if below {
                     //521411 setter precedes521426's fixed-index legality.
@@ -2768,8 +2781,8 @@ fn area_guard_scan_point(
     post: Option<crate::sim::combat::TargetKind>,
 ) -> Option<[i32; 3]> {
     let timer_due = entities
-        .get(id)
-        .is_some_and(|entity| entity.passive_scan.timer().due(session.binary_frame()));
+        .passive_scan(id)
+        .is_some_and(|scan| scan.timer().due(session.binary_frame()));
     if !(can_acquire_target(entities, interner, session, houses, id, rules) && timer_due) {
         return None;
     }

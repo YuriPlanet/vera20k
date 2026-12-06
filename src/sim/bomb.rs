@@ -734,6 +734,8 @@ pub(crate) fn bomb_attach(
     });
     bombs.records.insert(target, bomb);
     bombs.carriers.insert(target);
+    // Wake the carrier so steady/sleeping AI skips cannot bypass `bomb_fuse_step`.
+    object_substrate.entities.wake(target);
     // 0x00438FCA: the carrier is seen from the second UpdateAll on.
     bombs.visibility_countdown = 1;
     log::info!(
@@ -1026,6 +1028,7 @@ pub(crate) fn transfer_ivan_bomb(
     });
     bombs.records.insert(to, bomb);
     bombs.carriers.insert(to);
+    entities.wake(to);
     log::info!("BOMB moved from {from} to {to}");
 }
 
@@ -1337,6 +1340,7 @@ impl Simulation {
             warhead,
             true,
             origin,
+            None,
             pings,
         );
         effects.bridge_state_changed |=
