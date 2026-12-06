@@ -816,7 +816,10 @@ fn area_guard_starts_an_idle_slave_miners_hunt_at_once() {
 /// working slave out; in one game it erases it, in the other its master is
 /// destroyed mid-warp by the Legionnaire's own house, so the slave being
 /// warped passes to that house and is let go. Both play on without a
-/// dangling link or a half-warped slave.
+/// dangling link or a half-warped slave. This shows the game; neither game
+/// reaches the target-less link itself, which
+/// `temporal::tests::a_chain_release_stops_on_a_link_whose_target_is_gone`
+/// drives.
 #[test]
 fn a_temporal_attack_on_a_slave_erases_it_or_lets_it_go_when_freed() {
     for free_mid_warp in [false, true] {

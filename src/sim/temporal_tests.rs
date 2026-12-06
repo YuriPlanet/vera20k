@@ -822,6 +822,68 @@ fn pointer_expiry_passes_the_chain_on() {
     );
 }
 
+/// Phobos P124 (`TemporalClass_Release_SlaveTargetFix`, `0x0071ADE4`):
+/// ClearLinkedList (`0x0071ADE0`) writes through its link's target at
+/// `0x0071ADE9`, so a release that walks onto a chain link whose target is
+/// already gone (as a slave's can be when it is freed mid-warp) crashes
+/// gamemd. VERA's ClearLinkedList stops on such a link. Each release here
+/// walks onto one: the head's Update release (`0x0071A76B`) through its Prev,
+/// and the house blow-up release (`0x0071AD40`) through its Next. Neither
+/// panics, the victim is let go, and no link is left pointing anywhere.
+/// Without the stop (the link's target unwrapped), both panic.
+#[test]
+fn a_chain_release_stops_on_a_link_whose_target_is_gone() {
+    let rules = rules();
+    for through_prev in [true, false] {
+        let mut sim = sim(0x124);
+        let victim = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
+        let head = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
+        let stale = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 12);
+        chain(&mut sim, &rules, victim, &[head], 500);
+        // The stale link sits on the head's Prev or Next with no target.
+        let (prev, next) = if through_prev {
+            (None, Some(head))
+        } else {
+            (Some(head), None)
+        };
+        sim.substrate.entities.get_mut(stale).unwrap().temporal.link =
+            Some(Box::new(TemporalLink {
+                target: None,
+                prev,
+                next,
+                warp_remaining: 0,
+            }));
+        let head_link = sim.substrate.temporal_link_mut(head).unwrap();
+        if through_prev {
+            head_link.prev = Some(stale);
+        } else {
+            head_link.next = Some(stale);
+        }
+        assert!(entity(&sim, victim).is_warped_out());
+
+        let mut effects = FrameEffects::default();
+        if through_prev {
+            sim.temporal_update_head(head, &rules, None, &mut effects);
+        } else {
+            temporal_release_chain_no_idle(&mut sim.substrate, head, &rules, &mut effects);
+            sim.apply_call_follow_ups(&rules, &mut effects);
+        }
+
+        assert!(
+            !entity(&sim, victim).is_warped_out(),
+            "through_prev={through_prev}"
+        );
+        assert_eq!(head_of(&sim, victim), None, "through_prev={through_prev}");
+        for attacker in [head, stale] {
+            assert_eq!(
+                entity(&sim, attacker).temporal.references().next(),
+                None,
+                "through_prev={through_prev}: no link outlives the release"
+            );
+        }
+    }
+}
+
 #[test]
 fn trigger_online_is_independent_of_temporal_and_corrupt_chain_clear_does_not_restore_it() {
     let rules = rules();
