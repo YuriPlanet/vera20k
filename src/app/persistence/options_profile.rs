@@ -1357,6 +1357,11 @@ impl RetailOptionsProfile {
     pub(crate) fn scroll_rate(&self) -> i32 {
         self.scroll_rate
     }
+    /// How a right drag pans: `[Options] ScrollMethod=`, kept raw for the
+    /// writer; a value gamemd's method switch does not know glides.
+    pub(crate) fn right_drag_scroll(&self) -> crate::ui::main_menu_dialogs::options::RightDragScroll {
+        crate::ui::main_menu_dialogs::options::RightDragScroll::from_ini_value(self.scroll_method)
+    }
     pub(crate) fn detail_level(&self) -> i32 {
         self.detail_level
     }
@@ -1793,6 +1798,14 @@ impl RetailOptionsProfile {
     /// The Options page's accepted Scroll Rate.
     pub(crate) fn choose_scroll_rate(&mut self, rate: i32) {
         self.scroll_rate = rate;
+    }
+
+    /// The Options page's Right-Drag Scroll list: `[Options] ScrollMethod=`.
+    pub(crate) fn choose_right_drag_scroll(
+        &mut self,
+        scroll: crate::ui::main_menu_dialogs::options::RightDragScroll,
+    ) {
+        self.scroll_method = scroll.ini_value();
     }
 
     /// The game speed the in-game Game Controls page or a spawned match chose.

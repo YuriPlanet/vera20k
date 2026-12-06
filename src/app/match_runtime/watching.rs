@@ -136,8 +136,11 @@ pub(crate) fn mouse(
                 settings,
             ) && match_state.input.tactical_mouse.press_may_arm() =>
         {
-            let cursor = (match_state.input.cursor_x, match_state.input.cursor_y);
-            match_state.input.tactical_mouse.begin_right_drag(cursor);
+            let input = &mut match_state.input;
+            let pointer = input.pointer_for_press();
+            input
+                .tactical_mouse
+                .begin_right_drag((input.cursor_x, input.cursor_y), pointer);
         }
         MouseButton::Middle => {
             crate::app::input::camera::middle_press_resets_view_distance(

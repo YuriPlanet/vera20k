@@ -718,10 +718,11 @@ pub(crate) fn tactical_mouse(
                 // that when no other button already holds it. Everything the
                 // player sees happens on the release edge.
                 if match_state.input.tactical_mouse.press_may_arm() {
-                    match_state
-                        .input
+                    let input = &mut match_state.input;
+                    let pointer = input.pointer_for_press();
+                    input
                         .tactical_mouse
-                        .begin_right_drag((match_state.input.cursor_x, match_state.input.cursor_y));
+                        .begin_right_drag((input.cursor_x, input.cursor_y), pointer);
                 }
             } else {
                 // 0x0069338A: PlanMgr's release 0x0063AB00 precedes the

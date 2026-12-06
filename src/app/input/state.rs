@@ -554,6 +554,23 @@ impl MatchInputState {
         self.last_cursor_window
     }
 
+    /// Where a right press finds the OS pointer, for the Right-Drag Scroll
+    /// methods that put it back there. A touch's press has no pointer.
+    pub(crate) fn pointer_for_press(&self) -> Option<(f32, f32)> {
+        if self.cursor_from_touch {
+            None
+        } else {
+            self.last_cursor_window
+        }
+    }
+
+    /// The pointer was moved to `window` (window pixels), which shows the
+    /// frame point `cursor`: the next window event measures from there.
+    pub(crate) fn pointer_put_back(&mut self, cursor: (f32, f32), window: (f32, f32)) {
+        (self.cursor_x, self.cursor_y) = cursor;
+        self.last_cursor_window = Some(window);
+    }
+
     /// Begin a fresh physical pointer history after focus or client entry changes.
     pub(crate) fn reset_window_cursor_motion(&mut self) {
         self.last_cursor_window = None;

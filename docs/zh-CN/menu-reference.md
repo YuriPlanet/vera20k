@@ -115,12 +115,14 @@ lang: zh-CN
 | **游戏** | 难度【[Options] Difficulty】*(对局中锁定)*、Shift 点击批量排队【[VERA] ShiftQueue】、建筑生产队列【[VERA] BuildingProductionQueue】*(下一局生效)*、原版 AI【[VERA] OriginalAI】*(下一场遭遇战；[VERA AI](vera-ai.md))*、自动维修【[VERA] AutoRepair】、Ares（自动/开/关）【[VERA] Ares】*(下次启动生效)*、自定义结局横幅 / 结算画面 / 结局动画【[VERA] CustomEndGameBanner / Score / Movie】、指挥官片段【[VERA] CommanderFeedback】 |
 | **界面** | 侧边栏大小（标准/大/特大）【[VERA] Sidebar】、建造列表列数 2–5【[VERA] SidebarColumns】、高清雷达【[VERA] HdRadar】、平滑侧边栏【[VERA] SmoothSidebar】、生命条（原版/所有单位/所有未满血单位）【[VERA] HealthBars】、工具提示【[Options] ToolTips】、目标线【[Options] UnitActionLines】、显示隐藏物体【[Options] ShowHidden】、精简超级武器计时器【[VERA] CompactSuperTimers】、按队伍合并超级武器计时器【[VERA] GroupedSuperTimers】、详细 EVA 文字【[VERA] DetailedEvaText】、便利提示【[VERA] ConvenienceHelp】；按钮：编辑布局 *(仅对局中可用)* |
 | **音频** | 音乐音量【[Audio] ScoreVolume】、音效音量【[Audio] SoundVolume】、语音音量【[Audio] VoiceVolume】 |
-| **操作** | 滚动速度【[Options] ScrollRate】、右键下令【[VERA] RightClickOrders】、小地图信标【[VERA] MinimapBeacons】、鼠标滚轮缩放【[VERA] MouseWheelZoom】、锁定鼠标到窗口【[VERA] LockCursor】 |
+| **操作** | 滚动速度【[Options] ScrollRate】、右键拖动滚屏（滑行/拖动/拖动（反向））【[Options] ScrollMethod】*(网页版和 Android 版没有)*、右键下令【[VERA] RightClickOrders】、小地图信标【[VERA] MinimapBeacons】、鼠标滚轮缩放【[VERA] MouseWheelZoom】、锁定鼠标到窗口【[VERA] LockCursor】 |
 | **常规** | 语言【[VERA] Language】、原版 YR 风格【[VERA] YROriginalStyle】、平滑在线菜单【[VERA] SmoothOnlineMenus】、高清地图预览【[VERA] HdMapPreviews】*(网页版没有)*、VERA 图标【[VERA] VeraIcon】、跳过片头【[VERA] SkipIntro】*(下次启动生效)*、显示字符串键【[VERA] ShowStringKeys】；按钮：检查更新 *(对局中锁定，网页版没有)* |
 
 “战场高刷新率”默认关闭。可在显示页开启，也可在 `VERA.INI` 的 `[VERA]` 节设 `HighRefreshRateInBattle=yes`。无论垂直同步开还是关，只要绘制速度够快，战场就能按显示器刷新率绘制；单位移动更平滑，也会占用更多 GPU 时间。
 
 在 Windows 上，显示页的“图形 API”列表或 `VERA.INI` 中 `[VERA]` 节的 `GraphicsAPI=` 决定下次启动使用的渲染器：`opengl` 以 OpenGL 兼容模式启动，`vulkan` 或 `dx12` 只请求该 API。指定的 API 启动不了时，游戏会弹窗说明，并改用另一个 API 启动，同时跳过此前启动失败过的 API。默认值 `auto` 由游戏自行选择。Vulkan 或 DirectX 12 在启动时卡住或丢失图形设备，下次自动启动会尝试另一个 API，并把失败记录写到 `VERA.INI` 旁的 `GraphicsLostAtStart.txt`。两个 API 都找不到硬件 GPU 时，游戏尝试 OpenGL。环境变量 `WGPU_BACKEND` 优先于上述设置。上面的语言列表会写入 `[VERA] Language=`，也可以手动编辑。
+
+“右键拖动滚屏”决定按住右键拖动时战场如何移动。滑行是原版的方式，也是默认值：只要指针离开按下的位置，画面就一直滚动，离得越远越快。拖动按鼠标移动的距离移动地图，鼠标一停地图就停，并把指针放回按下的位置；“拖动（反向）”朝相反方向移动地图，就像把地图拉过来。三者对应原版 `VERA.INI` 中 `[Options]` 节的 `ScrollMethod=0`、`1`、`2`；滚动速度对三者都有效。游戏无法移动指针时（如 Wayland），以及从触摸开始的拖动，都按滑行处理。
 
 ## 二、对局中
 

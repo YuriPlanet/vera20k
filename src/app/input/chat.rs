@@ -1055,12 +1055,9 @@ pub(crate) fn skirmish_spawn_mouse(
             );
         }
         (MouseButton::Right, true) => {
-            let cursor = state.match_state.input.cursor_position();
-            state
-                .match_state
-                .input
-                .tactical_mouse
-                .begin_right_drag(cursor);
+            let input = &mut state.match_state.input;
+            let (cursor, pointer) = (input.cursor_position(), input.pointer_for_press());
+            input.tactical_mouse.begin_right_drag(cursor, pointer);
         }
         (MouseButton::Right, false) if mouse.end_right_press() == Some(true) => {
             let rules_source = crate::app::shell_rules::RulesSource::of(

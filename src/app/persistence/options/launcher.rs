@@ -52,6 +52,7 @@ pub(crate) fn launcher_values_from_profile(
             profile.hd_art_on() && crate::render::hd_art::pack_available(),
         ),
         hd_look_available: crate::render::hd_art::pack_available(),
+        right_drag_scroll: profile.right_drag_scroll(),
         ..Default::default()
     };
     for row in ROWS {
@@ -149,6 +150,9 @@ pub(crate) fn dispatch_launcher_preview_event(
         E::ColorVisionModeSelected(mode) => settings.choose_color_vision(mode),
         // The frame reads the switch every frame.
         E::HdLookSelected(look) => settings.show_hd_art(look.is_on()),
+        // Each right-drag pass reads the profile, so a match on screen pans
+        // the new way from its next drag step.
+        E::RightDragScrollSelected(scroll) => settings.choose_right_drag_scroll(scroll),
         // Applied at once, like Full Screen: the window moves to the picked
         // screen (or back to the system's choice) before the page is accepted.
         E::DisplaySelected(display) => {

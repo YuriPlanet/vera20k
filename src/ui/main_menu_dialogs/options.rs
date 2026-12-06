@@ -76,6 +76,11 @@ pub(crate) const HAS_MODS: bool = !BROWSER;
 /// from the page and an Android window fills the screen, so those builds have
 /// none.
 pub(crate) const HAS_SET_WINDOW_SIZE: bool = !BROWSER && !cfg!(target_os = "android");
+/// The Right-Drag Scroll list. Its Drag methods put the OS pointer back on
+/// the press point, which a browser and a phone cannot do; Wayland refuses at
+/// run time and its drags glide.
+pub(crate) const HAS_RIGHT_DRAG_SCROLL: bool =
+    !BROWSER && !cfg!(any(target_os = "android", target_os = "ios"));
 
 /// The `[VERA] Ares=` list's rows, top to bottom; the first is the default.
 pub(crate) fn ares_choices() -> Vec<crate::util::ares_launch::AresSetting> {
@@ -691,6 +696,50 @@ impl HdLook {
     }
 }
 
+/// The Right-Drag Scroll list: retail's `[Options] ScrollMethod=`, which
+/// gamemd reads, saves and obeys but shows nowhere. Glide (0) is the stock
+/// pan; Drag (1) and Drag Inverted (2) move the view by the pointer's travel
+/// and put the pointer back on the press point (`app::input::camera`).
+/// Presentation only: the camera never enters the simulation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum RightDragScroll {
+    /// The view slides while the pointer sits away from the press point.
+    #[default]
+    Glide,
+    /// The view moves as far as the pointer travels, the way it travels.
+    Drag,
+    /// The view moves the other way, so the map follows the hand.
+    DragInverted,
+}
+
+impl RightDragScroll {
+    const ALL: [Self; 3] = [Self::Glide, Self::Drag, Self::DragInverted];
+
+    /// The list's rows, top to bottom; the first is the default.
+    pub(crate) fn choices() -> Vec<Self> {
+        Self::ALL.to_vec()
+    }
+
+    /// The `ScrollMethod` value: the row.
+    pub(crate) const fn ini_value(self) -> i32 {
+        self as i32
+    }
+
+    /// gamemd's method switch at `0x00693610` knows 0, 1 and 2; any other
+    /// value leaves the step's distances unset, so it reads as the stock pan.
+    pub(crate) fn from_ini_value(value: i32) -> Self {
+        saved_row(&Self::ALL, value)
+    }
+
+    pub(crate) fn label(self) -> String {
+        crate::i18n::tr(match self {
+            Self::Glide => "VERA:RightDragScrollGlide",
+            Self::Drag => "VERA:RightDragScrollDrag",
+            Self::DragInverted => "VERA:RightDragScrollDragInverted",
+        })
+    }
+}
+
 /// VERA's `[VERA] ColorVisionMode=` whole-viewport colour-vision filter.
 ///
 /// gamemd has no equivalent: this is a presentation-only final-frame pass
@@ -863,6 +912,9 @@ pub(crate) enum LauncherComboId {
     /// The `[VERA] AudioOutput=` list: the system default, or one playback
     /// device; applied at once ([`HAS_AUDIO_OUTPUT`]).
     AudioOutput,
+    /// Retail's `[Options] ScrollMethod=`: how a right drag pans; applied at
+    /// once ([`HAS_RIGHT_DRAG_SCROLL`]).
+    RightDragScroll,
 }
 
 /// The retail captions of [`LAUNCHER_LABEL_SPECS`], read from the string table
@@ -1120,6 +1172,7 @@ impl Setting {
             ) => HAS_VSYNC,
             Self::List(LauncherComboId::GraphicsApi) => HAS_GRAPHICS_API,
             Self::List(LauncherComboId::AudioOutput) => HAS_AUDIO_OUTPUT,
+            Self::List(LauncherComboId::RightDragScroll) => HAS_RIGHT_DRAG_SCROLL,
             Self::Checkbox(LauncherCheckboxId::HdMapPreviews) => HAS_HD_MAP_PREVIEWS,
             _ => true,
         }
@@ -1277,6 +1330,7 @@ pub(crate) const ROWS: &[Row] = {
             "GUI:ScrollRate",
             "STT:MainOptSliderScroll"
         ),
+        row!(Controls, List(RightDragScroll), "RightDragScroll"),
         row!(Controls, Checkbox(RightClickOrders), "RightClickOrders"),
         row!(Controls, Checkbox(MinimapBeacons), "MinimapBeacons"),
         row!(Controls, Checkbox(MouseWheelZoom), "MouseWheelZoom"),
@@ -1431,6 +1485,8 @@ pub(crate) enum LauncherOptionsEvent {
     ColorVisionModeSelected(ColorVisionMode),
     /// The HD art list's pick, applied to the next frame.
     HdLookSelected(HdLook),
+    /// The Right-Drag Scroll list's pick, read by the next right drag step.
+    RightDragScrollSelected(RightDragScroll),
     DisplaySelected(DisplayTarget),
     /// The Output Device list's pick: a device id, empty for the system
     /// default. Both outputs move to it at once.
@@ -1504,6 +1560,7 @@ pub(crate) struct LauncherOptionsValues {
     /// Whether the running mod brings an HD art pack: without one the list
     /// offers only Off and its help names what it needs.
     pub(crate) hd_look_available: bool,
+    pub(crate) right_drag_scroll: RightDragScroll,
 }
 
 impl Default for LauncherOptionsValues {
@@ -1536,6 +1593,7 @@ impl Default for LauncherOptionsValues {
             color_vision: ColorVisionMode::default(),
             hd_look: HdLook::default(),
             hd_look_available: false,
+            right_drag_scroll: RightDragScroll::default(),
         }
     }
 }
@@ -1978,6 +2036,7 @@ impl OptionsDialogState {
             E::GraphicsApiSelected(api) => v.graphics_api = *api,
             E::ColorVisionModeSelected(mode) => v.color_vision = *mode,
             E::HdLookSelected(look) => v.hd_look = *look,
+            E::RightDragScrollSelected(scroll) => v.right_drag_scroll = *scroll,
             E::DisplaySelected(display) if *display == self.display => return,
             E::DisplaySelected(display) => self.display = display.clone(),
             E::AudioOutputSelected(id) if *id == self.audio_output => return,
@@ -2259,8 +2318,8 @@ mod tests {
         assert_eq!(count(|s| matches!(s, Setting::Checkbox(_))), boxes);
         // Every slider but Game Speed and Sidebar Columns, whose slider only
         // the launcher's Enhancements page shows (`shell::launcher_pages`);
-        // these pages keep its list. All eight lists, and Graphics API and
-        // Output Device where the build has them.
+        // these pages keep its list. Ten lists, and Graphics API, Output
+        // Device and Right-Drag Scroll where the build has them.
         assert_eq!(
             count(|s| matches!(s, Setting::Slider(_))),
             LauncherTrackbarId::COUNT - 2
@@ -2268,7 +2327,9 @@ mod tests {
         assert_eq!(
             count(|s| matches!(s, Setting::List(_))),
             // HD art's list included.
-            10 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
+            10 + usize::from(HAS_GRAPHICS_API)
+                + usize::from(HAS_AUDIO_OUTPUT)
+                + usize::from(HAS_RIGHT_DRAG_SCROLL)
         );
         for (index, setting) in placed.iter().enumerate() {
             assert!(!placed[index + 1..].contains(setting), "{setting:?}");

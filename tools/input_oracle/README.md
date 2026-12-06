@@ -19,7 +19,7 @@ No retail executable is included. Help does not require retail configuration.
 
 | JSON collection | Coverage |
 | --- | --- |
-| `cases` | 760 full `Tactical_RightDrag_Pan` calls at `0x00693440`: 742 method-0 cases and 18 method-1/2 characterization cases |
+| `cases` | 958 full `Tactical_RightDrag_Pan` calls at `0x00693440`: 742 method-0 cases and 216 method-1/2 cases, 198 of them `travel_*` rows |
 | `sequences` | Six successive original calls retaining only the same fixture's state: threshold crossing, a held stationary displaced pointer, return to anchor and a tiny reversed displacement |
 | `update_cases` | 11 full `ScrollClass__UpdateMouseScrolling` calls at `0x00692F30`, including the original call into right-drag, logical-button priority, capture, input lock, planning-handler consumption and edge-scroll routing |
 | `message_cases` | 18 full tactical receiver calls at `0x006930A0`: right press/release, admission gates, capture change and inert middle-button messages; original cleanup `0x004AEAD0` and band-rectangle clearing `0x006DA160` execute |
@@ -41,10 +41,18 @@ All seven retail scroll rates are exercised with both signs, both axes,
 diagonals, threshold boundaries and each viewport edge. Additional cases cover
 anchor positions 9/10 and width-or-height minus 10/minus 9, stationary anchors
 at the exact boundaries, custom OS drag metrics, active-game gates and supplied
-band-box states. Of the 760 cases, 294 explicitly exercise reciprocal arithmetic:
-divisors 1..7, quotients 1/2/3/7/49/100/1000, exact multiples and their two
-neighbors, in both signs. These include synthetic pointer displacements outside
-the supplied viewport to characterize arithmetic, not desktop cursor reach.
+band-box states. Of the method-0 cases, 294 explicitly exercise reciprocal
+arithmetic: divisors 1..7, quotients 1/2/3/7/49/100/1000, exact multiples and
+their two neighbors, in both signs. These include synthetic pointer
+displacements outside the supplied viewport to characterize arithmetic, not
+desktop cursor reach.
+
+The 198 `travel_*` rows run methods 1 and 2 as VERA's Right-Drag Scroll list
+does: a crossed drag whose pointer offset is its travel since the last warp.
+They cover every divisor with travel 1, 5, 7 and 35 (35 on both axes), in both
+signs, where 5, 7 and 35 are exact multiples of the chopped 12/5 and 12/7
+reciprocals; the threshold crossing that carries the whole offset; and the
+border substitutions and edge boost, which precede method 2's reversal.
 
 ## Radar click and Cell camera target
 
@@ -122,7 +130,9 @@ five pixels of displacement and multiplies by four before rate scaling. The
 stationary edge tests are asymmetric: X compares against `width - 1`; Y compares
 against `height`. Method 0 uses original double `1.0` at `0x007E1718`; methods
 1/2 use double `12.0` at `0x007ED8D8`, warp to the anchor and, for method 2,
-reverse signs. Those alternate methods are characterized only.
+reverse signs. VERA's Right-Drag Scroll list runs them as Drag and Drag,
+Inverted: each step moves by the pointer's travel since VERA last put it back
+on the anchor.
 
 A release whose threshold was crossed skips the cancel/deselect callback;
 an ordinary captured right-click release reaches it. Both run the original
@@ -339,8 +349,8 @@ from being discarded before an opposing inward request arrives. The private
 `PendingCameraScroll` stores only uncommitted displacement; the existing camera
 point remains the sole committed view.
 
-`src/app/input/fast_scroll_tests.rs` compares 738 active stock drag cases, the
-six-call retained gesture, right-release cancellation, capture/button priority,
+`src/app/input/fast_scroll_tests.rs` compares 738 active stock drag cases, 216
+method-1/2 steps and their warps, the six-call retained gesture, right-release cancellation, capture/button priority,
 offline throttle admission and all 10 camera sequences against the original
 outputs. The camera sequence test enters the production request commit and
 clamp with bounds from the production playfield-geometry owner. It converts the
@@ -363,10 +373,12 @@ Validation on macOS, 2026-10-01:
   the user reported that the requested held right-button drag worked.
 
 This is bounded original-executable comparison plus Rust regression and live
-integration evidence, not whole-game or whole-map pixel equivalence. Hidden
-ScrollMethod 1/2, arbitrary out-of-range INI settings, mixed-button band-box
-lifecycle, OS-specific capture delivery and network cadence remain outside the
-stock right-drag comparison. The existing pan cursor probes the committed view
+integration evidence, not whole-game or whole-map pixel equivalence. Arbitrary
+out-of-range INI settings, mixed-button band-box lifecycle, OS-specific capture
+delivery and network cadence remain outside the stock right-drag comparison.
+The ScrollMethod 1/2 rows certify one step's distance and warp target; how each
+platform reports pointer motion after VERA moves the pointer back is outside
+them. The existing pan cursor probes the committed view
 rather than retaining the native pre-commit probe, a presentation-only timing
 residual at map limits. No simulation state, RNG draw or simulation timer is
 introduced by the camera's pending request.

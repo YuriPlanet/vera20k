@@ -165,7 +165,8 @@ impl PlatformWindow {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    /// Move the OS pointer. Wayland refuses while the pointer is free, and a
+    /// browser, Android and iOS always do.
     pub(crate) fn set_cursor_position(
         &self,
         position: impl Into<Position>,

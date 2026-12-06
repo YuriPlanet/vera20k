@@ -1,6 +1,6 @@
 use super::*;
 use crate::ui::main_menu_dialogs::options::{
-    HAS_AUDIO_OUTPUT, HAS_GRAPHICS_API, HAS_HD_MAP_PREVIEWS, HAS_VSYNC,
+    HAS_AUDIO_OUTPUT, HAS_GRAPHICS_API, HAS_HD_MAP_PREVIEWS, HAS_RIGHT_DRAG_SCROLL, HAS_VSYNC,
 };
 use crate::ui::shell::geom::{SDBTNANM_CELL_H, SDBTNANM_CELL_W_NARROW};
 use LauncherCheckboxId as Check;
@@ -130,6 +130,11 @@ pub(super) fn controls(
                 let y = 252 + i as i32 * 24;
                 check(&mut row, left, x, y);
                 check(&mut row, right_id, right, y);
+            }
+            // Under the mouse boxes, as far below the last as the boxes stand
+            // below Health Bars.
+            if HAS_RIGHT_DRAG_SCROLL {
+                combo(&mut row, Combo::RightDragScroll, right, 386);
             }
         }
         Category::Experimental => {

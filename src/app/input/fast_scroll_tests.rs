@@ -1,5 +1,5 @@
 //! Original-executable observations, never regenerated from the Rust port.
-use super::{RightDragPoll, TacticalMouseState, right_drag_pan_step};
+use super::{RightDragPoll, TacticalMouseState, right_drag_pan_step, right_drag_travel_step};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -8,7 +8,15 @@ struct Expected {
     engaged: bool,
     motion: [i32; 2],
     band_box_cancel_points: Vec<[i32; 2]>,
+    /// `SetCursorPos`'s screen point: the anchor through the fixture's
+    /// `ClientToScreen` origin 101/202 and tactical offset 11/23.
+    #[serde(default)]
+    warp: Option<[i32; 2]>,
 }
+
+/// The fixture's client origin plus tactical offset, which a warp adds to the
+/// anchor.
+const WARP_ORIGIN: [i32; 2] = [101 + 11, 202 + 23];
 
 #[derive(Deserialize)]
 struct DragCase {
@@ -93,8 +101,9 @@ fn stock_right_drag_matches_original_executable() {
     let cases: Vec<DragCase> = serde_json::from_value(vectors()["cases"].clone()).unwrap();
     let mut checked = 0;
     for case in cases {
-        // The live stock path is method 0 in an active tactical game. Alternate
-        // warp methods/editor admission remain characterization, not Rust parity.
+        // The stock path is method 0 in an active tactical game; methods 1
+        // and 2 are `drag_methods_match_original_executable`'s. Editor
+        // admission remains characterization, not Rust parity.
         if case.scroll_method != 0 || !case.game_active || !case.tactical_active || case.map_editor
         {
             continue;
@@ -103,6 +112,88 @@ fn stock_right_drag_matches_original_executable() {
         checked += 1;
     }
     assert_eq!(checked, 738);
+}
+
+/// Right-Drag Scroll's Drag methods are `ScrollMethod` 1 and 2. Each row is
+/// one step of a drag the original puts the pointer back on the anchor after
+/// every step that moves, so the pointer's offset is its travel since the last
+/// put-back: VERA's travel step must move the same distance, and VERA must put
+/// the pointer back whenever it travelled, onto the anchor. A put-back VERA
+/// skips because the pointer has not left the anchor moves nothing.
+#[test]
+fn drag_methods_match_original_executable() {
+    let cases: Vec<DragCase> = serde_json::from_value(vectors()["cases"].clone()).unwrap();
+    let mut checked = 0;
+    for case in cases {
+        if !matches!(case.scroll_method, 1 | 2) {
+            continue;
+        }
+        assert!(
+            case.game_active && case.tactical_active && !case.map_editor && !case.band_box,
+            "{}",
+            case.name
+        );
+        let mut mouse = mouse_for(&case);
+        let poll = mouse.poll_right_drag(
+            case.cursor.into(),
+            case.drag_metrics.into(),
+            case.band_box,
+            1.0,
+        );
+        let travel = (
+            (case.cursor[0] - case.anchor[0]) as i32,
+            (case.cursor[1] - case.anchor[1]) as i32,
+        );
+        let motion = if poll == RightDragPoll::Pan {
+            right_drag_travel_step(
+                case.scroll_method == 2,
+                mouse.right_anchor,
+                travel,
+                case.viewport[0],
+                case.viewport[1],
+                case.scroll_rate,
+            )
+        } else {
+            (0.0, 0.0)
+        };
+        let expected = &case.expected;
+        assert_eq!(
+            motion,
+            (expected.motion[0] as f32, expected.motion[1] as f32),
+            "{}",
+            case.name
+        );
+        assert_eq!(
+            mouse.right_threshold_crossed, expected.crossed,
+            "{}",
+            case.name
+        );
+        if let Some([x, y]) = expected.warp {
+            let anchor = case.anchor.map(|axis| axis as i32);
+            assert_eq!(
+                [x - WARP_ORIGIN[0], y - WARP_ORIGIN[1]],
+                anchor,
+                "{}",
+                case.name
+            );
+            assert_ne!(
+                motion,
+                (0.0, 0.0),
+                "{}: gamemd warps after a moving step",
+                case.name
+            );
+        }
+        let puts_back = poll == RightDragPoll::Pan && travel != (0, 0);
+        assert!(!puts_back || expected.warp.is_some(), "{}", case.name);
+        assert!(
+            expected.warp.is_none() || puts_back || travel == (0, 0),
+            "{}",
+            case.name
+        );
+        checked += 1;
+    }
+    // The 18 characterization rows and 198 `travel_*` rows.
+    assert_eq!(checked, 216);
 }
 
 #[test]
@@ -184,7 +275,7 @@ fn locked_physical_edges_drive_native_button_priority_after_unlock() {
         assert!(!mouse.captured);
         assert_eq!(mouse.left_held(), !released_during_lock);
         mouse.record_physical_button(MouseButton::Right, true);
-        mouse.begin_right_drag(case.anchor.into());
+        mouse.begin_right_drag(case.anchor.into(), None);
         check_poll(&mut mouse, &case);
         checked += 1;
     }
@@ -278,7 +369,7 @@ fn pending_requests_commit_once_and_absolute_views_discard_them() {
             right_held: true,
             ..Default::default()
         };
-        mouse.begin_right_drag(sequence.drag_anchor.into());
+        mouse.begin_right_drag(sequence.drag_anchor.into(), None);
         for step in sequence.steps {
             match step["operation"].as_str().unwrap() {
                 "scroll" => {

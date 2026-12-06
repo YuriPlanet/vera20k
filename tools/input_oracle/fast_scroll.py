@@ -102,7 +102,7 @@ class DragFixture:
         put32(machine, 0x00A8EB6C, case["scroll_method"])
         put32(machine, 0x00A8EB70, case["scroll_rate"])
         # A nonzero supplied window origin makes method1/2 warp composition
-        # observable. These methods are characterized, not implemented here.
+        # observable: the warp lands on the anchor through both origins.
         put32(machine, 0x00886FA0, 11)
         put32(machine, 0x00886FA4, 23)
         put32(machine, 0x00B73550, 0x1234)
@@ -455,6 +455,48 @@ def input_cases() -> list[dict]:
                             anchor=[0, 0], cursor=[0, 0], crossed_before=True))
         cases.append(inputs(f"method{method}_stationary", scroll_method=method,
                             cursor=[400, 300], crossed_before=True))
+
+    # Methods 1/2 as VERA's Right-Drag Scroll runs them: once crossed, the
+    # pointer's offset from the anchor is its travel since the last warp.
+    # Travel 1 is the plain factor; 5, 7 and 35 are exact multiples of the
+    # chopped 12/5 and 12/7 reciprocals, which the other divisors also see.
+    for method in (1, 2):
+        for divisor in range(1, 8):
+            for travel in (1, 5, 7, 35):
+                for sign in (-1, 1):
+                    for axis in range(1 + (travel == 35)):
+                        cursor = [400, 300]
+                        cursor[axis] += sign * travel
+                        cases.append(inputs(
+                            f"travel_m{method}_d{divisor}_t{travel}_s{sign}_axis{axis}",
+                            scroll_method=method, scroll_rate=divisor - 1, cursor=cursor,
+                            crossed_before=True))
+        # The first step after the threshold carries the whole offset.
+        for name, cursor in (("under", [408, 300]), ("cross", [409, 300]),
+                             ("cross_diagonal", [391, 309]), ("cross_up", [400, 291])):
+            cases.append(inputs(f"travel_m{method}_{name}", scroll_method=method, cursor=cursor))
+        # Border substitutions and the edge boost precede the inversion.
+        for edge, anchor, delta in (
+            ("left", [0, 300], [-1, 0]), ("right", [799, 300], [1, 0]),
+            ("top", [400, 0], [0, -1]), ("bottom", [400, 599], [0, 1]),
+        ):
+            for scale in (0, 1, 5, 6):
+                cursor = [anchor[i] + scale * delta[i] for i in range(2)]
+                cases.append(inputs(f"travel_m{method}_{edge}_{scale}", scroll_method=method,
+                                    anchor=anchor, cursor=cursor, crossed_before=True))
+        for name, anchor, cursor in (
+            ("left_near9_out", [9, 300], [8, 300]),
+            ("left_near10_out", [10, 300], [9, 300]),
+            ("left_near9_in", [9, 300], [10, 300]),
+            ("right_near790_out", [790, 300], [791, 300]),
+            ("right_near791_out", [791, 300], [792, 300]),
+            ("top_near9_out", [400, 9], [400, 8]),
+            ("bottom_near591_out", [400, 591], [400, 592]),
+            ("left_anchor_cursor_far_inside", [0, 300], [40, 300]),
+            ("inside_anchor_cursor_left_edge", [40, 300], [0, 300]),
+        ):
+            cases.append(inputs(f"travel_m{method}_{name}", scroll_method=method,
+                                anchor=anchor, cursor=cursor, crossed_before=True))
     return cases
 
 
@@ -1254,7 +1296,7 @@ if __name__ == "__main__":
                 "Fixture Display singleton fields model explicit anchor/crossed/engaged/band-box inputs; constructors and Windows delivery are outside these vectors",
                 "Windows initial x87 PC53/nearest 0x027F is supplied; original WinMain 0x6BBFB7..0x6BBFCE executes controlfp and cache, establishing live/cached 0x0E3F (reserved bit6 clear, PC53/chop)",
                 "Original Options getter, direction/trigonometric helpers, static tables and ftol execute unchanged",
-                "ScrollRate 0..6 and ScrollMethod 0 are primary; method 1/2 rows characterize original factor 12 and cursor warp only",
+                "ScrollRate 0..6 with ScrollMethod 0, 1 and 2; a method 1/2 row is one step of a drag whose pointer offset is its travel since the last warp, with that step's factor 12, inversion, border rules and warp. How the OS reports later pointer motion after SetCursorPos is outside scope",
                 "Ordinary drag-row motion observes native requested Scroll_Map distances; those rows do not execute downstream clipping/projection",
                 "Camera sequences execute original Scroll_Map/request, same-frame TacticalAI commit/clamp and Z=0 instant SetView; supplied MapWidth100/LocalSize0,0,100,100 and viewport640x480 are geometry fixtures, not retail-map provenance",
                 "Camera sequence Tactical+A8 and global frame are both0, bypassing unrelated animation/timer work while retaining full original request commit; original clamp determines initial centers from supplied seeds",

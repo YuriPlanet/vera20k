@@ -1018,6 +1018,12 @@ impl OptionsDialogState {
                 |m| m.label(),
                 E::HealthBarModeSelected,
             ),
+            LauncherComboId::RightDragScroll => LauncherList::new(
+                super::RightDragScroll::choices(),
+                &v.right_drag_scroll,
+                |scroll| scroll.label(),
+                E::RightDragScrollSelected,
+            ),
             LauncherComboId::ColorVision => LauncherList::new(
                 ColorVisionMode::choices(),
                 &v.color_vision,
@@ -1719,6 +1725,46 @@ mod tests {
                 assert!(dialog.shell_popup(&layout).is_none());
                 assert_eq!(dialog.drain_output().events.len(), 1);
             }
+        }
+    }
+
+    /// The Right-Drag Scroll list stands under the Enhancements page's boxes:
+    /// its face and its open rows cover no other setting and end above the
+    /// status line, and a row's pick is published at once.
+    #[test]
+    fn enhancements_right_drag_scroll_list_opens_clear_of_the_page() {
+        use crate::ui::main_menu_dialogs::options::{HAS_RIGHT_DRAG_SCROLL, RightDragScroll};
+        if !HAS_RIGHT_DRAG_SCROLL {
+            return;
+        }
+        let id = LauncherComboId::RightDragScroll;
+        for (w, h) in [(640, 480), (800, 600), (1920, 1080)] {
+            let layout = LauncherOptionsLayout::responsive(w, h, Category::Enhancements);
+            let face = layout.combo_rect(id).unwrap();
+            let mut dialog = state();
+            dialog.select_category(Category::Enhancements);
+            dialog.shell_mouse_down(face.x + face.w / 2, face.y + face.h / 2, &layout);
+            let popup = dialog.shell_popup(&layout).unwrap();
+            assert_eq!(popup.combo, id);
+            assert!(popup.rect.y + popup.rect.h <= layout.status_help.y);
+            for (other, rect) in layout.settings() {
+                if other != Setting::List(id) {
+                    assert!(disjoint(face, rect), "{w}x{h}: the face overlaps {other:?}");
+                    assert!(
+                        disjoint(popup.rect, rect),
+                        "{w}x{h}: the rows overlap {other:?}"
+                    );
+                }
+            }
+            let last = popup.row_rect(2);
+            dialog.shell_mouse_down(last.x + 2, last.y + 2, &layout);
+            assert!(dialog.shell_popup(&layout).is_none());
+            assert_eq!(
+                dialog.drain_output().events,
+                [LauncherOptionsEvent::RightDragScrollSelected(
+                    RightDragScroll::DragInverted
+                )]
+            );
         }
     }
 

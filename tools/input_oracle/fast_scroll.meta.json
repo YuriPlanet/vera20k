@@ -11,7 +11,7 @@
     "Fixture Display singleton fields model explicit anchor/crossed/engaged/band-box inputs; constructors and Windows delivery are outside these vectors",
     "Windows initial x87 PC53/nearest 0x027F is supplied; original WinMain 0x6BBFB7..0x6BBFCE executes controlfp and cache, establishing live/cached 0x0E3F (reserved bit6 clear, PC53/chop)",
     "Original Options getter, direction/trigonometric helpers, static tables and ftol execute unchanged",
-    "ScrollRate 0..6 and ScrollMethod 0 are primary; method 1/2 rows characterize original factor 12 and cursor warp only",
+    "ScrollRate 0..6 with ScrollMethod 0, 1 and 2; a method 1/2 row is one step of a drag whose pointer offset is its travel since the last warp, with that step's factor 12, inversion, border rules and warp. How the OS reports later pointer motion after SetCursorPos is outside scope",
     "Ordinary drag-row motion observes native requested Scroll_Map distances; those rows do not execute downstream clipping/projection",
     "Camera sequences execute original Scroll_Map/request, same-frame TacticalAI commit/clamp and Z=0 instant SetView; supplied MapWidth100/LocalSize0,0,100,100 and viewport640x480 are geometry fixtures, not retail-map provenance",
     "Camera sequence Tactical+A8 and global frame are both0, bypassing unrelated animation/timer work while retaining full original request commit; original clamp determines initial centers from supplied seeds",
@@ -63,5 +63,5 @@
     "ConstructorMatrixEnd": "0x006D1E24"
   },
   "replay_command": "python -m tools.input_oracle.fast_scroll",
-  "payload_sha256": "96ddd79ccbd39812d11b09174a084b3b17a661902f969cc886473989582d51a3"
+  "payload_sha256": "3ae745fbae4c0d44e99e2f7fc8d55532b28f70fe12c8f21705b01ae94048e99e"
 }
