@@ -467,18 +467,25 @@ const WARM_LOSSLESS: [u8; 96] = [
 
 #[cfg(not(target_arch = "wasm32"))]
 fn libwebp_rgba(bytes: &[u8], size: [u32; 2], buffer: &mut Vec<u8>) -> Result<usize, PictureError> {
+    if bytes.is_empty() {
+        return Err(PictureError::WebpDecode);
+    }
     let (mut width, mut height) = (0, 0);
-    // SAFETY: libwebp reads `bytes.len()` bytes from the pointer and writes
-    // the two sizes.
+    // SAFETY: `bytes` is non-empty; libwebp reads `bytes.len()` bytes from the
+    // pointer and writes the two sizes.
     let known =
         unsafe { libwebp_sys::WebPGetInfo(bytes.as_ptr(), bytes.len(), &mut width, &mut height) };
     if known == 0 {
         return Err(PictureError::WebpDecode);
     }
-    if [width, height].map(|side| u32::try_from(side).unwrap_or(0)) != size {
+    if width <= 0 || height <= 0 || [width as u32, height as u32] != size {
         return Err(PictureError::FrameSize);
     }
-    let stride = usize::try_from(size[0]).map_err(|_| PictureError::CanvasTooLarge)? * 4;
+    let stride = usize::try_from(size[0])
+        .ok()
+        .and_then(|w| w.checked_mul(4))
+        .ok_or(PictureError::CanvasTooLarge)?;
+    let stride_i32 = i32::try_from(stride).map_err(|_| PictureError::CanvasTooLarge)?;
     let len = stride
         .checked_mul(usize::try_from(size[1]).map_err(|_| PictureError::CanvasTooLarge)?)
         .ok_or(PictureError::CanvasTooLarge)?;
@@ -491,7 +498,7 @@ fn libwebp_rgba(bytes: &[u8], size: [u32; 2], buffer: &mut Vec<u8>) -> Result<us
             bytes.len(),
             buffer.as_mut_ptr(),
             len,
-            i32::try_from(stride).map_err(|_| PictureError::CanvasTooLarge)?,
+            stride_i32,
         )
     };
     if written.is_null() {

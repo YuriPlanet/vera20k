@@ -170,13 +170,15 @@ pub(crate) fn read_client_png(path: &Path) -> Option<image::RgbaImage> {
             "UI picture file is too large"
         );
         if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
-            // A WebP twin (`picture_file::find_picture`): its first frame.
-            let mut stream = crate::assets::picture_file::FrameStream::new(&bytes)?;
-            let [width, height] = stream.size();
+            // A WebP twin (`picture_file::find_picture`): validate header
+            // dimensions before allocating the canvas inside `FrameStream`.
+            let header = crate::assets::picture_file::PictureHeader::read(&bytes)?;
             anyhow::ensure!(
-                width.max(height) <= MAX_UI_ART_DIMENSION,
+                header.width.max(header.height) <= MAX_UI_ART_DIMENSION,
                 "UI picture dimensions are too large"
             );
+            let mut stream = crate::assets::picture_file::FrameStream::new(&bytes)?;
+            let [width, height] = stream.size();
             let rgba = stream
                 .next_frame()
                 .ok_or_else(|| anyhow::anyhow!("WebP has no frame"))??

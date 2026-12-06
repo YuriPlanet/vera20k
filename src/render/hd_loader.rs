@@ -69,10 +69,11 @@ pub(crate) fn resolve(path: &Path) -> Option<PathBuf> {
 pub(crate) fn read_picture(path: &Path, size: [u32; 2]) -> Option<Vec<u8>> {
     let bytes = std::fs::read(resolve(path)?).ok()?;
     if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
-        let mut stream = crate::assets::picture_file::FrameStream::new(&bytes).ok()?;
-        if stream.size() != size {
+        let header = crate::assets::picture_file::PictureHeader::read(&bytes).ok()?;
+        if [header.width, header.height] != size {
             return None;
         }
+        let mut stream = crate::assets::picture_file::FrameStream::new(&bytes).ok()?;
         return stream.next_frame()?.ok().map(<[u8]>::to_vec);
     }
     let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)

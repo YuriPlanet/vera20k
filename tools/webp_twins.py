@@ -162,7 +162,12 @@ def frame_chunks(webp: bytes) -> bytes:
 
 def read_frames(path: str):
     with Image.open(path) as im:
-        return [np.asarray(f.convert("RGBA")).copy() for f in ImageSequence.Iterator(im)]
+        frames = [np.asarray(f.convert("RGBA")).copy() for f in ImageSequence.Iterator(im)]
+        # Match engine APNG decoding (src/assets/picture_file.rs): skip a
+        # static fallback default_image that is not part of the animation.
+        if im.info.get("default_image") and len(frames) > 1:
+            frames = frames[1:]
+        return frames
 
 
 def decoded_frames(webp: bytes):
@@ -241,16 +246,24 @@ def main() -> int:
     parser.add_argument("--threshold", type=float, default=90.0)
     parser.add_argument("--only", help="file of paths relative to SRC to convert (sample runs)")
     a = parser.parse_args()
+    src_root = os.path.abspath(a.src)
     out_root = os.path.abspath(a.out)
+    try:
+        if os.path.commonpath([src_root, out_root]) == src_root:
+            parser.error("OUT must not be SRC or inside SRC")
+    except ValueError:
+        pass
     only = None
     if a.only:
         with open(a.only) as f:
             only = {os.path.normpath(l.strip()) for l in f if l.strip()}
     work = []
-    for dirpath, _dirs, files in os.walk(a.src):
-        rel_dir = os.path.relpath(dirpath, a.src)
+    planned_webp: set[str] = set()
+    copies = []
+    for dirpath, _dirs, files in os.walk(src_root):
+        rel_dir = os.path.relpath(dirpath, src_root)
         os.makedirs(os.path.join(out_root, rel_dir), exist_ok=True)
-        for name in files:
+        for name in sorted(files):
             if name == ".DS_Store":
                 continue
             src = os.path.join(dirpath, name)
@@ -262,12 +275,20 @@ def main() -> int:
                 continue
             if name.lower().endswith(".png"):
                 dst = os.path.join(out_root, rel)[: -len(".png")] + ".webp"
+                key = os.path.normcase(dst)
+                if key in planned_webp:
+                    continue
+                planned_webp.add(key)
                 if not os.path.exists(dst):
                     work.append((src, dst, a.threshold))
             else:
                 dst = os.path.join(out_root, rel)
-                if not os.path.exists(dst):
-                    shutil.copy2(src, dst)
+                copies.append((src, dst))
+    for src, dst in copies:
+        if os.path.normcase(dst) in planned_webp:
+            continue
+        if not os.path.exists(dst):
+            shutil.copy2(src, dst)
     errors = 0
     work.sort(key=lambda w: -os.path.getsize(w[0]))  # big first: no long tail
     print(f"{len(work)} pictures to convert", flush=True)
