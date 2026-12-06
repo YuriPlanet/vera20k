@@ -464,6 +464,17 @@ impl NetworkSetupProtocol {
         )
     }
 
+    pub(crate) fn finish_campaign_rules(&mut self, map_verified: bool, watching: bool) {
+        self.transfer_progress = None;
+        self.accept_eligible = map_verified;
+        if !watching { self.report_map_status(u8::from(map_verified)); }
+    }
+
+    pub(crate) fn report_map_status(&mut self, status: u8) {
+        self.requests.retain(|request| !matches!(request, NetworkSetupRequest::MapStatus(_)));
+        self.requests.push(NetworkSetupRequest::MapStatus(status));
+    }
+
     pub(crate) fn take_service_requests(&mut self) -> Vec<NetworkSetupRequest> {
         std::mem::take(&mut self.requests)
     }
@@ -564,6 +575,13 @@ impl NetworkSetupProtocol {
         }
         self.received_preview = None;
         self.received_preview_bounds = None;
+    }
+}
+
+impl NetworkSetupProtocol {
+    /// A player can retry a map transfer from a visible setup dialog.
+    pub(crate) fn offers_map_retry(&self) -> bool {
+        !self.quick_match && !self.external
     }
 }
 
@@ -726,7 +744,7 @@ fn chat_notice(
     );
 }
 
-fn room_notice(
+pub(super) fn room_notice(
     renderer: &RendererState,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
@@ -1312,6 +1330,25 @@ pub(crate) fn return_after_match(state: &mut AppState) {
         crate::app::lan_service::restart_lobby_visit(&mut state.frontend, &mut state.match_state);
         App::reopen_lan_room(state);
     }
+}
+
+/// Finish the old network visit before loading an offline replay from its
+/// result page. The lobby still receives the match result and relay departure.
+pub(crate) fn leave_match_for_replay(
+    shell_art: &mut crate::app::frontend::shell_art::ShellArt,
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+    maps: &crate::app::maps::Maps,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+) -> bool {
+    if match_state.session.network_return_context().is_none() {
+        return false;
+    }
+    let dialog = leave_setup(shell_art, frontend, shell_layout, maps, match_state);
+    if !dialog.wol() {
+        crate::app::lan_service::close(frontend, match_state);
+    }
+    dialog.wol()
 }
 
 /// VERA: the room goes on unshown while its player looks round the public

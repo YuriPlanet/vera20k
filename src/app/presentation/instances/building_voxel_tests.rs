@@ -83,7 +83,7 @@ fn building_voxel_parts_follow_native_frames_order_and_translation() {
             elevation,
             case["turret_anim_frame"].as_i64().unwrap() as i32,
             (recoil, active),
-            case["turret_offset"].as_i64().unwrap() as i32,
+            [case["turret_offset"].as_i64().unwrap() as i32, 0, 0],
             100.0,
             200.0,
             0,
@@ -177,8 +177,8 @@ fn retail_building_guns_draw_the_native_crop_at_the_native_origin() {
             rules
                 .art()
                 .resolve_metadata_entry(building, &object.image)
-                .map_or(0, |art| art.turret_offset),
-            0,
+                .map_or([0; 3], |art| art.turret_offset),
+            [0; 3],
             "{building}"
         );
         let model = models
@@ -257,7 +257,7 @@ fn retail_building_guns_draw_the_native_crop_at_the_native_origin() {
             elevation,
             0,
             ([0.0; 2], false),
-            0,
+            [0; 3],
             100.0,
             200.0,
             0,
@@ -329,7 +329,7 @@ fn building_voxel_guns_seed_their_blit_z_with_turret_anim_z_adjust() {
             0x4000,
             0,
             ([0.0; 2], false),
-            0,
+            [0; 3],
             100.0,
             200.0,
             lift_px,

@@ -124,6 +124,7 @@ pub(crate) mod presentation;
 pub(crate) mod process_assets;
 mod process_exit;
 mod process_random;
+mod recent_replays;
 #[cfg(any(feature = "telemetry-dashboard", feature = "perf"))]
 pub(crate) mod process_stats;
 pub(crate) mod radar_movie;
@@ -195,7 +196,9 @@ pub const WINDOW_TITLE: &str = if crate::rules::PHOBOS_ENABLED {
 pub(crate) const BUILD_STAMP: &str = concat!("VERA20K ", env!("CARGO_PKG_VERSION"));
 
 pub(crate) use shell_random_map::RandomMapGenerationRetention;
-pub(crate) use state::{AppState, PlatformState, reset_scenario_exit_runtime};
+pub(crate) use state::{
+    AppState, PlatformState, reset_scenario_exit_runtime, should_reset_scenario_screen_shake,
+};
 
 /// Top-level application. Implements winit's ApplicationHandler.
 pub struct App {

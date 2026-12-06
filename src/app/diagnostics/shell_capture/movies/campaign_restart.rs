@@ -983,6 +983,7 @@ impl RestartCapture {
                         state.platform.modifiers.record_key(
                             &mut state.match_state.input.hotkey_modifiers,
                             winit::keyboard::KeyCode::AltLeft,
+                            None,
                             true,
                             true,
                         );
@@ -1003,6 +1004,7 @@ impl RestartCapture {
                         state.platform.modifiers.record_key(
                             &mut state.match_state.input.hotkey_modifiers,
                             winit::keyboard::KeyCode::AltLeft,
+                            None,
                             false,
                             true,
                         );

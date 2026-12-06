@@ -84,6 +84,9 @@ pub(super) struct DrawPassData<'a> {
     /// `SidebarInstances::smooth_chrome` and `smooth_command_bar`.
     pub smooth_chrome: bool,
     pub smooth_command_bar: bool,
+    /// The sheet of each run of the `module_field_sheets` stream: the
+    /// picture files over the battlefield (`ui_modules::field`).
+    pub module_field_sheets: &'a [(u16, std::ops::Range<u32>)],
 }
 
 /// Draw the sidebar into its own surface, as gamemd draws `g_SidebarSurface`
@@ -1251,13 +1254,24 @@ pub(super) fn dispatch_draw_passes(
             .ui_modules
             .as_ref()
             .and_then(|ui| ui.picture_texture());
-        for (texture, key) in [
-            (white, "module_field_fill"),
-            (pictures, "module_field_art"),
-            (Some(renderer.bit_font.atlas()), "module_field_text"),
-        ] {
+        for (texture, key) in [(white, "module_field_fill"), (pictures, "module_field_art")] {
             draw_pooled_ui_passthrough(&mut pass, &renderer.batch_renderer, pool, texture, key);
         }
+        // The picture files, each run from its sheet.
+        draw_module_field_sheets(
+            &mut pass,
+            renderer,
+            match_state,
+            pool,
+            data.module_field_sheets,
+        );
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            Some(renderer.bit_font.atlas()),
+            "module_field_text",
+        );
     }
 
     // TacticalDraw6D4B25->6D4E20 is its last battlefield draw: centred
@@ -1388,6 +1402,14 @@ pub(super) fn dispatch_draw_passes(
                 renderer.frame_scale(&frontend.screen),
                 (target_width, target_height),
                 area,
+                crate::app::presentation::sidebar_render::touch_hud_side(
+                    match_state,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
+                ),
             ),
             _ => surface.composite(
                 &mut pass,
@@ -1510,14 +1532,41 @@ pub(super) fn dispatch_draw_passes(
         .map(|o| o.white_texture());
     // VERA: the client modules' panels (`ui.wasm`, RFC 0001 section 10)
     // over the battlefield and the sidebar, where the pointer reaches them
-    // before the chrome (`ui_modules::tree`), under the message rows.
-    crate::app::ui_modules::paint::draw(
-        &mut pass,
-        renderer,
-        match_state,
-        pool,
-        crate::app::ui_modules::paint::ModuleLayer::Panels,
-    );
+    // before the chrome (`ui_modules::tree`), under the message rows. Each
+    // stretch of picture-file runs goes down in a pass of its own on the
+    // composition's encoded view, where the files' partly covered pixels
+    // blend as their editor showed them; the rest stays in this pass
+    // (`ui_modules::paint::stretches`).
+    let exact = renderer.batch_renderer.draws_ui_encoded();
+    let encoded_ui = exact.then(|| renderer.combat_light_renderer.encoded_composition_view());
+    let panels = crate::app::ui_modules::paint::ModuleLayer::Panels;
+    for (encoded, runs) in crate::app::ui_modules::paint::stretches(match_state, panels, exact) {
+        match encoded_ui.as_ref().filter(|_| encoded) {
+            Some(encoded) => {
+                drop(pass);
+                draw_module_runs_encoded(
+                    encoder,
+                    encoded,
+                    renderer,
+                    match_state,
+                    pool,
+                    panels,
+                    runs,
+                );
+                pass = begin_main_load_pass(encoder, view, frame_depth);
+                pass.set_scissor_rect(0, 0, target_width, target_height);
+            }
+            None => crate::app::ui_modules::paint::draw(
+                &mut pass,
+                renderer,
+                match_state,
+                pool,
+                panels,
+                runs,
+                false,
+            ),
+        }
+    }
     let font = Some(renderer.bit_font.atlas());
     if text_in_frame {
         for (texture, key) in [(solid, "message_fill"), (font, "message_text")] {
@@ -1526,14 +1575,35 @@ pub(super) fn dispatch_draw_passes(
     }
     // VERA: the map's overlay (its module's nodes under `MapUI=overlay` and
     // its `[VeraUI]` parts), above the whole match interface; the tooltip
-    // and the in-match dialogs go over it.
-    crate::app::ui_modules::paint::draw(
-        &mut pass,
-        renderer,
-        match_state,
-        pool,
-        crate::app::ui_modules::paint::ModuleLayer::Overlay,
-    );
+    // and the in-match dialogs go over it. Its picture files as the panels'.
+    let overlay = crate::app::ui_modules::paint::ModuleLayer::Overlay;
+    for (encoded, runs) in crate::app::ui_modules::paint::stretches(match_state, overlay, exact) {
+        match encoded_ui.as_ref().filter(|_| encoded) {
+            Some(encoded) => {
+                drop(pass);
+                draw_module_runs_encoded(
+                    encoder,
+                    encoded,
+                    renderer,
+                    match_state,
+                    pool,
+                    overlay,
+                    runs,
+                );
+                pass = begin_main_load_pass(encoder, view, frame_depth);
+                pass.set_scissor_rect(0, 0, target_width, target_height);
+            }
+            None => crate::app::ui_modules::paint::draw(
+                &mut pass,
+                renderer,
+                match_state,
+                pool,
+                overlay,
+                runs,
+                false,
+            ),
+        }
+    }
     if text_in_frame {
         for (texture, key) in [
             (solid, "tooltip_fill"),
@@ -1766,6 +1836,69 @@ pub(super) fn draw_pooled_surface_strokes<'a>(
 ) {
     if let Some((buf, count)) = pool.get(key) {
         batch.draw_surface_strokes(pass, buf, count);
+    }
+}
+
+/// Client module layer `layer`'s runs `runs` (its picture files) in a pass
+/// of their own on the composition's encoded view `view`, with no depth:
+/// their pixels blend on the stored bytes (`ui_modules::paint::stretches`).
+/// The frame's pass is ended before and begun again after it.
+fn draw_module_runs_encoded(
+    encoder: &mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    renderer: &crate::app::renderer_state::RendererState,
+    match_state: &MatchState,
+    pool: &InstanceBufferPool,
+    layer: crate::app::ui_modules::paint::ModuleLayer,
+    runs: std::ops::Range<usize>,
+) {
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("Client module layer (encoded)"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            resolve_target: None,
+            depth_slice: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Load,
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    crate::app::ui_modules::paint::draw(&mut pass, renderer, match_state, pool, layer, runs, true);
+}
+
+/// The client modules' picture files over the battlefield
+/// (`ui_modules::field`): each run of the `module_field_sheets` stream from
+/// its sheet, `sheets` naming each run's.
+fn draw_module_field_sheets<'a>(
+    pass: &mut wgpu::RenderPass<'a>,
+    renderer: &'a crate::app::renderer_state::RendererState,
+    match_state: &'a MatchState,
+    pool: &'a InstanceBufferPool,
+    sheets: &[(u16, std::ops::Range<u32>)],
+) {
+    let (Some(ui), Some((buffer, _))) = (
+        match_state.ui_modules.as_ref(),
+        pool.get("module_field_sheets"),
+    ) else {
+        return;
+    };
+    let batch = &renderer.batch_renderer;
+    for (sheet, run) in sheets {
+        if let Some(texture) = ui.picture_sheet(*sheet) {
+            batch.draw_passthrough_range_bound(
+                pass,
+                texture,
+                buffer,
+                batch.ui_camera_bind_group(),
+                run.start,
+                run.len() as u32,
+            );
+        }
     }
 }
 
@@ -2026,8 +2159,9 @@ mod tests {
         let timer_tail = &PRODUCTION[sparkle..outcome_start];
         assert_eq!(
             timer_tail.matches(".draw").count() + timer_tail.matches("draw_pooled").count(),
-            4,
+            5,
             "PixelFX, the two timer submissions and VERA's module battlefield layer \
+             (its fills and named pictures, then its text after its picture files) \
              precede the native result draw; the Phobos build description now draws \
              at the RenderFrame_main tail"
         );

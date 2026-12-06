@@ -41,6 +41,9 @@ pub(crate) enum Material {
     PageArt,
     /// The control art over everything else: an open drop-down list.
     Popup,
+    /// A sheet of the picture files client nodes name
+    /// (`render::ui_pictures`), by its number.
+    Sheet(u16),
 }
 
 /// Where a HUD's pixels land on the target.
@@ -97,6 +100,9 @@ pub(crate) struct Picture {
     pub(crate) uv_origin: [f32; 2],
     pub(crate) uv_size: [f32; 2],
     pub(crate) pixel_size: [f32; 2],
+    /// The picture sheet it is on ([`Material::Sheet`]); `None`: the host's
+    /// picture atlas ([`Material::Pictures`]).
+    pub(crate) sheet: Option<u16>,
 }
 
 /// One HUD's instances, with buffers kept from frame to frame.
@@ -176,7 +182,7 @@ impl HudPaint {
                         1.0,
                         node.depth,
                     ));
-                    Material::Pictures
+                    picture.sheet.map_or(Material::Pictures, Material::Sheet)
                 }
                 PaintOp::Text {
                     rect, key, color, ..

@@ -43,6 +43,7 @@ fn hunt_takes_ship(rules: &RuleSet, hunter: &str, ship_x: u16) -> bool {
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &mut sim.substrate,
+        &sim.bombs,
         &sim.interner,
         &sim.type_tech_levels,
         &sim.terrain_objects,

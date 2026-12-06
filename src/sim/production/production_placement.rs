@@ -144,23 +144,16 @@ pub fn placement_preview_for_owner_with_overlays(
             } else if is_upgrade {
                 // Cell47EE61 tests the upgrade host and bypasses proximity.
                 owner_id.is_some_and(|owner| {
-                    building_upgrade_host_at(
+                    accepts_upgrade_at(
                         &sim.substrate.occupancy,
                         &sim.substrate.entities,
+                        &sim.interner,
                         &sim.terrain_objects,
+                        rules,
+                        owner,
+                        obj,
                         (cx, cy),
-                        true,
                     )
-                    .is_some_and(|host| {
-                        can_install_building_upgrade(
-                            &sim.substrate.entities,
-                            &sim.interner,
-                            host,
-                            obj,
-                            owner,
-                            rules,
-                        )
-                    })
                 })
             } else {
                 in_build_area
@@ -205,6 +198,9 @@ pub fn placement_preview_for_owner_with_overlays(
     if !foundation_visible && reason.is_none() {
         reason = Some(BuildingPlacementError::BlockedTerrain);
     }
+    // Tactical6D53CB only draws connections when every active foundation marker
+    // passed its cursor check. The PLACE command has separate checks.
+    let foundation_allows_connections = || cells.iter().all(|cell| cell.valid);
     // Ares sub_6D5030 (10015140, hook 0x6D5455): a non-LaserFencePost
     // linkable type (a firestorm wall or a trench, IsLinkable 1000D770)
     // draws the firestorm shadow in place of the wall's.
@@ -212,6 +208,7 @@ pub fn placement_preview_for_owner_with_overlays(
         (!obj.laser_fence_post && obj.building_type_ext().is_linkable())
             .then(|| owner_id.zip(native_cells.as_ref()))
             .flatten()
+            .filter(|_| foundation_allows_connections())
             .map(|(owner_id, query)| {
                 ares_firestorm_placement_shadow(
                     sim.playfield_bounds(),
@@ -241,7 +238,9 @@ pub fn placement_preview_for_owner_with_overlays(
         cells
     } else {
         match (owner_id, wall_overlay_id, overlay_registry) {
-            (Some(owner_id), Some(overlay_id), Some(registry)) if obj.wall => {
+            (Some(owner_id), Some(overlay_id), Some(registry))
+                if foundation_allows_connections() =>
+            {
                 wall_placement::autofill_cells(
                     sim.playfield_bounds(),
                     sim.object_placement_scope_depth(),
@@ -267,8 +266,7 @@ pub fn placement_preview_for_owner_with_overlays(
             _ => Vec::new(),
         }
     };
-    // Wall filler is derived by the same production/terrain owners, refreshed
-    // with the active preview. Rendering needs no cross-owner raw Cell access.
+    // Both wall preview routines draw each accepted gap cell with PLACE frame 0.
     let wall_autofill_cells = native_cells.as_ref().map_or_else(Vec::new, |query| {
         wall_coords
             .into_iter()
@@ -277,7 +275,7 @@ pub fn placement_preview_for_owner_with_overlays(
                     query.ground_fields(query.lookup((coord.0 as i16, coord.1 as i16)));
                 BuildingPlacementCell {
                     coord,
-                    valid: reason.is_none(),
+                    valid: true,
                     level: level as i8,
                     slope,
                 }
@@ -548,14 +546,21 @@ pub(crate) fn place_production_with_overlays<'k>(
             // HousePlace4FB663 forwards it after terminal mobile failure; a
             // matching finished object refunds its whole Cost_Of and may
             // start a successor.
-            let _ = super::cancel_production_for_owner(
-                sim,
+            if super::cancel_production_notes(
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &mut sim.interner,
+                &mut sim.production,
+                &sim.session,
+                &mut sim.lifecycle_outputs,
+                &mut sim.houses,
                 rules,
                 owner_id,
                 cancellation,
                 false,
-                effects,
-            );
+            ) {
+                sim.apply_call_follow_ups(rules, effects);
+            }
         }
         return CommandRefusal::CannotPlace.unless(accepted);
     } else {
@@ -867,7 +872,21 @@ pub(crate) fn place_production_with_overlays<'k>(
     );
     let (abandon_owner, abandon) =
         held.abandon_after_placement(selection.expect("tactical PLACE has a selector"));
-    let _ = super::cancel_production_for_owner(sim, rules, abandon_owner, abandon, false, effects);
+    if super::cancel_production_notes(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &mut sim.interner,
+        &mut sim.production,
+        &sim.session,
+        &mut sim.lifecycle_outputs,
+        &mut sim.houses,
+        rules,
+        abandon_owner,
+        abandon,
+        false,
+    ) {
+        sim.apply_call_follow_ups(rules, effects);
+    }
     // `0x004FB2CC..0x004FB314`: BuildingSlam follows every successful
     // Unlimbo, before the yard's FirstContact BREAK, whatever the release.
     sim.sound_events
@@ -1022,11 +1041,16 @@ fn evaluate_resolved_building_placement(
     // ordinary foundation query. Actual upgrade Unlimbo also returns before
     // Techno/Object clear-to-build, through the same installation predicate.
     let upgrade_host = obj.zip(interner.get(owner)).is_some_and(|(obj, owner)| {
-        obj.building_upgrade().host().is_some()
-            && building_upgrade_host_at(occupancy, entities, terrain_objects, (rx, ry), true)
-                .is_some_and(|host| {
-                    can_install_building_upgrade(entities, interner, host, obj, owner, rules)
-                })
+        accepts_upgrade_at(
+            occupancy,
+            entities,
+            interner,
+            terrain_objects,
+            rules,
+            owner,
+            obj,
+            (rx, ry),
+        )
     });
     let in_build_area = upgrade_host
         || obj.is_some_and(|obj| {
@@ -1136,6 +1160,28 @@ fn evaluate_resolved_building_placement(
 }
 
 impl Simulation {
+    pub(crate) fn player_build_area_admits(
+        &self,
+        rules: &RuleSet,
+        owner: InternedId,
+        obj: &ObjectType,
+        cell: (i16, i16),
+    ) -> bool {
+        player_build_area_admits(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.debug_tools,
+            &self.house_alliances,
+            &self.houses,
+            &self.terrain_objects,
+            rules,
+            owner,
+            obj,
+            cell,
+        )
+    }
     /// [`is_within_build_area`] for the client, which holds the world.
     pub fn is_within_build_area(
         &self,
@@ -1160,6 +1206,66 @@ impl Simulation {
             ry,
         )
     }
+}
+
+/// Player placement accepts a compatible upgrade host or a nearby base.
+pub(crate) fn player_build_area_admits(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain_objects: &TerrainObjectStore,
+
+    rules: &RuleSet,
+    owner: InternedId,
+    obj: &ObjectType,
+    cell: (i16, i16),
+) -> bool {
+    let (Ok(x), Ok(y)) = (u16::try_from(cell.0), u16::try_from(cell.1)) else {
+        return false;
+    };
+    accepts_upgrade_at(
+        occupancy,
+        entities,
+        interner,
+        terrain_objects,
+        rules,
+        owner,
+        obj,
+        (x, y),
+    ) || is_within_build_area(
+        occupancy,
+        entities,
+        interner,
+        session,
+        debug_tools,
+        alliances,
+        houses,
+        rules,
+        interner.resolve(owner),
+        obj,
+        x,
+        y,
+    )
+}
+
+fn accepts_upgrade_at(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    rules: &RuleSet,
+    owner: InternedId,
+    obj: &ObjectType,
+    cell: (u16, u16),
+) -> bool {
+    obj.building_upgrade().host().is_some()
+        && building_upgrade_host_at(occupancy, entities, terrain_objects, cell, true).is_some_and(
+            |host| can_install_building_upgrade(entities, interner, host, obj, owner, rules),
+        )
 }
 
 /// Read-only Display4A8EB0 proximity query, shared by preview and the fresh

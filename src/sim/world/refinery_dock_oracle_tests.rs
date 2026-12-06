@@ -711,9 +711,6 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
         if input["miner_tether"] == true {
             entity.seldom.tether.set_for_test(Some(refinery));
         }
-        entity
-            .turret_rotation_latch
-            .set_for_test(input["turret_latch"] == true);
         let raw = input["facing"].as_u64().unwrap_or(0xC000) as u16;
         let mut body = FacingClass::new(raw, 5);
         body.set(raw, frame);
@@ -736,6 +733,12 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
             1,
         ));
     }
+    s.sim
+        .substrate
+        .entities
+        .turret_rotation_latch_mut_for_test(miner)
+        .unwrap()
+        .set_for_test(input["turret_latch"] == true);
     s.sim.substrate.update_miner(miner, |miner_state| {
         miner_state.set_unload_active_for_test(input["unloading"] == true);
         if let Some(storage) = input["storage"].as_array() {

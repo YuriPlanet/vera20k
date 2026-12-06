@@ -35,7 +35,7 @@ fn a_watcher_follows_the_first_player_or_where_only_ai_play_an_observer() {
     assert_eq!(followed(false, false), Some("Host"));
 }
 
-fn control_service(
+pub(super) fn control_service(
     match_id: Option<&str>,
 ) -> (LiveService, Receiver<http::Request>, Sender<http::Response>) {
     let (requests, input) = mpsc::channel();
@@ -206,6 +206,82 @@ fn a_refused_start_shows_the_lobbys_reason() {
     ] {
         assert!(crate::i18n::find(key).is_some(), "{key}");
     }
+}
+
+#[test]
+fn temporary_room_publication_failures_retry_the_same_seats_until_acknowledged() {
+    let (mut service, input, _) = control_service(None);
+    let options: wire::Options = serde_json::from_value(
+        crate::test_fixture::json("tests/fixtures/lobby/options.json")["rooms"]["cooperative"]
+            .clone(),
+    )
+    .unwrap();
+    let receive = || {
+        let http::Request::Command {
+            id,
+            operation: "options",
+            payload,
+        } = input.try_recv().unwrap()
+        else {
+            panic!("expected room options")
+        };
+        (id, payload)
+    };
+    let now = Instant::now();
+    service.publish_room_options(options.clone());
+    let original = receive();
+    assert!(service.note_room_options_failure(original.0, http::CommandFailure::Retryable, now));
+    service.poll_room_options(now + Duration::from_secs(1));
+    assert!(input.try_recv().is_err());
+    service.poll_room_options(now + Duration::from_secs(2));
+    assert_eq!(receive(), original);
+    assert!(service.note_room_options_failure(
+        original.0,
+        http::CommandFailure::Retryable,
+        now + Duration::from_secs(2)
+    ));
+    service.poll_room_options(now + Duration::from_secs(5));
+    assert!(input.try_recv().is_err());
+    service.poll_room_options(now + Duration::from_secs(6));
+    assert_eq!(receive(), original);
+    assert!(
+        service
+            .complete_room_publication(original.0, &MatchSession::default())
+            .is_none()
+    );
+    service.poll_room_options(now + Duration::from_secs(90));
+    assert!(input.try_recv().is_err());
+
+    service.publish_room_options(options.clone());
+    let superseded = receive();
+    assert!(service.note_room_options_failure(superseded.0, http::CommandFailure::Retryable, now));
+    let mut changed = options.clone();
+    changed.launch.options.short_game = !changed.launch.options.short_game;
+    service.publish_room_options(changed);
+    let latest = receive();
+    assert_ne!(superseded, latest);
+    assert!(
+        service
+            .complete_room_publication(superseded.0, &MatchSession::default())
+            .is_none()
+    );
+    assert!(service.is_room_publication(latest.0));
+    service.poll_room_options(now + Duration::from_secs(90));
+    assert!(input.try_recv().is_err());
+    assert!(service.note_room_options_failure(latest.0, http::CommandFailure::Retryable, now));
+    assert!(!service.note_room_options_failure(
+        latest.0,
+        http::CommandFailure::InvalidOptions,
+        now
+    ));
+    service.poll_room_options(now + Duration::from_secs(90));
+    assert!(input.try_recv().is_err());
+    service.publish_room_options(options);
+    let leaving = receive();
+    assert!(service.note_room_options_failure(leaving.0, http::CommandFailure::Retryable, now));
+    service.room.stop_waiting();
+    service.poll_room_options(now + Duration::from_secs(90));
+    assert!(input.try_recv().is_err());
 }
 
 #[test]

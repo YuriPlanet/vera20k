@@ -129,7 +129,7 @@ impl GpuFrameTimer {
         // the producer command buffer yielded a zero final sample on this M4.
         gpu.device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: submission,
                 timeout: Some(Duration::from_secs(60)),
             })
             .unwrap();
@@ -152,7 +152,7 @@ impl GpuFrameTimer {
             .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
         gpu.device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: submission,
                 timeout: Some(Duration::from_secs(60)),
             })
             .unwrap();
@@ -202,6 +202,7 @@ impl Gpu {
     }
     pub(crate) fn target(&self, size: [u32; 2], format: wgpu::TextureFormat) -> wgpu::Texture {
         self.device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Terrain production owner test attachment"),
             size: extent(size),
             mip_level_count: 1,
@@ -314,7 +315,7 @@ impl Gpu {
             pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
         }
         encoder.copy_buffer_to_buffer(&out, 0, &read, 0, out.size());
-        self.queue.submit([encoder.finish()]);
+        let _ = self.queue.submit([encoder.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         read.slice(..)
             .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
@@ -389,7 +390,7 @@ impl Gpu {
             .collect::<Vec<_>>();
         self.device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: submission,
                 timeout: Some(Duration::from_secs(60)),
             })
             .unwrap();

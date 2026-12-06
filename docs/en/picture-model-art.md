@@ -316,6 +316,18 @@ nothing without one. Without the file nothing changes: no other file is read
 and every image is what it was. An invalid `PictureSize=` is reported and
 read as none.
 
+### Client module pictures: `Art=NAME.png`
+
+Not picture art: a Wasm client module's node, a map's `[VeraUI]` part, a
+decoration, a marker or a status template whose `Art` names a `.png` or
+`.webp` (RFC 0001 appendix 7.10 `Art`) shows that file as the file shows it,
+through `render::ui_pictures`. It is found by the same name lookup and
+decoded by the same reader (`picture_file::FrameStream`, the WebP twin
+included), but none of the rules above apply: no SHP, frame count,
+`PictureSize=`, mask, palette light, A plane or half-coverage rule. Its
+straight RGBA is the texture, partly covered pixels stay partly covered, and
+an animation plays by its own frame times. Presentation only.
+
 ### Model: `NAME.glb`
 
 - Nodes by name: `body`, `turret` / `turretN`, `barrel` / `barrelN`, `shadow`.
@@ -364,7 +376,7 @@ simulation reads art.
 
 | Value | Owner today | Source with the new art |
 |---|---|---|
-| Anim raw frame count (End/LoopEnd defaults, Middle = count/2, PsyDom, Lightning, flaming infantry) | `ArtRegistry::bind_one_anim_asset` (`427B50`) | APNG frame count (`acTL`), 1 for a plain PNG; for a type whose ART body is never read (a section of only VERA's keys), as its own-name SHP: the count, Middle 0, the constructor's End |
+| Animation frame count and middle frame (End/LoopEnd defaults, PsyDom, Lightning, flaming infantry) | `ArtRegistry::bind_one_anim_asset` | Animation frame count for APNG or WebP, or 1 for a still picture. A picture-only section uses the edition's constructor bounds described below. |
 | Anim canvas height (WeatherCon bolt Z) | same, `raw_shp_height` (`53A16B`) | `PictureSize` height |
 | Middle frame size (Crater/Scorch smudge size) | `ArtRegistry::populate_anim_frame_dims` (`424F00`) | the rectangle the middle frame draws on its `PictureSize` canvas, as an SHP frame stores its own (`picture_file::drawn_size`) |
 | Buildup frame count and presence (build/sell time, `CanSell`) | `buildup_asset_catalog` (`45F23E`) | the Buildup picture's frame count |
@@ -426,12 +438,13 @@ not the shipped SHP's or VXL's, or that stand in for one the archives
 lack (`FolderFiles::note_stand_in`, naming only), never a
 desync ([Networking](Networking.md)).
 
-A mod's new AnimType whose art section holds only `Picture=` is an unread
-type, as one with no section: its picture gives its frame count, but its
-End and LoopEnd stay the constructor's 0, so it ends at once and draws
-nothing. Give such a section any other art key its type reads (`Rate=`,
-say) to make it an ART body; that key enters the digests, which a pack
-for retail types never needs.
+A registered animation whose art section holds only `Picture=` keeps its
+edition's constructor defaults. In RA2, End and LoopEnd take the picture's
+frame count. Middle is the first frame with the largest drawn rectangle in
+game pixels. In YR, End, LoopEnd and Middle start at zero, so the animation
+ends immediately. To make a new picture animation play in YR, give its
+section a native animation key such as `Rate=`. That key enters the rules
+digest.
 
 ## Drawing
 

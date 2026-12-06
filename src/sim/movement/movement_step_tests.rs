@@ -262,7 +262,7 @@ fn gsi_04_05_paid_track_point_clears_current_before_same_cell_coordinate_commit(
                 sim.substrate.raw_cell_occupation.ground_bits(10, 9) & 0x20,
                 0x20
             );
-            assert!(!entity.foot_occupation_enabled());
+            assert!(!sim.substrate.entities.foot_occupation_enabled(id));
         }
     });
     assert!(paid_commits >= 1, "observe the actual coordinate receiver");

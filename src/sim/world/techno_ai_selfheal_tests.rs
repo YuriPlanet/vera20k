@@ -33,10 +33,10 @@ use crate::sim::world::sim_house_ownership::remove_old_owner_self_heal;
 /// The last three types pin the class admission the two arms share: `[ORCA]` is
 /// an Aircraft, `[NAPOWR]` a Structure that even authors `Organic=yes`, and
 /// `[E2]` an Infantry that authors `Organic=no`.
-fn rules() -> RuleSet {
-    RuleSet::from_ini(&IniFile::from_str(
-        "[General]\nRepairRate=.016\nSelfHealInfantryFrames=50\nSelfHealInfantryAmount=20\n\
-         SelfHealUnitFrames=75\nSelfHealUnitAmount=5\n\
+fn rules_with(general_extra: &str, type_extra: &str) -> RuleSet {
+    RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[General]\nRepairRate=.016\n{general_extra}\nSelfHealInfantryFrames=50\n\
+         SelfHealInfantryAmount=20\nSelfHealUnitFrames=75\nSelfHealUnitAmount=5\n\
          [InfantryTypes]\n0=E1\n1=E2\n\
          [VehicleTypes]\n0=MTNK\n\
          [AircraftTypes]\n0=ORCA\n\
@@ -50,13 +50,21 @@ fn rules() -> RuleSet {
          [CAMACH]\nStrength=800\nCost=1000\nFoundation=2x2\nUnitsGainSelfHeal=1\n\
          [NAPOWR]\nStrength=750\nCost=800\nFoundation=2x2\nOrganic=yes\n\
          [Warheads]\n0=AP\n\
-         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    ))
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         {type_extra}\n"
+    )))
     .expect("self-heal rules")
 }
 
+fn rules() -> RuleSet {
+    rules_with("", "")
+}
+
 fn scene() -> (Simulation, RuleSet, InternedId) {
-    let rules = rules();
+    scene_with(rules())
+}
+
+fn scene_with(rules: RuleSet) -> (Simulation, RuleSet, InternedId) {
     let mut sim = Simulation::with_seed(0x5E1F_4EA1);
     sim.fog.set_width_for_test(64);
     sim.fog.set_height_for_test(64);
@@ -68,6 +76,113 @@ fn scene() -> (Simulation, RuleSet, InternedId) {
     sim.houses
         .register(HouseState::new(owner, 0, None, false, 0, 10));
     (sim, rules, owner)
+}
+
+fn phobos_rules(general_extra: &str) -> RuleSet {
+    RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[General]\nPhobos=yes\nRepairRate=.016\n{general_extra}\n\
+         SelfHealInfantryFrames=50\nSelfHealInfantryAmount=20\n\
+         SelfHealUnitFrames=75\nSelfHealUnitAmount=5\n\
+         [InfantryTypes]\n0=E1\n1=E2\n2=E3\n\
+         [VehicleTypes]\n0=MTNK\n1=MTNK2\n\
+         [AircraftTypes]\n0=ORCA\n1=ORCA2\n\
+         [BuildingTypes]\n0=GACNST\n1=HOSP1\n2=HOSP2\n3=HOSP3\n4=SHOP1\n\
+         [E1]\nStrength=125\nSpeed=4\nCost=100\n\
+         [E2]\nStrength=125\nSpeed=4\nCost=100\nSelfHealGainType=noheal\n\
+         [E3]\nStrength=125\nSpeed=4\nCost=100\nSelfHealGainType=units\n\
+         [MTNK]\nStrength=300\nSpeed=7\nCost=700\nROT=5\nOrganic=no\n\
+         [MTNK2]\nStrength=300\nSpeed=7\nCost=700\nROT=5\nOrganic=yes\n\
+         [ORCA]\nStrength=200\nSpeed=14\nCost=1200\n\
+         [ORCA2]\nStrength=200\nSpeed=14\nCost=1200\nSelfHealGainType=infantry\n\
+         [GACNST]\nStrength=1000\nCost=2000\nFoundation=4x4\n\
+         [HOSP1]\nStrength=800\nCost=1000\nFoundation=2x2\nInfantryGainSelfHeal=1\n\
+         [HOSP2]\nStrength=800\nCost=1000\nFoundation=2x2\nInfantryGainSelfHeal=2\n\
+         [HOSP3]\nStrength=800\nCost=1000\nFoundation=2x2\nInfantryGainSelfHeal=3\n\
+         [SHOP1]\nStrength=800\nCost=1000\nFoundation=2x2\nUnitsGainSelfHeal=1\n\
+         [Warheads]\n0=AP\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+    )))
+    .expect("Phobos self-heal rules")
+}
+
+fn phobos_scene(general_extra: &str) -> (Simulation, RuleSet, InternedId) {
+    let rules = phobos_rules(general_extra);
+    let scene = scene_with(rules);
+    assert!(scene.1.phobos());
+    scene
+}
+
+/// A Phobos building whose `ActiveAnim` and `ActiveAnimDamaged` are real bound
+/// anims, so the `ToggleDamagedAnims` arm can be observed through slot 3.
+const BUILDING_ART_INI: &str = "[B]\nActiveAnim=N\nActiveAnimDamaged=D\n\
+     [N]\nLoopCount=-1\nRate=150\n[D]\nLoopCount=-1\nRate=150\n";
+
+fn building_art_rules(ini: &str) -> RuleSet {
+    let art_ini = IniFile::from_str(BUILDING_ART_INI);
+    let mut rules = RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
+        &IniFile::from_str(ini),
+        &art_ini,
+        &[],
+    )
+    .expect("Phobos building art rules");
+    // `slot_test_fixture` installs the same registry explicitly; the fixed
+    // process above leaves building anim slots unresolved without it.
+    let mut art = crate::rules::art_data::ArtRegistry::from_ini(&art_ini);
+    for name in ["N", "D"] {
+        art.bind_anim_frame_count_for_test(name, 40);
+    }
+    rules.install_art_data(art);
+    rules
+}
+
+fn phobos_building_art_rules(condition_yellow: &str, amount: i32) -> RuleSet {
+    building_art_rules(&format!(
+        "[General]\nPhobos=yes\n\
+         SelfHealUnitFrames=1\nSelfHealUnitAmount={amount}\n\
+         [AudioVisual]\nConditionYellow={condition_yellow}\n\
+         [BuildingTypes]\n0=B\n\
+         [B]\nStrength=100\nCost=1000\nFoundation=1x1\n\
+         SelfHealGainType=units\nUnitsGainSelfHeal=1\n\
+         [Animations]\n0=N\n1=D\n"
+    ))
+}
+
+/// A stock `SelfHealing=yes` building: no house gain key and no
+/// `SelfHealGainType`, so only `self_heal_step`'s +1 pulse reaches it.
+fn stock_self_healing_building_art_rules(condition_yellow: &str) -> RuleSet {
+    building_art_rules(&format!(
+        "[General]\nPhobos=yes\nRepairRate=1\n\
+         [AudioVisual]\nConditionYellow={condition_yellow}\n\
+         [BuildingTypes]\n0=B\n\
+         [B]\nStrength=100\nCost=1000\nFoundation=1x1\nSelfHealing=yes\n\
+         [Animations]\n0=N\n1=D\n"
+    ))
+}
+
+fn run_heal(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
+    sim.object_ai_visit_one(id, Some(rules), &mut ObjectAiCtx::default());
+    let Some(entity) = sim.entities().get(id) else {
+        return false;
+    };
+    !entity.building_art.damage_state_active()
+}
+
+fn self_heal_contributors(
+    sim: &Simulation,
+    owner: InternedId,
+    arm: crate::sim::self_heal::SelfHealArm,
+    rules: &RuleSet,
+) -> i32 {
+    crate::sim::self_heal::contributor_count(
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.house_alliances,
+        owner,
+        arm,
+        rules,
+        None,
+    )
 }
 
 /// A cell that admits a structure, taken from the fixture's playfield.
@@ -141,6 +256,7 @@ fn only_infantry_and_units_reach_a_house_heal_arm() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
+        &sim.house_alliances,
         &sim.map.resolved_terrain,
         plant,
         &rules,
@@ -150,6 +266,7 @@ fn only_infantry_and_units_reach_a_house_heal_arm() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
+        &sim.house_alliances,
         &sim.map.resolved_terrain,
         aircraft,
         &rules,
@@ -168,6 +285,161 @@ fn only_infantry_and_units_reach_a_house_heal_arm() {
             .current(),
         40,
         "an Aircraft never house-heals"
+    );
+}
+
+/// Phobos `TechnoExt::ApplyGainedSelfHeal` (`Body.Update.cpp`): a building that
+/// was damaged and now stands above `ConditionYellow` calls
+/// `ToggleDamagedAnims(false)`, returning slot 3 to its normal animation.
+#[test]
+fn phobos_self_heal_clears_building_damaged_anims_above_the_band() {
+    let (mut sim, rules, owner) = scene_with(phobos_building_art_rules(".25", 10));
+    let building = spawn(&mut sim, &rules, "B");
+    assert_eq!(sim.houses[&owner].self_heal_units(), 1);
+
+    let normal = sim
+        .set_building_anim_slot(building, 3, false, false, 0, &rules)
+        .expect("the ActiveAnim slot is bound");
+    sim.substrate
+        .entities
+        .get_mut(building)
+        .unwrap()
+        .health
+        .set_for_test(20);
+    sim.refresh_building_damage_state(building, &rules);
+    let damaged = sim
+        .entities()
+        .get(building)
+        .unwrap()
+        .building_art
+        .anim_slots()[3]
+        .expect("the damaged ActiveAnim slot is bound");
+    assert!(
+        sim.entities()
+            .get(building)
+            .unwrap()
+            .building_art
+            .damage_state_active()
+    );
+    assert_ne!(damaged, normal, "the damage arm replaced the normal anim");
+
+    sim.session.set_binary_frame_for_test(0);
+    let refreshed = run_heal(&mut sim, &rules, building);
+    let health_after = sim.entities().get(building).unwrap().health.current();
+    let category = sim.entities().get(building).unwrap().category();
+    assert!(
+        refreshed,
+        "a damaged building above the band asks for ToggleDamagedAnims(false); \
+         health_after={health_after}, category={category:?}, \
+         units_contributors={}",
+        self_heal_contributors(
+            &sim,
+            owner,
+            crate::sim::self_heal::SelfHealArm::Units,
+            &rules
+        )
+    );
+    assert_eq!(sim.entities().get(building).unwrap().health.current(), 30);
+    let art = &sim.entities().get(building).unwrap().building_art;
+    assert!(
+        !art.damage_state_active(),
+        "the building left the damage arm"
+    );
+    assert_ne!(
+        art.anim_slots()[3],
+        Some(damaged),
+        "slot 3 no longer holds the damaged anim"
+    );
+}
+
+/// The `GetHeight() < -10` arm forces the normal animation even while health
+/// still reads damaged, so this is `ToggleDamagedAnims(false)`, not a health
+/// refresh.
+#[test]
+fn phobos_self_heal_forces_normal_art_below_minus_ten_in_the_band() {
+    let (mut sim, rules, owner) = scene_with(phobos_building_art_rules(".50", 1));
+    let building = spawn(&mut sim, &rules, "B");
+    assert_eq!(sim.houses[&owner].self_heal_units(), 1);
+    sim.substrate
+        .entities
+        .get_mut(building)
+        .unwrap()
+        .health
+        .set_for_test(40);
+    sim.refresh_building_damage_state(building, &rules);
+    assert!(
+        sim.entities()
+            .get(building)
+            .unwrap()
+            .building_art
+            .damage_state_active()
+    );
+    sim.substrate
+        .entities
+        .get_mut(building)
+        .unwrap()
+        .position
+        .set_exact_z_leptons_for_test(Some(-20));
+
+    sim.session.set_binary_frame_for_test(0);
+    assert!(
+        run_heal(&mut sim, &rules, building),
+        "the below-minus-ten arm asks for ToggleDamagedAnims(false)"
+    );
+    assert_eq!(
+        sim.entities().get(building).unwrap().health.current(),
+        41,
+        "health still reads damaged"
+    );
+    assert!(
+        !sim.entities()
+            .get(building)
+            .unwrap()
+            .building_art
+            .damage_state_active(),
+        "the height arm cleared the damage art without a health crossing"
+    );
+}
+
+/// Phobos `Hooks.BugFixes.cpp:500` hooks the stock `SelfHealing=yes` tail at
+/// `0x6FA781` and calls `ToggleDamagedAnims(false)` without a pre-heal damage
+/// gate. This exercises the stock +1 through the production AI path.
+#[test]
+fn phobos_stock_self_healing_building_clears_damaged_anims_through_production_ai() {
+    let (mut sim, rules, _) = scene_with(stock_self_healing_building_art_rules(".50"));
+    let building = spawn(&mut sim, &rules, "B");
+    sim.set_building_anim_slot(building, 3, false, false, 0, &rules)
+        .expect("the ActiveAnim slot is bound");
+    sim.substrate
+        .entities
+        .get_mut(building)
+        .unwrap()
+        .health
+        .set_for_test(50);
+    sim.refresh_building_damage_state(building, &rules);
+    assert!(
+        sim.entities()
+            .get(building)
+            .unwrap()
+            .building_art
+            .damage_state_active()
+    );
+
+    sim.session.set_binary_frame_for_test(0);
+    sim.object_ai_visit_one(building, Some(&rules), &mut ObjectAiCtx::default());
+
+    assert_eq!(
+        sim.entities().get(building).unwrap().health.current(),
+        51,
+        "the stock SelfHealing=yes arm adds one"
+    );
+    assert!(
+        !sim.entities()
+            .get(building)
+            .unwrap()
+            .building_art
+            .damage_state_active(),
+        "the stock tail crossed ConditionYellow and the Phobos hook cleared the art"
     );
 }
 
@@ -198,6 +470,7 @@ fn an_organic_no_infantry_takes_the_hospital_arm() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
+        &sim.house_alliances,
         &sim.map.resolved_terrain,
         man,
         &rules,
@@ -224,6 +497,7 @@ fn an_organic_no_infantry_takes_the_hospital_arm() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
+        &sim.house_alliances,
         &sim.map.resolved_terrain,
         man,
         &rules,
@@ -258,6 +532,7 @@ fn an_over_strength_or_dead_object_never_heals() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
+        &sim.house_alliances,
         &sim.map.resolved_terrain,
         tank,
         &rules,
@@ -281,6 +556,7 @@ fn an_over_strength_or_dead_object_never_heals() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
+        &sim.house_alliances,
         &sim.map.resolved_terrain,
         tank,
         &rules,
@@ -311,6 +587,7 @@ fn the_heal_stops_at_full_strength() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
+        &sim.house_alliances,
         &sim.map.resolved_terrain,
         tank,
         &rules,
@@ -327,6 +604,7 @@ fn the_heal_stops_at_full_strength() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
+        &sim.house_alliances,
         &sim.map.resolved_terrain,
         tank,
         &rules,
@@ -335,6 +613,295 @@ fn the_heal_stops_at_full_strength() {
         sim.substrate.entities.get(tank).unwrap().health.current(),
         strength,
         "a full-strength object never overshoots"
+    );
+}
+
+/// Phobos `ApplyGainedSelfHeal` counts building values, not placement bits:
+/// three hospitals' `InfantryGainSelfHeal=1` make three steps, and a cap of
+/// two stops the walk after the second.
+#[test]
+fn phobos_cap_limits_the_summed_building_count() {
+    let (mut sim, rules, owner) = phobos_scene("InfantryGainSelfHealCap=2");
+    let man = spawn(&mut sim, &rules, "E1");
+    sim.substrate
+        .entities
+        .get_mut(man)
+        .unwrap()
+        .health
+        .set_for_test(80);
+    sim.houses.get_mut(&owner).unwrap().grant_self_heal(3, 0);
+    sim.session.set_binary_frame_for_test(50);
+    run_heal(&mut sim, &rules, man);
+
+    assert_eq!(
+        sim.substrate.entities.get(man).unwrap().health.current(),
+        120,
+        "20 x min(3, cap 2) from 80, not the stock 0/1 counter gate"
+    );
+}
+
+/// A set cap is `max(value, 1)`; zero and negative values still allow the
+/// first contributing building to heal.
+#[test]
+fn phobos_zero_cap_still_heals_one_step() {
+    let (mut sim, rules, owner) = phobos_scene("InfantryGainSelfHealCap=0");
+    let man = spawn(&mut sim, &rules, "E1");
+    sim.substrate
+        .entities
+        .get_mut(man)
+        .unwrap()
+        .health
+        .set_for_test(100);
+    sim.houses.get_mut(&owner).unwrap().grant_self_heal(1, 0);
+    sim.session.set_binary_frame_for_test(50);
+    run_heal(&mut sim, &rules, man);
+
+    assert_eq!(
+        sim.substrate.entities.get(man).unwrap().health.current(),
+        120,
+        "max(0, 1) contributes one 20-point infantry step"
+    );
+}
+
+/// `SelfHealGainType` replaces the class default: `noheal` refuses the
+/// hospital arm a plain Infantry would receive, and `units` moves an Infantry
+/// onto the machine-shop count and cadence.
+#[test]
+fn phobos_self_heal_gain_type_replaces_the_class_default() {
+    let (mut sim, rules, owner) = phobos_scene("");
+    let refused = spawn(&mut sim, &rules, "E2");
+    let moved = spawn(&mut sim, &rules, "E3");
+    for id in [refused, moved] {
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .health
+            .set_for_test(100);
+    }
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.grant_self_heal(1, 1);
+    sim.session.set_binary_frame_for_test(150);
+    run_heal(&mut sim, &rules, refused);
+    run_heal(&mut sim, &rules, moved);
+
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(refused)
+            .unwrap()
+            .health
+            .current(),
+        100,
+        "explicit noheal refuses the hospital arm"
+    );
+    assert_eq!(
+        sim.substrate.entities.get(moved).unwrap().health.current(),
+        105,
+        "explicit units uses SelfHealUnitAmount x the units count"
+    );
+}
+
+/// Unset values keep Phobos' class defaults: an organic Vehicle takes the
+/// infantry arm, a non-organic Vehicle the units arm, and an Aircraft neither
+/// unless its type names one.
+#[test]
+fn phobos_default_arms_follow_category_and_organic() {
+    let (mut sim, rules, owner) = phobos_scene("");
+    let organic = spawn(&mut sim, &rules, "MTNK2");
+    let plain = spawn(&mut sim, &rules, "MTNK");
+    let aircraft = spawn(&mut sim, &rules, "ORCA");
+    let explicit = spawn(&mut sim, &rules, "ORCA2");
+    for id in [organic, plain, aircraft, explicit] {
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .health
+            .set_for_test(100);
+    }
+    sim.houses.get_mut(&owner).unwrap().grant_self_heal(1, 1);
+    sim.session.set_binary_frame_for_test(150);
+    for id in [organic, plain, aircraft, explicit] {
+        run_heal(&mut sim, &rules, id);
+    }
+
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(organic)
+            .unwrap()
+            .health
+            .current(),
+        120,
+        "Organic=yes Vehicle defaults to the infantry arm"
+    );
+    assert_eq!(
+        sim.substrate.entities.get(plain).unwrap().health.current(),
+        105,
+        "non-organic Vehicle defaults to the units arm"
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(aircraft)
+            .unwrap()
+            .health
+            .current(),
+        100,
+        "Aircraft has no default arm"
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(explicit)
+            .unwrap()
+            .health
+            .current(),
+        120,
+        "an explicit infantry arm reaches an Aircraft"
+    );
+}
+
+/// Phobos asks the contributing house's own ally mask about the owner, applies
+/// the passive gate to the owner, and in campaign excludes player-controlled
+/// houses from the ally arm.
+#[test]
+fn phobos_sharing_is_directional_and_gated() {
+    use crate::sim::self_heal::SelfHealArm;
+    use std::collections::BTreeSet;
+
+    let (mut sim, mut rules, owner) = phobos_scene("");
+    let ally = sim.interner.intern("Allied");
+    sim.houses
+        .register(HouseState::new(ally, 1, None, false, 0, 10));
+    sim.houses.get_mut(&ally).unwrap().grant_self_heal(2, 0);
+    sim.house_alliances_mut_for_test()
+        .insert("ALLIED".to_owned(), BTreeSet::from(["SOVIET".to_owned()]));
+    rules.general.gain_self_heal_from_allies = true;
+    assert_eq!(
+        self_heal_contributors(&sim, owner, SelfHealArm::Infantry, &rules),
+        2,
+        "contributor Allied has owner Soviet in its own ally mask"
+    );
+
+    sim.house_alliances_mut_for_test().clear();
+    sim.house_alliances_mut_for_test()
+        .insert("SOVIET".to_owned(), BTreeSet::from(["ALLIED".to_owned()]));
+    assert_eq!(
+        self_heal_contributors(&sim, owner, SelfHealArm::Infantry, &rules),
+        0,
+        "the owner's reverse mask is not asked"
+    );
+
+    sim.houses.get_mut(&owner).unwrap().grant_self_heal(1, 0);
+    rules.general.gain_self_heal_from_allies = false;
+    rules.general.gain_self_heal_allow_multiplay_passive = false;
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .set_multiplay_passive_for_test(true);
+    assert_eq!(
+        self_heal_contributors(&sim, owner, SelfHealArm::Infantry, &rules),
+        0,
+        "a passive owner neither heals nor shows a pip"
+    );
+
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .set_multiplay_passive_for_test(false);
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .set_player_control_for_test(true);
+    sim.houses
+        .get_mut(&ally)
+        .unwrap()
+        .set_player_control_for_test(true);
+    sim.house_alliances_mut_for_test()
+        .insert("ALLIED".to_owned(), BTreeSet::from(["SOVIET".to_owned()]));
+    rules.general.gain_self_heal_allow_multiplay_passive = true;
+    rules.general.gain_self_heal_from_player_control = true;
+    assert_eq!(
+        self_heal_contributors(&sim, owner, SelfHealArm::Infantry, &rules),
+        3,
+        "campaign player-control sharing admits the ally's buildings"
+    );
+
+    rules.general.gain_self_heal_from_player_control = false;
+    rules.general.gain_self_heal_from_allies = true;
+    assert_eq!(
+        self_heal_contributors(&sim, owner, SelfHealArm::Infantry, &rules),
+        1,
+        "campaign ally sharing excludes player-controlled houses"
+    );
+
+    sim.houses
+        .get_mut(&ally)
+        .unwrap()
+        .set_player_control_for_test(false);
+    assert_eq!(
+        self_heal_contributors(&sim, owner, SelfHealArm::Infantry, &rules),
+        3,
+        "a non-player-controlled ally contributes through the ally arm"
+    );
+}
+
+/// Phobos' `hasSelfHeal` tests each house for a value `> 0`; it does not ask
+/// whether the signed sum is positive. A negative contributor must not hide a
+/// positive owner or ally from the pip.
+#[test]
+fn phobos_pip_uses_any_positive_house_not_the_signed_sum() {
+    use crate::sim::self_heal::{SelfHealArm, has_positive_contributor};
+    use std::collections::BTreeSet;
+
+    let (mut sim, mut rules, owner) = phobos_scene("");
+    let ally = sim.interner.intern("Allied");
+    sim.houses
+        .register(HouseState::new(ally, 1, None, false, 0, 10));
+    sim.house_alliances_mut_for_test()
+        .insert("ALLIED".to_owned(), BTreeSet::from(["SOVIET".to_owned()]));
+    rules.general.gain_self_heal_from_allies = true;
+
+    sim.houses.get_mut(&owner).unwrap().grant_self_heal(1, 0);
+    sim.houses.get_mut(&ally).unwrap().grant_self_heal(-2, 0);
+    assert_eq!(
+        self_heal_contributors(&sim, owner, SelfHealArm::Infantry, &rules),
+        -1,
+        "the signed sum is negative"
+    );
+    assert!(
+        has_positive_contributor(
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &sim.house_alliances,
+            owner,
+            SelfHealArm::Infantry,
+            &rules,
+        ),
+        "the owner's positive counter still draws the pip"
+    );
+
+    sim.houses.get_mut(&owner).unwrap().grant_self_heal(-3, 0);
+    sim.houses.get_mut(&ally).unwrap().grant_self_heal(5, 0);
+    assert_eq!(
+        self_heal_contributors(&sim, owner, SelfHealArm::Infantry, &rules),
+        1,
+        "the signed sum is positive because of the ally"
+    );
+    assert!(
+        has_positive_contributor(
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &sim.house_alliances,
+            owner,
+            SelfHealArm::Infantry,
+            &rules,
+        ),
+        "the ally's positive counter still draws the pip"
     );
 }
 
@@ -376,6 +943,7 @@ fn authored_house_self_heal_divide_faults_carry_on_without_a_heal() {
                 &sim.session,
                 &mut sim.substrate,
                 &sim.houses,
+                &sim.house_alliances,
                 &sim.map.resolved_terrain,
                 actor,
                 &rules,

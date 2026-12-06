@@ -210,6 +210,12 @@ impl PresentedKind1Static {
             })
     }
 
+    /// No timer can repaint this static without a new paint or input: it
+    /// never started, or its reveal ran to completion and is on screen.
+    pub fn is_settled(&self) -> bool {
+        self.running.is_none() || self.is_terminal()
+    }
+
     /// [`Self::paint`] with the static's text. While a slide runs no timer
     /// reaches the static (`0x006071E0` sleeps without dispatching):
     /// `timers` is false and only an invalidation paints a new count.
@@ -336,6 +342,13 @@ pub mod tests {
         let window = reveal.paint(now);
         reveal.commit_presented();
         window
+    }
+
+    #[test]
+    fn a_static_that_never_started_is_settled_but_not_terminal() {
+        let static_ = PresentedKind1Static::new(HEADING_KIND1);
+        assert!(static_.is_settled());
+        assert!(!static_.is_terminal());
     }
 
     #[test]

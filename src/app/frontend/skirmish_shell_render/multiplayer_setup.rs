@@ -32,14 +32,16 @@ use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
+use crate::map::preview::PreviewSourceBounds;
 use crate::render::batch::SpriteInstance;
+use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::Material;
 use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_text;
 use crate::render::skirmish_shell_chrome::{SkirmishShellChromeAtlas, SkirmishShellChromeEntry};
 use crate::ui::multiplayer_setup::*;
 use crate::ui::shell::controller::DialogController;
-use crate::ui::shell::geom::{RectPx, ShellAlign};
+use crate::ui::shell::geom::{RectPx, ShellAlign, ShellScale};
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::time::Instant;
 use vera20k_gui::NodeId;
@@ -106,10 +108,8 @@ pub(crate) fn render_multiplayer_setup<R>(
     )
     .with_touch_send(platform.touch_send());
     let scale = layout.page.scale;
-    let (width, height) = (
-        renderer.render_width(&frontend.screen),
-        renderer.render_height(&frontend.screen),
-    );
+    let screen_size = renderer.render_size(&frontend.screen);
+    let (width, height) = screen_size;
     // The notice on its widgets before it paints.
     let notice_parts = (frontend.multiplayer_setup.as_ref())
         .and_then(|ui| ui.notice.as_ref())
@@ -620,8 +620,9 @@ pub(crate) fn render_multiplayer_setup<R>(
         texts.extend(chat.texts);
         if !sliding {
             if let Some(preview) = shell_art.map_preview() {
-                let (width, height) = preview.size();
-                overlay.preview = build_preview_surface_instance(layout.map_preview, width, height);
+                let picture = preview.size();
+                overlay.preview =
+                    build_preview_surface_instance(layout.map_preview, picture.0, picture.1);
                 // A received preview's markers are the host's 'W' pairs over
                 // its bounds, drawn when 1 <= count <= 8 (0x00640710).
                 let received_bounds = preview
@@ -661,29 +662,16 @@ pub(crate) fn render_multiplayer_setup<R>(
                     )
                 });
                 if let Some(bounds) = bounds {
-                    let fitted = aspect_fit_rect(layout.map_preview, width, height);
-                    let positions = project_preview_start_positions(bounds, fitted);
-                    push_start_marker_sprites(&mut controls, atlas, &positions, scale, 0.00056);
-                    // BC5DE644/BD5E1D51 call shared DrawStartPositions640710:
-                    // 6409D7..640A15 draws1-based numbers after STARTBUT, using
-                    // the destination surface clip, not the thumbnail bounds.
-                    let mut instances = Vec::new();
-                    push_start_marker_labels(
-                        &mut instances,
-                        &renderer.bit_font,
-                        &positions,
+                    let (positions, labels) = room_preview_starts(
+                        bounds,
+                        layout.map_preview,
+                        picture,
+                        screen_size,
                         scale,
-                        0.00040,
+                        &renderer.bit_font,
                     );
-                    texts.push(shell_text::ShellTextDraw {
-                        instances,
-                        scissor: shell_text::ScissorRect {
-                            x: 0,
-                            y: 0,
-                            w: width,
-                            h: height,
-                        },
-                    });
+                    push_start_marker_sprites(&mut controls, atlas, &positions, scale, 0.00056);
+                    texts.push(labels);
                 }
             }
             let ids: Vec<u16> = view.page().buttons().map(|button| button.id).collect();
@@ -998,6 +986,32 @@ fn push_room_spread(
 /// The box around a group of VERA's roster, while a press in it does not
 /// join the group.
 const ROSTER_BOX_RGB: [f32; 3] = [96.0 / 255.0, 96.0 / 255.0, 96.0 / 255.0];
+/// BC/BD/C2/C9 draw the starts over the fitted preview in destination coordinates.
+fn room_preview_starts(
+    bounds: &PreviewSourceBounds,
+    preview_box: RectPx,
+    picture: (u32, u32),
+    destination: (u32, u32),
+    scale: ShellScale,
+    font: &BitFont,
+) -> (Vec<(i32, i32)>, shell_text::ShellTextDraw) {
+    let fitted = aspect_fit_rect(preview_box, picture.0, picture.1);
+    let positions = project_preview_start_positions(bounds, fitted);
+    let mut instances = Vec::new();
+    push_start_marker_labels(&mut instances, font, &positions, scale, 0.00040);
+    let labels = shell_text::ShellTextDraw {
+        instances,
+        // DrawStartPositions640710 clips the digits to the destination surface.
+        scissor: shell_text::ScissorRect {
+            x: 0,
+            y: 0,
+            w: destination.0,
+            h: destination.1,
+        },
+    };
+    (positions, labels)
+}
+
 /// A roster row's height in 800x600 pixels, for the name a drag carries.
 const ROSTER_LINE_H: f32 = 20.0;
 
@@ -1190,4 +1204,55 @@ fn option_ids(view: &SetupView, layout: &MultiplayerSetupLayout) -> Vec<u16> {
         .filter(|bar| bar.visible && OPTION_TRACKBARS.contains(&bar.id));
     ids.extend(shown.map(|bar| bar.id));
     ids
+}
+
+#[cfg(all(test, tests_app_frontend))]
+mod tests {
+    use super::*;
+    use crate::map::preview::PreviewStartPoint;
+
+    #[test]
+    fn room_preview_numbers_are_visible_on_the_right_side_of_the_screen() {
+        let font = crate::render::bit_font::tests::make_test_font(
+            &[(u16::from(b'1'), 4), (u16::from(b'2'), 5)],
+            3,
+        );
+        let bounds = PreviewSourceBounds {
+            origin_x: 0,
+            origin_y: 0,
+            width: 100,
+            height: 50,
+            start_points: vec![
+                PreviewStartPoint { x: 10, y: 5 },
+                PreviewStartPoint { x: 90, y: 45 },
+            ],
+        };
+        let destination = (800, 600);
+        let preview_box = RectPx::new(645, 35, 144, 120);
+        for picture in [(100, 50), (1000, 500)] {
+            let (positions, labels) = room_preview_starts(
+                &bounds,
+                preview_box,
+                picture,
+                destination,
+                ShellScale::unscaled(800, 600),
+                &font,
+            );
+            assert_eq!(positions, [(659, 66), (774, 123)]);
+            assert_eq!(labels.instances.len(), 2);
+            let clip = labels.scissor.within(destination.0, destination.1).unwrap();
+            for (index, glyph) in labels.instances.iter().enumerate() {
+                let [x, y] = glyph.position;
+                assert_eq!(glyph.size[0], (4 + index) as f32);
+                assert!(
+                    x >= clip.x as f32
+                        && y >= clip.y as f32
+                        && x + glyph.size[0] <= (clip.x + clip.w) as f32
+                        && y + glyph.size[1] <= (clip.y + clip.h) as f32,
+                    "start number {} is outside the visible clip {clip:?}",
+                    index + 1
+                );
+            }
+        }
+    }
 }

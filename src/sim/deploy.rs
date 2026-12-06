@@ -297,6 +297,7 @@ impl Simulation {
                 let subject = crate::sim::combat::fire_error_world::FireSubject {
                     occupancy: &self.substrate.occupancy,
                     entities: &self.substrate.entities,
+                    bombs: &self.bombs,
                     voxel_anims: &self.substrate.voxel_anims,
                     interner: &self.interner,
                     terrain_objects: &self.terrain_objects,
@@ -446,7 +447,11 @@ pub fn can_deploy_slash_unload(
             // admission (tools/mcv_deploy_oracle.json). For the live
             // Drive victim it vetoes both AI Hunt deploy and Guard→Unload
             // through this owner.
-            if entity.is_under_emp() {
+            if entity.is_under_emp(
+                entities
+                    .unit_death_counter(entity.stable_id())
+                    .unwrap_or_default(),
+            ) {
                 return false;
             }
             // Ares 3.0 TechnoClass_CanDeploySlashUnload_Immobile

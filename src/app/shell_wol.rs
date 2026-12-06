@@ -21,6 +21,7 @@ pub(crate) mod buddies;
 pub(crate) mod buddy;
 pub(crate) mod leaf;
 mod live_service;
+pub(super) use live_service::match_returned;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 pub(crate) use live_service::{gallery_categories_get, lobby_get};
@@ -49,7 +50,7 @@ pub(crate) use live_service::{
     decode_external_watch_grant, end_spawned_match, relay_ticket_is_watch,
 };
 pub(crate) use live_service::{
-    local_choices_agreed, online_cleanup_pending, online_match_id, relay_pass_lapsed,
+    local_options_ready, online_cleanup_pending, online_match_id, relay_pass_lapsed,
 };
 pub(crate) use login::{account_form_layout, login_layout, status_key as login_status_key};
 pub(crate) use service::{
@@ -321,6 +322,7 @@ pub(crate) struct WolVisit {
     /// VERA: the lobby takes Multiplayer Campaign rooms: its sign-in offered
     /// `campaign_rooms` and it has refused no campaign room's options since.
     lobby_campaign_rooms: bool,
+    lobby_official_rulesets: bool,
     /// `![0xB77DC0]`: connected to a server. A WOLAPI creation
     /// (`0x00786485`) and a failed login clear it, a connect sets it, and a
     /// lost connection outside a match clears it.
@@ -394,6 +396,7 @@ impl WolVisit {
             lobby_watches: None,
             lobby_visits: false,
             lobby_campaign_rooms: false,
+            lobby_official_rulesets: false,
             connected: false,
             disconnected: false,
             relogin: None,
@@ -516,6 +519,18 @@ pub(crate) fn spawned_visit(wol: Option<&WolVisit>) -> bool {
     wol.is_some_and(|visit| visit.spawned.is_some())
 }
 
+pub(crate) fn host_start_rules_ready(
+    wol: Option<&WolVisit>,
+    session: &crate::app::match_runtime::session::MatchSession,
+    assets: &crate::app::process_assets::ProcessAssets,
+) -> bool {
+    let official = session.network_return_context()
+        == Some(crate::app::match_runtime::session::NetworkReturnContext::Wol)
+        && wol
+            .is_some_and(|visit| visit.provider == WolProvider::Online && visit.spawned.is_none());
+    !official || assets.official_start_inputs_active(session.room_ini_inputs())
+}
+
 /// `[0xB77DC1]`: a WOL match runs.
 pub(crate) fn in_match(wol: Option<&WolVisit>) -> bool {
     wol.is_some_and(|visit| visit.in_game)
@@ -524,8 +539,10 @@ pub(crate) fn in_match(wol: Option<&WolVisit>) -> bool {
 /// VERA: whether the online lobby lets players watch matches, as its list of
 /// them last answered (docs/en/lobby-protocol.md "Watching"); `None` before the
 /// first answer.
-pub(crate) fn lobby_watches(wol: Option<&WolVisit>) -> Option<bool> {
-    wol.and_then(|visit| visit.lobby_watches)
+impl WolVisit {
+    pub(crate) fn lobby_watches(&self) -> Option<bool> {
+        self.lobby_watches
+    }
 }
 
 /// VERA: whether the online lobby takes Multiplayer Campaign rooms.

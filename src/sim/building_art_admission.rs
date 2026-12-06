@@ -626,14 +626,91 @@ mod tests {
             &rules,
         );
         let replaced = sim.entities().get(id).unwrap().building_art.anim_slots[3].unwrap();
-        // Ares 3.0 10014400 (hook 0x451A54) counts the unengineered
-        // NeedsEngineer type as Powered, so its replacement starts paused.
-        assert_eq!(
+        // VERA improvement (`[General] PauseUncapturedTechAnims=`, default
+        // true) and Ares 3.0 10014400 (hook 0x451A54) count the unengineered
+        // NeedsEngineer type as Powered, so its damaged replacement starts paused.
+        assert!(
             sim.anim(replaced).unwrap().runtime().paused,
-            rules.ares_form(),
-            "replacement does not copy pause; TypePowered is false"
+            "default PauseUncapturedTechAnims keeps damaged uncaptured replacement paused"
         );
         assert!(!sim.entities().get(id).unwrap().building_art.stuff_enabled);
+
+        // Capturing resumes the damaged replacement anim.
+        let americans = sim.interner.intern("Americans");
+        sim.houses
+            .register(crate::sim::house_state::HouseState::new(
+                americans, 1, None, true, 0, 10,
+            ));
+        sim.change_owner_with_rules(
+            id,
+            americans,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert!(
+            !sim.anim(replaced).unwrap().runtime().paused,
+            "capture resumes the damaged replacement anim"
+        );
+
+        // Explicit `PauseUncapturedTechAnims=no` runs gamemd's path unchanged.
+        let (mut stock_sim, mut stock_rules, stock_id) =
+            fixture("NeedsEngineer=yes\nCapturable=yes\nPowered=no");
+        stock_rules.general.pause_uncaptured_tech_anims = false;
+        stock_sim
+            .substrate
+            .entities
+            .get_mut(stock_id)
+            .unwrap()
+            .health
+            .set_for_test(25);
+        refresh_building_damage_state(
+            stock_sim.object_placement_scope_depth(),
+            &mut stock_sim.substrate,
+            &mut stock_sim.interner,
+            &stock_sim.building_upgrade_art_names,
+            &mut stock_sim.terrain_objects,
+            &stock_sim.ore_growth_config,
+            &mut stock_sim.ore_growth_state,
+            &stock_sim.session,
+            &mut stock_sim.scenario_rng,
+            &mut stock_sim.native_unique_ids,
+            &mut stock_sim.fog,
+            &mut stock_sim.lifecycle_test_events,
+            &mut stock_sim.sound_events,
+            &mut stock_sim.projectiles,
+            &mut stock_sim.waves,
+            &mut stock_sim.expiry_listeners,
+            &mut stock_sim.map.resolved_terrain,
+            &stock_sim.map.shared_cell_dummy,
+            &mut stock_sim.map.overlay_grid,
+            &mut stock_sim.map.smudge_grid,
+            &mut stock_sim.dirty_cells,
+            &stock_sim.power_states,
+            &mut stock_sim.alpha_shapes,
+            stock_id,
+            &stock_rules,
+        );
+        let stock_replaced = stock_sim
+            .entities()
+            .get(stock_id)
+            .unwrap()
+            .building_art
+            .anim_slots[3]
+            .unwrap();
+        assert_eq!(
+            stock_sim.anim(stock_replaced).unwrap().runtime().paused,
+            stock_rules.ares_form(),
+            "PauseUncapturedTechAnims=no runs stock replacement; TypePowered is false"
+        );
+        assert!(
+            !stock_sim
+                .entities()
+                .get(stock_id)
+                .unwrap()
+                .building_art
+                .stuff_enabled
+        );
     }
 
     #[test]

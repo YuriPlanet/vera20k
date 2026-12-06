@@ -23,7 +23,20 @@ piece reads yet does not turn the switch on, so adding a key alone never changes
 ## The Kratos setting
 
 Kratos PP has no master switch: installing `Kratos.dll` plays it, its default values included.
-VERA has no DLL, so the Options screen's Extensions page carries a launch setting,
+VERA has no DLL, so the switch follows NPatch's three layers: the game's data master switch
+`[General] Kratos=`, the launch setting below, and the automatic key detection above.
+
+```ini
+[General]
+Kratos=yes
+```
+
+`[General] Kratos=` is the data master switch. `yes` plays Kratos with its default values even
+when no Kratos key is present; `no` keeps them off even when one is; absent leaves the answer
+to the keys. The key is a plain read, so its own presence never turns Kratos on, and the log
+names it when it decides.
+
+The Options screen's Extensions page carries the launch setting,
 `[VERA] Kratos=Auto|On|Off` in VERA.INI:
 
 - **Auto**, the default, lets the game's data decide (the keys above).

@@ -45,6 +45,7 @@ mod follow_friendlies;
 mod follow_friendlies_tests;
 mod membership;
 mod orders;
+mod parallel_team;
 mod registry_install;
 mod reinforcements;
 mod super_actions;

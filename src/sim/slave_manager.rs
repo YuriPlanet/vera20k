@@ -376,6 +376,16 @@ pub(crate) struct SlaveManagerStore {
     records: BTreeMap<u64, SlaveManager>,
 }
 
+impl SlaveManagerStore {
+    pub(crate) fn records(&self) -> &BTreeMap<u64, SlaveManager> {
+        &self.records
+    }
+
+    pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, SlaveManager>) {
+        self.records = records;
+    }
+}
+
 /// The slave side, on the slave itself: SlaveOwner (`TechnoClass+0x2DC`),
 /// the master whose manager holds it, and its Storage (`+0x33C`), one bale
 /// per level of ore or gems. The cargo is the Storage of every object
@@ -866,7 +876,9 @@ impl Simulation {
                         (strength, self.substrate.entities.get_mut(slave))
                     {
                         entity.health.set(strength);
-                        entity.estimated_health.reset(strength);
+                        if let Some(est) = self.substrate.entities.estimated_health_mut(slave) {
+                            est.reset(strength);
+                        }
                     }
                 }
                 node.state = SlaveState::Ready;
@@ -2964,16 +2976,6 @@ impl crate::sim::world::ObjectSubstrate {
         }
     }
 
-    pub(crate) fn rebuild_slave_managers(&mut self) {
-        self.slave_managers.records = self
-            .entities
-            .iter_sorted()
-            .filter_map(|(id, entity)| entity.slave_manager().cloned().map(|manager| (id, manager)))
-            .collect();
-        #[cfg(debug_assertions)]
-        self.debug_assert_slave_managers();
-    }
-
     pub(crate) fn take_slave_manager_record(&mut self, master: u64) -> Option<SlaveManager> {
         if !self.slave_managers.records.contains_key(&master) {
             self.import_slave_manager_cache(master);
@@ -3172,7 +3174,7 @@ mod tests {
     }
 
     #[test]
-    fn slave_manager_table_owns_writes_and_rebuilds_the_entity_cache() {
+    fn slave_manager_table_owns_writes_and_clears_the_entity_cache() {
         let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
         let master = sim
             .construct_object_limbo_at_height(
@@ -3207,13 +3209,6 @@ mod tests {
             .expect("derived cache");
         assert_eq!(cached.state(), ManagerState::Working);
         assert_eq!(sim.substrate.slave_manager(master), Some(cached));
-
-        sim.substrate.slave_managers.records.clear();
-        sim.substrate.rebuild_slave_managers();
-        assert_eq!(
-            sim.substrate.slave_manager(master).map(SlaveManager::state),
-            Some(ManagerState::Working)
-        );
 
         assert!(sim.substrate.take_slave_manager_record(master).is_some());
         assert!(sim.substrate.slave_manager(master).is_none());

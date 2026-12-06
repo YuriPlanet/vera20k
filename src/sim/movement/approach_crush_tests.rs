@@ -172,9 +172,8 @@ fn battle_fortress_heads_for_infantry_it_targets() {
         target(&mut sim, fortress, victim);
         sim.substrate
             .entities
-            .get_mut(fortress)
+            .passive_scan_mut_for_test(fortress)
             .unwrap()
-            .passive_scan
             .set_passively_acquired_target_for_test(passive);
         unit_approach_head(
             &sim.substrate.entities,

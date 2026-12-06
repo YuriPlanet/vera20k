@@ -150,7 +150,6 @@ fn target_expiry_rearms_passive_scan_and_restores_suspended_mission() {
     listener
         .navigation
         .set_suspended_nav_com_for_test(Some(NavTargetRef::Cell { rx: 7, ry: 8 }));
-    listener.passive_scan.timer_mut_for_test().arm(100, 20);
     listener.mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(MissionType::Attack),
         suspended: MissionId::from_known(MissionType::Guard),
@@ -161,14 +160,21 @@ fn target_expiry_rearms_passive_scan_and_restores_suspended_mission() {
         ai_counter: 0,
         dispatch_timer: MissionDispatchTimer::at_frame(100),
     });
+    sim.substrate
+        .entities
+        .passive_scan_mut_for_test(1)
+        .unwrap()
+        .timer_mut_for_test()
+        .arm(100, 20);
 
     let mut expected_rng = sim.scenario_rng.clone();
     let delay = expected_rng.next_range_u32_inclusive(4, 8);
     sim.uninit_with_rules(2, &rules);
 
     let listener = sim.substrate.entities.get(1).unwrap();
-    assert_eq!(listener.passive_scan.timer().start_frame(), 105);
-    assert_eq!(listener.passive_scan.timer().duration(), delay);
+    let scan = sim.substrate.entities.passive_scan(1).unwrap();
+    assert_eq!(scan.timer().start_frame(), 105);
+    assert_eq!(scan.timer().duration(), delay);
     assert_eq!(
         listener.mission.current(),
         MissionId::from_known(MissionType::Guard)

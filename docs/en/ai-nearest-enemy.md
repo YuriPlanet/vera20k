@@ -42,10 +42,27 @@ The computer players then fight the humans only.
 - **The search.** The house that is no ally, not defeated and not passive,
   and whose base centre is nearest to the searching house's, takes the anger
   point. Equally near houses are taken in house order. If every candidate is
-  an ally the original's choice stands.
+  an ally, Yuri's Revenge gives the anger point to the first house and RA2
+  gives it to the nearest. With a computer on a lobby team, RA2 skips allies
+  even in this fallback.
 - **Equal anger.** When several houses hold the same highest anger, the one
   with the nearer base centre becomes the enemy instead of the earlier one.
 
+Both measure the distance the original's search means to: each house's base
+centre cell (the alternate base centre a trigger set, else the primary) is
+taken at its centre point, at the height of its ground, and the distance
+between two such points is the game's approximate square root of the summed
+squared differences, cut to whole leptons. Houses whose distances cut to the
+same number are equally near. A house without a base centre stands at the
+map's origin point; a searching house without one does not search, and
+finds every house equally near when anger is equal.
+
+In RA2 mode the original's search (game.exe `0x004E8990`) already takes
+the nearest house, allies included; the option then measures the distances
+that search measures: each house's base centre cell at its centre point at
+height 0, with no alternate centre. It still leaves allies out, breaks equal
+anger by that distance and keeps the computers from banding together.
+
 Higher anger still wins: a computer player turns on whoever hurts it most,
-and returns to its nearest enemy as that anger fades. A house without a base
-centre counts as the farthest. No random draw is spent.
+and returns to its nearest enemy as that anger fades. No random draw is
+spent.

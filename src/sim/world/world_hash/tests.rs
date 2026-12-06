@@ -804,9 +804,25 @@ mod lifecycle_hash_tests {
             assert_entity_mutation_changes_hash(|entity| {
                 entity.set_in_playfield(!entity.in_playfield());
             });
-            assert_entity_mutation_changes_hash(|entity| {
-                entity.passive_scan.timer_mut_for_test().arm(7, 12);
-            });
+            {
+                let mut mutated = Simulation::new();
+                mutated.substrate.entities.insert(GameEntity::test_default(
+                    1,
+                    "E1",
+                    "Americans",
+                    5,
+                    5,
+                ));
+                let before = mutated.state_hash();
+                mutated
+                    .substrate
+                    .entities
+                    .passive_scan_mut_for_test(1)
+                    .unwrap()
+                    .timer_mut_for_test()
+                    .arm(7, 12);
+                assert_ne!(mutated.state_hash(), before);
+            }
         }
         {
             let mut empty = Simulation::new();
@@ -1256,10 +1272,15 @@ mod state_hash_field_tests {
         let mut sim_a = Simulation::new();
         let mut sim_b = Simulation::new();
         let entity_a = GameEntity::test_default(1, "GTNK", "Americans", 10, 10);
-        let mut entity_b = entity_a.clone();
-        entity_b.mover_facts.set_drive_accelerates_for_test(false);
+        let entity_b = entity_a.clone();
         sim_a.substrate.entities.insert(entity_a);
         sim_b.substrate.entities.insert(entity_b);
+        sim_b
+            .substrate
+            .entities
+            .mover_facts_mut_for_test(1)
+            .unwrap()
+            .set_drive_accelerates_for_test(false);
 
         assert_ne!(sim_a.state_hash(), sim_b.state_hash());
     }
@@ -2638,26 +2659,26 @@ mod bridge161_hash_projection_tests {
                 }
             }
             LocomotorRuntimePayload::Jumpjet(state) => {
-                *state = match field {
-                    0 => state.clone().with_destination_for_test(coord),
-                    1 => state.clone().with_moving_for_test(true),
-                    2 => state.clone().with_phase_for_test(2),
+                **state = match field {
+                    0 => state.as_ref().clone().with_destination_for_test(coord),
+                    1 => state.as_ref().clone().with_moving_for_test(true),
+                    2 => state.as_ref().clone().with_phase_for_test(2),
                     3 => {
                         let mut flight = state.flight();
                         flight.set_target_height_for_test(7);
-                        state.clone().with_flight_for_test(flight)
+                        state.as_ref().clone().with_flight_for_test(flight)
                     }
                     4 => {
                         let mut flight = state.flight();
                         flight.set_current_speed_bits_for_test(1.0f64.to_bits());
-                        state.clone().with_flight_for_test(flight)
+                        state.as_ref().clone().with_flight_for_test(flight)
                     }
                     5 => {
                         let mut params = state.params();
                         params.set_speed_for_test(99);
-                        state.clone().with_params_for_test(params)
+                        state.as_ref().clone().with_params_for_test(params)
                     }
-                    6 => state.clone().with_landing_latched_for_test(true),
+                    6 => state.as_ref().clone().with_landing_latched_for_test(true),
                     _ => unreachable!(),
                 };
             }

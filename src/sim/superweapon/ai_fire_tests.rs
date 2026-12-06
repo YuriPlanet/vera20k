@@ -177,6 +177,7 @@ fn scripted_rally_preference_and_clear_match_original_targets_and_rng() {
                             sim.playfield_size_height(),
                             sim.object_placement_scope_depth(),
                             &mut sim.substrate,
+                            &sim.bombs,
                             &sim.interner,
                             &sim.type_tech_levels,
                             &sim.production,
@@ -213,6 +214,7 @@ fn scripted_rally_preference_and_clear_match_original_targets_and_rng() {
                         sim.playfield_size_height(),
                         sim.object_placement_scope_depth(),
                         &mut sim.substrate,
+                        &sim.bombs,
                         &sim.interner,
                         &sim.type_tech_levels,
                         &sim.terrain_objects,
@@ -762,5 +764,154 @@ fn npatch_rally_target_skips_fully_cloaked_entries() {
         rng.native_state_hex(),
         before,
         "a skipped entry draws nothing"
+    );
+}
+
+/// AI_FindBestRallyTarget's pick among the enemy's `objects` (type, cell),
+/// with the first `ai_best_rally_target` row's values, at Hard, in RA2 Mode
+/// or not.
+fn best_rally_pick(ra2: bool, objects: &[(&str, (u16, u16))]) -> (i16, i16) {
+    let oracle = oracle();
+    let mut rules = catalog_rules(
+        &oracle,
+        Some(&rows(&oracle, "ai_best_rally_target")[0]["values"]),
+        "",
+    );
+    rules.set_ra2_for_test(ra2);
+    let mut sim = Simulation::with_seed(5);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let computer = sim.interner.intern(COMPUTER);
+    let enemy = sim.interner.intern(ENEMY);
+    for id in [computer, enemy] {
+        sim.houses
+            .register(HouseState::new(id, 0, None, false, 0, 10));
+    }
+    *sim.map.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
+    sim.set_playfield_bounds_for_test(Some(playfield(&oracle)));
+    crate::sim::arena_fixture::supply_native_map_keyed(&mut sim, "ai fire flat 64");
+    // Each stands on the playfield, then moves to its cell.
+    for (index, &(kind, (x, y))) in objects.iter().enumerate() {
+        let id = sim
+            .spawn_object_at_height(kind, ENEMY, 36 + 2 * index as u16, 30, 0, 0, &rules)
+            .unwrap_or_else(|| panic!("{kind} stands"));
+        let position = &mut sim.substrate.entities.get_mut(id).unwrap().position;
+        position.set_rx_for_test(x);
+        position.set_ry_for_test(y);
+    }
+    find_best_rally_target(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.production,
+        &mut sim.scenario_rng,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        &rules,
+        computer,
+        enemy,
+        RallyLadder::BestRally,
+    )
+}
+
+/// game.exe's AI_FindBestRallyTarget (`0x004F65A0`) values a naval yard as
+/// a WarFactory (`0x004F672A`, no `Naval=` test) and an `[AI] BuildTech=`
+/// building as any other (`0x004F67DB`, no TechCenter step): 70 against 4,
+/// where gamemd gives 4 against 50.
+#[test]
+fn ra2_best_rally_target_values_naval_yards_and_no_tech_centres() {
+    let objects = [("NAVALYARD", (31, 32)), ("TECH", (33, 30))];
+    assert_eq!(best_rally_pick(false, &objects), (33, 30));
+    assert_eq!(best_rally_pick(true, &objects), (31, 32));
+}
+
+/// game.exe's walk (`0x004F65A0`) has no playfield test: an enemy war
+/// factory off the playfield keeps its value.
+#[test]
+fn ra2_best_rally_target_values_objects_off_the_playfield() {
+    let objects = [("WEAP", (22, 22)), ("PLAIN", (31, 32))];
+    assert_eq!(best_rally_pick(false, &objects), (31, 32));
+    assert_eq!(best_rally_pick(true, &objects), (22, 22));
+}
+
+/// game.exe's AI_TryFireSW (`0x004F3910`) switches only on `Type=` 0, 2, 5
+/// and 6: a charged PsychicDominator, SpyPlane, GeneticConverter or
+/// PsychicReveal takes no arm.
+#[test]
+fn ra2_try_fire_has_no_arm_past_amer_para_drop() {
+    let kinds = [
+        "PsychicDominator",
+        "SpyPlane",
+        "GeneticConverter",
+        "PsychicReveal",
+    ];
+    let mut extra = String::from("[SuperWeaponTypes]\n");
+    for index in 0..kinds.len() {
+        extra += &format!("{index}=SW{index}\n");
+    }
+    for (index, kind) in kinds.iter().enumerate() {
+        extra += &format!("[SW{index}]\nType={kind}\n");
+    }
+    let oracle = oracle();
+    let arms = [false, true].map(|ra2| {
+        let mut rules = catalog_rules(&oracle, None, &extra);
+        rules.set_ra2_for_test(ra2);
+        let mut sim = Simulation::with_seed(5);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let computer = sim.interner.intern(COMPUTER);
+        let enemy = sim.interner.intern(ENEMY);
+        for id in [computer, enemy] {
+            sim.houses
+                .register(HouseState::new(id, 0, None, false, 0, 10));
+        }
+        sim.houses
+            .get_mut(&computer)
+            .unwrap()
+            .set_enemy_house_for_test(Some(enemy));
+        *sim.map.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
+        sim.set_playfield_bounds_for_test(Some(playfield(&oracle)));
+        crate::sim::arena_fixture::supply_native_map_keyed(&mut sim, "ai fire flat 64");
+        for index in 0..kinds.len() {
+            crate::sim::superweapon::chronosphere_tests::charge_super(
+                &mut sim,
+                computer,
+                &format!("SW{index}"),
+            );
+        }
+        AI_FIRE_LOG.set(Some(Vec::new()));
+        try_fire(
+            &mut sim,
+            &rules,
+            computer,
+            None,
+            &mut FrameEffects::default(),
+        );
+        AI_FIRE_LOG
+            .take()
+            .unwrap()
+            .into_iter()
+            .filter(|event| !matches!(event, AiFireEvent::TryFire))
+            .count()
+    });
+    assert!(arms[0] >= kinds.len(), "gamemd takes an arm for each");
+    assert_eq!(arms[1], 0);
+}
+
+/// VERA's Tiberian Sun Ion Cannon (`Type=IonCannon`, docs/en/ts-ion-cannon.md)
+/// is a type neither game.exe nor gamemd has: RA2 Mode's computers keep
+/// firing it, as game.exe's switch leaves only the original types out.
+#[test]
+fn ra2_mode_keeps_veras_ion_cannon_arm() {
+    for ra2 in [false, true] {
+        assert_eq!(
+            AiFireArm::of(SuperWeaponKind::IonCannon, false, ra2),
+            AiFireArm::IonCannon,
+            "RA2 Mode {ra2}"
+        );
+    }
+    assert_eq!(
+        AiFireArm::of(SuperWeaponKind::PsychicDominator, false, true),
+        AiFireArm::None
     );
 }

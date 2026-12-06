@@ -48,14 +48,426 @@ pub struct VeraAiRules {
     extra_factory_credits: Option<Vec<i32>>,
     /// The most war factories it plans, the first included.
     war_factory_counts: Option<Vec<i32>>,
+    /// Nonzero where VERA AI's own commander plays the house
+    /// (`sim::vera_commander`): it reads the match, chooses what its
+    /// factories build and leads its army, in place of the match's AI teams.
+    brain: Option<Vec<i32>>,
+    /// `[VeraAIBrain]`: the commander's values.
+    brain_tuning: BrainTuning,
+}
+
+/// `[VeraAIBrain]`: how VERA AI's commander reads a match and leads its army
+/// (`sim::vera_commander`, docs/en/vera-ai.md). Distances are in cells; ratios
+/// are percent of one side's fighting strength over the other's, as the
+/// commander weighs a fight (`sim::vera_commander::model`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BrainTuning {
+    /// Frames between two looks of the commander at the match.
+    pub think_frames: i32,
+    /// How far from its base, towards the enemy, its army gathers.
+    pub rally_distance: i32,
+    /// How close to the gathering point a unit counts as gathered.
+    pub rally_radius: i32,
+    /// How far from its own buildings an enemy counts as inside its base.
+    pub base_radius: i32,
+    /// An attack sets out once the army outweighs what defends the target,
+    /// the enemy's army and the defenses around it, by this percent.
+    pub attack_percent: i32,
+    /// The least the army is worth, in credits, before an attack sets out.
+    pub min_attack_value: i32,
+    /// An army worth this many credits sets out whenever it is at least
+    /// [`Self::full_attack_percent`] as strong as the defense.
+    pub full_attack_value: i32,
+    pub full_attack_percent: i32,
+    /// An attack falls back once the enemy around the army outweighs it by
+    /// this percent of the army's strength.
+    pub retreat_percent: i32,
+    /// Base defenders: the strength sent against an enemy inside the base,
+    /// as percent of the intruders'.
+    pub defend_percent: i32,
+    /// How far around a target its defense is counted.
+    pub guard_radius: i32,
+    /// How far ahead of the army's middle a unit may run during an attack.
+    pub leash: i32,
+    /// Percent of the gathered army that must have reached a step before
+    /// the army moves on.
+    pub step_percent: i32,
+    /// Cells between two steps of an advance.
+    pub step_cells: i32,
+    /// An air strike goes in when the target's anti-aircraft fire is at most
+    /// this percent of the strike's strength.
+    pub air_percent: i32,
+    /// Credits it keeps before its barracks build alongside its war factories.
+    pub infantry_credits: i32,
+    /// Frames it keeps counting an enemy unit it no longer sees.
+    pub memory_frames: i32,
+    /// Frames an army that could win gathers before it sets out anyway.
+    pub gather_frames: i32,
+    /// Frames between two looks for the enemy, while it knows no enemy
+    /// building.
+    pub scout_frames: i32,
+    /// The enemy it plans its first units against, before it has seen any:
+    /// type names, each counted once.
+    pub prior_enemy: Vec<String>,
+    /// What it counts the enemy to have spent, in percent of its own
+    /// spending; what it has not seen of that fights for the enemy too.
+    pub enemy_spend_percent: i32,
+    /// As it weighs a fight, each of its types fires at what it hits best
+    /// next to the rest of the force and turns to what is left; else each
+    /// spreads its fire over the other side by health.
+    pub focus_fire: bool,
+    /// Credits past which its barracks build infantry whatever share of the
+    /// army infantry already is; 0: never.
+    pub rich_infantry_credits: i32,
+    /// It counts the enemy defenses that stop when the power plants it
+    /// breaks leave the enemy short of power.
+    pub power_targets: bool,
+    /// Its engineers mend broken bridges near its base, not only while its
+    /// land army cannot reach the enemy.
+    pub mend_bridges: bool,
+    /// Its GIs and Guardian GIs deploy where an enemy their deployed weapon
+    /// hurts more is in reach, and hold there while one is.
+    pub deploy_infantry: bool,
+    /// Once it has seen every start place and knows no enemy building, its
+    /// fliers search the map for the enemy, and its ships the water.
+    pub search_map: bool,
+    /// The most transports it keeps to carry its land army over the water:
+    /// enough for what waits at home in two trips, two at least.
+    pub ferry_transports: i32,
+    /// Its infantry garrisons a building it fires on that it may occupy, as
+    /// the original AI's does; else it stays with its army.
+    pub garrison: bool,
+    /// Its units go around the enemy fire they know of, by turns a player
+    /// would set: terror drones, engineers, scouts, and the army by the way
+    /// its defenses least hurt it.
+    pub routes: bool,
+    /// Once it found the enemy, a cheap unit keeps scouting all match.
+    pub keep_scouting: bool,
+    /// It finds the land ways into its base from the enemy, posts a cheap
+    /// unit at each one its army does not watch, and answers an enemy at
+    /// one as a raid.
+    pub guard: bool,
+    /// The worth it keeps home while it attacks, in percent of the biggest
+    /// raid on its base in the last `GUARD_FRAMES`.
+    pub guard_percent: i32,
+    /// The frame from which a base with its first refineries and a war
+    /// factory wants a radar, and the frame from which it wants a battle
+    /// lab, while it has money to spare.
+    pub radar_frames: i32,
+    pub lab_frames: i32,
+    /// Its transports cross only with a landing force that outweighs the
+    /// enemy it knows near the landing by `attack_percent`.
+    pub ferry_odds: bool,
+    /// Infantry boards its carriers that fire with it aboard (a Battle
+    /// Fortress, an IFV) where that adds to the army's edge, and it builds
+    /// and weighs those carriers with the infantry they would carry.
+    pub fill_carriers: bool,
+    /// Its flying transports (Nighthawks) drop infantry by enemy buildings
+    /// where that pays, and it builds them for that alone.
+    pub air_drops: bool,
+    /// A drop's lift follows its way turn by turn, and the commander shuns
+    /// for a while a landing where a drop failed or its lift was lost.
+    pub drop_lessons: bool,
+    /// The enemy army it has not seen is counted from units alone: the
+    /// army each enemy started with and `EnemySpendPercent=` of what the
+    /// house spent other than on buildings, less the enemy units it knows of
+    /// and destroyed. Off: from all it spent, less all it knows of the enemy,
+    /// buildings too.
+    pub hidden_army: bool,
+    /// A building infantry occupies and fires out of counts as a defense of
+    /// what its occupants fire (`OccupyWeapon=`, `OccupyDamageMultiplier=`,
+    /// `OccupyROFMultiplier=`), behind its armor. Infantry at home also
+    /// defends owned bunkers and visible civilian garrisons near the base.
+    pub rate_garrisons: bool,
+    /// Its factories weigh the enemy's fliers as a front of their own, by
+    /// their share of the worth of the enemy units it knows, so that
+    /// anti-air answers the fliers it has seen.
+    pub air_front: bool,
+    /// Its factories weigh the army's edge on each front by its square root,
+    /// a ratio of forces rather than of strengths: a unit that lifts a front
+    /// the army is weak on counts for more than one that adds to a front it
+    /// already holds, and the first of a kind the army lacks counts as much
+    /// as the fifth.
+    pub balance_fronts: bool,
+    /// Terror drones that hunt nothing keep behind the army, out of reach
+    /// of the defenses it knows, instead of going in with it.
+    pub hold_drones: bool,
+    /// The most terror drones it builds, in percent of the enemy vehicles
+    /// it knows, and two at least; negative: no limit.
+    pub drone_percent: i32,
+    /// It weighs each attack's odds by how its attacks this match traded:
+    /// what each broke per what it lost; else attacks that lost more than
+    /// they broke raise the odds the next one needs.
+    pub trust_odds: bool,
+    /// It remembers where its attacks were beaten back and the enemy that
+    /// beat them there, a while: the next attacks' targets and ways weigh
+    /// that enemy where it stood, so they try another target or way in.
+    pub repulses: bool,
+    /// It weighs the enemy units it saw lately about each target and the
+    /// way to it as it chooses where to attack, so its attacks go for the
+    /// weakly held parts of the enemy base.
+    pub shun_army: bool,
+    /// It fires on a bridge's deck with the enemy on it, with its units
+    /// whose shells break bridges, where it reaches the enemy as well
+    /// without that bridge.
+    pub blow_bridges: bool,
+    /// Its engineers mend a broken bridge on the way to the enemy too, not
+    /// only one near its base.
+    pub mend_ways: bool,
+    /// It follows the enemy groups it sees, where each heads and what it is
+    /// worth: it meets a group on its way to its buildings or miners before
+    /// it gets there, with enough to beat it, and answers each raid apart.
+    pub read_groups: bool,
+    /// An attack counts the enemy groups it sees far from the target, which
+    /// would come back too late to defend it, as only partly there.
+    pub strike_away: bool,
+    /// Its fast vehicles hunt enemy miners, refineries and small groups
+    /// caught far from the enemy army and the defenses it knows.
+    pub hunt_exposed: bool,
+    /// Scouts only come from free units, wait out their cooldown after death
+    /// even when the army is small, respect lethal routes while finding the
+    /// enemy, and watch the map only with cheap units.
+    pub cheap_scout: bool,
+    /// Suppresses native computer auto-hijacks (`RespondToBaseAttack` and
+    /// building-step `area_guard_post_off_building`) for commander-led houses.
+    pub commander_control: bool,
+    /// Keeps air strikes, base defense, pickets, drone hunts and spent
+    /// attacks cohesive instead of trickling units 1 by 1.
+    pub group_forces: bool,
+    /// Techs into Radar, Battle Lab and economy multipliers (Ore Purifier /
+    /// Industrial Plant), scales Yuri Slave Miners, skips wall spam, avoids
+    /// land-map ship waste, captures tech in parallel, and bounds the unseen
+    /// enemy army estimate.
+    pub smart_macro: bool,
+    /// Relocates or builds an MCV to reach water for a Naval Yard on inland
+    /// island starts, expands with a second MCV to rich remote ore fields, and
+    /// places new Refineries and Naval Yards at the best Construction Yard.
+    pub expand_bases: bool,
+    /// Coordinates multi-prong flank wings, adaptive siege production and
+    /// standoff (including Siege Chopper deployment and Floating Disc power
+    /// drain), commander Iron Curtain / Chronosphere launches, Allied Spy
+    /// infiltration, C4 sabotage, synced airstrikes, and defense-routed
+    /// harvester hunts.
+    pub multi_tactics: bool,
+    /// For test opponents: the unit types (names) it builds, where a
+    /// factory can build one of them; else what the fight model picks.
+    /// Empty: no such limit.
+    pub favor_units: Vec<String>,
+    /// For test opponents: it never attacks; its army stays home and
+    /// defends its base.
+    pub turtle: bool,
+}
+
+impl Default for BrainTuning {
+    fn default() -> Self {
+        Self {
+            think_frames: 30,
+            rally_distance: 14,
+            rally_radius: 9,
+            base_radius: 13,
+            attack_percent: 140,
+            min_attack_value: 6000,
+            full_attack_value: 24000,
+            full_attack_percent: 85,
+            retreat_percent: 170,
+            defend_percent: 150,
+            guard_radius: 10,
+            leash: 9,
+            step_percent: 65,
+            step_cells: 14,
+            air_percent: 35,
+            infantry_credits: 1200,
+            memory_frames: 5400,
+            gather_frames: 2700,
+            scout_frames: 900,
+            prior_enemy: Vec::new(),
+            enemy_spend_percent: 60,
+            focus_fire: true,
+            rich_infantry_credits: 5000,
+            power_targets: true,
+            mend_bridges: true,
+            deploy_infantry: true,
+            search_map: true,
+            ferry_transports: 6,
+            garrison: false,
+            routes: true,
+            keep_scouting: true,
+            guard: true,
+            guard_percent: 100,
+            radar_frames: 4500,
+            lab_frames: 9000,
+            ferry_odds: true,
+            fill_carriers: true,
+            air_drops: false,
+            drop_lessons: true,
+            hidden_army: false,
+            rate_garrisons: true,
+            air_front: true,
+            balance_fronts: true,
+            hold_drones: true,
+            drone_percent: 50,
+            trust_odds: true,
+            repulses: false,
+            shun_army: true,
+            blow_bridges: false,
+            mend_ways: true,
+            read_groups: true,
+            strike_away: true,
+            hunt_exposed: true,
+            cheap_scout: true,
+            commander_control: true,
+            group_forces: true,
+            smart_macro: true,
+            expand_bases: true,
+            multi_tactics: false,
+            favor_units: Vec::new(),
+            turtle: false,
+        }
+    }
+}
+
+impl BrainTuning {
+    fn read(section: &IniSection) -> Self {
+        let default = Self::default();
+        let int = |key: &str, value: i32| section.read_int(key, value);
+        Self {
+            think_frames: int("ThinkFrames", default.think_frames).max(1),
+            rally_distance: int("RallyDistance", default.rally_distance),
+            rally_radius: int("RallyRadius", default.rally_radius).max(1),
+            base_radius: int("BaseRadius", default.base_radius),
+            attack_percent: int("AttackPercent", default.attack_percent),
+            min_attack_value: int("MinAttackValue", default.min_attack_value),
+            full_attack_value: int("FullAttackValue", default.full_attack_value),
+            full_attack_percent: int("FullAttackPercent", default.full_attack_percent),
+            retreat_percent: int("RetreatPercent", default.retreat_percent),
+            defend_percent: int("DefendPercent", default.defend_percent),
+            guard_radius: int("GuardRadius", default.guard_radius),
+            leash: int("Leash", default.leash).max(1),
+            step_percent: int("StepPercent", default.step_percent),
+            step_cells: int("StepCells", default.step_cells).max(2),
+            air_percent: int("AirPercent", default.air_percent),
+            infantry_credits: int("InfantryCredits", default.infantry_credits),
+            memory_frames: int("MemoryFrames", default.memory_frames).max(0),
+            gather_frames: int("GatherFrames", default.gather_frames).max(0),
+            scout_frames: int("ScoutFrames", default.scout_frames).max(1),
+            prior_enemy: section
+                .read_list("PriorEnemy", 512)
+                .map(|names| names.into_iter().map(str::to_owned).collect())
+                .unwrap_or_default(),
+            enemy_spend_percent: int("EnemySpendPercent", default.enemy_spend_percent).max(0),
+            focus_fire: section.read_bool("FocusFire", default.focus_fire),
+            rich_infantry_credits: int("RichInfantryCredits", default.rich_infantry_credits).max(0),
+            power_targets: section.read_bool("PowerTargets", default.power_targets),
+            mend_bridges: section.read_bool("MendBridges", default.mend_bridges),
+            deploy_infantry: section.read_bool("DeployInfantry", default.deploy_infantry),
+            search_map: section.read_bool("SearchMap", default.search_map),
+            ferry_transports: int("FerryTransports", default.ferry_transports).max(1),
+            garrison: section.read_bool("Garrison", default.garrison),
+            routes: section.read_bool("Routes", default.routes),
+            keep_scouting: section.read_bool("KeepScouting", default.keep_scouting),
+            guard: section.read_bool("Guard", default.guard),
+            guard_percent: int("GuardPercent", default.guard_percent).max(0),
+            radar_frames: int("RadarFrames", default.radar_frames).max(0),
+            lab_frames: int("LabFrames", default.lab_frames).max(0),
+            ferry_odds: section.read_bool("FerryOdds", default.ferry_odds),
+            fill_carriers: section.read_bool("FillCarriers", default.fill_carriers),
+            air_drops: section.read_bool("AirDrops", default.air_drops),
+            drop_lessons: section.read_bool("DropLessons", default.drop_lessons),
+            hidden_army: section.read_bool("HiddenArmy", default.hidden_army),
+            rate_garrisons: section.read_bool("RateGarrisons", default.rate_garrisons),
+            air_front: section.read_bool("AirFront", default.air_front),
+            balance_fronts: section.read_bool("BalanceFronts", default.balance_fronts),
+            hold_drones: section.read_bool("HoldDrones", default.hold_drones),
+            drone_percent: int("DronePercent", default.drone_percent),
+            trust_odds: section.read_bool("TrustOdds", default.trust_odds),
+            repulses: section.read_bool("Repulses", default.repulses),
+            shun_army: section.read_bool("ShunArmy", default.shun_army),
+            blow_bridges: section.read_bool("BlowBridges", default.blow_bridges),
+            mend_ways: section.read_bool("MendWays", default.mend_ways),
+            read_groups: section.read_bool("ReadGroups", default.read_groups),
+            strike_away: section.read_bool("StrikeAway", default.strike_away),
+            hunt_exposed: section.read_bool("HuntExposed", default.hunt_exposed),
+            cheap_scout: section.read_bool("CheapScout", default.cheap_scout),
+            commander_control: section.read_bool("CommanderControl", default.commander_control),
+            group_forces: section.read_bool("GroupForces", default.group_forces),
+            smart_macro: section.read_bool("SmartMacro", default.smart_macro),
+            expand_bases: section.read_bool("ExpandBases", default.expand_bases),
+            multi_tactics: section.read_bool("MultiTactics", default.multi_tactics),
+            favor_units: section
+                .read_list("FavorUnits", 512)
+                .map(|names| {
+                    names
+                        .into_iter()
+                        .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("none"))
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            turtle: section.read_bool("Turtle", default.turtle),
+        }
+    }
+}
+
+/// A development hook for head-to-head tuning: `sim-bench --vera-ai-ini`
+/// replaces the built-in `vera_ai.ini` for the whole process before any
+/// rules load. The game never sets it, so every machine of a match reads
+/// the same built-in values.
+static TUNING_OVERRIDE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Install [`TUNING_OVERRIDE`]; only the first call takes effect.
+pub fn set_tuning_override(text: String) {
+    let _ = TUNING_OVERRIDE.set(text);
+}
+
+/// A development hook for head-to-head runs: `sim-bench
+/// --seat-vera-ai-ini SEAT:PATH` gives a computer house VERA AI values of
+/// its own, a whole `vera_ai.ini`, so two settings play each other in one
+/// build. A house reads the one its bench handicap names
+/// ([`crate::sim::house_state::BenchHandicap::vera_seat`]). The game never
+/// sets it.
+static SEAT_OVERRIDES: std::sync::OnceLock<Vec<VeraAiRules>> = std::sync::OnceLock::new();
+
+/// Install [`SEAT_OVERRIDES`], each text one `vera_ai.ini`; only the first
+/// call takes effect.
+pub fn set_seat_overrides(texts: &[String]) {
+    let _ = SEAT_OVERRIDES.set(
+        texts
+            .iter()
+            .map(|text| VeraAiRules::from_text(text))
+            .collect(),
+    );
+}
+
+/// The values [`set_seat_overrides`] installed `index`th, counted from 1.
+pub(crate) fn seat_override(index: u8) -> Option<&'static VeraAiRules> {
+    SEAT_OVERRIDES
+        .get()?
+        .get(usize::from(index).checked_sub(1)?)
 }
 
 impl VeraAiRules {
     /// The values built into the game.
     pub fn built_in() -> Self {
-        IniFile::from_str(include_str!("vera_ai.ini"))
-            .section("VeraAI")
-            .map_or_else(Self::default, Self::read)
+        Self::from_text(
+            TUNING_OVERRIDE
+                .get()
+                .map_or(include_str!("vera_ai.ini"), String::as_str),
+        )
+    }
+
+    /// The values a `vera_ai.ini` text sets.
+    fn from_text(text: &str) -> Self {
+        let ini = IniFile::from_str(text);
+        let mut rules = ini.section("VeraAI").map_or_else(Self::default, Self::read);
+        if let Some(section) = ini.section("VeraAIBrain") {
+            rules.brain_tuning = BrainTuning::read(section);
+        }
+        rules
+    }
+
+    /// `[VeraAIBrain]`.
+    pub fn brain_tuning(&self) -> &BrainTuning {
+        &self.brain_tuning
     }
 
     /// `[VeraAI]`. Each list reads as the match's own key does
@@ -81,6 +493,8 @@ impl VeraAiRules {
             ai_auto_deploy_frame_delay: list("AIAutoDeployFrameDelay"),
             extra_factory_credits: list("ExtraFactoryCredits"),
             war_factory_counts: list("WarFactoryCounts"),
+            brain: list("Brain"),
+            brain_tuning: BrainTuning::default(),
         }
     }
 }
@@ -115,6 +529,15 @@ impl<'a> AiRules<'a> {
     pub(crate) fn new(rules: &'a RuleSet, profile: AiProfile) -> Self {
         let vera = (profile == AiProfile::Vera).then(|| rules.vera_ai());
         Self { rules, vera }
+    }
+
+    /// A VERA AI house's values where `vera` stands for the built-in ones
+    /// (a sim-bench seat's own, [`seat_override`]).
+    pub(crate) fn with_vera(rules: &'a RuleSet, vera: &'a VeraAiRules) -> Self {
+        Self {
+            rules,
+            vera: Some(vera),
+        }
     }
 
     fn list(&self, vera: fn(&VeraAiRules) -> &Option<Vec<i32>>, own: &'a [i32]) -> &'a [i32] {
@@ -152,12 +575,14 @@ impl<'a> AiRules<'a> {
         )
     }
 
-    /// `[General] AISuperDefenseProbability=`.
+    /// `[General] AISuperDefenseProbability=`. Original RA2's game.exe
+    /// reads no such key, so in RA2 Mode VERA AI keeps the match's.
     pub fn ai_super_defense_probability(&self) -> &'a [i32] {
-        self.list(
-            |v| &v.ai_super_defense_probability,
-            &self.rules.general.ai_super_defense_probability,
-        )
+        let own = &self.rules.general.ai_super_defense_probability;
+        if self.rules.ra2() {
+            return own;
+        }
+        self.list(|v| &v.ai_super_defense_probability, own)
     }
 
     /// `[General] DisabledDisguiseDetectionPercent=`.
@@ -201,6 +626,17 @@ impl<'a> AiRules<'a> {
     pub fn vera_war_factory_counts(&self) -> Option<&'a [i32]> {
         self.vera?.war_factory_counts.as_deref()
     }
+
+    /// VERA AI's `Brain=`: nonzero where its commander plays the house;
+    /// `None` for Original AI.
+    pub fn vera_brain(&self) -> Option<&'a [i32]> {
+        self.vera?.brain.as_deref()
+    }
+
+    /// `[VeraAIBrain]`: the commander's values; `None` for Original AI.
+    pub fn vera_brain_tuning(&self) -> Option<&'a BrainTuning> {
+        Some(&self.vera?.brain_tuning)
+    }
 }
 
 #[cfg(all(test, tests_rules_o_z))]
@@ -223,10 +659,29 @@ mod tests {
             &rules.ai_auto_deploy_frame_delay,
             &rules.extra_factory_credits,
             &rules.war_factory_counts,
+            &rules.brain,
         ];
         for list in lists {
             assert_eq!(list.as_ref().map(Vec::len), Some(3), "{list:?}");
         }
         assert_eq!(rules.repair_delay.as_ref().map(Vec::len), Some(3));
+    }
+
+    /// game.exe reads no `AISuperDefenseProbability=`: in RA2 Mode VERA AI
+    /// keeps the match's list.
+    #[test]
+    fn ra2_vera_ai_keeps_the_matchs_super_defense_probability() {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nAISuperDefenseProbability=1,2,3\n",
+        ))
+        .unwrap();
+        let vera = |rules: &RuleSet| {
+            AiRules::new(rules, AiProfile::Vera)
+                .ai_super_defense_probability()
+                .to_vec()
+        };
+        assert_ne!(vera(&rules), vec![1, 2, 3]);
+        rules.set_ra2_for_test(true);
+        assert_eq!(vera(&rules), vec![1, 2, 3]);
     }
 }

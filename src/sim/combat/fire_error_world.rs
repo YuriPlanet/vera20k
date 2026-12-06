@@ -23,7 +23,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
 #[cfg(feature = "phobos")]
 use crate::sim::attach_effect::weapon_attach_effects_allow;
-use crate::sim::bomb::bomb_detachable;
+use crate::sim::bomb::{BombList, bomb_detachable};
 use crate::sim::capture_manager::can_capture;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
@@ -51,6 +51,7 @@ use crate::sim::world::shared_owned_by_current_house;
 pub(crate) struct FireSubject<'a> {
     pub occupancy: &'a OccupancyGrid,
     pub entities: &'a EntityStore,
+    pub bombs: &'a BombList,
     pub voxel_anims: &'a VoxelAnimStore,
     pub interner: &'a StringInterner,
     pub terrain_objects: &'a TerrainObjectStore,
@@ -77,6 +78,7 @@ pub(crate) struct FirerPart {
     ares: bool,
     npatch: bool,
     kratos: bool,
+    phobos: bool,
     class: FirerClass,
     frame: i32,
     /// Every link to the target unset: [`Self::facts`] sets them.
@@ -119,6 +121,7 @@ impl FirerPart {
             ares: self.ares,
             npatch: self.npatch,
             kratos: self.kratos,
+            phobos: self.phobos,
             class: self.class,
             frame: self.frame,
             weapon_index,
@@ -248,9 +251,7 @@ impl<'a> FireSubject<'a> {
                 is_locomotor: warhead.is_locomotor,
                 psychedelic: warhead.psychedelic,
                 bomb_disarm: warhead.bomb_disarm,
-                #[cfg(feature = "phobos")]
                 airstrike: warhead.airstrike,
-                #[cfg(feature = "phobos")]
                 airstrike_targets: warhead.airstrike_targets,
                 armor_rejects_fire: armor.is_some_and(|armor| {
                     // Ares 3.0 hook100542A0 admits ForceFire OR nonzero
@@ -306,6 +307,10 @@ impl<'a> FireSubject<'a> {
             .radio_contacts
             .slot(0)
             .and_then(|id| self.entities.get(id));
+        let (firer_slot, _) = self
+            .entities
+            .get_in_hot_slot(firer.stable_id())
+            .expect("firer is stored");
         let firer_facts = FirerFacts {
             enslaved: firer.seldom.slave.owner().is_some(),
             warped_out: firer.is_warped_out(),
@@ -322,7 +327,7 @@ impl<'a> FireSubject<'a> {
                     > 0,
             module_weapons_disabled: firer.module_weapons_disabled(),
             emp_remaining: firer.emp_remaining(),
-            death_frame_counter: firer.unit_death_counter.get(),
+            death_frame_counter: self.entities.unit_death_counter_at(firer_slot).get(),
             webbed: firer.is_webbed(frame as i32),
             on_bridge: firer.on_bridge(),
             z: self.terrain().map_or(0, |terrain| {
@@ -366,7 +371,7 @@ impl<'a> FireSubject<'a> {
                 .remaining(self.session.binary_frame() as i32)
                 != 0,
             ammo: firer.ammo().map_or(-1, |ammo| ammo.current()),
-            firing_frame: firer.unit_firing_counter.get(),
+            firing_frame: self.entities.unit_firing_counter_at(firer_slot).get(),
             cloak_state: firer.cloak().map_or(0, |cloak| cloak.state()),
             current_weapon: combat_weapon::attacker_facts(firer, obj).current_weapon_number,
             draining_me: firer.drain.draining_me().is_some(),
@@ -431,7 +436,7 @@ impl<'a> FireSubject<'a> {
             // `+0x6AF` as it stood before this frame's `Facing_Update`: Unit AI
             // runs `Fire_At_Target @ 0x007365E1` first, and VERA commits the
             // new latch in `apply_unit_facing` after the fire phase.
-            turret_rotation_latch: firer.turret_rotation_latch.is_set(),
+            turret_rotation_latch: self.entities.turret_rotation_latch_at(firer_slot).is_set(),
             sequence: firer
                 .mission_leaf
                 .as_infantry()
@@ -478,6 +483,7 @@ impl<'a> FireSubject<'a> {
             ares: self.rules.ares(),
             npatch: self.rules.npatch_fixes(),
             kratos: self.rules.kratos(),
+            phobos: self.rules.phobos(),
             class,
             frame: frame as i32,
             firer: firer_facts,
@@ -525,11 +531,11 @@ impl<'a> FireSubject<'a> {
                             EntityCategory::Aircraft => FireTargetKind::Aircraft,
                             EntityCategory::Structure => FireTargetKind::Building,
                         },
-                        bomb: entity.bomb().is_some(),
+                        bomb: self.bombs.has_bomb(entity.stable_id()),
                         bomb_fixed: self.rules.ares()
-                            && entity.bomb().is_some()
+                            && self.bombs.has_bomb(entity.stable_id())
                             && !bomb_detachable(
-                                self.entities,
+                                self.bombs,
                                 self.interner,
                                 entity.stable_id(),
                                 self.rules,
@@ -591,9 +597,7 @@ impl<'a> FireSubject<'a> {
                         is_simple_deployer: target_obj.is_simple_deployer,
                         non_vehicle: target_obj.non_vehicle,
                         is_1x1_with_undeploy: target_obj.is_1x1_with_undeploy(),
-                        #[cfg(feature = "phobos")]
                         allow_airstrike: target_obj.allow_airstrike,
-                        #[cfg(feature = "phobos")]
                         can_c4: target_obj.can_c4,
                     },
                 ),
@@ -1259,6 +1263,7 @@ mod terrain_target_tests {
         let subject = FireSubject {
             occupancy: &world.substrate.occupancy,
             entities: &world.substrate.entities,
+            bombs: &world.bombs,
             voxel_anims: &world.substrate.voxel_anims,
             interner: &world.interner,
             terrain_objects: &world.terrain_objects,

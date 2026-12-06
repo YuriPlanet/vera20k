@@ -1591,7 +1591,9 @@ pub fn first_super_type_with_action<'a>(rules: &'a RuleSet, action: &str) -> Opt
 /// `0x0041F180`) and the wait test of team script actions 55 and 57
 /// (`0x006EFDC9..0x006EFE4F`, `0x006F032B..0x006F039C`). A Super the house
 /// was never granted is not. The recharge time is
-/// [`SuperWeaponInstance::recharge_time`].
+/// [`SuperWeaponInstance::recharge_time`]; game.exe's conditions
+/// (`0x0041D330`, `0x0041D3E0`) and script actions read the type's
+/// `RechargeTime=` itself (no `GetRechargeTime`).
 pub(crate) fn super_nearly_ready(
     interner: &StringInterner,
     super_weapons: &crate::sim::superweapon::SuperWeapons,
@@ -1611,9 +1613,13 @@ pub(crate) fn super_nearly_ready(
         return false;
     }
     let remaining = instance.charge_remaining(binary_frame as i32);
-    let recharge = rules
-        .super_weapon(type_name)
-        .map_or(0, |sw| instance.recharge_time(sw));
+    let recharge = rules.super_weapon(type_name).map_or(0, |sw| {
+        if rules.ra2() {
+            sw.recharge_time_frames
+        } else {
+            instance.recharge_time(sw)
+        }
+    });
     charge_nearly_full(
         remaining,
         recharge,
@@ -2051,7 +2057,16 @@ pub(crate) fn tick_house_superweapon_instances(
             // before returning to 0x006CBD86. A House Tag may change this
             // instance's recharge override before the native reload at 0x006CBD8D.
             if ares {
-                deactivate_ares_handler(sim, rules, owner, type_id, sw, true, effects);
+                deactivate_ares_handler(
+                    &mut sim.substrate.call_follow_ups,
+                    &mut sim.power_states,
+                    rules,
+                    owner,
+                    type_id,
+                    sw,
+                    true,
+                );
+                sim.apply_call_follow_ups(rules, effects);
             }
             if let Some(instance) = sim.super_weapons.instance_mut(&owner, &type_id) {
                 instance.charge_drain_state = 0;
@@ -2122,37 +2137,36 @@ fn drain_money(
 /// 1006EC40 and the Firestorm's 100715F0 have bodies among the ported
 /// types), then trigger event 76 (superweapon deactivated, source the Super)
 /// on the owner's House Tags. A stock type without a handler returns before
-/// both. The handler and its synchronous House Tag actions use the caller's
-/// frame effects. Drain expiry passes `true` for `is_player`, loss and hold
-/// pass `false`, and a manual toggle passes ClickFire's value.
+/// both. Leaves any FirestormState and Tag(76) notes in order for the caller
+/// to drain. Drain expiry passes `true` for `is_player`, loss and hold pass
+/// `false`, and a manual toggle passes ClickFire's value.
 pub(super) fn deactivate_ares_handler(
-    sim: &mut Simulation,
+    call_follow_ups: &mut CallFollowUps,
+    power_states: &mut PowerStates,
     rules: &RuleSet,
     owner: InternedId,
     typ: InternedId,
     sw: &SuperWeaponType,
     is_player: bool,
-    effects: &mut FrameEffects<'_>,
 ) {
     if !sw.kind.has_ares_handler() {
         return;
     }
     match sw.kind {
         crate::rules::superweapon_type::SuperWeaponKind::Battery => {
-            battery::deactivate(&mut sim.power_states, rules, owner, sw);
+            battery::deactivate(power_states, rules, owner, sw);
         }
         crate::rules::superweapon_type::SuperWeaponKind::Firestorm => {
-            firewall::deactivate(&mut sim.substrate.call_follow_ups, owner, is_player);
-            sim.apply_call_follow_ups(rules, effects);
+            firewall::deactivate(call_follow_ups, owner, is_player);
         }
         _ => {}
     }
-    sim.raise_ares_super_event(
+    raise_ares_super_event(
+        call_follow_ups,
         owner,
         76,
         crate::sim::trigger_runtime::AresEventSource::Super(typ),
     );
-    sim.apply_call_follow_ups(rules, effects);
 }
 
 /// SWTypeExt::Activate10032020 after its Launch10032ED0 accepted the Super:
@@ -2976,53 +2990,160 @@ pub(crate) fn recheck_owned_supers_on_building_destruction(
 /// a House tech-tree recheck, building destruction or removal of a provider upgrade.
 /// Native code reads the shared building providers and retained power totals;
 /// it does not grant or construct. Changed hold/loss re-dirties House+1FC.
+/// Pending tail of one superweapon in [`OwnedSupersWalk`] after
+/// [`deactivate_ares_handler`] pauses for the caller to drain its follow-ups.
+struct PendingOwnedSuper {
+    type_id: InternedId,
+    sw_index: usize,
+    suspend_on: Option<bool>,
+    frame: u32,
+}
+
+/// Cursor for `HouseClass::UpdateOwnedSupers @ 0x0050AF10`
+/// ([`begin_owned_supers_walk`], [`step_owned_supers_walk`]).
+#[must_use = "drive with step_owned_supers_walk + apply_call_follow_ups"]
+pub(crate) struct OwnedSupersWalk {
+    owner: InternedId,
+    paid_before: Option<PaidSuperWeaponSelection>,
+    defeated: bool,
+    ares: bool,
+    low_power: bool,
+    providers: SuperProviders,
+    index: usize,
+    pending: Option<PendingOwnedSuper>,
+}
+
+/// Test composite for [`begin_owned_supers_walk`] + [`step_owned_supers_walk`]
+/// (production DRAINs: `CallFollowUp::OwnedSupers`, `recheck_house_tech_tree`,
+/// `assess_house_derived_state`).
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn update_owned_supers(
     sim: &mut Simulation,
     rules: &RuleSet,
     owner: InternedId,
     effects: &mut FrameEffects<'_>,
 ) {
-    let paid_before = sim.paid_super_weapon_selection(owner);
-    let Some(house) = sim.houses.get(&owner) else {
-        return;
-    };
-    let defeated = house.is_defeated();
-    let ares = rules.ares_form();
-    let low_power = sim
-        .power_states
-        .get(&owner)
-        .is_some_and(|state| state.low_power());
-    let providers = provider_supers(
+    let Some(mut walk) = begin_owned_supers_walk(
         &sim.substrate.entities,
         &sim.interner,
         &sim.session,
         &sim.houses,
+        &sim.power_states,
         &sim.super_weapons,
         rules,
         owner,
+    ) else {
+        return;
+    };
+    while step_owned_supers_walk(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &mut sim.power_states,
+        &mut sim.super_weapons,
+        &mut walk,
+        rules,
+    ) {
+        sim.apply_call_follow_ups(rules, effects);
+    }
+}
+
+/// Begin `HouseClass::UpdateOwnedSupers @ 0x0050AF10` for `owner`.
+pub(crate) fn begin_owned_supers_walk(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    power_states: &PowerStates,
+    super_weapons: &crate::sim::superweapon::SuperWeapons,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> Option<OwnedSupersWalk> {
+    let paid_before = super_weapons.paid_selection(owner);
+    let house = houses.get(&owner)?;
+    let defeated = house.is_defeated();
+    let ares = rules.ares_form();
+    let low_power = power_states
+        .get(&owner)
+        .is_some_and(|state| state.low_power());
+    let providers = provider_supers(
+        entities,
+        interner,
+        session,
+        houses,
+        super_weapons,
+        rules,
+        owner,
     );
-    for name in &rules.super_weapon_order {
-        let Some(type_id) = house_super(&sim.interner, &sim.super_weapons, owner, name) else {
+    Some(OwnedSupersWalk {
+        owner,
+        paid_before,
+        defeated,
+        ares,
+        low_power,
+        providers,
+        index: 0,
+        pending: None,
+    })
+}
+
+/// Advance `walk` through `rules.super_weapon_order`, pausing (`true`) when
+/// [`deactivate_ares_handler`] leaves follow-ups that must drain before
+/// `ares_drain_hold` and the next Super. Finishes the paid-selection cleanup
+/// and `sync_building_charges` and returns `false` when complete.
+pub(crate) fn step_owned_supers_walk(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &mut Houses,
+    power_states: &mut PowerStates,
+    super_weapons: &mut crate::sim::superweapon::SuperWeapons,
+    walk: &mut OwnedSupersWalk,
+    rules: &RuleSet,
+) -> bool {
+    if let Some(pending) = walk.pending.take() {
+        if walk.ares
+            && let Some(on) = pending.suspend_on
+            && let Some(name) = rules.super_weapon_order.get(pending.sw_index)
+            && let Some(sw) = rules.super_weapon(name)
+            && sw.use_charge_drain
+            && let Some(instance) = super_weapons.instance_mut(&walk.owner, &pending.type_id)
+        {
+            instance.ares_drain_hold(on, sw, rules, pending.frame);
+        }
+        houses.request_house_tech_tree_recheck(walk.owner);
+        sounds.emit(SimSoundEvent::SuperWeaponStatusChanged {
+            owner: walk.owner,
+            sw_type: pending.type_id,
+        });
+    }
+    while walk.index < rules.super_weapon_order.len() {
+        let sw_index = walk.index;
+        walk.index += 1;
+        let name = &rules.super_weapon_order[sw_index];
+        let Some(type_id) = house_super(interner, super_weapons, walk.owner, name) else {
             continue;
         };
         let Some(sw) = rules.super_weapon(name) else {
             continue;
         };
-        let allowed = sim.session.game_options().super_weapons || !sw.disableable_from_shell;
-        let frame = sim.session.binary_frame();
-        let instance = sim
-            .super_weapons
-            .instance_mut(&owner, &type_id)
+        let allowed = session.game_options().super_weapons || !sw.disableable_from_shell;
+        let frame = session.binary_frame();
+        let instance = super_weapons
+            .instance_mut(&walk.owner, &type_id)
             .expect("selected retained Super");
         let hold = super_hold(
             instance,
             sw,
-            defeated,
+            walk.defeated,
             allowed,
-            providers.provided.contains(&type_id),
-            !low_power && providers.online.contains(&type_id),
-            providers.charging.contains(&type_id),
-            ares,
+            walk.providers.provided.contains(&type_id),
+            !walk.low_power && walk.providers.online.contains(&type_id),
+            walk.providers.charging.contains(&type_id),
+            walk.ares,
         );
         let draining = sw.use_charge_drain && instance.charge_drain_state == 2;
         let ending = match hold {
@@ -3041,47 +3162,64 @@ pub(crate) fn update_owned_supers(
         // Lose at 0x10035683 has cleared the grant. SetOnHold at 0x100357E3
         // has paused the timer, but does not write drain state -1 until
         // 0x100357E8, after the synchronous House Tag callback returns.
-        if ares && draining && ending {
-            deactivate_ares_handler(sim, rules, owner, type_id, sw, false, effects);
+        if walk.ares && draining && ending {
+            deactivate_ares_handler(
+                &mut substrate.call_follow_ups,
+                power_states,
+                rules,
+                walk.owner,
+                type_id,
+                sw,
+                false,
+            );
+            walk.pending = Some(PendingOwnedSuper {
+                type_id,
+                sw_index,
+                suspend_on: match hold {
+                    SuperHold::Suspend(on) => Some(on),
+                    _ => None,
+                },
+                frame,
+            });
+            return true;
         }
-        if ares
+        if walk.ares
             && sw.use_charge_drain
             && let SuperHold::Suspend(on) = hold
-            && let Some(instance) = sim.super_weapons.instance_mut(&owner, &type_id)
+            && let Some(instance) = super_weapons.instance_mut(&walk.owner, &type_id)
         {
             instance.ares_drain_hold(on, sw, rules, frame);
         }
-        sim.houses.request_house_tech_tree_recheck(owner);
-        sim.sound_events
-            .emit(SimSoundEvent::SuperWeaponStatusChanged {
-                owner,
-                sw_type: type_id,
-            });
+        houses.request_house_tech_tree_recheck(walk.owner);
+        sounds.emit(SimSoundEvent::SuperWeaponStatusChanged {
+            owner: walk.owner,
+            sw_type: type_id,
+        });
     }
-    if let Some(selection) = paid_before
-        && sim.paid_super_weapon_selection(owner) != Some(selection)
+    if let Some(selection) = walk.paid_before
+        && super_weapons.paid_selection(walk.owner) != Some(selection)
     {
         Simulation::release_super_anim(
-            &mut sim.substrate,
-            &mut sim.super_weapons,
-            owner,
+            substrate,
+            super_weapons,
+            walk.owner,
             selection.source,
         );
-        sim.sound_events
-            .emit(SimSoundEvent::SuperWeaponStatusChanged {
-                owner,
-                sw_type: selection.destination,
-            });
+        sounds.emit(SimSoundEvent::SuperWeaponStatusChanged {
+            owner: walk.owner,
+            sw_type: selection.destination,
+        });
     }
     sync_building_charges(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.session,
-        &sim.houses,
-        &mut sim.super_weapons,
+        &substrate.entities,
+        interner,
+        session,
+        houses,
+        super_weapons,
         rules,
-        owner,
+        walk.owner,
     );
+    false
 }
 
 /// VERA's Superweapon Limit (`SuperWeaponPerBuilding=`,
@@ -3145,7 +3283,7 @@ fn sync_building_charges(
     }
 }
 
-/// One instance's outcome in [`update_owned_supers`]'s hold pass.
+/// One instance's outcome in [`begin_owned_supers_walk`]'s hold pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SuperHold {
     Unchanged,

@@ -13,13 +13,14 @@ use crate::util::save_codec;
 use serde_json::{Value, json};
 
 fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
-    let mut actor = sim.substrate.entities.get(source).unwrap().clone();
+    let actor = sim.substrate.entities.get(source).unwrap().clone();
+    let mut hot = sim.substrate.entities.hot_of(source).unwrap();
     if expected_load {
         // Unit/Foot Load executes FootClass::Load's audio-reset tail
         // @ 0x004DB60D..0x004DB624, rebuilding Foot+0x544 and clearing the
         // logical MoveSound latch/countdown at +0x53C/+0x540. Compare the
         // saved authority with the original post-Load fields.
-        actor.move_sound = crate::sim::world::MoveSoundState::default();
+        hot.clear_move_sound_for_test();
     }
     let bullets: Vec<_> = sim
         .projectiles
@@ -37,7 +38,8 @@ fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
         })
         .collect();
     json!({
-        "actor":actor,"actor_in_logic":actor.seldom.in_logic_vector.is_member(),
+        "actor":actor,"actor_hot":crate::util::sha256::sha256_hex(&save_codec::serialize(&crate::sim::game_entity::GameEntityWireRef::from_parts(&actor, hot, 0)).unwrap()),
+        "actor_in_logic":actor.seldom.in_logic_vector.is_member(),
         "bullets":bullets,
         "anims":sim.substrate.anims.iter().map(|(_, anim)|
             json!({"state":anim,"in_logic":anim.in_logic_vector(),

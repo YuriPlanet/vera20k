@@ -37,6 +37,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::ControlFlow;
 
+use crate::render::ui_pictures::{ArtPlay, UiPictures};
 use vera20k_gui::{Gui, Layer, NodeId, NodeKind, Origin, Prop, Rect, Refused, Value};
 use vera20k_wasm_ext::client::{
     CLIENT_CURSOR, REF_KIND_CLIENT_GLOBAL, REF_KIND_NODE, client_event, node_kind,
@@ -264,6 +265,12 @@ enum NodeProp {
     Anim,
     /// `Palette`: not drawn (`later`).
     Palette,
+    /// An image's or a button's picture file's animation (0.4.0): the frame
+    /// shown, the frame count, the speed in percent and whether it loops.
+    ArtFrame,
+    ArtFrames,
+    ArtSpeed,
+    ArtLoop,
 }
 
 /// The cursor's properties (appendix 7.10, client global 3).
@@ -312,6 +319,10 @@ fn node_prop(prop: i32) -> Result<Option<NodeProp>, Invalid> {
         "Number" => NodeProp::Number,
         "Anim" => NodeProp::Anim,
         "Palette" => NodeProp::Palette,
+        "ArtFrame" => NodeProp::ArtFrame,
+        "ArtFrames" => NodeProp::ArtFrames,
+        "ArtSpeed" => NodeProp::ArtSpeed,
+        "ArtLoop" => NodeProp::ArtLoop,
         _ => return Ok(None),
     }))
 }
@@ -427,6 +438,11 @@ struct Record {
     row_height: i32,
     /// A decoration's or marker's display.
     attached: Option<Box<Attached>>,
+    /// How an image or a button plays its picture file's animation
+    /// (`ArtSpeed`, `ArtLoop`, `ArtFrame`; `render::ui_pictures`).
+    art_play: ArtPlay,
+    /// Its `ArtEnded` was given: it played once to its last frame.
+    art_ended: bool,
 }
 
 impl Record {
@@ -454,7 +470,22 @@ impl Record {
                     ..Attached::default()
                 })
             }),
+            art_play: ArtPlay::from(0),
+            art_ended: false,
         }
+    }
+
+    /// Whether it plays a picture file's animation: an image or a button.
+    fn plays_art(&self) -> bool {
+        matches!(self.kind, Kind::Image | Kind::Button)
+    }
+}
+
+/// Node `node`'s `Art`, when it names one.
+fn art_name(gui: &Gui, node: NodeId) -> Option<&str> {
+    match gui.get(node, Prop::Art) {
+        Ok(Some(Value::Text(name))) if !name.is_empty() => Some(name.as_str()),
+        _ => None,
     }
 }
 
@@ -568,6 +599,9 @@ pub(crate) struct UiTree {
     /// Moves with every write to a decoration or marker, for the redraw
     /// gate and the local looks ([`UiTree::attached_revision`]).
     attached: u64,
+    /// The interface's clock (milliseconds) the animations play on
+    /// ([`UiTree::set_clock`]).
+    now_ms: u64,
 }
 
 /// How one of the tree's buttons looks now ([`UiTree::button_look`]).
@@ -603,7 +637,80 @@ impl UiTree {
             named_art: Vec::new(),
             pointer_seen: false,
             attached: 0,
+            now_ms: 0,
         }
+    }
+
+    /// The interface's clock is `now_ms`: what the nodes' animations play
+    /// by, and when a write to their playing takes effect.
+    pub(crate) fn set_clock(&mut self, now_ms: u64) {
+        self.now_ms = now_ms;
+    }
+
+    /// The interface's clock as last set.
+    pub(crate) fn clock(&self) -> u64 {
+        self.now_ms
+    }
+
+    /// How node `node` plays its picture file's animation, when a module
+    /// holds it.
+    pub(crate) fn art_play(&self, node: NodeId) -> Option<ArtPlay> {
+        self.table.of_node(node).map(|record| record.art_play)
+    }
+
+    /// The frame's `ArtEnded` events (appendix 4.6): each image or button
+    /// playing its animation once that showed its last frame for its time
+    /// since the last call; `pictures` holds the animations.
+    pub(crate) fn end_art(&mut self, gui: &Gui, pictures: &UiPictures) {
+        let now = self.now_ms;
+        let mut ended = Vec::new();
+        for (serial, record) in &mut self.table.records {
+            if record.art_ended || record.art_play.looped() || !record.plays_art() {
+                continue;
+            }
+            let Some(timeline) =
+                art_name(gui, record.node).and_then(|name| pictures.timeline(name))
+            else {
+                continue;
+            };
+            if timeline.ended(record.art_play.position(now), false) {
+                record.art_ended = true;
+                ended.push(*serial);
+            }
+        }
+        for serial in ended {
+            self.push(client_event::ART_ENDED, handle(serial), 0);
+        }
+    }
+
+    /// The frames the shown nodes' animations show on the tree's clock
+    /// ([`UiTree::set_clock`]), folded into one number for the redraw gate
+    /// (`paint::layers_key`): it moves when one of them steps to its next
+    /// frame, and holds while none does. On the tree's clock, not the live
+    /// one, so the picture a frame drew is judged by the frames it drew.
+    pub(crate) fn art_phase(&self, gui: &Gui, pictures: &UiPictures) -> u64 {
+        if !pictures.animates() {
+            return 0;
+        }
+        let now = self.now_ms;
+        let mut phase = 0u64;
+        for (serial, record) in &self.table.records {
+            if !record.plays_art() || !gui.shown(record.node) {
+                continue;
+            }
+            let Some(timeline) = art_name(gui, record.node)
+                .and_then(|name| pictures.timeline(name))
+                .filter(|timeline| timeline.total() > 0)
+            else {
+                continue;
+            };
+            let play = record.art_play;
+            let frame = timeline.frame_at(play.position(now), play.looped()) as u64;
+            phase = phase
+                .wrapping_mul(0x100_0000_01b3)
+                .wrapping_add(serial ^ (frame << 40));
+        }
+        phase
     }
 
     /// The shown decorations and markers, with their kind: a decoration
@@ -708,7 +815,7 @@ impl UiTree {
         ));
         self.made[source as usize] += 1;
         for value in init {
-            if let Err(invalid) = self.write(gui, serial, value.prop, value.value) {
+            if let Err(invalid) = self.write(gui, serial, value.prop, value.value, None) {
                 self.remove_subtree(gui, node);
                 return Err(invalid);
             }
@@ -823,11 +930,24 @@ impl UiTree {
     /// `client_get` on a node (kind 5) or the cursor (kind 6, 3). A string
     /// property (`Name`, `Label`, `Art`, `Items`, `ItemTooltips`) has no
     /// number to read: `Unsupported`.
+    #[cfg(test)]
     pub(crate) fn get(
         &self,
         gui: &Gui,
         reference: i64,
         prop: i32,
+    ) -> Result<(i64, Status), Invalid> {
+        self.get_with(gui, reference, prop, None)
+    }
+
+    /// [`Self::get`] with the picture files `pictures` the nodes' `ArtFrame`
+    /// and `ArtFrames` read (none: a node shows its first of none).
+    pub(crate) fn get_with(
+        &self,
+        gui: &Gui,
+        reference: i64,
+        prop: i32,
+        pictures: Option<&UiPictures>,
     ) -> Result<(i64, Status), Invalid> {
         let serial = match target(reference) {
             Some(Target::Node(serial)) => serial,
@@ -892,12 +1012,25 @@ impl UiTree {
                 Ok(Some(Value::Int(fill))) => i64::from(*fill),
                 _ => 0,
             },
+            NodeProp::ArtSpeed if record.plays_art() => i64::from(record.art_play.speed()),
+            NodeProp::ArtLoop if record.plays_art() => i64::from(record.art_play.looped()),
+            NodeProp::ArtFrames if record.plays_art() => art_name(gui, node)
+                .zip(pictures)
+                .map_or(0, |(name, pictures)| pictures.frame_count(name) as i64),
+            NodeProp::ArtFrame if record.plays_art() => art_name(gui, node)
+                .zip(pictures)
+                .and_then(|(name, pictures)| pictures.timeline(name))
+                .map_or(0, |timeline| {
+                    let play = record.art_play;
+                    timeline.frame_at(play.position(self.now_ms), play.looped()) as i64
+                }),
             _ => return Ok((0, Status::Unsupported)),
         };
         Ok((value, Status::Ok))
     }
 
     /// `client_set` on a node or the cursor.
+    #[cfg(test)]
     pub(crate) fn set(
         &mut self,
         gui: &mut Gui,
@@ -906,6 +1039,25 @@ impl UiTree {
         reference: i64,
         prop: i32,
         value: i64,
+    ) -> Result<Status, Invalid> {
+        self.set_with(gui, source, map_ui, reference, prop, value, None)
+    }
+
+    /// [`Self::set`] with the picture files `pictures` a node's `ArtFrame`
+    /// and `ArtLoop` play.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "set's, and the pictures it reads"
+    )]
+    pub(crate) fn set_with(
+        &mut self,
+        gui: &mut Gui,
+        source: Source,
+        map_ui: MapUi,
+        reference: i64,
+        prop: i32,
+        value: i64,
+        pictures: Option<&UiPictures>,
     ) -> Result<Status, Invalid> {
         let serial = match target(reference) {
             Some(Target::Node(serial)) => serial,
@@ -931,21 +1083,23 @@ impl UiTree {
             prop_name(prop)?;
             return Ok(Status::Refused);
         }
-        self.write(gui, serial, prop, value)
+        self.write(gui, serial, prop, value, pictures)
     }
 
     /// Writes number property `prop` of the node `serial`, whose writer
-    /// was checked.
+    /// was checked; `pictures` holds the animations it may play.
     fn write(
         &mut self,
         gui: &mut Gui,
         serial: u64,
         prop: i32,
         value: i64,
+        pictures: Option<&UiPictures>,
     ) -> Result<Status, Invalid> {
         let Some(prop) = node_prop(prop)? else {
             return Ok(Status::Unsupported);
         };
+        let now = self.now_ms;
         let Some(record) = self.table.records.get_mut(&serial) else {
             return Ok(Status::Gone);
         };
@@ -1034,6 +1188,42 @@ impl UiTree {
             NodeProp::Fill if record.kind == Kind::Bar => {
                 gui_set(gui, Prop::Fill, Value::Int(value.clamp(0, 100) as i32))
             }
+            NodeProp::ArtSpeed if record.plays_art() => {
+                record.art_play.set_speed(value, now);
+                Status::Ok
+            }
+            // After an `ArtEnded`, from the first frame again.
+            NodeProp::ArtLoop if record.plays_art() => {
+                let timeline = art_name(gui, node)
+                    .zip(pictures)
+                    .and_then(|(name, pictures)| pictures.timeline(name));
+                if record.art_ended {
+                    record.art_play.seek(0, now);
+                }
+                record.art_play.set_looped(value != 0, timeline, now);
+                record.art_ended = false;
+                Status::Ok
+            }
+            // A frame the picture has (a still picture: 0); playing on
+            // from its start.
+            NodeProp::ArtFrame if record.plays_art() => {
+                let found = art_name(gui, node).zip(pictures).map(|(name, pictures)| {
+                    (pictures.frame_count(name), pictures.timeline(name).cloned())
+                });
+                let frames = found.as_ref().map_or(1, |(frames, _)| (*frames).max(1));
+                match usize::try_from(value).ok().filter(|frame| *frame < frames) {
+                    Some(frame) => {
+                        let start = found
+                            .and_then(|(_, timeline)| timeline)
+                            .map_or(0, |timeline| timeline.start(frame));
+                        record.art_play.seek(start, now);
+                        record.art_ended = false;
+                        Status::Ok
+                    }
+                    None => Status::Refused,
+                }
+            }
+            NodeProp::ArtFrames if record.plays_art() => Status::Refused,
             _ => Status::Unsupported,
         })
     }
@@ -1141,6 +1331,13 @@ impl UiTree {
                 if placed && gui_prop == Prop::Art && !text.is_empty() {
                     self.named_art.push(text.to_owned());
                 }
+                // A new picture plays from its first frame.
+                if gui_prop == Prop::Art
+                    && let Some(record) = self.table.records.get_mut(&serial)
+                {
+                    record.art_play.seek(0, self.now_ms);
+                    record.art_ended = false;
+                }
                 Status::Ok
             }
             Err(refused) => status_of(refused),
@@ -1190,6 +1387,22 @@ impl UiTree {
     /// finds before it draws (`paint::build`). Empty on most frames.
     pub(crate) fn take_named_art(&mut self) -> Vec<String> {
         std::mem::take(&mut self.named_art)
+    }
+
+    /// Picture names taken that could not be looked for yet, to be taken
+    /// again by the next [`UiTree::take_named_art`].
+    pub(crate) fn requeue_art(&mut self, names: Vec<String>) {
+        self.named_art.extend(names);
+    }
+
+    /// The pictures the decorations and markers show over the battlefield.
+    pub(crate) fn attached_art(&self) -> impl Iterator<Item = &str> {
+        self.table
+            .records
+            .values()
+            .filter_map(|record| record.attached.as_deref())
+            .map(|attached| attached.art.as_str())
+            .filter(|art| !art.is_empty())
     }
 
     /// How button `node` looks now: hovered, pressed (see [`ButtonLook`]).

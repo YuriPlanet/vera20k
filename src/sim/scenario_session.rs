@@ -1046,8 +1046,9 @@ pub struct ScenarioSession {
     harvester_immune: bool,
     /// Scenario+11E0: a computer slot has a team. Cleared at `0x00683A3A`;
     /// `Create_Houses` sets it for a computer slot whose team (`+0x60`) is
-    /// not -1 (`0x006881F5..0x00688209`). Computer_Paranoid is its only
-    /// reader (`0x0050166D`).
+    /// not -1 (`0x006881F5..0x00688209`). Computer_Paranoid reads it
+    /// (`0x0050166D`), and VERA's RA2 Mode enemy search, which then passes
+    /// the computer's allies (`house_strategy::pick_enemy`).
     computer_slot_has_team: bool,
     /// `[0xB779C4]`: OnGameStart's copy of the WOL channel's tournament
     /// value `+0x14`, or 2 in a clan room (`0x007A7D0E..0x007A7D49`). Its
@@ -1076,6 +1077,11 @@ pub struct ScenarioSession {
     /// private, saved table rather than maintaining subsystem copies. Omitted
     /// slots retain the native zero coordinate.
     waypoints: BTreeMap<u32, (i16, i16)>,
+    /// Each cell's lowest defined waypoint ([`Self::waypoint_at`]), derived
+    /// from `waypoints` on first use. Not saved: a load rebuilds it, and
+    /// `install_waypoints` resets it.
+    #[serde(skip)]
+    waypoint_cells: std::sync::OnceLock<BTreeMap<(i16, i16), u32>>,
     /// Start waypoint index -> owning house, filled during launch application
     /// (after the random-assignment draws), before tick 0.
     start_slot_houses: BTreeMap<u32, InternedId>,
@@ -1153,6 +1159,9 @@ pub(crate) struct LocalViewIdentity {
     /// while its world keeps the House it last followed. Local identity, like
     /// the current House, outside the shared hash.
     pub(crate) observer_sidebar: bool,
+    /// Full-map presentation of a replay opened by the game shell.
+    #[serde(skip)]
+    replay_observer: bool,
 }
 
 impl ScenarioSession {
@@ -1521,8 +1530,18 @@ impl ScenarioSession {
     pub const fn game_mode(&self) -> ScenarioGameMode {
         self.game_mode
     }
+    /// GameMode 4's exact legacy gate for Make_Ally's live tail, kept at the
+    /// session boundary instead of a second raw-mode read in its caller.
+    pub(crate) const fn is_wol_game_mode(&self) -> bool {
+        matches!(self.game_mode, ScenarioGameMode::Wol)
+    }
     pub const fn execution_topology(&self) -> ExecutionTopology {
         self.game_mode.execution_topology()
+    }
+
+    /// A fullscreen trigger movie can suspend only the local campaign session.
+    pub(crate) const fn can_suspend_for_campaign_movie(&self) -> bool {
+        matches!(self.game_mode, ScenarioGameMode::Campaign)
     }
 
     /// The original campaign uses PlayerPtr discovery for local physics.
@@ -1603,10 +1622,12 @@ impl ScenarioSession {
     }
 
     pub(crate) fn has_stock_rule_policy(&self) -> bool {
+        // Both generations of the Brutal commander can play a stock session.
         self.rule_policy
             == self
                 .game_mode
                 .stock_rule_policy(self.multiplayer_mode_class)
+                .with_vera_commander_player_rules(self.rule_policy.vera_commander_player_rules())
     }
 
     pub fn install_network_timing(&mut self, max_ahead_frames: i32) {
@@ -1856,6 +1877,19 @@ impl ScenarioSession {
         self.view.observer_sidebar = shown;
     }
 
+    /// Whether the app is showing this replay through its observer view.
+    pub fn replay_observer(&self) -> bool {
+        self.view.replay_observer
+    }
+
+    pub(crate) fn enter_replay_observer_view(&mut self) {
+        self.view.replay_observer = true;
+    }
+
+    pub(crate) fn leave_replay_observer_view(&mut self) {
+        self.view.replay_observer = false;
+    }
+
     /// Retire the existing admitted timing row at a shared EXIT/REMOVEPLAYER
     /// tail. Local transport loss alone must not change shared timing state.
     pub(crate) fn retire_network_command_source(&mut self, house: i8) {
@@ -1936,7 +1970,12 @@ impl ScenarioSession {
             let use_stock = self.has_stock_rule_policy();
             self.multiplayer_mode_class = Some(class);
             if use_stock {
-                self.rule_policy = self.game_mode.stock_rule_policy(Some(class));
+                self.rule_policy = self
+                    .game_mode
+                    .stock_rule_policy(Some(class))
+                    .with_vera_commander_player_rules(
+                        self.rule_policy.vera_commander_player_rules(),
+                    );
             }
         }
         self.observers = observers;
@@ -1952,6 +1991,28 @@ impl ScenarioSession {
                 (index < crate::map::waypoints::WAYPOINT_SLOT_COUNT)
                     .then_some((index, (waypoint.rx as i16, waypoint.ry as i16)))
             }));
+        self.waypoint_cells = std::sync::OnceLock::new();
+    }
+
+    /// The lowest defined waypoint ([`Self::waypoint_is_valid`]) on `cell`,
+    /// from an index of the waypoint table built on first use, so a read
+    /// costs one lookup however many waypoint slots there are.
+    pub(crate) fn waypoint_at(&self, cell: (i16, i16)) -> Option<u32> {
+        self.waypoint_cells
+            .get_or_init(|| {
+                let mut cells = BTreeMap::new();
+                for (&index, &at) in self
+                    .waypoints
+                    .range(..crate::map::waypoints::WAYPOINT_SLOT_COUNT)
+                {
+                    if at != (0, 0) {
+                        cells.entry(at).or_insert(index);
+                    }
+                }
+                cells
+            })
+            .get(&cell)
+            .copied()
     }
 
     /// Scenario::GetWaypointCoords68BCC0 copies the packed signed words. An
@@ -2555,6 +2616,7 @@ impl ScenarioSession {
             map_height: desc.map_height,
             mp_start_waypoints: desc.mp_start_waypoints.clone(),
             waypoints: BTreeMap::new(),
+            waypoint_cells: std::sync::OnceLock::new(),
             start_slot_houses: BTreeMap::new(),
             victory_requested: false,
             defeat_requested: false,

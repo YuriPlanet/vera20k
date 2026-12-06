@@ -657,6 +657,69 @@ fn place_ready_building_requires_base_normal_provider_within_adjacent_range() {
 }
 
 #[test]
+fn wall_preview_hides_the_connecting_line_when_the_origin_is_blocked() {
+    let ini = IniFile::from_str(
+        "[Countries]\n0=Americans\n[BuildingTypes]\n0=GACNST\n1=GAWALL\n\
+         [OverlayTypes]\n0=GAWALL\n[Clear]\nBuildable=yes\n\
+         [GACNST]\nOwner=Americans\nFactory=BuildingType\nStrength=1000\nBaseNormal=yes\n\
+         [GAWALL]\nOwner=Americans\nWall=yes\nGuardRange=5\nAdjacent=2\nStrength=300\n",
+    );
+    let art =
+        IniFile::from_str("[GACNST]\nFoundation=2x2\n[GAWALL]\nFoundation=1x1\nToOverlay=GAWALL\n");
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    let registry = OverlayTypeRegistry::from_ini(&ini, Some(&art));
+    let mut sim = placement_sim();
+    spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
+    ready_building(&mut sim, &rules, "Americans", "GAWALL");
+    let owner = sim.interner.get("Americans").unwrap();
+    let wall = registry.id_for_name("GAWALL").unwrap();
+    let mut overlays = crate::sim::overlay_grid::OverlayGrid::new(64, 64);
+    overlays.place_owned_wall(6, 10, wall, 0, owner);
+    *sim.map.overlay_grid = Some(overlays);
+
+    // Both cursor positions face the same wall across clear ground. The yard
+    // occupies (10, 10), one cell east of the valid placement.
+    for (x, valid) in [(9, true), (10, false), (9, true)] {
+        let preview = preview_at(
+            &sim,
+            &rules,
+            "Americans",
+            "GAWALL",
+            (x, 10),
+            Some(&registry),
+        );
+        assert!(preview.in_build_area);
+        assert_eq!(preview.valid, valid);
+        let [origin] = preview.cells.as_slice() else {
+            panic!("expected one wall marker")
+        };
+        assert_eq!((origin.coord, origin.valid), ((x, 10), valid));
+        let line: Vec<_> = preview
+            .wall_autofill_cells
+            .iter()
+            .map(|cell| (cell.coord, cell.valid))
+            .collect();
+        if valid {
+            assert_eq!(line, [((8, 10), true), ((7, 10), true)]);
+        } else {
+            assert_eq!(
+                preview.reason,
+                Some(BuildingPlacementError::OverlapsStructure)
+            );
+            assert!(line.is_empty());
+        }
+    }
+    assert!(!place_building(
+        &mut sim,
+        &rules,
+        "Americans",
+        "GAWALL",
+        (10, 10),
+        Some(&registry)
+    ));
+}
+
+#[test]
 fn shrouded_placement_markers_require_proximity_and_a_resolved_to_tile() {
     let ini = IniFile::from_str(
         "[Countries]\n0=Americans\n\

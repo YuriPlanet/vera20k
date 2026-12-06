@@ -747,7 +747,12 @@ pub(crate) fn teleport_move_to(
                 .as_ref()
                 .is_some_and(|locomotor| locomotor.is_powered()));
     if ares_refuses
-        || actor.is_under_emp()
+        || actor.is_under_emp(
+            substrate
+                .entities
+                .unit_death_counter(id)
+                .unwrap_or_default(),
+        )
         || actor.parasite.is_paralyzed(session.binary_frame())
         || actor.is_warped_out()
         || actor.is_warping_in()

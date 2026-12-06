@@ -223,6 +223,7 @@ impl FrameAtlas {
             }
         }
         let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Shroud frame atlas"),
             size: wgpu::Extent3d {
                 width: size[0],
@@ -910,6 +911,7 @@ impl Compositor {
         }
         let (width, height) = (width.min(limit), height.min(limit));
         let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Glow AlphaImage frame"),
             size: wgpu::Extent3d {
                 width,
@@ -983,6 +985,7 @@ fn create_plane_texture(
     usage: wgpu::TextureUsages,
 ) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some(label),
         size: wgpu::Extent3d {
             width: width.max(1),
@@ -1318,7 +1321,7 @@ impl ShroudBuffer {
         if let Some(path) = std::env::var_os("RA2_DUMP_SHROUD") {
             let mut own = device.create_command_encoder(&Default::default());
             self.compose(device, queue, &mut own, fog_options);
-            queue.submit([own.finish()]);
+            let _ = queue.submit([own.finish()]);
             match self.read_plane(device, queue, [0, 0], [self.width, self.height]) {
                 Ok(plane) => {
                     if let Err(e) = image::save_buffer(
@@ -1618,7 +1621,7 @@ impl ShroudBuffer {
             native_cells,
             fog_options,
         );
-        queue.submit([encoder.finish()]);
+        let _ = queue.submit([encoder.finish()]);
         rebuilt
     }
 

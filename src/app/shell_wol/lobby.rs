@@ -54,10 +54,9 @@ use super::{
     quick_match, translation,
 };
 use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::frontend::state::FrontendState;
-use crate::ui::shell::controller::DialogController;
-use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
@@ -66,6 +65,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::render::gpu::GpuContext;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::wol_login::WolAccountGlobals;
 #[cfg(test)]
 use create::republished_limit;
@@ -869,7 +869,11 @@ fn admission_context(wol: Option<&WolVisit>, process_assets: &ProcessAssets) -> 
     AdmissionContext {
         quick_match: super::quick_match::mode_active(wol),
         clan_id: squad_id(wol),
-        local_hash: local_ini_hash(process_assets),
+        local_hash: if wol.is_some_and(|visit| visit.lobby_official_rulesets) {
+            None
+        } else {
+            local_ini_hash(process_assets)
+        },
         vera_rooms: modern_lobby(wol),
     }
 }
@@ -3375,8 +3379,8 @@ fn answer_resolution(
 /// returns to the lobby and a password prompt abandons the join.
 #[cfg(target_os = "android")]
 pub(crate) fn cancel_popup(state: &mut AppState) -> bool {
-    let Some((covered, joining)) = lobby(state.frontend.wol.as_ref())
-        .map(|lobby| (lobby.covered, lobby.joining.is_some()))
+    let Some((covered, joining)) =
+        lobby(state.frontend.wol.as_ref()).map(|lobby| (lobby.covered, lobby.joining.is_some()))
     else {
         return false;
     };

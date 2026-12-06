@@ -110,8 +110,8 @@ pub(super) struct BuildingGunDraw {
     pub barrel_elevation: u16,
     /// The turret's and the barrel's recoil translations.
     pub recoil: [f32; 2],
-    /// `TurretOffset=` of the building's art, in leptons.
-    pub turret_offset: i32,
+    /// `TurretOffset=` of the building's art, in leptons, one value per axis.
+    pub turret_offset: [i32; 3],
     /// The building's draw point plus `TurretAnimX=`/`TurretAnimY=`.
     pub anchor: [f32; 2],
     pub lift_px: i32,

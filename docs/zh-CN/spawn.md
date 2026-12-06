@@ -44,18 +44,24 @@ vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod]
 `rules_parts` 位于 `rules_digest` 旁边，也出现在每个 `game_modes` 行中，是该摘要的分部形式，因此当两名玩家的摘要不一致时，启动器可以说明差异在哪里。缺少该字段的构建只报告摘要。这些部分从不决定比赛：只要 `rules_digest` 一致，游戏就能一起开局。
 
 ```json
-{"v":1,"digest":"<16 hex>",
+{"v":2,"digest":"<16 hex>",
  "files":[{"id":"rules","name":"rulesmd.ini","digest":"<16 hex>","source":"retail","changed":false},
           {"id":"art","name":"artmd.ini","digest":"<16 hex>","source":"loose","changed":true,
            "sections":["General","NUKE"],"sections_more":0}],
  "settings":{"terrain_deformation":false,"superweapon_limit":0,"ares":"auto","ares_mix":false,
-             "ini_roots_stock":true,"mod":null},
+             "ini_roots_stock":true,"mod":null,
+             "ini":{"VERA":{"Ares":"Auto","Kratos":"Auto","NPatch":"Auto","Phobos":"Auto",
+                            "RA2Mode":"no","SuperweaponLimit":"0",
+                            "TerrainDeformation":"no","WasmBudget":"0"}}},
  "mod_check":null}
 ```
 
+`v` 为 2：约定的 INI 始终点名 `VERA.Phobos`，即使 Phobos 关闭时也是如此。读取这些字段的
+启动器无需改动；这是更晚的格式，不是新的决定。
+
 - `digest`：对象去掉 `digest` 后的紧凑 JSON 的 SHA-256 前 16 个十六进制数字，键按所示顺序排列。相同的部分在每个平台上给出相同的摘要。
 - `files`：`rules_digest` 的每个组成部分对应一个部分，按其顺序：`rules`（不含选项开关的规则根，由 `settings` 指明）、`langrule`（仅在读取时）、`art`、`ai`、`mode`（模式的 INI；没有 INI 的模式没有此项）、每个地形的 INI 对应 `theater:<ini 名>`、`tiles`（游戏文件夹改动的地形图块），以及带 mod 时的 `mod_files`（其文件夹）和 `map_additions`（如果有）。没有 mod 时，地形部分是原版安装附带的副本（`source` 为 `retail`，未改动），`tiles` 为 `absent`：原版游戏把其文件夹中的地形文件留给每场比赛（[Networking](Networking.md)），因此它们不属于任何部分。`name` 是文件名，绝不是路径；`digest` 是该部分摘要的前 16 个十六进制数字，或 `absent`；`source` 为 `retail`（原版档案）、`loose`（游戏文件夹中的文件）、`mix:<archive>`（另一个档案的小写名称，例如 `expandmd99.mix`）、`mod` 或 `unknown`；`changed` 表示它是否与原版副本不同。改动的 INI 会在 `sections` 中列出与原版副本不同的段（新增、删除或修改），排序后最多 20 个，其余数量计入 `sections_more`。`ai` 部分和 `rules_digest` 指向游戏文件夹的 AI INI。不安排电脑的网络比赛会改读原版副本（[Networking](Networking.md)），因此两个仅在 `ai` 上不同的游戏仍能一起参加这样的比赛，尽管摘要不同：比较 `rules_digest` 的启动器仍会像以前一样把它们分开。
-- `settings`：游戏实际采用的选项开关（`terrain_deformation`、`superweapon_limit`、`building_production_queue` 和 `original_ai`；后两者在关闭时省略，且只在单人游戏中开启：网络启动会将它们关闭，探测报告也是如此，其电脑玩 [VERA AI](vera-ai.md)）、按摘要计算方式表示的 Ares 设置（当设置决定打开哪个游戏时为 `on` 或 `off`；`auto` 表示自动，以及自动会打开游戏的设置，例如无 mod 时的关闭）、`ares.mix` 是否已挂载、启动规则启用 Kratos 时的 `kratos: true`（关闭时省略）、`resources` 下列出的 INI 根和地形后缀是否都属于 YR（`ini_roots_stock`）、[RA2 模式](ra2-mode.md)开启时的 `ra2: true`（关闭时省略），以及 mod（`title` 和 `version`，来自其 `mod.ini`，否则用其文件夹名；没有时 `version` 为空）。当 mod 需要 Ares，或游戏以 YR 之外的名字读取这些 INI 根或档案之一时，`resources` 会按摘要比较它们的方式列出，全部小写：`requires_ares`、`roots`（规则、美术、AI、模式和地图目录）和 `archives`（扩展与地图前缀、多人游戏与主题档案、电影前缀）；否则省略。声音、EVA、主题、战役、任务和地图选择的根都不在任何部分中：摘要不比较它们的名称。
+- `settings`：游戏实际采用的选项开关（`terrain_deformation`、`superweapon_limit`、`building_production_queue` 和 `original_ai`；后两者在关闭时省略，且只在单人游戏中开启：网络启动会将它们关闭，探测报告也是如此，其电脑玩 [VERA AI](vera-ai.md)）、按摘要计算方式表示的 Ares 设置（当设置决定打开哪个游戏时为 `on` 或 `off`；`auto` 表示自动，以及自动会打开游戏的设置，例如无 mod 时的关闭）、`ares.mix` 是否已挂载、启动规则启用 Kratos 时的 `kratos: true`、任何 NPatch 功能或修复参与时的 `npatch: true`、其修复链参与时的 `npatch_fixes: true`、启动规则启用 Phobos 时的 `phobos: true`（关闭时均省略）、`resources` 下列出的 INI 根和地形后缀是否都属于 YR（`ini_roots_stock`）、[RA2 模式](ra2-mode.md)开启时的 `ra2: true`（关闭时省略），以及 mod（`title` 和 `version`，来自其 `mod.ini`，否则用其文件夹名；没有时 `version` 为空）。当 mod 需要 Ares，或游戏以 YR 之外的名字读取这些 INI 根或档案之一时，`resources` 会按摘要比较它们的方式列出，全部小写：`requires_ares`、`roots`（规则、美术、AI、模式和地图目录）和 `archives`（扩展与地图前缀、多人游戏与主题档案、电影前缀）；否则省略。声音、EVA、主题、战役、任务和地图选择的根都不在任何部分中：摘要不比较它们的名称。从 mod 的静态补丁表读取的文件，会贡献与其在 `mod.ini` 中等价声明相同的资源名称和摘要输入。房主启用自动化时，规则部件包含 `settings.automation_allowed: true`。玩家界面上的名称是“Allow automation”。开关关闭时省略该字段。`settings.ini` 以 VERA.INI 形式列出本次启动实际生效的设置，包括默认值。`[VERA]` 键为 `Ares`、`Kratos`、`NPatch`、`Phobos`、`RA2Mode`、`TerrainDeformation`、`SuperweaponLimit` 与 `WasmBudget`。启动器可以按段与键显示差异。要套用房主的设置，先用玩家自己的探针确定哪些段与键可以写入。忽略未知的段/键对。只接受游戏为该键所写格式的单行标量字符串，并通过 INI 写入器赋值。再次探测并在启动前比较 `rules_digest`。离开房间时恢复玩家原来的文件条目，并删除原本不存在的键。新构建可以通过自己的探针暴露新的键。来自游戏文件夹（`ares_mix`）或 config.toml（`ini_roots_stock` 与 `resources`）的设置会单独报告。
 - `mod_check`：带 `mod-files.txt` 的 mod，其文件与该列表的差异（`changed`、`missing`、`extra`，每类最多 20 个路径）；否则为 null。它可以列出 `mod_files` 部分遗漏的文件：只用于显示、播放或讲述某些内容的文件，例如 `.csf`（[Networking](Networking.md)）。
 
 对象最多 8192 字节：先截断较长的列表，再把自由文本（文件名、来源、mod 的标题和版本、`resources` 名称）截到 64 个字符，最后从末尾截断文件；`digest` 始终是实际发送对象的摘要。

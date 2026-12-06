@@ -172,6 +172,13 @@ impl InfantryRuntime {
         self.fear_level
     }
 
+    /// Decay `fear_level` by one during a pure parallel fear visit
+    /// (`InfantryClass::Update_Panic @ 0x005200CF`).
+    #[inline]
+    pub(crate) fn decrement_fear_level(&mut self) {
+        self.fear_level = self.fear_level.saturating_sub(1);
+    }
+
     /// The man is prone (`+0x6DB`).
     pub fn is_prone(&self) -> bool {
         self.is_prone
@@ -251,7 +258,7 @@ const FIRST_HIT_FEAR: u16 = 100;
 const FEAR_LATCH_CEILING: u16 = 99;
 const REPEATED_RED_ADD: u16 = 50;
 const REPEATED_YELLOW_ADD: u16 = 25;
-const PRONE_THRESHOLD: u16 = 50;
+pub(crate) const PRONE_THRESHOLD: u16 = 50;
 
 /// `InfantryClass::ReceiveDamage @ 0x00517FA0`'s fear gate: InfantryType `+0xEBC`
 /// Fearless, then `HasWeaponAbility(0xD)` (`0x0070D0D0`; `0x00518CC8..0x00518CE3`).

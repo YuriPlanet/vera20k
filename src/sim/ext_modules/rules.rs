@@ -380,16 +380,28 @@ impl ExtRulesHook for PreparedExtModules {
                 in_rules: false,
                 ini: &mut self.ini,
             };
+            let start = host.log.len();
             prepared
                 .module
                 .call(Export::Init, ONCE_BUDGET, &mut host)
-                .map_err(|fault| format!("{source:?} module stopped in vera_init: {fault}"))?;
+                .map_err(|fault| {
+                    super::stop_reason(
+                        format!("{source:?} module stopped in vera_init: {fault}"),
+                        host.log[start..].last().map(String::as_str),
+                    )
+                })?;
             host.in_rules = true;
+            // Only this call's lines: `self.log` keeps every line of the
+            // rules stage, and nothing drops any before the match starts.
+            let start = host.log.len();
             prepared
                 .module
                 .call(Export::Rules, ONCE_BUDGET, &mut host)
                 .map_err(|fault| {
-                    format!("{source:?} module stopped in on_rules; its rules writes are incomplete: {fault}")
+                    super::stop_reason(
+                        format!("{source:?} module stopped in on_rules; its rules writes are incomplete: {fault}"),
+                        host.log[start..].last().map(String::as_str),
+                    )
                 })?;
             prepared.initialized = true;
         }
@@ -582,7 +594,7 @@ impl SimHost for RulesHost<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_c_g))]
 mod tests {
     use super::*;
 
@@ -602,5 +614,85 @@ mod tests {
         );
         let low = policy("[VeraWasm]\nMapUIBudget=19999\n").expect_err("refused");
         assert!(low.contains("MapUIBudget=19999"), "{low}");
+    }
+
+    /// The TypeScript SDK's line before its trap.
+    const ABORT: &str = "abort: Index out of range at assembly/index.ts:42:7";
+    /// Lines with characters the stop reason escapes.
+    const ESCAPED: &str = "第一行\n\"第二行\"";
+
+    /// Why a mod module whose `vera_init` and `on_rules` run `init` and
+    /// `rules` stops the rules load. `(log N)` logs line N: `init ran`,
+    /// [`ABORT`], 200 `x`, [`ESCAPED`] or 100 U+0001.
+    fn rules_stop(init: &str, rules: &str) -> String {
+        let (x, ctrl) = ("x".repeat(200), "\u{1}".repeat(100));
+        let lines = ["init ran", ABORT, &x, ESCAPED, &ctrl];
+        let (mut data, mut init, mut rules) = (String::new(), init.to_owned(), rules.to_owned());
+        for (index, line) in lines.into_iter().enumerate() {
+            let offset = index * 256;
+            let bytes: String = line.bytes().map(|b| format!("\\{b:02x}")).collect();
+            data += &format!("(data (i32.const {offset}) \"{bytes}\")\n");
+            let call = format!(
+                "(call $log (i32.const {offset}) (i32.const {}))",
+                line.len()
+            );
+            init = init.replace(&format!("(log {index})"), &call);
+            rules = rules.replace(&format!("(log {index})"), &call);
+        }
+        let module = wat::parse_str(format!(
+            r#"(module
+  (import "vera:sim@1.0" "log" (func $log (param i32 i32)))
+  (memory (export "memory") 1)
+  {data}
+  (func (export "vera_init") {init})
+  (func (export "on_rules") {rules}))"#
+        ))
+        .expect("test module parses");
+        let empty = IniFile::empty();
+        let mut modules = PreparedExtModules::load(&empty, Some(&module), &empty, 0, 0)
+            .expect("the module loads");
+        let rule_set = RuleSet::from_ini(&empty).expect("empty rules read");
+        match modules.on_rules(ExtRulesLayer::Mod, &empty, &rule_set) {
+            Err(reason) => reason,
+            Ok(_) => panic!("the module ran to the end"),
+        }
+    }
+
+    #[test]
+    fn a_rules_stop_quotes_the_last_line_the_module_logged_in_that_call() {
+        let in_rules = "Mod module stopped in on_rules; its rules writes are incomplete: \
+                        trapped: wasm `unreachable` instruction executed";
+        assert_eq!(
+            rules_stop("(log 0)", "(log 0) (log 1) unreachable"),
+            format!("{in_rules}; its last log line: {ABORT:?}")
+        );
+        // A line `vera_init` logged is not why `on_rules` stopped.
+        assert_eq!(rules_stop("(log 0)", "unreachable"), in_rules);
+        assert_eq!(
+            rules_stop("(log 1) unreachable", ""),
+            format!(
+                "Mod module stopped in vera_init: trapped: wasm `unreachable` instruction \
+                 executed; its last log line: {ABORT:?}"
+            )
+        );
+        // Line breaks and quotes are escaped; other characters stay.
+        assert_eq!(
+            rules_stop("", "(log 3) unreachable"),
+            format!("{in_rules}; its last log line: {ESCAPED:?}")
+        );
+        // At most SHOWN_LOG_CHARS characters once escaped: 160 `x`, or 32
+        // U+0001, each escaped as the 5 characters `\u{1}`.
+        let limit = super::super::SHOWN_LOG_CHARS;
+        assert_eq!(
+            rules_stop("", "(log 2) unreachable"),
+            format!("{in_rules}; its last log line: {:?}", "x".repeat(limit))
+        );
+        assert_eq!(
+            rules_stop("", "(log 4) unreachable"),
+            format!(
+                "{in_rules}; its last log line: {:?}",
+                "\u{1}".repeat(limit / 5)
+            )
+        );
     }
 }
