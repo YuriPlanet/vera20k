@@ -22,6 +22,20 @@ use crate::app::presentation::render::RenderPhases;
 use crate::app::process_stats::ProcessStatsSampler;
 use crate::util::time::Duration;
 
+/// Per-frame particle and render-pass counters recorded by the `perf` build.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct RenderPerfStats {
+    pub render_particles: Duration,
+    pub particles_drawn: usize,
+    pub translucent_particles_drawn: usize,
+    pub render_passes: usize,
+    pub render_submissions: usize,
+    pub packed_stages: usize,
+    pub packed_waves: usize,
+    pub packed_passes: usize,
+    pub packed_pieces: usize,
+}
+
 /// Flush the buffered CSV every this many frames, besides `Drop`.
 const FLUSH_EVERY: u64 = 120;
 
@@ -37,6 +51,9 @@ struct PerfTickSnapshot {
     binary_frame: u32,
     objects: usize,
     houses: usize,
+    particle_systems: usize,
+    particles: usize,
+    sim_particles: Option<Duration>,
     sim: Option<(FramePhases, Duration)>,
     path: Option<PathBatchStats>,
 }
@@ -49,9 +66,13 @@ struct PerfRow {
     pub wall_ms: f64,
     pub objects: usize,
     pub houses: usize,
+    pub particle_systems: usize,
+    pub particles: usize,
+    pub sim_particles: Option<Duration>,
     /// The most recent completed SIM frame and its whole span.
     pub sim: Option<(FramePhases, Duration)>,
     pub render: Option<RenderPhases>,
+    pub render_stats: RenderPerfStats,
     pub path: Option<PathBatchStats>,
     /// GPU mean from the destructive readback (windowed, lags a few frames).
     pub gpu_ms: Option<f32>,
@@ -92,11 +113,15 @@ impl PerfRecorder {
     /// Capture the committed tick's SIM snapshot. Called at the tick's tail,
     /// where the runtime is home; the rows of the draws that follow read it.
     pub(crate) fn note_committed_tick(&mut self, simulation: &crate::sim::world::Simulation) {
+        let particle_counts = simulation.particle_systems().counts();
         self.last_tick = Some(PerfTickSnapshot {
             tick: simulation.session().tick(),
             binary_frame: simulation.session().binary_frame(),
             objects: simulation.entities().len(),
             houses: simulation.houses().len(),
+            particle_systems: particle_counts.systems,
+            particles: particle_counts.particles,
+            sim_particles: simulation.frame_profile().last_particles(),
             sim: simulation.frame_profile().last_frame(),
             path: simulation.path_batch_stats(),
         });
@@ -112,17 +137,36 @@ impl PerfRecorder {
     /// instead. It is the most recent tick, not a sum of the ticks this
     /// picture spans: a "where the frame went" diagnostic, not a billing
     /// ledger.
-    pub(crate) fn record_frame(&mut self, wall_ms: f64, render: RenderPhases, gpu_ms: Option<f32>) {
-        let (tick, binary_frame, objects, houses, sim, path) = match self.last_tick {
+    pub(crate) fn record_frame(
+        &mut self,
+        wall_ms: f64,
+        render: RenderPhases,
+        render_stats: RenderPerfStats,
+        gpu_ms: Option<f32>,
+    ) {
+        let (
+            tick,
+            binary_frame,
+            objects,
+            houses,
+            particle_systems,
+            particles,
+            sim_particles,
+            sim,
+            path,
+        ) = match self.last_tick {
             Some(snap) => (
                 snap.tick,
                 snap.binary_frame,
                 snap.objects,
                 snap.houses,
+                snap.particle_systems,
+                snap.particles,
+                snap.sim_particles,
                 snap.sim,
                 snap.path,
             ),
-            None => (0, 0, 0, 0, None, None),
+            None => (0, 0, 0, 0, 0, 0, None, None, None),
         };
         self.record(PerfRow {
             tick,
@@ -130,8 +174,12 @@ impl PerfRecorder {
             wall_ms,
             objects,
             houses,
+            particle_systems,
+            particles,
+            sim_particles,
             sim,
             render: Some(render),
+            render_stats,
             path,
             gpu_ms,
         });
@@ -171,7 +219,8 @@ impl PerfRecorder {
     }
 
     /// The CSV header: base columns, then 30 SIM phases + total, 14 render
-    /// phases, 11 path-batch counters, 5 process counters, and the GPU mean.
+    /// phases, 12 particle/pass counters, 11 path-batch counters, 5 process
+    /// counters, and the GPU mean.
     fn header() -> String {
         let mut columns = vec![
             "tick".to_owned(),
@@ -183,6 +232,20 @@ impl PerfRecorder {
         columns.extend(PHASE_KEYS.iter().map(|key| format!("sim_{key}")));
         columns.push("sim_total_ms".to_owned());
         columns.extend(RENDER_PHASE_KEYS.iter().map(|key| format!("render_{key}")));
+        columns.extend([
+            "particle_systems".to_owned(),
+            "particles".to_owned(),
+            "sim_particles_ms".to_owned(),
+            "render_particles_ms".to_owned(),
+            "particles_drawn".to_owned(),
+            "translucent_particles_drawn".to_owned(),
+            "render_passes".to_owned(),
+            "render_submissions".to_owned(),
+            "packed_stages".to_owned(),
+            "packed_waves".to_owned(),
+            "packed_passes".to_owned(),
+            "packed_pieces".to_owned(),
+        ]);
         columns.extend([
             "path_waiting".to_owned(),
             "path_searched".to_owned(),
@@ -235,6 +298,20 @@ impl PerfRecorder {
             ),
             None => values.extend(std::iter::repeat_n(String::new(), RENDER_PHASE_KEYS.len())),
         }
+        values.extend([
+            sample.particle_systems.to_string(),
+            sample.particles.to_string(),
+            sample.sim_particles.map_or_else(String::new, ms),
+            ms(sample.render_stats.render_particles),
+            sample.render_stats.particles_drawn.to_string(),
+            sample.render_stats.translucent_particles_drawn.to_string(),
+            sample.render_stats.render_passes.to_string(),
+            sample.render_stats.render_submissions.to_string(),
+            sample.render_stats.packed_stages.to_string(),
+            sample.render_stats.packed_waves.to_string(),
+            sample.render_stats.packed_passes.to_string(),
+            sample.render_stats.packed_pieces.to_string(),
+        ]);
         match sample.path {
             Some(path) => values.extend([
                 path.waiting.to_string(),
@@ -326,7 +403,7 @@ mod tests {
         let columns: Vec<&str> = header.trim_end().split(',').collect();
         assert_eq!(
             columns.len(),
-            5 + PHASE_KEYS.len() + 1 + RENDER_PHASE_KEYS.len() + 11 + 5 + 1
+            5 + PHASE_KEYS.len() + 1 + RENDER_PHASE_KEYS.len() + 12 + 11 + 5 + 1
         );
         assert_eq!(
             &columns[..5],
@@ -335,6 +412,24 @@ mod tests {
         assert_eq!(columns[5], "sim_commands_ingress");
         assert_eq!(columns[5 + PHASE_KEYS.len()], "sim_total_ms");
         assert_eq!(columns[6 + PHASE_KEYS.len()], "render_snapshot");
+        let particle_start = 6 + PHASE_KEYS.len() + RENDER_PHASE_KEYS.len();
+        assert_eq!(
+            &columns[particle_start..particle_start + 12],
+            &[
+                "particle_systems",
+                "particles",
+                "sim_particles_ms",
+                "render_particles_ms",
+                "particles_drawn",
+                "translucent_particles_drawn",
+                "render_passes",
+                "render_submissions",
+                "packed_stages",
+                "packed_waves",
+                "packed_passes",
+                "packed_pieces",
+            ]
+        );
         assert_eq!(columns.last().copied(), Some("gpu_ms"));
     }
 
@@ -359,8 +454,12 @@ mod tests {
             wall_ms: 16.5,
             objects: 100,
             houses: 30,
+            particle_systems: if with_sim { 12 } else { 0 },
+            particles: if with_sim { 340 } else { 0 },
+            sim_particles: with_sim.then_some(Duration::from_micros(500)),
             sim,
             render: None,
+            render_stats: RenderPerfStats::default(),
             path: None,
             gpu_ms: Some(3.25),
         }
@@ -379,7 +478,11 @@ mod tests {
         let cells: Vec<&str> = with.trim_end().split(',').collect();
         // Base 5, then 30 sim phases + total all present when snapshot exists.
         assert_eq!(cells[5], "2.000", "first SIM phase from the snapshot");
-        assert_eq!(cells[5 + PHASE_KEYS.len()], "40.000", "SIM total from the snapshot");
+        assert_eq!(
+            cells[5 + PHASE_KEYS.len()],
+            "40.000",
+            "SIM total from the snapshot"
+        );
         let without = recorder.row(perf_row(false));
         let cells: Vec<&str> = without.trim_end().split(',').collect();
         assert_eq!(cells[5], "", "no snapshot leaves SIM cells blank");
