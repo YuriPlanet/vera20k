@@ -9,8 +9,8 @@
 //! VERA writer and carries the version description instead.
 //!
 //! The text is the native product name, version and build warning from
-//! [`crate::app::phobos_version`], drawn only in Phobos builds; every other
-//! build keeps the retail screen, which prints nothing here.
+//! [`crate::app::phobos_version`], drawn while Phobos plays in the game; a
+//! game with Phobos off keeps the retail screen, which prints nothing here.
 //!
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
@@ -21,6 +21,7 @@ use crate::app::phobos_version;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::render::batch::SpriteInstance;
+use crate::rules::ruleset::RuleSet;
 use crate::ui::game_screen::GameScreen;
 
 /// Native `marginX` with `MessageDisplayInCenter` off (`src/Phobos.cpp`);
@@ -50,20 +51,31 @@ pub(crate) fn place(view_width: i32, text_width: i32, text_height: i32) -> ([i32
     )
 }
 
-/// The description's fill box and text instances, or empty pairs outside a
-/// Phobos build's in-game screen and in a map picture.
+/// Whether the description belongs on this screen: Phobos must play in the
+/// game, the description must be compiled in, the screen must be the tactical
+/// view, and a map picture must not be capturing it.
+fn shows_description(rules: Option<&RuleSet>, screen: &GameScreen, map_picture: bool) -> bool {
+    rules.is_some_and(RuleSet::phobos)
+        && phobos_version::SHOWS_DESCRIPTION
+        && *screen == GameScreen::InGame
+        && !map_picture
+}
+
+/// The description's fill box and text instances, or empty pairs when Phobos
+/// does not play in this game, outside its in-game screen, or in a map picture.
 pub(crate) fn build_instances(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
+    rules: Option<&RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
-    if !crate::rules::PHOBOS_ENABLED
-        || !phobos_version::SHOWS_DESCRIPTION
-        || *screen != GameScreen::InGame
-        || (platform.capture.running() && platform.capture.map_picture())
-    {
+    if !shows_description(
+        rules,
+        screen,
+        platform.capture.running() && platform.capture.map_picture(),
+    ) {
         return (Vec::new(), Vec::new());
     }
     let (view_width, _) = crate::app::input::camera::tactical_viewport_size(

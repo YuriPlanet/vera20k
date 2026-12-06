@@ -316,8 +316,7 @@ impl NativeRulesRegistryState {
             npatch_side_extensions: false,
             ares_prerequisites: ares_way.then(GenericPrerequisites::default),
             ares_armors: ares_way.then(ArmorCatalog::default),
-            phobos_radiation_types: crate::rules::PHOBOS_ENABLED
-                .then(RadiationTypeCatalog::with_default),
+            phobos_radiation_types: Some(RadiationTypeCatalog::with_default()),
             phobos_shield_types: crate::rules::PHOBOS_ENABLED.then(ShieldTypeCatalog::default),
             phobos_insignia_types: crate::rules::PHOBOS_ENABLED.then(InsigniaTypeCatalog::default),
             phobos_digital_display_types: crate::rules::PHOBOS_ENABLED
@@ -516,11 +515,9 @@ impl NativeRulesRegistryState {
     }
 
     pub(super) fn validate_radiation_types(&self) -> Result<(), RulesError> {
-        if self.phobos_radiation_types.is_some() != crate::rules::PHOBOS_ENABLED {
-            return Err(RulesError::InvalidSavedState(
-                "saved radiation type catalog does not match the compiled capability",
-            ));
-        }
+        // Older saves wrote no catalog (the capability was compiled out). They
+        // load with the empty catalog and keep stock play; a save written by a
+        // Phobos game carries the reachable entries and is used as saved.
         Ok(())
     }
 

@@ -1,13 +1,13 @@
 //! VERA's HD art: 2x upscaled SHP frames, theater tiles and overlays,
-//! sampled by the ordinary world blitters while the camera zooms in.
+//! sampled by the ordinary world blitters while the camera is at zoom 1 or in.
 //!
 //! VERA-only presentation extension (HD art, `[VERA] HdArt=`,
 //! `render::hd_switch`, off by default), experimental
 //! (`docs/en/zoom-one-pass.md`, phase 2). The battlefield draws once, at the
 //! window's resolution, through a camera whose zoom may be above 1; while it
-//! is and HD art is on ([`bind_hd_twins`]), the atlases bind HD twins of
-//! their pages in place of the 1x ones, and the same instances read them:
-//! SHP frames from [`ShpHd`]'s pages (`sprite_source.wgsl`
+//! is at 1 or above ([`HD_MIN_ZOOM`]) and HD art is on ([`bind_hd_twins`]),
+//! the atlases bind HD twins of their pages in place of the 1x ones, and the
+//! same instances read them: SHP frames from [`ShpHd`]'s pages (`sprite_source.wgsl`
 //! `shp_hd_color`), tiles and overlays from their atlases' twins
 //! (`render::hd_terrain::RgbaTwin`). The 1x index plane, palette row, light,
 //! Z and silhouette stay the 1x pixel's; only the colour comes from the art.
@@ -52,8 +52,9 @@ const UPLOAD_BYTES_PER_FRAME: usize = 32 << 20;
 /// again by the next frame's draws.
 const KEYS_PER_FRAME: usize = 512;
 
-/// Levels of every HD twin: 2x and 1x. The world draws zoomed in only, so a
-/// target pixel never spans more than one 1x texel.
+/// Levels of every HD twin: 2x and 1x. The world draws HD art only at 100%
+/// or zoomed in ([`HD_MIN_ZOOM`]), so a target pixel never spans more than
+/// one 1x texel.
 pub(crate) const TWIN_LEVELS: u32 = 2;
 
 /// FNV-1a 64 of a frame: width and height (u16 little-endian), then its
@@ -137,18 +138,30 @@ pub(crate) fn debug_tint(rgb: [u8; 3], colour: [u8; 3]) -> [u8; 3] {
 /// The colour the HD art of an indexed SHP frame tints with in debug.
 const SHP_DEBUG: [u8; 3] = [0, 255, 0];
 
-/// Whether this frame's world reads HD twins: the camera zooms in and HD
-/// art is on. Not on the WebGL2 fallback.
+/// Whether this frame's world reads HD twins: HD art is on and the camera
+/// is at its own scale or zoomed in ([`HD_MIN_ZOOM`]). Not on the WebGL2
+/// fallback.
 pub(crate) fn twins_on(device: &wgpu::Device, camera_zoom: f32, hd_art_on: bool) -> bool {
-    camera_zoom > 1.0 && hd_art_on && !super::gpu::webgl_fallback(device)
+    camera_zoom >= HD_MIN_ZOOM - ZOOM_SLACK && hd_art_on && !super::gpu::webgl_fallback(device)
 }
+
+/// How far under [`HD_MIN_ZOOM`] the camera may be and still count as at it:
+/// the wheel multiplies its zoom by `exp2(±0.25)` a notch, so notches in and
+/// as many out come back a rounding error short of 1.
+const ZOOM_SLACK: f32 = 1e-4;
+
+/// The least camera zoom HD art draws at: 1, so the middle button's reset
+/// (`input::camera::middle_press_resets_view_distance`) keeps it. At 1 a
+/// twin's level 1 (its art averaged to 1x) is what the camera samples;
+/// zoomed out, the twins' two levels would shimmer, and the 1x art draws.
+pub(crate) const HD_MIN_ZOOM: f32 = 1.0;
 
 /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): the frame's one HD art
 /// hook, called once per frame before the world's instances are built and
-/// drawn (and after the unit atlas uploads). While the camera zooms in
-/// (`camera_zoom`, the world camera's zoom) with HD art on (`hd_art_on`,
-/// `app::state::hd_art_on`), the SHP atlas hands out its HD page entries
-/// ([`SpriteAtlas::bind_hd_art`]) and the tile and overlay atlases bind their
+/// drawn (and after the unit atlas uploads). While the camera is at zoom 1
+/// or in (`camera_zoom`, the world camera's zoom, [`twins_on`]) with HD art
+/// on (`hd_art_on`, `app::state::hd_art_on`), the SHP atlas hands out its HD
+/// page entries ([`SpriteAtlas::bind_hd_art`]) and the tile and overlay atlases bind their
 /// twins ([`TileAtlas::bind_hd_twin`], [`OverlayAtlas::bind_hd_twin`]); each
 /// reads a few more pack files a frame until it has them all. Otherwise
 /// every page has its 1x binding back. Voxels need no call: their HD pages
@@ -224,7 +237,45 @@ pub(crate) fn write_twin(
         return;
     }
     super::atlas_growth::write_texels(queue, texture, origin, size, 4, texels);
-    let half = half_level(texels, size);
+    write_level_one(queue, texture, origin, size, &half_level(texels, size));
+}
+
+/// `texels` (as [`write_twin`] takes them) followed by their level 1, for
+/// [`write_twin_levels`]: made where the work can take its time, such as a
+/// pack reader thread (`hd_loader::Prepare`).
+pub(crate) fn with_half_level(mut texels: Vec<u8>, size: [u32; 2]) -> Vec<u8> {
+    let half = half_level(&texels, size);
+    texels.extend_from_slice(&half);
+    texels
+}
+
+/// [`write_twin`] of texels already followed by their level 1
+/// ([`with_half_level`]): the render thread only copies them.
+pub(crate) fn write_twin_levels(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    origin: [u32; 2],
+    size: [u32; 2],
+    levels: &[u8],
+) {
+    let [width, height] = size;
+    let base = (width * height * 4) as usize;
+    if width == 0 || height == 0 || levels.len() != base + (width / 2 * (height / 2) * 4) as usize {
+        return;
+    }
+    let (level_zero, level_one) = levels.split_at(base);
+    super::atlas_growth::write_texels(queue, texture, origin, size, 4, level_zero);
+    write_level_one(queue, texture, origin, size, level_one);
+}
+
+/// Write `half` at level 1 under the level-0 rectangle `origin`, `size`.
+fn write_level_one(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    origin: [u32; 2],
+    [width, height]: [u32; 2],
+    half: &[u8],
+) {
     let [w, h] = [width / 2, height / 2];
     if w == 0 || h == 0 {
         return;
@@ -240,7 +291,7 @@ pub(crate) fn write_twin(
             },
             aspect: wgpu::TextureAspect::All,
         },
-        &half,
+        half,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(w * 4),
