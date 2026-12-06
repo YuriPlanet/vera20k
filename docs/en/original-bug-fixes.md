@@ -91,17 +91,16 @@ The same values stand in YR's `rulesmd.ini` and RA2's `rules.ini`; both are corr
 
 | Section | Key | Retail | Fixed | Evidence |
 | --- | --- | --- | --- | --- |
-| `[FlakGuyAAGunE]` (elite Flak Trooper, anti-air) | `Damage` | 8 (rulesmd.ini 24744, rules.ini 17724) | 16 | Balance: with `Burst=2` an elite trooper does less anti-air damage than a veteran (table below). Retail's 8 looks like 16 with its × 2 left out. |
-| `[FlakTrackAAGunE]` (elite Flak Track, anti-air) | `Range` | 8 (24713, 17693) | 10 | Balance: a rookie's `[FlakTrackAAGun]` reaches 10, so an elite Flak Track's anti-air range fell by 2 cells. |
-| `[FlakWeaponE]` (elite Flak Cannon) | `Range` | 10 (24702, 17682) | 12 | Consistency: the rookie `[FlakWeapon]` reaches 12. The Flak Cannon is a building, which seldom gains veterancy. |
+| `[FlakGuyAAGunE]` (elite Flak Trooper, anti-air) | `Damage` | 8 (rulesmd.ini 24744, rules.ini 17724) | 16 | With `Burst=2` an elite trooper does less anti-air damage than a veteran (table below), although veterancy only ever makes a unit stronger. Retail's 8 looks like 16 with its × 2 left out (a guess: nothing in the data says so). |
+| `[FlakTrackAAGunE]` (elite Flak Track, anti-air) | `Range` | 8 (24713, 17693) | 10 | A rookie's `[FlakTrackAAGun]` reaches 10, so an elite Flak Track's anti-air gun reached 2 cells less than a rookie's. |
+| `[FlakWeaponE]` (elite Flak Cannon) | `Range` | 10 (24702, 17682) | 12 | The rookie `[FlakWeapon]` reaches 12, so the elite reached less far than the rookie, the Flak Track's slip. The Flak Cannon is a building, which seldom gains veterancy. |
 | `[SquidPunchE]` (elite Giant Squid) | `Projectile` | `InvisibleAll` (25275, 18121) | `InvisibleLow` | `[SquidPunch]` says why it was changed for the rookie: `Projectile=InvisibleLow ;gs ! Dude! This gives the squid an anti-air weapon! --> was InvisibleAll`. The elite copy was missed, so a veteran squid chased aircraft. |
 
-The Flak changes are a small balance correction of clearly unreasonable retail data, not a
-restored original value: an elite Flak Trooper's anti-air gun does less than a veteran's, and an
-elite Flak Track's reaches less far than a rookie's. The rule: an elite weapon's burst neither hits
-less hard nor reaches less far than the rookie's shot, raised modestly. The elite Flak Trooper's
-Damage goes to 16: retail's 8 may be 16 with its × 2 left out (a guess: nothing says so), and at
-16 the elite trooper does somewhat more than a veteran in play, with the delays below counted.
+The Flak values are slips, not balance: in each, a weapon's elite form is weaker than the
+rookie or veteran form of the same weapon, which veterancy never means (those forms are the
+sibling cases that work). The ranges take the rookie's value. For the elite Flak Trooper's
+Damage, retail's 8 looks like 16 with its × 2 left out (a guess: nothing in the data says so);
+at 16 the elite trooper does somewhat more than a veteran in play, with the delays below counted.
 Each keeps `Burst=2` and its other values; the elite Flak Track keeps Damage 20. No Westwood
 comment or patch note gives a reason: RA2 and YR carry the same numbers.
 

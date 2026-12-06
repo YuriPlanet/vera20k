@@ -247,18 +247,17 @@ fn terrain_deformation(root: &IniFile) -> String {
 /// `rulesmd.ini` and RA2's `rules.ini` share, each corrected only where
 /// `root` still holds retail's value, so a mod's own value stays
 /// (docs/en/original-bug-fixes.md lists the evidence):
-/// - The anti-air elite weapons, a small balance fix of clearly
-///   unreasonable retail data: an elite Flak Trooper's anti-air gun
-///   (`[FlakGuyAAGunE]`, Damage 8 twice) does less than a veteran's, and an
-///   elite Flak Track's (`[FlakTrackAAGunE]`, Range 8) reaches less far than
-///   a rookie's (`[FlakTrackAAGun]`, Range 10). An elite weapon's burst
-///   neither hits less hard nor reaches less far than the rookie's shot:
+/// - The anti-air elite weapons, slips where the elite form is weaker than
+///   the rookie or veteran form of the same weapon: an elite Flak Trooper's
+///   anti-air gun (`[FlakGuyAAGunE]`, Damage 8 twice) does less than a
+///   veteran's, and an elite Flak Track's (`[FlakTrackAAGunE]`, Range 8)
+///   reaches less far than a rookie's (`[FlakTrackAAGun]`, Range 10).
 ///   `[FlakGuyAAGunE]` Damage 8 to 16 (retail's 8 looks like 16 with its
-///   × 2 left out), so the elite trooper also modestly outdoes a veteran
-///   once the burst's gap, the random reload frames and the rounded
-///   firepower bonus count,
-///   `[FlakTrackAAGunE]` Range 8 to 10 and, for consistency (the Flak Cannon
-///   seldom gains veterancy), `[FlakWeaponE]` Range 10 to 12. The others
+///   × 2 left out, a guess), so the elite trooper also modestly outdoes a
+///   veteran once the burst's gap, the random reload frames and the rounded
+///   firepower bonus count; `[FlakTrackAAGunE]` Range 8 to 10 and
+///   `[FlakWeaponE]` Range 10 to 12 (the rookie's; the Flak Cannon seldom
+///   gains veterancy). The others
 ///   keep their Damage; all keep `Burst=2`.
 /// - `[SquidPunchE]`, whose `Projectile=InvisibleAll` lets an elite Giant
 ///   Squid attack aircraft, which `[SquidPunch]`'s comment fixed for the
