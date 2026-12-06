@@ -283,6 +283,26 @@ struct SleepCell {
 // The stamp sits in what was padding: a cell stays a quarter of a line.
 const _: () = assert!(std::mem::size_of::<SleepCell>() == 16);
 
+impl SleepCell {
+    /// Clear the sleep mark and turn marks and stamp the cell with `pass`;
+    /// the visits its entity is owed, which the waker settles
+    /// ([`EntityStore::wake_slot`]).
+    #[inline]
+    fn wake(&mut self, pass: u16) -> u32 {
+        self.written = pass;
+        if self.wake_at == 0 {
+            self.marks = 0;
+            return 0;
+        }
+        let owed = self.owed;
+        *self = SleepCell {
+            written: pass,
+            ..SleepCell::default()
+        };
+        owed
+    }
+}
+
 /// A [`SleepCell`] mark: the object is quiet (`world::quiet_units`), its
 /// last turn having left every state its quiet turn skips off.
 const QUIET: u8 = 1;
@@ -449,11 +469,13 @@ impl EntityStore {
 
     /// Note the hand-out of `stable_id`, stored in `slot`, in the touch logs,
     /// where every object but a building is broad ([`Self::narrow_touched`]).
+    /// A log names it once until its reader takes it, however many hand-outs
+    /// come before.
     #[inline]
     fn note_hand_out(&mut self, stable_id: u64, slot: usize) {
         let broad = self.cols.categories[slot] != EntityCategory::Structure;
         self.touched
-            .note_kind(stable_id, broad, self.cols.slot_of.len());
+            .note_kind_at(stable_id, slot, broad, self.cols.slot_of.len());
     }
 
     /// The entities the pointer-expiry index must re-read (sim-scale;
@@ -733,12 +755,12 @@ impl EntityStore {
     }
 
     /// `stable_id`'s entity and whether it is quiet, in one lookup.
+    #[inline]
     pub(crate) fn get_and_quiet(&self, stable_id: u64) -> Option<(&GameEntity, bool)> {
-        if let Some(view) = self.view.as_deref() {
-            let slot = self.slot_in(&view.base.slot_of, stable_id)?;
-            let focused = stable_id == self.focus.0;
-            let quiet = view.cell(stable_id, focused, slot).marks & QUIET != 0;
-            return Some((view.entity(stable_id, focused, slot)?, quiet));
+        if self.view.is_some() {
+            return self
+                .get_in_view_and_quiet(stable_id)
+                .map(|(_, entity, quiet)| (entity, quiet));
         }
         let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
         Some((
@@ -748,25 +770,36 @@ impl EntityStore {
     }
 
     /// `stable_id`'s hot-column slot, entity and quiet mark in one lookup.
+    #[inline]
     pub(crate) fn get_in_hot_slot_and_quiet(
         &self,
         stable_id: u64,
     ) -> Option<(EntitySlot, &GameEntity, bool)> {
-        if let Some(view) = self.view.as_deref() {
-            let slot = self.slot_in(&view.base.slot_of, stable_id)?;
-            let focused = stable_id == self.focus.0;
-            let quiet = view.cell(stable_id, focused, slot).marks & QUIET != 0;
-            return Some((
-                EntitySlot::from_raw(slot),
-                view.entity(stable_id, focused, slot)?,
-                quiet,
-            ));
+        if self.view.is_some() {
+            return self.get_in_view_and_quiet(stable_id);
         }
         let slot = self.slot_in(&self.cols.slot_of, stable_id)?;
         Some((
             EntitySlot::from_raw(slot),
             self.cols.entities[slot as usize].as_deref()?,
             self.cols.sleep[slot as usize].marks & QUIET != 0,
+        ))
+    }
+
+    /// [`Self::get_in_hot_slot_and_quiet`] through a shared store or a fork.
+    /// No live pass reads through one, so this stays out of line and the
+    /// readers above small enough to inline.
+    #[cold]
+    #[inline(never)]
+    fn get_in_view_and_quiet(&self, stable_id: u64) -> Option<(EntitySlot, &GameEntity, bool)> {
+        let view = self.view.as_deref()?;
+        let slot = self.slot_in(&view.base.slot_of, stable_id)?;
+        let focused = stable_id == self.focus.0;
+        let quiet = view.cell(stable_id, focused, slot).marks & QUIET != 0;
+        Some((
+            EntitySlot::from_raw(slot),
+            view.entity(stable_id, focused, slot)?,
+            quiet,
         ))
     }
 
@@ -906,11 +939,20 @@ impl EntityStore {
     /// `stable_id`'s sleep cell as the store reads it.
     #[inline]
     fn cell(&self, stable_id: u64) -> Option<SleepCell> {
-        if let Some(view) = self.view.as_deref() {
-            let slot = self.slot_in(&view.base.slot_of, stable_id)?;
-            return Some(view.cell(stable_id, stable_id == self.focus.0, slot));
+        if self.view.is_some() {
+            return self.cell_in_view(stable_id);
         }
         Some(self.cols.sleep[self.slot_in(&self.cols.slot_of, stable_id)? as usize])
+    }
+
+    /// [`Self::cell`] through a shared store or a fork, out of line as
+    /// [`Self::get_in_view`] is.
+    #[cold]
+    #[inline(never)]
+    fn cell_in_view(&self, stable_id: u64) -> Option<SleepCell> {
+        let view = self.view.as_deref()?;
+        let slot = self.slot_in(&view.base.slot_of, stable_id)?;
+        Some(view.cell(stable_id, stable_id == self.focus.0, slot))
     }
 
     /// `stable_id`'s sleep cell for writing, stamped with the pass; a fork's
@@ -932,18 +974,7 @@ impl EntityStore {
     /// visits it is owed, before anything writes it; stamp it with the pass.
     #[inline]
     fn wake_slot(&mut self, slot: usize) {
-        let pass = self.pass;
-        let cell = &mut self.cols.sleep[slot];
-        cell.written = pass;
-        if cell.wake_at == 0 {
-            cell.marks = 0;
-            return;
-        }
-        let owed = cell.owed;
-        *cell = SleepCell {
-            written: pass,
-            ..SleepCell::default()
-        };
+        let owed = self.cols.sleep[slot].wake(self.pass);
         if owed == 0 {
             return;
         }
@@ -1043,10 +1074,19 @@ impl EntityStore {
     /// The entity in `slot`, which `stable_id`'s is, as the store reads it.
     #[inline]
     fn entity_at(&self, stable_id: u64, slot: u32) -> Option<&GameEntity> {
-        match self.view.as_deref() {
-            Some(view) => view.entity(stable_id, stable_id == self.focus.0, slot),
-            None => self.cols.entities[slot as usize].as_deref(),
+        if self.view.is_some() {
+            return self.entity_in_view(stable_id, slot);
         }
+        self.cols.entities[slot as usize].as_deref()
+    }
+
+    /// [`Self::entity_at`] through a shared store or a fork, out of line as
+    /// [`Self::get_in_view`] is.
+    #[cold]
+    #[inline(never)]
+    fn entity_in_view(&self, stable_id: u64, slot: u32) -> Option<&GameEntity> {
+        let view = self.view.as_deref()?;
+        view.entity(stable_id, stable_id == self.focus.0, slot)
     }
 
     /// A fork's write of `stable_id`'s entity, taken as `write` says: the
@@ -1419,17 +1459,29 @@ impl EntityStore {
     }
 
     /// Look up an entity by stable_id (immutable).
+    #[inline]
     pub fn get(&self, stable_id: u64) -> Option<&GameEntity> {
-        if let Some(view) = self.view.as_deref() {
-            let slot = self.slot_in(&view.base.slot_of, stable_id)?;
-            return view.entity(stable_id, stable_id == self.focus.0, slot);
+        if self.view.is_some() {
+            return self.get_in_view(stable_id);
         }
         let slot = self.slot_in(&self.cols.slot_of, stable_id)?;
         self.cols.entities[slot as usize].as_deref()
     }
 
+    /// [`Self::get`] through a shared store or a fork. No live pass reads
+    /// through one, so this stays out of line and `get` small enough to
+    /// inline.
+    #[cold]
+    #[inline(never)]
+    fn get_in_view(&self, stable_id: u64) -> Option<&GameEntity> {
+        let view = self.view.as_deref()?;
+        let slot = self.slot_in(&view.base.slot_of, stable_id)?;
+        view.entity(stable_id, stable_id == self.focus.0, slot)
+    }
+
     /// `stable_id`'s owner, read from the owner column without touching the
     /// entity. Debug builds check it against the entity (the live-read check).
+    #[inline]
     pub(crate) fn owner_of(&self, stable_id: u64) -> Option<InternedId> {
         let slot = self.slot(stable_id)?;
         let owner = self.columns().owners[slot as usize];
@@ -1444,6 +1496,7 @@ impl EntityStore {
     /// `stable_id`'s category, read from the category column without touching
     /// the entity. Debug builds check it against the entity (the live-read
     /// check).
+    #[inline]
     pub(crate) fn category_of(&self, stable_id: u64) -> Option<EntityCategory> {
         let slot = self.slot(stable_id)?;
         let category = self.columns().categories[slot as usize];
@@ -2627,6 +2680,49 @@ impl EntityStore {
         }
     }
 
+    /// [`Self::count_mission_ai_visit_at_slot`], then, at `stage_now`,
+    /// [`Self::tick_native_stage_at_slot`], taking the entity for writing
+    /// once: the same counter step, hand-out note, wake and stage tick.
+    #[inline]
+    pub(crate) fn count_visit_and_tick_stage_at_slot(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+        stage_now: Option<i32>,
+    ) {
+        let idx = slot.index();
+        if self.view.is_none()
+            && self.cols.ids.get(idx).copied() == Some(stable_id)
+            && self.cols.entities[idx].is_some()
+        {
+            // The note comes before the counter step instead of after it:
+            // nothing reads the logs in between.
+            if stage_now.is_some() {
+                self.note_hand_out(stable_id, idx);
+            }
+            let pass = self.pass;
+            let cols = &mut self.cols;
+            cols.sleep[idx].written = pass;
+            let Some(entity) = entity_mut(&mut cols.entities[idx]) else {
+                return;
+            };
+            entity.mission.count_ai_visit();
+            if let Some(now) = stage_now {
+                // `wake_slot` on the entity already taken.
+                let owed = cols.sleep[idx].wake(pass);
+                if owed != 0 {
+                    entity.settle_sleep(owed);
+                }
+                entity.tick_native_stage(now);
+            }
+            return;
+        }
+        self.count_mission_ai_visit_at_slot(slot, stable_id);
+        if let Some(now) = stage_now {
+            self.tick_native_stage_at_slot(slot, stable_id, now);
+        }
+    }
+
     /// Keep a building's relight light at `frame` for the draw
     /// ([`crate::sim::building_art::BuildingArt::capture_tint_sample`]),
     /// unless the kept one is current
@@ -2681,6 +2777,7 @@ impl EntityStore {
     }
 
     /// Check if an entity exists.
+    #[inline]
     pub fn contains(&self, stable_id: u64) -> bool {
         self.slot(stable_id).is_some()
     }
@@ -4745,5 +4842,117 @@ mod tests {
         store.commit_writes(writes);
         assert_eq!(store.get(20).unwrap().mission.ai_counter(), 1);
         assert_eq!(store.turret_anim_frame_at(slot20).frame(), 1);
+    }
+
+    /// A touch log names each handed-out id once until its reader takes it,
+    /// in the order of first hand-outs, and again after the take. Slots that
+    /// compaction moves hide no hand-out: over random hand-outs, inserts and
+    /// removals each take names exactly the ids written since the last.
+    #[test]
+    fn touch_logs_name_each_handed_out_id_once_per_take() {
+        let mut store = store_of(1..=8);
+        store.take_touched(TouchReader::BlockerPlane);
+        store.take_touched(TouchReader::ExpiryListeners);
+        for id in [3, 5, 3, 3, 8, 5, 3] {
+            store.get_mut(id);
+        }
+        assert_eq!(
+            store.take_touched(TouchReader::ExpiryListeners),
+            Touched::Ids(vec![3, 5, 8])
+        );
+        assert_eq!(
+            store.take_touched(TouchReader::BlockerPlane),
+            Touched::Ids(vec![3, 5, 8])
+        );
+        for id in [5, 3, 5] {
+            store.get_mut(id);
+        }
+        assert_eq!(
+            store.take_touched(TouchReader::ExpiryListeners),
+            Touched::Ids(vec![5, 3])
+        );
+
+        let mut store = store_of(1..=300);
+        store.take_touched(TouchReader::ExpiryListeners);
+        let mut written = BTreeSet::new();
+        let mut next_id = 301;
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = |bound: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % bound
+        };
+        for step in 0..6000 {
+            match next(10) {
+                0..=5 => {
+                    let id = 1 + next(next_id - 1);
+                    if store.get_mut(id).is_some() {
+                        written.insert(id);
+                    }
+                }
+                6 | 7 => {
+                    let id = 1 + next(next_id - 1);
+                    if store.remove(id).is_some() {
+                        written.insert(id);
+                    }
+                }
+                8 => {
+                    store.insert(make_entity(next_id));
+                    written.insert(next_id);
+                    next_id += 1;
+                }
+                _ => {
+                    let Touched::Ids(ids) = store.take_touched(TouchReader::ExpiryListeners) else {
+                        panic!("step {step}: a log of ids");
+                    };
+                    let logged: BTreeSet<u64> = ids.iter().copied().collect();
+                    assert_eq!(logged, written, "step {step}");
+                    written.clear();
+                }
+            }
+        }
+    }
+
+    /// One hand-out for a visit's counter step and stage tick leaves the
+    /// store as the two calls did: the entities, owed visits settled, sleep
+    /// cells and their stamps, and the touch logs.
+    #[test]
+    fn counting_a_visit_and_ticking_its_stage_at_once_matches_the_two_calls() {
+        let ids = [2, 3, 5, 8, 34];
+        for stage in [None, Some(7)] {
+            let mut apart = store_of(ids);
+            apart.sleep_until(5, 50, 1);
+            apart.owe_visit(5);
+            apart.owe_visit(5);
+            apart.set_quiet(8);
+            let mut once = apart.clone();
+            for store in [&mut apart, &mut once] {
+                store.take_touched(TouchReader::BlockerPlane);
+                store.take_touched(TouchReader::ExpiryListeners);
+                store.take_looks();
+                store.begin_pass();
+            }
+            let hand_outs = (apart.hand_outs(), once.hand_outs());
+            for id in ids {
+                let slot = apart.get_in_hot_slot(id).unwrap().0;
+                apart.count_mission_ai_visit_at_slot(slot, id);
+                if let Some(now) = stage {
+                    apart.tick_native_stage_at_slot(slot, id, now);
+                }
+                once.count_visit_and_tick_stage_at_slot(slot, id, stage);
+            }
+            assert_eq!(reads(&once, &ids), reads(&apart, &ids), "stage {stage:?}");
+            assert_eq!(save(&once), save(&apart), "stage {stage:?}");
+            for id in ids {
+                assert_eq!(once.written_this_pass(id), apart.written_this_pass(id));
+            }
+            assert_eq!(
+                once.hand_outs() - hand_outs.1,
+                apart.hand_outs() - hand_outs.0,
+                "stage {stage:?}"
+            );
+            assert_eq!(logged(&mut once), logged(&mut apart), "stage {stage:?}");
+        }
     }
 }
