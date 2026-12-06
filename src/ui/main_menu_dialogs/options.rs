@@ -699,7 +699,7 @@ impl HdLook {
 /// The Right-Drag Scroll list: retail's `[Options] ScrollMethod=`, which
 /// gamemd reads, saves and obeys but shows nowhere. Glide (0) is the stock
 /// pan; Drag (1) and Drag Inverted (2) move the view by the pointer's travel
-/// and put the pointer back on the press point (`app::input::camera`).
+/// and put the pointer back after each move (`app::input::camera`).
 /// Presentation only: the camera never enters the simulation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum RightDragScroll {

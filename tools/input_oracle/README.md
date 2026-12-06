@@ -131,13 +131,17 @@ stationary edge tests are asymmetric: X compares against `width - 1`; Y compares
 against `height`. Method 0 uses original double `1.0` at `0x007E1718`; methods
 1/2 use double `12.0` at `0x007ED8D8`, warp to the anchor and, for method 2,
 reverse signs. VERA's Right-Drag Scroll list runs them as Drag and Drag,
-Inverted: each pass moves by the pointer's travel since VERA last put it back
-on the anchor. Deliberately, VERA's Drag skips the border substitutions and
-edge boost, which gamemd applies before every method's scale: with the pointer
-put back each step, an anchor on the left or top edge pixel would scroll 60
+Inverted: each pass moves by the pointer's travel since VERA last put it back,
+on the anchor's whole pixel kept ten pixels inside the window. VERA's Drag
+differs deliberately in two ways. It skips the border substitutions and edge
+boost, which gamemd applies before every method's scale: with the pointer put
+back each step, an anchor on the left, top or right edge pixel would scroll 60
 pixels a step with the hand still (`method1_edge`), and one pixel toward a
-near border would move 60 (`travel_m1_left_near9_out`). The test checks that
-those four rows are exactly the stock rules under the Drag scale.
+near border would move 60 (`travel_m1_left_near9_out`). And it keeps the part
+pixel between passes where gamemd cuts each step, so a product that is a whole
+pixel moves in full instead of one short. The test checks the model of
+gamemd's step against all 36 rows, and VERA's pass from rest against that
+model except the 4 border rows and the 8 `travel_*` rows the chop lands short.
 
 A release whose threshold was crossed skips the cancel/deselect callback;
 an ordinary captured right-click release reaches it. Both run the original

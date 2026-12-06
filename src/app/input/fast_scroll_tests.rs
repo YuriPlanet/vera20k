@@ -1,8 +1,5 @@
 //! Original-executable observations, never regenerated from the Rust port.
-use super::{
-    RightDragPoll, TacticalMouseState, right_drag_displacement, right_drag_pan_step,
-    right_drag_travel_step,
-};
+use super::{RightDragPoll, TacticalMouseState, right_drag_displacement, right_drag_pan_step};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -120,15 +117,16 @@ fn stock_right_drag_matches_original_executable() {
 /// Right-Drag Scroll's Drag methods are `ScrollMethod` 1 and 2. Each row is
 /// one step of a drag the original puts the pointer back on the anchor after
 /// every step that moves, so the pointer's offset is its travel since the last
-/// put-back: VERA's travel step must move the same distance, and VERA must put
-/// the pointer back whenever it travelled, onto the anchor. A put-back VERA
-/// skips because the pointer has not left the anchor moves nothing. Where
-/// gamemd's border rules change the travel, its step must be exactly theirs
-/// under the Drag scale: VERA's one deliberate difference, which it skips.
+/// put-back. The model of gamemd's step (the stock border rules, then
+/// [`original_drag_axis`]) must give every row, and gamemd must put the
+/// pointer back whenever it travelled, onto the anchor. VERA's pass from rest
+/// moves the travel at the exact ratio, which is gamemd's step but for its
+/// deliberate differences: the border rows, and the rows gamemd's chopped
+/// reciprocal lands one pixel short.
 #[test]
 fn drag_methods_match_original_executable() {
     let cases: Vec<DragCase> = serde_json::from_value(vectors()["cases"].clone()).unwrap();
-    let (mut checked, mut border_rows) = (0, 0);
+    let (mut checked, mut border_rows, mut short_rows) = (0, 0, 0);
     for case in cases {
         if !matches!(case.scroll_method, 1 | 2) {
             continue;
@@ -150,27 +148,57 @@ fn drag_methods_match_original_executable() {
             (case.cursor[1] - case.anchor[1]) as i32,
         );
         let inverted = case.scroll_method == 2;
+        let sign = if inverted { -1 } else { 1 };
+        // gamemd's step: the stock border rules, then the method's scale.
         let border = right_drag_displacement(
             mouse.right_anchor,
             travel,
             case.viewport[0],
             case.viewport[1],
         );
-        let motion = if poll != RightDragPoll::Pan {
-            (0.0, 0.0)
-        } else if border == travel {
-            right_drag_travel_step(inverted, travel, case.scroll_rate)
+        let motion = if poll == RightDragPoll::Pan {
+            [
+                original_drag_axis(sign * border.0, case.scroll_rate),
+                original_drag_axis(sign * border.1, case.scroll_rate),
+            ]
         } else {
-            border_rows += 1;
-            right_drag_travel_step(inverted, border, case.scroll_rate)
+            [0, 0]
         };
         let expected = &case.expected;
-        assert_eq!(
-            motion,
-            (expected.motion[0] as f32, expected.motion[1] as f32),
-            "{}",
-            case.name
-        );
+        assert_eq!(motion, expected.motion, "{}", case.name);
+        if poll == RightDragPoll::Pan {
+            // VERA's pass from rest: the travel alone, at the exact ratio.
+            let mut vera = TacticalMouseState::default();
+            vera.add_drag_travel(
+                (travel.0 as f32, travel.1 as f32),
+                1.0,
+                inverted,
+                case.scroll_rate,
+            );
+            let (x, y) = vera.take_drag_movement();
+            let vera = [x as i32, y as i32];
+            let divisor = case.scroll_rate as i32 + 1;
+            let exact = [travel.0, travel.1].map(|axis| sign * axis * 12 / divisor);
+            assert_eq!(vera, exact, "{}", case.name);
+            if border != travel {
+                border_rows += 1;
+            } else if vera != motion {
+                // gamemd's chopped reciprocal: one pixel short of a product
+                // that is a whole pixel.
+                short_rows += 1;
+                for (axis, (vera, motion)) in [travel.0, travel.1]
+                    .into_iter()
+                    .zip(vera.into_iter().zip(motion))
+                {
+                    assert!(
+                        vera == motion
+                            || (axis * 12 % divisor == 0 && vera == motion + motion.signum()),
+                        "{}",
+                        case.name
+                    );
+                }
+            }
+        }
         assert_eq!(
             mouse.right_threshold_crossed, expected.crossed,
             "{}",
@@ -186,7 +214,7 @@ fn drag_methods_match_original_executable() {
             );
             assert_ne!(
                 motion,
-                (0.0, 0.0),
+                [0, 0],
                 "{}: gamemd warps after a moving step",
                 case.name
             );
@@ -201,8 +229,22 @@ fn drag_methods_match_original_executable() {
         checked += 1;
     }
     // The 18 characterization rows and 18 `travel_*` rows; the border rows
-    // are `method{1,2}_edge` and `travel_m{1,2}_left_near9_out`.
-    assert_eq!((checked, border_rows), (36, 4));
+    // are `method{1,2}_edge` and `travel_m{1,2}_left_near9_out`, and the short
+    // rows the `travel_*` rows whose product is a whole multiple of 5 or 7.
+    assert_eq!((checked, border_rows, short_rows), (36, 4, 8));
+}
+
+/// Methods 1 and 2's reciprocal/product/ftol (`0x006936DD..0x00693703`,
+/// `0x00693642..0x00693668`): 12/(rate+1), chopped at PC53 as method 0's
+/// 1/(rate+1) is. 12/d is exact for d=1,2,3,4,6 and strictly below exact for
+/// d=5,7, so a nonzero exact multiple of 5 or 7 truncates one pixel short. Any
+/// other product stays far inside its integer interval. VERA's Drag keeps the
+/// part pixel instead (`TacticalMouseState::add_drag_travel`).
+fn original_drag_axis(displacement: i32, scroll_rate: u32) -> i32 {
+    let divisor = i64::from(scroll_rate) + 1;
+    let product = i64::from(displacement) * 12;
+    let short = product != 0 && product % divisor == 0 && matches!(divisor, 5 | 7);
+    (product / divisor - i64::from(short) * product.signum()) as i32
 }
 
 #[test]

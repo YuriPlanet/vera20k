@@ -564,8 +564,9 @@ impl MatchInputState {
         }
     }
 
-    /// The pointer was moved to `window` (window pixels), which shows the
-    /// frame point `cursor`: the next window event measures from there.
+    /// The OS pointer was moved to `window` (window pixels) and the drawn
+    /// cursor goes to the frame point `cursor`, which may lie a few pixels
+    /// off it: the next window event measures from `window`.
     pub(crate) fn pointer_put_back(&mut self, cursor: (f32, f32), window: (f32, f32)) {
         (self.cursor_x, self.cursor_y) = cursor;
         self.last_cursor_window = Some(window);

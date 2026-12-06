@@ -1562,6 +1562,9 @@ fn probe_right_drag_pans(state: &mut AppState) -> bool {
     state.match_state.input.cursor_x = 200.0;
     state.match_state.input.cursor_y = 200.0;
     handle_cursor_moved_in_game(state);
+    // The probe moves the drawn cursor alone. A press with no OS pointer
+    // under it pans the stock way, whatever Right-Drag Scroll says.
+    state.match_state.input.reset_window_cursor_motion();
     handle_mouse_input(state, MouseButton::Right, ElementState::Pressed);
     state.match_state.input.cursor_x = 280.0;
     handle_cursor_moved_in_game(state);
