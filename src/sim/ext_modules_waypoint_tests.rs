@@ -193,3 +193,28 @@ fn the_waypoint_property_reads_the_index() {
         crate::map::waypoints::WAYPOINT_SLOT_COUNT
     );
 }
+
+/// The index keeps the lowest waypoint of a cell, never answers the empty
+/// cell (0, 0), and installing a new table replaces it.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn the_waypoint_index_follows_the_installed_table() {
+    use crate::map::waypoints::Waypoint;
+    let Some(scene) = scenario_with_computer() else {
+        return;
+    };
+    let mut session = scene.sim().session.clone();
+    let table = |entries: &[(u32, u16, u16)]| {
+        entries
+            .iter()
+            .map(|&(index, rx, ry)| (index, Waypoint { index, rx, ry }))
+            .collect::<std::collections::HashMap<_, _>>()
+    };
+    session.install_waypoints(&table(&[(5, 40, 41), (3, 40, 41), (9, 0, 0), (7, 12, 13)]));
+    assert_eq!(session.waypoint_at((40, 41)), Some(3));
+    assert_eq!(session.waypoint_at((12, 13)), Some(7));
+    assert_eq!(session.waypoint_at((0, 0)), None);
+    session.install_waypoints(&table(&[(2, 12, 13)]));
+    assert_eq!(session.waypoint_at((40, 41)), None);
+    assert_eq!(session.waypoint_at((12, 13)), Some(2));
+}
