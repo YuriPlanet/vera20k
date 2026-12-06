@@ -31,9 +31,17 @@ pub(crate) fn requested() -> bool {
     })
 }
 
-/// Whether this process was launched for a dashboard.
+/// Whether this process was launched for a dashboard. Only a dashboard build
+/// has the server that can release the hold, so another build never takes one.
 fn dashboard_launch() -> bool {
-    std::env::var_os(crate::app::telemetry_server::ENV_ADDR).is_some()
+    #[cfg(feature = "telemetry-dashboard")]
+    {
+        std::env::var_os(crate::app::telemetry_server::ENV_ADDR).is_some()
+    }
+    #[cfg(not(feature = "telemetry-dashboard"))]
+    {
+        false
+    }
 }
 
 /// The launch's answer: the explicit switch when it is one, else a dashboard
