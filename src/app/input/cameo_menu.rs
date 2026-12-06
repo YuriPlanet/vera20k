@@ -12,6 +12,10 @@
 //! and cancel ABANDON_ALL. The factory's own `[General]
 //! MaximumQueuedObjects=` and build-limit checks still decide every copy.
 
+// Its callers are the touch HUD and the original sidebar's touch controls,
+// both Android's; the menu's rules stay testable everywhere.
+#![cfg_attr(not(target_os = "android"), allow(dead_code))]
+
 use crate::app::input::{build_repeat, commands, dispatch, sidebar_eva};
 use crate::app::state::AppState;
 use crate::app::ui_sound::{UiSound, UiSounds};
@@ -43,12 +47,14 @@ pub(crate) const ACTIONS: [CameoMenuAction; 6] = [
 
 /// Whether the menu offers `action` for a type of `category`: a structure
 /// strip builds one at a time, so more than one and endless are the mobile
-/// strips' (ships too, which Ctrl + left click does not repeat).
-pub(crate) fn offers(category: ProductionCategory, action: CameoMenuAction) -> bool {
+/// strips' (ships too, which Ctrl + left click does not repeat), and only with
+/// the player's `[VERA] ShiftQueue=` on (`batch`), like Shift-click's batch
+/// and Ctrl-click's endless build.
+pub(crate) fn offers(category: ProductionCategory, action: CameoMenuAction, batch: bool) -> bool {
     let mobile = build_repeat::repeats(category) || category == ProductionCategory::Ship;
     match action {
-        CameoMenuAction::Build(n) if n > 1 => mobile,
-        CameoMenuAction::Endless => mobile,
+        CameoMenuAction::Build(n) if n > 1 => batch && mobile,
+        CameoMenuAction::Endless => batch && mobile,
         _ => true,
     }
 }
@@ -66,7 +72,9 @@ pub(crate) fn apply(state: &mut AppState, type_id: &str, action: CameoMenuAction
     let Some(category) = category(state, type_id) else {
         return;
     };
-    if !offers(category, action) {
+    if !offers(category, action, state.settings.shift_queue())
+        || crate::app::input::campaign_input::is_locked(&state.match_state)
+    {
         return;
     }
     match action {
@@ -238,14 +246,28 @@ mod tests {
     #[test]
     fn structures_get_one_at_a_time_and_no_endless_build() {
         for action in ACTIONS {
-            assert!(offers(ProductionCategory::Infantry, action), "{action:?}");
+            assert!(
+                offers(ProductionCategory::Infantry, action, true),
+                "{action:?}"
+            );
         }
         let building = ProductionCategory::Building;
-        assert!(offers(building, CameoMenuAction::Build(1)));
-        assert!(offers(building, CameoMenuAction::Hold));
-        assert!(offers(building, CameoMenuAction::Cancel));
-        assert!(!offers(building, CameoMenuAction::Build(5)));
-        assert!(!offers(building, CameoMenuAction::Endless));
+        assert!(offers(building, CameoMenuAction::Build(1), true));
+        assert!(offers(building, CameoMenuAction::Hold, true));
+        assert!(offers(building, CameoMenuAction::Cancel, true));
+        assert!(!offers(building, CameoMenuAction::Build(5), true));
+        assert!(!offers(building, CameoMenuAction::Endless, true));
+    }
+
+    #[test]
+    fn batches_and_endless_build_need_the_shift_queue_option() {
+        let infantry = ProductionCategory::Infantry;
+        assert!(offers(infantry, CameoMenuAction::Build(1), false));
+        assert!(offers(infantry, CameoMenuAction::Hold, false));
+        assert!(offers(infantry, CameoMenuAction::Cancel, false));
+        assert!(!offers(infantry, CameoMenuAction::Build(5), false));
+        assert!(!offers(infantry, CameoMenuAction::Build(10), false));
+        assert!(!offers(infantry, CameoMenuAction::Endless, false));
     }
 }
 

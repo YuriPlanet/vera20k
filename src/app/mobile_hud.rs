@@ -1350,11 +1350,12 @@ fn snapshot(state: &mut AppState) -> Value {
                 &match_state.sim_runtime,
             )
             .and_then(|rules| rules.object(&id))
-                .map(crate::sim::production::category_for_object)
-                .is_some_and(|category| crate::app::input::cameo_menu::offers(
-                    category,
-                    crate::app::input::cameo_menu::CameoMenuAction::Endless
-                ))
+            .map(crate::sim::production::category_for_object)
+            .is_some_and(|category| crate::app::input::cameo_menu::offers(
+                category,
+                crate::app::input::cameo_menu::CameoMenuAction::Endless,
+                state.settings.shift_queue(),
+            ))
         );
     }
     out["items"] = Value::Array(items);

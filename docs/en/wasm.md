@@ -397,7 +397,7 @@ in place of the sidebar and the command bar. The engine offers four calls:
   Vehicle), `items` (every buildable entry of all four strips: `tab`, `id`,
   `name`, `cost`, `progress` 0 to 1, `ready`, `hold`, `building`, `queued`,
   `enabled`, `endless` (it builds endlessly), `many` (it may build more
-  than one at a time)), `supers` (`section`, `name`, `ready`,
+  than one at a time: a mobile strip, with `[VERA] ShiftQueue=` on)), `supers` (`section`, `name`, `ready`,
   `progress`, `online`, `armed`), `selection` (`id`, `name`,
   `count` per type), `groups` (the sizes of teams 1 to 5),
   `attackMove`, `forceFire`, `orderLock` (`attackMove`, `forceFire` or null),

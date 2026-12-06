@@ -1063,6 +1063,8 @@ impl MatchInputState {
         // when the drag is torn down would deliver its release into the screen
         // that replaced it.
         self.touch_mapper.reset();
+        #[cfg(target_os = "android")]
+        self.touch_sidebar.reset();
     }
 
     /// Follow the pause across window events. While paused (Esc menu, shared
