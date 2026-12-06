@@ -1,6 +1,7 @@
 //! Unit tests for fresh Scenario bootstrap: start gathering and assignment,
 //! the stock-offline prefix plan, launch House population and alliances,
-//! starting objects, and the bootstrap RNG handoff.
+//! starting objects, the bootstrap RNG handoff, and the online seats'
+//! senders (each seat's MCV deploy).
 
 use super::*;
 
@@ -1549,9 +1550,11 @@ fn quick_coop_starts_seat_humans_first_and_ignore_preset_ai_starts() {
     );
 }
 
-/// Online play: every seated player can deploy their own MCV, whatever their
-/// lobby place, colour order or shared start, through both the deploy key's
-/// DEPLOY record and the self-click Unload record, and every peer agrees.
+/// Online play: seated players deploy their own MCVs through the deploy key's
+/// DEPLOY record and the self-click Unload record, and every peer agrees,
+/// when colour order moves senders off lobby places, when an observer's
+/// House comes before a player's, and for the second player on a shared
+/// start. Each seat runs the checks its client's producer runs.
 mod online_mcv_deploy {
     use super::*;
     use crate::rules::ini_parser::IniFile;
@@ -1700,35 +1703,58 @@ mod online_mcv_deploy {
                 .find(|(name, _)| *name == owner_name)
                 .unwrap_or_else(|| panic!("{owner_name} has no MCV"));
             let who = format!("{} ({owner_name}) {producer:?}", seats[deployer].name);
-            let mcv_owner = sim.entities().get(mcv).unwrap().owner();
-            assert!(
-                control.can_order_from(mcv_owner, owner),
-                "{who}: can_order_from"
-            );
-            assert!(
-                sim.local_techno_controllable_with(&control, mcv, &rules)
-                    || sim.local_techno_is_active_with(&control, mcv, &rules),
-                "{who}: controllable"
-            );
             assert!(
                 sim.can_deploy_slash_unload(mcv, &rules),
                 "{who}: CanDeploySlashUnload"
             );
-            assert!(
-                !sim.unit_self_deploy_site_refused(mcv, &rules, None),
-                "{who}: self-click NoDeploy"
-            );
-            assert!(
-                sim.can_issue_local_command(&Command::DeployMcv { entity_id: mcv }, &rules),
-                "{who}: can_issue_local_command"
-            );
             let record = match producer {
-                Producer::DeployKey => sim.encode_deploy_record(owner, mcv),
-                Producer::SelfClick => {
-                    sim.encode_megamission_record(owner, &Command::DeployMcv { entity_id: mcv })
+                // The deploy key's walk (`deploy_key_commands`): controllable
+                // or active, then the encoded DEPLOY record's admission.
+                Producer::DeployKey => {
+                    assert!(
+                        sim.local_techno_controllable_with(&control, mcv, &rules)
+                            || sim.local_techno_is_active_with(&control, mcv, &rules),
+                        "{who}: controllable"
+                    );
+                    let record = sim
+                        .encode_deploy_record(owner, mcv)
+                        .unwrap_or_else(|| panic!("{who}: no record"));
+                    assert!(
+                        sim.can_issue_local_command(
+                            &Command::SynchronizedRecord {
+                                record: record.clone()
+                            },
+                            &rules
+                        ),
+                        "{who}: can_issue_local_command"
+                    );
+                    record
                 }
-            }
-            .unwrap_or_else(|| panic!("{who}: no record"));
+                // Self-click (`self_action`): owned actor and a clear site,
+                // then the order's admission before it is encoded.
+                Producer::SelfClick => {
+                    let mcv_owner = sim.entities().get(mcv).unwrap().owner();
+                    assert!(
+                        control.can_order_from(mcv_owner, owner),
+                        "{who}: can_order_from"
+                    );
+                    assert!(
+                        !sim.unit_self_deploy_site_refused(
+                            mcv,
+                            &rules,
+                            Some(rules.overlay_registry())
+                        ),
+                        "{who}: self-click NoDeploy"
+                    );
+                    let order = Command::DeployMcv { entity_id: mcv };
+                    assert!(
+                        sim.can_issue_local_command(&order, &rules),
+                        "{who}: can_issue_local_command"
+                    );
+                    sim.encode_megamission_record(owner, &order)
+                        .unwrap_or_else(|| panic!("{who}: no record"))
+                }
+            };
             records.push(record);
             expected.push(owner_name);
         }
@@ -1760,7 +1786,7 @@ mod online_mcv_deploy {
                 let step = runtime
                     .advance_frame(&[], 33, TickLane::Ordinary, &mut FrameEffects::empty())
                     .unwrap();
-                assert!(step.tick.frame_committed);
+                assert!(step.tick.frame_committed && step.tick.state_hash.is_some());
                 hashes.push(step.tick.state_hash);
             }
             assert!(
@@ -1810,9 +1836,15 @@ mod online_mcv_deploy {
     }
 
     /// Control: the harness must refuse a seat's deploy of another seat's
-    /// MCV, so the passing runs below prove admission, not a no-op check.
+    /// MCV through either record, so the passing runs below prove
+    /// admission, not a no-op check.
     #[test]
     fn a_seat_cannot_deploy_another_seats_mcv() {
+        foreign_deploy_is_refused(Producer::DeployKey);
+        foreign_deploy_is_refused(Producer::SelfClick);
+    }
+
+    fn foreign_deploy_is_refused(producer: Producer) {
         let seats = four_reversed_colours();
         let (mut host, mcvs) = perspective(0, &seats);
         let sim = &host.simulation;
@@ -1827,7 +1859,13 @@ mod online_mcv_deploy {
             .collect();
         assert_eq!(&houses[..4], ["Fourth", "Third", "Guest", "Host"]);
         let &(_, foreign) = mcvs.iter().find(|(name, _)| *name != owner_name).unwrap();
-        let record = sim.encode_deploy_record(owner, foreign).unwrap();
+        let record = match producer {
+            Producer::DeployKey => sim.encode_deploy_record(owner, foreign),
+            Producer::SelfClick => {
+                sim.encode_megamission_record(owner, &Command::DeployMcv { entity_id: foreign })
+            }
+        }
+        .unwrap();
         assert_eq!(record.house_id(), 3, "Host sends as House 3");
         assert!(host.simulation.admit_native_command_record(record));
         for _ in 0..300 {
@@ -1836,7 +1874,7 @@ mod online_mcv_deploy {
             host.advance_frame(&[], 33, TickLane::Ordinary, &mut FrameEffects::empty())
                 .unwrap();
         }
-        assert!(yards_of(&host.simulation).is_empty());
+        assert!(yards_of(&host.simulation).is_empty(), "{producer:?}");
     }
 
     #[test]
@@ -1851,10 +1889,12 @@ mod online_mcv_deploy {
 
     #[test]
     fn seats_after_an_observer_deploy_their_mcvs() {
+        // The observer's colour (8) sorts before Host's extra colour 9, so
+        // Host's House and sender come after the observer's.
         let seats = [
             Seat {
                 name: "Host",
-                color: 3,
+                color: 9,
                 start: None,
                 observer: false,
             },
@@ -1877,6 +1917,11 @@ mod online_mcv_deploy {
                 observer: false,
             },
         ];
+        let (host, _) = perspective(0, &seats);
+        let sim = &host.simulation;
+        let index = |name| sim.houses.index_of(sim.interner.get(name).unwrap());
+        assert_eq!(index("Watcher"), Some(2));
+        assert_eq!(index("Host"), Some(3));
         run(&seats, &[0, 2, 3], Producer::DeployKey);
         run(&seats, &[0, 2, 3], Producer::SelfClick);
     }
@@ -1892,20 +1937,20 @@ mod online_mcv_deploy {
             },
             Seat {
                 name: "Guest",
-                color: 1,
+                color: 2,
                 start: Some(1),
                 observer: false,
             },
             Seat {
                 name: "Mate",
-                color: 2,
+                color: 1,
                 start: Some(0),
                 observer: false,
             },
         ];
-        // Mate shares Host's House: no House of its own, and its orders go
-        // out under its own sender (2), which only the shared-House table
-        // maps to Host's House (0).
+        // Senders follow colour: Host 0, Mate 1, Guest 2. Mate shares Host's
+        // House (0) and has none of its own; Guest, who shares nothing, has
+        // House 1 but sends as 2. Only the shared-House table maps them.
         let (mate, mcvs) = perspective(2, &seats);
         let sim = &mate.simulation;
         assert!(
@@ -1918,7 +1963,14 @@ mod online_mcv_deploy {
         assert_eq!(sim.interner.resolve(owner), "Host");
         assert_eq!(sim.houses.index_of(owner), Some(0));
         let record = sim.encode_deploy_record(owner, mcvs[0].1).unwrap();
-        assert_eq!(record.house_id(), 2, "Mate sends as its own source");
+        assert_eq!(record.house_id(), 1, "Mate sends as its own source");
+        let (guest, mcvs) = perspective(1, &seats);
+        let sim = &guest.simulation;
+        let owner = sim.control_projection().local_command_house().unwrap();
+        assert_eq!(sim.interner.resolve(owner), "Guest");
+        assert_eq!(sim.houses.index_of(owner), Some(1));
+        let record = sim.encode_deploy_record(owner, mcvs[1].1).unwrap();
+        assert_eq!(record.house_id(), 2, "Guest sends as its own source");
         // Mate and Guest deploy.
         run(&seats, &[2, 1], Producer::DeployKey);
         run(&seats, &[2, 1], Producer::SelfClick);
