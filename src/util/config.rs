@@ -363,12 +363,27 @@ impl GameConfig {
                     Err(err) => return Err(err).context(ConfigFileError::read(&path)),
                 }
             }
-            let root = retail_asset_root_from_executable(executable)?;
-            log::info!(
-                "No {}; using retail executable directory: {}",
-                CONFIG_FILE_NAME,
-                root.display()
-            );
+            // Android: the executable is the system's app_process, whose
+            // folder an app may not read (a fresh install's card said "access
+            // denied"). Without an imported game, name a folder in the app's
+            // own data folder, outside the settings, so the card says the game
+            // files are missing. An import writes config.toml.
+            #[cfg(target_os = "android")]
+            let root = {
+                let root = default_settings_dir()?.join("ra2");
+                log::info!("No {}; using the app's data folder: {}", CONFIG_FILE_NAME, root.display());
+                root
+            };
+            #[cfg(not(target_os = "android"))]
+            let root = {
+                let root = retail_asset_root_from_executable(executable)?;
+                log::info!(
+                    "No {}; using retail executable directory: {}",
+                    CONFIG_FILE_NAME,
+                    root.display()
+                );
+                root
+            };
             Self::from_retail_asset_root(root)?
         };
         config.apply_ra2_launch();
