@@ -994,6 +994,7 @@ impl App {
             &state.renderer,
             &mut state.diag,
             &mut state.match_state,
+            &state.frontend.screen,
             crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
                 &state.frontend.screen,
@@ -1409,6 +1410,10 @@ impl App {
         // either advances this frame or it does not.
         #[cfg(feature = "telemetry-dashboard")]
         crate::app::telemetry_capture::service_match_pause(state);
+        // A dashboard's "end match" leaves through the same Abort outcome the
+        // game's own box confirms to.
+        #[cfg(feature = "telemetry-dashboard")]
+        crate::app::telemetry_capture::service_match_end(state);
         if let Some(session) = hidden_run.as_deref_mut() {
             session.drive_before_render(state)?;
         }
@@ -3351,6 +3356,7 @@ impl App {
             &state.renderer,
             &mut state.diag,
             &mut state.match_state,
+            &state.frontend.screen,
             crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
                 &state.frontend.screen,

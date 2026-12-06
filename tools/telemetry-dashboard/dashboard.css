@@ -796,6 +796,17 @@
     border-style: dashed;
     background: rgba(150, 95, 20, 0.22);
   }
+  /* End match: the one button that destroys the thing being watched, so its
+     armed step is the loudest state on the bar and it never looks like the
+     others. */
+  .screen-end.armed {
+    color: #ffd9d9;
+    border-color: rgba(255, 110, 110, 0.75);
+    background: rgba(190, 40, 40, 0.34);
+  }
+  .screen-end:disabled {
+    opacity: 0.45;
+  }
   .screen-stage {
     position: relative;
     flex: 1;

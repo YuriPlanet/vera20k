@@ -671,6 +671,11 @@ pub struct SessionContext {
     /// game's own menu, a debug pause or a network hold. The console couples
     /// its recording to this, so a frozen picture is never filmed.
     pub world_paused: bool,
+    /// The match is the screen: the in-game screen, not merely a started
+    /// session. False on the score page and in the shell, which the retained
+    /// runtime outlives. The console shows its end button only while this is
+    /// true and closes its recording when it turns false.
+    pub live: bool,
 }
 
 /// One dashboard sample: the whole wire payload per snapshot.

@@ -470,6 +470,8 @@ fn main() -> Result<(), String> {
                 paused: false,
                 // Its own world always advances.
                 world_paused: false,
+                // The demo server owns no loadable match either.
+                live: false,
             });
             snapshot.profile = runtime.simulation.frame_profile().report();
             // A client that attached since the last publish needs the elevation
