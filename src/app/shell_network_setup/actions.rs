@@ -614,6 +614,10 @@ fn toggle(
             let rules = &mut options.host_rules;
             rules.building_production_queue = !rules.building_production_queue;
         }
+        FIX_ORIGINAL_BUGS => {
+            let rules = &mut options.host_rules;
+            rules.fix_original_bugs = !rules.fix_original_bugs;
+        }
         _ => anyhow::bail!("unknown setup checkbox"),
     }
     match_state.session.set_network_options(options)?;

@@ -490,6 +490,7 @@ impl App {
         };
         personal_rules.set_terrain_deformation(options_profile.terrain_deformation());
         personal_rules.set_superweapon_limit(i32::from(options_profile.superweapon_limit()));
+        personal_rules.set_fix_original_bugs(options_profile.fix_original_bugs());
         personal_rules.set_building_production_queue(options_profile.building_production_queue());
         personal_rules.set_original_ai(options_profile.original_ai());
         personal_rules.set_wasm_budget(options_profile.wasm_budget());

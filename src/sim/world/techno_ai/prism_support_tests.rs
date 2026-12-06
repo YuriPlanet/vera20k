@@ -1070,3 +1070,32 @@ fn npatch_prism_modifier_stays_stable_across_keyless_general_passes() {
     )));
     assert_eq!(never_named, 100);
 }
+
+/// VERA's Fix Original Gameplay Bugs (`[General] FixOriginalBugs=yes`, which
+/// the Game Options box composes into the scenario root) plays NPATCH's
+/// retained modifier without NPatch: retail's `PrismSupportModifier=150%`
+/// stays 150 through a mode and a map whose `[General]` omit the key, where
+/// the original compounds it by 100 per pass (the "150 times" towers).
+#[test]
+fn fix_original_bugs_keeps_the_prism_modifier_across_keyless_general_passes() {
+    let modifier = |fix: bool| {
+        let mut layers = RulesLayerStack::new(IniFile::from_str(&format!(
+            "[General]\nPrismSupportModifier=150%\nFixOriginalBugs={}\n",
+            if fix { "yes" } else { "no" }
+        )));
+        layers.push(
+            RulesLayerKind::GameMode,
+            IniFile::from_str("[General]\nName=Mode without a prism override\n"),
+        );
+        layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str("[General]\nDefaultMirageDisguises=TREE01\n"),
+        );
+        let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+        assert!(!rules.npatch_fixes() && !rules.ares());
+        assert_eq!(rules.fixes_original_bugs(), fix);
+        rules.prism_support_modifier()
+    };
+    assert_eq!(modifier(false), 1_500_000, "two keyless passes compound it");
+    assert_eq!(modifier(true), 150);
+}

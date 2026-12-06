@@ -808,6 +808,12 @@ impl NativeRulesProcessOwner {
         self.sources.personal_rules.set_original_ai(on);
     }
 
+    /// The skirmish Game Options' Fix Original Gameplay Bugs box, read by the
+    /// next scenario.
+    pub fn set_fix_original_bugs(&mut self, on: bool) {
+        self.sources.personal_rules.set_fix_original_bugs(on);
+    }
+
     /// The root every scenario's Rules start from: the selected root with the
     /// Options switches applied, and for a root the selected mod supplies
     /// VERA AI's default (`rules::vera_ai::mod_scenario_root`).

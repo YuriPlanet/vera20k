@@ -637,7 +637,7 @@ impl Simulation {
                         target,
                         stored,
                         rules.ares_form(),
-                        rules.npatch_fixes(),
+                        rules.keeps_interrupted_burst(),
                     );
                 }
             }

@@ -432,7 +432,7 @@ impl Simulation {
                                 requested,
                                 stored,
                                 rules.ares_form(),
-                                rules.npatch_fixes(),
+                                rules.keeps_interrupted_burst(),
                             )
                         {
                             assign_target_fire_teardown(&self.substrate.occupancy, &mut self.substrate.entities, &self.interner, &self.terrain_objects, &self.house_alliances, self.map.resolved_terrain.as_ref(), self.map.overlay_grid.as_ref(), self.session.binary_frame(), firer, rules, registry);

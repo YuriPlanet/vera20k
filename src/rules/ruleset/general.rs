@@ -1380,6 +1380,14 @@ pub struct GeneralRules {
     /// option sets it through the scenario root (`PersonalRules`), and that
     /// must not switch the rest of Phobos on.
     pub building_production_queue: bool,
+    /// VERA: `[General] FixOriginalBugs=` (default false). The original
+    /// engine's gameplay bugs that VERA has ported fixes for play fixed:
+    /// the keyless `PrismSupportModifier=` re-read, the 32-bit distance
+    /// overflow, the free reload of a cancelled burst and the archive of a
+    /// building being sold ([docs/en/original-bug-fixes.md]). VERA's Fix
+    /// Original Gameplay Bugs option sets it through the scenario root
+    /// (`PersonalRules`), with the rules data fixes beside it.
+    pub fix_original_bugs: bool,
     /// VERA improvement: `[General] CollapseIsolatedFences=` (default true).
     /// Post-destruction wall cleanup auto-collapses newly isolated crushable
     /// walls/fences (`Wall=yes, Crushable=yes`) when their last neighbor is
@@ -2358,6 +2366,7 @@ impl Default for GeneralRules {
             slave_miner_kick_frame_delay: 0x7FFF_FFFF,
             maximum_queued_objects: 5,
             building_production_queue: false,
+            fix_original_bugs: false,
             collapse_isolated_fences: true,
             collapse_detached_bridges: true,
             pause_uncaptured_tech_anims: true,
@@ -3496,6 +3505,7 @@ impl GeneralRules {
             slave_miner_kick_frame_delay: general.read_int("SlaveMinerKickFrameDelay", 0x7FFF_FFFF),
             maximum_queued_objects: general.read_int("MaximumQueuedObjects", 5),
             building_production_queue: general.read_bool("BuildingProductionQueue", false),
+            fix_original_bugs: general.read_bool("FixOriginalBugs", false),
             collapse_isolated_fences: general.read_bool("CollapseIsolatedFences", true),
             collapse_detached_bridges: general.read_bool("CollapseDetachedBridges", true),
             pause_uncaptured_tech_anims: general.read_bool("PauseUncapturedTechAnims", true),

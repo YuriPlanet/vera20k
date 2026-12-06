@@ -1,0 +1,58 @@
+# Fix Original Gameplay Bugs
+
+VERA plays the original game's bugs as the original does. **Fix Original Gameplay Bugs** fixes
+the ones listed below, in Yuri's Revenge and in [RA2 Mode](ra2-mode.md) alike. It is off by
+default. On the skirmish screen, press **Game Options** and tick **Fix Original Gameplay Bugs**;
+`[VERA] FixOriginalBugs=` in VERA.INI keeps it, and every later game plays it. A LAN or online
+room plays its host's box, on the second page of the room's Game Options, and every player's game
+must agree on it: the network rules digest covers it. A launcher's network match plays each
+player's own box, which the launcher compares. A save keeps the rules it was started with, the
+switch included, and a replay records it. Quick Match and co-op campaigns play the original game,
+without it.
+
+The box sets `[General] FixOriginalBugs=yes` in the scenario's rules, which the engine fixes read,
+and corrects the rules data below in the same place. A map or mode that sets
+`[General] FixOriginalBugs=` itself decides the engine fixes, as for any `[General]` key; the data
+fixes follow the box alone. A data fix applies only where the rules still hold the retail value,
+so a mod that changed one of these keys keeps its own value.
+
+## Engine fixes
+
+Each fix was already ported for Ares or NPatch games; the switch turns on the same code without
+the rest of either extension.
+
+| Bug | Original | Fixed | With Ares or NPatch |
+| --- | --- | --- | --- |
+| Prism Towers hit about 150 times too hard on some maps | `RulesClass::ReadGeneral` passes the modifier it has already multiplied by 100 to `ReadDouble` as the default (`0x0067114F`) and multiplies the result by 100 again (`0x0067116E`). A map or mode whose `[General]` lacks `PrismSupportModifier=` turns retail's 150 into 15000, so each supporting tower adds about 150 times the damage. Retail YR maps with such a `[General]`: Tour of Egypt, DryHeat, DryHeatmw, MountMoras, NearOreF and 13 campaign missions. | A `[General]` without the key keeps the value, as NPatch's fix (#2928). | NPatch plays its own fix. A game whose Rules are read the Ares way keeps Ares's fix (`1005D040`, hook `0x671152`), which divides by 100 before the read. |
+| A harvester drives to a far refinery; a team recruits a far member | `ObjectClass::DistanceSquaredXY_To_Object @ 0x005F6500` and its coordinate twin `0x005F6560` square and add in 32 bits. Past about 181 cells on one axis or 128 on a diagonal the sum wraps negative, and the far object reads as the nearest (the dock scan `0x004DEE80`, team recruiting and a team's closest member). | The squares are taken in 64 bits and clamped to `0x7FFFFFFF`, as Ares does. | Ares plays the same fix (`1005C1A0`, hook `0x5F6515`; `1005C240`, hook `0x5F6560`). |
+| Cancelling a burst skips the reload | `TechnoClass::Assign_Target` with no target (`0x006FCF5B`) resets the burst index, so stopping a Burst weapon mid-burst lets the next attack fire a fresh burst after only the short gap between shots. | A mid-burst index survives the cancellation, so the interrupted burst finishes and the full `ROF=` still separates bursts, as NPatch's fix (#2945). | NPatch plays the same fix. A game whose Rules are read the Ares way keeps every index (`1005D320`, hook `0x6FCF53`). |
+| Selling a Construction Yard and undeploying it at once gives both | `EventClass::Execute` stores an ARCHIVE event's target on an object already selling (`0x004C6DAA` → `Set_ArchiveTarget @ 0x0070C610`), so the yard is both sold and turned back into an MCV. | An object already selling that has no archive keeps none. | Ares plays the same fix (`Networking_RespondToEvent_Selling`, `1005CE40`, hook `0x4C6DDB`). |
+
+No fix applies twice: a game with Ares or NPatch's fixes already on plays that fix once, in the
+form the table names.
+
+## Rules data fixes
+
+The same values stand in YR's `rulesmd.ini` and RA2's `rules.ini`; both are corrected the same way.
+
+| Section | Key | Retail | Fixed | Evidence |
+| --- | --- | --- | --- | --- |
+| `[FlakWeaponE]` (elite Flak Cannon) | `Damage` / `Range` | 35 / 10 (rulesmd.ini 24699, rules.ini 17679) | 40 / 12 | It holds `[FlakTrackAAGun]`'s values, not its own base weapon's (`[FlakWeapon]` Damage 40, Range 12). |
+| `[FlakTrackAAGunE]` (elite Flak Track, anti-air) | `Damage` / `Range` | 20 / 8 (24710, 17690) | 35 / 10 | It holds `[FlakGuyAAGun]`'s values; its base `[FlakTrackAAGun]` is Damage 35, Range 10. A veteran Flak Track's anti-air range fell from 10 to 8. |
+| `[FlakGuyAAGunE]` (elite Flak Trooper, anti-air) | `Damage` | 8 (24743, 17723) | 20 | Its base `[FlakGuyAAGun]` is Damage 20. With `Burst=2` an elite trooper did less anti-air damage than a rookie. |
+| `[SquidPunchE]` (elite Giant Squid) | `Projectile` | `InvisibleAll` (25275, 18121) | `InvisibleLow` | `[SquidPunch]` says why it was changed for the rookie: `Projectile=InvisibleLow ;gs ! Dude! This gives the squid an anti-air weapon! --> was InvisibleAll`. The elite copy was missed, so a veteran squid chased aircraft. |
+
+The rule behind the Flak values: each other elite Flak weapon is its base weapon with `Burst=2`
+(`[FlakGuyGunE]` and `[FlakTrackGunE]` against `[FlakGuyGun]` and `[FlakTrackGun]`), while these
+three hold their neighbour's numbers, shifted down one line. Each takes its own base weapon's
+`Damage=` and `Range=`; `Burst=2` stays. No Westwood comment or patch note says otherwise: RA2 and
+YR carry the same numbers. The Flak Cannon is a building, which seldom gains veterancy; its value
+is fixed for consistency.
+
+## Known and left as they are
+
+- `[MGTK]` has `EliteSecondary=MirageGunE` but no `ElitePrimary=` (its weapon moved from
+  `Secondary=` to `Primary=`), so a veteran Mirage Tank keeps firing `MirageGun`. Not fixed on
+  purpose: an elite Mirage Tank is strong enough already.
+- `[ASWLauncher] Range=-2 ; infinite` is intended, as its comment says.
+- Engine bugs players report but no one has reproduced in VERA stay out until they are.

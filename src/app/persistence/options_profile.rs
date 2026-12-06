@@ -292,6 +292,14 @@ pub(crate) struct RetailOptionsProfile {
     /// 0, off, by default; read as
     /// [`crate::rules::personal_rules::admitted_superweapon_limit`] admits it.
     superweapon_limit: u8,
+    /// `[VERA] FixOriginalBugs=`: the skirmish Game Options' Fix Original
+    /// Gameplay Bugs box. The original engine's gameplay bugs and rules data
+    /// slips that VERA has fixes for play fixed
+    /// (`docs/en/original-bug-fixes.md`). Like Terrain Deformation it changes
+    /// the rules each new game reads
+    /// ([`crate::rules::personal_rules::PersonalRules::set_fix_original_bugs`]).
+    /// Off by default.
+    fix_original_bugs: bool,
     /// `[VERA] WasmBudget=`: the Wasm mod module's operations per frame in
     /// place of the mod's own (RFC 0001 15.4); 0, the mod's, by default.
     wasm_budget: u32,
@@ -559,6 +567,7 @@ impl Default for RetailOptionsProfile {
             minimap_beacons: false,
             shift_queue_count: DEFAULT_SHIFT_QUEUE_COUNT,
             terrain_deformation: false,
+            fix_original_bugs: false,
             skirmish_cheats: false,
             superweapon_limit: 0,
             wasm_budget: 0,
@@ -611,7 +620,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 64],
+    pub(crate) vera: [(&'static str, String); 65],
 }
 
 impl RetailOptionsLoad {
@@ -899,6 +908,7 @@ impl RetailOptionsProfile {
             self.superweapon_limit = crate::rules::personal_rules::admitted_superweapon_limit(
                 vera.read_int("SuperweaponLimit", i32::from(self.superweapon_limit)),
             );
+            self.fix_original_bugs = vera.read_bool("FixOriginalBugs", self.fix_original_bugs);
             self.wasm_budget =
                 u32::try_from(vera.read_int("WasmBudget", self.wasm_budget as i32)).unwrap_or(0);
             self.auto_repair = vera.read_bool("AutoRepair", self.auto_repair);
@@ -1219,6 +1229,10 @@ impl RetailOptionsProfile {
                     format_bool(self.terrain_deformation).to_string(),
                 ),
                 ("SuperweaponLimit", self.superweapon_limit.to_string()),
+                (
+                    "FixOriginalBugs",
+                    format_bool(self.fix_original_bugs).to_string(),
+                ),
                 ("WasmBudget", self.wasm_budget.to_string()),
                 (
                     "SkirmishCheats",
@@ -1555,6 +1569,9 @@ impl RetailOptionsProfile {
     }
     pub(crate) fn superweapon_limit(&self) -> u8 {
         self.superweapon_limit
+    }
+    pub(crate) fn fix_original_bugs(&self) -> bool {
+        self.fix_original_bugs
     }
     pub(crate) fn wasm_budget(&self) -> u32 {
         self.wasm_budget
@@ -2013,10 +2030,12 @@ impl RetailOptionsProfile {
         &mut self,
         superweapon_limit: u8,
         terrain_deformation: bool,
+        fix_original_bugs: bool,
         skirmish_cheats: bool,
     ) {
         self.superweapon_limit = superweapon_limit;
         self.terrain_deformation = terrain_deformation;
+        self.fix_original_bugs = fix_original_bugs;
         self.skirmish_cheats = skirmish_cheats;
     }
 
@@ -3319,17 +3338,21 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
         let defaults = read(b"");
         assert!(!defaults.terrain_deformation && !defaults.skirmish_cheats);
-        let mut profile = read(b"[VERA]\nTerrainDeformation=yes\n");
-        assert!(profile.terrain_deformation);
+        assert!(!defaults.fix_original_bugs);
+        let mut profile = read(b"[VERA]\nTerrainDeformation=yes\nFixOriginalBugs=yes\n");
+        assert!(profile.terrain_deformation && profile.fix_original_bugs);
         assert!(!profile.skirmish_cheats);
         profile.skirmish_cheats = true;
         let written = profile.transform_settings(b"");
         let enabled = read(&written);
         assert!(enabled.terrain_deformation && enabled.skirmish_cheats);
+        assert!(enabled.fix_original_bugs);
         profile.terrain_deformation = false;
+        profile.fix_original_bugs = false;
         profile.skirmish_cheats = false;
         let disabled = read(&profile.transform_settings(&written));
         assert!(!disabled.terrain_deformation && !disabled.skirmish_cheats);
+        assert!(!disabled.fix_original_bugs);
     }
 
     #[test]

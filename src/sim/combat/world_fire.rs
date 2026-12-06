@@ -3978,7 +3978,7 @@ fn commit_fire_bookkeeping(
                 passive_scan,
                 None,
                 rules.ares_form(),
-                rules.npatch_fixes(),
+                rules.keeps_interrupted_burst(),
             );
         }
         if target_changed {

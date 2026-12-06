@@ -607,7 +607,7 @@ impl Simulation {
                     passive_scan,
                     None,
                     rules.ares_form(),
-                    rules.npatch_fixes(),
+                    rules.keeps_interrupted_burst(),
                 );
             }
             // Wasm module `TargetChanged` (`ext_modules::control`).
@@ -1923,7 +1923,7 @@ impl Simulation {
                     passive_scan,
                     None,
                     rules.ares_form(),
-                    rules.npatch_fixes(),
+                    rules.keeps_interrupted_burst(),
                 );
             }
             // Wasm module `TargetChanged` (`ext_modules::control`).

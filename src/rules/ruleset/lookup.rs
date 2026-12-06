@@ -928,6 +928,50 @@ impl RuleSet {
         self.npatch_fixes
     }
 
+    /// VERA: whether this game fixes the original engine's gameplay bugs
+    /// (`[General] FixOriginalBugs=yes`, which the Fix Original Gameplay Bugs
+    /// option composes into the scenario root with its rules data fixes;
+    /// docs/en/original-bug-fixes.md). Each fixed chain asks its own
+    /// predicate below, which also says how Ares and NPatch's fixes of the
+    /// same bug take part, so no fix applies twice.
+    #[inline]
+    pub fn fixes_original_bugs(&self) -> bool {
+        self.general.fix_original_bugs
+    }
+
+    /// Whether `ObjectClass::DistanceSquaredXY_To_Object @ 0x005F6500` and
+    /// its coordinate twin square in 64 bits and clamp, as Ares hooks them
+    /// (`util::native_coord::squared_xy_distance`): when Ares plays, or under
+    /// [`Self::fixes_original_bugs`]. Natively the 32-bit sum wraps past
+    /// about 128 cells on a diagonal, so a harvester takes a far refinery
+    /// for the nearest and a team recruits a far member.
+    #[inline]
+    pub fn squares_distance_wide(&self) -> bool {
+        self.ares || self.fixes_original_bugs()
+    }
+
+    /// Whether a NULL `Assign_Target` (`0x006FCF5B`) keeps a mid-burst
+    /// index, as NPATCH (issue #2945) does, so cancelling a burst cannot
+    /// skip the weapon's reload: under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. A game whose Rules were read the Ares
+    /// way keeps every index anyway (`Ares 0x6FCF53`), which wins
+    /// (`concrete_effects::represented_assign_target_admitted`).
+    #[inline]
+    pub fn keeps_interrupted_burst(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether ARCHIVE (`EventClass::Execute @ 0x004C6DAA`, event 0x1E)
+    /// leaves a building being sold without an archive, as Ares's
+    /// `Networking_RespondToEvent_Selling` (hook `0x4C6DDB`) does: when Ares
+    /// plays, or under [`Self::fixes_original_bugs`]. Natively a Construction
+    /// Yard sold and then undeployed is both sold and turned back into an
+    /// MCV.
+    #[inline]
+    pub fn refuses_selling_archive(&self) -> bool {
+        self.ares || self.fixes_original_bugs()
+    }
+
     /// Test hook for chains whose fixture INI is a captured corpus: turn the
     /// per-game switch on after loading. `npatch_switch_tests` covers the
     /// data reading itself.

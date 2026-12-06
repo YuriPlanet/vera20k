@@ -230,6 +230,62 @@ mod tests {
         assert_eq!(entity.seldom.weapon_burst.index(), 0, "the burst wrapped");
     }
 
+    /// VERA's Fix Original Gameplay Bugs plays NPATCH's resumed burst
+    /// (issue #2945) without NPatch: a Stop mid-burst keeps the burst slot,
+    /// so the cancellation cannot skip the reload. Off, the original resets
+    /// it (`0x006FCF5B`) and the next attack starts a fresh burst.
+    #[test]
+    fn fix_original_bugs_resumes_an_interrupted_burst() {
+        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+        use crate::sim::command::Command;
+        use crate::sim::pathfinding::PathGrid;
+        use crate::sim::world::Simulation;
+
+        for (fix, kept) in [(false, 0), (true, 1)] {
+            let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\nFixOriginalBugs={}\n\
+                 [VehicleTypes]\n0=TANK\n[TANK]\nStrength=200\nSpeed=6\nPrimary=Gun\n\
+                 [Gun]\nDamage=10\nROF=100\nRange=8\nBurst=2\n",
+                if fix { "yes" } else { "no" }
+            )))
+            .unwrap();
+            assert!(!rules.npatch_fixes() && !rules.ares_form());
+            assert_eq!(rules.keeps_interrupted_burst(), fix);
+            let grid = PathGrid::new(32, 32);
+            let mut sim = Simulation::with_seed(0);
+            crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+            let id = sim
+                .spawn_object("TANK", "Americans", 4, 4, 64, &rules)
+                .unwrap();
+            let (entity, passive_scan) = sim
+                .substrate
+                .entities
+                .get_mut_with_passive_scan(id)
+                .unwrap();
+            represented_assign_target(
+                entity,
+                passive_scan,
+                Some(TargetKind::Cell(5, 4)),
+                rules.ares_form(),
+                rules.keeps_interrupted_burst(),
+            );
+            entity.seldom.weapon_burst.complete_shot(2);
+            assert_eq!(entity.seldom.weapon_burst.index(), 1, "mid-burst");
+            assert!(sim.apply_command("Americans", &Command::Stop { entity_id: id }, Some(&rules)));
+            assert_eq!(
+                sim.substrate
+                    .entities
+                    .get(id)
+                    .unwrap()
+                    .seldom
+                    .weapon_burst
+                    .index(),
+                kept,
+                "fix={fix}"
+            );
+        }
+    }
+
     #[test]
     fn target_burst_reset_matches_original_setter_and_callers() {
         let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(

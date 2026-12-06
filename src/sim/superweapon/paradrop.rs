@@ -747,7 +747,7 @@ pub(crate) fn send_planes(
         passive_scan,
         Some(TargetKind::Cell(target.0, target.1)),
         rules.ares_form(),
-        rules.npatch_fixes(),
+        rules.keeps_interrupted_burst(),
     );
     let facing = if payload.is_ares() {
         (((edge as i32) - 2) & 3) << 6

@@ -608,6 +608,7 @@ impl App {
         let rules = MatchRules {
             superweapon_limit: profile.superweapon_limit(),
             terrain_deformation: profile.terrain_deformation(),
+            fix_original_bugs: profile.fix_original_bugs(),
             skirmish_cheats: profile.skirmish_cheats(),
             session: skirmish_shell.session,
             short_game: skirmish_shell.short_game,
@@ -639,12 +640,20 @@ impl App {
         // Game unticking Bases may have unticked.
         shell.session = rules.session;
         shell.short_game = rules.short_game;
-        let shared_rules_changed = (settings.superweapon_limit(), settings.terrain_deformation())
-            != (rules.superweapon_limit, rules.terrain_deformation);
+        let shared_rules_changed = (
+            settings.superweapon_limit(),
+            settings.terrain_deformation(),
+            settings.fix_original_bugs(),
+        ) != (
+            rules.superweapon_limit,
+            rules.terrain_deformation,
+            rules.fix_original_bugs,
+        );
         let changed = shared_rules_changed || settings.skirmish_cheats() != rules.skirmish_cheats;
         settings.keep_skirmish_rules(
             rules.superweapon_limit,
             rules.terrain_deformation,
+            rules.fix_original_bugs,
             rules.skirmish_cheats,
         );
         if shared_rules_changed {
@@ -652,6 +661,7 @@ impl App {
             // its room with them.
             process_assets.set_superweapon_limit(i32::from(rules.superweapon_limit));
             process_assets.set_terrain_deformation(rules.terrain_deformation);
+            process_assets.set_fix_original_bugs(rules.fix_original_bugs);
         }
         if changed {
             crate::app::persistence::options::persist_options_profile(config, settings);
