@@ -1415,6 +1415,44 @@ impl RuleSet {
         self.reads_ares_way || self.fixes_original_bugs()
     }
 
+    /// Whether a War Factory captured while it lets a vehicle out keeps its
+    /// Unload, so the vehicle drives out for the new owner (VERA issue
+    /// #3593): under [`Self::fixes_original_bugs`] only; neither extension
+    /// fixes it. Natively `TechnoClass::ChangeOwner` queues Guard on it too
+    /// (`0x00701524..0x0070156E`); the factory is ready at once, so Guard
+    /// replaces Unload and a vehicle captured before the door opens never
+    /// leaves the bay.
+    #[inline]
+    pub fn lets_captured_factory_product_out(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
+    /// Whether a `Crashable=` transport destroyed on the ground lets its
+    /// passengers out like any other transport, as NPatch's fix (NPExt
+    /// changelog item 29, issue #2958): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively `UnitClass::ReceiveDamage`
+    /// stops every `Crashable=` type's escape (`0x00737FB0`) for its Crash,
+    /// which refuses a unit on the ground (`0x004DEBB6`), so UnInit kills the
+    /// cargo uncredited (`KillPassengers(NULL)`, `0x005F660D`).
+    #[inline]
+    pub fn releases_grounded_crashable_passengers(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a Unit's `Burst=1` weapon with a non-zero lateral FLH
+    /// alternates launch sides (VERA's form of NPatch's #2949): an explicit
+    /// `[General] AlternateSingleBurstUnitSides=` decides, as any `[General]`
+    /// key; without one, [`Self::fixes_original_bugs`]. Natively FireAt's
+    /// remainder (`idiv` at `0x006FF2C5`, stored at `0x006FF2CB`) wraps a
+    /// single-slot burst to 0, so every shot leaves the same side. NPatch's fixes alternate every Unit's
+    /// `Burst=1` shot whatever this says (`burst::burst_slots_for_shot`).
+    #[inline]
+    pub fn alternates_single_burst_unit_sides(&self) -> bool {
+        self.general
+            .alternate_single_burst_unit_sides
+            .unwrap_or(self.fixes_original_bugs())
+    }
+
     /// Test hook for chains whose fixture INI is a captured corpus: turn the
     /// per-game switch on after loading. `npatch_switch_tests` covers the
     /// data reading itself.

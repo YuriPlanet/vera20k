@@ -1419,14 +1419,15 @@ pub struct GeneralRules {
     /// `NPatch=yes`). Read in every build, outside `phobos_read` and
     /// `ares_way`.
     pub stop_sold_gattling_sound: bool,
-    /// VERA improvement: `[General] AlternateSingleBurstUnitSides=` (default
-    /// true). A `Unit`'s `Burst=1` weapon with a non-zero lateral FLH consumes
-    /// two parity slots (`0/1`) so shots alternate launch sides; single-barrel
-    /// units (`lateral == 0`) keep native `index == 0`. Setting
-    /// `AlternateSingleBurstUnitSides=no` runs gamemd's path unchanged (unless
-    /// `NPatch=yes`). Read in every build, outside `phobos_read` and
-    /// `ares_way`.
-    pub alternate_single_burst_unit_sides: bool,
+    /// VERA: `[General] AlternateSingleBurstUnitSides=`, `None` when no
+    /// layer sets it. A `Unit`'s `Burst=1` weapon with a non-zero lateral FLH
+    /// consumes two parity slots (`0/1`) so shots alternate launch sides;
+    /// single-barrel units (`lateral == 0`) keep native `index == 0`. Without
+    /// the key, Fix Original Gameplay Bugs decides
+    /// ([`super::RuleSet::alternates_single_burst_unit_sides`]); `=no` runs
+    /// gamemd's path unchanged (unless `NPatch=yes`). Read in every build,
+    /// outside `phobos_read` and `ares_way`.
+    pub alternate_single_burst_unit_sides: Option<bool>,
     /// VERA improvement: `[General] UnselectableSpawnedAircraft=` (default
     /// true). `Spawned=yes` aircraft (carrier drones, spawned missiles) are
     /// excluded from selection (`object_is_selectable`). Setting
@@ -2373,7 +2374,7 @@ impl Default for GeneralRules {
             collapse_detached_bridges: true,
             pause_uncaptured_tech_anims: true,
             stop_sold_gattling_sound: true,
-            alternate_single_burst_unit_sides: true,
+            alternate_single_burst_unit_sides: None,
             unselectable_spawned_aircraft: true,
             reset_scenario_screen_shake: true,
             clear_held_scroll_keys_on_pause: true,
@@ -3513,7 +3514,7 @@ impl GeneralRules {
             pause_uncaptured_tech_anims: general.read_bool("PauseUncapturedTechAnims", true),
             stop_sold_gattling_sound: general.read_bool("StopSoldGattlingSound", true),
             alternate_single_burst_unit_sides: general
-                .read_bool("AlternateSingleBurstUnitSides", true),
+                .read_bool_value("AlternateSingleBurstUnitSides"),
             unselectable_spawned_aircraft: general.read_bool("UnselectableSpawnedAircraft", true),
             reset_scenario_screen_shake: general.read_bool("ResetScenarioScreenShake", true),
             clear_held_scroll_keys_on_pause: general.read_bool("ClearHeldScrollKeysOnPause", true),

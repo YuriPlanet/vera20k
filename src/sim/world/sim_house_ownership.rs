@@ -1156,7 +1156,7 @@ impl Simulation {
         if !unit_deploying && let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity.set_archive_target(None);
         }
-        // VERA deviation from gamemd (#3593): native queues this Guard on a
+        // Fix Original Gameplay Bugs (#3593): native queues this Guard on a
         // war factory still letting its product out, too. The building is
         // ready at once (`+0x6DD`), so Guard replaces Unload: a product
         // captured before the door opens never leaves the bay, and one already
@@ -1167,8 +1167,13 @@ impl Simulation {
         // Unload commit (Unload only queued), a capture still strands the
         // product as in gamemd: the `0x007017CE` tail reads the current
         // mission only. At most once per product.
-        let factory_unloading =
-            weapons_factory_unloading(&self.substrate.entities, &self.interner, stable_id, rules);
+        let factory_unloading = rules.lets_captured_factory_product_out()
+            && weapons_factory_unloading(
+                &self.substrate.entities,
+                &self.interner,
+                stable_id,
+                rules,
+            );
         if current != Some(MissionType::Selling) && !simple_deployer_unloading && !factory_unloading
         {
             // `Queue_Mission(Guard, 1)`: the queue write, then Ready_To_Commence
@@ -2016,8 +2021,9 @@ impl Simulation {
     ///   (`+0x1E8` = `MissionClass::Queue_Mission @ 0x005B35E0`) unless current
     ///   is Selling (0x13), or a Unit whose type is `IsSimpleDeployer`
     ///   (`UnitType+0xE13`) is in Unload; a ready object commits Guard on the
-    ///   spot. VERA also skips it for a `WeaponsFactory=` building in Unload,
-    ///   so a captured factory still lets its product out (#3593);
+    ///   spot. Fix Original Gameplay Bugs also skips it for a
+    ///   `WeaponsFactory=` building in Unload, so a captured factory still
+    ///   lets its product out (#3593);
     /// - `0x00701793..0x007017BA`, after the `+0x21C` house swap: a Rescue
     ///   (0x15) current or queued mission becomes `Assign_Mission(Guard)`;
     /// - `0x007017C0..0x00701849`, unless in limbo (`+0x81`), a

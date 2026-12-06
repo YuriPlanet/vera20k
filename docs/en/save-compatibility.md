@@ -209,6 +209,17 @@ with the column expanded; the converter inserts the missing flag instead of
 guessing a collapsed state. A save without a retained sidebar order keeps
 starting a new scenario's column expanded.
 
+[Fix Original Gameplay Bugs](original-bug-fixes.md) now decides three
+corrections VERA used to play in every game: a War Factory captured while it
+lets a vehicle out (#3593), a `Crashable=` transport destroyed on the ground
+(#2958) and a two-barrelled vehicle's single shots (#2949). The save layout
+and the stock rules digest are unchanged, so older saves and replays load as
+before but play these three as the original game unless their rules turn the
+box on. A replay that relied on the old behavior goes out of sync from the
+frame where one of them first matters; such replays are not converted. Rules
+that set `[General] AlternateSingleBurstUnitSides=yes` keep their digest and
+play that key as before, and `=no` already had its own.
+
 Run the menu and compatibility tests with this command.
 
 ```sh

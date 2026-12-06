@@ -160,12 +160,17 @@ implementation adopted: each chain fixes a defect the original game carries,
 so with NPatch data on they are deliberate, documented deviations from native
 behavior, not parity fixes. The inventory and its policy live in
 [#3024](https://github.com/YuriPlanet/vera20k/issues/3024). Retail data turns
-none of them on. Two unrelated corrections run in every build: a war factory
-captured while letting a unit out still lets it out
-([#3593](https://github.com/YuriPlanet/vera20k/issues/3593)), and a
-`Crashable=` transport such as the Night Hawk destroyed on the ground lets
-its passengers out instead of killing them
-([#2958](https://github.com/YuriPlanet/vera20k/issues/2958)).
+none of them on. [Fix Original Gameplay Bugs](original-bug-fixes.md) plays
+many of them without NPatch, among them item 29: a `Crashable=` transport
+such as the Night Hawk destroyed on the ground lets its passengers out
+instead of killing them
+([#2958](https://github.com/YuriPlanet/vera20k/issues/2958)). The box also
+plays VERA's narrower form of
+[#2949](https://github.com/YuriPlanet/vera20k/issues/2949), which alternates
+only a two-sided vehicle's single shots, and one VERA correction NPatch does
+not carry: a war factory captured while letting a unit out still lets it out
+([#3593](https://github.com/YuriPlanet/vera20k/issues/3593)). Until the box
+existed these three ran in every build.
 Each implemented fix records its issue, the NPExt changelog item it adopts,
 and the native site the defect lives at, next to the Rust that changes it.
 The chains are split by behavior:
