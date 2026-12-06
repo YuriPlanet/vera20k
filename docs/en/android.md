@@ -869,7 +869,11 @@ shows and what its buttons do is the browser's touch HUD (`app::mobile_hud`,
 
 With it on, the battlefield fills the window and the radar floats in the
 corner. Tap **Build** to open or close the production drawer. Tap a card to
-queue it, or hold it to pause or cancel as you would with a right click. When a
+queue it, or hold it to pause or cancel as you would with a right click.
+Swipe a card to the left for its menu: build 1, 5 or 10, build endlessly
+(the card shows ∞), hold, or cancel all of that type. 5, 10 and endless
+need the Shift-Click Batch Queue option (`[VERA] ShiftQueue=`), and a
+structure offers only 1, hold and cancel (`app::input::cameo_menu`). When a
 building or superweapon is ready, tap the desired spot and then **Confirm**.
 While a building is placed or a superweapon aimed, the Confirm/Cancel row
 follows the target instead of staying at the bottom: it sits above the
@@ -911,6 +915,22 @@ drawer, above a bottom dock, or in the safe area's bottom right below a
 top-docked row; overlays that do not report rects (such as the browser touch
 HUD) fall back to a 52 dp bottom inset, and compact timer folding limits stay
 the same across platforms.
+
+With Touch Controls off, the original sidebar takes touch too
+(`app::input::touch_sidebar`, drawn by
+`app::presentation::touch_sidebar_panels`). Drag a finger up or down the build
+strip to scroll it a row per cameo height. Swipe a cameo to the left for the
+same 1, 5, 10, endless, hold and cancel menu; tap a row to choose it or
+anywhere else to close it. Swipe a finished building to the left, or put a
+finger on the battlefield while one waits to be placed, and its outline
+follows the finger: lifting the finger places it, and lifting it over the
+sidebar puts it back. A finger on the radar only moves the view, whatever is
+selected. Team buttons down the battlefield's left edge show each team's
+number, size and the cameo of its most frequent unit type: tap to recall
+(twice to centre), hold half a second to assign the selection, and tap **+**
+to put the selection in the first empty team. A tap or long press on a cameo
+stays the left or right click, and a second finger hands the first to the
+touch mapper's two-finger pan.
 
 Residuals:
 
