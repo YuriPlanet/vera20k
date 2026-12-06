@@ -123,7 +123,7 @@ Cursor=4096      ; where the launcher stopped reading the session's events
  "options": {"launch": {…}}}
 ```
 
-其他字段会被忽略。其中的启动设置按游戏内玩家的方式读取，因此此构建无法游玩的房间会被拒绝。有了该文件，游戏会：
+其他字段会被忽略。其中的启动设置按游戏内玩家的方式读取，因此此构建无法游玩的房间会被拒绝。设置了 Teams、并把电脑玩家放在另一名玩家也占用的起始位置上的房间同样会被拒绝：游戏内玩家的游戏会让它在那里紧挨着他们开局，而 `spawn.ini` 无法要求这样做。有了该文件，游戏会：
 
 - 以房间的模式设置玩房间的 `GameMode`，并拒绝指定其他模式的 `spawn.ini`；
 - 用房间的[房主规则](Networking.md#room-rules)、禁用项和 No Harvester Auto-Attack 代替玩家自己的，`spawn.ini` 没有这些键；
@@ -135,7 +135,7 @@ Cursor=4096      ; where the launcher stopped reading the session's events
 
 `Cursor` 是启动器在该会话中读到的最后一个大厅事件。游戏从它之后继续读取，因此既不会重放启动器的事件，也不会请求大厅已不再保留的事件。省略时为 0，与以前相同；它不能与 `ResumeCursor` 同时出现，返回的游戏改从后者之后读取。
 
-游戏的大厅命令在它随机抽取的前缀下携带 `request_id`，因此永远不会与同一会话中启动器或其他游戏的命令重复（大厅对重复的 ID 只作应答而不执行，或予以拒绝）。游戏从不注销启动器的会话：如果大厅丢失了会话的事件历史，游戏会停止使用该会话，并把它留给启动器。
+游戏的大厅命令在它随机抽取的前缀下携带 `request_id`，因此永远不会与同一会话中启动器或其他游戏的命令重复（大厅对重复的 ID 只作应答而不执行，或予以拒绝）。如果大厅丢失了会话的事件历史，游戏会停止使用该会话，并把它留给启动器，而不会注销它。它的 `finish` 还会说明是否所有对手都已离开（`opponents_left`），供启动器自己的游戏服务使用；大厅会拒绝该字段，游戏随后会不带它再次发送 `finish`。
 
 探测房间可得知游戏将向它报告什么：
 
@@ -149,7 +149,7 @@ vera20k --probe [--map <map-file>] --room <room-file> [--service-url <lobby>]
 "room": {"rules_digest": "<64 hex digits>", "official_rules_version": "…", "official_rules_digest": "<64 hex digits>"}
 ```
 
-`rules_digest` 是在房间官方规则集和房主规则下的规则摘要。把它写作 `ExpectedRulesDigest`，并像游戏内大厅一样，在房间的 `ready`、`map_status` 和 `start` 中与 `official_rules_version`、`official_rules_digest` 一起发送：只有这些值与大厅的固定版本相符、且每位玩家的 `rules_digest` 一致时，大厅才会开始比赛。房间的选项或固定版本改变时，请重新探测。如果游戏文件夹和 `OfficialRules/` 中都没有固定的文件，`--service-url` 指定从哪个大厅获取（`https://` 源，或本机的 `http://`）；探测会校验它们，并为游戏保存在 `OfficialRules/` 中。没有该选项时，探测会失败并说明原因。浏览器的 `probe` 不接受房间。
+`rules_digest` 是在房间官方规则集和房主规则下的规则摘要。把它写作 `ExpectedRulesDigest`，并像游戏内大厅一样，在房间的 `ready`、`map_status` 和 `start` 中与 `official_rules_version`、`official_rules_digest` 一起发送：只有这些值与大厅的固定版本相符、且每位玩家的 `rules_digest` 一致时，大厅才会开始比赛。房间的选项或固定版本改变时，请重新探测。如果游戏文件夹和 `OfficialRules/` 中都没有固定的文件，`--service-url` 指定从哪个大厅获取（`https://` 源，或本机的 `http://`）；探测会校验它们，并为游戏保存在 `OfficialRules/` 中；无法保存时探测会失败。没有该选项时，探测会失败并说明原因。浏览器的 `probe` 不接受房间。
 
 在随机地图房间中，游戏内玩家哈希的是房间的随机地图选择，而启动器的游戏以生成文件自己的名字来玩它。两者摘要不同，因此大厅不会开始混合两者的随机地图房间；所有玩家都使用启动器的随机地图房间可以正常游玩。
 

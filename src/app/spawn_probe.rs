@@ -496,13 +496,19 @@ fn room_agreement(
                 pin.version
             )
         })?;
-        let pack = crate::app::spawn_room::download_official_rules(
-            service_url,
-            pin,
-            &mode,
-            cache.as_deref(),
-        )?;
-        session.accept_room_inis(std::sync::Arc::new(pack))?;
+        crate::app::spawn_room::download_official_rules(service_url, pin, &mode, cache.as_deref())?;
+        // The launched game never downloads: it plays what the cache keeps,
+        // so the probe reports those files or nothing.
+        anyhow::ensure!(
+            crate::app::spawn_room::take_official_rules(
+                &mut session,
+                process,
+                cache.as_deref(),
+                pin.clone(),
+            )?,
+            "could not keep official rules {} for the game in its OfficialRules folder",
+            pin.version
+        );
     }
     let agreement = agreement::local(Some(config), &session, process)?;
     Ok(ProbeRoom {

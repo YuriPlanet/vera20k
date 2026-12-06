@@ -125,7 +125,7 @@ Cursor=4096      ; where the launcher stopped reading the session's events
  "options": {"launch": {…}}}
 ```
 
-Andere Felder werden ignoriert. Der Start wird gelesen, wie ein Spieler aus der Lobby des Spiels ihn liest, daher wird ein Raum abgelehnt, den dieser Build nicht spielen kann. Mit der Datei
+Andere Felder werden ignoriert. Der Start wird gelesen, wie ein Spieler aus der Lobby des Spiels ihn liest, daher wird ein Raum abgelehnt, den dieser Build nicht spielen kann. Ebenso ein Raum mit gesetzten Teams, der einen Computerspieler auf einen Start setzt, den auch ein anderer Spieler hält: Die Spiele der Spieler aus der Lobby des Spiels starten ihn neben ihnen, was `spawn.ini` nicht verlangen kann. Mit der Datei
 
 - spielt das Spiel den `GameMode` des Raums mit dessen Moduseinstellungen und lehnt ein `spawn.ini` ab, das einen anderen Modus nennt;
 - spielt es die [Host-Regeln](Networking.md#room-rules), Verbote und No Harvester Auto-Attack des Raums, für die `spawn.ini` keine Schlüssel hat, statt der eigenen des Spielers;
@@ -137,7 +137,7 @@ Ohne `Room` spielt das Relay-Match eines Launchers wie bisher die eigenen Regeln
 
 `Cursor` ist das letzte Lobby-Ereignis, das der Launcher in der Sitzung gelesen hat. Das Spiel liest danach weiter, spielt also weder die Ereignisse des Launchers erneut ab noch fragt es nach solchen, die die Lobby nicht mehr hält. Fehlt er, ist er wie bisher 0; zusammen mit `ResumeCursor`, nach dem ein zurückkehrendes Spiel stattdessen liest, wird er abgelehnt.
 
-Die Lobby-Befehle des Spiels tragen `request_id`s unter einem Präfix, das es zufällig zieht, sodass sie nie die des Launchers oder eines anderen Spiels derselben Sitzung wiederholen (die Lobby beantwortet eine wiederholte ID, ohne zu handeln, oder lehnt sie ab). Das Spiel meldet die Sitzung des Launchers nie ab: Hat die Lobby den Ereignisverlauf der Sitzung verloren, verwendet das Spiel die Sitzung nicht mehr und überlässt sie dem Launcher.
+Die Lobby-Befehle des Spiels tragen `request_id`s unter einem Präfix, das es zufällig zieht, sodass sie nie die des Launchers oder eines anderen Spiels derselben Sitzung wiederholen (die Lobby beantwortet eine wiederholte ID, ohne zu handeln, oder lehnt sie ab). Hat die Lobby den Ereignisverlauf der Sitzung verloren, verwendet das Spiel die Sitzung nicht mehr und überlässt sie dem Launcher, statt sie abzumelden. Sein `finish` sagt außerdem, ob alle Gegner gegangen waren (`opponents_left`), für den eigenen Spieldienst eines Launchers; die Lobby lehnt dieses Feld ab, und das Spiel sendet `finish` dann ohne es erneut.
 
 Die Probe eines Raums sagt, was das Spiel ihm melden wird:
 
@@ -151,7 +151,7 @@ Der Bericht enthält dann zusätzlich
 "room": {"rules_digest": "<64 hex digits>", "official_rules_version": "…", "official_rules_digest": "<64 hex digits>"}
 ```
 
-`rules_digest` ist der Regel-Digest unter dem offiziellen Regelsatz und den Host-Regeln des Raums. Schreiben Sie ihn als `ExpectedRulesDigest` und senden Sie ihn mit `official_rules_version` und `official_rules_digest` in `ready`, `map_status` und `start` des Raums, wie es die Lobby des Spiels tut: Die Lobby startet das Match nur, wenn diese Werte zu ihrer Festlegung passen und der `rules_digest` jedes Spielers übereinstimmt. Führen Sie die Probe erneut aus, sobald sich die Optionen oder die Festlegung des Raums ändern. Liegen die festgelegten Dateien weder im Spielordner noch in `OfficialRules/`, nennt `--service-url` die Lobby, von der sie geholt werden (ein `https://`-Origin oder `http://` auf diesem Computer); die Probe prüft sie und legt sie für das Spiel in `OfficialRules/` ab. Ohne die Option schlägt die Probe fehl und sagt das. Die `probe` des Browsers nimmt keinen Raum.
+`rules_digest` ist der Regel-Digest unter dem offiziellen Regelsatz und den Host-Regeln des Raums. Schreiben Sie ihn als `ExpectedRulesDigest` und senden Sie ihn mit `official_rules_version` und `official_rules_digest` in `ready`, `map_status` und `start` des Raums, wie es die Lobby des Spiels tut: Die Lobby startet das Match nur, wenn diese Werte zu ihrer Festlegung passen und der `rules_digest` jedes Spielers übereinstimmt. Führen Sie die Probe erneut aus, sobald sich die Optionen oder die Festlegung des Raums ändern. Liegen die festgelegten Dateien weder im Spielordner noch in `OfficialRules/`, nennt `--service-url` die Lobby, von der sie geholt werden (ein `https://`-Origin oder `http://` auf diesem Computer); die Probe prüft sie und legt sie für das Spiel in `OfficialRules/` ab, oder schlägt fehl, wenn sie das nicht kann. Ohne die Option schlägt die Probe fehl und sagt das. Die `probe` des Browsers nimmt keinen Raum.
 
 In einem Random-Map-Raum hashen die Spieler aus der Lobby des Spiels die Zufallskarten-Auswahl des Raums, während das Spiel eines Launchers die erzeugte Datei unter ihrem eigenen Namen spielt. Ihre Digests unterscheiden sich, daher startet die Lobby keinen Random-Map-Raum, der beide mischt; einer, dessen Spieler alle einen Launcher verwenden, spielt.
 

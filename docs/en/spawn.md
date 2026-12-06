@@ -259,7 +259,9 @@ the room's `official_ruleset` and `options` as the lobby last sent them:
 ```
 
 Other fields are ignored. The launch is read as an in-game player reads it, so a room this build
-cannot play is refused. With the file the game:
+cannot play is refused. So is a room with Teams set that puts a computer player on a start another
+player also holds: in-game players' games start it beside them, which `spawn.ini` cannot ask for.
+With the file the game:
 
 - plays the room's `GameMode` with the room's mode settings, and refuses a `spawn.ini` that names
   another mode;
@@ -283,8 +285,10 @@ left out, as before, and cannot go with `ResumeCursor`, which a returning game r
 
 The game's lobby commands carry `request_id`s under a prefix it draws at random, so they never
 repeat the launcher's or another game's on the same session (the lobby answers a repeated ID
-without acting, or refuses it). The game never logs the launcher's session out: if the lobby has
-lost the session's event history, the game stops using the session and leaves it to the launcher.
+without acting, or refuses it). If the lobby has lost the session's event history, the game stops
+using the session and leaves it to the launcher instead of logging it out. Its `finish` also says
+whether every opponent had left (`opponents_left`), for a launcher's own game service; the lobby
+refuses that field, and the game then finishes again without it.
 
 Probe the room to learn what the game will report to it:
 
@@ -305,7 +309,8 @@ match only when they match its pin and every player's `rules_digest` agrees. Pro
 the room's options or pin change. When neither the game folder nor `OfficialRules/` holds the
 pinned files, `--service-url` names the lobby to fetch them from (an `https://` origin, or
 `http://` on this computer); the probe checks them and keeps them in `OfficialRules/` for the
-game. Without it the probe fails and says so. The browser's `probe` takes no room.
+game, or fails if it cannot. Without it the probe fails and says so. The browser's `probe` takes
+no room.
 
 In a random-map room the in-game players hash the room's random-map choice, while a launcher's
 game plays the generated file under its own name. Their digests differ, so the lobby does not

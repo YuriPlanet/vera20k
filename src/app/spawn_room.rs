@@ -72,6 +72,11 @@ impl SpawnRoom {
             .personal_rules()
             .map_err(|error| anyhow!("the room's host rules do not read: {error}"))?;
         room.official_ruleset.validate(&launch.mode.override_file)?;
+        ensure!(
+            !computer_player_shares_a_start(&launch),
+            "the room starts a computer player beside another player on one start, \
+             which spawn.ini cannot ask for"
+        );
         Ok(Self {
             official_ruleset: room.official_ruleset,
             launch,
@@ -107,6 +112,31 @@ impl SpawnRoom {
         launch.options.bans = options.bans;
         Ok(())
     }
+}
+
+/// True when the room shares bases and a computer player asks for a start
+/// another House asks for too. Every in-game player's game starts it beside
+/// that House (`SkirmishLaunchSession::shares_bases`), while spawn.ini gives
+/// each computer player a start of its own, so a launch could not share
+/// their world and the relay would refuse it at the start.
+fn computer_player_shares_a_start(launch: &SkirmishLaunchSession) -> bool {
+    use crate::skirmish_launch::LaunchStartPosition;
+    if !launch.shares_bases() {
+        return false;
+    }
+    let mut held: std::collections::BTreeSet<u8> = launch
+        .humans
+        .iter()
+        .filter(|human| !human.is_observer())
+        .filter_map(|human| match human.slot.start_position {
+            LaunchStartPosition::Position(start) => Some(start),
+            _ => None,
+        })
+        .collect();
+    launch.opponents.iter().any(|ai| match ai.start_position {
+        LaunchStartPosition::Position(start) => !held.insert(start),
+        _ => false,
+    })
 }
 
 /// The folder official ruleset downloads are kept in, beside the game's
@@ -347,6 +377,22 @@ mod tests {
         assert!(refused(&|json| {
             json.as_object_mut().unwrap().remove("official_ruleset");
         }));
+    }
+
+    /// A room with Teams set starts a computer player whose start another
+    /// player holds beside them, which spawn.ini cannot ask for: the launch
+    /// is refused at once, not by the relay at the start.
+    #[test]
+    fn a_teams_room_with_a_computer_player_on_a_held_start_is_refused() {
+        let mut json = room_json();
+        json["options"]["launch"]["options"]["teams"] = 2.into();
+        SpawnRoom::parse(json.to_string().as_bytes()).expect("each House on its own start");
+        json["options"]["launch"]["opponents"][0]["start_position"] =
+            serde_json::json!({"Position": 1});
+        let error = SpawnRoom::parse(json.to_string().as_bytes())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("computer player beside"), "{error}");
     }
 
     /// The rulesmd.ini the fixture pin's release ships.
