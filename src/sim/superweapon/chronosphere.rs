@@ -64,6 +64,7 @@ use crate::sim::anim_class::AnimStore;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
@@ -72,6 +73,7 @@ use crate::sim::movement::force_track;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -330,7 +332,17 @@ pub(super) fn launch_warp(
     else {
         return;
     };
-    let (target, mut claimed) = stock_warp_target_in_playfield(sim, rules, source, target);
+    let (target, mut claimed) = stock_warp_target_in_playfield(
+        &sim.substrate.entities,
+        &sim.substrate.occupancy,
+        &sim.interner,
+        sim.map.resolved_terrain.as_ref(),
+        sim.playfield_bounds(),
+        sim.session.binary_frame(),
+        rules,
+        source,
+        target,
+    );
     for (rx, ry) in [source, target] {
         sim.sound_events.emit(SimSoundEvent::RadarEvent {
             radar: RadarEventRequest::new(RadarEventType::ImpactSilent, rx, ry),
@@ -968,7 +980,20 @@ pub(super) fn ares_launch_warp(
         source,
     );
     let (target, mut claimed) = ares_warp_target_in_playfield(
-        sim, rules, owner, source, target, chrono, targeting, &technos,
+        &sim.substrate.entities,
+        &sim.substrate.occupancy,
+        &sim.interner,
+        &sim.house_alliances,
+        sim.map.resolved_terrain.as_ref(),
+        sim.playfield_bounds(),
+        sim.session.binary_frame(),
+        rules,
+        owner,
+        source,
+        target,
+        chrono,
+        targeting,
+        &technos,
     );
     if launch.radar_event() {
         for (rx, ry) in [source, target] {
@@ -2123,17 +2148,20 @@ pub(super) fn clamp_unit_cell_into_playfield(
 /// Also answers the walk's first `claimed` cells
 /// ([`destinations_in_playfield`]).
 fn stock_warp_target_in_playfield(
-    sim: &Simulation,
+    entities: &EntityStore,
+    occupancy: &OccupancyGrid,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    playfield_bounds: Option<PlayfieldBounds>,
+    frame: u32,
     rules: &RuleSet,
     source: (u16, u16),
     target: (u16, u16),
 ) -> ((u16, u16), BTreeSet<(i32, i32)>) {
-    if sim.playfield_bounds().is_none() {
+    if playfield_bounds.is_none() {
         return (target, BTreeSet::new());
     }
-    let terrain = sim.map.resolved_terrain.as_ref();
     let query = terrain.map(NativeCellQuery::isolated);
-    let frame = sim.session.binary_frame();
     let source_origin_x = i32::from(source.0 as i16)
         .wrapping_mul(256)
         .wrapping_add(128);
@@ -2155,12 +2183,12 @@ fn stock_warp_target_in_playfield(
         else {
             continue;
         };
-        let Some(occupancy) = sim.substrate.occupancy.get(rx, ry) else {
+        let Some(cell_occupancy) = occupancy.get(rx, ry) else {
             continue;
         };
-        for member in occupancy.iter_layer(layer) {
+        for member in cell_occupancy.iter_layer(layer) {
             let id = member.entity_id;
-            let Some(entity) = sim.substrate.entities.get(id) else {
+            let Some(entity) = entities.get(id) else {
                 continue;
             };
             let category = entity.category();
@@ -2171,25 +2199,19 @@ fn stock_warp_target_in_playfield(
                 || crate::sim::movement::air_movement::is_high_flying(
                     entity,
                     terrain,
-                    Some((rules, &sim.interner)),
+                    Some((rules, interner)),
                 )
             {
                 continue;
             }
-            let Some(object) = sim.object_type(entity.type_ref(), rules) else {
+            let Some(object) = interner.object_type(entity.type_ref(), rules) else {
                 continue;
             };
             if object.organic && !object.teleporter {
                 continue;
             }
             let on_factory = category == EntityCategory::Unit
-                && unit_in_contact_war_factory(
-                    &sim.substrate.occupancy,
-                    &sim.substrate.entities,
-                    &sim.interner,
-                    id,
-                    rules,
-                );
+                && unit_in_contact_war_factory(occupancy, entities, interner, id, rules);
             if crate::sim::superweapon::invulnerability::is_invulnerable(
                 entity.invulnerability.as_ref(),
                 frame,
@@ -2211,9 +2233,9 @@ fn stock_warp_target_in_playfield(
             dest_cells.push(dest);
         }
     }
-    let shifted = shift_target_into_playfield(sim.playfield_bounds(), terrain, target, &dest_cells);
+    let shifted = shift_target_into_playfield(playfield_bounds, terrain, target, &dest_cells);
     let claimed =
-        destinations_in_playfield(sim.playfield_bounds(), terrain, target, shifted, &dest_cells);
+        destinations_in_playfield(playfield_bounds, terrain, target, shifted, &dest_cells);
     (shifted, claimed)
 }
 
@@ -2222,7 +2244,13 @@ fn stock_warp_target_in_playfield(
 /// Also answers the walk's first `claimed` cells
 /// ([`destinations_in_playfield`]).
 fn ares_warp_target_in_playfield(
-    sim: &Simulation,
+    entities: &EntityStore,
+    occupancy: &OccupancyGrid,
+    interner: &StringInterner,
+    house_alliances: &HouseAlliances,
+    terrain: Option<&ResolvedTerrainGrid>,
+    playfield_bounds: Option<PlayfieldBounds>,
+    frame: u32,
     rules: &RuleSet,
     owner: InternedId,
     source: (u16, u16),
@@ -2231,32 +2259,29 @@ fn ares_warp_target_in_playfield(
     targeting: crate::rules::superweapon_targeting::AresSuperWeaponTargetingState,
     technos: &[u64],
 ) -> ((u16, u16), BTreeSet<(i32, i32)>) {
-    if sim.playfield_bounds().is_none() {
+    if playfield_bounds.is_none() {
         return (target, BTreeSet::new());
     }
-    let terrain = sim.map.resolved_terrain.as_ref();
-    let frame = sim.session.binary_frame();
     let (dx, dy) = (
         i32::from(target.0 as i16) - i32::from(source.0 as i16),
         i32::from(target.1 as i16) - i32::from(source.1 as i16),
     );
     let mut dest_cells = Vec::new();
     for &id in technos {
-        let Some(entity) = sim.substrate.entities.get(id) else {
+        let Some(entity) = entities.get(id) else {
             continue;
         };
         let category = entity.category();
         if category == EntityCategory::Structure || entity.locomotor.is_none() {
             continue;
         }
-        let relation =
-            ares_house_relation(&sim.interner, &sim.house_alliances, owner, entity.owner());
+        let relation = ares_house_relation(interner, house_alliances, owner, entity.owner());
         if !targeting.affects_house().intersects(relation)
             || !super::protect::techno_affected(terrain, entity, targeting.affects_target())
         {
             continue;
         }
-        let Some(object) = sim.object_type(entity.type_ref(), rules) else {
+        let Some(object) = interner.object_type(entity.type_ref(), rules) else {
             continue;
         };
         if !object.ares_chronoshift().allow {
@@ -2269,7 +2294,7 @@ fn ares_warp_target_in_playfield(
         let in_air = crate::sim::movement::air_movement::is_high_flying(
             entity,
             terrain,
-            Some((rules, &sim.interner)),
+            Some((rules, interner)),
         );
         if entity.chrono_warp_latch()
             || in_air
@@ -2287,17 +2312,11 @@ fn ares_warp_target_in_playfield(
             .seldom
             .radio_contacts
             .slot(0)
-            .and_then(|contact| sim.substrate.entities.get(contact))
-            .and_then(|building| sim.object_type(building.type_ref(), rules))
+            .and_then(|contact| entities.get(contact))
+            .and_then(|building| interner.object_type(building.type_ref(), rules))
             .is_some_and(|building| building.naval);
         if category == EntityCategory::Unit
-            && unit_in_contact_war_factory(
-                &sim.substrate.occupancy,
-                &sim.substrate.entities,
-                &sim.interner,
-                id,
-                rules,
-            )
+            && unit_in_contact_war_factory(occupancy, entities, interner, id, rules)
             && !naval_factory
         {
             continue;
@@ -2311,8 +2330,8 @@ fn ares_warp_target_in_playfield(
             i32::from(entity.position.ry() as i16) + dy,
         ));
     }
-    let shifted = shift_target_into_playfield(sim.playfield_bounds(), terrain, target, &dest_cells);
+    let shifted = shift_target_into_playfield(playfield_bounds, terrain, target, &dest_cells);
     let claimed =
-        destinations_in_playfield(sim.playfield_bounds(), terrain, target, shifted, &dest_cells);
+        destinations_in_playfield(playfield_bounds, terrain, target, shifted, &dest_cells);
     (shifted, claimed)
 }
