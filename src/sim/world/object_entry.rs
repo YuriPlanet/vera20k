@@ -1,7 +1,9 @@
 //! Shared live cell-entry authority for search, movement and repair +1AC receivers.
 //! Infantry and Unit retain numeric accumulators; consumers project only the
 //! answers they need. Both classes use Foot4D9C60's height/list prelude.
-//! Ordered terminal answers remain significant.
+//! Ordered terminal answers remain significant. A Foot receiver's fact read
+//! here needs its place in a batched path answer's key too
+//! (`path_batch::FootSearchKey`, which lists these reads).
 //! Numeric Unit evidence: tools/spatial_oracle/unit_entry.{py,json,meta.json}.
 use super::Simulation;
 use crate::map::{
@@ -426,7 +428,11 @@ enum InfantryTargetAdmission {
 /// 51C2E1..51C37D: the missions whose list walk compares each object with
 /// NavCom and Target. InfantryType EC2=C4 (52453D/825978), EC3=Engineer
 /// (524571/82596C). `ares` is [`RuleSet::ares`].
-fn infantry_mission_tests_targets(mover: &GameEntity, obj: &ObjectType, ares: bool) -> bool {
+pub(crate) fn infantry_mission_tests_targets(
+    mover: &GameEntity,
+    obj: &ObjectType,
+    ares: bool,
+) -> bool {
     // Get_Mission (vt+0x184, 0x005B3040): current, else the queued mission.
     match mover.mission.effective().known() {
         Some(MissionType::Enter | MissionType::Capture | MissionType::Eaten) => true,

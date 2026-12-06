@@ -183,12 +183,23 @@
 //!
 //! The batch runs Find_Path's own steps up to its redirect
 //! ([`Simulation::find_path_target_answer`]) and the core search, without
-//! their effects. A redirect retargets the Foot's NavCom, which the core
-//! search reads, so a request that redirects is left to the Foot's own
-//! Find_Path. That Find_Path still runs at the Foot's turn, in native order,
-//! and takes the answer in place of its core search only when the request
-//! and the Foot's own search inputs are the ones the answer was computed for
-//! ([`FootSearchKey`]); otherwise it searches as usual.
+//! their effects. A redirect retargets the Foot's NavCom before its search,
+//! and some core searches read NavCom (below), so a request that redirects
+//! is left to the Foot's own Find_Path. That Find_Path still runs at the
+//! Foot's turn, in native order, and takes the answer in place of its core
+//! search only when the request and the Foot's own search inputs are the
+//! ones the answer was computed for ([`FootSearchKey`]); otherwise it
+//! searches as usual. The key holds the search's start and goal cells,
+//! urgency and layer, the Foot's cell, and each fact of the Foot the search
+//! reads: its type, House, rank, mission (current, else queued), playfield
+//! state, threat coefficient and so on. A fact read only under a condition
+//! the key's other facts decide is kept only under it: the coordinate for a
+//! Unit or a train; the 8-way direction of the body facing, not the facing
+//! itself, for those and for an urgency-1 or -2 search; NavCom for an
+//! infantryman whose mission tests targets and for a Unit that enters or is
+//! eaten, and Target for that infantryman alone; ArchiveTarget for an
+//! AreaGuard escort. So a Foot keeps its answer when only what its search
+//! does not read changes.
 //!
 //! The batch searches before Mark0 lifts the Foot off its cell; see
 //! [`MoverLift::Emulated`] for what the search emulates and drops. The
@@ -207,6 +218,7 @@
 //! terrain object's multi-cell foundation test sees the Foot still in its
 //! cell when the foundation covers it.
 
+use crate::util::direction_tables::dir_from_facing16;
 use crate::util::time::{Duration, Instant};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -217,11 +229,12 @@ use super::movement_path::MovePathFailure;
 use super::movement_tick::FootPathRequest;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::rules::locomotor_type::{LocomotorKind, MovementZone, SpeedType};
+use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
+use crate::sim::combat::combat_weapon;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
@@ -229,9 +242,10 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
-use crate::sim::mission::MissionId;
+use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::foot_path::find_path_redirect;
 use crate::sim::movement::foot_path::find_path_target_answer;
+use crate::sim::movement::foot_path::foot_allows_outside_playfield;
 use crate::sim::movement::foot_path::foot_core_search;
 use crate::sim::movement::foot_path::foot_path_threat_coefficient;
 use crate::sim::movement::foot_path::foot_search_allows_hierarchy;
@@ -248,7 +262,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::path_grid_snapshot;
-use crate::sim::world::{EntryFacts, Simulation};
+use crate::sim::world::{EntryFacts, Simulation, infantry_mission_tests_targets};
 
 /// The most registrations one turn of a live object pass takes: the turn of
 /// no-queue requests and recursions, and each code-2 re-path turn; see the
@@ -663,29 +677,81 @@ struct BatchedSearch {
 
 /// What a core search reads from its request and its mover besides the
 /// rest of the world: an answer serves only a request with the same key.
+/// A fact the search reads only under a condition is kept only under it,
+/// and `None` (or false) otherwise; each condition is decided by the key's
+/// other facts, so equal keys read equal facts.
+///
+/// The search reads its mover in these places, and any mover fact read
+/// there needs its place here:
+/// - [`foot_core_search`]: the cell, facing, layer, type and urgency the
+///   bridge markers read (`path_markers::build_bridge_passability_search`),
+///   the cell the batch lifts the Foot off, the train pose, the Passive
+///   test, the threat coefficient and allowHS
+///   ([`foot_search_allows_hierarchy`]);
+/// - `FootPathRequest::search`: the start and goal cells
+///   (`movement_tick::core_search_cells`), the layer and the snapshot's
+///   MovementZone;
+/// - Can_Enter_Cell in `world::object_entry`: `EntryMover::new` (rank,
+///   weapon 0 and crusher), `plain_entry` (the tether), and
+///   `full_foot_entry` with what it calls, among them
+///   `infantry_target_admission` (mission, NavCom and Target), `head_on`
+///   (direction and coordinate) and `unit_post_walk_tail` (House, crusher,
+///   train and weapon 0).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct FootSearchKey {
-    location: (i32, i32, i32),
+    /// The search's start and goal cells.
     start: (u16, u16),
-    on_bridge: bool,
-    facing: u16,
-    goal: (i32, i32, i32),
+    goal: (u16, u16),
     urgency: u8,
+    on_bridge: bool,
+    /// The Foot's own cell: the one Mark0 lifts it off, as a batched search
+    /// emulates, and the bridge markers' origin.
+    cell: (u16, u16),
+    /// The Foot's coordinate, which a Unit's head-on and Grinding tests and
+    /// a train's pose read.
+    location: Option<(i32, i32, i32)>,
+    /// The 8-way direction of the body facing, which a Unit's head-on test,
+    /// a train's pose and the bridge markers of an urgency-1 or -2 search
+    /// read.
+    direction: Option<u8>,
     category: EntityCategory,
     type_ref: InternedId,
-    speed_type: Option<SpeedType>,
     movement_zone: MovementZone,
-    crushers: (bool, bool),
-    locomotor: Option<LocomotorKind>,
+    /// The mover's half of AStar's allowHS.
     allow_zone_hierarchy: bool,
     threat_coefficient: u64,
     owner: InternedId,
     veterancy: u16,
     in_playfield: bool,
+    /// Foot+0x320 as Can_Enter_Cell's playfield test asks it.
+    outside_playfield: bool,
+    /// `MissionClass::Get_Mission @ 0x005B3040`: the current mission, else
+    /// the queued one.
     mission: MissionId,
+    /// NavCom, which an infantryman whose mission tests targets and a Unit
+    /// that enters or is eaten read.
     nav_com: Option<NavTargetRef>,
-    attack_target: Option<TargetKind>,
-    radio_contacts: ContactsKey,
+    /// The object Target names, which only an infantryman whose mission
+    /// tests targets reads.
+    attack_target: Option<u64>,
+    /// The object ArchiveTarget names, which only an AreaGuard escort reads.
+    archive_target: Option<u64>,
+    /// A Unit's radio contacts.
+    radio_contacts: Option<ContactsKey>,
+    /// An infantryman's tether latch, which native keeps as a bool.
+    tethered: bool,
+    /// An infantryman's SlaveOwner.
+    slave_owner: Option<u64>,
+    /// A parasite's victim.
+    parasite_victim: Option<u64>,
+    /// The gunner slot (CurrentWeaponNumber) of a `TurretCount>0` type,
+    /// which Is_Armed and the weapon damage value read.
+    current_weapon: Option<i32>,
+    /// The weapon a Unit picks against a terrain object
+    /// (`TechnoClass::What_Weapon_Should_I_Use @ 0x006F3330`), which its
+    /// deploy state, gunner slot, transport, ammo, Gattling stage and
+    /// mission decide.
+    terrain_weapon: Option<i32>,
 }
 
 /// A mover's radio contacts as [`FootSearchKey`] compares them: a one-slot
@@ -1540,6 +1606,8 @@ fn code2_ladder_request(
 /// The key of `request`'s core search toward `goal` as the world stands.
 /// VERA-only: matches a batched answer to its request; the live mover and
 /// world are the source of truth, so an answer serves only an equal key.
+/// Besides the Team test of Foot+0x320, which the search makes too, it looks
+/// no cell up.
 fn foot_search_key(
     playfield_bounds: Option<PlayfieldBounds>,
     entities: &EntityStore,
@@ -1551,22 +1619,40 @@ fn foot_search_key(
     goal: DriveCoord,
     rules: &RuleSet,
 ) -> Option<FootSearchKey> {
-    let actor = entities.get(request.entity_id)?;
-    let snap = request.snapshot();
-    let location = super::ground_pose::position_world_coord(&actor.position);
+    let id = request.entity_id;
+    let actor = entities.get(id)?;
+    let category = actor.category();
+    let infantry = category == EntityCategory::Infantry;
+    // Can_Enter_Cell reads the receiver's own class's type; the train and
+    // passive tests read the one the type name finds.
+    let entry = interner.object_type_in_category(actor.type_ref(), category.into(), rules)?;
+    let is_train = interner.object_type(actor.type_ref(), rules)?.is_train;
+    let mission = actor.mission.effective();
+    let tests_targets = infantry && infantry_mission_tests_targets(actor, entry, rules.ares());
+    let reads_nav_com = if infantry {
+        tests_targets
+    } else {
+        matches!(
+            mission.known(),
+            Some(MissionType::Enter | MissionType::Eaten)
+        )
+    };
+    let (start, goal) = super::movement_tick::core_search_cells(actor, goal, terrain);
     Some(FootSearchKey {
-        location: (location.x, location.y, location.z),
-        start: super::movement_tick::core_search_cells(actor, goal, terrain).0,
-        on_bridge: actor.on_bridge(),
-        facing: actor.body_facing.current(session.binary_frame()),
-        goal: (goal.x, goal.y, goal.z),
+        start,
+        goal,
         urgency: request.urgency,
-        category: snap.category,
+        on_bridge: actor.on_bridge(),
+        cell: (actor.position.rx(), actor.position.ry()),
+        location: (!infantry || is_train).then(|| {
+            let location = super::ground_pose::position_world_coord(&actor.position);
+            (location.x, location.y, location.z)
+        }),
+        direction: (!infantry || is_train || request.urgency != 0)
+            .then(|| dir_from_facing16(actor.body_facing.current(session.binary_frame()))),
+        category,
         type_ref: actor.type_ref(),
-        speed_type: snap.speed_type,
-        movement_zone: snap.movement_zone,
-        crushers: (snap.regular_crusher, snap.omni_crusher),
-        locomotor: snap.locomotor_kind,
+        movement_zone: request.snapshot().movement_zone,
         allow_zone_hierarchy: foot_search_allows_hierarchy(
             playfield_bounds,
             entities,
@@ -1574,16 +1660,47 @@ fn foot_search_key(
             teams,
             terrain,
             request,
-            interner.object_type(actor.type_ref(), rules)?.is_train,
+            is_train,
         ),
-        threat_coefficient: foot_path_threat_coefficient(entities, teams, request.entity_id).bits(),
+        threat_coefficient: foot_path_threat_coefficient(entities, teams, id).bits(),
         owner: actor.owner(),
         veterancy: actor.veterancy.rank(),
         in_playfield: actor.in_playfield(),
-        mission: actor.mission.current(),
-        nav_com: actor.navigation.nav_com(),
-        attack_target: actor.attack_target.target(),
-        radio_contacts: ContactsKey::of(&actor.seldom.radio_contacts),
+        outside_playfield: foot_allows_outside_playfield(
+            playfield_bounds,
+            entities,
+            session,
+            teams,
+            terrain,
+            id,
+            entry.is_train,
+        )
+        .ok()?,
+        mission,
+        nav_com: actor.navigation.nav_com().filter(|_| reads_nav_com),
+        attack_target: actor
+            .attack_target
+            .target()
+            .and_then(TargetKind::object_id)
+            .filter(|_| tests_targets),
+        archive_target: actor
+            .archive_target()
+            .and_then(TargetKind::object_id)
+            .filter(|_| mission.known() == Some(MissionType::AreaGuard)),
+        radio_contacts: (!infantry).then(|| ContactsKey::of(&actor.seldom.radio_contacts)),
+        tethered: infantry && actor.seldom.tether.partner().is_some(),
+        slave_owner: actor.seldom.slave.owner().filter(|_| infantry),
+        parasite_victim: actor.parasite.class().and_then(|state| state.victim()),
+        current_weapon: (entry.turret_count > 0).then(|| actor.current_weapon_number()),
+        terrain_weapon: (!infantry).then(|| {
+            combat_weapon::what_weapon_should_i_use(
+                rules,
+                entry,
+                &combat_weapon::attacker_facts(actor, entry),
+                Some(&combat_weapon::TargetFacts::Terrain),
+                |index| combat_weapon::get_weapon(actor, entry, index, entities, rules, interner),
+            )
+        }),
     })
 }
 
