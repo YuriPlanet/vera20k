@@ -57,7 +57,7 @@ fn terrain_directory() -> io::Result<PathBuf> {
         || std::env::current_dir()
             .is_ok_and(|dir| dir == manifest || Some(dir.as_path()) == manifest.parent())
     {
-        return Ok(manifest.join("..").join(DIRECTORY));
+        return Ok(manifest.join("../data").join(DIRECTORY));
     }
     Ok(program.join(DIRECTORY))
 }
@@ -142,8 +142,8 @@ pub fn install(
 /// no executable-adjacent folder to read them from.
 #[cfg(target_os = "horizon")]
 static PACKAGED: [&[u8]; 2] = [
-    include_bytes!("../../Terrain/vera_ice.mix"),
-    include_bytes!("../../Terrain/vera_ice_tiles.ini"),
+    include_bytes!("../../data/Terrain/vera_ice.mix"),
+    include_bytes!("../../data/Terrain/vera_ice_tiles.ini"),
 ];
 
 #[cfg(target_os = "horizon")]
@@ -191,7 +191,7 @@ mod tests {
 
     #[test]
     fn installation_rejects_a_changed_pack_and_repairs_a_partial_upgrade() {
-        let terrain = Path::new(env!("CARGO_MANIFEST_DIR")).join("../Terrain");
+        let terrain = Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/Terrain");
         let profile = tempfile::tempdir().unwrap();
         let dir = profile.path().join(DIRECTORY);
         let [mix, ini] = FILE_NAMES;

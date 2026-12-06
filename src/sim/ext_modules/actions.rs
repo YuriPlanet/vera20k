@@ -35,7 +35,7 @@
 //! | 1024 | `SetVar` | `Simulation::write_module_var`, the writer `var_set` uses: global scope ignores the target, house scope takes the `House` target (0 the trigger house), object scope the target object |
 //! | 1025 | `DetonateWeapon` | `Simulation::trigger_explosion_at_cell`, stock action 42's owner (DoExplosionAt `0x006E2390`) at a cell, with the optional source for credit |
 //! | 1026 | `DetonateWarhead` | `world_receiver::apply_area_damage` (Apply_area_damage `0x00489280`) at the cell center |
-//! | 1030 | `EndFor` | `Simulation::flag_house_to_win` / `flag_house_to_lose` (`0x004FC9E0` / `0x004FCBD0`) |
+//! | 1030 | `EndFor` | `crate::sim::world::house_defeat::flag_house_to_win` / `flag_house_to_lose` (`0x004FC9E0` / `0x004FCBD0`) |
 //! | 1031 | `SetScore` | `Economy::set_score` (`+0x54E8`) |
 //! | 1032 | `AddScore` | `Economy::add_score`, the kill and capture awards' writer |
 //! | 1033 | `Log` | the module log |
@@ -75,8 +75,9 @@
 //! # Stock actions (5.2)
 //!
 //! Stock actions run through the map trigger executor
-//! (`Simulation::run_untriggered_stock_action`, TActionClass::Execute
-//! `0x006DD8B0`) with no live trigger; the operands are mapped to what
+//! (`Simulation::apply_live_trigger_action`, TActionClass::Execute
+//! `0x006DD8B0`) with no live trigger (`StockActionCall::into_untriggered_action`),
+//! and their effects are published; the operands are mapped to what
 //! `TActionClass::Read @ 0x006DD5B0` would have stored:
 //!
 //! | Kinds | Mapping |
@@ -132,11 +133,29 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::trigger_play_anim_at_cell;
+use crate::sim::building_power::set_building_offline;
+use crate::sim::building_power::set_building_online;
 use crate::sim::combat::{RAD_NO_ATTACKER, TargetKind};
 use crate::sim::components::DriveCoord;
+use crate::sim::ext_modules::held::destroy_held_anim;
+use crate::sim::ext_modules::held::spawn_attached_anim;
+use crate::sim::ext_modules::modifiers::refresh_rates_after_removal;
+use crate::sim::ext_modules::motion::module_set_facing;
+use crate::sim::ext_modules::motion::start_module_push;
+use crate::sim::ext_modules::write_module_var;
 use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::stock_definition;
+use crate::sim::trigger_runtime::stock_team_type_name;
 use crate::sim::trigger_runtime::{StockActionCall, StockReference, StockReferenceKind};
+use crate::sim::world::chrono_warp_coord;
+use crate::sim::world::emit_trigger_sound;
+use crate::sim::world::entity_object_type;
+use crate::sim::world::flag_house_to_lose;
+use crate::sim::world::flag_house_to_win;
+use crate::sim::world::mover_can_enter;
+use crate::sim::world::trigger_explosion_at_cell;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation, UninitContext};
 
 /// Atomic action IDs (appendix 5.3 order from 1000; open question 5).
@@ -546,7 +565,7 @@ impl Run<'_, '_, '_, '_> {
 
     /// The coordinate of a cell's center on the ground.
     fn cell_center(&self, (x, y): (u16, u16)) -> Act<DriveCoord> {
-        let terrain = self.sim.resolved_terrain.as_ref();
+        let terrain = self.sim.map.resolved_terrain.as_ref();
         let coord = terrain.and_then(|terrain| {
             let cells = NativeCellQuery::canonical(terrain);
             let cell = cells.lookup((x as i16, y as i16));
@@ -684,12 +703,38 @@ impl Run<'_, '_, '_, '_> {
                 let owner = self.house(target)?;
                 let rules = self.ctx.rules;
                 match self.params.arg {
-                    0 => self
-                        .sim
-                        .flag_house_to_win(owner, rules, false, self.ctx.frame_effects),
-                    1 => self
-                        .sim
-                        .flag_house_to_lose(owner, rules, false, self.ctx.frame_effects),
+                    0 => flag_house_to_win(
+                        &self.sim.substrate.entities,
+                        &self.sim.interner,
+                        &mut self.sim.session,
+                        &self.sim.fog,
+                        &self.sim.house_alliances,
+                        &mut self.sim.trigger_effects,
+                        &mut self.sim.sound_events,
+                        &mut self.sim.houses,
+                        self.sim.map.resolved_terrain.as_ref(),
+                        &self.sim.super_weapons,
+                        owner,
+                        rules,
+                        false,
+                        self.ctx.frame_effects,
+                    ),
+                    1 => flag_house_to_lose(
+                        &self.sim.substrate.entities,
+                        &self.sim.interner,
+                        &mut self.sim.session,
+                        &self.sim.fog,
+                        &self.sim.house_alliances,
+                        &mut self.sim.trigger_effects,
+                        &mut self.sim.sound_events,
+                        &mut self.sim.houses,
+                        self.sim.map.resolved_terrain.as_ref(),
+                        &self.sim.super_weapons,
+                        owner,
+                        rules,
+                        false,
+                        self.ctx.frame_effects,
+                    ),
                     arg => return invalid(format!("unknown Outcome {arg}")),
                 };
                 Ok(0)
@@ -787,24 +832,39 @@ impl Run<'_, '_, '_, '_> {
             PUSH => {
                 let id = self.object(target)?;
                 let cell = self.map_cell(self.params.cell)?;
-                answer(
-                    self.sim
-                        .start_module_push(id, cell, self.params.value, self.params.value2),
-                )
+                answer(start_module_push(
+                    &mut self.sim.substrate.entities,
+                    &mut self.sim.ext_modules,
+                    id,
+                    cell,
+                    self.params.value,
+                    self.params.value2,
+                ))
             }
             SET_FACING => {
                 let id = self.object(target)?;
                 let Ok(facing) = u8::try_from(self.params.value) else {
                     return invalid(format!("SetFacing facing {}", self.params.value));
                 };
-                answer(self.sim.module_set_facing(id, facing))
+                answer(module_set_facing(
+                    &mut self.sim.substrate.entities,
+                    self.sim.session.binary_frame(),
+                    id,
+                    facing,
+                ))
             }
             FIRE_WEAPON => self.fire_weapon(target),
             ATTACH_ANIM => self.attach_anim(target),
             DETACH_ANIM => {
                 let id = self.object(target)?;
                 let anim_type = self.params.id;
-                if anim_type != -1 && self.ctx.rules.anim_type_runtime_key_by_index(anim_type).is_none() {
+                if anim_type != -1
+                    && self
+                        .ctx
+                        .rules
+                        .anim_type_runtime_key_by_index(anim_type)
+                        .is_none()
+                {
                     return invalid(format!("no animation {anim_type}"));
                 }
                 let taken = self
@@ -813,7 +873,33 @@ impl Run<'_, '_, '_, '_> {
                     .held
                     .take_anims_of(id, anim_type, self.ctx.source);
                 for anim in taken {
-                    self.sim.destroy_held_anim(anim, self.ctx.rules);
+                    destroy_held_anim(
+                        self.sim.object_placement_scope_depth(),
+                        &mut self.sim.substrate,
+                        &mut self.sim.interner,
+                        &self.sim.building_upgrade_art_names,
+                        &mut self.sim.terrain_objects,
+                        &self.sim.ore_growth_config,
+                        &mut self.sim.ore_growth_state,
+                        &self.sim.session,
+                        &mut self.sim.scenario_rng,
+                        &mut self.sim.native_unique_ids,
+                        &mut self.sim.fog,
+                        &mut self.sim.lifecycle_test_events,
+                        &mut self.sim.sound_events,
+                        &mut self.sim.projectiles,
+                        &mut self.sim.waves,
+                        &mut self.sim.expiry_listeners,
+                        &mut self.sim.map.resolved_terrain,
+                        &self.sim.map.shared_cell_dummy,
+                        &mut self.sim.map.overlay_grid,
+                        &mut self.sim.map.smudge_grid,
+                        &mut self.sim.dirty_cells,
+                        &self.sim.power_states,
+                        &mut self.sim.alpha_shapes,
+                        anim,
+                        self.ctx.rules,
+                    );
                 }
                 Ok(0)
             }
@@ -874,7 +960,7 @@ impl Run<'_, '_, '_, '_> {
     }
 
     /// RemoveModifiers: this origin's modifiers on the object in group
-    /// `arg2`, of property `id` unless it is −1. Houses take no modifiers.
+    /// `arg2`, of property `id` unless it is −1; a house's too (0.3.0).
     fn remove_modifiers(&mut self, target: i64) -> Act<i64> {
         let stat = match self.params.id {
             -1 => None,
@@ -890,19 +976,37 @@ impl Run<'_, '_, '_, '_> {
                 }
             }
         };
+        // A house's modifiers are keyed by its reference (`modifiers`).
         let id = match decode(target)? {
-            Target::House(_) => return status(Status::Unsupported),
+            Target::House(index) => {
+                if self.sim.houses.order().get(index).is_none() {
+                    return status(Status::Gone);
+                }
+                super::house_ref(index) as u64
+            }
             _ => self.object(target)?,
         };
         let sim = &mut *self.sim;
         let removed = sim.ext_modules.modifiers.remove_group(
             &mut sim.substrate.entities,
+            &mut sim.houses,
             id,
             self.ctx.source,
             self.params.arg2,
             stat,
         );
-        sim.raise_modifiers_expired(self.ctx.rules, self.ctx.frame_effects, &removed);
+        refresh_rates_after_removal(
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.production,
+            &sim.houses,
+            &sim.power_states,
+            self.ctx.rules,
+            &removed,
+        );
+        for event in super::ModuleEvent::modifiers_expired(&removed) {
+            sim.raise_module_event(self.ctx.rules, self.ctx.frame_effects, event);
+        }
         Ok(0)
     }
 
@@ -923,7 +1027,7 @@ impl Run<'_, '_, '_, '_> {
             .sim
             .entities()
             .get(id)
-            .and_then(|entity| self.sim.entity_object_type(entity, rules))
+            .and_then(|entity| entity_object_type(&self.sim.interner, entity, rules))
             .map(
                 |object| crate::rules::superweapon_type::TechnoTypeReference {
                     category: object.category,
@@ -1021,7 +1125,19 @@ impl Run<'_, '_, '_, '_> {
                 && !firer.lifecycle.in_limbo()
                 && sim.object_type(firer.type_ref(), rules).is_some_and(|obj| {
                     FireSubject {
-                        world: sim,
+                        occupancy: &sim.substrate.occupancy,
+                        entities: &sim.substrate.entities,
+                        bombs: &sim.bombs,
+                        voxel_anims: &sim.substrate.voxel_anims,
+                        interner: &sim.interner,
+                        terrain_objects: &sim.terrain_objects,
+                        session: &sim.session,
+                        alliances: &sim.house_alliances,
+                        active_wave_links: &sim.active_wave_links,
+                        houses: &sim.houses,
+                        terrain: sim.map.resolved_terrain.as_ref(),
+                        overlays: sim.map.overlay_grid.as_ref(),
+                        power_states: &sim.power_states,
                         rules,
                         fog: None,
                         firer,
@@ -1066,7 +1182,11 @@ impl Run<'_, '_, '_, '_> {
             return invalid(format!("no animation {index}"));
         }
         let frames = self.params.value2;
-        let target = self.sim.entities().get(id).filter(|entity| entity.lifecycle.object_alive());
+        let target = self
+            .sim
+            .entities()
+            .get(id)
+            .filter(|entity| entity.lifecycle.object_alive());
         let Some(target) = target else {
             return status(Status::Refused);
         };
@@ -1077,7 +1197,31 @@ impl Run<'_, '_, '_, '_> {
         let anim = if held && super::held::held_anim_hidden(target) {
             None
         } else {
-            let Some(anim) = self.sim.spawn_attached_anim(rules, id, index, held) else {
+            let Some(anim) = spawn_attached_anim(
+                self.sim.object_placement_scope_depth(),
+                &mut self.sim.substrate,
+                &mut self.sim.interner,
+                &mut self.sim.terrain_objects,
+                &self.sim.ore_growth_config,
+                &mut self.sim.ore_growth_state,
+                &self.sim.session,
+                &mut self.sim.scenario_rng,
+                &mut self.sim.native_unique_ids,
+                &mut self.sim.lifecycle_test_events,
+                &mut self.sim.sound_events,
+                &mut self.sim.projectiles,
+                &mut self.sim.waves,
+                &mut self.sim.map.resolved_terrain,
+                &self.sim.map.shared_cell_dummy,
+                &mut self.sim.map.overlay_grid,
+                &mut self.sim.map.smudge_grid,
+                &mut self.sim.dirty_cells,
+                &mut self.sim.alpha_shapes,
+                rules,
+                id,
+                index,
+                held,
+            ) else {
                 return status(Status::Refused);
             };
             Some(anim)
@@ -1117,7 +1261,22 @@ impl Run<'_, '_, '_, '_> {
             EntityCategory::Unit => BoardingArm::UnitTransport,
             _ => return status(Status::Refused),
         };
-        if carrier == passenger || !can_enter_transport(sim, rules, passenger, carrier) {
+        if carrier == passenger
+            || !can_enter_transport(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.ares_tunnels,
+                rules,
+                passenger,
+                carrier,
+            )
+        {
             return status(Status::Refused);
         }
         if board_passenger(
@@ -1170,7 +1329,7 @@ impl Run<'_, '_, '_, '_> {
             .substrate
             .entities
             .get(id)
-            .and_then(|entity| sim.entity_object_type(entity, rules));
+            .and_then(|entity| entity_object_type(&sim.interner, entity, rules));
         let Some(object) = object.filter(|object| object.trainable) else {
             return status(Status::Refused);
         };
@@ -1199,10 +1358,32 @@ impl Run<'_, '_, '_, '_> {
             0 => None,
             house => Some(self.house(house)?),
         };
-        if self
-            .sim
-            .trigger_play_anim_at_cell(rules, index, cell, house, self.ctx.frame_effects)
-        {
+        if trigger_play_anim_at_cell(
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &mut self.sim.terrain_objects,
+            &self.sim.ore_growth_config,
+            &mut self.sim.ore_growth_state,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.native_unique_ids,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.sound_events,
+            &mut self.sim.projectiles,
+            &mut self.sim.waves,
+            &mut self.sim.houses,
+            &mut self.sim.map.resolved_terrain,
+            &self.sim.map.shared_cell_dummy,
+            &mut self.sim.map.overlay_grid,
+            &mut self.sim.map.smudge_grid,
+            &mut self.sim.dirty_cells,
+            &mut self.sim.alpha_shapes,
+            rules,
+            index,
+            cell,
+            house,
+        ) {
             Ok(0)
         } else {
             status(Status::Refused)
@@ -1222,23 +1403,40 @@ impl Run<'_, '_, '_, '_> {
         };
         let source = self.source()?;
         let source_house = source.and_then(|s| self.sim.entities().get(s).map(|e| e.owner()));
-        let changed = self.sim.trigger_explosion_at_cell(
+        let detonated = trigger_explosion_at_cell(
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &mut self.sim.terrain_objects,
+            &self.sim.ore_growth_config,
+            &mut self.sim.ore_growth_state,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.native_unique_ids,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.sound_events,
+            &mut self.sim.combat_light_requests,
+            &mut self.sim.projectiles,
+            &mut self.sim.waves,
+            &mut self.sim.houses,
+            &self.sim.effect_anims,
+            &mut self.sim.map.resolved_terrain,
+            &self.sim.map.shared_cell_dummy,
+            &mut self.sim.map.overlay_grid,
+            &mut self.sim.map.smudge_grid,
+            &mut self.sim.dirty_cells,
+            &self.sim.lightning_storm,
+            &mut self.sim.alpha_shapes,
             rules,
             weapon,
             cell,
             (source.unwrap_or(RAD_NO_ATTACKER), source_house),
-            self.ctx.overlay_registry,
-            self.ctx.frame_effects,
         );
-        match changed {
-            Some(changed) => {
-                if changed {
-                    self.sim.publish_trigger_effects([
-                        crate::sim::trigger_runtime::TriggerEffect::BridgeStateChanged,
-                    ]);
-                }
-                Ok(0)
-            }
+        // The damage lands before the module reads on.
+        self.sim
+            .apply_call_follow_ups(rules, self.ctx.frame_effects);
+        match detonated {
+            Some(()) => Ok(0),
             None => status(Status::Refused),
         }
     }
@@ -1271,7 +1469,23 @@ impl Run<'_, '_, '_, '_> {
             _ => return status(Status::Refused),
         };
         if fail {
-            let entry = self.sim.mover_can_enter(
+            let entry = mover_can_enter(
+                self.sim.playfield_bounds(),
+                self.sim.object_placement_scope_depth(),
+                &self.sim.substrate.occupancy,
+                &self.sim.substrate.raw_cell_occupation,
+                &self.sim.substrate.entities,
+                &self.sim.interner,
+                &self.sim.terrain_objects,
+                &self.sim.session,
+                &self.sim.debug_tools,
+                &self.sim.fog,
+                &self.sim.house_alliances,
+                &self.sim.team_script_vm,
+                &self.sim.houses,
+                self.sim.map.resolved_terrain.as_ref(),
+                self.sim.map.overlay_grid.as_ref(),
+                &self.sim.ares_firestorm,
                 id,
                 cell,
                 InfantryEntryArgs::REPAIR,
@@ -1282,18 +1496,27 @@ impl Run<'_, '_, '_, '_> {
                 return status(Status::Refused);
             }
         }
-        let warped = self
-            .sim
-            .chrono_warp_coord(cell, infantry, rules)
-            .and_then(|coord| {
-                self.sim.foot_chrono_warp_to(
-                    id,
-                    coord,
-                    rules,
-                    self.ctx.overlay_registry,
-                    self.ctx.frame_effects,
-                )
-            });
+        let warped = chrono_warp_coord(
+            &self.sim.substrate,
+            &self.sim.interner,
+            &mut self.sim.scenario_rng,
+            &self.sim.map.resolved_terrain,
+            cell,
+            infantry,
+            rules,
+        )
+        .and_then(|coord| {
+            let warped = self.sim.foot_chrono_warp_to(
+                id,
+                coord,
+                rules,
+                self.ctx.overlay_registry,
+                self.ctx.frame_effects,
+            );
+            self.sim
+                .apply_call_follow_ups(rules, self.ctx.frame_effects);
+            warped
+        });
         match warped {
             Ok(true) => {
                 self.sim.ext_modules.motions.end_push(id);
@@ -1322,7 +1545,17 @@ impl Run<'_, '_, '_, '_> {
             }
             Some(VarScope::Object) => target,
         };
-        match self.sim.write_module_var(scope, var, self.params.value)? {
+        match write_module_var(
+            &self.sim.substrate.entities,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &self.sim.houses,
+            &mut self.sim.trigger_runtime,
+            &mut self.sim.ext_modules,
+            scope,
+            var,
+            self.params.value,
+        )? {
             Status::Ok => Ok(0),
             other => status(other),
         }
@@ -1492,8 +1725,9 @@ impl Run<'_, '_, '_, '_> {
             );
         }
         // Wasm module `Birth` (appendix 4.3) for the object it made.
+        let birth = super::ModuleEvent::birth(placed, None);
         self.sim
-            .raise_module_birth(rules, self.ctx.frame_effects, placed, None);
+            .raise_module_event(rules, self.ctx.frame_effects, birth);
         Ok(placed as i64)
     }
 
@@ -1568,9 +1802,14 @@ impl Run<'_, '_, '_, '_> {
                 let reference = crate::rules::sound_ini::SoundReference::Name(
                     self.ctx.text.to_ascii_uppercase(),
                 );
-                self.sim
-                    .emit_trigger_sound(&reference, crate::sim::world::TriggerSoundTarget::Eva);
-                self.ctx.frame_effects.flush_sound(self.sim, self.ctx.rules);
+                emit_trigger_sound(
+                    &mut self.sim.sound_events,
+                    &reference,
+                    crate::sim::world::TriggerSoundTarget::Eva,
+                );
+                self.ctx
+                    .frame_effects
+                    .flush_sound(|| self.sim.client_world(), self.ctx.rules);
                 return Ok(0);
             }
             Operands::Trigger | Operands::Tag => {
@@ -1582,7 +1821,7 @@ impl Run<'_, '_, '_, '_> {
                     Operands::Trigger => (StockReferenceKind::Trigger, StockReference::Trigger),
                     _ => (StockReferenceKind::Tag, StockReference::Tag),
                 };
-                match self.sim.stock_definition(kind, self.ctx.text) {
+                match stock_definition(&self.sim.trigger_runtime, kind, self.ctx.text) {
                     Some(index) => call.reference = Some(wrap(index)),
                     None => return status(Status::NotFound),
                 }
@@ -1590,9 +1829,9 @@ impl Run<'_, '_, '_, '_> {
             Operands::Team { waypoint } => {
                 // 105 TalkBubble: −1 names no team, which clears the bubble.
                 if !(kind == 105 && params.id == -1) {
-                    let team = usize::try_from(params.id)
-                        .ok()
-                        .filter(|&id| self.sim.stock_team_type_name(id).is_some());
+                    let team = usize::try_from(params.id).ok().filter(|&id| {
+                        stock_team_type_name(&self.sim.trigger_runtime, id).is_some()
+                    });
                     let Some(team) = team else {
                         return invalid(format!("no TeamType {}", params.id));
                     };
@@ -1676,12 +1915,19 @@ impl Run<'_, '_, '_, '_> {
                 }
             }
         }
-        let handled = self.sim.run_untriggered_stock_action(
-            call,
+        // The map trigger executor (TActionClass::Execute 0x006DD8B0) with no live trigger,
+        // then the publication of its effects.
+        let (action, context) = call.into_untriggered_action();
+        let mut effects = Vec::new();
+        let handled = self.sim.apply_live_trigger_action(
+            &action,
+            context,
+            &mut effects,
             self.ctx.rules,
             self.ctx.overlay_registry,
             self.ctx.frame_effects,
         );
+        self.sim.publish_trigger_effects(effects);
         if handled {
             Ok(0)
         } else {
@@ -1719,12 +1965,48 @@ impl Run<'_, '_, '_, '_> {
                 self.ctx.overlay_registry,
                 self.ctx.frame_effects,
             ),
-            61 if building => self
-                .sim
-                .go_building_offline(id, rules, self.ctx.frame_effects),
-            62 if building => self
-                .sim
-                .go_building_online(id, rules, self.ctx.frame_effects),
+            61 if building => {
+                let turned = set_building_offline(
+                    &mut self.sim.substrate,
+                    &self.sim.interner,
+                    &self.sim.session,
+                    &mut self.sim.fog,
+                    &self.sim.house_alliances,
+                    &mut self.sim.lifecycle_outputs,
+                    &mut self.sim.lighting_sources,
+                    &mut self.sim.houses,
+                    &self.sim.map,
+                    &mut self.sim.power_states,
+                    id,
+                    rules,
+                );
+                if turned {
+                    self.sim
+                        .apply_call_follow_ups(rules, self.ctx.frame_effects);
+                }
+                turned
+            }
+            62 if building => {
+                let turned = set_building_online(
+                    &mut self.sim.substrate,
+                    &self.sim.interner,
+                    &self.sim.session,
+                    &mut self.sim.fog,
+                    &self.sim.house_alliances,
+                    &mut self.sim.lifecycle_outputs,
+                    &mut self.sim.lighting_sources,
+                    &mut self.sim.houses,
+                    &self.sim.map,
+                    &mut self.sim.power_states,
+                    id,
+                    rules,
+                );
+                if turned {
+                    self.sim
+                        .apply_call_follow_ups(rules, self.ctx.frame_effects);
+                }
+                turned
+            }
             _ => false,
         };
         if done { Ok(0) } else { status(Status::Refused) }

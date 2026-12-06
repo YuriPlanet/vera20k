@@ -108,6 +108,7 @@ impl RulePolicy {
     const USES_ROOM_OPTIONS: u64 = 1 << 30;
     const USES_CAMPAIGN_DIPLOMACY: u64 = 1 << 31;
     const ALLOWS_MANUAL_ALLIANCES: u64 = 1 << 32;
+    const VERA_COMMANDER_PLAYER_RULES: u64 = 1 << 33;
 
     pub const fn stock_campaign() -> Self {
         Self { flags: 0 }
@@ -137,6 +138,7 @@ impl RulePolicy {
             .with_skips_local_player_authored_buildings(true)
             .with_uses_managed_ai_base(true)
             .with_uses_ai_economy(true)
+            .with_vera_commander_player_rules(true)
             .with_runs_ai_strategy(true)
             .with_uses_house_team_rules(true)
             .with_uses_campaign_discovery(false)
@@ -232,6 +234,16 @@ impl RulePolicy {
 
     pub const fn with_uses_ai_economy(self, enabled: bool) -> Self {
         self.with_flag(Self::USES_AI_ECONOMY, enabled)
+    }
+
+    /// New Brutal VERA games use the player's economy, combat and production
+    /// rules. Older saves and recorded launches retain their original rules.
+    pub(crate) const fn vera_commander_player_rules(self) -> bool {
+        self.has_flag(Self::VERA_COMMANDER_PLAYER_RULES)
+    }
+
+    pub(crate) const fn with_vera_commander_player_rules(self, enabled: bool) -> Self {
+        self.with_flag(Self::VERA_COMMANDER_PLAYER_RULES, enabled)
     }
 
     /// Run the AI's periodic enemy search and autonomous strategy decisions.

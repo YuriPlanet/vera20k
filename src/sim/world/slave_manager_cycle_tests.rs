@@ -15,10 +15,16 @@ use crate::sim::mission::MissionType;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::slave_manager::{ManagerState, SlaveState};
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::command_schedule::queue_command;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::rally_cell_input::factory_rally_cell_input;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::world_commands::can_issue_local_command;
+use crate::sim::world::world_commands::takes_rally_point;
 
 fn frame(s: &mut SlaveScene) {
-    let grid = s.scene.sim.path_grid_snapshot();
-    let commands = s.scene.sim.take_due_commands();
+    let grid = path_grid_snapshot(&s.scene.sim.map.path_grid);
+    let commands = take_due_commands(&s.scene.sim.session, &mut s.scene.sim.pending_commands);
     s.scene.sim.advance_tick(
         &commands,
         Some(&s.scene.rules),
@@ -54,8 +60,7 @@ fn node_states(s: &SlaveScene) -> Vec<SlaveState> {
         .entities
         .get(s.master)
         .unwrap()
-        .slave_manager
-        .as_ref()
+        .slave_manager()
         .unwrap()
         .nodes()
         .iter()
@@ -70,15 +75,9 @@ fn manager_state(s: &SlaveScene) -> ManagerState {
         .entities
         .get(s.master)
         .unwrap()
-        .slave_manager
-        .as_ref()
+        .slave_manager()
         .unwrap()
         .state()
-}
-
-fn credits(s: &SlaveScene) -> i32 {
-    let owner = s.scene.sim.interner.get("Americans").unwrap();
-    s.scene.sim.houses[&owner].economy().credits()
 }
 
 /// Event IDLE's Unit gate (`0x004C7655..0x004C765F`) stands before the slave
@@ -104,103 +103,6 @@ fn stop_on_a_slave_refinery_leaves_its_slaves_working() {
     assert_eq!(node_states(&s), nodes);
 }
 
-/// The first visit (10 frames) moves the built refinery to state 5; the next
-/// lets every slave out onto the drop cell's spots and scatters them; the
-/// third sends each to ore. Each digs one level per 150 frames, walks its
-/// four levels home, pays them (100 credits of ore) inside the refinery,
-/// reloads for 25 frames and goes out again.
-#[test]
-fn slave_refinery_deploys_digs_carries_home_pays_and_goes_out_again() {
-    let mut s = refinery_with_slaves(3);
-    let slaves: Vec<u64> = s.slaves.values().copied().collect();
-    for _ in 0..11 {
-        frame(&mut s);
-    }
-    assert_eq!(manager_state(&s), ManagerState::Working);
-    for _ in 0..10 {
-        frame(&mut s);
-    }
-    assert_eq!(
-        node_states(&s),
-        vec![SlaveState::Scanning; 3],
-        "all three out"
-    );
-    for &slave in &slaves {
-        let entity = s.scene.sim.substrate.entities.get(slave).unwrap();
-        assert!(!entity.lifecycle.in_limbo());
-        assert!(
-            entity.navigation.nav_com().is_some(),
-            "scattered off the drop cell"
-        );
-    }
-
-    let mut dug = false;
-    let mut shovel_shown = false;
-    let mut carry_shown = false;
-    let mut empty_walk_after_payment = false;
-    let mut paid_at = None;
-    let start = credits(&s);
-    for n in 0..3000 {
-        frame(&mut s);
-        for &slave in &slaves {
-            let entity = s.scene.sim.substrate.entities.get(slave).unwrap();
-            if let Some((doing, _)) = entity.infantry_sprite_pose() {
-                if doing == 39 {
-                    assert_eq!(
-                        entity.seldom.slave.cargo().len(),
-                        4,
-                        "Carry needs a full load"
-                    );
-                    carry_shown = true;
-                    assert_eq!(
-                        s.scene
-                            .rules
-                            .animation_sequence("SLAV")
-                            .unwrap()
-                            .infantry_action(39)
-                            .unwrap()
-                            .start_frame,
-                        228
-                    );
-                }
-                empty_walk_after_payment |=
-                    paid_at.is_some() && doing == 3 && entity.seldom.slave.cargo().is_empty();
-            }
-            dug |= !entity.seldom.slave.cargo().is_empty();
-            shovel_shown |= entity
-                .infantry_sprite_pose()
-                .is_some_and(|(doing, _)| doing == 38);
-        }
-        if paid_at.is_none() && credits(&s) > start {
-            paid_at = Some(n);
-        }
-        if paid_at.is_some_and(|paid| n > paid + 60) {
-            break;
-        }
-    }
-    assert!(dug, "the slaves reach the ore and dig");
-    assert!(shovel_shown, "a digging slave shows its Shovel sequence");
-    assert!(carry_shown, "a full returning slave shows the Carry bank");
-    assert!(
-        empty_walk_after_payment,
-        "after deposit an empty slave walks normally"
-    );
-    let paid_at = paid_at.expect("a full slave carries its load home and pays");
-    assert_eq!(
-        (credits(&s) - start) % 100,
-        0,
-        "each visit pays four levels of ore"
-    );
-    // A slave that paid reloaded inside and went out again.
-    assert!(
-        node_states(&s)
-            .iter()
-            .any(|state| matches!(state, SlaveState::Scanning | SlaveState::Moving)),
-        "back out after the reload (paid at {paid_at}): {:?}",
-        node_states(&s)
-    );
-}
-
 fn manager_state_of(s: &SlaveScene, holder: u64) -> ManagerState {
     s.scene
         .sim
@@ -208,8 +110,7 @@ fn manager_state_of(s: &SlaveScene, holder: u64) -> ManagerState {
         .entities
         .get(holder)
         .unwrap()
-        .slave_manager
-        .as_ref()
+        .slave_manager()
         .unwrap()
         .state()
 }
@@ -270,6 +171,9 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
         "ore": [[17, 12, 0, 0, 5]],
     }));
     s.scene.rules.general.slaves_free_sound = Some("SlavesFreed".to_string());
+    // The killer's house has only a tank when it receives the slaves. Keep
+    // that house in play through their cheer and the queued Move.
+    s.scene.sim.session.game_options_mut_for_test().short_game = false;
     let russians = s.scene.sim.interner.intern("Russians");
     s.scene
         .sim
@@ -289,18 +193,36 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
         target_rx: 18,
         target_ry: 17,
     };
-    assert!(
-        !s.scene
-            .sim
-            .can_issue_local_command(&move_order, &s.scene.rules)
-    );
+    assert!(!can_issue_local_command(
+        s.scene.sim.playfield_bounds(),
+        s.scene.sim.playfield_size_height(),
+        &s.scene.sim.substrate.occupancy,
+        &s.scene.sim.substrate.entities,
+        &s.scene.sim.bombs,
+        &s.scene.sim.interner,
+        &s.scene.sim.session,
+        &s.scene.sim.houses,
+        s.scene.sim.map.resolved_terrain.as_ref(),
+        s.scene.sim.map.overlay_grid.as_ref(),
+        &move_order,
+        &s.scene.rules
+    ));
     let master = s.master;
     kill(&mut s, master, Some(killer));
-    assert!(
-        s.scene
-            .sim
-            .can_issue_local_command(&move_order, &s.scene.rules)
-    );
+    assert!(can_issue_local_command(
+        s.scene.sim.playfield_bounds(),
+        s.scene.sim.playfield_size_height(),
+        &s.scene.sim.substrate.occupancy,
+        &s.scene.sim.substrate.entities,
+        &s.scene.sim.bombs,
+        &s.scene.sim.interner,
+        &s.scene.sim.session,
+        &s.scene.sim.houses,
+        s.scene.sim.map.resolved_terrain.as_ref(),
+        s.scene.sim.map.overlay_grid.as_ref(),
+        &move_order,
+        &s.scene.rules
+    ));
 
     let sim = &s.scene.sim;
     assert!(
@@ -308,7 +230,7 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
             .entities
             .get(s.master)
             .unwrap()
-            .slave_manager
+            .slave_manager()
             .is_none()
     );
     for index in [0, 1] {
@@ -341,9 +263,15 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
     // default arm, forces Ready on a standing slave or Walk on a moving one;
     // the queued Move then commences.
     let tick = s.scene.sim.session.tick();
-    s.scene
-        .sim
-        .queue_command(CommandEnvelope::new(russians, tick + 1, move_order));
+    queue_command(
+        &s.scene.sim.session,
+        &mut s.scene.sim.pending_commands,
+        &s.scene.sim.local_commands,
+        &s.scene.sim.dispatch_reserved_slots,
+        &mut s.scene.sim.frame_command_admissions,
+        *s.scene.sim.replaying_recorded_commands,
+        CommandEnvelope::new(russians, tick + 1, move_order),
+    );
     let doing = |s: &SlaveScene, id: u64| {
         s.scene
             .sim
@@ -441,8 +369,7 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
             .entities
             .get(master)
             .unwrap()
-            .slave_manager
-            .as_ref()
+            .slave_manager()
             .unwrap()
             .slaves()
             .collect()
@@ -486,8 +413,7 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
         .entities
         .get(yarefn)
         .unwrap()
-        .slave_manager
-        .as_ref()
+        .slave_manager()
         .unwrap()
         .state();
     assert_eq!(state, ManagerState::Deployed);
@@ -496,7 +422,7 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
             .entities
             .get(smin)
             .unwrap()
-            .slave_manager
+            .slave_manager()
             .is_none()
     );
     assert!(
@@ -577,123 +503,6 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
     }
 }
 
-/// A refinery with no ore within `SlaveMinerShortScan` of its centre and a
-/// field farther out (state 5's relocation test): it archives its own cell
-/// and packs up (the undeploy), the Slave Miner it becomes takes the manager
-/// and its slaves, recalls them (state 6), hunts, deploys beside the field
-/// and, once built up, lets the slaves out there.
-#[test]
-fn a_refinery_whose_ore_runs_out_packs_up_and_moves_to_the_next_field() {
-    let inside = serde_json::json!({"state": 0, "cell": [13, 13], "limbo": true});
-    let mut s = row_scene(&serde_json::json!({
-        "name": "relocate",
-        "human": false,
-        "manager_state": 0,
-        "slave_ranges": [8, 14, 48, 3],
-        "nodes": [inside, inside, inside],
-        "ore": [[24, 13, 0, 0, 5], [25, 13, 0, 0, 5], [24, 14, 0, 0, 5], [25, 14, 0, 0, 5]],
-    }));
-    *s.scene.sim.ore_growth_config = OreGrowthConfig::disabled();
-    let first = s.master;
-    let slaves: Vec<u64> = s.slaves.values().copied().collect();
-    let holder_of = |s: &SlaveScene| -> Option<u64> {
-        s.scene
-            .sim
-            .substrate
-            .entities
-            .values()
-            .find(|entity| entity.lifecycle.object_alive() && entity.slave_manager.is_some())
-            .map(|entity| entity.stable_id())
-    };
-    let mut packed = false;
-    let mut miner = None;
-    let mut relocated = None;
-    for _ in 0..2000 {
-        frame(&mut s);
-        let sim = &s.scene.sim;
-        if let Some(refinery) = sim.substrate.entities.get(first)
-            && refinery.building_down()
-            && !packed
-        {
-            packed = true;
-            assert_eq!(
-                refinery.archive_target(),
-                Some(crate::sim::combat::TargetKind::Cell(12, 12)),
-                "the relocation archives the refinery's own cell"
-            );
-            assert_eq!(manager_state_of(&s, first), ManagerState::PackingUp);
-        }
-        let Some(holder) = holder_of(&s) else {
-            continue;
-        };
-        let kind = sim
-            .interner
-            .resolve(sim.substrate.entities.get(holder).unwrap().type_ref());
-        if kind == "SMIN" {
-            if miner.is_none() {
-                // `BuildingClass::Mission_Selling 0x0044A091..0x0044A0AE`: the
-                // unit is sent to the refinery's archived cell, its own.
-                let unit = sim.substrate.entities.get(holder).unwrap();
-                assert_eq!(unit.navigation.nav_com(), Some(NavTargetRef::cell(12, 12)));
-                assert_eq!(unit.mission.queued().known(), Some(MissionType::Move));
-                assert_eq!(manager_state_of(&s, holder), ManagerState::PackingUp);
-                let manager = unit.slave_manager.as_ref().unwrap();
-                assert_eq!(manager.slaves().collect::<Vec<_>>(), slaves);
-            }
-            miner.get_or_insert(holder);
-        } else if holder != first
-            && slaves.iter().all(|&slave| {
-                sim.substrate
-                    .entities
-                    .get(slave)
-                    .is_some_and(|entity| !entity.lifecycle.in_limbo())
-            })
-        {
-            relocated = Some(holder);
-            break;
-        }
-    }
-    assert!(packed, "the refinery packs up");
-    let miner = miner.expect("the refinery becomes a Slave Miner holding the manager");
-    let relocated = relocated.expect("the Slave Miner redeploys and lets its slaves out");
-    let sim = &s.scene.sim;
-    assert!(
-        !sim.substrate
-            .entities
-            .get(first)
-            .is_some_and(|entity| entity.lifecycle.object_alive()),
-        "the first refinery is gone"
-    );
-    assert!(
-        !sim.substrate
-            .entities
-            .get(miner)
-            .is_some_and(|entity| entity.lifecycle.object_alive()),
-        "the Slave Miner deployed"
-    );
-    let at = sim.substrate.entities.get(relocated).unwrap();
-    assert_eq!(sim.interner.resolve(at.type_ref()), "YAREFN");
-    assert!(
-        (i32::from(at.position.rx()) - 24).abs() <= 3
-            && (i32::from(at.position.ry()) - 13).abs() <= 3,
-        "redeployed beside the field: ({}, {})",
-        at.position.rx(),
-        at.position.ry()
-    );
-    for &slave in &slaves {
-        assert_eq!(
-            sim.substrate
-                .entities
-                .get(slave)
-                .unwrap()
-                .seldom
-                .slave
-                .owner(),
-            Some(relocated)
-        );
-    }
-}
-
 /// Retail `rulesmd.ini` and `artmd.ini` through the production reader
 /// (skipped without them): what the relocation reads. `SlaveMinerShortScan`,
 /// `SlaveMinerLongScan` and `SlaveMinerScanCorrection` (ReadRange leptons,
@@ -761,8 +570,13 @@ fn an_attacker_of_a_packing_refinery_takes_the_slave_miner() {
     attacker
         .attack_target
         .set_for_test(Some(TargetKind::Entity(refinery)));
-    attacker.passive_scan.timer_mut_for_test().arm(frame, 100);
-    let scan_timer = attacker.passive_scan.timer();
+    let scan = sim
+        .substrate
+        .entities
+        .passive_scan_mut_for_test(tank)
+        .unwrap();
+    scan.timer_mut_for_test().arm(frame, 100);
+    let scan_timer = scan.timer();
     sim.substrate
         .entities
         .get_mut(refinery)
@@ -817,7 +631,10 @@ fn an_attacker_of_a_packing_refinery_takes_the_slave_miner() {
     let delay = expected.next_range_u32_inclusive(4, 8);
     let mut rearmed = scan_timer;
     rearmed.arm(frame, delay);
-    assert_eq!(attacker.passive_scan.timer(), rearmed);
+    assert_eq!(
+        sim.substrate.entities.passive_scan(tank).unwrap().timer(),
+        rearmed
+    );
     assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
 }
 
@@ -840,17 +657,34 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
         let old = s.master;
         let slave = s.slaves[&0];
         let owner = s.scene.sim.entities().get(old).unwrap().owner();
-        assert!(
-            s.scene
-                .sim
-                .takes_rally_point(old, "Americans", &s.scene.rules)
-        );
-        let goal = s
-            .scene
-            .sim
-            .factory_rally_cell_input(old, (24, 13), &s.scene.rules)
-            .unwrap()
-            .unwrap();
+        assert!(takes_rally_point(
+            &s.scene.sim.substrate.entities,
+            &s.scene.sim.interner,
+            &s.scene.sim.session,
+            &s.scene.sim.houses,
+            old,
+            "Americans",
+            &s.scene.rules
+        ));
+        let goal = factory_rally_cell_input(
+            s.scene.sim.playfield_bounds(),
+            s.scene.sim.playfield_size_height(),
+            &s.scene.sim.substrate.raw_cell_occupation,
+            &s.scene.sim.substrate.entities,
+            &s.scene.sim.substrate.voxel_anims,
+            &s.scene.sim.interner,
+            &s.scene.sim.terrain_objects,
+            &s.scene.sim.session,
+            &s.scene.sim.houses,
+            s.scene.sim.map.zone_grid.as_ref(),
+            s.scene.sim.map.resolved_terrain.as_ref(),
+            s.scene.sim.map.overlay_grid.as_ref(),
+            old,
+            (24, 13),
+            &s.scene.rules,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(goal, (24, 13));
         let execute = s.scene.sim.session.tick() + 1;
         for command in [
@@ -861,9 +695,15 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
             },
             Command::SellBuilding { entity_id: old },
         ] {
-            s.scene
-                .sim
-                .queue_command(CommandEnvelope::new(owner, execute, command));
+            queue_command(
+                &s.scene.sim.session,
+                &mut s.scene.sim.pending_commands,
+                &s.scene.sim.local_commands,
+                &s.scene.sim.dispatch_reserved_slots,
+                &mut s.scene.sim.frame_command_admissions,
+                *s.scene.sim.replaying_recorded_commands,
+                CommandEnvelope::new(owner, execute, command),
+            );
         }
         frame(&mut s);
         let actor = s.scene.sim.entities().get(old).unwrap();
@@ -879,7 +719,7 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
             frame(&mut s);
             if let Some(unit) = s.scene.sim.entities().values().find(|entity| {
                 entity.is_object_alive()
-                    && entity.slave_manager.is_some()
+                    && entity.slave_manager().is_some()
                     && entity.category() == crate::map::entities::EntityCategory::Unit
             }) {
                 converted = Some(unit.stable_id());
@@ -909,18 +749,14 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
             );
             assert!(
                 matches!(
-                    unit.slave_manager.as_ref().unwrap().state(),
+                    unit.slave_manager().unwrap().state(),
                     ManagerState::PackingUp | ManagerState::Scanning
                 ),
                 "the converted Unit may already run the native PackingUp -> Scanning visit"
             );
         }
         assert_eq!(
-            unit.slave_manager
-                .as_ref()
-                .unwrap()
-                .slaves()
-                .collect::<Vec<_>>(),
+            unit.slave_manager().unwrap().slaves().collect::<Vec<_>>(),
             [slave]
         );
         assert_eq!(

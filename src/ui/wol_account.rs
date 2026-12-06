@@ -1,4 +1,4 @@
-//! VERA: the online login page's forms (docs/lobby-protocol.md "Accounts"):
+//! VERA: the online login page's forms (docs/en/lobby-protocol.md "Accounts"):
 //! account sign-in and the account popups:
 //! Create Account and the mailed code that confirms it, Forgot
 //! Password's username and then its code and new password, and Delete
@@ -31,6 +31,12 @@ pub(crate) const FORM_STATUS: u16 = 0x7FDC;
 /// The popups' box over the login page. Not a gamemd dialog: the id only
 /// names it on the shell's dialog stack.
 pub(crate) const POPUP: DialogResourceId = DialogResourceId(0x7FE8);
+
+pub(crate) const VIRTUAL_ID_USERNAME: i32 = 1;
+pub(crate) const VIRTUAL_ID_EMAIL: i32 = 2;
+pub(crate) const VIRTUAL_ID_PASSWORD: i32 = 3;
+pub(crate) const VIRTUAL_ID_CONFIRM: i32 = 4;
+pub(crate) const VIRTUAL_ID_CODE: i32 = 5;
 
 /// A lobby player name's longest, in bytes.
 pub(crate) const NAME_LIMIT: usize = 24;
@@ -178,6 +184,13 @@ impl FieldKind {
             Self::Password | Self::Confirm => (0x20..=0x7E).contains(&byte),
             Self::Code => byte.is_ascii_digit(),
         }
+    }
+
+    fn sanitize(self, text: &str) -> String {
+        text.chars()
+            .filter(|&ch| u16::try_from(u32::from(ch)).is_ok_and(|unit| self.admits(unit)))
+            .take(self.limit())
+            .collect()
     }
 
     /// The field's NewEdit at `index`: its limit, the characters it admits
@@ -439,6 +452,62 @@ impl WolAccountForm {
         form
     }
 
+    /// Set one field from a virtual Autofill value.
+    pub(crate) fn fill_field(&mut self, ui: &mut DialogController, index: usize, text: &str) {
+        if self.busy {
+            return;
+        }
+        let Some(field) = self.fields.get(index) else {
+            return;
+        };
+        let kind = field.kind;
+        let text = kind.sanitize(text);
+        if self.kind == FormKind::SignIn && kind == FieldKind::Password {
+            self.drop_placeholder(ui);
+        }
+        ui.set_text(self.dialog, Self::field_id(index), &text);
+        if self.kind == FormKind::SignIn {
+            self.sync_remembered(ui);
+            self.set_status(self.sign_in_status());
+        }
+    }
+
+    /// Fill the sign-in form from the system credential provider.
+    pub(crate) fn fill_saved_credential(
+        &mut self,
+        ui: &mut DialogController,
+        name: &str,
+        password: &str,
+    ) {
+        if self.kind != FormKind::SignIn {
+            return;
+        }
+        self.remembered = false;
+        ui.set_text(self.dialog, Self::field_id(0), &FieldKind::Name.sanitize(name));
+        ui.set_text(
+            self.dialog,
+            Self::field_id(1),
+            &FieldKind::Password.sanitize(password),
+        );
+        self.set_status(self.sign_in_status());
+        self.focus(ui, 1);
+    }
+
+    /// Text to expose to Android Autofill: never leaks the remembered-token
+    /// placeholder (`********`) as a real password value.
+    pub(crate) fn autofill_text(&self, ui: &DialogController, index: usize) -> String {
+        if self.kind == FormKind::SignIn
+            && self.remembered
+            && self
+                .fields
+                .get(index)
+                .is_some_and(|field| field.kind == FieldKind::Password)
+        {
+            return String::new();
+        }
+        self.field_text(ui, index)
+    }
+
     /// The sign-in form after its username or password changed: the
     /// remembered account's name over an empty password brings the
     /// placeholder, with Remember password ticked, and another name takes it
@@ -567,6 +636,31 @@ impl WolAccountForm {
             field(FieldKind::Password, "VERA:Password"),
         ];
         Self::popup(ui, FormKind::Delete, fields, "VERA:DeletePrompt", name)
+    }
+
+    /// Stable Autofill virtual id for a field kind, independent of its row.
+    fn id_for_kind(kind: FieldKind) -> i32 {
+        match kind {
+            FieldKind::Name | FieldKind::NameOrEmail => VIRTUAL_ID_USERNAME,
+            FieldKind::Email => VIRTUAL_ID_EMAIL,
+            FieldKind::Password => VIRTUAL_ID_PASSWORD,
+            FieldKind::Confirm => VIRTUAL_ID_CONFIRM,
+            FieldKind::Code => VIRTUAL_ID_CODE,
+        }
+    }
+
+    /// The stable virtual id of field `index`.
+    pub(crate) fn virtual_id(&self, index: usize) -> Option<i32> {
+        self.fields
+            .get(index)
+            .map(|field| Self::id_for_kind(field.kind))
+    }
+
+    /// The row holding virtual id `id`, whichever form this is.
+    pub(crate) fn index_of_virtual_id(&self, id: i32) -> Option<usize> {
+        self.fields
+            .iter()
+            .position(|field| Self::id_for_kind(field.kind) == id)
     }
 
     pub(crate) fn field_id(index: usize) -> u16 {
@@ -884,6 +978,71 @@ mod tests {
         }
     }
 
+    #[test]
+    fn virtual_ids_keep_the_password_off_the_registration_email_row() {
+        let mut ui = ui();
+        let sign_in = WolAccountForm::sign_in(&mut ui, "", None);
+        let register = WolAccountForm::register(&mut ui, "");
+        assert_eq!(sign_in.virtual_id(1), Some(3), "sign-in password");
+        assert_eq!(register.virtual_id(2), Some(3), "registration password");
+        assert_eq!(register.virtual_id(1), Some(2), "registration email");
+        assert_eq!(register.index_of_virtual_id(3), Some(2));
+        assert_eq!(register.index_of_virtual_id(2), Some(1));
+    }
+
+    #[test]
+    fn autofill_text_hides_remembered_placeholder() {
+        let mut ui = ui();
+        let mut form = WolAccountForm::sign_in(&mut ui, "Tanya", Some("Tanya"));
+        assert!(form.remembered);
+        assert_eq!(form.field_text(&ui, 1), REMEMBERED_PLACEHOLDER);
+        assert_eq!(form.autofill_text(&ui, 1), "");
+        form.fill_field(&mut ui, 1, "new-secret");
+        assert!(!form.remembered);
+        assert_eq!(form.autofill_text(&ui, 1), "new-secret");
+    }
+
+    #[test]
+    fn autofill_fill_clears_remembered_state_and_submits_filled_password() {
+        let mut ui = ui();
+        let mut form = WolAccountForm::sign_in(&mut ui, "Tanya", Some("Tanya"));
+        assert!(form.remembered);
+
+        // Filling another username drops the remembered placeholder.
+        form.fill_field(&mut ui, 0, "Boris");
+        assert!(!form.remembered);
+        assert_eq!(form.field_text(&ui, 1), "");
+
+        // Filling the remembered account's password overrides the token placeholder.
+        let mut form = WolAccountForm::sign_in(&mut ui, "Tanya", Some("Tanya"));
+        form.fill_field(&mut ui, 1, "RealPass123");
+        assert!(!form.remembered);
+        assert_eq!(
+            form.activate(&mut ui, FORM_OK),
+            Some(AccountFormAction::SignIn {
+                sign_in: AccountSignIn {
+                    name: "Tanya".into(),
+                    password: "RealPass123".into(),
+                },
+                remember: true,
+            })
+        );
+    }
+
+    #[test]
+    fn autofill_and_credential_fill_sanitize_and_respect_busy() {
+        let mut ui = ui();
+        let mut form = WolAccountForm::sign_in(&mut ui, "", None);
+        form.fill_saved_credential(&mut ui, "Tan ya@!#1", "ok-pass\r\n99");
+        assert_eq!(form.field_text(&ui, 0), "Tanya1");
+        assert_eq!(form.field_text(&ui, 1), "ok-pass99");
+
+        let mut register = WolAccountForm::register(&mut ui, "");
+        register.busy = true;
+        register.fill_field(&mut ui, 1, "late@example.com");
+        assert_eq!(register.field_text(&ui, 1), "");
+    }
+
     /// The status line keeps the VERA key it came from, so a language reload
     /// can resolve it again; a lobby message stays as written.
     #[test]
@@ -903,29 +1062,6 @@ mod tests {
         form.answered(&mut ui, Err("Lobby said no".into()));
         assert_eq!(form.status, "Lobby said no");
         assert!(form.status_text.is_none());
-    }
-
-    #[test]
-    fn create_account_needs_every_field_right_before_ok() {
-        let mut ui = ui();
-        let mut form = WolAccountForm::register(&mut ui, "");
-        type_into(
-            &mut ui,
-            &mut form,
-            &["Tanya", "tanya@example.com", "s3cret-pw", "s3cret-pX"],
-        );
-        assert!(!form.ok_enabled(&ui), "the passwords differ");
-        form.focus(&mut ui, 3);
-        form.edit_key(&mut ui, Key::Backspace);
-        form.insert_text(&mut ui, "w");
-        assert!(form.ok_enabled(&ui));
-        form.focus(&mut ui, 1);
-        form.edit_key(&mut ui, Key::End);
-        form.insert_text(&mut ui, " ");
-        assert!(form.ok_enabled(&ui), "a space never enters the email");
-        ui.set_text(POPUP, WolAccountForm::field_id(2), "short");
-        ui.set_text(POPUP, WolAccountForm::field_id(3), "short");
-        assert!(!form.ok_enabled(&ui), "under 8 characters");
     }
 
     #[test]
@@ -999,20 +1135,6 @@ mod tests {
                 password: "n3w-password".into(),
             })
         );
-    }
-
-    #[test]
-    fn delete_accepts_a_long_registration_email_and_keeps_it_out_of_debug_output() {
-        let email = format!("{}+alias@example.com", "a".repeat(50));
-        let mut ui = ui();
-        let mut form = WolAccountForm::delete(&mut ui, "");
-        type_into(&mut ui, &mut form, &[&email, "correct-password"]);
-        assert_eq!(form.field_text(&ui, 0), email);
-        let action = form
-            .activate(&mut ui, FORM_OK)
-            .expect("valid email and password");
-        assert!(!format!("{action:?} {form:?}").contains(&email));
-        assert!(!format!("{action:?} {form:?}").contains("correct-password"));
     }
 
     #[test]

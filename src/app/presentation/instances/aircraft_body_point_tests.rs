@@ -4,6 +4,7 @@ use crate::sim::command::{Command, CommandEnvelope};
 
 /// Original Fly4CF830, composed by Aircraft414613 and Foot4DAF6D.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_harrier_move_bobs_only_its_body_at_the_committed_draw_frame() {
     let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art() else {
         return;
@@ -73,7 +74,10 @@ fn retail_harrier_move_bobs_only_its_body_at_the_committed_draw_frame() {
         } else {
             0
         };
-        let (x, y) = crate::render::locomotor_visual::screen_position(entity);
+        let (x, y) = crate::render::locomotor_visual::screen_position(
+            entity,
+            crate::render::locomotor_visual::HighTerrainLift::Native,
+        );
         let anchor = [x + 0.25, y - 0.5];
         let hash = sim.state_hash();
         // Both stable and posed body paths consume this point before bounds
@@ -95,7 +99,10 @@ fn retail_harrier_move_bobs_only_its_body_at_the_committed_draw_frame() {
             "phase{phase}, height{height}"
         );
         assert_eq!(
-            crate::render::locomotor_visual::screen_position(entity),
+            crate::render::locomotor_visual::screen_position(
+                entity,
+                crate::render::locomotor_visual::HighTerrainLift::Native
+            ),
             (x, y)
         );
         assert_eq!(
@@ -229,7 +236,11 @@ fn climbing_black_hawk_and_harrier_share_height_and_facing_with_their_ground_sha
             assert!(mid.transient_tilt);
         }
         let row = |record: &ObjectRecord, draw: &VehicleGeometry| {
-            ground_sort_row(record, draw.pose.screen[1]) + draw.lift_correction
+            ground_sort_row(
+                record,
+                draw.pose.screen[1],
+                crate::render::locomotor_visual::HighTerrainLift::Native,
+            ) + draw.lift_correction
         };
         assert_eq!(
             row(&current, &mid),

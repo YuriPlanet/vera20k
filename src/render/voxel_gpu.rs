@@ -862,6 +862,8 @@ fn uint_texture(
     texels: &[u8],
 ) -> wgpu::TextureView {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        #[cfg(not(target_os = "horizon"))]
+        texture_binding_view_dimension: None,
         label: Some(label),
         size: wgpu::Extent3d {
             width,
@@ -917,6 +919,8 @@ fn draw_group(
 fn depth_view(device: &wgpu::Device, [width, height]: [u32; 2]) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
+            #[cfg(not(target_os = "horizon"))]
+            texture_binding_view_dimension: None,
             label: Some("Voxel raster store order"),
             size: wgpu::Extent3d {
                 width,

@@ -30,6 +30,10 @@ mod scenario_special_money_retail_tests;
 #[path = "building_ai_sale_tag_retail_tests.rs"]
 mod building_ai_sale_tag_retail_tests;
 
+#[cfg(all(test, tests_sim_p_s))]
+#[path = "scenario_vera_ai_retail_tests.rs"]
+mod scenario_vera_ai_retail_tests;
+
 #[cfg(any(test, feature = "test-support"))]
 use std::collections::HashMap;
 
@@ -43,8 +47,6 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 #[cfg(any(test, feature = "test-support"))]
 use crate::map::waypoints::Waypoint;
 use crate::rng_continuation::MapGenRngContinuation;
-#[cfg(test)]
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 #[cfg(test)]
 use crate::sim::house_state::HouseDifficulty;
@@ -69,11 +71,15 @@ mod prefix_plan;
 mod start_positions;
 mod starting_objects;
 
+use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::next_native_load_id;
+use crate::sim::world::install_generated_mapgen_rng;
+use crate::sim::world::install_native_unique_id_cursor;
+use crate::sim::world::install_terrain_load_advanced_scenario_rng;
+use crate::sim::world::install_variant_advanced_main_rng;
 #[cfg(any(test, feature = "test-support"))]
 pub use launch_houses::apply_explicit_skirmish_launch_session;
 pub(crate) use launch_houses::apply_skirmish_launch_alliances;
-#[cfg(test)]
-pub(crate) use launch_houses::native_ai_opening_grant;
 pub use launch_houses::{
     LaunchController, MatchLaunchDescriptor, MatchNetworkStart, NormalizedSkirmishSlot,
     SkirmishLaunchApplyResult, UnresolvedShellChoice, apply_launch_shroud_option,
@@ -184,7 +190,10 @@ impl ScenarioBootstrapRng {
         let projection = scenario_prefix.install_before_terrain(&mut self.scenario)?;
         let mut simulation = self.into_simulation(descriptor);
         simulation.session.install_start_header(start_header);
-        simulation.install_native_unique_id_cursor(native_id_prefix.into_cursor());
+        install_native_unique_id_cursor(
+            &mut simulation.native_unique_ids,
+            native_id_prefix.into_cursor(),
+        );
         Ok((simulation, projection))
     }
 
@@ -269,7 +278,12 @@ impl ScenarioBootstrapRng {
                         launch.start.mission_counter,
                         Some(
                             launch
-                                .admit_sources(&mut simulation, house_roster, &map_data.ini)
+                                .admit_sources(
+                                    &mut simulation.session,
+                                    &mut simulation.mapgen_rng,
+                                    house_roster,
+                                    &map_data.ini,
+                                )
                                 .map_err(FreshScenarioPrefixError::AuthoredCampaign)?,
                         ),
                     ),
@@ -286,7 +300,8 @@ impl ScenarioBootstrapRng {
                     restart_carry_over,
                     map_data.special_flags.fog_of_war,
                 )?;
-                simulation.install_native_unique_id_cursor(
+                install_native_unique_id_cursor(
+                    &mut simulation.native_unique_ids,
                     crate::sim::native_identity::NativeUniqueIdCursor::begin_campaign_prefix(
                         early_events.len(),
                         rebuilt_events.len(),
@@ -299,8 +314,14 @@ impl ScenarioBootstrapRng {
                     Some(&map_data.ini),
                 );
                 if let Some((local_house, grants)) = network_roster {
-                    finish_campaign_roster(&mut simulation, local_house, grants)
-                        .map_err(FreshScenarioPrefixError::AuthoredCampaign)?;
+                    finish_campaign_roster(
+                        &simulation.interner,
+                        &mut simulation.session,
+                        &mut simulation.houses,
+                        local_house,
+                        grants,
+                    )
+                    .map_err(FreshScenarioPrefixError::AuthoredCampaign)?;
                 } else {
                     initialize_campaign_current_house(
                         &mut simulation.session,
@@ -308,7 +329,13 @@ impl ScenarioBootstrapRng {
                         &map_data.ini,
                     );
                 }
-                initialize_campaign_scenario_side(&mut simulation, &map_data.ini, rules);
+                initialize_campaign_scenario_side(
+                    &simulation.interner,
+                    &mut simulation.session,
+                    &simulation.houses,
+                    &map_data.ini,
+                    rules,
+                );
                 simulation
                     .native_unique_ids
                     .as_mut()
@@ -340,10 +367,10 @@ impl ScenarioBootstrapRng {
     /// Finish the app-to-sim construction handoff with every bound cursor.
     pub fn into_simulation(self, descriptor: &ScenarioDescriptor) -> Simulation {
         let mut sim = Simulation::from_descriptor(descriptor);
-        sim.install_terrain_load_advanced_scenario_rng(self.scenario);
-        sim.install_variant_advanced_main_rng(self.main);
+        install_terrain_load_advanced_scenario_rng(&mut sim.scenario_rng, self.scenario);
+        install_variant_advanced_main_rng(&mut sim.main_rng, self.main);
         if let Some(mapgen) = self.mapgen {
-            sim.install_generated_mapgen_rng(mapgen);
+            install_generated_mapgen_rng(&mut sim.mapgen_rng, mapgen);
         }
         sim
     }
@@ -391,14 +418,20 @@ impl Simulation {
     /// Borrow the two load-time streams from the already-staged gameplay owner.
     /// No second bootstrap owner can exist after `into_simulation` consumes it.
     pub fn terrain_load_draws(&mut self) -> (ScenarioFillRng<'_>, &mut SimRng) {
-        (
-            ScenarioFillRng {
-                rng: &mut self.scenario_rng,
-            },
-            &mut self.main_rng,
-        )
+        terrain_load_draws(&mut self.scenario_rng, &mut self.main_rng)
     }
+}
 
+/// Borrow the two load-time streams from the already-staged gameplay owner.
+/// No second bootstrap owner can exist after `into_simulation` consumes it.
+pub fn terrain_load_draws<'w>(
+    rng: &'w mut SimRng,
+    main_rng: &'w mut SimRng,
+) -> (ScenarioFillRng<'w>, &'w mut SimRng) {
+    (ScenarioFillRng { rng: &mut *rng }, &mut *main_rng)
+}
+
+impl Simulation {
     /// Replay accepted launch-generation constructor effects on the staged
     /// Scenario stream after Fill, before authored object-section projection.
     ///
@@ -417,18 +450,40 @@ impl Simulation {
         crate::sim::world::GeneratedTechnoInitTable,
         crate::sim::world::GeneratedTechnoInitError,
     > {
-        if let Some(lighting) = trace.lighting {
-            self.session
-                .lighting_mut()
-                .install_generated_lighting(lighting);
-        }
-        replay_generated_construction_trace_with_rng(
+        replay_staged_generated_construction_trace(
+            &mut self.session,
             &mut self.scenario_rng,
             &mut self.native_unique_ids,
             trace,
         )
     }
+}
 
+/// Replay accepted launch-generation constructor effects on the staged
+/// Scenario stream after Fill, before authored object-section projection.
+///
+/// Consume the launch generation's ordered Building constructor trace on
+/// the same Scenario owner that already passed through the stock-offline
+/// prefix and terrain Fill. Successful rows retain their low word for later
+/// projection; discarded rows spend the word and deliberately bind none.
+///
+/// gamemd provenance: TechnoClass constructor 0x006F3254 consumes one raw
+/// Scenario word before RMG placement can succeed or fail. Launch reader
+/// 0x00684620 regenerates the accepted `.SED` after match RNG reseeding.
+pub fn replay_staged_generated_construction_trace(
+    session: &mut ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    trace: &crate::map::construction_trace::RmgConstructionTrace,
+) -> Result<crate::sim::world::GeneratedTechnoInitTable, crate::sim::world::GeneratedTechnoInitError>
+{
+    if let Some(lighting) = trace.lighting {
+        session.lighting_mut().install_generated_lighting(lighting);
+    }
+    replay_generated_construction_trace_with_rng(&mut *rng, &mut *native_unique_ids_slot, trace)
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn gather_native_start_positions(
         &mut self,
@@ -437,44 +492,64 @@ impl Simulation {
         terrain: &ResolvedTerrainGrid,
         bounds: NativeStartBounds,
     ) -> Vec<Waypoint> {
-        let map_size_height = self.playfield_size_height();
-        let binary_frame = self.session.binary_frame();
-        native_gather_start_positions(
+        gather_native_start_positions(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &mut self.scenario_rng,
+            self.session.binary_frame(),
             waypoints,
             participant_count,
             terrain,
-            &self.substrate.occupancy,
             bounds,
-            self.playfield_bounds(),
-            map_size_height,
-            binary_frame,
-            &mut self.scenario_rng,
         )
     }
+}
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn assign_native_battle_starts(
-        &mut self,
-        session: &SkirmishLaunchSession,
-        starts: &[Waypoint],
-    ) -> NativeStartAssignment {
-        native_assign_launch_starts(session, starts, &mut self.scenario_rng)
-    }
+#[cfg(any(test, feature = "test-support"))]
+pub fn gather_native_start_positions(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
+    rng: &mut SimRng,
+    u32: u32,
+    waypoints: &HashMap<u32, Waypoint>,
+    participant_count: usize,
+    terrain: &ResolvedTerrainGrid,
+    bounds: NativeStartBounds,
+) -> Vec<Waypoint> {
+    let map_size_height = playfield_size_height;
+    let binary_frame = u32;
+    native_gather_start_positions(
+        waypoints,
+        participant_count,
+        terrain,
+        occupancy,
+        bounds,
+        playfield_bounds,
+        map_size_height,
+        binary_frame,
+        &mut *rng,
+    )
+}
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn assign_native_cooperative_starts(
-        &mut self,
-        session: &SkirmishLaunchSession,
-        starts: &[Waypoint],
-        human_start_spots: usize,
-    ) -> NativeStartAssignment {
-        native_assign_cooperative_launch_starts(
-            session,
-            starts,
-            human_start_spots,
-            &mut self.scenario_rng,
-        )
-    }
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn assign_native_battle_starts(
+    rng: &mut SimRng,
+    session: &SkirmishLaunchSession,
+    starts: &[Waypoint],
+) -> NativeStartAssignment {
+    native_assign_launch_starts(session, starts, &mut *rng)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn assign_native_cooperative_starts(
+    rng: &mut SimRng,
+    session: &SkirmishLaunchSession,
+    starts: &[Waypoint],
+    human_start_spots: usize,
+) -> NativeStartAssignment {
+    native_assign_cooperative_launch_starts(session, starts, human_start_spots, &mut *rng)
 }
 
 /// Campaign68ACAA chooses Basic.Player with a 20-byte ReadString buffer,
@@ -517,7 +592,9 @@ fn campaign_player_house(
 /// current-House reader68ACAA: capacity32, default literal Americans, miss0.
 /// House.Find50C170 and the retained Country reader remain their sole owners.
 fn initialize_campaign_scenario_side(
-    sim: &mut Simulation,
+    interner: &StringInterner,
+    session: &mut ScenarioSession,
+    houses: &Houses,
     ini: &crate::rules::ini_parser::IniFile,
     rules: &RuleSet,
 ) {
@@ -525,11 +602,11 @@ fn initialize_campaign_scenario_side(
         || "Americans".to_owned(),
         |section| section.read_string("Player", "Americans", 32),
     );
-    let side = Simulation::scenario_house_named(&sim.houses, &requested)
-        .and_then(|owner| sim.houses.get(&owner))
-        .and_then(|house| rules.country_side_index_raw(sim.interner.resolve(house.house_type_id())))
+    let side = Simulation::scenario_house_named(houses, &requested)
+        .and_then(|owner| houses.get(&owner))
+        .and_then(|house| rules.country_side_index_raw(interner.resolve(house.house_type_id())))
         .unwrap_or(0);
-    sim.session.install_scenario_side(side);
+    session.install_scenario_side(side);
 }
 
 /// Map-roster house construction shared by app and headless (F09):
@@ -590,13 +667,16 @@ pub fn initialize_map_roster_houses(
             sim.session.game_options().tech_level,
         );
         let campaign_house_id = campaign_difficulties.map(|_| {
-            sim.next_native_load_id()
+            next_native_load_id(&mut sim.native_unique_ids)
                 .expect("admitted campaign native-ID cursor")
         });
         // Every native House constructs its whole Supers vector before map
         // objects. Only the admitted campaign prefix has a measured ID cursor.
         crate::sim::superweapon::construct_house_supers(
-            sim,
+            &mut sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.super_weapons,
+            sim.session.binary_frame(),
             rules,
             name_id,
             campaign_house_id.is_some(),

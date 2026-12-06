@@ -8,15 +8,16 @@ use super::chrome::type3_button_frames;
 use super::gui_paint::{ButtonArt, GuiStyle, paint_gui_with};
 use super::text::button_label_color_for_disabled;
 use super::wol_lobby::POPUP_DEPTHS;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
-use crate::app::match_runtime::state::MatchState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::Material;
 use crate::render::shell_paint;
 use crate::render::shell_text::ShellTextDraw;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::skirmish_shell::game_options::{GameOptionsControl, GameOptionsLayout, sync};
 
 /// The open box's art and controls, then its text, over the page: the
@@ -27,19 +28,21 @@ pub(super) fn push_game_options_box(
     texts: &mut Vec<ShellTextDraw>,
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &mut FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    shell_art: &ShellArt,
+    frontend: &FrontendState,
+    dialogs: &mut DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     atlas: &SkirmishShellChromeAtlas,
     layout: &GameOptionsLayout,
 ) {
     let Some(open) = frontend.skirmish_shell_state.game_options else {
         return;
     };
-    let Some(root) = sync(&mut frontend.shell_controller, &open, layout) else {
+    let Some(root) = sync(dialogs, &open, layout) else {
         return;
     };
-    let gui = frontend.shell_controller.gui();
+    let gui = dialogs.gui();
     let ok_id = GameOptionsControl::Ok.id();
     let ok = gui.find_id(root, ok_id);
     // OK shows pushed while its press holds it.
@@ -55,7 +58,7 @@ pub(super) fn push_game_options_box(
         scale,
         POPUP_DEPTHS,
     ));
-    let text_of = |id: i32| (id == ok_id).then(|| process_assets.csf_label("GUI:OK", "OK"));
+    let text_of = |id: i32| (id == ok_id).then(|| strings.label("GUI:OK", "OK"));
     let pressed_of = |id: i32| (id == ok_id).then_some(ok_pressed);
     let ok_style = GuiStyle {
         buttons: ButtonArt::Modal,
@@ -68,9 +71,10 @@ pub(super) fn push_game_options_box(
         let ok = paint_gui_with(
             ime,
             bit_font,
-            frontend,
-            match_state,
-            process_assets,
+            shell_art,
+            dialogs,
+            rules,
+            strings,
             atlas,
             gui,
             ok,
@@ -84,9 +88,10 @@ pub(super) fn push_game_options_box(
     let widgets = paint_gui_with(
         ime,
         bit_font,
-        frontend,
-        match_state,
-        process_assets,
+        shell_art,
+        dialogs,
+        rules,
+        strings,
         atlas,
         gui,
         root,

@@ -46,7 +46,7 @@ pub struct ThemeEntry {
 pub struct ThemeCatalog {
     entries: Vec<ThemeEntry>,
     /// VERA: the lowercased `Sound=` stems the scan found a `<stem>.opus`
-    /// override for (docs/opus-audio.md). Empty for retail data, whose
+    /// override for (docs/en/opus-audio.md). Empty for retail data, whose
     /// playback then never looks for one.
     opus_sounds: Arc<BTreeSet<String>>,
 }
@@ -154,15 +154,32 @@ fn scan_catalog_availability(
     opus_sounds: &mut BTreeSet<String>,
 ) {
     for entry in entries {
-        if let Some(opus) = (!entry.sound.is_empty())
+        // The browser build reads each track for its length alone: a
+        // borrowed lookup would keep every theme in wasm memory, which never
+        // shrinks, while the player streams its own share when it plays.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let opus_file = (!entry.sound.is_empty())
+            .then(|| assets.get_shared(&opus_file::override_name(&entry.sound)))
+            .flatten();
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let opus_found = opus_file.as_deref();
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        let opus_found = (!entry.sound.is_empty())
             .then(|| assets.get_ref(&opus_file::override_name(&entry.sound)))
-            .flatten()
-        {
+            .flatten();
+        if let Some(opus) = opus_found {
             entry.available = true;
             entry.duration_seconds = opus_file::duration_seconds(opus).unwrap_or(0);
             opus_sounds.insert(entry.sound.to_ascii_lowercase());
             continue;
         }
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let wav_file = (!entry.sound.is_empty())
+            .then(|| assets.get_shared(&format!("{}.wav", entry.sound)))
+            .flatten();
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let wav = wav_file.as_deref();
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let wav = (!entry.sound.is_empty())
             .then(|| assets.get_ref(&format!("{}.wav", entry.sound)))
             .flatten();
@@ -190,7 +207,7 @@ pub fn missing_install_music(assets: &AssetManager) -> Vec<String> {
             }
         };
         let mut entries = catalog_from_ini(&selected.ini);
-        // A `.opus` override counts as the track (docs/opus-audio.md).
+        // A `.opus` override counts as the track (docs/en/opus-audio.md).
         scan_catalog_availability(&mut entries, assets, &mut BTreeSet::new());
         for entry in entries {
             if entry.sound.is_empty() {

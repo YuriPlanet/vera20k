@@ -4,8 +4,8 @@
 //!
 //! [`fork_helpers!`] writes a struct's helpers from the one list of its
 //! fields. Every body names each field without `..`, so a field added to
-//! `Simulation` or `ObjectSubstrate` and missing from its list does not
-//! compile.
+//! `Simulation`, `ObjectSubstrate` or `WorldMap` and missing from its list
+//! does not compile.
 
 use super::Simulation;
 
@@ -106,13 +106,11 @@ fork_helpers! {
     ore_growth_config,
     ore_growth_state,
     session,
-    #[cfg(feature = "debug-tools")]
     debug_tools,
     frame_profiling,
     frame_profile,
-    object_placement_scope_depth,
+    object_placement_scope,
     buildup_bypass,
-    #[cfg(feature = "phobos")]
     reflected_warhead,
     ares_made_up_rules,
     scenario_rng,
@@ -129,20 +127,16 @@ fork_helpers! {
     lifecycle_outputs,
     unit_voice_visit_interest,
     mission_spawned_entities,
-    ice_zones_stale,
+    navigation_requests,
     ownership_changed_since_output,
     frame_overlay_updates,
     frame_overlay_removals,
     terminal_score_snapshot,
-    #[cfg(any(test, feature = "test-support"))]
     lifecycle_test_events,
-    #[cfg(test)]
     receiver_fixture,
     trigger_effects,
     revision,
-    #[cfg(any(test, feature = "test-support"))]
     frame_step_trace,
-    #[cfg(any(test, feature = "test-support"))]
     house_ai_activation_order_test_trace,
     sound_events,
     lighting_sources,
@@ -150,14 +144,11 @@ fork_helpers! {
     combat_light_requests,
     screen_shake_updates,
     projectiles,
-    #[cfg(feature = "phobos")]
     warhead_anim_runtime,
     waves,
     active_wave_links,
     object_custom_sounds,
-    #[cfg(any(test, feature = "test-support"))]
     bale_events,
-    #[cfg(any(test, feature = "test-support"))]
     bunker_wall_events,
     team_script_vm,
     houses,
@@ -170,22 +161,7 @@ fork_helpers! {
     scan_batch,
     effect_anims,
     turn_streams,
-    zone_grid,
-    path_grid,
-    structure_navigation_cells,
-    resolved_terrain,
-    shared_cell_dummy,
-    native_local_cell_cursor,
-    native_allocated_cell_cursor,
-    real_cell_bridge_flags_0x1180,
-    dynamic_terrain_cells,
-    ice_cracks,
-    terrain_dent,
-    bridge_state,
-    pending_bridge_collapses,
-    overlay_grid,
-    crate_authority,
-    smudge_grid,
+    [map],
     radiation,
     bombs,
     kamikaze,
@@ -227,7 +203,8 @@ fork_helpers! {
 
 impl Simulation {
     /// The names of the fields written since their flags were last cleared,
-    /// in declaration order; the object substrate's as `substrate.<name>`.
+    /// in declaration order; the object substrate's as `substrate.<name>`
+    /// and the map's as `map.<name>`.
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "the forked object pass is the first caller")

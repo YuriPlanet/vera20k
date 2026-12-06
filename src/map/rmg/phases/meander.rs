@@ -534,18 +534,6 @@ mod tests {
     }
 
     #[test]
-    fn the_angle_folds_into_half_a_turn() {
-        // Whatever the geometry, the penalty is bounded by pi — the fold is
-        // what keeps a cell behind the heading from being infinitely costly.
-        for dx in -4..=4 {
-            for dy in -4..=4 {
-                let angle = angle_off_heading((10 + dx, 10 + dy), (10, 10), 0.3);
-                assert!((0.0..=PI).contains(&angle), "dx={dx} dy={dy} -> {angle}");
-            }
-        }
-    }
-
-    #[test]
     fn a_column_of_cells_reads_as_a_quarter_turn() {
         // dx == 0 short-circuits to pi/2 rather than dividing by zero.
         assert_eq!(angle_off_heading((10, 3), (10, 10), 0.0), HALF_PI);

@@ -3,8 +3,10 @@
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 
 /// Three looping damage anims on a target: PULSE every frame, SLOW with
 /// `Damage.Delay=3`, ZAPPER with `Weapon=ZAP`. `DropPodWeapon=` allocates
@@ -36,7 +38,7 @@ fn scene() -> (Simulation, RuleSet) {
     }
     rules.install_art_data(registry);
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x424538);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     for (x, name) in [(10, "PULSE"), (20, "SLOW"), (30, "ZAPPER")] {
         let target = sim
@@ -52,7 +54,26 @@ fn scene() -> (Simulation, RuleSet) {
         };
         let (rx, ry, sx, sy, z) = world.to_cell_sub_z();
         let kind = sim.interner.intern(name);
-        sim.spawn_anim_at_world(
+        spawn_anim_at_world(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
             &rules,
             AnimClassSpawnDescriptor::new(kind, rx, ry, sx, sy, z),
             world,

@@ -103,12 +103,7 @@ fn retail_gi_group_boards_a_4x4_garrison_from_its_far_side() {
         stable_id: castle,
     };
     for &gi in &gis {
-        assert!(crate::sim::passenger::can_enter_transport(
-            &runtime.simulation,
-            rules,
-            gi,
-            castle
-        ));
+        assert!(runtime.simulation.can_enter_transport(rules, gi, castle));
     }
     let best = select_best_for_action(
         &runtime.simulation,
@@ -369,6 +364,7 @@ fn retail_capture_walk_rechecks_admission_and_respects_a_replacement_order() {
 /// Ctrl without Shift (`0x0051E3B0..0x0051E42A`): Alt and Ctrl+Shift+Alt
 /// garrison, cursor and click alike, while Ctrl and Ctrl+Alt do not.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_alt_garrisons_as_its_cursor_shows() {
     let Some((mut scene, castle)) = retail_garrison_scene() else {
         return;
@@ -427,6 +423,7 @@ fn retail_alt_garrisons_as_its_cursor_shows() {
 /// A carrier takes the passenger row's Enter (3), the MEGAMISSION Enter
 /// event, not garrison action 9.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_gi_ifv_click_keeps_enter() {
     let Some((mut scene, _)) = retail_garrison_scene() else {
         return;

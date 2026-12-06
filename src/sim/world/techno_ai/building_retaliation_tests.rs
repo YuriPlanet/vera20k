@@ -16,6 +16,9 @@ use crate::sim::house_state::HouseState;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::rng::SimRng;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::techno_ai::building_retaliation::building_c4_alarm;
+use crate::sim::world::techno_ai::building_retaliation::building_hit_response;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// The oracle fixture's frame.
@@ -112,7 +115,17 @@ fn mission(name: &str) -> MissionId {
 /// (`Russians`), at the oracle's frame and Scenario seed.
 fn fixture(rules: &RuleSet, input: &Value) -> (Simulation, u64, Option<u64>) {
     let mut sim = Simulation::new();
-    sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(24));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
+        test_flat_ground_grid(24),
+    );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     for (house, human) in [
         ("Americans", input["human"].as_bool().unwrap_or(false)),
@@ -229,15 +242,28 @@ fn the_block_matches_the_original() {
         let mut expected_rng = sim.scenario_rng.clone();
         assert_eq!(indices(&sim.scenario_rng), row["rng"][0], "{name} indices");
 
-        let ping = sim.building_hit_response(
+        let mut effects = crate::sim::world::FrameEffects::default();
+        let ping = building_hit_response(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.super_weapons,
             building,
             source,
             result(input["result"].as_i64().unwrap_or(1)),
             true,
             &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
+            &mut effects,
         );
+        // The House Tag walk and the retaliation it left.
+        sim.apply_call_follow_ups(&rules, &mut effects);
 
         let after = sim.substrate.entities.get(building).unwrap();
         assert_eq!(
@@ -346,7 +372,17 @@ fn production_fixture(
     cell: (u16, u16),
 ) -> (Simulation, u64, u64) {
     let mut sim = Simulation::new();
-    sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(24));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
+        test_flat_ground_grid(24),
+    );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     for (house, human) in [("Americans", human), ("Russians", false)] {
         let id = sim.interner.intern(house);
@@ -418,6 +454,40 @@ fn a_deployed_slave_miner_pings_the_ore_miner_line() {
             })
             .collect::<Vec<_>>(),
         [true]
+    );
+}
+
+/// NPatch (NPExt item 81, #2939): a fatal C4 packet still warns the owner
+/// even though the surviving-building hit response never runs.
+#[test]
+fn npatch_c4_demolition_alarm_reaches_the_owner() {
+    let mut rules = production_rules("");
+    rules.set_npatch_for_test(true);
+    let (mut sim, building, _source) = production_fixture(&rules, "DEF", false, OUT_OF_RANGE);
+    let mut effects = crate::sim::world::FrameEffects::default();
+    building_c4_alarm(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.super_weapons,
+        building,
+        &rules,
+        &mut effects,
+    );
+    sim.apply_call_follow_ups(&rules, &mut effects);
+    assert_eq!(
+        sim.sound_events
+            .iter()
+            .filter(|event| matches!(event, SimSoundEvent::UnderAttack { .. }))
+            .count(),
+        1
     );
 }
 

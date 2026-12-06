@@ -32,7 +32,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::houses::HouseColorMap;
 use crate::render::atlas_growth::{self, GrowthShelf, SPRITE_PADDING};
 use crate::render::batch::{BatchRenderer, BatchTexture};
-use crate::render::picture_atlas::{PictureSource, PictureSources};
+use crate::render::picture_atlas::{BufferedPictureFrames, PictureBatch, PictureSource};
 use crate::rules::art_data::{self, ArtRegistry};
 use crate::rules::effect_asset_catalog::available_effect_anim_frame_count;
 use crate::rules::house_colors::{HouseColorIndex, HouseColorRamps};
@@ -43,6 +43,17 @@ use smol_str::StrExt;
 #[path = "sprite_atlas_loading.rs"]
 mod loading;
 pub(crate) use loading::SpriteAtlasLoadingJob;
+
+#[path = "sprite_atlas_prepare.rs"]
+mod prepare;
+pub(crate) use prepare::prepare_sprite_atlas;
+
+#[cfg(any(
+    all(test, tests_render_s_z),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+#[path = "sprite_atlas_budget.rs"]
+mod budget;
 
 /// Edge of a growth page: 16 MiB of newly needed physical frame indices.
 /// New palette/context aliases reuse their existing rectangles.
@@ -156,7 +167,7 @@ fn collect_building_make_asset_requests(
         let count = match make_frame_counts.get(&make_key) {
             Some(&count) => count,
             None => {
-                // VERA-only, experimental (docs/picture-model-art.md): beside
+                // VERA-only, experimental (docs/en/picture-model-art.md): beside
                 // a declared Picture=, Buildup= names a picture whose frames
                 // are counted from its header; the SHP is never opened.
                 let picture = pictures.as_deref_mut().and_then(|routes| {
@@ -280,7 +291,7 @@ fn register_building_anim(
 ) {
     let upper = anim_type.to_ascii_uppercase();
     if !scanned.contains_key(&upper) {
-        // VERA-only, experimental (docs/picture-model-art.md): a declared
+        // VERA-only, experimental (docs/en/picture-model-art.md): a declared
         // picture's frames are counted from its header; its SHP is never
         // opened.
         match pictures.and_then(|routes| routes.anim_frames(anim_type)) {
@@ -635,6 +646,8 @@ impl ShpPalettes {
                 .max(SHP_PALETTE_ROWS)
                 .min(max_rows);
             let texture = device.create_texture(&wgpu::TextureDescriptor {
+                #[cfg(not(target_os = "horizon"))]
+                texture_binding_view_dimension: None,
                 label: Some("SHP atlas palette rows"),
                 size: wgpu::Extent3d {
                     width: 256,
@@ -685,12 +698,50 @@ impl ShpPalettes {
 /// World-effect and parachute animations, registered once per match by the
 /// map-load build; refreshes reuse them instead of re-reading the rules.
 #[derive(Default)]
+#[cfg_attr(
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+    derive(Clone)
+)]
 struct EffectRegistry {
     /// Each registered name as the rules spell it and its resident frame count,
     /// including shadow companions, by upper-case name. Remaps expand through it.
     frames: HashMap<String, (String, u16)>,
     /// Registered names as the rules spell them; they take the effect palette.
     type_ids: HashSet<String>,
+    /// Browser build: the picture AnimTypes map load left to growth and no
+    /// growth has looked for yet, by upper-case name, as the rules spell
+    /// them ([`crate::render::sprite_atlas_demand`]). Only these ask the
+    /// growth check for a growth; every AnimType drawn from an SHP is
+    /// registered at map load as in the desktop build.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    deferred: HashMap<String, String>,
+}
+
+/// Browser build: the registry grows with the picture AnimTypes the world
+/// meets first, where the desktop build registers every one at map load
+/// ([`crate::render::sprite_atlas_demand`]).
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+impl EffectRegistry {
+    /// Add a growth's registrations; its `deferred` is what is left of this
+    /// registry's once the growth looked.
+    fn absorb(&mut self, grown: EffectRegistry) {
+        self.frames.extend(grown.frames);
+        self.type_ids.extend(grown.type_ids);
+        self.deferred = grown.deferred;
+    }
+
+    /// This registry with `grown` added, for a growth's palette and remap
+    /// choices before it publishes.
+    fn merged(&self, grown: &EffectRegistry) -> EffectRegistry {
+        let mut merged = self.clone();
+        merged.absorb(grown.clone());
+        merged
+    }
+
+    /// Whether none of `names` is a deferred AnimType.
+    fn covers<'a>(&self, mut names: impl Iterator<Item = &'a str>) -> bool {
+        names.all(|name| !self.deferred.contains_key(&name.to_ascii_uppercase()))
+    }
 }
 
 /// A multi-page GPU texture atlas containing pre-rendered SHP sprites.
@@ -761,16 +812,25 @@ pub struct SpriteAtlas {
     /// once as an HD page, `render::picture_zoom`), the streamed pictures'
     /// HD pages (`render::picture_stream`) and the model page.
     picture_pages: HashSet<usize>,
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): VERA's HD art
+    /// The browser build's: its picture pages within a fixed GPU byte
+    /// budget, frames drawn in when drawn and the pages drawn longest ago
+    /// emptied (`sprite_atlas_budget.rs`). Its pages are among `pages`.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    picture_budget: budget::PictureBudget,
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): VERA's HD art
     /// pages of SHP frames ([`Self::bind_hd_art`]); `Some(None)` once a look
     /// found no pack. Their pages are among `pages`.
     hd: Option<Option<crate::render::hd_art::ShpHd>>,
+    /// VERA-only, experimental: HD art's pictures of voxel units
+    /// ([`Self::bind_hd_voxels`]); `Some(None)` once a look found none in
+    /// the pack. Their HD pages are among `pages`.
+    hd_voxels: Option<Option<crate::render::hd_voxel::HdVoxels>>,
     /// VERA-only, experimental: where each picture frame the pages hold is,
     /// shared by every key drawn from it; None for one that draws nothing or
     /// found no page. A refresh draws only frames missing here.
     picture_frames:
         HashMap<crate::render::picture_atlas::PictureFrameId, Option<PictureFramePlace>>,
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): the picture
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): the picture
     /// frames of art above 1x at their own resolution, streamed onto HD
     /// pages among `pages` while the camera zooms in
     /// ([`Self::stream_pictures`]).
@@ -851,21 +911,28 @@ impl SpriteAtlas {
             growth_indices: HashMap::new(),
             palettes,
             picture_pages: HashSet::new(),
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            picture_budget: budget::PictureBudget::new(
+                budget::budget_bytes(),
+                crate::render::picture_atlas::BROWSER_PAGE_SIDE,
+            ),
             hd: None,
+            hd_voxels: None,
             picture_frames: HashMap::new(),
             picture_stream: Default::default(),
             model_page: None,
         }
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`): add the new
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): add the new
     /// frames of `pictures` on picture pages of their own, each frame once at
     /// game pixels with its zoom-out mip level (`render::picture_zoom`), and
     /// its keys, placed as SHP frames, from those frames or the ones the
     /// pages hold. The pages read their owners' colours from the renderer's
     /// house ramps, which `pictures` brings. Frames of art above 1x also
     /// stream at their own resolution while the camera zooms in
-    /// ([`Self::stream_pictures`]).
+    /// ([`Self::stream_pictures`]). The browser build puts each frame on a
+    /// page of its picture budget instead (`sprite_atlas_budget.rs`).
     pub(crate) fn append_pictures(
         &mut self,
         device: &wgpu::Device,
@@ -879,10 +946,19 @@ impl SpriteAtlas {
             keys,
             ramps,
             hd_sources,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            redraw,
         } = pictures;
         let max_side = device.limits().max_texture_dimension_2d;
         for (file, source) in hd_sources {
             self.picture_stream.add_file(file, source, max_side);
+        }
+        // The browser build streams nothing at its own resolution (its
+        // `hd_sources` are empty): it keeps each file to draw its frames
+        // again from once the picture budget emptied their page.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        for (file, bytes, canvas) in redraw {
+            self.picture_budget.add_source(file, bytes, canvas);
         }
         for frame in empty {
             self.picture_frames.insert(frame, None);
@@ -891,66 +967,80 @@ impl SpriteAtlas {
             batch.write_picture_ramps(queue, &ramps);
         }
         let new: Vec<_> = frames.iter().map(|(id, _)| id.clone()).collect();
-        let mut pages =
-            crate::render::picture_atlas::pack_picture_pages(frames, max_side).into_iter();
-        while let Some(page) = pages.next() {
-            let index = self.pages.len();
-            let Ok(page_byte) = u8::try_from(index) else {
-                log::warn!(
-                    "Sprite atlas: no page left for {} picture frames",
-                    page.frames.len()
-                );
-                // Every file left out, this page's and the later ones'.
-                let files: std::collections::BTreeSet<&str> = std::iter::once(&page)
-                    .chain(pages.as_slice())
-                    .flat_map(|page| &page.frames)
-                    .map(|(frame, _)| frame.id.file.as_str())
-                    .collect();
-                for file in files {
-                    crate::rules::art_problems::report(
-                        file,
-                        "Picture=",
-                        "the sprite atlas has no page left for it",
-                        "it draws nothing",
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            let mut pages = crate::render::picture_atlas::pack_picture_pages(frames, max_side);
+            while let Some(page) = pages.next() {
+                let index = self.pages.len();
+                let Ok(page_byte) = u8::try_from(index) else {
+                    log::warn!(
+                        "Sprite atlas: no page left for {} picture frames",
+                        page.frames.len()
+                    );
+                    // Every file left out, this page's and the later ones'.
+                    let rest: Vec<_> = pages.by_ref().collect();
+                    let files: std::collections::BTreeSet<&str> = std::iter::once(&page)
+                        .chain(&rest)
+                        .flat_map(|page| &page.frames)
+                        .map(|(frame, _)| frame.id.file.as_str())
+                        .collect();
+                    for file in files {
+                        crate::rules::art_problems::report(
+                            file,
+                            "Picture=",
+                            "the sprite atlas has no page left for it",
+                            "it draws nothing",
+                        );
+                    }
+                    break;
+                };
+                let texture =
+                    crate::render::picture_zoom::page_texture(device, queue, batch, &page.page);
+                self.pages.push(SpriteAtlasPage { texture });
+                self.picture_pages.insert(index);
+                // UVs in game pixels over the page's extent in game pixels.
+                let [width, height] = page.page.uv_extent();
+                for (frame, [x, y]) in page.frames {
+                    let [w, h] = frame.size.map(|side| side as f32);
+                    self.picture_stream
+                        .add_frame(&frame.id, frame.origin, frame.size);
+                    self.picture_frames.insert(
+                        frame.id,
+                        Some(PictureFramePlace {
+                            page: page_byte,
+                            uv_origin: [x as f32 / width, y as f32 / height],
+                            uv_size: [w / width, h / height],
+                            canvas: frame.canvas,
+                            origin: frame.origin,
+                            size: frame.size,
+                        }),
                     );
                 }
-                break;
-            };
-            let texture =
-                crate::render::picture_zoom::page_texture(device, queue, batch, &page.page);
-            self.pages.push(SpriteAtlasPage { texture });
-            self.picture_pages.insert(index);
-            // UVs in game pixels over the page's extent in game pixels.
-            let [width, height] = page.page.uv_extent();
-            for (frame, [x, y]) in page.frames {
-                let [w, h] = frame.size.map(|side| side as f32);
-                self.picture_stream
-                    .add_frame(&frame.id, frame.origin, frame.size);
-                self.picture_frames.insert(
-                    frame.id,
-                    Some(PictureFramePlace {
-                        page: page_byte,
-                        uv_origin: [x as f32 / width, y as f32 / height],
-                        uv_size: [w / width, h / height],
-                        canvas: frame.canvas,
-                        origin: frame.origin,
-                        size: frame.size,
-                    }),
+                log::info!(
+                    "Sprite atlas picture page {index} ({}x{} texels, {} a game pixel)",
+                    page.page.size[0],
+                    page.page.size[1],
+                    page.page.scale
                 );
+                // One page's texels, mip chain and staging copy at a time:
+                // free this page's now, so the next one's allocations do not
+                // stack on it (docs/en/android.md, "Memory at match start").
+                #[cfg(target_os = "android")]
+                {
+                    drop(page.page);
+                    crate::render::picture_zoom::retire_page_upload(device, queue);
+                }
             }
-            log::info!(
-                "Sprite atlas picture page {index} ({}x{} texels, {} a game pixel)",
-                page.page.size[0],
-                page.page.size[1],
-                page.page.scale
-            );
         }
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        self.add_budget_pictures(device, queue, batch, frames);
         // A new frame no page took (too large, or no page left) draws nothing.
         for id in new {
             self.picture_frames.entry(id).or_insert(None);
         }
         for key in keys {
             let Some(Some(place)) = self.picture_frames.get(&key.frame) else {
+                self.unrenderable.insert(key.key);
                 continue;
             };
             let (offset, canvas_rect) = key.placement(place.canvas, place.origin);
@@ -967,9 +1057,60 @@ impl SpriteAtlas {
                 // with the key's house colour when it takes one.
                 source_palette: key.source_palette(),
             };
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             self.picture_stream.add_key(&key.key, &key.frame, &entry);
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            self.picture_budget.add_key(&key.key, &key.frame);
             self.entries.insert(key.key.clone(), entry);
         }
+    }
+
+    /// The browser build's: put the new picture `frames` on the picture
+    /// budget's pages, each while the budget has room, else on the blank
+    /// page until it is drawn (`sprite_atlas_budget.rs`).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    fn add_budget_pictures(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &BatchRenderer,
+        frames: Vec<(
+            crate::render::picture_atlas::PictureFrameId,
+            crate::render::picture_atlas::PictureFrame,
+        )>,
+    ) {
+        if frames.is_empty() {
+            return;
+        }
+        let gpu = budget::Gpu {
+            device,
+            queue,
+            batch,
+        };
+        let mut atlas = budget::AtlasParts {
+            pages: &mut self.pages,
+            picture_pages: &mut self.picture_pages,
+            entries: &mut self.entries,
+            frames: &mut self.picture_frames,
+        };
+        let (count, mut on_pages) = (frames.len(), 0);
+        for (id, frame) in frames {
+            let place =
+                self.picture_budget
+                    .add_frame(&gpu, &mut atlas, &id, frame.canvas, &frame.sprite);
+            drop(frame);
+            if let Some(place) = place {
+                if Some(place.page) != self.picture_budget.blank() {
+                    on_pages += 1;
+                }
+                atlas.frames.insert(id, Some(place));
+            }
+        }
+        log::info!(
+            "Sprite atlas pictures: {count} new frames, {on_pages} on pages, the rest drawn in \
+             when first drawn; {}",
+            self.picture_budget.usage()
+        );
     }
 
     /// The palette indices of `key`'s frame as its page holds them (the
@@ -984,7 +1125,7 @@ impl SpriteAtlas {
     /// The returned entry includes a `page` field identifying which atlas page
     /// holds this sprite's texture data.
     ///
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): while the camera
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): while the camera
     /// zooms in, a picture frame of art above 1x on an HD page
     /// ([`Self::stream_pictures`]) is drawn from there, and one not there
     /// yet is asked for; while [`Self::bind_hd_art`] has VERA's HD art on, a
@@ -1000,10 +1141,36 @@ impl SpriteAtlas {
         {
             return Some(entry);
         }
+        // The browser build's picture budget: a picture frame drawn from the
+        // blank page is drawn in by the next frame's hook, and the page of
+        // one drawn from a page was drawn now (`sprite_atlas_budget.rs`).
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        if let Some(entry) = self.entries.get(key) {
+            self.picture_budget.drawn(key, entry);
+        }
         self.entries.get(key)
     }
 
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): whether this
+    /// The browser build's picture budget: `key` is about to be drawn, so a
+    /// picture frame of it not on a page is read by the next frame's hook,
+    /// before it is drawn, as a draw ([`Self::get`]) would ask for it. For
+    /// frames each drawn once, such as a building's build-up, which a read
+    /// at their draw would always miss (`sprite_atlas_budget.rs`).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub fn want(&self, key: &ShpSpriteKey) {
+        self.picture_budget.want(key);
+    }
+
+    /// The browser build's picture budget: every picture frame of key type
+    /// `type_id` is about to be drawn (a factory's product nearly built), so
+    /// those on a page stay there and the rest are read
+    /// (`sprite_atlas_budget.rs`).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub fn warm_type(&self, type_id: &str) {
+        self.picture_budget.warm_type(type_id);
+    }
+
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): whether this
     /// frame's SHP frames are drawn from VERA's HD art pack
     /// (`render::hd_art::ShpHd`): `on` while the battlefield draws zoomed in
     /// with HD art on. On, [`Self::get`] hands out the HD page entry of every
@@ -1052,7 +1219,48 @@ impl SpriteAtlas {
         );
     }
 
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`, "picture
+    /// VERA-only, experimental (docs/en/hd-art.md "Voxel pictures"): the
+    /// frame's hook for HD art's pictures of voxel units, `on` as
+    /// [`Self::bind_hd_art`]'s. `vxl` gives a VXL image's file and `ramps`
+    /// the house ramps the pictures read (`picture_atlas::ramp_strip`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn bind_hd_voxels(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &BatchRenderer,
+        camera_zoom: f32,
+        on: bool,
+        vxl: impl Fn(&str) -> Option<SharedBytes>,
+        ramps: impl FnOnce() -> Option<Vec<u8>>,
+    ) {
+        if on && self.hd_voxels.is_none() {
+            self.hd_voxels = Some(crate::render::hd_voxel::HdVoxels::open());
+        }
+        let Some(Some(voxels)) = &mut self.hd_voxels else {
+            return;
+        };
+        let added = voxels.frame(
+            device,
+            queue,
+            batch,
+            &mut self.pages,
+            &mut self.picture_pages,
+            camera_zoom,
+            on,
+            vxl,
+        );
+        if added && let Some(ramps) = ramps() {
+            batch.write_picture_ramps(queue, &ramps);
+        }
+    }
+
+    /// HD art's pictures of voxel units, when the pack has any.
+    pub(crate) fn hd_voxels(&self) -> Option<&crate::render::hd_voxel::HdVoxels> {
+        self.hd_voxels.as_ref()?.as_ref()
+    }
+
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`, "picture
     /// streaming"): the frame's picture streaming hook, once a frame before
     /// the world's instances are built (after `begin_model_frame`). With the
     /// world camera's zoom (`camera_zoom`) above 1, the picture frames
@@ -1069,6 +1277,22 @@ impl SpriteAtlas {
         batch: &BatchRenderer,
         camera_zoom: f32,
     ) {
+        // The browser build draws in the picture frames drawn from the blank
+        // page since the last call (`sprite_atlas_budget.rs`).
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        self.picture_budget.frame(
+            &budget::Gpu {
+                device,
+                queue,
+                batch,
+            },
+            &mut budget::AtlasParts {
+                pages: &mut self.pages,
+                picture_pages: &mut self.picture_pages,
+                entries: &mut self.entries,
+                frames: &mut self.picture_frames,
+            },
+        );
         self.picture_stream.frame(
             device,
             queue,
@@ -1136,13 +1360,13 @@ impl SpriteAtlas {
         self.pages.get(idx)
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`): the page
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): the page
     /// [`Self::install_model_page`] holds, if any.
     pub(crate) fn model_page(&self) -> Option<usize> {
         self.model_page
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`): hold `texture`,
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): hold `texture`,
     /// a frame's render target of declared models (`render::model_draw`), as
     /// an RGBA page drawn by the SHP blitters' RGBA source mode; it replaces
     /// the one held before at the same index. None when no page index is left.
@@ -1197,7 +1421,7 @@ impl SpriteAtlas {
         &self,
         mut objects: impl Iterator<Item = &'a crate::sim::game_entity::GameEntity>,
     ) -> bool {
-        self.harvest_overlay_loaded || !objects.any(|entity| entity.miner.is_some())
+        self.harvest_overlay_loaded || !objects.any(|entity| entity.miner().is_some())
     }
 
     /// Admit one logical key only after its physical rectangle was uploaded.
@@ -1578,6 +1802,11 @@ pub(crate) struct EntityAtlasCoverage<'r> {
     pub(crate) cell_drawer_type_ids: HashSet<String>,
     /// FoggedObject frames that outlive their source.
     pub(crate) frozen_keys: HashSet<ShpSpriteKey>,
+    /// Browser build: the match's object types and the world's live
+    /// AnimTypes, which decide the AnimTypes and deploy targets the atlas
+    /// renders now ([`crate::render::sprite_atlas_demand`]).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) anim_demand: crate::render::sprite_atlas_demand::AnimDemand,
 }
 
 impl<'r> EntityAtlasCoverage<'r> {
@@ -1587,6 +1816,12 @@ impl<'r> EntityAtlasCoverage<'r> {
         house_colors: &HouseColorMap,
     ) -> Self {
         let mut extra_types = deployable_building_types(rules);
+        // Browser build: a deploy target drawn from picture art alone that no
+        // match type deploys into is grown once it exists; every other one
+        // is pre-loaded as on the desktop.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let anim_demand =
+            crate::render::sprite_atlas_demand::AnimDemand::collect(sim, rules, &mut extra_types);
         extra_types.extend(ares_shp_water_image_types(rules));
         // VERA: the types a module's `ImageOverride` draws objects as.
         if let Some(rules) = rules {
@@ -1617,6 +1852,8 @@ impl<'r> EntityAtlasCoverage<'r> {
                     house_colors,
                 )
             }),
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            anim_demand,
         }
     }
 }
@@ -1748,6 +1985,20 @@ fn fogged_sprite_keys<'a>(
         }
     }
     keys
+}
+
+/// Browser build: whether no AnimType of `names` is one `atlas` left to
+/// growth. Map load leaves out only picture AnimTypes that object types
+/// outside the match alone name ([`crate::render::sprite_atlas_demand`]),
+/// and an AnimClass object of one that appears anyway (a script, a crate, a
+/// captured factory's product) asks for a growth through this. Without an
+/// atlas nothing was left out.
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) fn atlas_covers_anim_types<'a>(
+    atlas: Option<&SpriteAtlas>,
+    names: impl Iterator<Item = &'a str>,
+) -> bool {
+    atlas.is_none_or(|atlas| atlas.effects.covers(names))
 }
 
 /// A recorded frame or palette can first appear without any object spawn.
@@ -2415,7 +2666,7 @@ fn insert_new_object_keys(
                         )
                     })
                     .and_then(|set| set.infantry_actions());
-                // VERA-only, experimental (docs/picture-model-art.md): the
+                // VERA-only, experimental (docs/en/picture-model-art.md): the
                 // records select frames of a declared picture's frame count;
                 // its SHP is never opened.
                 if let Some(count) = pictures
@@ -2470,7 +2721,7 @@ fn insert_new_object_keys(
             // Resolve the actual theater/rules-selected object source once and
             // retain it for rendering. Its physical frame count establishes
             // the embedded shadow half; Type.Image text alone does not.
-            // VERA-only, experimental (docs/picture-model-art.md): a declared
+            // VERA-only, experimental (docs/en/picture-model-art.md): a declared
             // picture's frame count stands in, and its SHP is never opened.
             let picture_count = pictures
                 .as_deref_mut()
@@ -2510,6 +2761,28 @@ fn insert_new_object_keys(
                             type_id: type_str.as_str().into(),
                             facing: 0,
                             frame: frame as u16,
+                            house_color: *color_idx,
+                        };
+                        needed.insert(key.clone());
+                        body_keys.push(key);
+                    }
+                }
+                // Ares BuildingClass_GetStaticImageFrame (100149E0, hook
+                // 0x43EFB3): a Firestorm.Wall body draws its connection frame
+                // (UpdateFirewall 10013280), not frame 0/1. Past the SHP,
+                // nothing draws.
+                if let Some((rules, object)) = rules
+                    .filter(|_| category == EntityCategory::Structure)
+                    .and_then(|rules| Some((rules, rules.object(type_str)?)))
+                {
+                    for frame in crate::sim::building_art::firestorm_body_frames(object, rules)
+                        .filter(|&frame| frame < raw_count)
+                    {
+                        let key = ShpSpriteKey {
+                            palette_context: ShpPaletteContext::Legacy,
+                            type_id: type_str.as_str().into(),
+                            facing: 0,
+                            frame,
                             house_color: *color_idx,
                         };
                         needed.insert(key.clone());
@@ -2608,7 +2881,7 @@ fn register_projectile_frames(
         }
         let id = projectile.id.to_ascii_uppercase();
         let (_, count) = files.entry(id.clone()).or_insert_with(|| {
-            // VERA-only, experimental (docs/picture-model-art.md): a declared
+            // VERA-only, experimental (docs/en/picture-model-art.md): a declared
             // picture's frames, with no file; its SHP is never opened.
             if let Some(routes) = pictures.as_deref_mut()
                 && let Some(source) = routes.projectile(projectile)
@@ -2636,7 +2909,7 @@ fn register_projectile_frames(
     }
 }
 
-/// VERA-only, experimental (docs/picture-model-art.md): a rules object's body
+/// VERA-only, experimental (docs/en/picture-model-art.md): a rules object's body
 /// picture, declared in the section its image resolves to: the one its art
 /// metadata and Buildup are read through. None draws it from its SHP.
 pub(crate) fn object_picture(
@@ -2648,7 +2921,7 @@ pub(crate) fn object_picture(
     PictureRoutes::declared(art, type_id, &object.image)
 }
 
-/// VERA-only, experimental (docs/picture-model-art.md): a building's Buildup
+/// VERA-only, experimental (docs/en/picture-model-art.md): a building's Buildup
 /// picture: `Buildup=` beside its declared `Picture=` names `NAME.png`
 /// ([`buildup_shp_candidates`] otherwise).
 pub(crate) fn buildup_picture(
@@ -2664,7 +2937,7 @@ pub(crate) fn buildup_picture(
     Some(source.named(buildup))
 }
 
-/// VERA-only, experimental (docs/picture-model-art.md): which atlas keys are
+/// VERA-only, experimental (docs/en/picture-model-art.md): which atlas keys are
 /// drawn from a declared picture instead of an SHP, and those pictures' frame
 /// counts. Built only when some art section declares `Picture=`; with none
 /// (retail data) every key takes its SHP path and no picture is looked up.
@@ -2894,6 +3167,9 @@ pub fn build_sprite_atlas(
         cell_palette,
         existing.as_ref(),
         interner,
+        // A build with no match leaves nothing to growth.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        &crate::render::sprite_atlas_demand::AnimDemand::default(),
     );
     let mut atlas = existing;
     match prepared {
@@ -2904,1235 +3180,6 @@ pub fn build_sprite_atlas(
         }
     }
     atlas
-}
-
-pub(crate) fn prepare_sprite_atlas(
-    max_texture_dimension_2d: u32,
-    entities: &crate::sim::entity_store::EntityStore,
-    asset_manager: &AssetManager,
-    palette: &Palette,
-    theater_ext: &str,
-    theater_name: &str,
-    rules: Option<&RuleSet>,
-    art: Option<&ArtRegistry>,
-    house_colors: &HouseColorMap,
-    extra_building_types: &[&str],
-    anim_remap_keys: &HashSet<AnimRemapKey>,
-    cell_drawer_type_ids: &HashSet<String>,
-    additional_keys: &HashSet<ShpSpriteKey>,
-    cell_palette: Option<&Palette>,
-    existing: Option<&SpriteAtlas>,
-    interner: Option<&crate::sim::intern::StringInterner>,
-) -> PreparedSpriteAtlas {
-    let started = Instant::now();
-    let previous_atlas = existing;
-
-    // Step 1: object keys, for the (type, house colour) pairs the atlas has
-    // not collected — every pair at map load. Structures get facing 0 since
-    // buildings don't rotate.
-    let collected = |type_id: &str, color| {
-        previous_atlas.is_some_and(|atlas| atlas.covers_object(type_id, color))
-    };
-    let new_objects: HashSet<(String, HouseColorIndex)> =
-        object_pairs(entities, house_colors, extra_building_types, interner)
-            .filter(|&(type_id, color)| !collected(type_id, color))
-            .map(|(type_id, color)| (type_id.to_string(), color))
-            .collect();
-    let new_remaps: HashSet<AnimRemapKey> = anim_remap_keys
-        .iter()
-        .filter(|remap| {
-            !previous_atlas.is_some_and(|atlas| atlas.covered_anim_remaps.contains(*remap))
-        })
-        .cloned()
-        .collect();
-    let mut needed: HashSet<ShpSpriteKey> = HashSet::new();
-    // VERA-only, experimental (docs/picture-model-art.md): None unless some
-    // art section declares Picture=.
-    let mut picture_routes = PictureRoutes::new(art, rules, asset_manager, theater_name);
-    let mut pictures = PictureSources::default();
-    let mut object_sources = insert_new_object_keys(
-        &mut needed,
-        &new_objects,
-        entities,
-        interner,
-        asset_manager,
-        theater_ext,
-        theater_name,
-        rules,
-        art,
-        picture_routes.as_mut(),
-    );
-
-    // Frame counts and source files registered so far: a refresh extends the
-    // atlas's own and replaces them only once it has succeeded.
-    let (mut active_anim_frame_counts, mut make_frame_counts, mut shp_files) = previous_atlas
-        .map(|atlas| {
-            (
-                atlas.active_anim_frame_counts.clone(),
-                atlas.make_frame_counts.clone(),
-                atlas.shp_files.clone(),
-            )
-        })
-        .unwrap_or_default();
-    let mut object_shp_frame_counts = previous_atlas
-        .map(|atlas| atlas.object_shp_frame_counts.clone())
-        .unwrap_or_default();
-    for ((kind, type_id), source) in &object_sources {
-        if let Some(source) = source
-            && let Ok(frame_count) = u16::try_from(source.shp.frames.len())
-        {
-            let key = type_id.to_ascii_uppercase();
-            object_shp_frame_counts.insert(key.clone(), frame_count);
-            shp_files.insert((*kind, key), source.found_name.clone());
-        }
-    }
-    // VERA-only, experimental (docs/picture-model-art.md): a picture object's
-    // physical frame count is its picture's.
-    if let Some(routes) = picture_routes.as_mut() {
-        for (type_id, _) in &new_objects {
-            if let Some(Some(count)) = routes.object_frames(type_id) {
-                object_shp_frame_counts.insert(type_id.to_ascii_uppercase(), count);
-            }
-        }
-    }
-    // Frozen DrawAll4D1890 uses a saved body frame and the physical image's
-    // second half as its shadow, even when the live Building no longer exists.
-    // Reuse the decoded-source owner for both registration and rendering.
-    needed.extend(additional_keys.iter().cloned());
-    for key in additional_keys {
-        // VERA-only, experimental (docs/picture-model-art.md): a picture key
-        // counts its picture's frames; its SHP is never opened.
-        if let Some(routes) = picture_routes.as_mut()
-            && let Some(source) = routes.key(key)
-        {
-            if key.palette_context.image_kind() == ShpImageKind::Object
-                && let Some(count) = routes.frame_count(&source)
-            {
-                object_shp_frame_counts.insert(key.type_id.to_ascii_uppercase(), count);
-                if rules
-                    .and_then(|rules| rules.object(&key.type_id))
-                    .is_some_and(|object| {
-                        object.category == crate::rules::object_type::ObjectCategory::Building
-                    })
-                    && let Some(shadow) = fogged_shadow_key(key, count)
-                {
-                    needed.insert(shadow);
-                }
-            }
-            continue;
-        }
-        let source = object_sources
-            .entry((key.palette_context.image_kind(), key.type_id.to_string()))
-            .or_insert_with(|| {
-                load_shp_source(
-                    asset_manager,
-                    &key.type_id,
-                    None,
-                    theater_ext,
-                    theater_name,
-                    rules,
-                    art,
-                    key.palette_context.image_kind(),
-                )
-            });
-        let Some(source) = source else { continue };
-        let Ok(count) = u16::try_from(source.shp.frames.len()) else {
-            continue;
-        };
-        if key.palette_context.image_kind() == ShpImageKind::Object {
-            object_shp_frame_counts.insert(key.type_id.to_ascii_uppercase(), count);
-        }
-        shp_files.insert(
-            (
-                key.palette_context.image_kind(),
-                key.type_id.to_ascii_uppercase(),
-            ),
-            source.found_name.clone(),
-        );
-        if key.palette_context.image_kind() == ShpImageKind::Object
-            && rules
-                .and_then(|rules| rules.object(&key.type_id))
-                .is_some_and(|object| {
-                    object.category == crate::rules::object_type::ObjectCategory::Building
-                })
-            && let Some(shadow) = fogged_shadow_key(key, count)
-        {
-            needed.insert(shadow);
-        }
-    }
-    let mut projectile_files = previous_atlas
-        .map(|atlas| atlas.projectile_files.clone())
-        .unwrap_or_default();
-    register_projectile_frames(
-        &mut needed,
-        &mut projectile_files,
-        asset_manager,
-        rules,
-        house_colors,
-        theater_ext,
-        theater_name,
-        picture_routes.as_mut(),
-    );
-
-    // Step 1b: Collect every declared building animation frame required by art
-    // metadata. Runtime owns timing; atlas construction only ensures that a
-    // live `BuildingAnimOverlays` frame is drawable.
-    //
-    // The keys follow this build's own count, never the atlas's: a name that
-    // is also a world effect (e.g. GAPOWR_A) holds the effect count there,
-    // shadow half included. Map load counts building animations before the
-    // effects, so a building on the map at load gets the same frames as one
-    // that appears later, and the effect keeps the presentation count.
-    let mut building_anim_counts: HashMap<String, (u16, u16)> = HashMap::new();
-    if let Some(art_reg) = art {
-        for (type_id, house_color) in &new_objects {
-            let rules_image: String = rules
-                .and_then(|r| r.object(type_id))
-                .map(|o| o.image.clone())
-                .unwrap_or_else(|| type_id.clone());
-            let Some(entry) = art_reg.resolve_metadata_entry(type_id, &rules_image) else {
-                continue;
-            };
-            // Slot 9's row is rules-owned (`0x00464450`), so no art row
-            // names a turret animation.
-            let turret = rules
-                .and_then(|rules| rules.object(type_id))
-                .and_then(art_data::shp_turret_anim_config);
-            for anim in entry.building_anims.iter().chain(turret.iter()) {
-                // Original location: `RA2-GAME.EXE-IDB` canon,
-                // `assets.unitShpFrameSelection.ra2yr.json` and
-                // `assets.buildingDrawOffsets.ra2yr.json`: declared
-                // Idle/Super/Special frames are chosen by the live object
-                // animation state, not collapsed to atlas frame zero.
-                let variants = [&anim.damaged_variant, &anim.garrisoned_variant];
-                let anims = std::iter::once((anim.anim_type.as_str(), anim.loop_end)).chain(
-                    variants
-                        .into_iter()
-                        .flatten()
-                        .map(|variant| (variant.anim_type.as_str(), variant.loop_end)),
-                );
-                // A turret row shows any entry of the 32-frame table
-                // `0x007F4890`, whatever its animation's own LoopEnd.
-                let facing_frames = if anim.native_slot == 9 {
-                    crate::util::direction_tables::DRAGON_FRAME_TABLE.len() as u16
-                } else {
-                    0
-                };
-                for (anim_type, loop_end) in anims {
-                    let loop_end = loop_end.max(facing_frames);
-                    register_building_anim(
-                        &mut needed,
-                        &mut building_anim_counts,
-                        &mut shp_files,
-                        asset_manager,
-                        art_reg,
-                        anim_type,
-                        loop_end,
-                        *house_color,
-                        theater_ext,
-                        theater_name,
-                        picture_routes.as_mut(),
-                    );
-                }
-            }
-            // BibShape: ground-level pad SHP (e.g., refinery dock GAREFNBB).
-            // Use bib name directly as atlas key so render can look it up.
-            // VERA-only, experimental (docs/picture-model-art.md): a bib named
-            // beside a declared Picture= counts its picture's frames; its SHP
-            // is never opened.
-            if let Some(ref bib) = entry.bib_shape
-                && let Some(routes) = picture_routes.as_mut()
-                && let Some(source) = routes.bibs.get(&bib.to_ascii_uppercase()).cloned()
-            {
-                let name = bib.to_ascii_uppercase();
-                let count = match object_shp_frame_counts.get(&name) {
-                    Some(&count) => Some(count),
-                    None => routes.frame_count(&source),
-                };
-                if let Some(count) = count {
-                    object_shp_frame_counts.insert(name.clone(), count);
-                    for frame in 0..count {
-                        needed.insert(ShpSpriteKey {
-                            palette_context: building_art_palette_context(entry),
-                            type_id: name.as_str().into(),
-                            facing: 0,
-                            frame,
-                            house_color: *house_color,
-                        });
-                    }
-                }
-            } else if let Some(ref bib) = entry.bib_shape {
-                let name = bib.to_ascii_uppercase();
-                let source = object_sources
-                    .entry((ShpImageKind::Object, name.clone()))
-                    .or_insert_with(|| {
-                        load_shp_source(
-                            asset_manager,
-                            &name,
-                            None,
-                            theater_ext,
-                            theater_name,
-                            rules,
-                            art,
-                            ShpImageKind::Object,
-                        )
-                    });
-                if let Some(source) = source {
-                    let Ok(count) = u16::try_from(source.shp.frames.len()) else {
-                        continue;
-                    };
-                    shp_files.insert(
-                        (ShpImageKind::Object, name.clone()),
-                        source.found_name.clone(),
-                    );
-                    object_shp_frame_counts.insert(name.clone(), count);
-                    for frame in 0..count {
-                        needed.insert(ShpSpriteKey {
-                            palette_context: building_art_palette_context(entry),
-                            type_id: name.as_str().into(),
-                            facing: 0,
-                            frame,
-                            house_color: *house_color,
-                        });
-                    }
-                }
-            }
-        }
-    }
-    for (anim_type, (count, _)) in building_anim_counts {
-        active_anim_frame_counts.entry(anim_type).or_insert(count);
-    }
-
-    // Step 1c: every frame of each registered building's make (build-up) SHP,
-    // a separate file (e.g., GTCNSTMK.SHP) showing the building assembling.
-    if let Some(art_reg) = art {
-        collect_building_make_asset_requests(
-            &mut needed,
-            &mut make_frame_counts,
-            &mut object_shp_frame_counts,
-            &mut shp_files,
-            &new_objects,
-            asset_manager,
-            rules,
-            art_reg,
-            theater_name,
-            picture_routes.as_mut(),
-        );
-    }
-
-    let mut building_type_bounds = previous_atlas
-        .map(|atlas| atlas.building_type_bounds.clone())
-        .unwrap_or_default();
-    // VERA-only, experimental (docs/picture-model-art.md): the body, Buildup
-    // and bib pictures the bounds below fold, decoded side by side.
-    if let Some(routes) = picture_routes.as_ref() {
-        let sources: Vec<PictureSource> = new_objects
-            .iter()
-            .filter(|(type_id, _)| !building_type_bounds.contains_key(type_id))
-            .filter_map(|(type_id, _)| {
-                let body = routes.object(type_id)?;
-                let bib = routes
-                    .art
-                    .get(&body.section)
-                    .and_then(|entry| entry.bib_shape.as_deref())
-                    .and_then(|bib| routes.bibs.get(&bib.to_ascii_uppercase()))
-                    .cloned();
-                Some([Some(body), routes.buildup(type_id), bib])
-            })
-            .flatten()
-            .flatten()
-            .collect();
-        pictures.prefetch(&sources, routes.art, asset_manager, theater_name);
-    }
-    for (type_id, _) in &new_objects {
-        if building_type_bounds.contains_key(type_id) {
-            continue;
-        }
-        let Some(object) = rules
-            .and_then(|rules| rules.object(type_id))
-            .filter(|object| {
-                object.category == crate::rules::object_type::ObjectCategory::Building
-            })
-        else {
-            continue;
-        };
-        // VERA-only, experimental (docs/picture-model-art.md): the same union
-        // over the body, Buildup and bib pictures' drawn frame rectangles.
-        if let Some(routes) = picture_routes.as_ref()
-            && let Some(body) = routes.object(type_id)
-        {
-            let buildup = routes.buildup(type_id);
-            let bib = routes
-                .art
-                .get(&body.section)
-                .and_then(|entry| entry.bib_shape.as_deref())
-                .and_then(|bib| routes.bibs.get(&bib.to_ascii_uppercase()));
-            let bounds = pictures.building_bounds(
-                routes.art,
-                asset_manager,
-                theater_name,
-                &body,
-                buildup.as_ref(),
-                bib,
-            );
-            building_type_bounds.insert(type_id.clone(), bounds);
-            continue;
-        }
-        // Reuse the body/bib bindings already chosen above and the registered
-        // make filename; do not resolve another candidate or decode pixels.
-        let Some(main) = object_sources.get(&(ShpImageKind::Object, type_id.clone())) else {
-            continue;
-        };
-        let make_file = shp_files.get(&(
-            ShpImageKind::Object,
-            format!("{type_id}_MAKE").to_ascii_uppercase(),
-        ));
-        let make = make_file.and_then(|file| asset_manager.get_ref(file));
-        if make_file.is_some() && make.is_none() {
-            continue;
-        }
-        let bib = art
-            .and_then(|art| art.resolve_metadata_entry(type_id, &object.image))
-            .and_then(|entry| entry.bib_shape.as_ref())
-            .and_then(|bib| object_sources.get(&(ShpImageKind::Object, bib.to_ascii_uppercase())))
-            .and_then(Option::as_ref);
-        match building_type_render_bounds(
-            main.as_ref().map(|source| source.data.as_ref()),
-            make,
-            bib.map(|source| source.data.as_ref()),
-        ) {
-            Ok(bounds) => {
-                building_type_bounds.insert(type_id.clone(), bounds);
-            }
-            Err(error) => log::warn!("Building bounds unavailable for {type_id}: {error}"),
-        }
-    }
-
-    // Step 1c': a war factory's unload art (`ArtEntry::factory_door`), every
-    // frame of each SHP, shadows included. `BuildingClass::DrawIt @
-    // 0x0043D290` draws it through the building's own DrawSHP, like the bib.
-    if let Some(art_reg) = art {
-        for (type_id, color) in &new_objects {
-            if type_id.contains('_') {
-                continue;
-            }
-            let rules_image: String = rules
-                .and_then(|r| r.object(type_id))
-                .map(|o| o.image.clone())
-                .unwrap_or_else(|| type_id.clone());
-            let Some(entry) = art_reg.resolve_metadata_entry(type_id, &rules_image) else {
-                continue;
-            };
-            let palette_context = if entry.terrain_palette {
-                ShpPaletteContext::Cell
-            } else {
-                ShpPaletteContext::SelectedScheme
-            };
-            for name in entry.factory_door.names() {
-                let upper = name.to_ascii_uppercase();
-                // VERA-only, experimental (docs/picture-model-art.md): a door
-                // named beside a declared Picture= counts its picture's
-                // frames; its SHP is never opened.
-                let picture = picture_routes.as_mut().and_then(|routes| {
-                    let source = routes.doors.get(&upper)?.clone();
-                    Some(routes.frame_count(&source))
-                });
-                let count = match (object_shp_frame_counts.get(&upper), picture) {
-                    (Some(&count), _) => count,
-                    (None, Some(None)) => continue,
-                    (None, Some(Some(count))) => {
-                        object_shp_frame_counts.insert(upper.clone(), count);
-                        count
-                    }
-                    (None, None) => {
-                        let candidates = art_data::theater_shp_names(&upper, theater_name)
-                            .map(|name| format!("{name}.SHP"));
-                        let Some((file, data)) = find_shp(asset_manager, &candidates) else {
-                            continue;
-                        };
-                        let Ok(count) = ShpFile::frame_count_from_bytes(&data) else {
-                            continue;
-                        };
-                        object_shp_frame_counts.insert(upper.clone(), count);
-                        shp_files.insert((ShpImageKind::Object, upper.clone()), file.to_string());
-                        count
-                    }
-                };
-                for frame in 0..count {
-                    needed.insert(ShpSpriteKey {
-                        palette_context,
-                        type_id: upper.as_str().into(),
-                        facing: 0,
-                        frame,
-                        house_color: *color,
-                    });
-                }
-            }
-        }
-    }
-
-    // Step 1c'': Firestorm's `[AudioVisual] WebbedInfantry=` image, every
-    // frame, for each infantry type with a `Struggle=` record: Firestorm 2.0
-    // `InfantryClass::Get_Image_Data` 0x004D9030 draws a struggling man from
-    // it (docs/ts-webs.md). Absent without webs.
-    if let Some(webbed) = rules.and_then(|rules| rules.general.webbed_infantry.as_deref()) {
-        let upper = webbed.to_ascii_uppercase();
-        for (type_id, color) in &new_objects {
-            let struggles = rules
-                .and_then(|rules| {
-                    rules.animation_sequence_in_category(
-                        crate::rules::object_type::ObjectCategory::Infantry,
-                        type_id,
-                    )
-                })
-                .and_then(|set| set.infantry_action(crate::rules::infantry_sequence::DO_STRUGGLE))
-                .is_some();
-            if !struggles {
-                continue;
-            }
-            // VERA-only, experimental (docs/picture-model-art.md): a
-            // declared picture counts its frames, and the SHP is not opened.
-            let picture = object_shp_frame_counts
-                .get(&upper)
-                .is_none()
-                .then(|| picture_routes.as_mut()?.anim_frames(webbed))
-                .flatten();
-            let count = match (object_shp_frame_counts.get(&upper), picture) {
-                (Some(&count), _) => count,
-                (None, Some(Some(count))) => {
-                    object_shp_frame_counts.insert(upper.clone(), count);
-                    count
-                }
-                (None, Some(None)) => break,
-                (None, None) => {
-                    let candidates =
-                        effect_anim_shp_candidates(webbed, art, theater_ext, theater_name);
-                    let Some((file, data)) = find_shp(asset_manager, &candidates) else {
-                        break;
-                    };
-                    let Ok(count) = ShpFile::frame_count_from_bytes(&data) else {
-                        break;
-                    };
-                    object_shp_frame_counts.insert(upper.clone(), count);
-                    shp_files.insert((ShpImageKind::Object, upper.clone()), file.to_string());
-                    count
-                }
-            };
-            for frame in 0..count {
-                needed.insert(ShpSpriteKey {
-                    palette_context: ShpPaletteContext::Legacy,
-                    type_id: upper.as_str().into(),
-                    facing: 0,
-                    frame,
-                    house_color: *color,
-                });
-            }
-        }
-    }
-
-    // Step 1d: Pre-load world effect SHPs (warp animations, explosions, etc.)
-    // once, at map load. Names come from rules.ini [General]
-    // WarpIn=/WarpOut=/WarpAway= — NOT hardcoded. These use anim.pal (effect
-    // palette), not unit.pal — tracked in the effect registry so step 2 can
-    // pick the correct palette. Only the SHP header is read here.
-    let mut registered_effects = EffectRegistry::default();
-    let effect_names: Vec<(String, ShpImageKind)> = match previous_atlas {
-        None => rules
-            .map(|rules| {
-                let mut names: Vec<_> = collect_effect_names(rules)
-                    .into_iter()
-                    .map(|name| (name, ShpImageKind::Animation))
-                    .collect();
-                let particles: std::collections::BTreeSet<_> = rules
-                    .particle_types_iter()
-                    .map(|particle| particle.image.clone())
-                    .collect();
-                names.extend(
-                    particles
-                        .into_iter()
-                        .map(|name| (name, ShpImageKind::Particle)),
-                );
-                names
-            })
-            .unwrap_or_default(),
-        Some(_) => Vec::new(),
-    };
-    for (name, kind) in &effect_names {
-        // Use the same resolved Image= and Theater=/NewTheater= filename
-        // authority as scheduler binding. Stock cell-drawer rows such as
-        // WA01X and TUNTOP01 are theater SHPs (`.TEM` on Temperate maps).
-        let candidates = if *kind == ShpImageKind::Animation {
-            effect_anim_shp_candidates(name, art, theater_ext, theater_name)
-        } else {
-            let image = art.map_or_else(
-                || name.clone(),
-                |art| art.resolve_effective_image_id(name, name),
-            );
-            art_data::effect_shp_candidates(
-                art_data::EffectImageKind::Particle,
-                art,
-                name,
-                &image,
-                theater_ext,
-                theater_name,
-            )
-        };
-        let required_cell_drawer = *kind == ShpImageKind::Animation
-            && cell_drawer_type_ids.contains(&name.to_ascii_uppercase());
-        // VERA-only, experimental (docs/picture-model-art.md): a type that
-        // declares Picture= counts the frames rules binding read from its
-        // picture, and its SHP is never opened.
-        let picture = art.is_some_and(|art| art.declares_picture(name));
-        let found = if picture && *kind == ShpImageKind::Animation {
-            art.and_then(|art| art.anim_runtime_config(name))
-                .and_then(|config| config.raw_shp_frame_count)
-                .and_then(|count| u16::try_from(count).ok())
-                .filter(|&count| count > 0)
-                .map(|count| (None, Ok(count)))
-        } else if picture {
-            // A particle image counts its picture's frames, as the effect
-            // catalog does (`EffectAssetCatalog::bind`).
-            picture_routes
-                .as_mut()
-                .and_then(|routes| routes.anim_frames(name).flatten())
-                .map(|count| (None, Ok(count)))
-        } else {
-            find_shp(asset_manager, &candidates)
-                .map(|(file, data)| (Some(file), ShpFile::frame_count_from_bytes(&data)))
-        };
-        match found {
-            Some((file, counted)) => match counted {
-                Ok(raw_count) => {
-                    let name_upper = name.to_ascii_uppercase();
-                    let scheduler_owned = *kind == ShpImageKind::Animation
-                        && art.is_some_and(|registry| {
-                            registry.scheduler_anim_types().contains(&name_upper)
-                        });
-                    let config = art
-                        .filter(|_| *kind == ShpImageKind::Animation)
-                        .and_then(|registry| registry.anim_runtime_config(name));
-                    let shadow = config.is_some_and(|config| config.shadow);
-                    // Keep body timing separate from shadow-frame residency.
-                    let count = register_effect_anim_frames(
-                        &mut needed,
-                        &mut active_anim_frame_counts,
-                        name,
-                        raw_count,
-                        scheduler_owned,
-                        shadow,
-                        if *kind == ShpImageKind::Animation {
-                            anim_frame_context(config, ShpPaletteContext::GlobalAnim)
-                        } else {
-                            ShpPaletteContext::Particle
-                        },
-                    );
-                    if *kind == ShpImageKind::Animation {
-                        registered_effects
-                            .frames
-                            .insert(name_upper.clone(), (name.clone(), raw_count));
-                        registered_effects.type_ids.insert(name.clone());
-                    }
-                    if let Some(file) = file {
-                        shp_files.insert((*kind, name_upper), file.to_string());
-                    }
-                    log::debug!("Effect anim {}: {} frames from {:?}", name, count, file);
-                }
-                Err(error) if required_cell_drawer => {
-                    return PreparedSpriteAtlas::Abandoned(format!(
-                        "bound cell-drawer animation [{name}] failed SHP decode: {error}"
-                    ));
-                }
-                Err(_) => {}
-            },
-            None if required_cell_drawer => {
-                return PreparedSpriteAtlas::Abandoned(format!(
-                    "bound cell-drawer animation [{name}] has no SHP asset"
-                ));
-            }
-            None => {}
-        }
-    }
-
-    // Step 1e: Pre-load the General canopy fallbacks. NPSE Paradrop
-    // C2FA75/C2F939 substitutes VehicleParachute for non-infantry.
-    // This registers the no-remap GlobalAnim/colour-0 fallback. The live
-    // AnimClass remap closure adds SelectedScheme variants for remapped canopies;
-    // both use the unit palette here because PARACH sets `AltPalette=`.
-    // Configured Ares canopies enter Step 1d through the bound animation roots.
-    // That owner supplies their Image=/Theater=/Shadow= bindings.
-    let mut parachutes: Vec<&str> = Vec::new();
-    if let Some(rules) = rules.filter(|_| previous_atlas.is_none()) {
-        parachutes.extend(rules.general.parachute_shp.as_deref());
-        if rules.npatch() {
-            parachutes.extend(rules.general.vehicle_parachute.as_deref());
-        }
-    }
-    for shp_name in parachutes {
-        let candidates = [
-            format!("{}.shp", shp_name.to_ascii_lowercase()),
-            format!("{}.SHP", shp_name),
-        ];
-        // VERA-only, experimental (docs/picture-model-art.md): an AnimType
-        // that declares Picture= counts its picture's frames and draws from
-        // it; its SHP is not opened.
-        let found = match picture_routes
-            .as_mut()
-            .and_then(|routes| routes.anim_frames(shp_name))
-        {
-            Some(Some(count)) => Some((None, Ok(count))),
-            Some(None) => {
-                log::warn!("Parachute picture {shp_name} has no frames; chute will not render");
-                continue;
-            }
-            None => find_shp(asset_manager, &candidates)
-                .map(|(file, data)| (Some(file), ShpFile::frame_count_from_bytes(&data))),
-        };
-        match found {
-            Some((file, counted)) => match counted {
-                Ok(frame_count) => {
-                    for frame in 0..frame_count {
-                        needed.insert(ShpSpriteKey {
-                            palette_context: ShpPaletteContext::GlobalAnim,
-                            type_id: shp_name.into(),
-                            facing: 0,
-                            frame,
-                            house_color: HouseColorIndex(0),
-                        });
-                    }
-                    active_anim_frame_counts.insert(shp_name.to_string(), frame_count);
-                    if let Some(file) = file {
-                        shp_files.insert(
-                            (ShpImageKind::Animation, shp_name.to_ascii_uppercase()),
-                            file.to_string(),
-                        );
-                    }
-                    log::debug!(
-                        "Parachute SHP {}: {} frames loaded (unit palette per AltPalette=yes)",
-                        shp_name,
-                        frame_count
-                    );
-                }
-                Err(_) => log::warn!(
-                    "Parachute SHP {} found in MIX but failed to parse",
-                    shp_name
-                ),
-            },
-            None => log::warn!(
-                "Parachute SHP {} not found in MIX archives — chute will not render",
-                shp_name
-            ),
-        }
-    }
-
-    // Step 1f: the airborne infantry shadow, the literal `INFSHDW.SHP`
-    // (`0x00825524`) InfantryClass::DrawIt loads on first use and draws at
-    // frame 1 ([`INFANTRY_AIR_SHADOW_SHP`]).
-    if previous_atlas.is_none() {
-        let candidates = ["infshdw.shp".to_string(), "INFSHDW.SHP".to_string()];
-        match find_shp(asset_manager, &candidates)
-            .and_then(|(file, data)| Some((file, ShpFile::frame_count_from_bytes(&data).ok()?)))
-        {
-            Some((file, frame_count)) if frame_count > INFANTRY_AIR_SHADOW_FRAME => {
-                needed.insert(ShpSpriteKey {
-                    palette_context: ShpPaletteContext::GlobalAnim,
-                    type_id: INFANTRY_AIR_SHADOW_SHP.into(),
-                    facing: 0,
-                    frame: INFANTRY_AIR_SHADOW_FRAME,
-                    house_color: HouseColorIndex(0),
-                });
-                shp_files.insert(
-                    (ShpImageKind::Animation, INFANTRY_AIR_SHADOW_SHP.to_string()),
-                    file.to_string(),
-                );
-            }
-            _ => log::warn!("INFSHDW.SHP frame 1 missing: airborne infantry draw no shadow"),
-        }
-    }
-
-    // Rules and theater bindings are fixed for this atlas's lifetime; a
-    // refresh retains its registered files and resident custom gather frames.
-    #[cfg(feature = "phobos")]
-    if previous_atlas.is_none()
-        && let Some(rules) = rules
-    {
-        register_custom_harvest_frames(
-            &mut needed,
-            &mut shp_files,
-            asset_manager,
-            rules,
-            art,
-            theater_ext,
-            theater_name,
-            picture_routes.as_mut(),
-        );
-    }
-
-    let effects = previous_atlas.map_or(&registered_effects, |atlas| &atlas.effects);
-    insert_anim_remap_frame_keys(&mut needed, effects, &new_remaps);
-
-    let mut contextual = Vec::new();
-    for key in &needed {
-        if key.palette_context == ShpPaletteContext::GlobalAnim
-            && effects.type_ids.contains(key.type_id.as_str())
-        {
-            let mut global = key.clone();
-            global.house_color = HouseColorIndex(0);
-            contextual.push(global.clone());
-            if cell_drawer_type_ids.contains(&key.type_id.to_ascii_uppercase()) {
-                global.palette_context = ShpPaletteContext::AnimCell;
-                contextual.push(global);
-            }
-        }
-    }
-    needed.extend(contextual);
-
-    if needed.is_empty() && previous_atlas.is_none() {
-        log::info!("No SHP sprite entities found");
-        return PreparedSpriteAtlas::Unchanged;
-    }
-
-    // Step 2: the keys to render — every one at map load, afterwards only those
-    // the atlas neither holds nor has found unrenderable. Sorting groups each
-    // type's keys so its SHP is decoded whole once.
-    let resolved = |key: &ShpSpriteKey| {
-        previous_atlas.is_some_and(|atlas| {
-            atlas.entries.contains_key(key) || atlas.unrenderable.contains(key)
-        })
-    };
-    let mut new_keys: Vec<ShpSpriteKey> = needed
-        .iter()
-        .filter(|key| !resolved(key))
-        .cloned()
-        .collect();
-    new_keys.sort_unstable_by(|a, b| sprite_key_order(a).cmp(&sprite_key_order(b)));
-    // VERA-only, experimental (docs/picture-model-art.md): the picture each
-    // new key is drawn from, if any; such a key reads no SHP. Its palette
-    // choice still decides its house remap (`key_house_remap`).
-    let key_pictures: Vec<Option<PictureSource>> =
-        picture_routes.as_ref().map_or_else(Vec::new, |routes| {
-            new_keys.iter().map(|key| routes.key(key)).collect()
-        });
-    let picture_of = |index: usize| key_pictures.get(index).and_then(Option::as_ref);
-    log::info!(
-        "Sprite atlas: {} already resolved, {} new to render, {} total needed",
-        needed.len() - new_keys.len(),
-        new_keys.len(),
-        needed.len(),
-    );
-
-    // Load anim.pal for world effect SHPs. Anim types (explosions, warp flashes,
-    // etc.) are drawn with anim.pal, not unit.pal. Init_Game 0x0052BA60
-    // converts ANIM.PAL and PALETTE.PAL like every palette load.
-    let effect_palette: Option<Palette> = asset_manager
-        .get_ref("anim.pal")
-        .and_then(|d| Palette::from_bytes(d).ok());
-    let bullet_palette = asset_manager
-        .get_ref("palette.pal")
-        .and_then(|data| Palette::from_bytes(data).ok());
-    if effect_palette.is_none() && !effects.type_ids.is_empty() {
-        log::warn!("anim.pal not found — world effect SHPs will use unit.pal (wrong colors)");
-    }
-
-    // BuildingType TerrainPalette (004612B4, DrawSHP 00705EC7) has the same
-    // palette owner as cell-drawer animations. Resolve the rules Image alias.
-    // Refresh-local decoding cache; the existing atlas owns all resulting
-    // rows and retires them with the scenario. No final-ART Palette reread.
-    let mut extra_palettes: HashMap<&str, Option<Palette>> = HashMap::new();
-    let mut extra_palette_names = HashMap::new();
-    let mut cell_palette_type_ids = cell_drawer_type_ids.clone();
-    let mut extra_palette_type_ids = HashSet::new();
-    let new_types: HashSet<&str> = new_keys.iter().map(|key| key.type_id.as_str()).collect();
-    for type_id in new_types {
-        let base = type_id.strip_suffix("_MAKE").unwrap_or(type_id);
-        let object = rules.and_then(|rules| rules.object(base));
-        let image = object.map_or(base, |object| object.image.as_str());
-        if art
-            .and_then(|art| art.resolve_metadata_entry(base, image))
-            .is_some_and(|entry| entry.terrain_palette)
-        {
-            cell_palette_type_ids.insert(type_id.to_ascii_uppercase());
-        }
-        if let Some(name) = object.and_then(|object| object.custom_palette_name()) {
-            let palette = extra_palettes.entry(name).or_insert_with(|| {
-                rules?
-                    .load_extra_building_palette(asset_manager, theater_ext, Some(name))
-                    .map(|(_, palette)| palette)
-            });
-            if palette.is_some() {
-                extra_palette_type_ids.insert(type_id.to_ascii_uppercase());
-                extra_palette_names.insert(type_id.to_ascii_uppercase(), name);
-            }
-        }
-    }
-    // DestroyAnim outlives its source. Its own retained group, rather than
-    // any currently visible building or singleton, supplies the palette key.
-    for key in &new_keys {
-        if let ShpPaletteContext::ExtraScheme(palette) = key.palette_context
-            && let Some(name) = interner.map(|interner| interner.resolve(palette))
-        {
-            extra_palettes.entry(name).or_insert_with(|| {
-                rules?
-                    .load_extra_building_palette(asset_manager, theater_ext, Some(name))
-                    .map(|(_, palette)| palette)
-            });
-        }
-    }
-    let mut ares_palette_files: HashMap<String, Option<Palette>> = HashMap::new();
-    let mut ares_palettes = AresCustomPalettes::default();
-    for key in &new_keys {
-        ares_palettes.register(key, rules, art, theater_ext, &mut |file| {
-            ares_palette_files
-                .entry(file.to_owned())
-                .or_insert_with(|| {
-                    asset_manager
-                        .get_ref(file)
-                        .and_then(|data| Palette::from_bytes(data).ok())
-                })
-                .is_some()
-        });
-    }
-    let palette_choices: Vec<SpritePaletteChoice> = new_keys
-        .iter()
-        .map(|key| {
-            let extra_available = match key.palette_context {
-                ShpPaletteContext::ExtraScheme(palette) => interner
-                    .and_then(|interner| extra_palettes.get(interner.resolve(palette)))
-                    .is_some_and(Option::is_some),
-                _ => !extra_palette_type_ids.is_empty(),
-            };
-            sprite_palette_for_key(
-                key,
-                art,
-                &effects.type_ids,
-                &cell_palette_type_ids,
-                extra_available.then_some(&extra_palette_type_ids),
-                &ares_palettes,
-            )
-        })
-        .collect();
-    if cell_palette.is_none() && palette_choices.contains(&SpritePaletteChoice::CellIso) {
-        return PreparedSpriteAtlas::Abandoned(
-            "terrain-attached animations require the active theater ISO palette".to_string(),
-        );
-    }
-    if bullet_palette.is_none() && palette_choices.contains(&SpritePaletteChoice::Bullet) {
-        return PreparedSpriteAtlas::Abandoned(
-            "visible projectiles require PALETTE.PAL".to_string(),
-        );
-    }
-    if effect_palette.is_none()
-        && new_keys.iter().zip(&palette_choices).any(|(key, choice)| {
-            *choice != SpritePaletteChoice::AresCustom
-                && matches!(
-                    key.palette_context,
-                    ShpPaletteContext::BulletAnim
-                        | ShpPaletteContext::AnimPalette
-                        | ShpPaletteContext::Harvest
-                )
-        })
-    {
-        return PreparedSpriteAtlas::Abandoned(
-            "literal animation palettes require ANIM.PAL".to_string(),
-        );
-    }
-
-    // What the raster needs for each key, decided here, so its frames can be
-    // drawn without the simulation, Rules or the asset manager.
-    let mut raster = ShpRasterWork {
-        keys: Vec::with_capacity(new_keys.len()),
-        sources: Vec::new(),
-        render_palettes: Vec::new(),
-        // A refresh registers rows in a copy that is installed only with its
-        // sprites, so an abandoned refresh leaves the atlas as it was.
-        rows: previous_atlas
-            .map(|atlas| atlas.palettes.registry())
-            .unwrap_or_default(),
-        harvest_overlay: None,
-        decoded: None,
-        max_rows: max_texture_dimension_2d,
-    };
-    let mut render_palette_rows: HashMap<
-        (SpritePaletteChoice, &str, Option<HouseColorIndex>),
-        usize,
-    > = HashMap::new();
-    let mut prepared_pictures = crate::render::picture_atlas::PreparedPictures::default();
-    let mut picture_unrenderable = Vec::new();
-    // VERA-only, experimental (docs/picture-model-art.md): each picture key's
-    // frame, one the atlas holds or one drawn here, once for every key that
-    // draws it; the key's own house colour, offsets and Z shape are its
-    // entry's. Its frame is chosen from its picture's frame count as
-    // render_shp_frame chooses an SHP's.
-    if let (Some(art), Some(routes)) = (art, picture_routes.as_mut()) {
-        use crate::render::picture_atlas::{HouseColor, PictureFrameId, PictureKey};
-        let mut new_frames: Vec<(PictureFrameId, &PictureSource)> = Vec::new();
-        let mut new_frame_ids = HashSet::new();
-        for (index, key) in new_keys.iter().enumerate() {
-            let Some(source) = picture_of(index) else {
-                continue;
-            };
-            let house = (key_house_remap(key, palette_choices[index])
-                && key.house_color != crate::rules::house_colors::NO_REMAP)
-                .then_some(key.house_color);
-            let infantry = shp_key_is_infantry(key, rules);
-            let frame = crate::render::picture_atlas::picture_file(
-                source,
-                art,
-                asset_manager,
-                theater_name,
-            )
-            .and_then(|file| {
-                let count = routes.frame_count(source)?;
-                Some(PictureFrameId {
-                    file,
-                    size: source.decl.size,
-                    frame: shp_frame_index(key, usize::from(count), infantry)?,
-                    deferred: house.is_some(),
-                })
-            });
-            let Some(frame) = frame else {
-                picture_unrenderable.push(key.clone());
-                continue;
-            };
-            match previous_atlas.and_then(|atlas| atlas.picture_frames.get(&frame)) {
-                Some(None) => {
-                    picture_unrenderable.push(key.clone());
-                    continue;
-                }
-                Some(Some(_)) => {}
-                None => {
-                    if new_frame_ids.insert(frame.clone()) {
-                        new_frames.push((frame.clone(), source));
-                    }
-                }
-            }
-            let kind = key.palette_context.image_kind();
-            let draw_offsets = if kind == ShpImageKind::Projectile
-                || key.palette_context == ShpPaletteContext::Harvest
-            {
-                (0, 0)
-            } else {
-                art_draw_offsets(Some(art), &key.type_id, kind)
-            };
-            prepared_pictures.keys.push(PictureKey {
-                key: key.clone(),
-                frame,
-                draw_offsets,
-                // Retail building bodies and Buildup frames are stored with
-                // the extended format bit, so BUILDNGZ shapes their Z
-                // (`0x00490B90`, `0x0043D290`); a building's pictures keep
-                // that Z shape (docs/picture-model-art.md).
-                extended: shp_key_is_building_body(key, rules),
-                house,
-            });
-        }
-        // The new frames' pictures, decoded side by side, then the frames
-        // drawn side by side.
-        pictures.prefetch(
-            new_frames.iter().map(|(_, source)| *source),
-            art,
-            asset_manager,
-            theater_name,
-        );
-        let drawn = crate::sim::parallel::map(&new_frames, |(frame, source)| {
-            let house = if frame.deferred {
-                HouseColor::Deferred
-            } else {
-                HouseColor::Own
-            };
-            pictures.frame(source, frame.frame, house)
-        });
-        // VERA-only, experimental (docs/zoom-one-pass.md): what streams each
-        // new frame's file at its own resolution, for a camera zoomed in.
-        let mut hd_files = HashSet::new();
-        for (frame, source) in &new_frames {
-            let file = (frame.file.clone(), frame.size);
-            if hd_files.insert(file.clone())
-                && let Some(hd) = pictures.hd_source(source)
-            {
-                prepared_pictures.hd_sources.push((file, hd));
-            }
-        }
-        let mut empty = HashSet::new();
-        for ((id, _), drawn) in new_frames.into_iter().zip(drawn) {
-            match drawn {
-                Some(drawn) => prepared_pictures.frames.push((id, drawn)),
-                None => {
-                    empty.insert(id);
-                }
-            }
-        }
-        prepared_pictures.keys.retain(|key| {
-            let drawn = !empty.contains(&key.frame);
-            if !drawn {
-                picture_unrenderable.push(key.key.clone());
-            }
-            drawn
-        });
-        prepared_pictures.empty = empty.into_iter().collect();
-        if !prepared_pictures.frames.is_empty() {
-            prepared_pictures.ramps = crate::render::picture_atlas::ramp_strip(
-                rules.map_or(&HouseColorRamps::default(), |rules| {
-                    &rules.house_color_ramps
-                }),
-            );
-        }
-    }
-    // The decoded pictures are done with; freeing a map's worth of them takes
-    // a while, so a worker does it.
-    if prepared_pictures.frames.is_empty() {
-        drop(pictures);
-    } else {
-        crate::sim::parallel::drop_on_pool(pictures);
-    }
-    for (index, (key, palette_choice)) in new_keys.into_iter().zip(palette_choices).enumerate() {
-        // VERA-only, experimental (docs/picture-model-art.md): a key whose
-        // art declares Picture= draws from its picture, never from an SHP.
-        if art.is_some() && picture_of(index).is_some() {
-            continue;
-        }
-        let projectile = key.palette_context.is_projectile();
-        let kind = key.palette_context.image_kind();
-        let same_source = raster.keys.last().is_some_and(|last| {
-            last.key.type_id == key.type_id && last.key.palette_context.image_kind() == kind
-        });
-        if !same_source {
-            let file = if projectile {
-                projectile_files
-                    .get(key.type_id.as_str())
-                    .map(|(file, _)| file.as_str())
-            } else {
-                shp_files
-                    .get(&(kind, key.type_id.to_ascii_uppercase()))
-                    .map(String::as_str)
-            };
-            // Object key collection already decoded this exact source for
-            // Infantry admission or Structure/Unit shadow-frame registration.
-            // Reuse it instead of decoding the same file a second time.
-            let mut source = match object_sources.remove(&(kind, key.type_id.to_string())) {
-                Some(decoded) => decoded.map(ShpRasterSource::Decoded),
-                None => find_shp_source(
-                    asset_manager,
-                    &key.type_id,
-                    file,
-                    theater_ext,
-                    theater_name,
-                    rules,
-                    art,
-                    kind,
-                )
-                .map(ShpRasterSource::Found),
-            };
-            if projectile && let Some(source) = &mut source {
-                // BulletDraw468090 has no AnimType/Techno XDrawOffset consumer.
-                source.clear_draw_offsets();
-            }
-            raster.sources.push(source);
-        }
-        let (pal, extra_name): (&Palette, &str) = match palette_choice {
-            SpritePaletteChoice::Anim => (effect_palette.as_ref().unwrap_or(palette), ""),
-            SpritePaletteChoice::Unit => (palette, ""),
-            SpritePaletteChoice::CellIso => (
-                cell_palette.expect("cell-drawer palette was validated before atlas rendering"),
-                "",
-            ),
-            SpritePaletteChoice::Bullet => (
-                bullet_palette.as_ref().expect("bullet palette validated"),
-                "",
-            ),
-            SpritePaletteChoice::ExtraBuilding => {
-                let name = match key.palette_context {
-                    ShpPaletteContext::ExtraScheme(palette) => interner
-                        .expect("custom animation palette was resolved through the interner")
-                        .resolve(palette),
-                    _ => extra_palette_names[key.type_id.to_ascii_uppercase().as_str()],
-                };
-                let palette = extra_palettes[name]
-                    .as_ref()
-                    .expect("chosen only when loaded");
-                (palette, name)
-            }
-            SpritePaletteChoice::AresCustom => {
-                let name = ares_palettes
-                    .file(&key)
-                    .expect("chosen only when registered");
-                let palette = ares_palette_files[name]
-                    .as_ref()
-                    .expect("registered only when loaded");
-                (palette, name)
-            }
-        };
-        let house_remap = key_house_remap(&key, palette_choice);
-        let remap = (house_remap && key.house_color != crate::rules::house_colors::NO_REMAP)
-            .then_some(key.house_color);
-        let palette = *render_palette_rows
-            .entry((palette_choice, extra_name, remap))
-            .or_insert_with(|| {
-                raster
-                    .render_palettes
-                    .push(shp_render_palette(pal, house_remap, &key, rules).into_owned());
-                raster.render_palettes.len() - 1
-            });
-        raster.keys.push(ShpRasterKey {
-            infantry: shp_key_is_infantry(&key, rules),
-            required: cell_drawer_type_ids.contains(&key.type_id.to_ascii_uppercase()),
-            source: raster.sources.len() - 1,
-            palette,
-            key,
-        });
-    }
-
-    // Step 2b: Render the harvest overlay frames once harvesters exist. Uses
-    // anim.pal (effect palette) — no house color remap.
-    let load_harvest_overlay = !previous_atlas.is_some_and(|atlas| atlas.harvest_overlay_loaded)
-        && entities.values().any(|e| e.miner.is_some());
-    if load_harvest_overlay {
-        raster.harvest_overlay = harvest_overlay_source(asset_manager);
-    }
-
-    PreparedSpriteAtlas::Raster(
-        raster,
-        ShpAtlasUpload {
-            started,
-            initial: previous_atlas.is_none(),
-            registered_effects,
-            make_frame_counts,
-            active_anim_frame_counts,
-            object_shp_frame_counts,
-            building_type_bounds,
-            shp_files,
-            projectile_files,
-            new_objects,
-            new_remaps,
-            load_harvest_overlay,
-            pictures: prepared_pictures,
-            picture_unrenderable,
-        },
-    )
-}
-
-/// Whether `key` draws a building's body or its Buildup (`TYPE_MAKE`), the
-/// frames the extended walker shapes with BUILDNGZ.
-fn shp_key_is_building_body(key: &ShpSpriteKey, rules: Option<&RuleSet>) -> bool {
-    let type_id = key.type_id.strip_suffix("_MAKE").unwrap_or(&key.type_id);
-    key.palette_context.image_kind() == ShpImageKind::Object
-        && rules
-            .and_then(|rules| rules.object(type_id))
-            .is_some_and(|object| {
-                object.category == crate::rules::object_type::ObjectCategory::Building
-            })
-}
-
-/// Whether `key`'s frames take its house colour through `palette_choice`.
-/// 0x00627590 builds each scheme with ColorScheme's constructor (0x0068C710),
-/// which writes the colour's ramp over indices 16..31.
-fn key_house_remap(key: &ShpSpriteKey, palette_choice: SpritePaletteChoice) -> bool {
-    match key.palette_context {
-        ShpPaletteContext::Legacy => palette_choice != SpritePaletteChoice::CellIso,
-        _ => matches!(
-            palette_choice,
-            SpritePaletteChoice::Unit | SpritePaletteChoice::ExtraBuilding
-        ),
-    }
 }
 
 /// Prepared draw metadata owns shared physical source files. It borrows no
@@ -4150,6 +3197,10 @@ pub(crate) enum PreparedSpriteAtlas {
 }
 
 impl PreparedSpriteAtlas {
+    pub(crate) fn has_picture_batches(&self) -> bool {
+        matches!(self, Self::Raster(_, upload) if !upload.picture_batches.is_empty())
+    }
+
     /// Draw the frames on this thread and complete a map-load build. An
     /// abandoned build is the load's error.
     pub(crate) fn finish(
@@ -4442,8 +3493,8 @@ pub(crate) struct ShpAtlasUpload {
     /// ([`SpriteAtlas::append_pictures`]), and their keys with nothing to draw.
     pictures: crate::render::picture_atlas::PreparedPictures,
     picture_unrenderable: Vec<ShpSpriteKey>,
+    picture_batches: std::collections::VecDeque<PictureBatch>,
 }
-
 impl ShpAtlasUpload {
     /// Main-thread completion shared by map load and live growth: append the
     /// drawn frames to `atlas`, or pack a new one when there is none, and
@@ -4478,7 +3529,7 @@ impl ShpAtlasUpload {
     ) -> bool {
         let mut upload = self;
         let pictures = upload.take_pictures();
-        let added = rendered.len() + pictures.keys.len();
+        let previous_count = atlas.as_ref().map_or(0, SpriteAtlas::sprite_count);
         let atlas = match atlas {
             Some(atlas) => {
                 atlas.append_sprites(device, queue, batch, rendered, rows);
@@ -4492,8 +3543,14 @@ impl ShpAtlasUpload {
             }
             None => atlas.insert(pack_sprites(device, queue, batch, rendered, rows)),
         };
+        let mut buffered = BufferedPictureFrames::default();
+        while let Some(group) = upload.picture_batches.pop_front() {
+            let mut drawn = group.draw();
+            buffered.coalesce(&mut drawn, upload.picture_batches.is_empty());
+            atlas.append_pictures(device, queue, batch, drawn);
+        }
         atlas.append_pictures(device, queue, batch, pictures);
-        upload.publish(atlas, added, unrenderable);
+        upload.publish(atlas, previous_count, unrenderable);
         true
     }
 
@@ -4518,7 +3575,12 @@ impl ShpAtlasUpload {
 
     /// Publish only a complete incoming atlas; synchronous growth and loading
     /// jobs share all coverage, source identities and failure bookkeeping.
-    fn publish(self, atlas: &mut SpriteAtlas, added: usize, unrenderable: Vec<ShpSpriteKey>) {
+    fn publish(
+        self,
+        atlas: &mut SpriteAtlas,
+        previous_count: usize,
+        unrenderable: Vec<ShpSpriteKey>,
+    ) {
         let Self {
             started,
             initial,
@@ -4533,10 +3595,20 @@ impl ShpAtlasUpload {
             new_remaps,
             load_harvest_overlay,
             pictures: _,
+            picture_batches: _,
             picture_unrenderable,
         } = self;
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         if initial {
             atlas.effects = registered_effects;
+        }
+        // Browser build: a growth registers the AnimTypes the world met
+        // first (`sprite_atlas_demand`).
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        if initial {
+            atlas.effects = registered_effects;
+        } else {
+            atlas.effects.absorb(registered_effects);
         }
         atlas.unrenderable.extend(unrenderable);
         atlas.unrenderable.extend(picture_unrenderable);
@@ -4557,12 +3629,19 @@ impl ShpAtlasUpload {
         atlas.harvest_overlay_loaded |= load_harvest_overlay;
         log::info!(
             "SHP sprite atlas: {} sprites added in {:.1} ms; {} sprites on {} pages, {} unrenderable keys",
-            added,
+            atlas.sprite_count().saturating_sub(previous_count),
             started.elapsed().as_secs_f64() * 1000.0,
             atlas.sprite_count(),
             atlas.page_count(),
             atlas.unrenderable.len(),
         );
+        // The match-start memory peak is what the low-memory killer sees
+        // (docs/en/android.md, "Memory at match start"): the log carries it.
+        #[cfg(target_os = "android")]
+        if initial {
+            crate::util::android_memory::release_free_memory();
+            crate::util::android_memory::log_resident("the sprite atlas build");
+        }
     }
 }
 
@@ -4571,7 +3650,7 @@ impl ShpAtlasUpload {
 /// SHPStruct::GetFrameBounds69E7E0 reads signed header rectangles; center
 /// only by the main canvas.
 /// Shared ordered union retains the native strict-maximum-edge +1 behavior.
-fn building_type_render_bounds(
+pub(crate) fn building_type_render_bounds(
     main: Option<&[u8]>,
     buildup: Option<&[u8]>,
     bib: Option<&[u8]>,
@@ -4827,34 +3906,6 @@ fn art_draw_offsets(art: Option<&ArtRegistry>, type_id: &str, kind: ShpImageKind
     }
 }
 
-/// Load and render a single SHP sprite, with the RGBA its indices resolve to.
-#[cfg(test)]
-fn render_shp_sprite(
-    asset_manager: &AssetManager,
-    palette: &Palette,
-    house_remap: bool,
-    key: &ShpSpriteKey,
-    theater_ext: &str,
-    theater_name: &str,
-    rules: Option<&RuleSet>,
-    art: Option<&ArtRegistry>,
-) -> Option<(RenderedShpSprite, Vec<u8>)> {
-    let source = load_shp_source(
-        asset_manager,
-        &key.type_id,
-        None,
-        theater_ext,
-        theater_name,
-        rules,
-        art,
-        key.palette_context.image_kind(),
-    )?;
-    let mut palettes = ShpPalettes::default();
-    let sprite = render_shp_key(&source, palette, house_remap, key, rules, &mut palettes)?;
-    let rgba = palettes.rgba(&sprite);
-    Some((sprite, rgba))
-}
-
 /// [`render_shp_frame`] through the palette and Infantry choices key
 /// collection makes for `key`.
 #[cfg(test)]
@@ -5049,7 +4100,7 @@ fn register_custom_harvest_frames(
     mut pictures: Option<&mut PictureRoutes<'_>>,
 ) {
     for anim in rules.harvest_overlay_anim_types() {
-        // VERA-only, experimental (docs/picture-model-art.md): a declared
+        // VERA-only, experimental (docs/en/picture-model-art.md): a declared
         // picture's frames; its SHP is never opened.
         let count = match pictures
             .as_deref_mut()
@@ -5430,12 +4481,12 @@ fn upload_shelves(
     for (origin, size, bytes) in ShpUploadBands::new(sprites, placed, indices.width(), band_bytes) {
         atlas_growth::write_texels(queue, indices, origin, size, 1, &bytes);
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        queue.submit(std::iter::empty());
+        let _ = queue.submit(std::iter::empty());
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let submission_index = queue.submit(std::iter::empty());
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         if let Err(error) = device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission_index),
+            submission_index: submission_index.into(),
             timeout: Some(PACK_BAND_TIMEOUT),
         }) {
             log::warn!("Sprite atlas upload could not wait for the GPU: {error}");

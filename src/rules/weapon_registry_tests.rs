@@ -110,6 +110,7 @@ fn weapon_registry_retains_original_damage_and_warhead_controls_through_save_and
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_campaign_weapon_ordinals_and_fields_match_original_process_arrays() {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
     use crate::rules::retail_ini_fixture::{retail_assets, retail_rules_owner};

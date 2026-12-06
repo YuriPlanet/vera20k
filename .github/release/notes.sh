@@ -48,8 +48,9 @@ if [ -n "$base" ]; then
     if [ -z "$title" ]; then
       title="$(git log -1 --format=%s "$sha")"
     fi
+    # Capitalize ASCII initials and preserve UTF-8 bytes, including on macOS awk.
     changes+=("$(sed -E 's/^[a-z]+(\([^)]*\))?!?: //; s/ \(#[0-9]+\)$//' <<< "$title" \
-      | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }')")
+      | LC_ALL=C awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }')")
   done < <(git rev-list --first-parent "$base..$COMMIT")
 fi
 
@@ -77,6 +78,6 @@ You need your own copy of Yuri's Revenge.
 - **Linux:** make the `.AppImage` executable and start it.
 EOF
   echo
-  echo "Free software under the [GNU GPL version 3]($repo_url/blob/$COMMIT/LICENSE-GPL)."
+  echo "Source code is free software under the [GNU GPL version 3]($repo_url/blob/$COMMIT/LICENSE-GPL) (see [LEGAL.md]($repo_url/blob/$COMMIT/LEGAL.md))."
 } > "$out"
 cat "$out"

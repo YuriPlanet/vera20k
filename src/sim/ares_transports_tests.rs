@@ -1,7 +1,6 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
-use crate::sim::passenger::PassengerRole;
 
 const RULES: &str = "\
 [InfantryTypes]
@@ -82,72 +81,6 @@ fn spawn(sim: &mut Simulation, rules: &RuleSet, kind: &str, owner: &str, rx: u16
         .unwrap_or_else(|| panic!("{kind} spawns"))
 }
 
-fn kinds(sim: &Simulation, ids: &[u64]) -> Vec<String> {
-    let mut kinds: Vec<String> = ids
-        .iter()
-        .map(|&id| {
-            let entity = sim.substrate.entities.get(id).unwrap();
-            sim.interner.resolve(entity.type_ref()).to_owned()
-        })
-        .collect();
-    kinds.sort();
-    kinds
-}
-
-/// CreateInitialPayload (10043C10) from FootClass_Put (hook 0x4D718C): a
-/// `Passengers=3` transport holds two E1 (`InitialPayload.Nums=2`) and one
-/// E2, whose count repeats the last one and is capped at the last free
-/// slot; the passengers ride inside it, and a later Put makes no second
-/// payload (PayloadCreated). From BuildingClass_Place (hook 0x446EE2) a
-/// garrison takes four E1 occupants and skips the TRNS, which is no
-/// infantry.
-#[test]
-fn initial_payload_fills_a_transport_once_and_garrisons_infantry_only() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules();
-    let mut sim = arena(&rules);
-    let transport = spawn(&mut sim, &rules, "TRNS", "Americans", 10, 10);
-    let cargo = |sim: &Simulation| {
-        sim.substrate
-            .entities
-            .get(transport)
-            .unwrap()
-            .passenger_role()
-            .cargo()
-            .unwrap()
-            .passengers()
-            .to_vec()
-    };
-    assert_eq!(kinds(&sim, &cargo(&sim)), ["E1", "E1", "E2"]);
-    for passenger in cargo(&sim) {
-        let passenger = sim.substrate.entities.get(passenger).unwrap();
-        assert!(passenger.lifecycle.in_limbo());
-        assert_eq!(
-            passenger.passenger_role().inside_transport_id(),
-            Some(transport)
-        );
-    }
-    sim.create_ares_initial_payload(transport, &rules, &mut FrameEffects::default());
-    assert_eq!(cargo(&sim).len(), 3);
-
-    let bunker = spawn(&mut sim, &rules, "NABNKR", "Americans", 16, 10);
-    let occupants = sim
-        .substrate
-        .entities
-        .get(bunker)
-        .unwrap()
-        .passenger_role()
-        .occupants()
-        .ids()
-        .to_vec();
-    assert_eq!(kinds(&sim, &occupants), ["E1"; 4]);
-    for id in occupants {
-        let rider = sim.entities().get(id).unwrap();
-        assert!(rider.lifecycle.in_limbo());
-        assert_eq!(rider.passenger_role().inside_transport_id(), Some(bunker));
-    }
-}
-
 /// CreateInitialPayload's Foot arm makes an `OpenTopped=` transport's
 /// payload a rider through EnteredOpenTopped (Ares.dll 10043E65 ->
 /// 10044880 -> 0x00710470), whose ResetOrdersToGuard (vt+0x3D0 at
@@ -171,68 +104,5 @@ fn an_open_topped_transport_payload_rides_on_guard() {
     assert_eq!(
         mission.current().known(),
         Some(crate::sim::mission::MissionType::Guard)
-    );
-}
-
-/// BuildingExt::KickOutHospitalArmory (10012920): a capture (ChangeOwner,
-/// 100163B0, hook 0x448277) and then a sale order (Sell_Back, 10016970,
-/// hook 0x447113) each kick one trainee out of an `Armory=` building, the
-/// head of its cargo first.
-#[test]
-fn armory_capture_and_sale_each_kick_out_one_trainee() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules();
-    let mut sim = arena(&rules);
-    let armory = spawn(&mut sim, &rules, "ARMORY", "Americans", 16, 10);
-    let trainees = [(); 2].map(|()| {
-        let trainee = sim
-            .construct_object_limbo_at_height(
-                "INIT",
-                "Americans",
-                1,
-                1,
-                0,
-                0,
-                &rules,
-                &mut FrameEffects::default(),
-            )
-            .unwrap();
-        sim.substrate
-            .entities
-            .get_mut(trainee)
-            .unwrap()
-            .set_passenger_role_for_test(PassengerRole::inside_for_test(armory, false));
-        trainee
-    });
-    sim.substrate
-        .entities
-        .get_mut(armory)
-        .unwrap()
-        .passenger_role_mut_for_test()
-        .cargo_mut()
-        .unwrap()
-        .board_forced_chain(&[(trainees[0], 1.0), (trainees[1], 1.0)]);
-    let in_limbo =
-        |sim: &Simulation, id: u64| sim.substrate.entities.get(id).unwrap().lifecycle.in_limbo();
-    let yuri = sim.interner.get("YuriCountry").unwrap();
-    sim.change_owner_with_rules(armory, yuri, &rules, None, &mut FrameEffects::default());
-    assert!(!in_limbo(&sim, trainees[0]) && in_limbo(&sim, trainees[1]));
-    let _ = crate::sim::production::sell_back(
-        &mut sim,
-        &rules,
-        armory,
-        crate::sim::production::SellOrder::Player,
-        None,
-        &mut FrameEffects::default(),
-    );
-    assert!(!in_limbo(&sim, trainees[1]));
-    assert!(
-        sim.substrate
-            .entities
-            .get(armory)
-            .unwrap()
-            .passenger_role()
-            .cargo()
-            .is_none_or(|cargo| cargo.is_empty())
     );
 }

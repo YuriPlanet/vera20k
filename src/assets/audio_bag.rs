@@ -104,6 +104,25 @@ pub struct BagAudio {
     pub channels: u16,
 }
 
+/// One `.bag` file an index reads its samples from: held whole, as the
+/// desktop's memory map or loose snapshot of it is already in memory.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+type BagFile = Vec<u8>;
+/// The browser build's: where the bag lies, its samples read one at a time
+/// when decoded (`decode_index_clip`, whose clip cache keeps them decoded),
+/// so the bag (100 MiB and more in the retail archives) is never kept whole
+/// in wasm memory, which never shrinks.
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+type BagFile = crate::assets::mix_archive::Reread;
+
+/// The raw bytes of one sample, as [`AudioIndex::get`] gives them: borrowed
+/// from the bag here.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub type SampleBytes<'a> = &'a [u8];
+/// The browser build's: read from the bag for this caller alone.
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub type SampleBytes<'a> = crate::assets::mix_archive::SharedBytes;
+
 /// Parsed audio.idx index with the .bag data, providing name-based lookup.
 pub struct AudioIndex {
     /// See [`Self::id`].
@@ -111,7 +130,7 @@ pub struct AudioIndex {
     /// Entries sorted by name (uppercase) for binary search.
     entries: Vec<AudioBagEntry>,
     /// Backing files, retained independently: offsets stay relative to their BAG.
-    bag_data: Vec<Vec<u8>>,
+    bag_data: Vec<BagFile>,
     /// Parallel to entries; constructed by parsing or the sole merge owner below.
     entry_bags: Vec<usize>,
     layout: IndexLayout,
@@ -128,16 +147,33 @@ impl AudioIndex {
     ///
     /// Returns `None` if the idx is malformed or has an unsupported version.
     pub fn from_idx_bag(idx_data: &[u8], bag_data: Vec<u8>) -> Option<Self> {
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let bag_data = BagFile::from(std::sync::Arc::<[u8]>::from(bag_data));
         Self::parse(idx_data, bag_data, IndexLayout::Stock)
     }
 
     /// Installed Ares AudioBag::Open1005AA00, selected by Audio_Load4011C0.
     /// See tools/rules_oracle/ares_audio_bags.md and its executed controls.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) fn from_ares_idx_bag(idx_data: &[u8], bag_data: Vec<u8>) -> Option<Self> {
         Self::parse(idx_data, bag_data, IndexLayout::Ares)
     }
 
-    fn parse(idx_data: &[u8], bag_data: Vec<u8>, layout: IndexLayout) -> Option<Self> {
+    /// The browser build's [`Self::from_idx_bag`]: the bag read where it
+    /// lies, a sample at a time, never held whole.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn from_idx_reread(idx_data: &[u8], bag: BagFile) -> Option<Self> {
+        Self::parse(idx_data, bag, IndexLayout::Stock)
+    }
+
+    /// The browser build's Ares pair (`from_ares_idx_bag` on the desktop),
+    /// its bag read as [`Self::from_idx_reread`]'s is.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn from_ares_idx_reread(idx_data: &[u8], bag: BagFile) -> Option<Self> {
+        Self::parse(idx_data, bag, IndexLayout::Ares)
+    }
+
+    fn parse(idx_data: &[u8], bag_data: BagFile, layout: IndexLayout) -> Option<Self> {
         let (Some(first_word), Some(version), Some(entry_count), Some(table)) = (
             read_u32_le(idx_data, 0),
             read_u32_le(idx_data, 4),
@@ -242,7 +278,7 @@ impl AudioIndex {
     /// Stock lookup retains its `.aud` extension conveniences; an Ares catalog
     /// uses the installed original exact case-insensitive FindSampleIndex.
     /// Returns the entry metadata and a slice of the raw audio data from the .bag.
-    pub fn get(&self, name: &str) -> Option<(&AudioBagEntry, &[u8])> {
+    pub fn get(&self, name: &str) -> Option<(&AudioBagEntry, SampleBytes<'_>)> {
         // Ares keeps original FindSampleIndex4015C0; no extension aliases.
         if matches!(self.layout, IndexLayout::Ares) {
             return self.get_exact(name);
@@ -280,7 +316,7 @@ impl AudioIndex {
     }
 
     /// Exact binary search by uppercase name.
-    fn get_exact(&self, name: &str) -> Option<(&AudioBagEntry, &[u8])> {
+    fn get_exact(&self, name: &str) -> Option<(&AudioBagEntry, SampleBytes<'_>)> {
         let idx = self.find_sample_index(name)?;
         let entry = &self.entries[idx];
         let start = entry.offset as usize;
@@ -296,7 +332,15 @@ impl AudioIndex {
             );
             return None;
         }
-        Some((entry, &bag[start..end]))
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            Some((entry, &bag[start..end]))
+        }
+        // The same bounds as above; a failed read is a missing sample.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        {
+            Some((entry, bag.read_range(start, entry.size as usize)?))
+        }
     }
 
     /// A number no other index in the process has, starting at 1. A cache of

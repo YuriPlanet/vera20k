@@ -5,9 +5,14 @@
 //! ## Dependency rules
 //! - Reads the map-owned CellClass lookup and world-owned cell membership.
 
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::cell_rect::{CellRef, get_cellclass_fallback};
+use crate::sim::entity_store::EntityStore;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::occupancy::OccupancyGrid;
+#[cfg(all(test, tests_sim_superweapon))]
 use crate::sim::world::Simulation;
+use crate::sim::world::effective_shared_cell_dummy;
 
 /// Runtime-initialized table at 0x00B0C038..0x00B0C05C. Native initializer
 /// 0x006CAE00..0x006CAEBF; SuperClass::Launch adds each component as a word at
@@ -36,11 +41,12 @@ pub(super) fn native_cells_3x3(rx: u16, ry: u16) -> impl Iterator<Item = (i16, i
 /// aliases, allocation and dummy stamping; requested coordinates are not keys.
 /// The shared dummy has no represented object-list members in the Rust substrate.
 pub(crate) fn selected_cell_list(
-    sim: &Simulation,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
     x: i16,
     y: i16,
 ) -> Option<((u16, u16), MovementLayer)> {
-    match get_cellclass_fallback(sim.resolved_terrain.as_ref(), i32::from(x), i32::from(y)) {
+    match get_cellclass_fallback(terrain, i32::from(x), i32::from(y)) {
         CellRef::Real(cell) => Some((
             (cell.rx, cell.ry),
             if cell.bridge_facts.raw_flags & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL != 0 {
@@ -50,8 +56,8 @@ pub(crate) fn selected_cell_list(
             },
         )),
         CellRef::Dummy { .. } => {
-            if sim.resolved_terrain.is_none() {
-                sim.effective_shared_cell_dummy()
+            if terrain.is_none() {
+                effective_shared_cell_dummy(terrain, shared_cell_dummy)
                     .stamp_coord(i32::from(x), i32::from(y));
             }
             None
@@ -66,22 +72,30 @@ pub(crate) fn selected_cell_list(
 /// `0x006CCEA7`, `0x006CC409`, `0x006CC53A`, `0x006CD832` and `0x006CD0BD`;
 /// the Chrono Warp's destinations by coordinate through `0x00565730` at
 /// `0x006CCA31` and `0x006CCC13`).
-pub(super) fn cell_has_bridge_flag(sim: &Simulation, x: i16, y: i16) -> bool {
-    get_cellclass_fallback(sim.resolved_terrain.as_ref(), i32::from(x), i32::from(y))
-        .bridge_flags_0x1180()
+pub(super) fn cell_has_bridge_flag(
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    x: i16,
+    y: i16,
+) -> bool {
+    get_cellclass_fallback(terrain, i32::from(x), i32::from(y)).bridge_flags_0x1180()
         & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL
         != 0
 }
 
 /// Launch's structural-bridge adjustment, using the passed Z for the stock
 /// fallback. A fixed deck is a world Z, including for relocated ground Feet.
-pub(super) fn bridge_adjusted_z(sim: &Simulation, x: i16, y: i16, z: i32) -> i32 {
+pub(super) fn bridge_adjusted_z(
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    x: i16,
+    y: i16,
+    z: i32,
+) -> i32 {
     use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
     use crate::map::resolved_terrain::NativeCellQuery;
     use crate::sim::movement::ground_pose::deck_surface_z;
 
-    let Some(terrain) = sim.resolved_terrain.as_ref() else {
-        return if cell_has_bridge_flag(sim, x, y) {
+    let Some(terrain) = resolved_terrain else {
+        return if cell_has_bridge_flag(resolved_terrain, x, y) {
             z.wrapping_add(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS)
         } else {
             z
@@ -102,23 +116,21 @@ pub(super) fn bridge_adjusted_z(sim: &Simulation, x: i16, y: i16, z: i32) -> i32
 /// Native IC reads Object+0x30 after the call (0x006CD025); RemoveContent clears
 /// it (0x0047EAF0), while PutContent may populate it from a different list.
 pub(super) fn live_successor(
-    sim: &Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
     current: u64,
     visited_cell: (u16, u16),
     visited_layer: MovementLayer,
 ) -> Option<u64> {
-    if let Some(cell) = sim.substrate.occupancy.get(visited_cell.0, visited_cell.1)
+    if let Some(cell) = occupancy.get(visited_cell.0, visited_cell.1)
         && cell
             .iter_layer(visited_layer)
             .any(|member| member.entity_id == current)
     {
         return cell.next_on_layer(visited_layer, current);
     }
-    let object = sim.substrate.entities.get(current)?;
-    let cell = sim
-        .substrate
-        .occupancy
-        .get(object.position.rx(), object.position.ry())?;
+    let object = entities.get(current)?;
+    let cell = occupancy.get(object.position.rx(), object.position.ry())?;
     // PUT may retain a Cell list even though the current virtual layer query
     // differs. Read the actual replacement list, not a fresh +78 projection.
     let layer = cell
@@ -146,10 +158,25 @@ mod tests {
                 vec![crate::map::resolved_terrain::test_flat_cell(0, 0)],
             ),
         );
-        assert!(!cell_has_bridge_flag(&sim, 5, 5));
-        sim.effective_shared_cell_dummy()
-            .test_set_retained_bridge_flags(crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL);
-        assert!(cell_has_bridge_flag(&sim, 5, 5));
-        assert!(!cell_has_bridge_flag(&sim, 0, 0));
+        assert!(!cell_has_bridge_flag(
+            sim.map.resolved_terrain.as_ref(),
+            5,
+            5
+        ));
+        crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        )
+        .test_set_retained_bridge_flags(crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL);
+        assert!(cell_has_bridge_flag(
+            sim.map.resolved_terrain.as_ref(),
+            5,
+            5
+        ));
+        assert!(!cell_has_bridge_flag(
+            sim.map.resolved_terrain.as_ref(),
+            0,
+            0
+        ));
     }
 }

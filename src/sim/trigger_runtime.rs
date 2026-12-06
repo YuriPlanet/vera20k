@@ -23,6 +23,7 @@ use crate::sim::timer::CdTimer;
 use crate::sim::world::FrameEffects;
 #[cfg(test)]
 use crate::sim::world::SimSoundEvent;
+#[cfg(all(test, tests_sim_trigger))]
 use crate::sim::world::Simulation;
 use crate::util::state_hasher::hash_indices;
 
@@ -115,8 +116,7 @@ pub enum TriggerEffect {
         index: i32,
         pause_simulation: bool,
     },
-    /// Execute10's5BF260 full-screen movie. The app's existing movie owner
-    /// suspends its scenario visit and resumes that same session afterwards.
+    /// Full-screen movie in the running scenario, resolved and serviced by the client.
     FullscreenMovie {
         index: i32,
     },
@@ -174,7 +174,7 @@ enum DefinitionReference {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-struct RuntimeAction {
+pub(crate) struct RuntimeAction {
     entry: ActionEntry,
     reference: Option<DefinitionReference>,
     /// Original Read6DD5B0 materializes +90 once, including Vox753250.
@@ -342,12 +342,50 @@ pub(crate) use module_triggers::{
     ModuleTriggers, TriggerScope,
 };
 
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::world::house_by_country_index;
+pub(crate) use actions::talk_bubble_set_object_and_frame;
+pub(crate) use ares::KillDriverPasses;
+pub(crate) use ares::raise_ares_super_event;
 #[cfg(test)]
 use definitions::event_classification;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use dispatch::cell_trigger_tag_for_test;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use dispatch::clear_tag_dispatch_trace_for_test;
+pub(crate) use dispatch::dispatch_airborne_cell_tag_event;
+pub(crate) use dispatch::global_variables;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use dispatch::tag_dispatch_trace_for_test;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use dispatch::trigger_local_is_set_for_test;
+pub(crate) use lifecycle::attach_object_trigger_tag;
+pub(crate) use lifecycle::attach_team_trigger_tag;
+pub(crate) use lifecycle::classify_map_triggers;
+pub(crate) use lifecycle::delete_live_tag;
+#[cfg(test)]
+pub(crate) use lifecycle::inherit_local_variables_for_fresh_load;
+pub(crate) use lifecycle::initialize_trigger_definitions;
+pub(crate) use lifecycle::install_authored_cell_trigger_tags;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use lifecycle::install_team_ai_registry;
+pub(crate) use lifecycle::object_has_trigger_tag;
+#[cfg(test)]
+pub(crate) use lifecycle::retain_local_variables_for_fresh_load;
+pub(crate) use lifecycle::trigger_definitions_prepared;
+pub(crate) use lifecycle::trigger_difficulty;
+pub(crate) use lifecycle::validate_restored_trigger_runtime;
+pub(crate) use module_events::module_stock_event_holds;
 #[cfg(any(test, feature = "dev-overlays"))]
 use trace::TriggerTrace;
 #[cfg(any(test, feature = "dev-overlays"))]
+pub(crate) use trace::trace_placement_refused;
+#[cfg(any(test, feature = "dev-overlays"))]
 pub use trace::{TraceTag, TriggerSpringRecord, TriggerTraceEvent};
+pub(crate) use untriggered::stock_definition;
+pub(crate) use untriggered::stock_team_type_name;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 struct LiveTrigger {
@@ -434,6 +472,8 @@ pub struct TriggerRuntime {
     spring_depth: usize,
     #[serde(skip)]
     spring_actions_left: usize,
+    #[serde(skip)]
+    movie: dispatch::MovieDispatch,
     #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
     fixture_difficulty: Option<i32>,
@@ -653,6 +693,16 @@ impl TriggerRuntime {
         self.module.listens(kind) || self.forwards_to_clients(kind)
     }
 
+    /// Whether object event `kind` raised on `subject` reaches anything: the
+    /// object's attached Tag, or a module or client listening for `kind`
+    /// (the two receivers of `Simulation::dispatch_object_tag_event`).
+    #[inline]
+    pub(crate) fn object_event_listened(&self, subject: u64, kind: i32) -> bool {
+        self.attachments
+            .contains_key(&TagAttachment::Object(subject))
+            || self.module_listens(kind)
+    }
+
     /// Whether an event of `kind` goes to the client outbox.
     #[inline]
     pub(crate) fn forwards_to_clients(&self, kind: i32) -> bool {
@@ -712,7 +762,8 @@ impl TriggerRuntime {
         &self,
         condition: &EventCondition,
         current_frame: u32,
-        simulation: &Simulation,
+        entities: &EntityStore,
+        interner: &StringInterner,
         rules: &crate::rules::ruleset::RuleSet,
     ) -> bool {
         match condition.kind {
@@ -752,11 +803,11 @@ impl TriggerRuntime {
                 else {
                     return false;
                 };
-                let count = count_techtype(simulation, object);
+                let count = count_techtype(entities, interner, object);
                 if condition.kind == EVENT_TECHTYPE_EXISTS {
                     // 71EA19 checks the signed threshold inside the scan:
                     // zero/negative still requires a nonempty Techno vector.
-                    !simulation.entities().is_empty() && count as i64 >= i64::from(condition.value)
+                    !entities.is_empty() && count as i64 >= i64::from(condition.value)
                 } else {
                     count == 0
                 }
@@ -769,8 +820,8 @@ impl TriggerRuntime {
 /// Caller-owned parameters to native Tag6E53A0 / Register7264C0. `actor`
 /// supplies Entered's actual House; `source` is the live source Techno passed
 /// by Object5F5390, not a copied damage-source House.
-#[derive(Clone, Copy, Default)]
-struct TagEventInput {
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(crate) struct TagEventInput {
     kind: i32,
     actor: Option<u64>,
     source: Option<u64>,
@@ -778,6 +829,61 @@ struct TagEventInput {
     force: bool,
     /// A non-Techno object Ares passes in the Techno source slot.
     ares_source: Option<AresEventSource>,
+}
+
+/// A Tag raise a callee makes as its last act, which the world caller makes
+/// when its call returns ([`crate::sim::world::CallFollowUp::Tag`]).
+/// gamemd raises it before the callee returns, so the rest of any caller
+/// between the two runs first (the notes' sim-scale deviation); the raise
+/// then runs as a direct one: Register, Spring and the actions, nested
+/// in it as they are natively ([`Simulation::raise_tag_note`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TagNote {
+    /// Tag6E53A0 on the object's attached Tag, then the modules' raise
+    /// ([`Simulation::dispatch_object_tag_event`]).
+    Object { subject: u64, input: TagEventInput },
+    /// Tag6E53A0 on the Tag the callee found: a cell's.
+    Live { tag: usize, input: TagEventInput },
+    /// NotifyUnderAttack's House Tag walk
+    /// ([`Simulation::raise_house_attacked_tags`]).
+    HouseAttacked(crate::sim::intern::InternedId),
+    /// Ares' RaiseOwnerTagEvent on the owner's House Tags, then the modules'
+    /// ([`raise_ares_super_event`]).
+    AresSuper {
+        owner: crate::sim::intern::InternedId,
+        kind: i32,
+        source: AresEventSource,
+    },
+}
+
+impl TagNote {
+    /// `kind` on `subject`'s attached Tag, with the actor and source
+    /// [`Simulation::dispatch_object_tag_event`] takes.
+    pub(crate) fn object(subject: u64, kind: i32, actor: Option<u64>, source: Option<u64>) -> Self {
+        Self::Object {
+            subject,
+            input: TagEventInput {
+                kind,
+                actor,
+                source,
+                ..Default::default()
+            },
+        }
+    }
+
+    /// An Ares event on `subject`'s attached Tag whose source is not a
+    /// Techno ([`Simulation::dispatch_object_ares_event`]).
+    pub(crate) fn ares(subject: u64, kind: i32, source: Option<AresEventSource>) -> Self {
+        Self::Object {
+            subject,
+            input: TagEventInput {
+                kind,
+                actor: Some(subject),
+                ares_source: source,
+                ..Default::default()
+            },
+        }
+    }
 }
 
 /// What Ares 3.0 passes as RaiseEvent's `TechnoClass*` source when it is not
@@ -809,7 +915,7 @@ pub(crate) enum TeamTagOrder {
 /// actor and packed Cell alongside the live Trigger. Direct TAction controls
 /// may deliberately supply no live instance.
 #[derive(Clone, Copy)]
-struct TriggerActionContext {
+pub(crate) struct TriggerActionContext {
     live_index: Option<usize>,
     incoming_house: Option<crate::sim::intern::InternedId>,
     input: TagEventInput,
@@ -1011,12 +1117,13 @@ fn validate_live_registry<T>(
 /// 0x00502D30`, whose global House-array scan returns the first matching
 /// registration.
 fn resolve_trigger_house(
-    sim: &Simulation,
+    interner: &StringInterner,
+    houses: &Houses,
     trigger_owner: Option<&str>,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> Option<crate::sim::intern::InternedId> {
     let trigger_house_type = rules.trigger_house_type_index(trigger_owner?)?;
-    sim.house_by_country_index(trigger_house_type, rules)
+    house_by_country_index(interner, houses, trigger_house_type, rules)
 }
 
 fn parse_visible_map_area(fields: &[String]) -> Option<[i32; 4]> {
@@ -1028,16 +1135,19 @@ fn parse_visible_map_area(fields: &[String]) -> Option<[i32; 4]> {
     Some([atoi(2)?, atoi(3)?, atoi(4)?, atoi(5)?])
 }
 
-fn count_techtype(sim: &Simulation, object: &crate::rules::object_type::ObjectType) -> usize {
+fn count_techtype(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    object: &crate::rules::object_type::ObjectType,
+) -> usize {
     // HasOccurred71EA03/71EAC0 walks all stored Technos, including Limbo
     // and Health0, comparing virtual84's concrete type pointer. Category
     // plus interned ID preserves that identity for representable types.
-    let Some(type_id) = sim.interner.get(&object.id) else {
+    let Some(type_id) = interner.get(&object.id) else {
         return 0;
     };
     let category = crate::map::entities::EntityCategory::from(object.category);
-    sim.substrate
-        .entities
+    entities
         .values()
         .filter(|e| e.category() == category && e.type_ref() == type_id)
         .count()

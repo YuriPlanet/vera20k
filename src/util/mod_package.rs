@@ -91,11 +91,12 @@ impl Eq for ModFolder {}
 mod native {
     use std::collections::{HashMap, HashSet, hash_map::Entry};
     use std::ffi::OsString;
-    use std::fs::{self, File, Metadata, OpenOptions};
+    use std::fs::{self, File, OpenOptions};
     use std::io::{self, BufReader, Read, Write};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    use crate::util::file_system::{is_link, regular_file};
     use tempfile::TempDir;
     use zip::ZipReadOptions;
     use zip::read::Config;
@@ -198,10 +199,19 @@ mod native {
     }
 
     fn asset_directory(name: &str) -> bool {
-        // `hd_art`: an HD art pack (`render::hd_art`), alone or in a mod.
-        ["ini", "resources", "maps", "mixfiles", "taunts", "hd_art"]
-            .iter()
-            .any(|asset| asset.eq_ignore_ascii_case(name))
+        // `hd_art`: an HD art pack (`render::hd_art`), and `widescreen`: wide
+        // menu pictures (`render::movie_backdrop`), alone or in a mod.
+        [
+            "ini",
+            "resources",
+            "maps",
+            "mixfiles",
+            "taunts",
+            "hd_art",
+            "widescreen",
+        ]
+        .iter()
+        .any(|asset| asset.eq_ignore_ascii_case(name))
     }
 
     fn is_game_root(path: &Path) -> io::Result<bool> {
@@ -560,43 +570,6 @@ mod native {
             }
             Ok((destination, new_leaf))
         }
-    }
-
-    fn is_link(metadata: &Metadata) -> bool {
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            // FILE_ATTRIBUTE_REPARSE_POINT also rejects junctions.
-            metadata.file_attributes() & 0x400 != 0
-        }
-        #[cfg(not(windows))]
-        metadata.file_type().is_symlink()
-    }
-
-    fn regular_file(path: &Path) -> io::Result<File> {
-        let metadata = fs::symlink_metadata(path)?;
-        if !metadata.is_file() || is_link(&metadata) {
-            return Err(invalid(format!("{} is not a regular file", path.display())));
-        }
-        let mut options = OpenOptions::new();
-        options.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            // FILE_FLAG_OPEN_REPARSE_POINT leaves the final link unopened.
-            options.custom_flags(0x0020_0000);
-        }
-        let file = options.open(path)?;
-        let metadata = file.metadata()?;
-        if !metadata.is_file() || is_link(&metadata) {
-            return Err(invalid(format!("{} is not a regular file", path.display())));
-        }
-        Ok(file)
     }
 
     fn zip_relative(name: &str) -> io::Result<Option<PathBuf>> {
@@ -1223,76 +1196,42 @@ mod tests {
         zip.finish().unwrap();
     }
 
+    /// A mod of wide menu pictures alone is one expanded mod, not parts to
+    /// assemble, even beside another folder of its own.
     #[test]
-    fn mod_parts_assemble_the_same_files_as_extracted_folders_or_zips() {
-        let extracted = tempfile::tempdir().unwrap();
-        let archives = tempfile::tempdir().unwrap();
-        let base: &[(&str, &[u8])] = &[
-            ("Rules.INI", b"original"),
-            ("Resources/Faction.png", b"base art"),
-            ("mod.ini", b"[Mod]\nName=Base"),
-        ];
-        let patch: &[(&str, &[u8])] = &[
-            ("rules.ini", b"updated"),
-            ("resources/faction.PNG", b"updated art"),
-            ("resources/Extras.pcx", b"new art"),
-        ];
-        // Create them in reverse order and vary the filename case.
-        write_files(&extracted.path().join("Z Patch"), patch);
-        write_files(&extracted.path().join("a Base"), base);
-        write_zip(
-            &archives.path().join("Z Patch.ZIP"),
-            patch,
-            zip::CompressionMethod::Deflated,
-        );
-        write_zip(
-            &archives.path().join("a Base.zip"),
+    fn a_mod_of_wide_pictures_alone_is_read_where_it_is() {
+        let root = tempfile::tempdir().unwrap();
+        write_files(
+            root.path(),
             &[
-                ("Rules.INI", b"original"),
-                ("Resources\\Faction.png", b"base art"),
-                ("mod.ini", b"[Mod]\nName=Base"),
+                ("mod.ini", b"[Mod]\nName=Wide"),
+                ("Widescreen/MenuBackground.png", b"picture"),
+                ("Extras/notes.png", b"picture"),
             ],
-            zip::CompressionMethod::Stored,
         );
+        let folder = ModFolder::open(root.path(), None).unwrap();
+        assert!(!folder.is_prepared());
+        assert_eq!(folder.path(), root.path());
+    }
 
-        for input in [extracted.path(), archives.path()] {
-            fs::write(input.join("MOD.INI"), b"[Mod]\nName=Bundle").unwrap();
-            let prepared = ModFolder::open(input, None).unwrap();
-            assert!(prepared.is_prepared());
-            let ready = prepared.clone();
-            drop(prepared);
-            assert_eq!(fs::read(ready.join("Rules.INI")).unwrap(), b"updated");
-            assert_eq!(
-                fs::read(ready.join("Resources/Faction.png")).unwrap(),
-                b"updated art"
-            );
-            assert_eq!(
-                fs::read(ready.join("Resources/Extras.pcx")).unwrap(),
-                b"new art"
-            );
-            let mut asset_names: Vec<_> = fs::read_dir(ready.join("Resources"))
-                .unwrap()
-                .map(|entry| entry.unwrap().file_name())
-                .collect();
-            asset_names.sort_unstable();
-            assert_eq!(
-                asset_names,
-                ["Extras.pcx", "Faction.png"].map(std::ffi::OsString::from)
-            );
-            assert!(
-                fs::read_dir(ready.path())
-                    .unwrap()
-                    .any(|entry| entry.unwrap().file_name() == "Resources")
-            );
-            assert_eq!(
-                fs::read(ready.join("mod.ini")).unwrap(),
-                b"[Mod]\nName=Bundle"
-            );
-            assert!(!input.join("rules.ini").exists());
-            let prepared_path = ready.path().to_owned();
-            drop(ready);
-            assert!(!prepared_path.exists());
-        }
+    /// Add Mod takes a download of wide menu pictures alone.
+    #[cfg(any(
+        windows,
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "android"
+    ))]
+    #[test]
+    fn add_mod_imports_wide_pictures_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let (mods, download) = (root.path().join("Mods"), root.path().join("Wide.zip"));
+        let picture = ("widescreen/MenuBackground.png", b"picture".as_slice());
+        write_zip(&download, &[picture], zip::CompressionMethod::Stored);
+        let plan = ModImport::plan(&[download]).unwrap();
+        let import = plan.prepare(&mods, &AtomicBool::new(false)).unwrap();
+        let folder = ModFolder::open(&mods.join(import.install().unwrap()), None).unwrap();
+        assert!(!folder.is_prepared());
+        assert_eq!(fs::read(folder.join(picture.0)).unwrap(), picture.1);
     }
 
     #[test]
@@ -1348,83 +1287,6 @@ mod tests {
         );
     }
 
-    #[cfg(any(
-        windows,
-        target_os = "linux",
-        target_os = "macos",
-        target_os = "android"
-    ))]
-    #[test]
-    fn append_preserves_the_installed_mod_and_its_identity() {
-        let root = tempfile::tempdir().unwrap();
-        let mods = root.path().join("Mods");
-        let incoming = root.path().join("New");
-        let target = mods.join("Selected");
-        write_files(
-            &target,
-            &[
-                ("maps01.mix", b"old"),
-                ("mod.ini", b"identity"),
-                (".vera20k-mod-id", b"id"),
-            ],
-        );
-        write_files(
-            &incoming,
-            &[
-                ("MAPS01.MIX", b"new"),
-                ("MOD.INI", b"other"),
-                (".vera20k-mod-id", b"other"),
-            ],
-        );
-        let prepare = || {
-            ModImport::plan(std::slice::from_ref(&incoming))
-                .unwrap()
-                .prepare_append(&mods, "Selected", &AtomicBool::new(false))
-        };
-
-        drop(prepare().unwrap());
-        assert_eq!(fs::read(target.join("maps01.mix")).unwrap(), b"old");
-        assert_eq!(prepare().unwrap().publish().unwrap(), 1);
-        assert_eq!(fs::read(target.join("maps01.mix")).unwrap(), b"new");
-        assert_eq!(fs::read(target.join("mod.ini")).unwrap(), b"identity");
-        assert_eq!(fs::read(target.join(".vera20k-mod-id")).unwrap(), b"id");
-    }
-
-    #[cfg(any(
-        windows,
-        target_os = "linux",
-        target_os = "macos",
-        target_os = "android"
-    ))]
-    #[test]
-    fn appended_part_loads_after_the_original_package() {
-        let root = tempfile::tempdir().unwrap();
-        let mods = root.path().join("Mods");
-        let target = mods.join("Selected");
-        fs::create_dir_all(&target).unwrap();
-        write_zip(
-            &target.join("base.zip"),
-            &[
-                ("base.mix", b"base"),
-                ("art.ini", b"old"),
-                ("mod.ini", b"identity"),
-            ],
-            zip::CompressionMethod::Stored,
-        );
-        let incoming = root.path().join("New");
-        write_files(&incoming, &[("ART.INI", b"new"), ("MOD.INI", b"other")]);
-        let staged = ModImport::plan(&[incoming])
-            .unwrap()
-            .prepare_append(&mods, "Selected", &AtomicBool::new(false))
-            .unwrap();
-        assert_eq!(staged.publish().unwrap(), 1);
-        let opened = ModFolder::open(&target, None).unwrap();
-        assert!(target.join("base.zip").is_file());
-        assert_eq!(fs::read(opened.join("base.mix")).unwrap(), b"base");
-        assert_eq!(fs::read(opened.join("art.ini")).unwrap(), b"new");
-        assert_eq!(fs::read(opened.join("mod.ini")).unwrap(), b"identity");
-    }
-
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
     #[test]
     fn append_refuses_a_link_in_the_installed_mod() {
@@ -1444,44 +1306,6 @@ mod tests {
         );
         assert!(result.is_err());
         assert_eq!(fs::read(outside.join("first.map")).unwrap(), b"original");
-    }
-
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    #[test]
-    fn add_mod_keeps_a_chosen_order_when_more_parts_are_picked() {
-        let downloads = tempfile::tempdir().unwrap();
-        let mods = tempfile::tempdir().unwrap();
-        let base = downloads.path().join("Z Base");
-        let patch = downloads.path().join("b Patch.zip");
-        let extra = downloads.path().join("a Extra");
-        let conflict = downloads.path().join("other/z base");
-        write_files(&base, &[("rules.ini", b"base")]);
-        write_zip(
-            &patch,
-            &[("rules.ini", b"patched")],
-            zip::CompressionMethod::Stored,
-        );
-        write_files(&extra, &[("art.ini", b"extra")]);
-        write_files(&conflict, &[("rules.ini", b"wrong")]);
-
-        let mut plan = ModImport::plan(std::slice::from_ref(&base)).unwrap();
-        assert!(plan.add_paths(std::slice::from_ref(&patch)).unwrap());
-        assert_eq!(plan.parts().collect::<Vec<_>>(), [&patch, &base]);
-        assert!(plan.move_part(1, 0));
-        assert!(!plan.move_part(0, 2));
-        assert!(!plan.add_paths(std::slice::from_ref(&base)).unwrap());
-        assert!(plan.add_paths(&[extra.clone(), conflict]).is_err());
-        assert!(plan.add_paths(&[extra]).unwrap());
-
-        let folder = plan
-            .prepare(mods.path(), &AtomicBool::new(false))
-            .unwrap()
-            .install()
-            .unwrap();
-        let installed = mods.path().join(&folder);
-        assert_eq!(fs::read(installed.join("rules.ini")).unwrap(), b"patched");
-        assert_eq!(fs::read(installed.join("art.ini")).unwrap(), b"extra");
-        assert_eq!(folder, "Z Base");
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

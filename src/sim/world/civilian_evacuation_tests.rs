@@ -9,6 +9,17 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::global_variables;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_team_ai_registry;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_playfield_bounds_for_test;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_playfield_size_height_for_test;
+use crate::sim::world::world_spawn::is_evacuation_civilian;
 
 fn frame(sim: &mut Simulation, rules: &RuleSet) {
     sim.advance_app_frame(
@@ -26,17 +37,32 @@ fn reload(sim: &Simulation, rules: &RuleSet, overlays: &OverlayTypeRegistry) -> 
     let mut loaded = GameSnapshot::load_validated(&bytes, 0, 0, sim.session.map_name())
         .unwrap()
         .sim;
-    loaded.retain_process_state_for_load(SnapshotProcessState::Live(sim));
+    retain_process_state_for_load(
+        &mut loaded.substrate.raw_cell_occupation,
+        &mut loaded.session,
+        &mut loaded.main_rng,
+        &mut loaded.mapgen_rng,
+        &mut loaded.map.resolved_terrain,
+        &mut loaded.map.shared_cell_dummy,
+        SnapshotProcessState::Live(sim),
+    );
     loaded.restore_after_snapshot_load().unwrap();
-    loaded.rebuild_caches_after_load(
-        sim.resolved_terrain.as_ref().unwrap().clone(),
+    rebuild_caches_after_load(
+        &mut loaded.interner,
+        &loaded.terrain_objects,
+        &mut loaded.map.resolved_terrain,
+        &loaded.map.shared_cell_dummy,
+        &mut loaded.bridge_explosions,
+        &mut loaded.metallic_debris,
+        &mut loaded.terrain_speed_config,
+        sim.map.resolved_terrain.as_ref().unwrap().clone(),
         sim.terrain_speed_config().clone(),
         rules,
     );
     loaded
         .restore_map_authority_after_snapshot_load(rules, overlays, None)
         .unwrap();
-    loaded.resolve_type_handles(rules);
+    resolve_type_handles(&mut loaded.interner, &mut loaded.rule_handles, rules);
     loaded
 }
 
@@ -74,13 +100,16 @@ fn full_aircraft_evacuates_the_civilian_passenger_house_after_save_and_polling()
         TeamAiIniRegistry::load_retail(&assets, &map.ini, RulePolicy::stock_multiplayer()).unwrap();
     for survivor in [false, true] {
         let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x4CD510);
-        sim.intern_rule_type_ids(rules);
-        sim.resolve_type_handles(rules);
-        sim.set_playfield_bounds_for_test(Some(
-            crate::map::playfield::PlayfieldBounds::from_map_header(&map.header),
-        ));
-        sim.set_playfield_size_height_for_test(Some(32));
-        *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+        intern_rule_type_ids(&mut sim.interner, rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
+        set_playfield_bounds_for_test(
+            &mut sim.playfield_bounds,
+            Some(crate::map::playfield::PlayfieldBounds::from_map_header(
+                &map.header,
+            )),
+        );
+        set_playfield_size_height_for_test(&mut sim.playfield_size_height, Some(32));
+        *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
         let carrier_owner = sim.interner.get("Americans").unwrap();
         let passenger_owner = sim.interner.get("Russians").unwrap();
         for house in sim.houses.values_mut() {
@@ -89,10 +118,31 @@ fn full_aircraft_evacuates_the_civilian_passenger_house_after_save_and_polling()
         }
         sim.session.set_current_house_for_test(Some(carrier_owner));
         sim.session.game_options_mut_for_test().short_game = false;
-        sim.install_team_ai_registry(&teams, rules);
+        install_team_ai_registry(
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &mut sim.trigger_runtime,
+            &teams,
+            rules,
+        );
         sim.session.install_waypoints(&map.waypoints);
-        sim.initialize_trigger_definitions(&map, &teams, None, None, None);
-        sim.classify_map_triggers(rules);
+        initialize_trigger_definitions(
+            &sim.session,
+            &mut sim.trigger_runtime,
+            &map,
+            &teams,
+            None,
+            None,
+            None,
+        );
+        classify_map_triggers(
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &mut sim.trigger_runtime,
+            rules,
+        );
         sim.session.publish_started();
         for _ in 0..32 {
             frame(&mut sim, rules);
@@ -145,9 +195,12 @@ fn full_aircraft_evacuates_the_civilian_passenger_house_after_save_and_polling()
                 .unwrap()
                 .mark_nominal_survivor();
         }
-        assert_eq!(sim.is_evacuation_civilian(passenger, rules), !survivor);
+        assert_eq!(
+            is_evacuation_civilian(&sim.substrate.entities, &sim.interner, passenger, rules),
+            !survivor
+        );
         assert!(sim.entities().get(passenger).unwrap().lifecycle.in_limbo());
-        assert!(!sim.global_variables()[7]);
+        assert!(!global_variables(&sim.trigger_runtime)[7]);
         let loaded = reload(&sim, rules, &overlays);
         for mut world in [sim, loaded] {
             for _ in 0..600 {
@@ -176,7 +229,7 @@ fn full_aircraft_evacuates_the_civilian_passenger_house_after_save_and_polling()
                 frame(&mut world, rules);
             }
             assert_eq!(
-                world.global_variables()[7],
+                global_variables(&world.trigger_runtime)[7],
                 !survivor,
                 "ordinary House polling evaluates event18"
             );
@@ -185,7 +238,7 @@ fn full_aircraft_evacuates_the_civilian_passenger_house_after_save_and_polling()
                 restored.houses[&passenger_owner].civilians_evacuated(),
                 !survivor
             );
-            assert_eq!(restored.global_variables()[7], !survivor);
+            assert_eq!(global_variables(&restored.trigger_runtime)[7], !survivor);
             if survivor {
                 let mut changed = restored;
                 let hash = changed.state_hash();

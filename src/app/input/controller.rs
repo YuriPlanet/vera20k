@@ -14,13 +14,7 @@ use super::keyboard::{self, KeyboardExit};
 const MAPPING_ROWS: usize = ACTIONS.len().div_ceil(2);
 const LONG_PRESS: Duration = Duration::from_millis(650);
 
-unsafe extern "C" {
-    fn platform_keyboard_presence() -> i32;
-}
-
-pub(crate) fn keyboard_present() -> bool {
-    unsafe { platform_keyboard_presence() == 1 }
-}
+pub(crate) use crate::util::input_device::keyboard_present;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tab {
@@ -359,13 +353,14 @@ pub(crate) fn action_label(index: usize) -> String {
     crate::i18n::tr(&format!("VERA:Pad{key}"))
 }
 
-pub(crate) fn open(platform: &mut PlatformState, frontend: &mut FrontendState) {
-    let settings = platform
-        .game_config
-        .as_ref()
-        .map_or_else(PadSettings::default, |config| {
-            crate::app::persistence::controller::load(config.paths.settings_dir())
-        });
+pub(crate) fn open(
+    platform: &mut PlatformState,
+    game_config: Option<&crate::util::config::GameConfig>,
+    frontend: &mut FrontendState,
+) {
+    let settings = game_config.map_or_else(PadSettings::default, |config| {
+        crate::app::persistence::controller::load(config.paths.settings_dir())
+    });
     if let Some(keyboard) = frontend.keyboard_dialog.as_mut() {
         keyboard.reset_interaction();
     }
@@ -405,9 +400,8 @@ fn activate(state: &mut AppState, control: Control) {
         Control::Save => {
             page.capture = None;
             let result = state
-                .platform
-                .game_config
-                .as_ref()
+                .config
+                .game_config()
                 .ok_or_else(|| std::io::Error::other("settings directory unavailable"))
                 .and_then(|config| {
                     crate::app::persistence::controller::save(
@@ -461,7 +455,7 @@ pub(super) fn key(state: &mut AppState, event: &KeyEvent) -> bool {
             .as_ref()
             .is_some_and(|dialog| !dialog.capture_focused())
     {
-        open(&mut state.platform, &mut state.frontend);
+        open(&mut state.platform, state.config.game_config(), &mut state.frontend);
         return true;
     }
     false
@@ -476,8 +470,17 @@ pub(super) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) ->
         &state.platform,
         &state.renderer,
         &state.frontend,
+        &state.shell_layout,
         &state.match_state,
-        &state.persistence,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        &state.settings,
     ) else {
         return active;
     };
@@ -493,7 +496,15 @@ pub(super) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) ->
                 &state.renderer,
                 &state.frontend,
                 &state.match_state,
-                &state.persistence,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                &state.settings,
             )
             .map(|shell| (shell.width, shell.height))
         } else {
@@ -513,7 +524,7 @@ pub(super) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) ->
         return true;
     }
     if contains(keyboard_link(keyboard), point.0, point.1) {
-        open(&mut state.platform, &mut state.frontend);
+        open(&mut state.platform, state.config.game_config(), &mut state.frontend);
         return true;
     }
     false

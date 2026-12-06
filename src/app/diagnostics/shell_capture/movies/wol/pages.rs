@@ -79,9 +79,8 @@ impl WolCapture {
                 else {
                     bail!("0xFE is not open");
                 };
-                let (geometry, _) =
-                    crate::app::shell_wol::persona::list_view(&state.frontend.shell_controller)
-                        .context("0xFE list")?;
+                let (geometry, _) = crate::app::shell_wol::persona::list_view(&state.dialogs)
+                    .context("0xFE list")?;
                 let locale = page.rows.get(2).context("0xFE rows")?.locale;
                 welcome_click(state, geometry.row(2));
                 welcome_click(state, layout.page.button_rect(ACCEPT).context("0xFE OK")?);
@@ -211,7 +210,7 @@ impl WolCapture {
                 key(state, None, Some(text));
                 ensure!(
                     crate::app::shell_wol::leaf::enabled(
-                        &state.frontend.shell_controller,
+                        &state.dialogs,
                         crate::ui::wol_page::PAGE_DIALOG,
                         crate::ui::wol_page::SEND
                     ),
@@ -240,7 +239,7 @@ impl WolCapture {
             .iter()
             .map(|line| String::from_utf16_lossy(&line.text))
             .collect();
-        let csf = |key: &str| state.process_assets.csf_label(key, key);
+        let csf = |key: &str| state.strings.label(key, key);
         let done = match self.target {
             WolTarget::PageFindStatus => page.status == csf("TXT_FINDPAGE_NOT_ONLINE"),
             WolTarget::PageUserGone => texts.contains(&csf("TXT_PAGEUSERGONE")),
@@ -299,6 +298,7 @@ impl WolCapture {
         use crate::ui::wol_lobby::WolRoomSummary;
 
         const MATCH_ID: &str = "00000000-0000-4000-8000-000000000042";
+        const RUNNING_ID: &str = "00000000-0000-4000-8000-000000000043";
         let watch = watch_teams.is_some();
         let many = watch_teams == Some(15);
         let (watch_room, watch_map, watch_format, teams, names) = if many {
@@ -344,31 +344,59 @@ impl WolCapture {
                 channels: vec![open],
             },
         );
+        // VERA: after the match to watch, one in play behind a password that
+        // the player may not watch.
         service_event(
             state,
-            WolServiceEvent::Matches(vec![WolMatch {
-                match_id: MATCH_ID.into(),
-                name: watch_room.into(),
-                map: watch_map.into(),
-                names,
-                watchers: 1,
-                max_watchers: 8,
-                summary: Some(summary(watch_map, teams)),
-            }]),
+            WolServiceEvent::Matches(vec![
+                WolMatch {
+                    match_id: MATCH_ID.into(),
+                    name: watch_room.into(),
+                    map: watch_map.into(),
+                    names,
+                    watchers: 1,
+                    max_watchers: 8,
+                    summary: Some(summary(watch_map, teams)),
+                    watchable: true,
+                    keyed: false,
+                    room_id: String::new(),
+                },
+                WolMatch {
+                    match_id: RUNNING_ID.into(),
+                    name: "Night Ladder".into(),
+                    map: "Dry Heat".into(),
+                    watchers: 0,
+                    max_watchers: 0,
+                    names: Vec::new(),
+                    summary: Some(summary("Dry Heat", vec![1, 1])),
+                    watchable: false,
+                    keyed: true,
+                    room_id: "00000000-0000-4000-8000-000000000044".into(),
+                },
+            ]),
         );
 
         let layout =
             crate::app::shell_wol::lobby::layout(state.frontend.wol.as_ref(), &state.renderer.gpu);
         let ui = &Self::lobby(&state.frontend.wol)?.ui;
         let rows = &ui.game_rows;
+        let running = crate::i18n::tr("VERA:RunningListTag");
         ensure!(
-            rows.len() == 2 && !rows[0].watch && rows[1].watch && rows[1].name == MATCH_ID,
-            "unexpected room and match rows"
+            rows.len() == 3
+                && !rows[0].watch
+                && rows[1].watch
+                && rows[1].name == MATCH_ID
+                && rows[2].name == RUNNING_ID
+                && rows[2].greyed
+                && rows[2].keyed
+                && rows[2].tag.as_deref() == Some(running.as_str()),
+            "unexpected room, match and running rows"
         );
         let titles = rows.iter().map(|row| row.text.clone()).collect::<Vec<_>>();
         ensure!(
             titles[0] == "Friday Night - 4v4 - Heck Freezes Over"
-                && titles[1] == format!("{watch_room} - {watch_format} - {watch_map}"),
+                && titles[1] == format!("{watch_room} - {watch_format} - {watch_map}")
+                && titles[2] == "Night Ladder - 1v1 - Dry Heat",
             "unexpected lobby titles: {titles:?}"
         );
         let index = usize::from(watch);
@@ -398,8 +426,9 @@ impl WolCapture {
         }
         let help = crate::app::shell_wol::lobby::status_help(
             &state.frontend,
+            &state.maps,
             &state.match_state.input,
-            &state.process_assets,
+            &state.strings,
         );
         let (size, seats, limit, capacity_key) = if watch {
             (2, 1, 8, "VERA:LobbyWatchCapacity")
@@ -439,7 +468,7 @@ impl WolCapture {
     /// Once the local loader reports 100, the controlled guest finishes too.
     pub(super) fn complete_peer_loading(
         &mut self,
-        frontend: &mut FrontendState,
+        loading: &mut LoadingScreen,
         session: &mut MatchSession,
         frame: u32,
     ) -> Result<()> {
@@ -448,7 +477,7 @@ impl WolCapture {
             return Ok(());
         }
         ensure!(
-            crate::app::loading::pump::accept_network_loading_progress(frontend, session, 1, 100),
+            loading.accept_progress(session, 1, 100),
             "controlled guest completion was refused"
         );
         self.route.push(json!({"frame": frame,
@@ -483,7 +512,7 @@ impl WolCapture {
         match target {
             WolTarget::ModernForgotPassword => {
                 account_type(state, &["Player"]);
-                let (login, ui) = login_mut(&mut state.frontend)?;
+                let (login, ui) = login_mut(&mut state.frontend, &mut state.dialogs)?;
                 let form = login.account.as_mut().context("Forgot Password")?;
                 ensure!(
                     matches!(
@@ -504,7 +533,7 @@ impl WolCapture {
                 account_type(state, &["Player", "player@example.com", PASSWORD, PASSWORD]);
                 self.event(frame, "Create Account filled in");
                 if target == WolTarget::ModernAccountCode {
-                    let (login, ui) = login_mut(&mut state.frontend)?;
+                    let (login, ui) = login_mut(&mut state.frontend, &mut state.dialogs)?;
                     let form = login.account.as_mut().context("Create Account")?;
                     ensure!(
                         matches!(form.activate(ui, FORM_OK), Some(AccountFormAction::Send(_)))
@@ -517,7 +546,7 @@ impl WolCapture {
                 }
             }
         }
-        let (login, ui) = login_mut(&mut state.frontend)?;
+        let (login, ui) = login_mut(&mut state.frontend, &mut state.dialogs)?;
         let form = login.account.as_ref().context("account popup")?;
         ensure!(
             form.ok_enabled(ui),

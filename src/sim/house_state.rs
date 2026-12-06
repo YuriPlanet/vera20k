@@ -625,6 +625,22 @@ pub struct HouseState {
     /// `[AIPersonalities]` — leaves the trigger table exactly as retail has it.
     #[serde(default)]
     personality: Option<u16>,
+    /// VERA improvement: the AI this house plays (`AiProfile`,
+    /// docs/en/vera-ai.md). The skirmish launch sets it once for a computer
+    /// slot; every other house keeps Original AI. Persisted, so a save
+    /// reloads the same opponent.
+    #[serde(default)]
+    ai_profile: crate::rules::vera_ai::AiProfile,
+    /// VERA improvement: VERA AI's commander, for a house it plays
+    /// (`Brain=`, docs/en/vera-ai.md); default for every other house.
+    /// An older save has no commander and continues with its original teams.
+    #[serde(default)]
+    vera_commander: Option<Box<crate::sim::vera_commander::CommanderState>>,
+    /// VERA improvement, test only: what sim-bench takes from a computer
+    /// house in VERA AI's head-to-head runs ([`BenchHandicap`]). Default,
+    /// so it changes nothing, in every game a player starts.
+    #[serde(default)]
+    bench_handicap: BenchHandicap,
     /// Original House scalar difficulty fields. All seven biases begin at1.0
     /// and both delays at0.0; the shared SetDifficulty owner replaces them.
     #[serde(default)]
@@ -713,6 +729,12 @@ pub struct HouseState {
     /// sweep; cancellation is an event, never a synchronous refund here.
     #[serde(default)]
     tech_recheck: bool,
+    /// The house's Wasm module `BuildTimeMultiplier` (RFC 0001 appendix
+    /// 7.2), composed by the modifier owner (`sim::ext_modules::modifiers`),
+    /// which rebuilds it after a load; raw `fixed` (Q16.16), `None` without
+    /// a modifier.
+    #[serde(skip)]
+    module_build_time: Option<i64>,
     /// Tech Hospital self-heal capacity — `HouseClass+0x164`.
     ///
     /// `BuildingClass::OnConstructionComplete` adds the built type's
@@ -1176,6 +1198,12 @@ impl HouseState {
         self.harvester_no_ore = true;
     }
 
+    /// VERA improvement: a VERA AI computer's rescan found ore in reach again
+    /// (`miner::no_ore_rescan`). The original game never clears the latch.
+    pub(crate) fn clear_harvester_no_ore(&mut self) {
+        self.harvester_no_ore = false;
+    }
+
     /// MPlayer_Defeated's Defeated flag (`+0x1F5`, `0x004FC0C2`).
     pub(crate) fn mark_defeated(&mut self) {
         self.is_defeated = true;
@@ -1605,7 +1633,7 @@ impl HouseState {
     pub(crate) fn apply_commander_strategy(
         &mut self,
         definition: &crate::rules::personality::PersonalityDef,
-        general: &crate::rules::ruleset::GeneralRules,
+        rules: &crate::rules::ruleset::RuleSet,
         array_index: i32,
         frame: i32,
     ) {
@@ -1615,12 +1643,181 @@ impl HouseState {
         if definition.team_delay_percent == NEUTRAL_WEIGHT_PERCENT {
             return;
         }
-        // Only the difficulty row is scaled; `175 * HouseIndex` stays as the
-        // per-house phase offset, or every house would restart on one frame.
-        let delay = self.difficulty_value(&general.team_delays);
+        // Only the difficulty row is scaled; the house's team phase stays as
+        // the per-house offset, or every house would restart on one frame.
+        let delay = self.difficulty_value(self.ai_rules(rules).team_delays());
         let delay = scale_team_delay(delay, definition.team_delay_percent)
-            .wrapping_add(array_index.wrapping_mul(175));
+            .wrapping_add(Self::team_phase(&rules.general, array_index));
         self.team_creation.restart(frame, delay);
+    }
+
+    /// VERA improvement: the AI this house plays (docs/en/vera-ai.md).
+    pub const fn ai_profile(&self) -> crate::rules::vera_ai::AiProfile {
+        self.ai_profile
+    }
+
+    /// Whether computer infantry may acquire a civilian building for occupation and
+    /// turn its attack into a garrison order. A commander also assigns defenders directly.
+    pub(crate) fn garrisons_attack_targets(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        !self.plays_commander()
+            || self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.garrison)
+    }
+
+    /// Whether VERA AI's commander owns this house's unit orders and suppresses
+    /// native computer auto-hijacks (`RespondToBaseAttack` and idle `AreaGuard`).
+    pub(crate) fn commander_controls_units(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        self.plays_commander()
+            && self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.commander_control)
+    }
+
+    /// Whether VERA AI's commander skips retail `build_walls` insertions around
+    /// buildings so the construction yard focuses on economy, tech and defenses.
+    pub(crate) fn commander_skips_walls(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        self.plays_commander()
+            && self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.smart_macro)
+    }
+
+    /// Whether VERA AI's commander expands with MCVs, relocates MCVs to reach
+    /// water for a Naval Yard, and selects among all live Construction Yards
+    /// when placing Naval Yards and expansion Refineries.
+    pub(crate) fn commander_expands_bases(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        self.plays_commander()
+            && self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.expand_bases)
+    }
+
+    /// VERA improvement: whether VERA AI's commander plays this house
+    /// (`Brain=` at its difficulty, docs/en/vera-ai.md): it chooses what the
+    /// house's factories build and leads its army, and the house draws none
+    /// of the match's global AI triggers.
+    pub(crate) fn plays_commander(&self) -> bool {
+        !self.is_human && self.vera_commander.is_some()
+    }
+
+    pub(crate) fn commander_uses_player_rules(&self, policy: RulePolicy) -> bool {
+        policy.vera_commander_player_rules() && self.plays_commander()
+    }
+
+    /// Eligibility, prices and unit rules shared by a player and Brutal VERA.
+    /// The commander still owns its AI orders and never gains player control.
+    pub(crate) fn uses_player_rules(&self, policy: RulePolicy) -> bool {
+        self.is_controlled_by_human(policy) || self.commander_uses_player_rules(policy)
+    }
+
+    /// Select the controller when a new game seats this house. Loading a
+    /// save resumes the selection the writer persisted.
+    fn select_vera_commander(&mut self, rules: &crate::rules::ruleset::RuleSet) {
+        let enabled = !self.is_human
+            && !self.bench_handicap.no_commander
+            && self
+                .ai_rules(rules)
+                .vera_brain()
+                .is_some_and(|brain| self.difficulty_value(brain) != 0);
+        if enabled {
+            self.vera_commander.get_or_insert_with(Default::default);
+        } else {
+            self.vera_commander = None;
+        }
+    }
+
+    /// Resume the VERA team controller used before the Brutal commander.
+    pub(crate) fn keep_team_ai(&mut self) {
+        self.vera_commander = None;
+    }
+
+    /// The handicap sim-bench put on this house ([`BenchHandicap`]).
+    pub const fn bench_handicap(&self) -> BenchHandicap {
+        self.bench_handicap
+    }
+
+    /// Puts `handicap` on this house for a sim-bench run, and takes its
+    /// income cut from the credits it starts with.
+    pub(crate) fn set_bench_handicap(
+        &mut self,
+        handicap: BenchHandicap,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) {
+        let handicap = BenchHandicap {
+            income_cut: handicap.income_cut.min(100),
+            ..handicap
+        };
+        let start = self.economy.available_money().max(0);
+        let cut = i32::try_from(i64::from(start) * i64::from(handicap.income_cut) / 100)
+            .unwrap_or(i32::MAX);
+        // Off the balance without counting as spent, as if the house had
+        // started with less.
+        self.economy.add_credits(-cut);
+        self.bench_handicap = handicap;
+        self.select_vera_commander(rules);
+    }
+
+    /// VERA AI's commander state (docs/en/vera-ai.md).
+    pub(crate) fn vera_commander(&self) -> Option<&crate::sim::vera_commander::CommanderState> {
+        self.vera_commander.as_deref()
+    }
+
+    pub(crate) fn vera_commander_mut(
+        &mut self,
+    ) -> Option<&mut crate::sim::vera_commander::CommanderState> {
+        self.vera_commander.as_deref_mut()
+    }
+
+    /// The AI values this house reads: VERA AI's own where it plays VERA AI,
+    /// else the match's rules.
+    pub(crate) fn ai_rules<'r>(
+        &self,
+        rules: &'r crate::rules::ruleset::RuleSet,
+    ) -> crate::rules::vera_ai::AiRules<'r> {
+        // A sim-bench seat's own VERA AI values (`BenchHandicap::vera_seat`).
+        if self.ai_profile == crate::rules::vera_ai::AiProfile::Vera
+            && let Some(vera) = crate::rules::vera_ai::seat_override(self.bench_handicap.vera_seat)
+        {
+            return crate::rules::vera_ai::AiRules::with_vera(rules, vera);
+        }
+        rules.ai_rules(self.ai_profile)
+    }
+
+    /// VERA improvement: installed once by the skirmish launch for a computer
+    /// slot, right after [`Self::set_difficulty`] and before any commander
+    /// strategy. VERA AI re-arms the first team timer with its own
+    /// `TeamDelays=` plus the house's team phase, as SetDifficulty arms it
+    /// from the rules' (`0x004F7102..0x004F712D`), and takes its own
+    /// `RepairDelay=` in place of the difficulty row's (House+1C0). Original
+    /// AI keeps what SetDifficulty stored.
+    pub(crate) fn play_ai_profile(
+        &mut self,
+        profile: crate::rules::vera_ai::AiProfile,
+        rules: &crate::rules::ruleset::RuleSet,
+        array_index: i32,
+        frame: i32,
+    ) {
+        self.ai_profile = profile;
+        self.select_vera_commander(rules);
+        if profile == crate::rules::vera_ai::AiProfile::Original {
+            return;
+        }
+        let ai = rules.ai_rules(profile);
+        if let Some(&delay) = ai
+            .vera_repair_delay()
+            .and_then(|delays| delays.get(self.difficulty.table_index()))
+        {
+            self.difficulty_biases.repair_delay = NativeF64Bits::from_bits(delay.to_bits());
+        }
+        let team_delay = self
+            .difficulty_value(ai.team_delays())
+            .wrapping_add(Self::team_phase(&rules.general, array_index));
+        self.team_creation.restart(frame, team_delay);
     }
 
     pub const fn multiplay_passive(&self) -> bool {
@@ -1667,6 +1864,17 @@ impl HouseState {
 
     pub const fn base_center(&self) -> Option<(u16, u16)> {
         self.base_center
+    }
+
+    /// game.exe's house centre (`HouseClass+0x53BC..+0x53C4`, leptons): its
+    /// writers store a cell's centre at height 0 (`cell * 256 + 128`, e.g.
+    /// the projection `0x004E87E3..0x004E8804`) where gamemd stores the cell
+    /// (`+0x5490`, [`Self::base_center`]) and reads it with the ground's
+    /// height; none reads the empty coordinate (`0x00A40F48`, zero).
+    pub(crate) fn ra2_center_coord(&self) -> [i32; 3] {
+        self.base_center.map_or([0; 3], |(x, y)| {
+            [i32::from(x) * 256 + 128, i32::from(y) * 256 + 128, 0]
+        })
     }
 
     pub(crate) const fn base_projection(&self) -> &crate::sim::world::HouseBaseState {
@@ -2290,6 +2498,18 @@ impl HouseState {
         self.lost_building
     }
 
+    /// The module `BuildTimeMultiplier` a build's time is scaled by, raw
+    /// `fixed` (Q16.16): 1.0 without one.
+    pub(crate) fn module_build_time_factor(&self) -> i64 {
+        self.module_build_time.unwrap_or(1 << 16)
+    }
+
+    /// Sets the composed module `BuildTimeMultiplier`: only the modifier
+    /// owner writes it.
+    pub(crate) fn set_module_build_time(&mut self, factor: Option<i64>) {
+        self.module_build_time = factor;
+    }
+
     /// Shared House+1FC writer. Constructor4F5746 requests the first tail;
     /// House4F927C/4F92ED consumes it before strips, hold/revoke50AF10 and
     /// grant50B1D0. Lifecycle/discovery and changed Super status reuse it.
@@ -2665,7 +2885,8 @@ impl HouseState {
     /// biases by their HouseType scalar. Both delays copy the row. The native
     /// PC53/chop operation order is retained by the shared arithmetic owner;
     /// tools/spatial_oracle/house_difficulty executes these original stores.
-    /// TeamTimer restarts at frame for TeamDelays[d]+175*HouseIndex, wrapping.
+    /// TeamTimer restarts at frame for TeamDelays[d] plus the house's
+    /// [`Self::team_phase`], wrapping (`0x004F7102..0x004F712D`).
     pub(crate) fn set_difficulty(
         &mut self,
         difficulty: HouseDifficulty,
@@ -2675,8 +2896,27 @@ impl HouseState {
         array_index: i32,
         frame: i32,
     ) {
-        use crate::util::native_x87::MaskedX87Chop53 as X;
         self.difficulty = difficulty;
+        let row = general.difficulty_rows[difficulty.table_index()];
+        self.set_difficulty_multipliers(difficulty, general, country, policy);
+        self.difficulty_biases.repair_delay = NativeF64Bits::from_bits(row.repair_delay.to_bits());
+        self.difficulty_biases.build_delay = NativeF64Bits::from_bits(row.build_delay.to_bits());
+        let team_delay = self
+            .difficulty_value(&general.team_delays)
+            .wrapping_add(Self::team_phase(general, array_index));
+        self.team_creation.restart(frame, team_delay);
+    }
+
+    /// The seven gameplay multipliers. AI decision timers use the selected
+    /// opponent difficulty independently of the row its units play with.
+    pub(crate) fn set_difficulty_multipliers(
+        &mut self,
+        difficulty: HouseDifficulty,
+        general: &crate::rules::ruleset::GeneralRules,
+        country: crate::rules::ruleset::CountryDifficultyBiases,
+        policy: RulePolicy,
+    ) {
+        use crate::util::native_x87::MaskedX87Chop53 as X;
         let row = general.difficulty_rows[difficulty.table_index()];
         let bits = |value: f64| NativeF64Bits::from_bits(value.to_bits());
         let bias = bits(general.game_speed_bias);
@@ -2698,13 +2938,23 @@ impl HouseState {
             rof: fold(row.rof, false, country.rof),
             cost: fold(row.cost, false, country.cost),
             build_time: fold(row.build_time, true, country.build_time),
-            repair_delay: bits(row.repair_delay),
-            build_delay: bits(row.build_delay),
+            ..self.difficulty_biases
         };
-        let team_delay = self
-            .difficulty_value(&general.team_delays)
-            .wrapping_add(array_index.wrapping_mul(175));
-        self.team_creation.restart(frame, team_delay);
+    }
+
+    /// `HouseClass::SetDifficulty`'s phase on the first team check: one
+    /// 175-frame slot per house index (`0x004F7102..0x004F711B`), so a retail
+    /// eight-seat game's computers do not all restart on one frame. VERA
+    /// `[General] AIMassTeamPhase=` wraps it over those same eight slots
+    /// (`HouseIndex % 8`): a 120-slot map would otherwise make house 119 wait
+    /// 175 * 119 frames (~23 minutes at 15 frames/second) for its first team.
+    fn team_phase(general: &crate::rules::ruleset::GeneralRules, array_index: i32) -> i32 {
+        let seat = if general.ai_mass_team_phase {
+            array_index.rem_euclid(8)
+        } else {
+            array_index
+        };
+        seat.wrapping_mul(175)
     }
 
     /// The house's ROF multiplier (`HouseClass+0x1A8`).
@@ -2935,6 +3185,7 @@ impl HouseState {
     }
 
     /// Read the sole House+298 countdown in the native signed frame domain.
+    #[cfg(test)]
     pub(crate) const fn outcome_timer(&self) -> CdTimer {
         self.allow_win_timer
     }
@@ -3032,6 +3283,9 @@ impl HouseState {
             difficulty: HouseDifficulty::Normal,
             difficulty_biases: HouseDifficultyBiases::default(),
             personality: None,
+            ai_profile: crate::rules::vera_ai::AiProfile::Original,
+            vera_commander: Default::default(),
+            bench_handicap: BenchHandicap::default(),
             multiplay_passive: false,
             retired_controller: Default::default(),
             retired_policy: Default::default(),
@@ -3049,6 +3303,7 @@ impl HouseState {
             initial_sight_refresh_pending: true,
             tracking: Default::default(),
             tech_recheck: true,
+            module_build_time: None,
             self_heal_infantry: 0,
             self_heal_units: 0,
             base_center: None,
@@ -3282,10 +3537,52 @@ pub fn income_mult_for_owner(
     rules: &crate::rules::ruleset::RuleSet,
     owner: &str,
 ) -> crate::util::native_x87::NativeF32Bits {
-    house_state_for_owner(houses, owner, interner)
+    let house = house_state_for_owner(houses, owner, interner);
+    let mult = house
         .and_then(|h| h.country)
         .map(|c| rules.country_income_mult(interner.resolve(c)))
-        .unwrap_or(crate::util::native_x87::NativeF32Bits::ONE)
+        .unwrap_or(crate::util::native_x87::NativeF32Bits::ONE);
+    house.map_or(mult, |h| h.bench_handicap.income(mult))
+}
+
+/// VERA improvement, test only: what sim-bench takes from a computer house
+/// so VERA AI's head-to-head runs can test it against the AI it replaced,
+/// or on less money (docs/en/vera-ai.md). No game a player starts sets it.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub struct BenchHandicap {
+    /// The house plays VERA AI without its commander, as VERA AI played
+    /// before the commander came (`Brain=0`).
+    #[serde(default)]
+    pub no_commander: bool,
+    /// Percent taken from the credits the house starts with and from every
+    /// load its harvesters bring in.
+    #[serde(default)]
+    pub income_cut: u8,
+    /// A VERA AI house reads the VERA AI values sim-bench installed this
+    /// many'th (`--seat-vera-ai-ini`), from its next think, in place of the
+    /// built-in ones; 0: the built-in ones. What the house set up at the
+    /// start (`TeamDelays=`, `RepairDelay=`, its base plan) stays the
+    /// built-in values'.
+    #[serde(default)]
+    pub vera_seat: u8,
+}
+
+impl BenchHandicap {
+    /// The house's `IncomeMult` once the income cut is taken.
+    pub(crate) fn income(
+        self,
+        mult: crate::util::native_x87::NativeF32Bits,
+    ) -> crate::util::native_x87::NativeF32Bits {
+        if self.income_cut == 0 {
+            return mult;
+        }
+        let kept = f32::from(100 - self.income_cut.min(100)) / 100.0;
+        crate::util::native_x87::NativeF32Bits::from_bits(
+            (f32::from_bits(mult.bits()) * kept).to_bits(),
+        )
+    }
 }
 
 /// Map side name string to numeric index.
@@ -3756,6 +4053,40 @@ mod difficulty_tests {
             rof_for(campaign_policy.with_uses_country_difficulty_biases(true)),
             skirmish_rof
         );
+    }
+
+    /// VERA `[General] AIMassTeamPhase=` reuses the eight retail seat phases:
+    /// house 8 waits as long as house 0 instead of eight 175-frame slots more.
+    /// The default keeps the original's per-house stagger, so the
+    /// `house_difficulty` oracle above stays exactly as it is.
+    #[test]
+    fn ai_mass_team_phase_wraps_the_team_timer() {
+        use crate::rules::ruleset::{CountryDifficultyBiases, GeneralRules};
+        use crate::sim::scenario_session::ScenarioGameMode;
+
+        let mut house = HouseState::new(Default::default(), 0, None, false, 0, 10);
+        let country = CountryDifficultyBiases::default();
+        let policy = ScenarioGameMode::Skirmish.stock_rule_policy(None);
+        let mut delay = |general: &GeneralRules, index: i32| {
+            house.set_difficulty(HouseDifficulty::Normal, general, country, policy, index, 0);
+            house.team_creation().timer().duration()
+        };
+        let stock = GeneralRules::default();
+        let mut wrapped = GeneralRules::default();
+        wrapped.ai_mass_team_phase = true;
+        let base = delay(&stock, 0);
+        assert_eq!(delay(&stock, 1) - base, 175);
+        assert_eq!(delay(&stock, 7) - base, 1225);
+        assert_eq!(delay(&stock, 8) - base, 1400);
+        assert_eq!(delay(&wrapped, 0) - base, 0);
+        assert_eq!(delay(&wrapped, 7) - base, 1225);
+        for index in [8, 40, 80, 119] {
+            assert_eq!(
+                delay(&wrapped, index) - base,
+                (index % 8) * 175,
+                "house {index} reuses its retail seat phase"
+            );
+        }
     }
 
     #[test]

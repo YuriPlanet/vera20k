@@ -1,5 +1,5 @@
 //! Tiberian Sun's Ion Cannon superweapon, `Type=IonCannon`
-//! (docs/ts-ion-cannon.md), a VERA feature ported from Firestorm 2.0
+//! (docs/en/ts-ion-cannon.md), a VERA feature ported from Firestorm 2.0
 //! GAME.EXE. gamemd kept the blast (IonBlastClass, `sim::world::ion_blast`)
 //! and dropped the superweapon, so only a rules or map INI that lists a type
 //! of it in `[SuperWeaponTypes]` switches it on; retail RULESMD.INI's
@@ -14,8 +14,13 @@
 #[path = "ion_cannon_tests.rs"]
 mod tests;
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::intern::InternedId;
-use crate::sim::world::{SimSoundEvent, Simulation};
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::ion_blast::IonBlasts;
+use crate::sim::world::ion_blast::add_ion_cannon_blast;
 use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 
 /// Firestorm 2.0 `SuperClass::Place @ 0x60BDC0` case 3 for `owner`'s Super of
@@ -39,25 +44,27 @@ use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 ///
 /// The case plays no sound and no EVA line.
 pub(super) fn launch(
-    sim: &mut Simulation,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    ion_blasts: &mut IonBlasts,
     owner: InternedId,
     sw_type: InternedId,
     (rx, ry): (u16, u16),
 ) -> bool {
-    if !super::is_charged(sim, owner, sw_type) {
+    if !super::is_charged(super_weapons, owner, sw_type) {
         return false;
     }
     let (x, y) = (i32::from(rx as i16), i32::from(ry as i16));
-    let level = crate::sim::cell_rect::get_cellclass_fallback(sim.resolved_terrain.as_ref(), x, y)
-        .signed_level();
+    let level = crate::sim::cell_rect::get_cellclass_fallback(terrain, x, y).signed_level();
     let coord = [
         x * 256 + 128,
         y * 256 + 128,
         i32::from(level) * GROUND_LEVEL_HEIGHT_LEPTONS,
     ];
-    sim.add_ion_cannon_blast(coord);
+    add_ion_cannon_blast(&mut *ion_blasts, coord);
     let world = crate::sim::components::DriveCoord::cell(rx, ry, 0).into();
-    sim.sound_events.emit(SimSoundEvent::SuperWeaponLaunched {
+    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
         owner,
         sw_type,
         world,

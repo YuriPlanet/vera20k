@@ -561,29 +561,3 @@ pub fn view(
         .and_then(SetupCombo::from_control);
     (open, gui.pressed().and_then(control))
 }
-
-/// The control the pointer at `x`, `y` hovers on a fresh dialog in the
-/// given view.
-#[cfg(test)]
-pub(crate) fn control_at(
-    layout: &RandomMapSetupLayout,
-    x: i32,
-    y: i32,
-    advanced: bool,
-    extras: bool,
-    ares: bool,
-    advanced_page: usize,
-) -> Option<C> {
-    let options = crate::map::rmg::options::RmgOptions {
-        seed: 1,
-        ..Default::default()
-    };
-    let mut modal = RandomMapSetupModalState::open(options, None, false);
-    (modal.advanced, modal.extras_page) = (advanced, extras.then_some(0));
-    (modal.ares, modal.advanced_page) = (ares, advanced_page);
-    let mut controller = DialogController::default();
-    sync_page(&mut controller, &modal, layout)?;
-    controller.on_pointer_move(x, y);
-    let gui = controller.gui();
-    control_of(&modal, u16::try_from(gui.id_of(gui.hovered()?)?).ok()?)
-}

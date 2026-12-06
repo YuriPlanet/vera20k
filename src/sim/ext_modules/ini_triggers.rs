@@ -98,7 +98,13 @@ use super::{
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::ini_value::scan_decimal_i32;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ext_modules::ExtModules;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::trigger_runtime::stock_definition;
 use crate::sim::world::Simulation;
+use crate::sim::world::house_by_country_index;
 
 /// ReadString buffers for these VERA keys.
 const LIST_CAPACITY: usize = 0x800;
@@ -832,7 +838,15 @@ impl Simulation {
             })?);
         }
         for (index, spec) in ini.triggers.iter().enumerate() {
-            let Some((source, def)) = self.resolve_ini_trigger(rules, spec)? else {
+            let Some((source, def)) = resolve_ini_trigger(
+                &self.interner,
+                &self.houses,
+                &self.trigger_runtime,
+                &self.ext_modules,
+                rules,
+                spec,
+            )?
+            else {
                 continue;
             };
             let section = &spec.section;
@@ -877,336 +891,367 @@ impl Simulation {
         }
         Ok(())
     }
+}
 
-    /// One trigger section as a `TriggerDef` and the module its `Wasm:`
-    /// actions address; `None` when a house it names has no house here.
-    fn resolve_ini_trigger(
-        &self,
-        rules: &RuleSet,
-        spec: &TriggerSpec,
-    ) -> Result<Option<(ModuleSource, TriggerDef)>, String> {
-        let section = &spec.section;
-        let decide = spec
-            .decide
-            .as_ref()
-            .map(|(source, name)| (source.unwrap_or(ModuleSource::Mod), name.as_str()));
-        let modules: Vec<ModuleSource> = spec
-            .actions
-            .iter()
-            .filter_map(|(_, action)| match action {
-                ActionSpec::Module { source, .. } => Some(source.unwrap_or(ModuleSource::Mod)),
-                ActionSpec::Kind { .. } => None,
-            })
-            .chain(decide.map(|(source, _)| source))
-            .collect();
-        let source = modules.first().copied().unwrap_or(ModuleSource::Mod);
-        if modules.iter().any(|s| *s != source) {
-            return Err(format!(
-                "[{section}] its Wasm: actions must all address one module"
-            ));
-        }
-        let house = match &spec.house {
-            None => 0,
-            Some(country) => match self.ini_house(rules, country) {
-                Ok(Some(house)) => house,
-                Ok(None) => {
-                    log::info!(
-                        target: "ext_module",
-                        "INI trigger [{section}] left out: no {country} house in this scenario"
-                    );
-                    return Ok(None);
-                }
-                Err(why) => return Err(format!("[{section}] House={country}: {why}")),
-            },
-        };
-        let mut events = Vec::with_capacity(spec.events.len());
-        for event in &spec.events {
-            let fail = |why: String| format!("[{section}] {}: {why}", event.key);
-            // `Event=Wasm:name`: a registered module event (INI
-            // RFC 0001 section 6h).
-            if let Some(name) = strip_prefix_ci(&event.name, "Wasm:") {
-                let id = self
-                    .ext_modules
-                    .ini
-                    .event_id(name.trim())
-                    .ok_or_else(|| fail(format!("no module registered the event {name}")))?;
-                let mut clauses = Vec::with_capacity(event.clauses.len());
-                for (key, clause) in &event.clauses {
-                    clauses.push(
-                        self.resolve_clause(rules, clause)
-                            .map_err(|why| format!("[{section}] {key}: {why}"))?,
-                    );
-                }
-                events.push(EventDef {
-                    kind: vera20k_wasm_ext::triggers::EVENT_MODULE,
-                    op: 0,
-                    interval: 0,
-                    id,
-                    value: 0,
-                    clauses,
-                });
-                continue;
+/// One trigger section as a `TriggerDef` and the module its `Wasm:`
+/// actions address; `None` when a house it names has no house here.
+fn resolve_ini_trigger(
+    interner: &StringInterner,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    spec: &TriggerSpec,
+) -> Result<Option<(ModuleSource, TriggerDef)>, String> {
+    let section = &spec.section;
+    let decide = spec
+        .decide
+        .as_ref()
+        .map(|(source, name)| (source.unwrap_or(ModuleSource::Mod), name.as_str()));
+    let modules: Vec<ModuleSource> = spec
+        .actions
+        .iter()
+        .filter_map(|(_, action)| match action {
+            ActionSpec::Module { source, .. } => Some(source.unwrap_or(ModuleSource::Mod)),
+            ActionSpec::Kind { .. } => None,
+        })
+        .chain(decide.map(|(source, _)| source))
+        .collect();
+    let source = modules.first().copied().unwrap_or(ModuleSource::Mod);
+    if modules.iter().any(|s| *s != source) {
+        return Err(format!(
+            "[{section}] its Wasm: actions must all address one module"
+        ));
+    }
+    let house = match &spec.house {
+        None => 0,
+        Some(country) => match ini_house(interner, houses, rules, country) {
+            Ok(Some(house)) => house,
+            Ok(None) => {
+                log::info!(
+                    target: "ext_module",
+                    "INI trigger [{section}] left out: no {country} house in this scenario"
+                );
+                return Ok(None);
             }
-            let kind = vera20k_wasm_ext::event_kind_id(&event.name)
-                .ok_or_else(|| fail(format!("no event kind {}", event.name)))?;
-            if !super::events::raises(rules, kind)
-                && !vera20k_wasm_ext::decide::DECISION_ONLY_EVENTS.contains(&kind)
-            {
-                return Err(fail(format!("this game does not raise {} yet", event.name)));
-            }
-            let id = match event.id.as_deref() {
-                None => -1,
-                Some(text) => self.ini_event_id(kind, text).map_err(fail)?,
-            };
+            Err(why) => return Err(format!("[{section}] House={country}: {why}")),
+        },
+    };
+    let mut events = Vec::with_capacity(spec.events.len());
+    for event in &spec.events {
+        let fail = |why: String| format!("[{section}] {}: {why}", event.key);
+        // `Event=Wasm:name`: a registered module event (INI
+        // RFC 0001 section 6h).
+        if let Some(name) = strip_prefix_ci(&event.name, "Wasm:") {
+            let id = ext_modules
+                .ini
+                .event_id(name.trim())
+                .ok_or_else(|| fail(format!("no module registered the event {name}")))?;
             let mut clauses = Vec::with_capacity(event.clauses.len());
             for (key, clause) in &event.clauses {
                 clauses.push(
-                    self.resolve_clause(rules, clause)
+                    resolve_clause(ext_modules, rules, clause)
                         .map_err(|why| format!("[{section}] {key}: {why}"))?,
                 );
             }
             events.push(EventDef {
-                kind,
-                op: event.op,
-                interval: event.interval,
+                kind: vera20k_wasm_ext::triggers::EVENT_MODULE,
+                op: 0,
+                interval: 0,
                 id,
-                value: event.value,
+                value: 0,
                 clauses,
             });
+            continue;
         }
-        let mut actions = Vec::with_capacity(spec.actions.len());
-        for (key, action) in &spec.actions {
-            match self.resolve_action(rules, source, action) {
-                Ok(Some(action)) => actions.push(action),
-                Ok(None) => {
-                    log::info!(
-                        target: "ext_module",
-                        "INI trigger [{section}] left out: {key} names a country without a house"
-                    );
-                    return Ok(None);
-                }
-                Err(why) => return Err(format!("[{section}] {key}: {why}")),
-            }
+        let kind = vera20k_wasm_ext::event_kind_id(&event.name)
+            .ok_or_else(|| fail(format!("no event kind {}", event.name)))?;
+        if !super::events::raises(rules, kind)
+            && !vera20k_wasm_ext::decide::DECISION_ONLY_EVENTS.contains(&kind)
+        {
+            return Err(fail(format!("this game does not raise {} yet", event.name)));
         }
-        let decide_key = match decide {
-            Some((source, name)) => self
-                .module_action_key(source, name)
-                .map_err(|why| format!("[{section}] Decide: {why}"))?,
+        let id = match event.id.as_deref() {
             None => -1,
+            Some(text) => ini_event_id(ext_modules, kind, text).map_err(fail)?,
         };
-        Ok(Some((
-            source,
-            TriggerDef {
-                house,
-                repeat: spec.repeat,
-                difficulty: spec.difficulty,
-                flags: 0,
-                decide_key,
-                events,
-                actions,
-            },
-        )))
-    }
-
-    /// A country's house reference; `None` when the scenario has no house of
-    /// it.
-    fn ini_house(&self, rules: &RuleSet, country: &str) -> Result<Option<i64>, String> {
-        let index = rules
-            .country_index(country.trim())
-            .ok_or_else(|| format!("no country {}", country.trim()))?;
-        Ok(self
-            .house_by_country_index(index, rules)
-            .and_then(|house| self.houses.index_of(house))
-            .map(house_ref))
-    }
-
-    /// An event's `id`: a number, or by event kind a property name
-    /// (`PropertyPoll`) or a variable name (`VariablePoll`).
-    fn ini_event_id(&self, kind: i32, text: &str) -> Result<i32, String> {
-        match kind {
-            EVENT_VARIABLE_POLL => self.ini_variable(text),
-            _ => match number(text) {
-                Ok(number) => Ok(number),
-                Err(why) if kind != EVENT_PROPERTY_POLL => Err(why),
-                Err(_) => {
-                    vera20k_wasm_ext::property_id(text).ok_or_else(|| format!("no property {text}"))
-                }
-            },
+        let mut clauses = Vec::with_capacity(event.clauses.len());
+        for (key, clause) in &event.clauses {
+            clauses.push(
+                resolve_clause(ext_modules, rules, clause)
+                    .map_err(|why| format!("[{section}] {key}: {why}"))?,
+            );
         }
-    }
-
-    /// A variable name (the mod's `vera.vars`, `map.` for the map's) or a
-    /// Red Alert 2 variable number.
-    fn ini_variable(&self, name: &str) -> Result<i32, String> {
-        if let Ok(number) = number(name) {
-            return match LOCAL_VARS.contains(&number) || GLOBAL_VARS.contains(&number) {
-                true => Ok(number),
-                false => Err(format!("no variable {number}")),
-            };
-        }
-        self.ext_modules
-            .vars
-            .lookup(ModuleSource::Mod, name)
-            .ok_or_else(|| format!("no declared variable {name}"))
-    }
-
-    fn resolve_clause(&self, rules: &RuleSet, clause: &ClauseSpec) -> Result<FilterClause, String> {
-        let subject = match &clause.reads {
-            Reads::Var(target, name) => FilterSubject::Var {
-                var: self.ini_variable(name)?,
-                target: *target,
-            },
-            Reads::Property(whose, name) => {
-                let prop = vera20k_wasm_ext::property_id(name)
-                    .ok_or_else(|| format!("no property {name}"))?;
-                if !super::has_kind(rules, TABLE_PROPERTY, prop) {
-                    return Err(format!("this game does not read {name} yet"));
-                }
-                match whose {
-                    Whose::Subject => FilterSubject::Subject(prop),
-                    Whose::Other => FilterSubject::Other(prop),
-                    Whose::House => FilterSubject::House(prop),
-                }
-            }
-        };
-        Ok(FilterClause {
-            subject,
-            op: clause.op,
-            value: clause.value,
-        })
-    }
-
-    /// The dispatch key of `name` in module `source`'s `vera.actions`.
-    fn module_action_key(&self, source: ModuleSource, name: &str) -> Result<i32, String> {
-        let slot = self
-            .ext_modules
-            .slots
-            .iter()
-            .find(|slot| slot.source == source)
-            .ok_or_else(|| match source {
-                ModuleSource::Mod => "the mod has no rules.wasm".to_owned(),
-                ModuleSource::Map => "the map has no rules module".to_owned(),
-            })?;
-        slot.module
-            .action_key(name)
-            .ok_or_else(|| format!("the {source:?} module's vera.actions has no {name}"))
-    }
-
-    /// One action as an `ActionDef`; `None` when a `house` parameter names a
-    /// country without a house here.
-    fn resolve_action(
-        &self,
-        rules: &RuleSet,
-        source: ModuleSource,
-        action: &ActionSpec,
-    ) -> Result<Option<ActionDef>, String> {
-        let (name, target, args) = match action {
-            ActionSpec::Module {
-                name, target, text, ..
-            } => {
-                let key = self.module_action_key(source, name)?;
-                return Ok(Some(ActionDef {
-                    kind: ACTION_MODULE,
-                    target: *target,
-                    params: ActionParams {
-                        id: key,
-                        ..ActionParams::default()
-                    },
-                    text: text.clone().unwrap_or_default(),
-                }));
-            }
-            ActionSpec::Kind { name, target, args } => (name, *target, args),
-        };
-        let kind = vera20k_wasm_ext::action_kind_id(name)
-            .ok_or_else(|| format!("no action kind {name}"))?;
-        if kind == ACTION_MODULE {
-            return Err("write a module action as Wasm:name".into());
-        }
-        if !super::actions::has_action(kind, rules) {
-            return Err(format!("this game does not run {name} yet"));
-        }
-        let schema = action_params(kind).ok_or_else(|| format!("{name} is not written in INI"))?;
-        let mut params = ActionParams::default();
-        let mut text = String::new();
-        let mut args = args.iter().map(String::as_str);
-        if target == ActionTarget::Cell {
-            params.cell = waypoint_ref(args.next().unwrap_or_default())
-                .map_err(|why| format!("target Cell takes a waypoint first: {why}"))?;
-        }
-        let args: Vec<&str> = args.collect();
-        if args.len() > schema.len() {
-            return Err(format!("{name} takes {} parameters", schema.len()));
-        }
-        for (param, arg) in schema.iter().zip(args) {
-            if arg.is_empty() {
-                continue;
-            }
-            match param {
-                Param::Id(kind) => params.id = self.ini_id(rules, *kind, arg)?,
-                Param::Enum(kind) => {
-                    params.arg = match number(arg) {
-                        Ok(number) => number,
-                        Err(_) => kind
-                            .value(arg)
-                            .ok_or_else(|| format!("{arg:?} is not a {kind:?}"))?,
-                    };
-                }
-                Param::Arg2 => params.arg2 = number(arg)?,
-                Param::Value => params.value = i64::from(number(arg)?),
-                Param::Value2 => params.value2 = i64::from(number(arg)?),
-                Param::Cell => params.cell = waypoint_ref(arg)?,
-                Param::House => match self.ini_house(rules, arg)? {
-                    Some(house) => params.house = house,
-                    None => return Ok(None),
-                },
-                Param::Text => text = arg.to_owned(),
-            }
-        }
-        Ok(Some(ActionDef {
+        events.push(EventDef {
             kind,
-            target,
-            params,
-            text,
-        }))
+            op: event.op,
+            interval: event.interval,
+            id,
+            value: event.value,
+            clauses,
+        });
     }
+    let mut actions = Vec::with_capacity(spec.actions.len());
+    for (key, action) in &spec.actions {
+        match resolve_action(
+            interner,
+            houses,
+            triggers,
+            ext_modules,
+            rules,
+            source,
+            action,
+        ) {
+            Ok(Some(action)) => actions.push(action),
+            Ok(None) => {
+                log::info!(
+                    target: "ext_module",
+                    "INI trigger [{section}] left out: {key} names a country without a house"
+                );
+                return Ok(None);
+            }
+            Err(why) => return Err(format!("[{section}] {key}: {why}")),
+        }
+    }
+    let decide_key = match decide {
+        Some((source, name)) => module_action_key(ext_modules, source, name)
+            .map_err(|why| format!("[{section}] Decide: {why}"))?,
+        None => -1,
+    };
+    Ok(Some((
+        source,
+        TriggerDef {
+            house,
+            repeat: spec.repeat,
+            difficulty: spec.difficulty,
+            flags: 0,
+            decide_key,
+            events,
+            actions,
+        },
+    )))
+}
 
-    /// An `id` parameter: a number, or a name of `kind`.
-    fn ini_id(&self, rules: &RuleSet, kind: IdKind, text: &str) -> Result<i32, String> {
-        if kind == IdKind::Variable {
-            return self.ini_variable(text);
-        }
-        if kind == IdKind::ModuleEvent {
-            return self
-                .ext_modules
-                .ini
-                .event_id(text)
-                .ok_or_else(|| format!("no module registered the event {text}"));
-        }
-        if let Ok(number) = number(text) {
-            return Ok(number);
-        }
-        let rules_name = |kind| super::rules_name_id(rules, kind, text).flatten();
-        let found = match kind {
-            IdKind::Sound | IdKind::Variable | IdKind::ModuleEvent => None,
-            IdKind::TechnoType => rules_name(NAME_TECHNO_TYPE),
-            IdKind::Weapon => rules_name(NAME_WEAPON),
-            IdKind::Warhead => rules_name(NAME_WARHEAD),
-            IdKind::SuperWeapon => rules_name(NAME_SUPER_WEAPON),
-            IdKind::Anim => rules_name(NAME_ANIM),
-            IdKind::VoxelAnim => rules_name(NAME_VOXEL_ANIM),
-            IdKind::ParticleSystem => rules_name(NAME_PARTICLE_SYSTEM),
-            IdKind::TeamType => self
-                .stock_definition(crate::sim::trigger_runtime::StockReferenceKind::Team, text)
-                .and_then(|index| i32::try_from(index).ok()),
-            IdKind::Property => vera20k_wasm_ext::property_id(text),
-        };
-        found.ok_or_else(|| match kind {
-            IdKind::Sound => format!(
-                "{text:?} is not a number; give a sound as its soundmd.ini [SoundList] index"
-            ),
-            _ => format!("no {kind:?} {text}"),
-        })
+/// A country's house reference; `None` when the scenario has no house of
+/// it.
+fn ini_house(
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+    country: &str,
+) -> Result<Option<i64>, String> {
+    let index = rules
+        .country_index(country.trim())
+        .ok_or_else(|| format!("no country {}", country.trim()))?;
+    Ok(house_by_country_index(interner, houses, index, rules)
+        .and_then(|house| houses.index_of(house))
+        .map(house_ref))
+}
+
+/// An event's `id`: a number, or by event kind a property name
+/// (`PropertyPoll`) or a variable name (`VariablePoll`).
+fn ini_event_id(ext_modules: &ExtModules, kind: i32, text: &str) -> Result<i32, String> {
+    match kind {
+        EVENT_VARIABLE_POLL => ini_variable(ext_modules, text),
+        _ => match number(text) {
+            Ok(number) => Ok(number),
+            Err(why) if kind != EVENT_PROPERTY_POLL => Err(why),
+            Err(_) => {
+                vera20k_wasm_ext::property_id(text).ok_or_else(|| format!("no property {text}"))
+            }
+        },
     }
+}
+
+/// A variable name (the mod's `vera.vars`, `map.` for the map's) or a
+/// Red Alert 2 variable number.
+fn ini_variable(ext_modules: &ExtModules, name: &str) -> Result<i32, String> {
+    if let Ok(number) = number(name) {
+        return match LOCAL_VARS.contains(&number) || GLOBAL_VARS.contains(&number) {
+            true => Ok(number),
+            false => Err(format!("no variable {number}")),
+        };
+    }
+    ext_modules
+        .vars
+        .lookup(ModuleSource::Mod, name)
+        .ok_or_else(|| format!("no declared variable {name}"))
+}
+
+fn resolve_clause(
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    clause: &ClauseSpec,
+) -> Result<FilterClause, String> {
+    let subject = match &clause.reads {
+        Reads::Var(target, name) => FilterSubject::Var {
+            var: ini_variable(ext_modules, name)?,
+            target: *target,
+        },
+        Reads::Property(whose, name) => {
+            let prop =
+                vera20k_wasm_ext::property_id(name).ok_or_else(|| format!("no property {name}"))?;
+            if !super::has_kind(rules, TABLE_PROPERTY, prop) {
+                return Err(format!("this game does not read {name} yet"));
+            }
+            match whose {
+                Whose::Subject => FilterSubject::Subject(prop),
+                Whose::Other => FilterSubject::Other(prop),
+                Whose::House => FilterSubject::House(prop),
+            }
+        }
+    };
+    Ok(FilterClause {
+        subject,
+        op: clause.op,
+        value: clause.value,
+    })
+}
+
+/// The dispatch key of `name` in module `source`'s `vera.actions`.
+fn module_action_key(
+    ext_modules: &ExtModules,
+    source: ModuleSource,
+    name: &str,
+) -> Result<i32, String> {
+    let slot = ext_modules
+        .slots
+        .iter()
+        .find(|slot| slot.source == source)
+        .ok_or_else(|| match source {
+            ModuleSource::Mod => "the mod has no rules.wasm".to_owned(),
+            ModuleSource::Map => "the map has no rules module".to_owned(),
+        })?;
+    slot.module
+        .action_key(name)
+        .ok_or_else(|| format!("the {source:?} module's vera.actions has no {name}"))
+}
+
+/// One action as an `ActionDef`; `None` when a `house` parameter names a
+/// country without a house here.
+fn resolve_action(
+    interner: &StringInterner,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    source: ModuleSource,
+    action: &ActionSpec,
+) -> Result<Option<ActionDef>, String> {
+    let (name, target, args) = match action {
+        ActionSpec::Module {
+            name, target, text, ..
+        } => {
+            let key = module_action_key(ext_modules, source, name)?;
+            return Ok(Some(ActionDef {
+                kind: ACTION_MODULE,
+                target: *target,
+                params: ActionParams {
+                    id: key,
+                    ..ActionParams::default()
+                },
+                text: text.clone().unwrap_or_default(),
+            }));
+        }
+        ActionSpec::Kind { name, target, args } => (name, *target, args),
+    };
+    let kind =
+        vera20k_wasm_ext::action_kind_id(name).ok_or_else(|| format!("no action kind {name}"))?;
+    if kind == ACTION_MODULE {
+        return Err("write a module action as Wasm:name".into());
+    }
+    if !super::actions::has_action(kind, rules) {
+        return Err(format!("this game does not run {name} yet"));
+    }
+    let schema = action_params(kind).ok_or_else(|| format!("{name} is not written in INI"))?;
+    let mut params = ActionParams::default();
+    let mut text = String::new();
+    let mut args = args.iter().map(String::as_str);
+    if target == ActionTarget::Cell {
+        params.cell = waypoint_ref(args.next().unwrap_or_default())
+            .map_err(|why| format!("target Cell takes a waypoint first: {why}"))?;
+    }
+    let args: Vec<&str> = args.collect();
+    if args.len() > schema.len() {
+        return Err(format!("{name} takes {} parameters", schema.len()));
+    }
+    for (param, arg) in schema.iter().zip(args) {
+        if arg.is_empty() {
+            continue;
+        }
+        match param {
+            Param::Id(kind) => params.id = ini_id(triggers, ext_modules, rules, *kind, arg)?,
+            Param::Enum(kind) => {
+                params.arg = match number(arg) {
+                    Ok(number) => number,
+                    Err(_) => kind
+                        .value(arg)
+                        .ok_or_else(|| format!("{arg:?} is not a {kind:?}"))?,
+                };
+            }
+            Param::Arg2 => params.arg2 = number(arg)?,
+            Param::Value => params.value = i64::from(number(arg)?),
+            Param::Value2 => params.value2 = i64::from(number(arg)?),
+            Param::Cell => params.cell = waypoint_ref(arg)?,
+            Param::House => match ini_house(interner, houses, rules, arg)? {
+                Some(house) => params.house = house,
+                None => return Ok(None),
+            },
+            Param::Text => text = arg.to_owned(),
+        }
+    }
+    Ok(Some(ActionDef {
+        kind,
+        target,
+        params,
+        text,
+    }))
+}
+
+/// An `id` parameter: a number, or a name of `kind`.
+fn ini_id(
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    kind: IdKind,
+    text: &str,
+) -> Result<i32, String> {
+    if kind == IdKind::Variable {
+        return ini_variable(ext_modules, text);
+    }
+    if kind == IdKind::ModuleEvent {
+        return ext_modules
+            .ini
+            .event_id(text)
+            .ok_or_else(|| format!("no module registered the event {text}"));
+    }
+    if let Ok(number) = number(text) {
+        return Ok(number);
+    }
+    let rules_name = |kind| super::rules_name_id(rules, kind, text).flatten();
+    let found = match kind {
+        IdKind::Sound | IdKind::Variable | IdKind::ModuleEvent => None,
+        IdKind::TechnoType => rules_name(NAME_TECHNO_TYPE),
+        IdKind::Weapon => rules_name(NAME_WEAPON),
+        IdKind::Warhead => rules_name(NAME_WARHEAD),
+        IdKind::SuperWeapon => rules_name(NAME_SUPER_WEAPON),
+        IdKind::Anim => rules_name(NAME_ANIM),
+        IdKind::VoxelAnim => rules_name(NAME_VOXEL_ANIM),
+        IdKind::ParticleSystem => rules_name(NAME_PARTICLE_SYSTEM),
+        IdKind::TeamType => stock_definition(
+            triggers,
+            crate::sim::trigger_runtime::StockReferenceKind::Team,
+            text,
+        )
+        .and_then(|index| i32::try_from(index).ok()),
+        IdKind::Property => vera20k_wasm_ext::property_id(text),
+    };
+    found.ok_or_else(|| match kind {
+        IdKind::Sound => {
+            format!("{text:?} is not a number; give a sound as its soundmd.ini [SoundList] index")
+        }
+        _ => format!("no {kind:?} {text}"),
+    })
 }
 
 /// What `Wasm.Tags` on `section` binds: the TechnoType of that name, else

@@ -8,6 +8,8 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::superweapon;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::rng_state;
 use serde_json::json;
 
 fn scene(kind: i32) -> (Simulation, RuleSet, MapFile, InternedId, InternedId) {
@@ -32,7 +34,7 @@ fn scene_with_rules(
     let mut sim = Simulation::with_seed(31);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     sim.install_playfield_from_map_header(&map.header);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session.set_binary_frame_for_test(1000);
     let owner = sim.interner.intern("Americans");
@@ -40,18 +42,35 @@ fn scene_with_rules(
     for id in [owner, other] {
         sim.houses
             .register(HouseState::new(id, 0, Some(id), id == owner, 0, 10));
-        superweapon::construct_house_supers(&mut sim, &rules, id, false);
+        superweapon::construct_house_supers(
+            &mut sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.super_weapons,
+            sim.session.binary_frame(),
+            &rules,
+            id,
+            false,
+        );
     }
     sim.session.set_current_house_for_test(Some(owner));
     sim.session.game_options_mut_for_test().super_weapons = true;
-    sim.initialize_trigger_definitions(
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &map,
         &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
         None,
         None,
         None,
     );
-    sim.classify_map_triggers(&rules);
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     let id = sim.interner.get(&rules.super_weapon_order[index]).unwrap();
     (sim, rules, map, owner, id)
 }
@@ -64,7 +83,7 @@ fn spring(sim: &mut Simulation, rules: &RuleSet) {
 fn super_grant_actions_reach_retained_instances_and_immediate_one_time_readiness() {
     for kind in [33, 34] {
         let (mut sim, rules, _, owner, id) = scene(kind);
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         spring(&mut sim, &rules);
         let instance = &sim.super_weapons[&owner][&id];
         assert!(
@@ -80,7 +99,11 @@ fn super_grant_actions_reach_retained_instances_and_immediate_one_time_readiness
         let other = sim.interner.get("Russians").unwrap();
         assert!(!sim.super_weapons[&owner][&unused].is_active());
         assert!(!sim.super_weapons[&other][&id].is_active());
-        assert_eq!(sim.rng_state(), rng, "grant does not draw from any stream");
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng,
+            "grant does not draw from any stream"
+        );
         assert_eq!(superweapon::super_timer_views(&sim, &rules).len(), 1);
         assert_eq!(
             superweapon::superweapon_views_for_owner(&sim, &rules, &owner).len(),

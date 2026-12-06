@@ -80,7 +80,7 @@ pub(crate) struct CombatLightRenderer {
 
 impl CombatLightRenderer {
     pub(crate) fn new(gpu: &GpuContext) -> Self {
-        Self::new_with_device(&gpu.device, &gpu.queue, gpu.surface_format)
+        Self::new_with_device(gpu.device(), gpu.queue(), gpu.surface_format())
     }
 
     pub(crate) fn new_with_device(
@@ -299,8 +299,8 @@ impl CombatLightRenderer {
         zoom: f32,
     ) {
         self.prepare_with_device(
-            &gpu.device,
-            &gpu.queue,
+            gpu.device(),
+            gpu.queue(),
             records,
             screen_size,
             camera_pos,
@@ -382,6 +382,14 @@ impl CombatLightRenderer {
         self.targets.render_view.clone()
     }
 
+    /// The composition's encoded (unorm) view, through which a pass stores
+    /// and blends its bytes as they are (`BatchRenderer::draw_ui_encoded`).
+    /// On the WebGL fallback it is the sRGB view itself
+    /// (`webgl::encoded_format`), where nothing draws through it.
+    pub(crate) fn encoded_composition_view(&self) -> wgpu::TextureView {
+        self.targets.encoded_view.clone()
+    }
+
     /// Live world composition behind [`Self::composition_view`]. Wheel zoom
     /// resolves this into a separate frame before screen-fixed UI is added.
     pub(crate) fn composition_texture(&self) -> &wgpu::Texture {
@@ -413,7 +421,7 @@ impl CombatLightRenderer {
     /// retains Display slot or persistent-vector order and accounts the
     /// returned passes through the shared submission owner.
     pub(crate) fn draw_records(
-        &self,
+        &mut self,
         encoder: &mut wgpu::CommandEncoder,
         tactical: [u32; 4],
         records: &[usize],
@@ -508,7 +516,7 @@ fn intersects(a: [u32; 4], b: [u32; 4]) -> bool {
 
 /// Bounds of combat_light.wgsl's light surface, after its existing integer
 /// world projection. Zoom moves the centre and scales the 256x128 world-pixel
-/// mask by `zoom` target pixels per mask texel (`docs/zoom-one-pass.md`).
+/// mask by `zoom` target pixels per mask texel (`docs/en/zoom-one-pass.md`).
 fn light_copy_bounds(center: [i32; 2], camera: &CameraUniform, target: [u32; 2]) -> [u32; 4] {
     let full = [0, 0, target[0], target[1]];
     // Restrict this optimisation to normal finite presentation inputs. The
@@ -608,6 +616,8 @@ fn create_composition_targets(
         depth_or_array_layers: 1,
     };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        #[cfg(not(target_os = "horizon"))]
+        texture_binding_view_dimension: None,
         label: Some("Combat Light Tactical Composition Surface"),
         size: extent,
         mip_level_count: 1,
@@ -633,6 +643,8 @@ fn create_composition_targets(
         ..Default::default()
     });
     let scratch_texture = device.create_texture(&wgpu::TextureDescriptor {
+        #[cfg(not(target_os = "horizon"))]
+        texture_binding_view_dimension: None,
         label: Some("Combat Light Destination Snapshot"),
         size: extent,
         mip_level_count: 1,
@@ -670,6 +682,8 @@ fn create_composition_targets(
 
 fn create_native_mask_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        #[cfg(not(target_os = "horizon"))]
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
         label: Some("Combat Light Native 64-Surface Mask Array"),
         size: wgpu::Extent3d {
             width: MASK_WIDTH,
@@ -775,6 +789,41 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires an OpenGL adapter and VERA20K_TEST_WEBGL_FALLBACK=1"]
+    fn fallback_composition_keeps_2d_and_array_bindings_distinct() {
+        let gpu = crate::render::gpu::GpuContext::new_offscreen((4, 4), wgpu::Backends::GL)
+            .expect("the regression requires an OpenGL adapter");
+        assert!(crate::render::gpu::webgl_fallback(gpu.device()));
+        let renderer = CombatLightRenderer::new(&gpu);
+        // The native mask is bound as D2Array by the constructor. The scene
+        // remains a D2 texture when another pass samples the composition.
+        let view = renderer.targets.texture.create_view(&Default::default());
+        let layout = gpu
+            .device()
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Downlevel composition sampling layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                }],
+            });
+        let _binding = gpu.device().create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Downlevel composition sampling"),
+            layout: &layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            }],
+        });
+    }
+
+    #[test]
     fn welding_reached_masks_match_original_construction() {
         let native = crate::render::tactical_compat::welding_tests::native();
         let atlas = build_native_mask_atlas();
@@ -790,415 +839,6 @@ mod tests {
                 &atlas[index * stride..(index + 1) * stride],
                 expected,
                 "original5FF420 Welding mask{index}"
-            );
-        }
-    }
-
-    #[test]
-    #[ignore = "requires GPU; whole original immediate Welding light pixels and filtered logical index mapping"]
-    fn production_welding_light_pixels_and_logical_indices_match_original() {
-        use crate::render::tactical_compat::welding_tests as fixture;
-        use crate::render::terrain_draw_gpu_tests::{Gpu, encoded};
-        let gpu = Gpu::new();
-        for format in [
-            wgpu::TextureFormat::Bgra8UnormSrgb,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-        ] {
-            let mut renderer =
-                CombatLightRenderer::new_with_device(&gpu.device, &gpu.queue, format);
-            for row in fixture::native()["system_draw_cases"].as_array().unwrap() {
-                let input = &row["input"];
-                let light = &row["light"];
-                let size = fixture::array::<2>(&input["size"]).map(|value| value as u32);
-                let mut camera = fixture::array::<2>(&input["camera"]);
-                camera[1] += crate::util::lepton::absolute_leptons_to_screen(0, 0, 0).1 as i32;
-                let at = fixture::array::<3>(&input["position"]);
-                let mut records = Vec::new();
-                if light["admitted"] == true {
-                    let record = CombatLightDrawRecord {
-                        coord: crate::sim::projectile::ProjectileCoord::new(at[0], at[1], at[2]),
-                        surface_index: fixture::int(&light["surface_index"]),
-                        flags: fixture::int(&light["flags"]) as u32,
-                    };
-                    records.extend([
-                        CombatLightDrawRecord {
-                            surface_index: -1,
-                            ..record
-                        },
-                        record,
-                        CombatLightDrawRecord {
-                            surface_index: 74,
-                            ..record
-                        },
-                        CombatLightDrawRecord {
-                            coord: crate::sim::projectile::ProjectileCoord::new(
-                                at[0] + 4096,
-                                at[1],
-                                at[2],
-                            ),
-                            ..record
-                        },
-                    ]);
-                }
-                renderer.prepare_with_device(
-                    &gpu.device,
-                    &gpu.queue,
-                    &records,
-                    size.map(|value| value as f32),
-                    camera.map(|value| value as f32),
-                    1.,
-                );
-                let initial = encoded(fixture::int(&input["background"]) as u16, format)
-                    .repeat((size[0] * size[1]) as usize);
-                gpu.queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: renderer.composition_texture(),
-                        mip_level: 0,
-                        origin: wgpu::Origin3d::ZERO,
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    &initial,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(size[0] * 4),
-                        rows_per_image: Some(size[1]),
-                    },
-                    renderer.composition_texture().size(),
-                );
-                let mut encoder = gpu.device.create_command_encoder(&Default::default());
-                if !records.is_empty() {
-                    let clip = fixture::array::<4>(&input["clip"]).map(|value| value as u32);
-                    assert_eq!(renderer.draw_records(&mut encoder, clip, &[0]), 0);
-                    assert_eq!(renderer.draw_records(&mut encoder, clip, &[1]), 1);
-                    assert_eq!(renderer.draw_records(&mut encoder, clip, &[2]), 0);
-                }
-                let read = gpu.read(&mut encoder, renderer.composition_texture());
-                let output = gpu.finish(encoder, &[read], size);
-                let expected = fixture::expected_words(row);
-                for (index, (pixel, &expected)) in output[0]
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .zip(&expected)
-                    .enumerate()
-                {
-                    let rgb = if format == wgpu::TextureFormat::Bgra8UnormSrgb {
-                        [pixel[2], pixel[1], pixel[0]]
-                    } else {
-                        [pixel[0], pixel[1], pixel[2]]
-                    };
-                    assert_eq!(
-                        crate::render::native_surface_format::RGB565.pack_rgb8(rgb),
-                        expected,
-                        "{} {format:?} pixel{index}",
-                        input["name"]
-                    );
-                    assert_eq!(pixel[3], 255);
-                }
-            }
-        }
-    }
-
-    #[test]
-    #[ignore = "requires GPU; bounded destination copies against full-current scratch through the same light raster"]
-    fn bounded_light_copies_match_full_current_scratch() {
-        use crate::render::terrain_draw_gpu_tests::{Gpu, encoded};
-
-        let gpu = Gpu::new();
-        let base = CombatLightDrawRecord {
-            coord: crate::sim::projectile::ProjectileCoord::new(1024, 768, 128),
-            surface_index: 63,
-            flags: 1,
-        };
-        let anchor = project_combat_light_anchor(base.coord).map(|value| value as f32);
-        let cases = [
-            (
-                "fractional",
-                [512_u32, 256],
-                [180.375_f32, 125.625],
-                1.25_f32,
-                [7, 5, 490, 240],
-                true,
-            ),
-            (
-                "negative_partial",
-                [512, 256],
-                [-40.25, 8.125],
-                0.75,
-                [0, 0, 120, 90],
-                true,
-            ),
-            (
-                "resized_partial",
-                [333, 219],
-                [330.625, 209.375],
-                2.375,
-                [19, 11, 314, 208],
-                true,
-            ),
-            (
-                "offscreen",
-                [333, 219],
-                [-400.25, -200.375],
-                0.625,
-                [0, 0, 333, 219],
-                false,
-            ),
-            (
-                "scissored_overlap",
-                [512, 256],
-                [200.125, 130.875],
-                1.875,
-                [85, 30, 190, 150],
-                true,
-            ),
-            // An unusual but finite zoom exercises the conservative fallback.
-            (
-                "fallback",
-                [512, 256],
-                [180.375, 125.625],
-                1.0 / 32.0,
-                [7, 5, 490, 240],
-                true,
-            ),
-        ];
-        for format in [
-            wgpu::TextureFormat::Bgra8UnormSrgb,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-        ] {
-            // Reuse both renderers across camera/zoom/record changes and a
-            // resize, so bounds must be invalidated by the actual prepare.
-            let mut renderers = std::array::from_fn::<_, 2, _>(|_| {
-                CombatLightRenderer::new_with_device(&gpu.device, &gpu.queue, format)
-            });
-            for (case, &(name, size, screen_center, zoom, tactical, visible)) in
-                cases.iter().enumerate()
-            {
-                let camera = std::array::from_fn(|axis| anchor[axis] - screen_center[axis] / zoom);
-                let mut records = vec![
-                    CombatLightDrawRecord {
-                        surface_index: -1,
-                        ..base
-                    },
-                    base,
-                    CombatLightDrawRecord {
-                        coord: crate::sim::projectile::ProjectileCoord::new(1152, 768, 128),
-                        flags: 0,
-                        ..base
-                    },
-                    CombatLightDrawRecord {
-                        surface_index: 74,
-                        ..base
-                    },
-                    CombatLightDrawRecord {
-                        coord: crate::sim::projectile::ProjectileCoord::new(1024, 832, 128),
-                        surface_index: 24,
-                        flags: 6,
-                    },
-                    CombatLightDrawRecord {
-                        coord: crate::sim::projectile::ProjectileCoord::new(33792, 768, 128),
-                        ..base
-                    },
-                ];
-                if case % 2 == 1 {
-                    records.pop();
-                    records.rotate_left(1);
-                }
-                let initial: Vec<u8> = (0..size[1])
-                    .flat_map(|y| {
-                        (0..size[0]).flat_map(move |x| {
-                            let word = 0x5269_u16.wrapping_add(((x * 17 + y * 31) & 0x0fff) as u16);
-                            let mut pixel = encoded(word, format);
-                            pixel[3] = (128 + ((x + y) & 127)) as u8;
-                            pixel
-                        })
-                    })
-                    .collect();
-                let stale = [251_u8, 3, 157, 37].repeat((size[0] * size[1]) as usize);
-                for renderer in &mut renderers {
-                    renderer.prepare_with_device(
-                        &gpu.device,
-                        &gpu.queue,
-                        &records,
-                        size.map(|value| value as f32),
-                        camera,
-                        zoom,
-                    );
-                    for (texture, bytes) in [
-                        (renderer.composition_texture(), &initial),
-                        (&renderer.targets.scratch_texture, &stale),
-                    ] {
-                        gpu.queue.write_texture(
-                            wgpu::TexelCopyTextureInfo {
-                                texture,
-                                mip_level: 0,
-                                origin: wgpu::Origin3d::ZERO,
-                                aspect: wgpu::TextureAspect::All,
-                            },
-                            bytes,
-                            wgpu::TexelCopyBufferLayout {
-                                offset: 0,
-                                bytes_per_row: Some(size[0] * 4),
-                                rows_per_image: Some(size[1]),
-                            },
-                            texture.size(),
-                        );
-                    }
-                }
-                let mut encoder = gpu.device.create_command_encoder(&Default::default());
-                let mut reads = Vec::new();
-                for (record, light) in records.iter().enumerate() {
-                    for (variant, renderer) in renderers.iter().enumerate() {
-                        if variant == 1 {
-                            // Transport reference only: seed the entire current
-                            // destination immediately before the SAME production
-                            // draw. No second raster, mask, blend or geometry
-                            // implementation supplies an expected pixel.
-                            encoder.copy_texture_to_texture(
-                                wgpu::TexelCopyTextureInfo {
-                                    texture: renderer.composition_texture(),
-                                    mip_level: 0,
-                                    origin: wgpu::Origin3d::ZERO,
-                                    aspect: wgpu::TextureAspect::All,
-                                },
-                                wgpu::TexelCopyTextureInfo {
-                                    texture: &renderer.targets.scratch_texture,
-                                    mip_level: 0,
-                                    origin: wgpu::Origin3d::ZERO,
-                                    aspect: wgpu::TextureAspect::All,
-                                },
-                                renderer.composition_texture().size(),
-                            );
-                        }
-                        // Only a supported record inside the scissor closes a
-                        // pass; the far record is outside every view.
-                        assert_eq!(
-                            renderer.draw_records(&mut encoder, tactical, &[record]),
-                            usize::from(
-                                (0..64).contains(&light.surface_index)
-                                    && visible
-                                    && light.coord.x < 4096
-                            ),
-                            "{name} {format:?} logical{record}"
-                        );
-                        reads.push(gpu.read(&mut encoder, renderer.composition_texture()));
-                    }
-                }
-                let output = gpu.finish(encoder, &reads, size);
-                let mut previous = &initial;
-                let mut changed_draws = 0;
-                for (record, pair) in output.chunks_exact(2).enumerate() {
-                    assert_eq!(
-                        pair[0].iter().zip(&pair[1]).position(|(a, b)| a != b),
-                        None,
-                        "{name} {format:?} logical{record}: bounded/full-scratch byte"
-                    );
-                    changed_draws += usize::from(previous != &pair[1]);
-                    previous = &pair[1];
-                }
-                if visible {
-                    assert!(
-                        changed_draws >= 2,
-                        "{name} must exercise sequential overlapping edits"
-                    );
-                } else {
-                    assert_eq!(changed_draws, 0, "offscreen records change no pixel");
-                }
-            }
-        }
-    }
-
-    #[test]
-    #[ignore = "requires GPU; overlapping lights drawn by one call against one call each"]
-    fn overlapping_lights_in_one_call_match_one_call_each() {
-        use crate::render::terrain_draw_gpu_tests::{Gpu, encoded};
-
-        let gpu = Gpu::new();
-        let format = wgpu::TextureFormat::Bgra8UnormSrgb;
-        let size = [512_u32, 256];
-        let tactical = [7, 5, 490, 240];
-        // Seventy lights around one spot with brightening, darkening and
-        // channel-disabling flags: a full pass, whose later lights replay
-        // earlier ones past bit 32, then a pass of six.
-        let records: Vec<_> = (0..70)
-            .map(|light: i32| CombatLightDrawRecord {
-                coord: crate::sim::projectile::ProjectileCoord::new(
-                    1024 + 7 * light,
-                    768 + 3 * light,
-                    128,
-                ),
-                surface_index: (light * 37) % 64,
-                flags: [0, 1, 6, 8][light as usize % 4],
-            })
-            .collect();
-        let all: Vec<_> = (0..records.len()).collect();
-        let anchor = project_combat_light_anchor(records[0].coord).map(|value| value as f32);
-        let initial: Vec<u8> = (0..size[1])
-            .flat_map(|y| {
-                (0..size[0]).flat_map(move |x| {
-                    encoded(
-                        0x5269_u16.wrapping_add(((x * 17 + y * 31) & 0x0fff) as u16),
-                        format,
-                    )
-                })
-            })
-            .collect();
-        for (zoom, offset) in [(1.0_f32, [256.0_f32, 128.0]), (1.25, [180.375, 125.625])] {
-            let camera = std::array::from_fn(|axis| anchor[axis] - offset[axis] / zoom);
-            let mut renderers = std::array::from_fn::<_, 2, _>(|_| {
-                CombatLightRenderer::new_with_device(&gpu.device, &gpu.queue, format)
-            });
-            for renderer in &mut renderers {
-                renderer.prepare_with_device(
-                    &gpu.device,
-                    &gpu.queue,
-                    &records,
-                    size.map(|value| value as f32),
-                    camera,
-                    zoom,
-                );
-                gpu.queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: renderer.composition_texture(),
-                        mip_level: 0,
-                        origin: wgpu::Origin3d::ZERO,
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    &initial,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(size[0] * 4),
-                        rows_per_image: Some(size[1]),
-                    },
-                    renderer.composition_texture().size(),
-                );
-            }
-            let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            let [each, together] = &renderers;
-            let each_passes: usize = all
-                .iter()
-                .map(|&record| each.draw_records(&mut encoder, tactical, &[record]))
-                .sum();
-            assert_eq!(
-                each_passes,
-                records.len(),
-                "zoom {zoom}: every light is visible"
-            );
-            assert_eq!(
-                together.draw_records(&mut encoder, tactical, &all),
-                2,
-                "zoom {zoom}"
-            );
-            let reads = [
-                gpu.read(&mut encoder, each.composition_texture()),
-                gpu.read(&mut encoder, together.composition_texture()),
-            ];
-            let output = gpu.finish(encoder, &reads, size);
-            assert_ne!(output[0], initial, "zoom {zoom}: the lights edit pixels");
-            assert_eq!(
-                output[0].iter().zip(&output[1]).position(|(a, b)| a != b),
-                None,
-                "zoom {zoom}: one call equals one call per light"
             );
         }
     }

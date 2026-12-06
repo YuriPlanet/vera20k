@@ -29,7 +29,8 @@ determinism and state authority outrank style.
 
 ## Performance
 
-- **M-HOTPATH** Benchmark hot paths, profile CPU *and* allocations, document hot spots.
+- **M-HOTPATH** Find hot paths in existing profiles and the code, and document hot spots;
+  benchmark or profile only when the user asks (AGENTS.md).
   Typical wins: fewer re-allocations and `format!` strings, fewer collection clones,
   no re-hashing, fast hasher for trusted keys.
 - **M-AVOID-INDIRECTION** Hot types avoid nested heap indirection; lift hot fields next

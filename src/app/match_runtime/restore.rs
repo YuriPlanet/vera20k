@@ -2,6 +2,7 @@
 
 use crate::app::AppState;
 use crate::app::match_runtime::sim_host::SimWrite;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
 /// Apply the validated world/resources and the already-prepared asset bundle.
 /// Recoverable preparation has finished before any outgoing state is cleared.
@@ -16,15 +17,22 @@ pub(crate) fn commit_prepared_load(
     // radar FIFO publishes a service input between frames.
     crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
     let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     crate::app::radar_movie::retire(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
+        &state.strings,
         &mut state.audio,
-        &state.persistence,
+        &state.settings,
         wall_ms,
     );
     crate::app::chrono_screen::retire(
@@ -55,14 +63,27 @@ pub(crate) fn commit_prepared_load(
     );
     // The outgoing replay closes before the process dummy and runtime change.
     crate::app::match_runtime::sim_tick::close_replay_segment_for_new_timeline(state);
+    // VERA improvement (`[General] ResetScenarioScreenShake=`, default true)
+    // and NPatch (#2931): clear residual screen shake on scenario transitions.
+    let reset_screen_shake = crate::app::should_reset_scenario_screen_shake(
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+    );
     crate::app::reset_scenario_exit_runtime(
         &mut state.frontend,
         &mut state.match_state,
         &mut state.audio,
+        reset_screen_shake,
     );
     let committed = prepared.commit_into(
         &mut state.process_assets,
-        &state.frontend.frontend_main_rng,
+        state.random.main(),
         &mut state.match_state.sim_runtime,
     );
     crate::app::audio_runtime::bind_match_eva_context(
@@ -92,11 +113,11 @@ pub(crate) fn commit_prepared_load(
                 .simulation,
             committed.map.source(),
             state
-                .platform
-                .game_config
-                .as_ref()
+                .config
+                .game_config()
                 .map(|config| config.paths.ra2_dir.as_path()),
             launch_dir,
+            state.process_assets.manager(),
         )
     });
     // The client modules look for the saved map's file there too.
@@ -177,23 +198,37 @@ pub(crate) fn commit_prepared_load(
         theater_name,
         theater_ext,
     };
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     crate::app::loading::transitions::install_world_presentation(
         &state.platform,
+        &state.config,
         &mut state.renderer,
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.match_state,
-        &mut state.process_assets,
-        &state.persistence,
+        rules_source,
+        &mut state.shell_rules,
+        &state.process_assets,
+        &mut state.strings,
+        &state.settings,
         map,
         committed.presentation,
     );
     // MouseLoad5BE092 restores the radar as saved, TacticalMapAvailable
     // included, so the rebuilt radar starts from the loaded House's radar.
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     state.match_state.match_presentation.has_radar =
-        crate::app::presentation::building_anim::local_has_radar(
-            &state.frontend,
-            &state.match_state,
-        );
+        crate::app::presentation::building_anim::local_has_radar(&state.match_state, rules);
     state.match_state.match_presentation.loaded_radar_housing = committed.radar_housing;
     // Load_Game's Set_View_Dimensions (`0x0067E7F9`): Init `0x005D3A60`
     // deletes every row and an open edit, and SetWidth `0x005D4AD0` leaves
@@ -203,21 +238,41 @@ pub(crate) fn commit_prepared_load(
         &state.renderer,
         &state.frontend.screen,
         &state.match_state.match_presentation,
-        &state.persistence,
+        &state.settings,
     )
     .0 as i32;
     let message_list = &mut state.match_state.match_presentation.message_list;
     *message_list = crate::ui::messages::MessageList::scenario();
     message_list.set_width(tactical_w);
+    let mut sounds = UiSounds::default();
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     crate::app::input::messages::post_art_problems(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
+        rules_source,
+        &state.shell_rules,
+        &state.strings,
+        &mut sounds,
+        &state.settings,
+    );
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
-        &state.persistence,
+        sounds,
     );
     state
         .match_state
@@ -267,7 +322,7 @@ pub(crate) fn commit_prepared_load(
     if let Some(assets) = state.process_assets.manager() {
         state.audio.restore_saved_theme(
             committed.map.theme_slots(),
-            state.persistence.options_profile.in_game_music,
+            state.settings.in_game_music(),
             assets,
             music_now_ms,
         );
@@ -339,7 +394,7 @@ pub(crate) fn commit_prepared_load(
         &mut state.renderer,
         &state.frontend.screen,
         &mut state.match_state,
-        &state.persistence,
+        &state.settings,
         committed.details.tactical_view,
     );
 
@@ -349,15 +404,22 @@ pub(crate) fn commit_prepared_load(
         .match_state
         .network_quality
         .reset(state.platform.frame_pacer.total_render_deferrals());
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     crate::app::presentation::sidebar_render::refresh_sidebar_projection(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
+        &state.strings,
         &mut state.audio,
-        &state.persistence,
+        &state.settings,
     );
     // The incoming chrome owns the footer allowance; refresh its layout
     // before initializing derived geometry, including on a cold/different-side
@@ -367,7 +429,7 @@ pub(crate) fn commit_prepared_load(
         &state.renderer,
         &state.frontend.screen,
         &state.match_state.match_presentation,
-        &state.persistence,
+        &state.settings,
     );
     state
         .match_state
@@ -392,9 +454,8 @@ pub(crate) fn commit_prepared_load(
             assets,
             map_source,
             state
-                .platform
-                .game_config
-                .as_ref()
+                .config
+                .game_config()
                 .map(|config| config.paths.ra2_dir.as_path()),
             launch_dir.as_deref(),
         ),

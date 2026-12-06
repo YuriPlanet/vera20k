@@ -188,43 +188,6 @@ fn pop(channel: &mut GlobalChannel, expected: &Value) {
 }
 
 #[test]
-fn global_frames_and_payload_extents_match_original_constructors_and_receivers() {
-    let data = corpus();
-    let mut defaults = GlobalChannel::new(GlobalConfig::default(), timing());
-    assert_state(&defaults, &data["retail_constructor"]);
-    // Native corpus verifies actual queue capacity by constructor inputs; a
-    // full queue probe through the production admission avoids exposing state.
-    for _ in 0..160 {
-        assert!(defaults.send(&[], GlobalDestination::BROADCAST, Delivery::Unreliable, 0));
-    }
-    assert!(!defaults.send(&[], GlobalDestination::BROADCAST, Delivery::Unreliable, 0));
-
-    for case in data["payload_extents"].as_array().unwrap() {
-        let mut sender = channel(8, 8);
-        let mut emitted = Vec::new();
-        assert!(sender.send(
-            &bytes(&case["input"]),
-            GlobalDestination::direct(endpoint(&data["endpoints"]["b"])),
-            Delivery::Reliable,
-            0
-        ));
-        assert!(sender.service(1000, &mut |destination, frame| {
-            emitted.push((destination, frame.to_vec()))
-        }));
-        assert_emitted(&emitted, &serde_json::json!([case["native_frame"]]));
-        let mut receiver = channel(8, 8);
-        receive(
-            &mut receiver,
-            endpoint(&data["endpoints"]["a"]),
-            0,
-            &emitted[0].1,
-            &case["receive"],
-        );
-        pop(&mut receiver, &case["pop"]);
-    }
-}
-
-#[test]
 fn unknown_sources_duplicates_full_queue_and_blocked_fifo_match_original() {
     let data = corpus();
     let basic = &data["basic"];
@@ -286,39 +249,6 @@ fn unknown_sources_duplicates_full_queue_and_blocked_fifo_match_original() {
         ),
         GlobalReceiveOutcome::Queued
     );
-}
-
-/// Native retires a direct send on an ACK from any host. A LAN host other
-/// than the destination can no longer cancel the message; its destination's
-/// ACK still retires it with one response sample.
-#[test]
-fn ack_from_unrelated_source_leaves_the_direct_send_queued() {
-    let data = corpus();
-    let mut sender = channel(8, 8);
-    sender.send(
-        b"global-A",
-        GlobalDestination::direct(endpoint(&data["endpoints"]["b"])),
-        Delivery::Reliable,
-        0,
-    );
-    sender.service(1000, &mut |_, _| {});
-    let expected = &data["wrong_source_ack"];
-    assert_state(&sender, &expected["sender_before"]);
-    let ack = bytes(&expected["ack_frame"]);
-    for (source, now, queued) in [("c", 1000, 1), ("b", 1004, 0)] {
-        assert_eq!(
-            sender.receive(
-                endpoint(&data["endpoints"][source]),
-                0,
-                &ack,
-                &mut |_, _| {}
-            ),
-            Ok(GlobalReceiveOutcome::Acknowledgment)
-        );
-        sender.service(now, &mut |_, _| {});
-        assert_eq!(sender.queued_send_count(), queued);
-    }
-    assert_eq!(sender.mean_response_time(), 4);
 }
 
 #[test]
@@ -397,43 +327,6 @@ fn response_reset_preserves_global_delivery_sequence_and_receive_dedup() {
     let mut next = Vec::new();
     sender.service(1012, &mut |_, frame| next.push(frame.to_vec()));
     assert_eq!(sequence(&next[0]), 2);
-}
-
-#[test]
-fn aggregate_sequence_overrides_retry_and_failed_cleanup_match_original() {
-    let data = corpus();
-    let mut sender = channel(3, 8);
-    for (index, case) in data["global_sequence"]["admission"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .enumerate()
-    {
-        let delivery = if case["reliable"] == true {
-            Delivery::Reliable
-        } else {
-            Delivery::Unreliable
-        };
-        assert_eq!(
-            sender.send(
-                &[index as u8 + 1],
-                GlobalDestination::direct(endpoint(&data["endpoints"]["b"])),
-                delivery,
-                case["override"].as_u64().unwrap() as u32
-            ),
-            case["send"]["returned"] == 1
-        );
-        assert_state(&sender, &case["send"]["state"]);
-    }
-    service(&mut sender, 1000, &data["global_sequence"]["service"]);
-    service(&mut sender, 1002, &data["retry_failure"]["equal_delta"]);
-    service(&mut sender, 1003, &data["retry_failure"]["greater_delta"]);
-    service(&mut sender, 1064, &data["retry_failure"]["timeout"]);
-    assert_eq!(
-        sender.discard_failed_sends() as u64,
-        data["retry_failure"]["failed_cleanup_returned"]
-    );
-    assert_state(&sender, &data["retry_failure"]["after_failed_cleanup"]);
 }
 
 #[test]

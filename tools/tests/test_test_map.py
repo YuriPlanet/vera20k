@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def regenerate(entry) -> bytes:
     """Run the entry's recorded regeneration command in-process."""
     command = list(entry.regenerate)
-    size, starts, battle = 250, None, None
+    size, starts, battle, airstrike = 250, None, None, False
     index = 0
     while index < len(command):
         if command[index] == "--size":
@@ -31,9 +31,12 @@ def regenerate(entry) -> bytes:
         elif command[index] == "--battle":
             battle = int(command[index + 1])
             index += 2
+        elif command[index] == "--airstrike":
+            airstrike = True
+            index += 1
         else:
             index += 1
-    return build_map(size, starts, battle=battle).encode("ascii")
+    return build_map(size, starts, battle=battle, airstrike=airstrike).encode("ascii")
 
 
 class TestMapRegistryTests(unittest.TestCase):
@@ -91,6 +94,21 @@ class TestMapRegistryTests(unittest.TestCase):
                 else:
                     self.assertEqual(spawns, requested)
 
+    def test_airstrike_preview_does_not_add_the_stock_force(self):
+        executable = ROOT / "target" / "recorded-game"
+        with (
+            mock.patch.dict(run_test_map.os.environ, {}, clear=True),
+            mock.patch.object(run_test_map.cargo_run, "invoke", return_value=0),
+            mock.patch.object(
+                run_test_map.cargo_run, "resolve_binary", return_value=(executable, "fast")
+            ),
+            mock.patch.object(run_test_map.subprocess, "call", return_value=0) as launch,
+        ):
+            self.assertEqual(run_test_map.interactive(run_test_map.BY_NAME["airstrike"], []), 0)
+            self.assertEqual(
+                launch.call_args.kwargs["env"]["RA2_DEBUG_SPAWN_UNITS"], ""
+            )
+
     def test_interactive_build_resolves_owned_binary_before_launch(self):
         executable = ROOT / "target" / "recorded-game"
         with (
@@ -100,10 +118,10 @@ class TestMapRegistryTests(unittest.TestCase):
             ) as resolve,
             mock.patch.object(run_test_map.subprocess, "call", return_value=7) as launch,
         ):
-            self.assertEqual(run_test_map.interactive(MAPS[0], ["--features", "phobos"]), 7)
+            self.assertEqual(run_test_map.interactive(MAPS[0], ["--features", "perf"]), 7)
             build.assert_called_once_with(
                 ["build", "-p", "vera20k", "--bin", "vera20k", "--profile", "fast",
-                 "--features", "phobos"], cwd=ROOT,
+                 "--features", "perf"], cwd=ROOT,
             )
             resolve.assert_called_once_with(ROOT, "vera20k", "fast")
             self.assertEqual(launch.call_args.args[0], [str(executable)])

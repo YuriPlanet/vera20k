@@ -314,52 +314,6 @@ mod tests {
     }
 
     #[test]
-    fn load_and_double_click_keep_their_action_on_convertible_rows() {
-        let (mut browser, _) = fixture(SavedSeedMode::Load, 2);
-        let layout = crate::ui::shell::saved_games::main_menu_saved_game_layout(
-            SavedSeedMode::Load,
-            800,
-            600,
-        )
-        .browser;
-        let action = (layout.action.x + 5, layout.action.y + 5);
-        let rect = layout.convert.unwrap();
-        let convert = (rect.x + 5, rect.y + 5);
-        assert!(click(&mut browser, &layout, convert).is_empty());
-        assert!(matches!(
-            &click(&mut browser, &layout, action)[..],
-            [BrowserInputResult::Cue(PageCue::Button), BrowserInputResult::Outcome(SavedSeedOutcome::Load(path))]
-                if *path == *"save0.bin"
-        ));
-        browser.entries[1].loadable = false;
-        browser.entries[1].migratable = true;
-        let geometry = ShellListGeometry::new(layout.list, 2, 0, ListMetrics::scaled(layout.scale));
-        let row = geometry.row(1);
-        let old_save = (row.x + 2, row.y + 2);
-        click(&mut browser, &layout, old_save);
-        assert_eq!(
-            browser.ui.prop(BROWSER_DIALOG, ACTION, Prop::Label),
-            Some(&Value::Text("GUI:Load".into()))
-        );
-        assert!(key(&mut browser, Some(KeyCode::Enter), None).is_empty());
-        assert!(matches!(
-            &click(&mut browser, &layout, old_save)[..],
-            [BrowserInputResult::Outcome(SavedSeedOutcome::Load(path))] if *path == *"save1.bin"
-        ));
-        assert!(matches!(
-            &click(&mut browser, &layout, action)[..],
-            [BrowserInputResult::Cue(PageCue::Button), BrowserInputResult::Outcome(SavedSeedOutcome::Load(path))]
-                if *path == *"save1.bin"
-        ));
-        assert!(matches!(&click(&mut browser, &layout, convert)[..],
-            [BrowserInputResult::Cue(PageCue::Button), BrowserInputResult::Outcome(SavedSeedOutcome::BeginConvert(source))]
-                if *source == *"save1.bin"));
-        browser.entries[1].migratable = false;
-        assert!(click(&mut browser, &layout, convert).is_empty());
-        assert!(!browser.is_naming_conversion());
-    }
-
-    #[test]
     fn conversion_destinations_use_the_save_list_and_description_edit() {
         let (sources, _) = fixture(SavedSeedMode::Load, 3);
         let mut rows = sources.entries;

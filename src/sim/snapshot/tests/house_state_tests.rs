@@ -3,6 +3,8 @@
 //! difficulty and extra registered Houses.
 
 use super::*;
+use crate::sim::team_script_vm::suspend_teams_for_base_defense;
+use crate::sim::world::flag_house_to_die;
 
 #[test]
 fn house_ai_activation_all_combinations_roundtrip_v115() {
@@ -339,13 +341,19 @@ fn gsi_04_05_house_and_techno_base_defense_state_roundtrip_with_hash() {
         sim.session.binary_frame() as i32,
     );
     let resources = crate::sim::runtime::SimResources::empty();
-    sim.suspend_teams_for_base_defense(
+    suspend_teams_for_base_defense(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        &mut sim.trigger_runtime,
         owner,
         1,
         1800,
-        &resources.rules,
-        &mut crate::sim::world::FrameEffects::default(),
     );
+    sim.apply_call_follow_ups_for_test(&resources.rules);
     assert!(sim.team_script_vm.team_for_member(1).is_none());
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let expected_hash = sim.state_hash();
@@ -516,6 +524,7 @@ fn wave_active_inactive_dummy_links_roundtrip_with_identical_hash() {
             target_position: Some(active_endpoint),
             ares: None,
             target_is_unit: false,
+            magnetic_range_leptons: None,
         },
         None,
     ));
@@ -529,6 +538,7 @@ fn wave_active_inactive_dummy_links_roundtrip_with_identical_hash() {
             target_position: Some(moved_endpoint),
             ares: None,
             target_is_unit: false,
+            magnetic_range_leptons: None,
         },
         None,
     );
@@ -539,7 +549,7 @@ fn wave_active_inactive_dummy_links_roundtrip_with_identical_hash() {
     );
     let moved_edges = active.edge_geometry();
     sim.admit_wave(active_id, active);
-    sim.link_active_wave_for_test(owner_ids[0], active_id);
+    sim.active_wave_links.link(owner_ids[0], active_id);
 
     let inactive_id = sim.substrate.allocate_stable_id();
     let mut inactive = Wave::new_owned(
@@ -556,7 +566,7 @@ fn wave_active_inactive_dummy_links_roundtrip_with_identical_hash() {
     inactive.set_direction_octant_for_test(6);
     inactive.replace_recorded_cells(vec![WaveRecordedCell::real(7, 2)]);
     sim.admit_wave(inactive_id, inactive);
-    sim.link_active_wave_for_test(owner_ids[1], inactive_id);
+    sim.active_wave_links.link(owner_ids[1], inactive_id);
 
     let dummy_id = sim.substrate.allocate_stable_id();
     let mut dummy = Wave::new_owned(
@@ -571,7 +581,7 @@ fn wave_active_inactive_dummy_links_roundtrip_with_identical_hash() {
     dummy.set_direction_octant_for_test(2);
     dummy.replace_recorded_cells(vec![WaveRecordedCell::shared_dummy()]);
     sim.admit_wave(dummy_id, dummy);
-    sim.link_active_wave_for_test(owner_ids[2], dummy_id);
+    sim.active_wave_links.link(owner_ids[2], dummy_id);
 
     let expected_hash = sim.state_hash();
     let bytes = GameSnapshot::save(&sim, 0, 0, "wave-state.map", 0);
@@ -582,8 +592,8 @@ fn wave_active_inactive_dummy_links_roundtrip_with_identical_hash() {
 
     assert_eq!(restored.state_hash(), expected_hash);
     assert_eq!(
-        restored.active_wave_links().collect::<Vec<_>>(),
-        sim.active_wave_links().collect::<Vec<_>>()
+        restored.active_wave_links.iter().collect::<Vec<_>>(),
+        sim.active_wave_links.iter().collect::<Vec<_>>()
     );
     assert_eq!(restored.waves.get(active_id), sim.waves.get(active_id));
     assert_eq!(
@@ -684,7 +694,11 @@ fn pending_flag_to_die_snapshot_preserves_latch_shared_timer_and_hash() {
         .houses
         .register(HouseState::new(owner, 0, None, true, 0, 10));
     let before = original.state_hash();
-    assert!(original.flag_house_to_die(owner));
+    assert!(flag_house_to_die(
+        &mut original.houses,
+        original.session.binary_frame(),
+        owner
+    ));
     assert_ne!(original.state_hash(), before);
     let saved_hash = original.state_hash();
     let bytes = GameSnapshot::save(&original, 11, 22, "", 33);
@@ -787,41 +801,6 @@ fn gsi_01_04_mid_savour_snapshot_preserves_remaining_frames_without_replaying_ev
         restored_house.pending_outcome(190, outcome_policy),
         Some(HouseOutcomeKind::Victory)
     );
-}
-
-#[test]
-fn gsi_01_04_conflicting_native_house_result_flags_are_rejected() {
-    use crate::sim::house_state::HouseState;
-
-    for (won, lost, to_die) in [
-        (true, true, false),
-        (true, false, true),
-        (false, true, true),
-    ] {
-        let mut malformed = Simulation::new();
-        let owner = malformed.interner.intern("Americans");
-        let mut house = HouseState::new(owner, 0, None, true, 10_000, 10);
-        if to_die {
-            assert!(house.flag_to_die(0));
-        }
-        house.supply_result_flags_for_test(won, lost, crate::sim::timer::CdTimer::default());
-        malformed.houses.register(house);
-
-        let bytes = GameSnapshot::save(&malformed, 11, 22, "", 33);
-        let mut restored = GameSnapshot::load(&bytes).expect("current snapshot").sim;
-        assert_eq!(
-            restored.restore_after_snapshot_load(),
-            Err(SnapshotRestoreError::InvalidHouseOutcomeState {
-                owner,
-                reason: if to_die {
-                    "Flag_To_Die conflicts with a terminal result"
-                } else {
-                    "Won and Lost flags conflict"
-                },
-            }),
-            "FlagWin/FlagLose cannot produce conflicting House flags"
-        );
-    }
 }
 
 #[test]

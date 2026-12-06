@@ -15,6 +15,9 @@
 //! `GUIMoveInSound` (stock `MenuSlideIn`); the end cue `ShellButtonSlideSound` is
 //! empty in stock rules.
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
@@ -25,8 +28,13 @@ use crate::app::AppState;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::menu_page::MenuPageSpec;
 
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
+use crate::app::saved_games_page::SavedGamesPage;
+use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use crate::render::gpu::GpuContext;
+use crate::ui::shell::controller::DialogController;
 pub(crate) use crate::ui::shell::slide::{
     ColumnDraw, PanelArt, ShellFrameWave, SlideColumn, WaveDirection,
 };
@@ -44,6 +52,7 @@ pub(crate) enum ShellSlideKind {
     MoviesAndCredits,
     /// Dialog 0x129 — movie list (Play Movie and Back).
     MovieList,
+    Replays,
     /// VERA's Mods page, from the Mods button of Options.
     Mods,
     /// Dialog 0x102 — offline skirmish setup.
@@ -112,6 +121,7 @@ impl ShellSlideKind {
             ShellSlideKind::SinglePlayer => 0x0100,
             ShellSlideKind::MoviesAndCredits => 0x0101,
             ShellSlideKind::MovieList => 0x0129,
+            ShellSlideKind::Replays => crate::ui::replays_shell::DIALOG.0,
             ShellSlideKind::Mods => crate::ui::mods_shell::DIALOG.0,
             ShellSlideKind::Skirmish => 0x0102,
             ShellSlideKind::Campaign => 0x0094,
@@ -152,6 +162,9 @@ impl ShellSlideKind {
         // WOL's simplified pages must slide only their visible buttons too.
         let top_buttons = page.map_or_else(
             || match self {
+                ShellSlideKind::MainMenu => {
+                    crate::ui::main_menu_shell::MAIN_MENU_PAGE.stacked.len() as u32
+                }
                 ShellSlideKind::Options => {
                     crate::ui::main_menu_dialogs::options::shell::OPTIONS_PAGE
                         .stacked
@@ -194,7 +207,7 @@ fn new_wave(
     // `right_panel_rects(window)` to reach the same count. Retail 640/800
     // keep the live window's own rows, but for Options where they are too
     // few for its column: that page is fitted there too.
-    let config = &gpu.config;
+    let config = gpu.config();
     let (width, height) = (config.width as i32, config.height as i32);
     let fitted = crate::app::frontend::shell_layout::fills_window(gpu)
         || (kind == ShellSlideKind::MainMenu
@@ -212,13 +225,27 @@ fn new_wave(
     let rows = crate::ui::shell::geom::right_panel_rects(width, height)
         .tile_count
         .max(1) as u32;
-    let page = frontend.wol.as_ref().and_then(|visit| match kind {
-        ShellSlideKind::WolWelcome => Some(&crate::ui::wol_shell::WOL_WELCOME_PAGE),
-        ShellSlideKind::WolLogin => Some(visit.login()?.policy.page_spec()),
-        ShellSlideKind::WolLobby => Some(visit.lobby()?.ui.page_spec()),
-        _ => None,
-    });
+    let page = match kind {
+        // Ares's campaign list shows Load, which the column counts
+        // (`0x0060A180` counts the visible buttons).
+        ShellSlideKind::Campaign => (frontend.campaign.as_ref())
+            .and_then(|campaign| campaign.menu().list())
+            .map(|_| &crate::ui::campaign_shell::ares_list::PAGE),
+        _ => frontend.wol.as_ref().and_then(|visit| match kind {
+            ShellSlideKind::WolWelcome => Some(&crate::ui::wol_shell::WOL_WELCOME_PAGE),
+            ShellSlideKind::WolLogin => Some(visit.login()?.policy.page_spec()),
+            ShellSlideKind::WolLobby => Some(visit.lobby()?.ui.page_spec()),
+            _ => None,
+        }),
+    };
     let mut column = kind.column(rows, page);
+    if kind == ShellSlideKind::Score && frontend.replays.result().is_some() {
+        column.top_buttons += 1;
+    }
+    // VERA's wide page has Switch Layout under Setups.
+    if kind == ShellSlideKind::Skirmish && frontend.skirmish_shell_state.is_wide() {
+        column.top_buttons += 1;
+    }
     if kind == ShellSlideKind::Options
         && let Some(dialog) = frontend.options_dialog.as_ref()
         && let Some((top_buttons, button_above_back)) =
@@ -276,9 +303,13 @@ pub(crate) enum ShellExitStart {
 /// Begin the teardown slide of dialog `kind`, which produced `then`. Only the
 /// steadily shown dialog slides out: one still sliding in, or one that is not
 /// the showing dialog, returns its result at once.
-pub(crate) fn begin_shell_exit(
+pub(crate) fn begin_shell_exit<R>(
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
     kind: ShellSlideKind,
     network_start: bool,
@@ -287,7 +318,14 @@ pub(crate) fn begin_shell_exit(
     if frontend.shell_exit.is_some() {
         return ShellExitStart::AlreadyLeaving;
     }
-    if current_shell_slide_target(frontend, match_state) != Some(kind)
+    if current_shell_slide_target(
+        shell_art,
+        frontend,
+        movie_player,
+        movies,
+        shell_layout,
+        match_state,
+    ) != Some(kind)
         || frontend.shell_slide_active_shell != Some(kind)
         || frontend.shell_first_paint_slide.is_some()
     {
@@ -321,15 +359,27 @@ impl ShellExit {
 /// has been shown. A dialog that stopped showing while it slid out (another
 /// route replaced it, such as a game loaded from an overlay panel) takes its
 /// result with it.
-pub(crate) fn advance_shell_exit(
+pub(crate) fn advance_shell_exit<R>(
     platform: &PlatformState,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
     sfx_player: &mut Option<SfxPlayer>,
     now: Instant,
 ) -> Option<ShellExitThen> {
     let kind = frontend.shell_exit.as_ref()?.kind;
-    if current_shell_slide_target(frontend, match_state) != Some(kind) {
+    if current_shell_slide_target(
+        shell_art,
+        frontend,
+        movie_player,
+        movies,
+        shell_layout,
+        match_state,
+    ) != Some(kind)
+    {
         frontend.shell_exit = None;
         return None;
     }
@@ -384,16 +434,17 @@ pub(crate) fn shell_slide_running(frontend: &FrontendState) -> bool {
 /// boundary, even when the destination never reaches a paint, so a collapsed
 /// 0xE2 -> 0x100 -> Back round trip makes a fresh 0xE2 entry edge (new
 /// statics, new slide) instead of inheriting the old terminal title.
-pub(crate) fn invalidate_main_menu_dialog_instance(frontend: &mut FrontendState) {
+pub(crate) fn invalidate_main_menu_dialog_instance(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+) {
     frontend.shell_slide_active_shell = None;
     frontend.shell_first_paint_slide = None;
     // A new 0xE2 starts with no press or hover: its status line stays empty
     // until a hover message arrives from the real cursor position. The
     // controller's 0xE2 instance is cleared wherever it sits, under a message
     // box included.
-    frontend
-        .shell_controller
-        .restart_instance(crate::ui::main_menu_shell::MAIN_MENU_DIALOG);
+    dialogs.restart_instance(crate::ui::main_menu_shell::MAIN_MENU_DIALOG);
 }
 
 /// Drive the entry slide before the frame is drawn: a newly showing dialog
@@ -401,15 +452,31 @@ pub(crate) fn invalidate_main_menu_dialog_instance(frontend: &mut FrontendState)
 /// advances one 30 ms tick when due; once every tick has been shown the
 /// dialog's SHOW completion runs, so this frame already paints the steady
 /// dialog. Returns the dialog whose slide-in completed.
-pub(crate) fn drive_shell_entry(
+pub(crate) fn drive_shell_entry<R>(
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    saved_games: &SavedGamesPage,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
     now: Instant,
 ) -> Option<ShellSlideKind> {
-    let target = current_shell_slide_target(frontend, match_state);
+    let target = current_shell_slide_target(
+        shell_art,
+        frontend,
+        movie_player,
+        movies,
+        shell_layout,
+        match_state,
+    );
     let previous = frontend.shell_slide_active_shell;
     if target != previous {
         frontend.shell_slide_active_shell = target;
@@ -422,11 +489,15 @@ pub(crate) fn drive_shell_entry(
             frontend.shell_status_line.reset();
             let wave = new_wave(&renderer.gpu, frontend, kind, WaveDirection::SlideIn);
             frontend.shell_first_paint_slide = Some(wave);
-            crate::app::App::play_shell_slide_in_sound(
-                frontend,
-                match_state,
-                process_assets,
+            // The first-paint slide-in cue ([AudioVisual] GUIMoveInSound,
+            // stock `MenuSlideIn`), once at the start of each allow-listed
+            // shell dialog's controls-reveal slide; silent while the key is
+            // empty or unset.
+            play_ui_sounds(
+                rules,
+                process_assets.audio_catalog(),
                 sfx_player,
+                UiSound::GuiMoveIn.into(),
             );
         }
     }
@@ -437,18 +508,28 @@ pub(crate) fn drive_shell_entry(
         return None;
     }
     frontend.shell_first_paint_slide = None;
-    // The slide-in's end cue precedes its SHOW completion (`0x00607F59`).
-    crate::app::App::play_shell_slide_completion_sound(
-        frontend,
-        match_state,
-        process_assets,
+    // The slide-in's end cue precedes its SHOW completion (`0x00607F59`):
+    // `ShellButtonSlideSound`, which the slide engine `0x006071E0` plays as
+    // a slide-in ends, before the dialog's SHOW completion `0x4EC`
+    // (`0x00607F46..0x00607F9B`); a slide-out ends with `0x4ED` and no
+    // sound. Stock rules leave the key empty, so this is silent there.
+    play_ui_sounds(
+        rules,
+        process_assets.audio_catalog(),
         sfx_player,
+        UiSound::ShellButtonSlide.into(),
     );
     show_completion(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules,
+        saved_games,
         process_assets,
+        strings,
         sfx_player,
         kind,
         now,
@@ -461,8 +542,14 @@ pub(crate) fn drive_shell_entry(
 fn show_completion(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    saved_games: &SavedGamesPage,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
     kind: ShellSlideKind,
     now: Instant,
@@ -475,15 +562,19 @@ fn show_completion(
             return crate::app::shell_network_setup::show_statics(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                rules,
                 process_assets,
+                strings,
             );
         }
         ShellSlideKind::Skirmish => {
             let (title, game_type, map_label) =
                 crate::app::frontend::skirmish_shell_render::skirmish_right_panel_label_strings(
-                    frontend,
-                    process_assets,
+                    frontend, maps, strings,
                 );
             let statics = &mut frontend.skirmish_shell_state.statics;
             return statics.show(&title, &game_type, &map_label, now);
@@ -491,7 +582,7 @@ fn show_completion(
         // Choose Map `0x6B`, whose statics outlive the random-map dialog, and
         // `0x105`, whose statics outlive the seed browser.
         ShellSlideKind::ChooseMap | ShellSlideKind::RandomMap => {
-            let title = active_page_title_text(frontend, process_assets, kind);
+            let title = active_page_title_text(frontend, saved_games, strings, kind);
             let shell = &mut frontend.skirmish_shell_state;
             let statics = if kind == ShellSlideKind::ChooseMap {
                 shell
@@ -518,7 +609,7 @@ fn show_completion(
                 .as_ref()
                 .and_then(|art| art.scra.as_ref())
                 .map_or(0, |strip| strip.frames.len());
-            let sound = crate::app::state::active_rules(frontend, match_state)
+            let sound = rules
                 .filter(|_| kind == ShellSlideKind::CampaignScore)
                 .and_then(|rules| rules.general.score_anim_sound())
                 .map(str::to_owned);
@@ -542,14 +633,13 @@ fn show_completion(
             }
             crate::app::frontend::score_shell_render::score_title_text(
                 &frontend.score_page,
-                process_assets,
+                strings,
             )
         }
         ShellSlideKind::MainMenu => {
-            crate::app::frontend::main_menu_shell_render::main_menu_title_text(process_assets)
-                .into_owned()
+            crate::app::frontend::main_menu_shell_render::main_menu_title_text(strings).into_owned()
         }
-        _ => active_page_title_text(frontend, process_assets, kind),
+        _ => active_page_title_text(frontend, saved_games, strings, kind),
     };
     // The family pages' heading 0x694 and status line 0x695.
     frontend.shell_page_title.set_text(&heading, now);
@@ -557,17 +647,19 @@ fn show_completion(
     frontend.shell_status_line.start(now);
 }
 
-pub(crate) fn blocks_shell_input(frontend: &FrontendState) -> bool {
+pub(crate) fn blocks_shell_input(
+    frontend: &FrontendState,
+    exit: &crate::app::process_exit::ProcessExit,
+) -> bool {
     // The graceful quit cascade also freezes shell input (the original processes
     // no input during its blocking teardown), so a stray click can't re-enter the
     // menu mid-fade.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    if frontend.browser_exit_pending {
+    if exit.browser_exit_pending() {
         return true;
     }
     frontend.quit_cascade.is_some()
         || shell_slide_running(frontend)
-        || external_menu_wait(frontend).is_some()
+        || external_waits_at_main_menu(frontend)
         || update_check_holds_main_menu(frontend)
 }
 
@@ -584,7 +676,7 @@ pub(crate) fn update_check_holds_main_menu(frontend: &FrontendState) -> bool {
         && frontend.shell_route == crate::app::shell_route::ShellRoute::MainMenu
 }
 
-/// Why an external network launch (docs/spawn.md) is at the main menu. It
+/// Why an external network launch (docs/en/spawn.md) is at the main menu. It
 /// shows the empty menu backdrop there and takes no shell input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExternalMenuWait {
@@ -594,12 +686,19 @@ pub(crate) enum ExternalMenuWait {
     Reporting,
 }
 
-pub(crate) fn external_menu_wait(frontend: &FrontendState) -> Option<ExternalMenuWait> {
-    let external = frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
+/// An external network launch is at the main menu ([`ExternalMenuWait`]).
+fn external_waits_at_main_menu(frontend: &FrontendState) -> bool {
+    frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
         && (crate::app::shell_wol::spawned_visit(frontend.wol.as_ref())
-            || crate::app::shell_network_setup::external(frontend.network_setup_protocol.as_ref()));
-    external.then(|| {
-        if frontend.external_progress.match_started.is_none() {
+            || crate::app::shell_network_setup::external(frontend.network_setup_protocol.as_ref()))
+}
+
+pub(crate) fn external_menu_wait(
+    frontend: &FrontendState,
+    external_launch: &crate::app::external_launch::ExternalLaunch,
+) -> Option<ExternalMenuWait> {
+    external_waits_at_main_menu(frontend).then(|| {
+        if external_launch.progress().match_started.is_none() {
             ExternalMenuWait::Joining
         } else {
             ExternalMenuWait::Reporting
@@ -612,17 +711,21 @@ pub(crate) fn external_menu_wait(frontend: &FrontendState) -> Option<ExternalMen
 /// Utility-card / skirmish-setup paths are not native shell dialogs and do not
 /// slide. Returns the score dialog on the result screen and `None` off the
 /// shell screens.
-pub(crate) fn current_shell_slide_target(
+pub(crate) fn current_shell_slide_target<R>(
+    shell_art: &ShellArt,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
 ) -> Option<ShellSlideKind> {
     use crate::ui::game_screen::GameScreen;
     // The score dialog runs after the game, before the shell resumes.
     if matches!(frontend.screen, GameScreen::MissionResult { .. }) {
-        if crate::app::App::score_shell_active(frontend) {
+        if crate::app::App::score_shell_active(shell_art, frontend) {
             return Some(ShellSlideKind::Score);
         }
-        if crate::app::App::campaign_score_shell_active(frontend) {
+        if crate::app::App::campaign_score_shell_active(shell_art, frontend) {
             return Some(ShellSlideKind::campaign_score(
                 frontend
                     .campaign_score_page
@@ -637,7 +740,7 @@ pub(crate) fn current_shell_slide_target(
     }
     // Play_Movie and Show_Credits run after their source dialog is destroyed
     // and before the next one exists: no shell dialog is showing.
-    if frontend.fullscreen_movie.is_some() || frontend.credits_roll.is_some() {
+    if movie_player.is_playing() || movies.credits_rolling() {
         return None;
     }
     // Options `0xD5` runs after `0xE2` is destroyed (state 5,
@@ -660,7 +763,7 @@ pub(crate) fn current_shell_slide_target(
     }
     // Only the native page slides; the assetless fallback does not.
     if frontend.options_dialog.is_some() {
-        return crate::app::App::native_launcher_options_active(frontend)
+        return crate::app::App::native_launcher_options_active(shell_art, frontend)
             .then_some(ShellSlideKind::Options);
     }
     use crate::app::shell_route::ShellRoute;
@@ -674,11 +777,12 @@ pub(crate) fn current_shell_slide_target(
             skirmish_slide_target(shell)?
         }
         ShellRoute::NetworkSetup => ShellSlideKind::NetworkSetup(
-            crate::app::shell_network_setup::dialog(frontend, match_state),
+            crate::app::shell_network_setup::dialog(frontend, shell_layout, match_state),
         ),
         ShellRoute::SinglePlayer => ShellSlideKind::SinglePlayer,
         ShellRoute::MoviesAndCredits => ShellSlideKind::MoviesAndCredits,
         ShellRoute::MovieList => ShellSlideKind::MovieList,
+        ShellRoute::Replays => ShellSlideKind::Replays,
         ShellRoute::Mods => ShellSlideKind::Mods,
         ShellRoute::Campaign => ShellSlideKind::Campaign,
         ShellRoute::LoadSavedGame => ShellSlideKind::LoadSavedGame,
@@ -881,7 +985,14 @@ mod tests {
             let column = kind.column(9, None);
             (column.top_buttons, column.bottom_button, column.map_button)
         };
-        assert_eq!(top_and_bottom(ShellSlideKind::MainMenu), (5, true, false));
+        assert_eq!(
+            top_and_bottom(ShellSlideKind::MainMenu),
+            (
+                5 + u32::from(crate::app::recent_replays::AVAILABLE),
+                true,
+                false
+            )
+        );
         assert_eq!(
             ShellSlideKind::MainMenu.column(9, None).button_above_back,
             crate::ui::main_menu_shell::HAS_EDITION_SWITCH

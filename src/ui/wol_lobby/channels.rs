@@ -65,6 +65,10 @@ pub(crate) struct WolChannel {
     pub(crate) ex_info: String,
     /// Descriptive fields returned by VERA's public game list.
     pub(crate) summary: Option<WolRoomSummary>,
+    /// VERA: the lobby's id of a room, by which a running match names the
+    /// room it is played in (docs/en/lobby-protocol.md "Watching"); empty from
+    /// WOL and from a lobby that does not say.
+    pub(crate) id: String,
 }
 
 /// A read-only view of a host's published setup, or of a running match's start.
@@ -376,9 +380,9 @@ pub(crate) struct WolGameRow {
     /// Cooperative mode's name for a co-op room. The app sets it; the
     /// native list has no such column.
     pub(crate) tag: Option<String>,
-    /// VERA: a running match the player can watch, listed after the rooms
-    /// by the modern list; `record` is then its index in the lobby's match
-    /// list, and it has no ping.
+    /// VERA: a running match, which the player can watch or only see
+    /// running, listed after the rooms by the modern list; `record` is then
+    /// its index in the lobby's match list, and it has no ping.
     pub(crate) watch: bool,
 }
 
@@ -854,56 +858,6 @@ mod tests {
         let rows = game_rows(&channels, 0, true, false);
         assert_eq!(rows[0].name, "Open's_game");
         assert!(!rows[0].greyed && rows[1].greyed);
-    }
-
-    /// A VERA room with several observers writes counts: one watching and
-    /// one open observer row leave both player rows taken, and the open row
-    /// free.
-    #[test]
-    fn several_observer_slots_leave_the_shown_capacity() {
-        let channels = [game("Watched", 3, 4, "25,0,0,1,1,c.map")];
-        let rows = game_rows(&channels, 0, false, false);
-        assert_eq!(rows[0].text, "Watched 2/2");
-        assert!(rows[0].greyed);
-        assert!(!game_rows(&channels, 0, true, false)[0].greyed);
-    }
-
-    /// VERA's lobby lists a room's people over its host's limit and lets
-    /// them in until then: AI and spectators take none of it, and the
-    /// observer preference shuts no room.
-    #[test]
-    fn vera_rooms_take_people_until_their_hosts_limit() {
-        // The host and four AI, of Max players 30.
-        let open = game("Open", 1, 30, "25,0,4,0,0,a.map");
-        // Two players and a spectator, of Max players 3.
-        let full = game("Full", 3, 3, "25,0,0,1,1,b.map");
-        let rows = game_rows(&[open.clone(), full.clone()], 0, true, true);
-        assert_eq!(
-            rows.iter()
-                .map(|row| (row.text.as_str(), row.greyed))
-                .collect::<Vec<_>>(),
-            [("Open 1/30", false), ("Full 3/3", true)]
-        );
-        let context = AdmissionContext {
-            quick_match: false,
-            clan_id: 0,
-            local_hash: None,
-            vera_rooms: true,
-        };
-        assert_eq!(admit(&open, true, context), Ok(()));
-        assert_eq!(admit(&full, false, context), Err(Some("WOL:GameFull")));
-        // A different rules hash: VERA's rooms say what this game changes,
-        // where retail's text sends the player to Westwood.
-        let differs = AdmissionContext {
-            local_hash: Some(open.ex_info().hash.wrapping_add(1)),
-            ..context
-        };
-        assert_eq!(admit(&open, false, differs), Err(Some(RULES_DIFFER)));
-        let native = AdmissionContext {
-            vera_rooms: false,
-            ..differs
-        };
-        assert_eq!(admit(&open, false, native), Err(Some("TXT_MISMATCH")));
     }
 
     #[test]

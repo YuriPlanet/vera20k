@@ -156,7 +156,11 @@ fn audio_bag_total(am: &AssetManager) -> Result<usize, String> {
                 failures.push(format!("{mix_name}: entry '{name}' failed lookup"));
                 continue;
             };
-            if decode_bag_audio(entry, data).is_none() {
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            let decoded = decode_bag_audio(entry, data);
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            let decoded = decode_bag_audio(entry, &data);
+            if decoded.is_none() {
                 failures.push(format!(
                     "{mix_name}: entry '{name}' ({} bytes, flags {:#x}) failed to decode",
                     entry.size, entry.flags

@@ -160,6 +160,8 @@ impl ScreenPresentationPass {
         }
 
         self.scratch = Some(device.create_texture(&wgpu::TextureDescriptor {
+            #[cfg(not(target_os = "horizon"))]
+            texture_binding_view_dimension: None,
             label: Some("Shake Native Output Snapshot"),
             size: wanted_extent,
             mip_level_count: 1,
@@ -264,6 +266,8 @@ mod tests {
             let texture = self.device.create_texture_with_data(
                 &self.queue,
                 &wgpu::TextureDescriptor {
+                    #[cfg(not(target_os = "horizon"))]
+                    texture_binding_view_dimension: None,
                     label: Some("Screen presentation patterned output"),
                     size: extent(WIDTH, HEIGHT),
                     mip_level_count: 1,
@@ -343,13 +347,13 @@ mod tests {
 
         let submission = gpu.queue.submit([encoder.finish()]);
         let forward = forward_readback
-            .finish(&gpu.device, submission.clone(), Duration::from_secs(5))
+            .finish(&gpu.device, submission.clone().into(), Duration::from_secs(5))
             .expect("read translated output");
         let reverse = reverse_readback
-            .finish(&gpu.device, submission.clone(), Duration::from_secs(5))
+            .finish(&gpu.device, submission.clone().into(), Duration::from_secs(5))
             .expect("read reverse translated output");
         let overflowed = overflow_readback
-            .finish(&gpu.device, submission, Duration::from_secs(5))
+            .finish(&gpu.device, submission.into(), Duration::from_secs(5))
             .expect("read clear-only output");
 
         let black = [0, 0, 0, 255];
@@ -404,7 +408,7 @@ mod tests {
             WIDTH,
             HEIGHT,
         );
-        gpu.queue.submit([stage.finish()]);
+        let _ = gpu.queue.submit([stage.finish()]);
         cache.commit_presented([1, -1]);
         let mut capture_encoder = gpu.device.create_command_encoder(&Default::default());
         let capture = cache
@@ -430,7 +434,7 @@ mod tests {
             .expect("capture shaken prior frame");
         let submission = gpu.queue.submit([capture_encoder.finish()]);
         let captured = capture
-            .finish(&gpu.device, submission, Duration::from_secs(5))
+            .finish(&gpu.device, submission.into(), Duration::from_secs(5))
             .expect("read shaken screenshot");
         assert_eq!(read_pixel(&captured, 0, 0), black);
         assert_eq!(

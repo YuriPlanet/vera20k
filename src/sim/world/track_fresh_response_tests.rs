@@ -106,7 +106,7 @@ fn unit(
             general.wheeled_uphill,
             general.wheeled_downhill,
         );
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     for cell in input["cells"].as_array().into_iter().flatten() {
         let (x, y) = pair(cell);
         let level = cell[2].as_u64().unwrap() as u8;
@@ -126,7 +126,8 @@ fn unit(
         };
         // In OverlayGrid alone, as an overlay built in play stands: the
         // track's crush, coercion and Override tests read the live Cell+0x44.
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_mut()
             .unwrap()
             .place_overlay(x as u16, y as u16, id, 0);
@@ -173,7 +174,7 @@ fn unit(
         let percent = Some(crate::util::native_x87::NativeF32Bits::from_bits(
             (clear as f32).to_bits(),
         ));
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         for y in 0..33 {
             for x in 0..33 {
                 let costs = &mut terrain.cell_mut_for_test(x, y).unwrap().speed_costs;

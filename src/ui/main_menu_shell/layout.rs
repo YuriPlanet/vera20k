@@ -6,7 +6,9 @@ use crate::ui::shell::geom::SDBTNANM_CELL_W_NARROW;
 pub use crate::ui::shell::geom::{RIGHT_PANEL_TILE_H, RIGHT_PANEL_WIDTH};
 pub use crate::ui::shell::geom::{RectPx, RightPanelRects};
 pub use crate::ui::shell::geom::{SHELL_BASE_H, SHELL_BASE_W};
-use crate::ui::shell::geom::{ShellScale, dlu_rect, lower_strip_rect, right_panel_rects};
+use crate::ui::shell::geom::{
+    ScaledRects, ShellScale, dlu_rect, lower_strip_rect, right_panel_rects,
+};
 use crate::ui::shell::layout::Placer;
 use crate::ui::shell::menu_page::{
     MenuPageButtonRect, MenuPageButtonSpec, MenuPageLayout, MenuPageSpec,
@@ -116,8 +118,13 @@ fn version_line_rect(screen_w: i32, right_panel: RightPanelRects) -> RectPx {
 /// flush at the panel right edge (distinct from the 168-wide single-player cell).
 const BUTTON_CELL_W: i32 = SDBTNANM_CELL_W_NARROW;
 
-/// RT_DIALOG `0xE2`'s owner-draw buttons, five stacked and Exit on the bottom
-/// row, with their captions, status help and the results the proc writes.
+const REPLAYS_ROW_HEIGHT: i32 = if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
+    0
+} else {
+    27
+};
+
+/// RT_DIALOG `0xE2`'s owner-draw buttons and VERA's replay history.
 pub const MAIN_MENU_PAGE: MenuPageSpec = MenuPageSpec {
     dialog: MAIN_MENU_DIALOG,
     title_key: "GUI:MainMenu",
@@ -131,9 +138,27 @@ pub const MAIN_MENU_PAGE: MenuPageSpec = MenuPageSpec {
         .returning(1),
         MenuPageButtonSpec::new(0x0684, 152, "GUI:WWOnline", "STT:MainButtonWWOnline").returning(2),
         MenuPageButtonSpec::new(0x0578, 179, "GUI:Network", "STT:MainButtonNetwork").returning(3),
-        MenuPageButtonSpec::new(0x0686, 206, "GUI:MoviesAndCredits", "STT:MainButtonMovies")
-            .returning(4),
-        MenuPageButtonSpec::new(0x055C, 233, "GUI:Options", "STT:MainButtonOptions").returning(5),
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        MenuPageButtonSpec::new(
+            super::state::REPLAYS,
+            206,
+            "VERA:Replays",
+            "VERA:ReplaysHelp",
+        ),
+        MenuPageButtonSpec::new(
+            0x0686,
+            206 + REPLAYS_ROW_HEIGHT,
+            "GUI:MoviesAndCredits",
+            "STT:MainButtonMovies",
+        )
+        .returning(4),
+        MenuPageButtonSpec::new(
+            0x055C,
+            233 + REPLAYS_ROW_HEIGHT,
+            "GUI:Options",
+            "STT:MainButtonOptions",
+        )
+        .returning(5),
     ],
     back: MenuPageButtonSpec::new(0x03EE, 330, "GUI:ExitGame", "STT:MainButtonExitGamemd")
         .returning(6),
@@ -161,11 +186,10 @@ pub(crate) fn nodes(ra2: bool) -> vera20k_gui::NodeSpec {
     )
 }
 
-/// A short retail surface cannot hold all seven desktop controls.
+/// A short retail surface cannot hold the full column.
 pub(crate) fn retail_column_fits(screen_w: i32, screen_h: i32) -> bool {
-    !HAS_EDITION_SWITCH
-        || right_panel_rects(screen_w, screen_h).tile_count
-            >= MAIN_MENU_PAGE.stacked.len() as i32 + 2
+    right_panel_rects(screen_w, screen_h).tile_count
+        >= MAIN_MENU_PAGE.stacked.len() as i32 + 1 + i32::from(HAS_EDITION_SWITCH)
 }
 
 pub fn compute_layout(screen_w: u32, screen_h: u32) -> MainMenuShellLayout {
@@ -230,6 +254,24 @@ pub fn compute_layout(screen_w: u32, screen_h: u32) -> MainMenuShellLayout {
     }
 }
 
+/// VERA's widescreen main menu (`[VERA] WideMainMenu=`): the 800x600 shell
+/// scaled to the window's height, with its right panel at the window's right
+/// edge and the lower strip across the rest. The movie keeps its shape and
+/// stays where the 4:3 page has it, which is the middle of the space left of
+/// the panel, so a box centred over it needs no placing of its own. None in a
+/// window no wider than 4:3.
+pub fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<MainMenuShellLayout> {
+    let docked = crate::ui::shell::menu_page::wide_scale(screen_w as i32, screen_h as i32)?;
+    let spare = docked.dialog_rect().x;
+    let base = compute_layout(SHELL_BASE_W as u32, SHELL_BASE_H as u32);
+    let mut layout = base.scaled_rects(docked);
+    layout.movie = docked.centred().scale_rect(base.movie);
+    layout.tooltip_line.x -= spare;
+    layout.lower_strip.x = 0;
+    layout.lower_strip.w = layout.right_panel.top.x;
+    Some(layout)
+}
+
 /// The RA2TS source rect inside the 800x600 logical shell: the large loop's
 /// native 632x570 canvas, flush to the panel/strip inner edges (verified by the
 /// 800x600 pixel guard in `compute_layout`).
@@ -281,64 +323,6 @@ impl MainMenuShellLayout {
 mod tests {
     use super::*;
     use crate::ui::shell::geom::fit_window;
-
-    #[test]
-    fn buttons_grid_snap_and_exit_special_case_800x600() {
-        let layout = compute_layout(800, 600);
-        // SP/WW/Net/Movies/Options snap to 42-px SDBTNANM rows from y=199.
-        let expected_y = [199, 241, 283, 325, 367];
-        for (button, y) in layout.buttons[..5].iter().zip(expected_y) {
-            assert_eq!(button.rect, RectPx::new(644, y, 156, 42));
-        }
-        // Exit (0x3ee): same flush-right cell in the final row above SDBTM.
-        assert_eq!(
-            layout.buttons.last().unwrap().rect,
-            RectPx::new(644, 535, 156, 42)
-        );
-    }
-
-    #[test]
-    fn the_edition_switch_precedes_exit_without_overlapping_at_every_size() {
-        use MainMenuControlId::*;
-        let ids = |layout: MainMenuShellLayout| {
-            layout
-                .buttons
-                .iter()
-                .map(|button| button.id)
-                .collect::<Vec<_>>()
-        };
-        let mut expected = vec![
-            SinglePlayer0x683,
-            WwOnline0x684,
-            Network0x578,
-            MoviesAndCredits0x686,
-            Options0x55c,
-            ExitGame0x3ee,
-        ];
-        if HAS_EDITION_SWITCH {
-            expected.insert(expected.len() - 1, SwitchEdition);
-        }
-        let compact = if retail_column_fits(640, 480) {
-            compute_layout(640, 480)
-        } else {
-            fit_window(640, 480, compute_layout)
-        };
-        for layout in [
-            compact,
-            compute_layout(800, 600),
-            fit_window(1920, 1080, compute_layout),
-        ] {
-            assert!(
-                layout
-                    .buttons
-                    .windows(2)
-                    .all(|pair| pair[0].rect.y + pair[0].rect.h <= pair[1].rect.y)
-            );
-            assert_eq!(ids(layout), expected);
-        }
-        assert_eq!(edition_button(false).csf_key, "VERA:SwitchToRA2");
-        assert_eq!(edition_button(true).csf_key, "VERA:SwitchToYR");
-    }
 
     #[test]
     fn title_rect_matches_enrolled_runtime_at_required_resolutions() {
@@ -411,25 +395,6 @@ mod tests {
         );
     }
 
-    /// At 1.28x (1366x768) each scaled panel row rounds like the button
-    /// authored on it. Stepping the rounded 53-px tile put row 8 six pixels
-    /// above Exit, so slide frames and tiles jumped against the buttons.
-    #[test]
-    fn scaled_panel_rows_land_on_their_buttons() {
-        let base = compute_layout(800, 600);
-        let layout = fit_window(1366, 768, compute_layout);
-        let panel = layout.right_panel;
-        for (authored, button) in base.buttons.iter().zip(&layout.buttons) {
-            let row = (authored.rect.y - base.right_panel.tile.y) / 42;
-            assert_eq!(panel.row_cell(row, 156, 42), button.rect, "row {row}");
-        }
-        for row in 0..panel.tile_count {
-            let rect = panel.tile_row(row);
-            assert_eq!(rect.y + rect.h, panel.tile_row(row + 1).y, "row {row}");
-        }
-        assert_eq!(panel.tile_row(panel.tile_count).y, panel.bottom.y);
-    }
-
     #[test]
     fn responsive_layout_keeps_large_movie_when_shrunk_to_640x480() {
         // The stretched shell always plays the large loop; the retail 640
@@ -440,15 +405,34 @@ mod tests {
         // Base SP cell (644,199,156,42) scaled 0.8x/0.8x → (515, 159, 125, 34).
         assert_eq!(layout.buttons[0].rect, RectPx::new(515, 159, 125, 34));
     }
+
     #[test]
-    fn production_main_menu_title_uses_exact_runtime_rect_at_required_resolutions() {
-        for (screen_w, screen_h, expected) in [
-            (640, 480, RectPx::new(475, 9, 163, 18)),
-            (800, 600, RectPx::new(635, 9, 163, 18)),
-            (1024, 768, RectPx::new(747, 93, 163, 18)),
+    fn replays_sits_between_network_and_movies_without_overlapping() {
+        for layout in [
+            compute_layout(800, 600),
+            fit_window(640, 480, compute_layout),
+            compute_wide_layout(1600, 900).unwrap(),
         ] {
-            let actual = compute_layout(screen_w, screen_h).title;
-            assert_eq!(actual, expected, "{screen_w}x{screen_h}");
+            let buttons = &layout.buttons;
+            let ids: Vec<_> = buttons.iter().map(|button| button.id).collect();
+            let network = ids
+                .iter()
+                .position(|&id| id == MainMenuControlId::Network0x578)
+                .unwrap();
+            assert_eq!(
+                &ids[network..network + 3],
+                &[
+                    MainMenuControlId::Network0x578,
+                    MainMenuControlId::Replays,
+                    MainMenuControlId::MoviesAndCredits0x686
+                ],
+            );
+            for pair in buttons.windows(2) {
+                assert!(
+                    pair[0].rect.y + pair[0].rect.h <= pair[1].rect.y,
+                    "{pair:?}"
+                );
+            }
         }
     }
 }

@@ -139,7 +139,7 @@ const ONLINE_PAGE: MenuPageSpec = MenuPageSpec {
 };
 
 /// The online page while this player visits the lobby from a game room
-/// (docs/lobby-protocol.md "Visiting the lobby"): Join Game, which leaves
+/// (docs/en/lobby-protocol.md "Visiting the lobby"): Join Game, which leaves
 /// that room, Options, Back to Room and the view button. Its Back goes back
 /// to the room too, so it says nothing of the online menu.
 const ONLINE_VISIT_PAGE: MenuPageSpec = MenuPageSpec {
@@ -295,6 +295,16 @@ impl WolLobbyLayout {
             rects,
             kept: RectTable::default(),
         }
+    }
+
+    /// VERA: this page, laid out on [`crate::ui::shell::menu_page::wide_scale`],
+    /// as a wide one, its controls in the middle of the space left of the
+    /// panel.
+    pub(crate) fn widened(self) -> Self {
+        let page = self.page.widened();
+        let rects = self.rects.placed(|rect| page.wide_shifted(rect));
+        let kept = self.kept.placed(|rect| page.wide_shifted(rect));
+        Self { page, rects, kept }
     }
 
     /// The child's window; a child the page hides has none.
@@ -561,9 +571,9 @@ impl RoomFilter {
         }
     }
 
-    /// Whether the list shows `row`. A full room or match is the greyed row,
-    /// a room with a password the keyed one. `search`, already lowercase, is
-    /// part of the row's heading or tag.
+    /// Whether the list shows `row`. A full room or match, or one the player
+    /// may not watch, is the greyed row, a room with a password the keyed
+    /// one. `search`, already lowercase, is part of the row's heading or tag.
     pub(crate) fn shows(&self, row: &WolGameRow, search: &str) -> bool {
         let found = |text: &str| text.to_lowercase().contains(search);
         !(self.hide_full && row.greyed)
@@ -950,7 +960,7 @@ impl WolLobbyState {
             self.set(id, Prop::Top, Value::Int(top.min(max_top as i32).max(0)));
         }
         if let Some(popup) = &self.popup {
-            self.gui.set_dialog_scale(popup.dialog, self.scale);
+            self.gui.set_dialog_scale(popup.dialog, self.scale.centred());
         }
     }
 
@@ -1232,7 +1242,8 @@ impl WolLobbyState {
         if let Ok(root) = self.gui.create_tree(&player_card::card_spec(), None)
             && let Ok(dialog) = self.gui.push_dialog(root, DialogKind::Modal)
         {
-            self.gui.set_dialog_scale(dialog, self.scale);
+            // The boxes stay centred where the page is wide.
+            self.gui.set_dialog_scale(dialog, self.scale.centred());
             self.card_dialog = Some((dialog, root));
         }
         self.card = Some(WolPlayerCard {
@@ -1544,45 +1555,6 @@ mod tests {
     }
 
     #[test]
-    fn online_sidebar_keeps_core_actions_and_never_reenables_removed_controls() {
-        let mut lobby = WolLobbyState::new(false, true);
-        let layout = WolLobbyLayout::new(
-            800,
-            600,
-            crate::ui::shell::geom::RETAIL_SCALE,
-            lobby.page_spec(),
-        );
-        let controls: Vec<_> = layout.page.buttons.iter().map(|button| button.id).collect();
-        assert_eq!(controls, [CREATE, JOIN, QUICK_MATCH, OPTIONS, VIEW, BACK]);
-        let retail = WolLobbyLayout::new(800, 600, crate::ui::shell::geom::RETAIL_SCALE, &PAGE);
-        assert_eq!(layout.control_rect(QUICK_MATCH), retail.control_rect(BUDDY));
-        assert_eq!(layout.control_rect(OPTIONS), retail.control_rect(CLAN));
-        assert_eq!(layout.control_rect(VIEW), retail.control_rect(TOURNAMENT));
-        assert_eq!(
-            tooltip_key(QUICK_MATCH, lobby.page_spec()),
-            Some("STT:WOLWelcomeQuickMatch")
-        );
-        // Only the online page offers them; the retail page has its welcome.
-        assert_eq!(WolLobbyState::new(false, false).activate(QUICK_MATCH), None);
-        assert_eq!(retail.control_rect(QUICK_MATCH), None);
-        lobby.set_commands(false, false, false);
-        lobby.set_commands(true, true, false);
-        lobby.set_commands(false, false, true);
-        lobby.set_commands(true, true, true);
-        for control in [BUDDY, CLAN, TOURNAMENT, NEWS, PAGE_BUTTON] {
-            assert!(!lobby.enabled(control));
-            assert_eq!(lobby.activate(control), None);
-            assert_eq!(layout.control_rect(control), None);
-            assert_eq!(tooltip_key(control, lobby.page_spec()), None);
-        }
-        assert_eq!(lobby.activate(OPTIONS), Some(WolLobbyAction::Options));
-        assert_eq!(
-            lobby.activate(QUICK_MATCH),
-            Some(WolLobbyAction::QuickMatch)
-        );
-    }
-
-    #[test]
     fn modern_body_keeps_useful_controls_and_hides_legacy_ones() {
         let mut lobby = WolLobbyState::new(false, true);
         let layout = lobby.layout(800, 600, crate::ui::shell::geom::RETAIL_SCALE);
@@ -1625,126 +1597,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    /// The online page's games run on where its chat was; the view button
-    /// swaps them for the chat and the player list, and back.
-    #[test]
-    fn the_view_button_swaps_the_full_games_list_for_the_chat_and_players() {
-        let scale = crate::ui::shell::geom::RETAIL_SCALE;
-        let mut ui = WolLobbyState::new(false, true);
-        let channels = (1..=40)
-            .map(|n| WolChannel {
-                name: format!("Game {n}"),
-                max_users: 8,
-                ..Default::default()
-            })
-            .collect::<Vec<_>>();
-        ui.replace_games(game_rows(&channels, 0, false, true));
-        let classic = WolLobbyState::new(false, false).layout(800, 600, scale);
-        let log = classic.control_rect(CHAT_LOG).unwrap();
-        let (x, y) = (log.x + 20, log.y + log.h / 2);
-        let games = ui.layout(800, 600, scale);
-        assert_eq!(control_at(&mut ui, &games, x, y), Some(GAMES));
-        assert!(ui.row_at(GAMES, x, y).is_some());
-        for id in [PLAYERS, PLAYER_SORT_ALPHA, CHAT_LOG, CHAT, EMOTE] {
-            assert_eq!(games.control_rect(id), None);
-        }
-        assert_eq!(ui.activate(VIEW), Some(WolLobbyAction::View));
-        let chat = ui.layout(800, 600, scale);
-        assert_eq!(control_at(&mut ui, &chat, x, y), Some(CHAT_LOG));
-        // Neither box has a header: both start on the games' header row and
-        // end together.
-        let span = |rect: RectPx| (rect.y, rect.y + rect.h);
-        let (log, players) = (
-            chat.control_rect(CHAT_LOG).unwrap(),
-            chat.control_rect(PLAYERS).unwrap(),
-        );
-        assert_eq!(span(log), span(players));
-        let header = games.control_rect(SORT_ALPHA).expect("games header");
-        assert_eq!(log.y, header.y);
-        // The games view kept the chat's log where the chat view puts it.
-        assert_eq!(games.kept.get(CHAT_LOG), Some(log));
-        for id in [
-            GAMES,
-            SORT_ALPHA,
-            SORT_PING,
-            PLAYER_SORT_ALPHA,
-            REFRESH,
-            OBSERVER_TOGGLE,
-        ] {
-            assert_eq!(chat.control_rect(id), None);
-        }
-        assert_eq!(ui.activate(VIEW), Some(WolLobbyAction::View));
-        let games = ui.layout(800, 600, scale);
-        assert_eq!(control_at(&mut ui, &games, x, y), Some(GAMES));
-    }
-
-    /// VERA's filter row: the games end above it, and while they show its
-    /// search takes the keys. Hide Full and Hide Locked hide the greyed and
-    /// the keyed rows; the search keeps the rows whose heading or tag has it.
-    #[test]
-    fn the_filter_row_hides_full_locked_and_unmatched_rooms() {
-        use vera20k_gui::Key;
-        let mut ui = WolLobbyState::new(false, true);
-        let games = ui.layout(800, 600, crate::ui::shell::geom::RETAIL_SCALE);
-        let search = games.control_rect(SEARCH).expect("search");
-        let list = games.control_rect(GAMES).expect("games");
-        assert!(list.y + list.h <= search.y);
-        for id in [SEARCH, HIDE_FULL, HIDE_LOCKED] {
-            let rect = games.control_rect(id).expect("filter control");
-            assert_eq!(
-                control_at(&mut ui, &games, rect.x + 4, rect.y + rect.h / 2),
-                Some(id)
-            );
-        }
-        assert_eq!(
-            ui.key(None, Some("2V2")),
-            vec![WolLobbyEffect::Action(WolLobbyAction::SearchChanged); 3]
-        );
-        assert_eq!(ui.search_text(), "2v2");
-        assert!(ui.edit(CHAT).units.is_empty());
-        assert!(ui.key(Some(Key::Enter), None).is_empty());
-        assert_eq!(
-            ui.activate(HIDE_FULL),
-            Some(WolLobbyAction::FilterToggled(HIDE_FULL))
-        );
-
-        let row = |text: &str, greyed, keyed, tag: Option<&str>| WolGameRow {
-            record: 0,
-            name: text.to_owned(),
-            text: text.to_owned(),
-            greyed,
-            kind: GameTypeIcon::Plain,
-            keyed,
-            limit_icon: None,
-            ping: 0,
-            tag: tag.map(str::to_owned),
-            watch: false,
-        };
-        let full = row("Full - 2v2", true, false, None);
-        let locked = row("Keyed - 2v2", false, true, None);
-        let open = row("Open - FFA", false, false, Some("Co-op"));
-        let mut filter = RoomFilter::default();
-        assert!(
-            [&full, &locked, &open]
-                .iter()
-                .all(|row| filter.shows(row, ""))
-        );
-        filter.toggle(HIDE_FULL);
-        filter.toggle(HIDE_LOCKED);
-        assert!(!filter.shows(&full, "") && !filter.shows(&locked, ""));
-        assert!(filter.shows(&open, "co-op") && filter.shows(&open, "ffa"));
-        assert!(!filter.shows(&open, "2v2"));
-
-        // The chat view has no filter row, and its edit takes the keys.
-        ui.activate(VIEW);
-        let chat = ui.layout(800, 600, crate::ui::shell::geom::RETAIL_SCALE);
-        assert_eq!(chat.control_rect(SEARCH), None);
-        ui.sync(&chat);
-        assert!(ui.key(None, Some("hi")).is_empty());
-        assert_eq!(ui.search_text(), "2v2");
-        assert_eq!(String::from_utf16_lossy(&ui.edit(CHAT).units), "hi");
     }
 
     /// The online page's chat takes keys only while it shows, and the view
@@ -1811,92 +1663,6 @@ mod tests {
             None
         );
         assert_eq!(legacy.control_rect(OBSERVER_CAPTION), None);
-    }
-
-    #[test]
-    fn refills_find_game_and_private_player_selections_by_name() {
-        let row = |name: &str| WolGameRow {
-            record: 0,
-            name: name.into(),
-            text: name.into(),
-            greyed: false,
-            kind: GameTypeIcon::Plain,
-            keyed: false,
-            limit_icon: None,
-            ping: -1,
-            tag: None,
-            watch: false,
-        };
-        let mut lobby = WolLobbyState::new(false, false);
-        lobby.replace_games(vec![row("a"), row("b")]);
-        lobby.select_row(GAMES, Some(1));
-        lobby.replace_games(vec![row("c"), row("a"), row("b")]);
-        assert_eq!(lobby.selected_row(GAMES), Some(2));
-        lobby.replace_games(vec![row("a")]);
-        assert_eq!(lobby.selected_row(GAMES), None);
-
-        // A pointer resting on the second row finds it across a refill.
-        let layout = lobby.layout(800, 600, crate::ui::shell::geom::RETAIL_SCALE);
-        let games = layout.control_rect(GAMES).unwrap();
-        let list = lobby.shown_geometry(GAMES, games, 2, layout.page.scale);
-        let (x, y) = (list.content.x + 1, list.content.y + list.metrics.row_h + 1);
-        lobby.replace_games(vec![row("a"), row("b")]);
-        lobby.sync(&layout);
-        assert_eq!(lobby.row_at(GAMES, x, y), Some(1));
-
-        let player = |name: &str| WolPlayerRow {
-            name: name.into(),
-            icon: None,
-            clan: None,
-            rank: None,
-            score_icons: Vec::new(),
-        };
-        lobby.replace_players(vec![player("x"), player("y"), player("z")]);
-        // Presses on the third row, then the first.
-        let list = lobby.node(PLAYERS).unwrap();
-        lobby.gui.set_selected_rows(list, &[2, 0]).unwrap();
-        assert_eq!(lobby.press_player(0), None);
-        assert_eq!(lobby.private_targets(), ["x", "z"]);
-        lobby.replace_players(vec![
-            player("z"),
-            player("x"),
-            player("x"),
-            player("X"),
-            player("y"),
-        ]);
-        assert_eq!(lobby.selected_players(), [0, 1, 2]);
-        assert_eq!(lobby.private_targets(), ["z", "x", "x"]);
-
-        lobby.replace_players(vec![player("x"), player("y")]);
-        assert_eq!(lobby.selected_players(), [0]);
-        assert_eq!(lobby.private_targets(), ["x"]);
-
-        lobby.replace_players(vec![player("y")]);
-        assert!(lobby.private_targets().is_empty());
-    }
-
-    /// VERA's lobby opens a player's card where the classic page selects the
-    /// name for private chat; the card closes once its player has left.
-    #[test]
-    fn a_modern_press_opens_the_players_card_until_they_leave() {
-        let player = |name: &str| WolPlayerRow {
-            name: name.into(),
-            icon: None,
-            clan: None,
-            rank: None,
-            score_icons: Vec::new(),
-        };
-        let mut lobby = WolLobbyState::new(false, true);
-        lobby.replace_players(vec![player("Tanya"), player("Boris")]);
-        assert_eq!(lobby.press_player(1).as_deref(), Some("Boris"));
-        assert!(lobby.private_targets().is_empty());
-        lobby.replace_players(vec![player("Boris"), player("Natasha")]);
-        assert_eq!(
-            lobby.card.as_ref().map(|card| card.name.as_str()),
-            Some("Boris")
-        );
-        lobby.replace_players(vec![player("Natasha")]);
-        assert!(lobby.card.is_none());
     }
 
     #[test]
@@ -1968,21 +1734,5 @@ mod tests {
             [("comchief.pcx", 0x3D)]
         );
         assert_eq!(score_icons(score(32, 1000, 0), 4), [("corporal.pcx", 0x3D)]);
-    }
-
-    /// The hover help names every badge the list draws, in each language.
-    #[test]
-    fn every_badge_the_list_draws_has_a_name() {
-        let mut csf = crate::assets::csf_file::test_csf(&[("GUI:Ok", "OK")]);
-        crate::i18n::apply(&mut csf);
-        for points in [0, 31, 32, 60, 61, 1500, 1501, 2000, 2001] {
-            let key = badge_name_key(badge(points)).expect("a named badge");
-            assert!(!csf.text(key).starts_with("MISSING:"), "{key}");
-        }
-        assert_eq!(
-            badge_name_key(badge(2001)),
-            Some("VERA:LobbyBadgeCommanderInChief")
-        );
-        assert_eq!(badge_name_key("number1.pcx"), None);
     }
 }

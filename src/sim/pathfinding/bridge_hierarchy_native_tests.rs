@@ -519,7 +519,7 @@ fn live_world_navigation_and_sentinel_repair_match_native_hierarchy_graphs() {
         let path = PathGrid::from_resolved_terrain(&terrain);
         let mut sim = crate::sim::world::Simulation::with_seed(0x584550);
         sim.set_playfield_bounds_for_test(Some(bounds));
-        *sim.bridge_state = Some(
+        *sim.map.bridge_state = Some(
             crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain_with_map_size(
                 &terrain,
                 true,
@@ -529,8 +529,8 @@ fn live_world_navigation_and_sentinel_repair_match_native_hierarchy_graphs() {
         );
         sim.install_resolved_terrain_for_new_map(terrain);
         sim.rebuild_zone_grid(&path);
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
-        let zones = sim.zone_grid.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+        let zones = sim.map.zone_grid.as_mut().unwrap();
         assert_native_hierarchy_graphs(
             zones.hierarchy_for(MovementZone::Normal).unwrap(),
             terrain,

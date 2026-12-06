@@ -49,6 +49,7 @@ const OUTSIDE_DATA_FILES: &[&str] = &[
     "assets/hva_file.rs",
     "assets/ima_adpcm.rs",
     "assets/mix_archive.rs",
+    "assets/mix_archive/external.rs",
     "assets/mix_crypto.rs",
     "assets/pal_file.rs",
     "assets/pcx_file.rs",
@@ -72,6 +73,7 @@ const OUTSIDE_DATA_FILES: &[&str] = &[
     "map/lighting.rs",
     "map/map_file.rs",
     "map/overlay.rs",
+    "map/packed.rs",
     "map/preview.rs",
     "map/source.rs",
     "map/source/cache.rs",
@@ -205,14 +207,20 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
     (
         "assets/mix_archive.rs",
         "index",
-        7,
-        "binary search splits only after getting its midpoint entry; every entry range is checked against the archive length",
+        3,
+        "binary search splits only after getting its midpoint entry; every entry range is checked against the archive length; the body slices come after the header parse bounds them, and an entry's body is checked against the body range before use",
+    ),
+    (
+        "assets/mix_archive/external.rs",
+        "index",
+        1,
+        "a chunk read takes the smaller of a piece and the bytes the entry has left, and its buffer is the smaller of a piece and the whole entry",
     ),
     (
         "assets/mix_crypto.rs",
         "index",
-        5,
-        "fixed RSA key-block sizes over a block the header reader length-checked",
+        2,
+        "the copy takes the smaller of the decoded block and destination lengths for both slices",
     ),
     (
         "assets/pal_file.rs",
@@ -341,12 +349,6 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
         "cell and sample arrays built together, and RGB channels 0..3",
     ),
     (
-        "map/map_file.rs",
-        "index",
-        5,
-        "every cell record read follows the remaining-length check",
-    ),
-    (
         "map/overlay.rs",
         "index",
         2,
@@ -469,8 +471,8 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
     (
         "net/live_commands/sequenced.rs",
         "expect",
-        5,
-        "the received time is set at the top of the same assembly step; `new` seats the local source in the roster; a desync names sources the assembler checked to be seated",
+        2,
+        "`new` seats the local source in the roster; a desync names sources the assembler checked to be seated",
     ),
     (
         "net/live_commands/sequenced.rs",
@@ -643,7 +645,7 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
     (
         "rules/ini_parser.rs",
         "index",
-        23,
+        22,
         "slices at boundaries found in the same line and indices into its own entry lists",
     ),
     (
@@ -691,8 +693,8 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
     (
         "util/base64.rs",
         "index",
-        1,
-        "6-bit masked lookups into the 64-character alphabet",
+        8,
+        "the decode table has 256 entries and is indexed by a byte; the four-byte group is indexed by `group_len < 4`, and only full groups read all four; the encode alphabet is masked to 0x3F; the compile-time table builder indexes `A..Z`, `a..z`, `0..9`, `+` and `/`, all below 256",
     ),
     (
         "util/config.rs",
@@ -709,8 +711,8 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
     (
         "util/lzo.rs",
         "index",
-        26,
-        "the decoder reads input only through `read_byte`, `read_u16_le_lzo` and `copy_literals`, which check `src.len()`, and writes only through `copy_literals` and `copy_match`, which check `dst.len()` and that a match starts inside the output; the chunk reader checks each chunk against `data.len()`; the writer indexes its own block below the length its loops test and a hash table of `1 << HASH_BITS` slots",
+        30,
+        "the decoder reads input only through `read_byte`, `read_u16_le_lzo` and `copy_literals`, which check `src.len()`, and writes only through `copy_literals` and `copy_match`, which check `dst.len()` and that a match starts inside the output; the chunk reader checks each header and chunk against `data.len()`, and sizes its destination from a first pass that validates every frame before writing; the writer indexes its own block below the length its loops test and a hash table of `1 << HASH_BITS` slots",
     ),
     (
         "util/mod_package.rs",

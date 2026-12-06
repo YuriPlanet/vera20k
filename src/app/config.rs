@@ -1,0 +1,61 @@
+//! VERA's `config.toml` as this launch read it (`AppState::config`): the
+//! game and settings folders, the mod, the INI roots and the graphics,
+//! gameplay and profile options (`util::config::GameConfig`).
+//! `App::initialize` loads it once at start-up and nothing changes it
+//! after.
+
+use crate::render::locomotor_visual::HighTerrainLift;
+use crate::util::config::GameConfig;
+
+/// The loaded `config.toml`, read-only after start-up.
+pub(crate) struct Config {
+    /// Loaded GameConfig — missing config.toml falls back to the executable
+    /// root; `None` only when config loading or executable-root discovery
+    /// fails. Set once at process start from `GameConfig::load()`; not
+    /// mutated afterwards.
+    game_config: Option<GameConfig>,
+}
+
+impl Config {
+    /// The config start-up loaded, or `None` when loading it failed.
+    pub(crate) fn new(game_config: Option<GameConfig>) -> Self {
+        Self { game_config }
+    }
+
+    /// The loaded GameConfig; `None` only when config loading or
+    /// executable-root discovery failed.
+    pub(crate) fn game_config(&self) -> Option<&GameConfig> {
+        self.game_config.as_ref()
+    }
+
+    /// Client presentation preference; the simulation never reads this option.
+    pub(crate) fn translucent_fog_enabled(&self) -> bool {
+        self.game_config
+            .as_ref()
+            .is_some_and(|config| config.graphics.translucent_fog)
+    }
+
+    /// Where buildings on high terrain draw and are picked (`[graphics]
+    /// high_terrain_building_lift`); as gamemd draws them without a config.
+    /// Client presentation preference; the simulation never reads it.
+    pub(crate) fn high_terrain_building_lift(&self) -> HighTerrainLift {
+        if self
+            .game_config
+            .as_ref()
+            .is_some_and(|config| config.graphics.high_terrain_building_lift)
+        {
+            HighTerrainLift::TileRow
+        } else {
+            HighTerrainLift::Native
+        }
+    }
+
+    /// Whether a match freezes while the window is not in front
+    /// (`[gameplay] pause_on_focus_loss`, `WindowFocus`); off without a
+    /// config.
+    pub(crate) fn pauses_on_focus_loss(&self) -> bool {
+        self.game_config
+            .as_ref()
+            .is_some_and(|config| config.gameplay.pause_on_focus_loss)
+    }
+}

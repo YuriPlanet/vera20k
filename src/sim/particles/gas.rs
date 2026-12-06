@@ -17,58 +17,124 @@ use crate::sim::combat::{
     EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags, TerrainDamageEvent,
 };
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::particles::spawn::spawn_particle_system;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::cell_objects;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::logic_objects::retire_particle;
+use crate::sim::world::particle_rng;
 use crate::sim::world::{Simulation, UninitContext};
 use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF32Bits, adjust_for_z_standard};
 use glam::IVec3;
 
-impl Simulation {
-    /// Setup684FF0..68503B constructs the literal GasCloudSys once after
-    /// ClearScene. Constructor62DC50 and the ordinary store own its ID/Logic.
-    pub(crate) fn initialize_gas_cloud_system(&mut self, rules: &RuleSet) -> Option<u64> {
-        if let Some(id) = self.particle_systems().gas_cloud_system {
-            return Some(id);
-        }
-        let kind = rules.ps_type_id_by_name("GasCloudSys")?;
-        let id = self.spawn_particle_system(
-            kind,
-            IVec3::new(0xA80, 0xA80, 0),
-            None,
-            None,
-            IVec3::ZERO,
-            None,
-            rules,
-        )?;
-        self.substrate.particle_systems.gas_cloud_system = Some(id);
-        Some(id)
+/// Setup684FF0..68503B constructs the literal GasCloudSys once after
+/// ClearScene. Constructor62DC50 and the ordinary store own its ID/Logic.
+pub(crate) fn initialize_gas_cloud_system(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+) -> Option<u64> {
+    if let Some(id) = substrate.particle_systems.gas_cloud_system {
+        return Some(id);
     }
+    let kind = rules.ps_type_id_by_name("GasCloudSys")?;
+    let id = spawn_particle_system(
+        substrate,
+        interner,
+        terrain_objects,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        terrain,
+        smudge_grid,
+        alpha_shapes,
+        kind,
+        IVec3::new(0xA80, 0xA80, 0),
+        None,
+        None,
+        IVec3::ZERO,
+        None,
+        rules,
+    )?;
+    substrate.particle_systems.gas_cloud_system = Some(id);
+    Some(id)
+}
 
-    /// ParticleSystem62E430: construct the explicit ParticleType and append.
-    /// +C4 is DynamicVector capacity, not ParticleSystemType.ParticleCap.
-    ///
-    /// RESIDUAL: gamemd's gas spawners (`0x00425032`, `0x00518416`,
-    /// `0x005185AD`, `0x0074D0EF`) pass the cloud global `0x00A8ED78` to
-    /// `0x0062E430` with no null test, so once the cloud has retired the next
-    /// gas particle crashes gamemd at `0x0062E462`. VERA builds a new cloud
-    /// instead. The cloud retires only if a mod or map gives `[GasCloudSys]` a
-    /// `Lifetime=`; retail leaves it at -1, so stock play never gets here.
-    pub(crate) fn spawn_gas_particle(
-        &mut self,
-        kind: ParticleTypeId,
-        coords: IVec3,
-        rules: &RuleSet,
-    ) -> Option<u64> {
-        let system = self.initialize_gas_cloud_system(rules)?;
-        let particle = Particle::new(kind, coords, IVec3::ZERO, rules, self);
-        let id = particle.stable_id();
-        self.substrate
-            .particle_systems
-            .get_mut(system)?
-            .particles
-            .push(particle);
-        Some(id)
-    }
+/// ParticleSystem62E430: construct the explicit ParticleType and append.
+/// +C4 is DynamicVector capacity, not ParticleSystemType.ParticleCap.
+///
+/// RESIDUAL: gamemd's gas spawners (`0x00425032`, `0x00518416`,
+/// `0x005185AD`, `0x0074D0EF`) pass the cloud global `0x00A8ED78` to
+/// `0x0062E430` with no null test, so once the cloud has retired the next
+/// gas particle crashes gamemd at `0x0062E462`. VERA builds a new cloud
+/// instead. The cloud retires only if a mod or map gives `[GasCloudSys]` a
+/// `Lifetime=`; retail leaves it at -1, so stock play never gets here.
+pub(crate) fn spawn_gas_particle(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    kind: ParticleTypeId,
+    coords: IVec3,
+    rules: &RuleSet,
+) -> Option<u64> {
+    let system = initialize_gas_cloud_system(
+        &mut *substrate,
+        interner,
+        &mut *terrain_objects,
+        &mut *native_unique_ids_slot,
+        &mut *lifecycle_test_events,
+        &mut *projectiles,
+        &mut *waves,
+        terrain,
+        smudge_grid,
+        &mut *alpha_shapes,
+        rules,
+    )?;
+    let particle = Particle::new(
+        kind,
+        coords,
+        IVec3::ZERO,
+        rules,
+        substrate,
+        rng,
+        native_unique_ids_slot,
+        terrain,
+        alpha_shapes,
+    );
+    let id = particle.stable_id();
+    substrate
+        .particle_systems
+        .get_mut(system)?
+        .particles
+        .push(particle);
+    Some(id)
 }
 
 /// SystemAI62E6D0, and Firestorm 2.0 `ParticleSystemClass::AI_Web`
@@ -110,7 +176,16 @@ pub(super) fn tick_system(
             }
             // A web's hits run in this system's frame, as Gas's do.
             ParticleBehavesLike::Web => {
-                super::web::tick_particle(&mut p, sim, rules, context.reborrow());
+                super::web::tick_particle(
+                    &mut p,
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &mut sim.interner,
+                    &sim.terrain_objects,
+                    rules,
+                );
+                sim.apply_call_follow_ups(rules, context.effects());
                 super::system_ai::finish_lifetime(&mut p);
             }
             _ => super::system_ai::tick_particle(&mut p, sim, rules, owner_house, owner_entity),
@@ -128,11 +203,30 @@ pub(super) fn tick_system(
     else {
         return;
     };
-    super::system_ai::move_or_destroy_children(sim, rules, system, count, |sim, p| {
+    let mut index = count;
+    while let Some(p) = super::system_ai::next_marked_child(
+        &mut sim.substrate.particle_systems,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.session.binary_frame(),
+        rules,
+        system,
+        &mut index,
+    ) {
         let pt = rules.particle_type(p.type_id);
         if let Some(next) = pt.next_particle {
             let coords = offset(p.coords, pt.next_particle_offset);
-            let mut child = Particle::new(next, coords, IVec3::ZERO, rules, sim);
+            let mut child = Particle::new(
+                next,
+                coords,
+                IVec3::ZERO,
+                rules,
+                &mut sim.substrate,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                sim.map.resolved_terrain.as_ref(),
+                &mut sim.alpha_shapes,
+            );
             //62E7EB..62E811 copies E4 and C0/C4/C8, not translucency
             //or CC/D0/D4. The constructor still takes its lifetime draw.
             child.velocity = p.velocity;
@@ -150,9 +244,14 @@ pub(super) fn tick_system(
             .get_mut(system)
             .and_then(|sys| sys.remove_expired_child(p.stable_id()));
         if let Some(parent) = parent {
-            sim.retire_particle(parent, rules);
+            retire_particle(
+                &mut sim.substrate.call_follow_ups,
+                &mut sim.substrate.particle_systems,
+                parent,
+            );
+            sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         }
-    });
+    }
 }
 
 /// Complete Gas body; the dispatcher separately owns its word-EC tail.
@@ -170,8 +269,12 @@ pub(super) fn tick_particle(
     if sim.session.binary_frame() & 1 == 0 {
         // 0x0062BD93..0x0062BE05: each draw takes its absolute value before
         // the bit test or the IDIV, so a raw i32::MIN gives a delta of -3.
-        let mut draw =
-            |divisor| crate::sim::rng::abs_before_modulo(sim.particle_rng().next_u32(), divisor);
+        let mut draw = |divisor| {
+            crate::sim::rng::abs_before_modulo(
+                particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng).next_u32(),
+                divisor,
+            )
+        };
         if draw(8) == 0 {
             let x_axis = draw(2) == 0;
             let delta = draw(3) - 1;
@@ -191,7 +294,7 @@ pub(super) fn tick_particle(
                 X87::load_i32(rules.general.gravity),
             )),
         ];
-        if sim.resolved_terrain.is_some() {
+        if sim.map.resolved_terrain.is_some() {
             let old = p
                 .coords
                 .to_array()
@@ -210,7 +313,15 @@ pub(super) fn tick_particle(
                 persistent_velocity: p.motion,
                 probe_velocity: p.motion,
             };
-            let facts = SparkCollisionWorld::new(sim, rules)?.query(motion)?;
+            let facts = SparkCollisionWorld::new(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                rules,
+            )?
+            .query(motion)?;
             let collision = resolve_collision(motion, facts)?;
             if let Some(vector) = collision.transient_reflection {
                 p.motion = vector;
@@ -219,7 +330,7 @@ pub(super) fn tick_particle(
         let height = p
             .coords
             .z
-            .wrapping_sub(ground(sim.resolved_terrain.as_ref(), p.coords)?);
+            .wrapping_sub(ground(sim.map.resolved_terrain.as_ref(), p.coords)?);
         p.drift_z = if height > 5 {
             p.drift_z.wrapping_sub(1).max(-5)
         } else {
@@ -272,11 +383,22 @@ fn apply_damage(
             return;
         }
     }
-    let mut current = sim.cell_objects(cell, MovementLayer::Ground).next();
+    let mut current = cell_objects(
+        &sim.substrate.occupancy,
+        &sim.terrain_objects,
+        cell,
+        MovementLayer::Ground,
+    )
+    .next();
     while let Some(member) = current {
         //62C293 captures NextObject before its synchronous damage callback.
         let next = {
-            let mut members = sim.cell_objects(cell, MovementLayer::Ground);
+            let mut members = cell_objects(
+                &sim.substrate.occupancy,
+                &sim.terrain_objects,
+                cell,
+                MovementLayer::Ground,
+            );
             members.find(|candidate| *candidate == member);
             members.next()
         };
@@ -408,6 +530,7 @@ fn damage_in_range(
             continue;
         };
         if sim
+            .map
             .resolved_terrain
             .as_ref()
             .is_none_or(|terrain| terrain.cell(rx, ry).is_none())
@@ -415,7 +538,12 @@ fn damage_in_range(
             continue;
         }
         // The gathering only reads the world; the damage below runs on `items`.
-        for member in sim.cell_objects((rx, ry), MovementLayer::Ground) {
+        for member in cell_objects(
+            &sim.substrate.occupancy,
+            &sim.terrain_objects,
+            (rx, ry),
+            MovementLayer::Ground,
+        ) {
             let Some(at) = location(sim, member) else {
                 continue;
             };

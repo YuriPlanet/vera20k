@@ -290,11 +290,6 @@ impl TeamArray {
         self.slot_of.len()
     }
 
-    #[cfg(test)]
-    pub(super) fn is_empty(&self) -> bool {
-        self.slot_of.is_empty()
-    }
-
     /// The teams with their ids, in id order.
     pub(super) fn iter(&self) -> impl DoubleEndedIterator<Item = (&u64, &TeamScriptState)> {
         self.slots

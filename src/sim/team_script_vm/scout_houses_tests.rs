@@ -125,6 +125,7 @@ fn scout_draws_from_the_global_building_array_including_dead_and_limbo_entries()
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_coop_scout_action_moves_after_reload_and_releases_its_team_slot() {
     use crate::rules::team_ai_ini::TeamAiIniRegistry;
     use crate::sim::team_script_vm::packed_cell_tests::{frame, reload, scene};

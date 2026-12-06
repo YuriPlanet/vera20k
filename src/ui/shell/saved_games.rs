@@ -7,6 +7,7 @@ use super::descriptor::DialogResourceId;
 use super::geom::{self, RectPx};
 use super::in_game_shell::{self, InGameShellLayout};
 use super::menu_page::{self, MenuPageButtonSpec, MenuPageLayout, MenuPageSpec};
+use crate::ui::skirmish_shell::saved_seed_browser::DELETE;
 use crate::ui::skirmish_shell::{SavedSeedLayout, SavedSeedMode};
 
 /// Template `id` of `mode`'s dialog (`shell_layout.ini`).
@@ -77,6 +78,8 @@ pub const LOAD_BUTTON: u16 = 0x040F;
 pub const CONVERT_BUTTON: u16 = 0x7503;
 /// Back `0x686`, the bottom button (`0x00609844`).
 pub const BACK_BUTTON: u16 = 0x0686;
+/// The template's third stacked tile (`0x006091A5` places only the first).
+const DELETE_DLU_TOP: i32 = 176;
 /// Status help of the list `0x525` (`0x00604261..0x0060429A`).
 pub const LOAD_LIST_HELP_KEY: &str = "STT:LoadList";
 
@@ -96,6 +99,9 @@ pub const LOAD_SAVED_GAME_PAGE: MenuPageSpec = MenuPageSpec {
             "VERA:ConvertSave",
             "VERA:ConvertSaveHelp",
         ),
+        // VERA: the third tile deletes the selected save, after the shared
+        // browser's confirmation box (`SavedSeedOutcome::Delete`).
+        MenuPageButtonSpec::new(DELETE, DELETE_DLU_TOP, "GUI:Delete", "VERA:DeleteSaveHelp"),
     ],
     back: MenuPageButtonSpec::new(BACK_BUTTON, 346, "GUI:Back", "STT:LoadButtonBack").returning(2),
 };
@@ -119,39 +125,68 @@ pub fn main_menu_saved_game_layout(
     width: u32,
     height: u32,
 ) -> MainMenuSavedGameLayout {
-    let mut page = menu_page::compute_layout(&LOAD_SAVED_GAME_PAGE, width, height);
+    let page = menu_page::compute_layout(&LOAD_SAVED_GAME_PAGE, width, height);
+    saved_game_layout_on(mode, page, |_, rect| rect)
+}
+
+/// VERA's wide page (`[VERA] WideMainMenu=`): the panel as
+/// [`menu_page::compute_wide_layout`] docks it, the list and the name moved
+/// to the middle of the space left of it. None in a window no wider than
+/// 4:3.
+pub fn wide_main_menu_saved_game_layout(
+    mode: SavedSeedMode,
+    width: u32,
+    height: u32,
+) -> Option<MainMenuSavedGameLayout> {
+    let page = menu_page::compute_wide_layout(&LOAD_SAVED_GAME_PAGE, width, height)?;
+    Some(saved_game_layout_on(
+        mode,
+        page,
+        MenuPageLayout::wide_content,
+    ))
+}
+
+/// `mode`'s browser on `page`, its template rectangles where `placed` has
+/// them.
+fn saved_game_layout_on(
+    mode: SavedSeedMode,
+    mut page: MenuPageLayout,
+    placed: impl Fn(&MenuPageLayout, RectPx) -> RectPx,
+) -> MainMenuSavedGameLayout {
     if mode != SavedSeedMode::Load {
-        page.buttons.retain(|button| button.id != CONVERT_BUTTON);
+        page.buttons
+            .retain(|button| button.id != CONVERT_BUTTON && button.id != DELETE);
     }
     let rect = |id| {
         let dlu = template(mode, id);
         geom::dlu_rect(dlu.x, dlu.y, dlu.w, dlu.h)
     };
     let list_window = rect(mode.template().1);
+    let placed = |rect| placed(&page, rect);
     let button = |id| page.button_rect(id).expect("saved-game page button");
     let browser = SavedSeedLayout {
         screen: page.screen,
         dialog: page.screen,
         title: page.title,
-        prompt: rect(0x40C),
-        list: RectPx::new(
+        prompt: placed(rect(0x40C)),
+        list: placed(RectPx::new(
             list_window.x,
             list_window.y,
             list_window.w + 1,
             list_window.h + 1,
-        ),
-        name_edit: (mode == SavedSeedMode::Save).then(|| rect(0x526)),
+        )),
+        name_edit: (mode == SavedSeedMode::Save).then(|| placed(rect(0x526))),
         action: button(LOAD_BUTTON),
         convert: page.button_rect(CONVERT_BUTTON),
         load: None,
-        delete: None,
+        delete: page.button_rect(DELETE),
         back: button(BACK_BUTTON),
         blank: page.status_help,
         scale: page.scale,
     };
     MainMenuSavedGameLayout {
+        list_window: placed(list_window),
         page,
-        list_window,
         browser,
     }
 }
@@ -199,6 +234,26 @@ mod tests {
     }
 
     #[test]
+    fn the_load_page_stacks_delete_under_convert() {
+        let layout = main_menu_saved_game_layout(SavedSeedMode::Load, 800, 600);
+        let convert = layout.browser.convert.expect("the convert row");
+        let delete = layout.browser.delete.expect("the delete row");
+        // One column above Back, under Convert: VERA's third tile.
+        assert_eq!(delete.x, convert.x);
+        assert_eq!(delete.w, convert.w);
+        assert!(delete.y > convert.y);
+        assert!(delete.y + delete.h <= layout.browser.back.y);
+        // Only Load has it: the Save and Delete modes keep their own rows.
+        for mode in [SavedSeedMode::Save, SavedSeedMode::Delete] {
+            assert_eq!(
+                main_menu_saved_game_layout(mode, 800, 600).browser.delete,
+                None,
+                "{mode:?}"
+            );
+        }
+    }
+
+    #[test]
     fn ordinary_controls_match_original_resource_bytes_and_native_placement() {
         let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/storage_oracle/saved_game_layout.json",
@@ -218,6 +273,51 @@ mod tests {
                 rect(&case["rect"]),
                 "dialog {mode:?}, control {control:x}"
             );
+        }
+    }
+
+    /// The wide page docks the family panel and keeps every browser's list
+    /// and name, and their sizes, in the middle of the space beside it.
+    #[test]
+    fn the_wide_page_centres_its_list_beside_the_docked_panel() {
+        for (w, h) in [(1280, 720), (1366, 768), (1920, 1080), (1920, 1200)]
+            .into_iter()
+            .chain([(2560, 1440), (3440, 1440), (3840, 2160)])
+        {
+            for mode in [
+                SavedSeedMode::Load,
+                SavedSeedMode::Save,
+                SavedSeedMode::Delete,
+            ] {
+                let wide = wide_main_menu_saved_game_layout(mode, w, h).unwrap();
+                let page = geom::fit_window(w, h, |w, h| main_menu_saved_game_layout(mode, w, h));
+                let docked = menu_page::compute_wide_layout(&LOAD_SAVED_GAME_PAGE, w, h).unwrap();
+                assert!(wide.page.is_wide(), "{w}x{h}");
+                assert_eq!(wide.page.right_panel, docked.right_panel, "{w}x{h}");
+                assert_eq!(wide.browser.scale, wide.page.scale, "{w}x{h}");
+                assert_eq!(wide.browser.blank, wide.page.status_help, "{w}x{h}");
+                assert_eq!(wide.browser.back, docked.button_rect(BACK_BUTTON).unwrap());
+                assert_eq!(wide.browser.action, docked.button_rect(LOAD_BUTTON).unwrap());
+                assert_eq!(wide.browser.convert, wide.page.button_rect(CONVERT_BUTTON));
+                assert_eq!(wide.browser.convert.is_some(), mode == SavedSeedMode::Load);
+
+                let step = wide.page.scale.factor().ceil() as i32 + 1;
+                let mut parts = vec![
+                    (wide.list_window, page.list_window),
+                    (wide.browser.list, page.browser.list),
+                ];
+                parts.extend(wide.browser.name_edit.zip(page.browser.name_edit));
+                assert_eq!(parts.len() == 3, mode == SavedSeedMode::Save);
+                for (placed, centred) in parts {
+                    assert!((placed.x - centred.x).abs() <= step, "{w}x{h}");
+                    assert!((placed.w - centred.w).abs() <= 1, "{w}x{h}");
+                    assert_eq!((placed.y, placed.h), (centred.y, centred.h), "{w}x{h}");
+                    assert!(placed.x + placed.w < wide.page.right_panel.top.x, "{w}x{h}");
+                }
+            }
+        }
+        for (w, h) in [(640, 480), (800, 600), (1024, 768), (1280, 1024)] {
+            assert!(wide_main_menu_saved_game_layout(SavedSeedMode::Load, w, h).is_none());
         }
     }
 }

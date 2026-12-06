@@ -1,6 +1,8 @@
 //! Switch controller samples and the bindings consumed by Horizon's event loop.
 use std::fmt;
 
+pub use crate::platform_impl::{CameraPan, TouchPan};
+
 pub const BUTTONS: &[(u8, &str)] = &[
     (0, "A"),
     (1, "B"),

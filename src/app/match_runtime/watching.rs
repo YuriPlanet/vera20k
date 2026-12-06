@@ -1,4 +1,4 @@
-//! VERA watching (docs/Networking.md "Watching"): a watcher's game plays the
+//! VERA watching (docs/en/Networking.md "Watching"): a watcher's game plays the
 //! match's stream without a seat of its own. It stands in one player's place
 //! for that player's sight, sidebar and sounds, and Tab moves it to the next
 //! player, and after the last to the observer's sidebar, which sees the whole
@@ -20,14 +20,12 @@ pub(crate) fn active(match_state: &crate::app::match_runtime::state::MatchState)
     match_state.session.local_connection_watches() && match_state.live_network.is_some()
 }
 
-/// Whether this game watches and sees the whole map: on the observer's
-/// sidebar. On a player's view it sees what that player sees.
-pub(crate) fn whole_map(match_state: &crate::app::match_runtime::state::MatchState) -> bool {
-    active(match_state)
-        && match_state
-            .sim_runtime
-            .runtime()
-            .is_some_and(|runtime| runtime.simulation.session().watcher_observes())
+/// Whether the viewer sees the whole map in the observer's view.
+pub(crate) fn whole_map(match_state: &MatchState) -> bool {
+    match_state.sim_runtime.runtime().is_some_and(|runtime| {
+        let session = runtime.simulation.session();
+        session.replay_observer() || (active(match_state) && session.watcher_observes())
+    })
 }
 
 /// A watcher still catching up to the match plays minutes of it at speed:
@@ -57,8 +55,9 @@ pub(crate) fn catching_up(
 /// view ([`next_view`]). False for any other key.
 pub(crate) fn key(
     platform: &PlatformState,
-    frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     sfx_player: &mut Option<SfxPlayer>,
     code: KeyCode,
     pressed: bool,
@@ -75,7 +74,7 @@ pub(crate) fn key(
         }
         KeyCode::Tab => {
             if pressed && !repeat {
-                follow_next(platform, frontend, match_state, sfx_player);
+                follow_next(platform, match_state, rules_source, shell_rules, sfx_player);
             }
             true
         }
@@ -95,16 +94,15 @@ pub(crate) fn mouse(
     renderer: &mut crate::app::renderer_state::RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     button: MouseButton,
     pressed: bool,
 ) {
     let tactical = &mut match_state.input.tactical_mouse;
-    tactical.record_physical_button(button, pressed);
+    tactical.record_viewer_button(button, pressed);
     if !pressed {
-        if button == MouseButton::Right {
-            let _ = tactical.end_right_press();
-        }
         return;
     }
     if crate::app::presentation::sidebar_render::is_cursor_over_minimap(
@@ -112,7 +110,8 @@ pub(crate) fn mouse(
         renderer,
         frontend,
         match_state,
-        persistence,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
     ) {
         if matches!(button, MouseButton::Left | MouseButton::Right) {
             crate::app::input::radar::centre_view_at_cursor(
@@ -120,7 +119,9 @@ pub(crate) fn mouse(
                 renderer,
                 frontend,
                 match_state,
-                persistence,
+                rules_source,
+                shell_rules,
+                settings,
             );
         }
         return;
@@ -132,7 +133,7 @@ pub(crate) fn mouse(
                 renderer,
                 &frontend.screen,
                 match_state,
-                persistence,
+                settings,
             ) && match_state.input.tactical_mouse.press_may_arm() =>
         {
             let cursor = (match_state.input.cursor_x, match_state.input.cursor_y);
@@ -144,14 +145,14 @@ pub(crate) fn mouse(
                 renderer,
                 &frontend.screen,
                 match_state,
-                persistence,
+                settings,
             );
         }
         _ => {}
     }
 }
 
-/// One of the views Tab moves through.
+/// A player's view or the observer view of a live match or replay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum View {
     /// A player's sidebar and sounds (`Simulation::follow_house`).
@@ -159,14 +160,16 @@ enum View {
     /// The observer's sidebar, with the last player's sounds
     /// (`Simulation::observe`).
     Observer,
+    ReplayObserver,
 }
 
 /// Tab: show the next view, its sidebar from scratch and its sight
 /// ([`show_sight`]).
 fn follow_next(
     platform: &PlatformState,
-    frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     sfx_player: &mut Option<SfxPlayer>,
 ) {
     let Some(next) = match_state
@@ -176,29 +179,62 @@ fn follow_next(
     else {
         return;
     };
-    switch_view(platform, frontend, match_state, sfx_player, next);
+    switch_view(
+        platform,
+        match_state,
+        rules_source,
+        shell_rules,
+        sfx_player,
+        next,
+    );
 }
 
-/// A launcher's watcher (docs/spawn.md "Watching") is none of the players: it
+/// A launcher's watcher (docs/en/spawn.md "Watching") is none of the players: it
 /// starts on the observer's sidebar, with the whole map, as Tab's stop after
 /// the last player, and Tab goes on from there.
 pub(crate) fn begin_on_observers_view(
     platform: &PlatformState,
-    frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     sfx_player: &mut Option<SfxPlayer>,
 ) {
-    switch_view(platform, frontend, match_state, sfx_player, View::Observer);
+    switch_view(
+        platform,
+        match_state,
+        rules_source,
+        shell_rules,
+        sfx_player,
+        View::Observer,
+    );
     log::info!(
         "Watching from the observer's view: whole map {}",
         whole_map(match_state)
     );
 }
 
+pub(crate) fn begin_replay_observer_view(
+    platform: &PlatformState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    sfx_player: &mut Option<SfxPlayer>,
+) {
+    switch_view(
+        platform,
+        match_state,
+        rules_source,
+        shell_rules,
+        sfx_player,
+        View::ReplayObserver,
+    );
+}
+
 fn switch_view(
     platform: &PlatformState,
-    frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     sfx_player: &mut Option<SfxPlayer>,
     next: View,
 ) {
@@ -219,7 +255,10 @@ fn switch_view(
     show_sight(match_state);
     // No House update reports the radar of the House now followed: its
     // housing opens or closes to that House's as a change there would.
-    let available = crate::app::presentation::building_anim::local_has_radar(frontend, match_state);
+    let available = crate::app::presentation::building_anim::local_has_radar(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    );
     crate::app::presentation::building_anim::set_local_tactical_radar(
         match_state,
         sfx_player,
@@ -278,6 +317,10 @@ fn show(sim: &mut Simulation, view: View) -> bool {
     match view {
         View::Player(owner) => sim.follow_house(owner),
         View::Observer => sim.observe(),
+        View::ReplayObserver => {
+            sim.set_replay_observer(true);
+            true
+        }
     }
 }
 

@@ -9,6 +9,14 @@ use crate::rules::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+// The browser build's declared models, decoded when first drawn (and its
+// host tests').
+#[cfg(any(
+    all(test, feature = "wasm"),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub mod lazy_model;
+
 #[derive(Debug, Clone)]
 pub struct VoxelPart {
     vxl: Arc<VxlFile>,
@@ -53,7 +61,7 @@ pub struct LoadedVoxelModel {
     declared: Option<Arc<DeclaredModel>>,
 }
 impl LoadedVoxelModel {
-    /// VERA-only, experimental (`docs/picture-model-art.md`): the model a
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): the model a
     /// type whose art declares `Model=` draws instead of its VXL parts, which
     /// are then all `None`. Present only when the model was admitted.
     pub fn declared_model(&self) -> Option<&Arc<DeclaredModel>> {
@@ -92,7 +100,7 @@ fn tilt_half_sizes(size_x: u8, size_y: u8) -> [f32; 2] {
     [f32::from(size_y) * 0.5 + 0.5, f32::from(size_x) * 0.5]
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): the tilt half sizes
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): the tilt half sizes
 /// of a declared model, as [`voxel_tilt_half_sizes`] takes them from a VXL.
 ///
 /// No native constant relates a glTF model to voxels, so the model is first
@@ -126,14 +134,20 @@ pub fn model_tilt_half_sizes(
     ))
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): an admitted
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): an admitted
 /// `Model=` of one art section, decoded once at asset binding.
 #[derive(Debug)]
 pub struct DeclaredModel {
     /// The art section that declares it.
     pub section: String,
     pub decl: crate::rules::art_data::ModelDecl,
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     pub model: Arc<crate::assets::model_file::Model>,
+    /// The browser build's: the same model, decoded when first drawn
+    /// ([`lazy_model`]), so the types a match never draws hold none of their
+    /// geometry and textures in wasm memory.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub model: Arc<lazy_model::LazyModel>,
     /// The tilt half sizes the simulation takes: `ModelVoxels=`'s as a VXL's
     /// ([`voxel_tilt_half_sizes`]), else [`model_tilt_half_sizes`].
     pub half_sizes: [f32; 2],
@@ -164,7 +178,10 @@ impl DeclaredModel {
                 size,
                 voxels: None,
             },
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             model,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            model: Arc::new(lazy_model::LazyModel::decoded(model)),
             half_sizes,
             digest: 0,
             no_spawn_alt: None,
@@ -178,7 +195,7 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     })
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): read `decl` of art
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): read `decl` of art
 /// section `section` for `object`, standing in for ObjectType LoadVoxel
 /// `5F8110`. The model is admitted when the file decodes, has a `body` node
 /// with a forward length and, for a unit that loads indexed guns
@@ -192,14 +209,31 @@ fn admit_declared_model(
     object: Option<&crate::rules::object_type::ObjectType>,
     section: &str,
     decl: &crate::rules::art_data::ModelDecl,
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     decoded: &mut BTreeMap<String, Option<(Arc<crate::assets::model_file::Model>, u64)>>,
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    decoded: &mut BTreeMap<String, Option<(Arc<lazy_model::LazyModel>, u64)>>,
     assets: &AssetManager,
 ) -> Option<DeclaredModel> {
     use crate::assets::model_file::{Model, ModelPart};
     let (model, digest) = decoded
         .entry(decl.file.to_ascii_uppercase())
         .or_insert_with(|| {
-            let Some(bytes) = assets.get_ref(&decl.file) else {
+            // The browser build reads the model for its decode alone, and
+            // again when it is first drawn: a borrowed lookup would keep
+            // every model's bytes in wasm memory, which never shrinks, beside
+            // the decoded model.
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            let source = assets.get_reread(&decl.file);
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            let shared = source
+                .as_ref()
+                .and_then(crate::assets::mix_archive::Reread::read);
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            let found = shared.as_deref();
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            let found = assets.get_ref(&decl.file);
+            let Some(bytes) = found else {
                 log::warn!(
                     "[{section}] Model={} is not found; it draws nothing",
                     decl.file
@@ -213,7 +247,15 @@ fn admit_declared_model(
                 return None;
             };
             match Model::from_glb(bytes) {
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
                 Ok(model) => Some((Arc::new(model), fnv1a64(bytes))),
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                Ok(model) => {
+                    let digest = fnv1a64(bytes);
+                    let lazy =
+                        lazy_model::LazyModel::admitting(decl.file.clone(), source, digest, model);
+                    Some((Arc::new(lazy), digest))
+                }
                 Err(error) => {
                     log::warn!(
                         "[{section}] Model={} cannot be read ({error}); it draws nothing",
@@ -230,6 +272,12 @@ fn admit_declared_model(
             }
         })
         .clone()?;
+    // The browser build checks the binding's skeleton of the model, the
+    // nodes and positions the checks below read (`lazy_model`).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let lazy = model;
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let model = lazy.admission();
     // `ModelVoxels=` gives the VXL's own section sizes; else they follow
     // the model's body at `ModelSize=`.
     let Some(half_sizes) = model.body_bounds().and_then(|bounds| match decl.voxels {
@@ -283,14 +331,17 @@ fn admit_declared_model(
     Some(DeclaredModel {
         section: section.to_owned(),
         decl: decl.clone(),
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         model,
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        model: lazy,
         half_sizes,
         digest,
         no_spawn_alt,
     })
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): the `NoSpawnAlt=`
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): the `NoSpawnAlt=`
 /// model of `decl`, `NAMEWO.glb` beside `Model=NAME.glb`, standing in for
 /// the `%sWO` VXL the stock loader reads (`0x005F8277`). Read only for a
 /// unit with `NoSpawnAlt=yes` whose art declares `Model=`. A missing file is
@@ -306,6 +357,13 @@ fn no_spawn_alt_model(
         Some((stem, extension)) => format!("{stem}WO.{extension}"),
         None => format!("{}WO", decl.file),
     };
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let source = assets.get_reread(&file)?;
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let shared = source.read()?;
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let bytes = &*shared;
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let bytes = assets.get_ref(&file)?;
     let model = match crate::assets::model_file::Model::from_glb(bytes) {
         Ok(model) if model.body_bounds().is_some() => model,
@@ -330,6 +388,14 @@ fn no_spawn_alt_model(
             return None;
         }
     };
+    // The browser build keeps nothing of the decode: the model decodes
+    // again when first drawn (`lazy_model`).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    drop(model);
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let digest = fnv1a64(bytes);
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let lazy = lazy_model::LazyModel::released(file.clone(), Some(source), digest);
     Some(DeclaredModel {
         section: section.to_owned(),
         decl: crate::rules::art_data::ModelDecl {
@@ -337,14 +403,20 @@ fn no_spawn_alt_model(
             size: decl.size,
             voxels: decl.voxels,
         },
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         model: Arc::new(model),
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        model: Arc::new(lazy),
         half_sizes,
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         digest: fnv1a64(bytes),
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        digest,
         no_spawn_alt: None,
     })
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): `decl` of art
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): `decl` of art
 /// section `section` for art that is not a type's own voxel body, admitted
 /// once per section ([`admit_declared_model`]) and shared by every building
 /// gun, projectile and debris type that reads the section.
@@ -352,7 +424,10 @@ fn admit_section_model(
     section: &str,
     decl: &crate::rules::art_data::ModelDecl,
     by_section: &mut BTreeMap<String, Option<Arc<DeclaredModel>>>,
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     decoded: &mut BTreeMap<String, Option<(Arc<crate::assets::model_file::Model>, u64)>>,
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    decoded: &mut BTreeMap<String, Option<(Arc<lazy_model::LazyModel>, u64)>>,
     assets: &AssetManager,
 ) -> Option<Arc<DeclaredModel>> {
     by_section
@@ -361,7 +436,7 @@ fn admit_section_model(
         .clone()
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): the art section
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): the art section
 /// whose `Model=` stands in for a building's voxel guns, the B8 turret and
 /// C0 barrel BuildingType `45FA90` loads (names from `464438`/`46467E`,
 /// [`super::voxel_frame_catalog::building_voxel_read_names`]): the
@@ -394,7 +469,7 @@ fn building_gun_model_decl<'a>(
     }
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): the declared
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): the declared
 /// model a debris type (`[VoxelAnims]`) draws in place of its VXL.
 #[derive(Debug, Clone)]
 pub struct DebrisModel {
@@ -601,7 +676,7 @@ pub(crate) struct VoxelAssetCatalog {
     /// skips its model work outright when none does. Derived from `models`
     /// and the three maps below.
     declared_models: bool,
-    /// VERA-only, experimental (`docs/picture-model-art.md`): building
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): building
     /// types, by upper-case ID, whose voxel guns' art declares `Model=`
     /// ([`building_gun_model_decl`]); None when it was refused, so the guns
     /// draw nothing. Their VXL and HVA are not opened. Empty for retail art.
@@ -651,7 +726,7 @@ impl VoxelAssetCatalog {
                     parts.extend([part(t), part(b)]);
                 }
                 // Only a declared model adds an entry, so a catalog without
-                // one hashes as it did before (docs/picture-model-art.md).
+                // one hashes as it did before (docs/en/picture-model-art.md).
                 if let Some(declared) = model.declared_model() {
                     parts.push(model_identity(declared));
                 }
@@ -677,7 +752,7 @@ impl VoxelAssetCatalog {
         result
     }
     pub(crate) fn bind(rules: &RuleSet, assets: &AssetManager) -> Self {
-        // VERA-only, experimental (docs/picture-model-art.md): a voxel type
+        // VERA-only, experimental (docs/en/picture-model-art.md): a voxel type
         // whose image's art section declares `Model=` takes its parts from
         // the model, admitted or not, and the VXL and HVA files only such
         // types would read are never opened. Retail art declares none, so
@@ -765,6 +840,10 @@ impl VoxelAssetCatalog {
                 admit_section_model(section, decl, &mut by_section, &mut decoded, assets);
             projectiles.insert(kind.id.to_ascii_uppercase(), admitted);
         }
+        // The browser build's admissions are over: their skeletons go, and
+        // each model decodes when first drawn.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        lazy_model::end_binding(decoded.values().flatten().map(|(model, _)| model));
         let unopened: BTreeSet<LibraryRequest> =
             if declared.is_empty() && building_guns.is_empty() && voxel_anim_models.is_empty() {
                 BTreeSet::new()
@@ -975,7 +1054,7 @@ impl VoxelAssetCatalog {
     pub(crate) fn voxel_anim(&self, index: usize) -> Option<&VoxelPart> {
         self.voxel_anims.get(index)?.as_ref()
     }
-    /// VERA-only, experimental (`docs/picture-model-art.md`): the declared
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): the declared
     /// model of building `type_id`'s voxel guns. None when its art declares
     /// none (the VXL path); `Some(None)` when it was refused (nothing draws).
     pub(crate) fn building_gun_model(&self, type_id: &str) -> Option<Option<&Arc<DeclaredModel>>> {
@@ -1046,7 +1125,7 @@ mod tests {
 
     /// A type whose image's art declares `Model=` is loaded from its glb,
     /// with tilt half sizes from the body's bounds and `ModelSize=`
-    /// (docs/picture-model-art.md); `Model=` without `ModelSize=` is refused
+    /// (docs/en/picture-model-art.md); `Model=` without `ModelSize=` is refused
     /// and that section keeps its VXL path; a type without the key keeps its
     /// VXL path, which here finds no file.
     #[test]
@@ -1160,7 +1239,7 @@ mod tests {
     }
 
     /// A building's voxel guns and a debris type whose art declares
-    /// `Model=` take the model in place of their VXL (docs/picture-model-art.md,
+    /// `Model=` take the model in place of their VXL (docs/en/picture-model-art.md,
     /// chain 5): the building's gun from its `TurretAnim=` section, without
     /// becoming a voxel type (6F9E10); a missing file is refused and draws
     /// nothing; art without the key keeps the VXL path. The model's bytes
@@ -1219,7 +1298,7 @@ mod tests {
     /// A debris type that shares a part (`ShareTurretData=`, VoxelAnim
     /// `74B4D0`) of a type whose art declares `Model=` draws that part of
     /// the model, and its copied VXL pair is not loaded; one sharing a type
-    /// without a model keeps the shared VXL path (docs/picture-model-art.md).
+    /// without a model keeps the shared VXL path (docs/en/picture-model-art.md).
     #[test]
     fn a_sharing_debris_type_draws_its_source_models_part() {
         let directory = crate::map::source::test_support::TestDirectory::new("shared-debris-model");
@@ -1255,112 +1334,6 @@ mod tests {
         );
         assert!(rules.voxel_anim_model(anim("SHARD")).is_none());
         assert!(rules.voxel_anim_declared_model(anim("OTHER")).is_none());
-    }
-
-    #[test]
-    fn shared_voxel_model_survives_serialization_then_user_loads_its_own_image() {
-        use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerStack};
-        let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        let art = IniFile::from_str("[MTNK]\nVoxel=yes\n");
-        let processed = RulesLayerStack::new(IniFile::from_str(
-            "[VehicleTypes]\n0=SOURCE\n[SOURCE]\nImage=MTNK\nTurret=yes\n\
-             [VoxelAnims]\n0=UNREAD\n1=SHARD\n[SHARD]\nImage=MTNK\nShareTurretData=yes\nShareSource=SOURCE\n",
-        )).process_with_fixed_art(&art).unwrap();
-        let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
-        rules.bind_effect_assets(&assets, "TEM", "TEMPERATE");
-        let shard = rules.voxel_anim_type_id_by_name("SHARD").unwrap();
-        assert_eq!(shard.0, 1, "constructor-only types keep their ordinal");
-        assert_eq!(
-            rules
-                .voxel_anim_type(crate::rules::voxel_anim_type::VoxelAnimTypeId(0))
-                .duration,
-            30
-        );
-        assert_eq!(
-            rules.voxel_anim_model(shard).unwrap().identity().0,
-            "MTNKTUR"
-        );
-        let before = rules.simulation_config_hash();
-        let mut saved: ProcessedRulesLayers = crate::util::save_codec::deserialize(
-            &crate::util::save_codec::serialize(&processed).unwrap(),
-        )
-        .unwrap();
-        let mut rebound = RuleSet::from_processed_rules(&saved).unwrap();
-        rebound.bind_effect_assets(&assets, "TEM", "TEMPERATE");
-        assert_eq!(
-            before,
-            rebound.simulation_config_hash(),
-            "interning caches are not saved identity"
-        );
-        // VoxelTypeLoad74B8BB loads own VXL+HVA, and never replays sharing.
-        saved
-            .restore_object_image_loads_for_test("TEMPERATE")
-            .unwrap();
-        let mut loaded = RuleSet::from_processed_rules(&saved).unwrap();
-        loaded.bind_effect_assets(&assets, "TEM", "TEMPERATE");
-        assert!(
-            loaded.voxel_anim_type(shard).shares_data(),
-            "+296 itself is saved"
-        );
-        assert_eq!(
-            loaded.voxel_anim_model(shard).unwrap().identity(),
-            ("MTNK", Some("MTNK"))
-        );
-        let hash = loaded.simulation_config_hash();
-        // A user-file round trip rebuilds the registry's HashMap seed; its
-        // allocation order must not change the restored resource identity.
-        saved = crate::util::save_codec::deserialize(
-            &crate::util::save_codec::serialize(&saved).unwrap(),
-        )
-        .unwrap();
-        saved
-            .restore_object_image_loads_for_test("TEMPERATE")
-            .unwrap();
-        let mut twice = RuleSet::from_processed_rules(&saved).unwrap();
-        twice.bind_effect_assets(&assets, "TEM", "TEMPERATE");
-        assert_eq!(twice.simulation_config_hash(), hash);
-    }
-
-    /// Ares ObjectTypeClass_Load3DArt_NoSpawnAlt1 (10041280, hook 0x5F8277):
-    /// a NoSpawnAlt unit whose <Image>WO pair is missing fails its whole
-    /// voxel load, where the stock loader treats the WO pair as optional.
-    #[test]
-    fn ares_no_spawn_alt_unit_needs_its_wo_pair() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::rules::native_processing::RulesLayerStack;
-        let Some((_, retail)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        let has_main = |with_wo: bool| {
-            let directory = crate::map::source::test_support::TestDirectory::new(if with_wo {
-                "ares-no-spawn-alt-wo"
-            } else {
-                "ares-no-spawn-alt-missing-wo"
-            });
-            for extension in ["VXL", "HVA"] {
-                let bytes = retail.get_ref(&format!("MTNK.{extension}")).unwrap();
-                std::fs::write(directory.path().join(format!("MTNK.{extension}")), bytes).unwrap();
-                if with_wo {
-                    std::fs::write(directory.path().join(format!("MTNKWO.{extension}")), bytes)
-                        .unwrap();
-                }
-            }
-            let assets = AssetManager::from_loose_root_for_test(directory.path());
-            let processed = RulesLayerStack::new(IniFile::from_str(
-                "[VehicleTypes]\n0=SOURCE\n[SOURCE]\nImage=MTNK\nNoSpawnAlt=yes\n",
-            ))
-            .process_with_fixed_art(&IniFile::from_str("[MTNK]\nVoxel=yes\n"))
-            .unwrap();
-            let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
-            rules.bind_effect_assets(&assets, "TEM", "TEMPERATE");
-            rules
-                .loaded_voxel_model("SOURCE")
-                .is_some_and(|model| model.main().is_some())
-        };
-        assert!(has_main(true));
-        assert!(!has_main(false));
     }
 
     #[test]

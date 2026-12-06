@@ -19,14 +19,13 @@
 //! (`0x004D75E1`). They travel through the ordinary scheduler, so a replay or
 //! another client sees the same commands, and nothing here mutates
 //! simulation state. The engine's own admission
-//! ([`can_enter_transport`], `UnitClass::Receive_Radio @ 0x00737430`) decides
+//! ([`crate::sim::passenger::can_enter_transport`], `UnitClass::Receive_Radio @ 0x00737430`) decides
 //! every boarding.
 //!
 //! A route is local input state: it is not saved, the computer does not use
 //! it, and it ends when its transport is lost, is stopped (the Stop key),
 //! gets a new ferry order, is found away from its route, or another match starts.
 
-use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::{
     ordinary_cell_move_goal_with, preferred_local_owner_name, try_schedule_command,
 };
@@ -45,7 +44,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
-use crate::sim::passenger::{PassengerCargo, can_enter_transport};
+use crate::sim::passenger::PassengerCargo;
 use crate::sim::world::{ControlProjection, Simulation};
 
 /// A map cell `(rx, ry)`.
@@ -854,7 +853,7 @@ fn board_orders(
             size,
             transport_object.passengers,
             transport_object.size_limit,
-        ) && can_enter_transport(sim, rules, id, route.transport)
+        ) && sim.can_enter_transport(rules, id, route.transport)
         {
             planned.board_forced_chain(&[(id, size)]);
             board.push(id);
@@ -901,6 +900,7 @@ pub(crate) fn hotkey_pressed(match_state: &mut MatchState) {
     if match_state.input.ferry.disarm() {
         return;
     }
+    match_state.input.guard_zone.disarm();
     match_state.input.ferry.armed = !selected_transports(match_state).is_empty();
 }
 
@@ -909,8 +909,9 @@ pub(crate) fn hotkey_pressed(match_state: &mut MatchState) {
 /// sounds (`StartPlanningModeSound`, `EndPlanningModeSound`), as the key does
 /// there.
 pub(crate) fn via_key_edge(
-    frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     physical: winit::keyboard::KeyCode,
     down: bool,
 ) {
@@ -923,14 +924,16 @@ pub(crate) fn via_key_edge(
     if !changed {
         return;
     }
-    let sound = crate::app::state::active_rules(frontend, match_state).and_then(|rules| {
-        if down {
-            rules.general.start_planning_mode_sound.as_deref()
-        } else {
-            rules.general.end_planning_mode_sound.as_deref()
-        }
-        .map(|name| rules.sound_name(name))
-    });
+    let sound =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+            .and_then(|rules| {
+                if down {
+                    rules.general.start_planning_mode_sound.as_deref()
+                } else {
+                    rules.general.end_planning_mode_sound.as_deref()
+                }
+                .map(|name| rules.sound_name(name))
+            });
     if let Some(sound_id) = sound {
         match_state
             .match_audio
@@ -1028,6 +1031,7 @@ pub(crate) fn drop_click(match_state: &mut MatchState) -> bool {
             .collect()
     };
     for route in routes {
+        match_state.input.guard_zone.end_for(&[route.transport]);
         match_state.input.ferry.add(route);
     }
     true

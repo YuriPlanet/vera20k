@@ -337,7 +337,10 @@ impl SlotScene {
                 actor.navigation,
                 actor.locomotor,
                 actor.seldom.rearm_timer,
-                actor.last_fire_frame.frame(),
+                sim.entities()
+                    .last_fire_frame(actor.stable_id())
+                    .unwrap_or_default()
+                    .frame(),
                 actor.body_facing_byte(sim.session().binary_frame()),
                 actor.infantry_sprite_pose()
             );
@@ -388,7 +391,10 @@ impl SlotScene {
             Some(terrain),
         );
         let can_fire = crate::sim::combat::can_fire_at_target(
-            sim,
+            sim.entities(),
+            sim.terrain_objects(),
+            sim.overlay_grid(),
+            sim.session().binary_frame(),
             &self.scene.runtime.resources.rules,
             sim.interner(),
             attacker,
@@ -399,7 +405,10 @@ impl SlotScene {
                 overlay_grid: sim.overlay_grid(),
                 overlay_registry: Some(self.scene.runtime.resources.rules.overlay_registry()),
                 alliances: Some(sim.house_alliances()),
-                buildings: Some(crate::sim::combat::line_of_fire::CellBuildings::of(sim)),
+                buildings: Some(crate::sim::combat::line_of_fire::CellBuildings::of(
+                    sim.occupancy(),
+                    sim.entities(),
+                )),
             },
         );
         // Observe the unchanged placement before the command: Approach's
@@ -618,7 +627,7 @@ impl SlotScene {
         let viewer_id = sim.session().current_house();
         let viewer = viewer_id.map(|id| sim.interner().resolve(id));
         let mut observer = super::super::helpers::observer_draw_context(
-            sim,
+            sim.client_world(),
             building,
             viewer,
             viewer_id,
@@ -638,7 +647,7 @@ impl SlotScene {
             .resolved_terrain()
             .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
         let extra = crate::app::presentation::lighting::body_extra_light(
-            building,
+            record,
             rules,
             sim,
             cells.as_ref(),

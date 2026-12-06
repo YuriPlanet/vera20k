@@ -7,8 +7,10 @@ use super::*;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::DriveCoord;
 use crate::sim::mission::MissionDispatchTimer;
+use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::radio::{self, RadioPayload, RadioResponse};
+use crate::sim::world::house_is_human_player;
 
 const CELL: (u16, u16) = (12, 12);
 
@@ -183,7 +185,7 @@ fn a_computer_owned_tethered_arrival_plays_the_second_comment() {
         .register(crate::sim::house_state::HouseState::new(
             owner, 0, None, false, 0, 10,
         ));
-    assert!(!sim.house_is_human_player(owner));
+    assert!(!house_is_human_player(&sim.session, &sim.houses, owner));
     let barracks = sim
         .spawn_object("GAPILE", "Russians", 4, 4, 0, &rules)
         .unwrap();
@@ -251,7 +253,16 @@ fn an_idle_arrival_guards_and_a_queued_mission_commences_at_once() {
             _ => {}
         }
         if case == "sticky" {
-            assert!(!sim.mission_ready_to_commence(man, &rules));
+            assert!(!mission_ready_to_commence(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                man,
+                &rules
+            ));
         }
 
         arrive(&mut sim, &rules, man);

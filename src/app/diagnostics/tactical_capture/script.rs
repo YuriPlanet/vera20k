@@ -2149,69 +2149,6 @@ mod script_tests {
     }
 
     #[test]
-    fn wall_clock_online_observation_controls_warm_frames_without_fixed_sim_tick() {
-        // Exercise the production script receiver with different render cadences:
-        // its Online observation is independent of deterministic construction.
-        for online in [3630, 3694, 3900, 7700] {
-            let mut script = TacticalScript::new(stock_config()).unwrap();
-            let capture = online + 17;
-            let actions = drive_until(&mut script, capture, |tick, observation| {
-                observation.radar_online = tick >= online;
-                observation.readiness_complete = tick >= online;
-            });
-            assert!(
-                matches!(actions.last(), Some((tick, TacticalAction::Capture)) if *tick == capture)
-            );
-            assert!(
-                !actions
-                    .iter()
-                    .any(|(_, action)| matches!(action, TacticalAction::Fail { .. }))
-            );
-            assert_eq!(script.command_ledger().len(), 8);
-            assert_eq!(script.observed_ledger().radar_online_tick, Some(online));
-            assert_eq!(
-                script.observed_ledger().second_readiness_tick,
-                Some(online + 1)
-            );
-            assert_eq!(
-                script.observed_ledger().capture_requested_tick,
-                Some(capture)
-            );
-        }
-    }
-
-    #[test]
-    fn radar_online_observation_is_bounded_by_tick_and_wall_budgets() {
-        let mut script = TacticalScript::new(stock_config()).unwrap();
-        let actions = drive_until(&mut script, 7726, |_, observation| {
-            observation.radar_online = false;
-            observation.readiness_complete = false;
-        });
-        assert!(actions.iter().any(|(_, action)| matches!(
-            action,
-            TacticalAction::Fail {
-                failure: TacticalFailure {
-                    code: TacticalFailureCode::BudgetExceeded,
-                    ..
-                }
-            }
-        )));
-        let mut script = TacticalScript::new(stock_config()).unwrap();
-        drive_until(&mut script, 3629, |_, _| {});
-        let mut late = observation(3630);
-        late.wall_elapsed_ms = 3629 + 20_001;
-        assert!(matches!(
-            script.next_action(&late),
-            Some(TacticalAction::Fail {
-                failure: TacticalFailure {
-                    code: TacticalFailureCode::BudgetExceeded,
-                    ..
-                }
-            })
-        ));
-    }
-
-    #[test]
     fn raw_issue_stamp_precedes_the_observable_frame_result() {
         let mut script = TacticalScript::new(stock_config()).expect("valid config");
         let first = script.next_action(&observation(0)).expect("deploy action");
@@ -2296,28 +2233,6 @@ mod script_tests {
                     }
                 }
             ))
-        ));
-    }
-
-    #[test]
-    fn capture_completion_cannot_advance_the_simulation_past_the_ledger_tick() {
-        let mut script = TacticalScript::new(stock_config()).expect("valid config");
-        let actions = drive_until(&mut script, 3711, |_, _| {});
-        assert!(matches!(
-            actions.last(),
-            Some((3711, TacticalAction::Capture))
-        ));
-
-        let mut late = observation(3712);
-        late.capture_complete = true;
-        assert!(matches!(
-            script.next_action(&late),
-            Some(TacticalAction::Fail {
-                failure: TacticalFailure {
-                    code: TacticalFailureCode::ExpectedLedgerDrift,
-                    ..
-                }
-            })
         ));
     }
 

@@ -7,7 +7,11 @@ use crate::sim::house_state::HouseState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::snapshot::GameSnapshot;
-use crate::sim::world::FrameEffects;
+use crate::sim::team_script_vm::create_team;
+use crate::sim::team_script_vm::team_add_member;
+use crate::sim::trigger_runtime::install_team_ai_registry;
+use crate::sim::world::house_by_country_index;
+use crate::sim::world::intern_rule_type_ids;
 
 fn campaign(difficulty: i32) -> (Simulation, RuleSet, InternedId, InternedId) {
     let rules = RuleSet::from_ini(&IniFile::from_str(
@@ -26,9 +30,15 @@ fn campaign(difficulty: i32) -> (Simulation, RuleSet, InternedId, InternedId) {
     let registry = TeamAiIniRegistry::from_sources(&fixed, &map, RulePolicy::stock_campaign());
     let mut sim = Simulation::with_seed(0xA11CE);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    sim.install_team_ai_registry(&registry, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     sim.session
         .initialize_campaign_startup(
             difficulty,
@@ -55,7 +65,28 @@ fn campaign_trigger_difficulty_uses_the_scenario_row() {
     let trigger = easy.team_script_vm.ai_triggers_in_order().next().unwrap().0;
     let eligible = |sim: &Simulation, rules: &RuleSet, owner, trigger: &TeamAiTriggerDefinition| {
         let admission = AiTriggerAdmission::resolve(&sim.session, &sim.houses[&owner]);
-        is_eligible(sim, rules, trigger, owner, None, false, admission)
+        is_eligible(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &sim.super_weapons,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            trigger,
+            owner,
+            None,
+            false,
+            admission,
+        )
     };
     assert!(eligible(&easy, &rules, owner, trigger));
 
@@ -139,7 +170,16 @@ fn campaign_recruitment_fallback_checks_autocreate_flags_and_team_identity() {
         .unwrap();
     let admitted = |sim: &Simulation| {
         factories_admit(
-            sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.team_script_vm,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
             &rules,
             sim.team_script_vm.team_type_definition(team_type).unwrap(),
             owner,
@@ -186,8 +226,45 @@ fn campaign_recruitment_fallback_checks_autocreate_flags_and_team_identity() {
         .seldom
         .base_defense_response
         .author_recruitable(true, true);
-    let team = sim.create_team(team_type, Some(owner), &rules).unwrap();
-    assert!(sim.team_add_member(team, member, false, &rules, &mut FrameEffects::default()));
+    let team = create_team(
+        sim.object_placement_scope_depth(),
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.trigger_runtime,
+        team_type,
+        Some(owner),
+        &rules,
+    )
+    .unwrap();
+    assert!(team_add_member(
+        sim.playfield_bounds(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.object_placement_scope,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        &sim.map,
+        &sim.ares_firestorm,
+        &mut sim.trigger_runtime,
+        team,
+        member,
+        false,
+        &rules
+    ));
     assert!(
         !admitted(&sim),
         "an existing team of the same type is no source"
@@ -195,6 +272,7 @@ fn campaign_recruitment_fallback_checks_autocreate_flags_and_team_identity() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_all05_initiate_team_accepts_its_campaign_barracks() {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
@@ -226,10 +304,20 @@ fn retail_all05_initiate_team_accepts_its_campaign_barracks() {
         &rules,
         Some(&map.ini),
     );
-    sim.install_team_ai_registry(&registry, &rules);
-    let owner = sim
-        .house_by_country_index(rules.country_index("BadGuy1").unwrap(), &rules)
-        .unwrap();
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
+    let owner = house_by_country_index(
+        &sim.interner,
+        &sim.houses,
+        rules.country_index("BadGuy1").unwrap(),
+        &rules,
+    )
+    .unwrap();
     let owner_name = sim.interner.resolve(owner).to_owned();
     let team_type_id = sim.interner.get("090E667C").unwrap();
     let team_type = sim
@@ -237,7 +325,16 @@ fn retail_all05_initiate_team_accepts_its_campaign_barracks() {
         .team_type_definition(team_type_id)
         .unwrap();
     assert!(!factories_admit(
-        &sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.team_script_vm,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
         &rules,
         team_type,
         owner,
@@ -254,7 +351,16 @@ fn retail_all05_initiate_team_accepts_its_campaign_barracks() {
         .team_type_definition(team_type_id)
         .unwrap();
     assert!(factories_admit(
-        &sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.team_script_vm,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
         &rules,
         team_type,
         owner,
@@ -289,9 +395,15 @@ fn ares_team_factory_admission_honours_the_entry_count_build_limit() {
         );
         let mut sim = Simulation::with_seed(0x50965E);
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
-        sim.install_team_ai_registry(&registry, &rules);
+        install_team_ai_registry(
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &mut sim.trigger_runtime,
+            &registry,
+            &rules,
+        );
         let owner = sim.interner.intern("Computer");
         let country = sim.interner.intern("C0");
         sim.houses
@@ -301,7 +413,16 @@ fn ares_team_factory_admission_honours_the_entry_count_build_limit() {
         let team_type = sim.interner.get("TT").unwrap();
         let team_type = sim.team_script_vm.team_type_definition(team_type).unwrap();
         factories_admit(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.team_script_vm,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
             &rules,
             team_type,
             owner,

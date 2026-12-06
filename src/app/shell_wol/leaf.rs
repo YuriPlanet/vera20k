@@ -8,21 +8,23 @@
 use vera20k_gui::{NodeId, NodeSpec, Prop};
 
 use crate::app::App;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::skirmish_shell_render::gui_paint;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::UiSounds;
 use crate::render::bit_font::BitFont;
 use crate::render::main_menu_shell_chrome::WolPageArt;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::{RectPx, ShellScale};
 use crate::ui::shell::page::{self, PageEvent};
-use winit::window::Window;
 
 /// A WOL page's art loader: its background shape and palette (loaded only at
 /// 800 wide, [`shell_layout::art_key_screen_width`]) and its PCX images.
@@ -83,13 +85,18 @@ fn art_files(
 /// Loads `dialog`'s art once (its loader above); whether it is loaded.
 pub(crate) fn open_art(
     frontend: &mut FrontendState,
+    shell_layout: &ShellLayout,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
     dialog: DialogResourceId,
 ) -> bool {
-    if art(&frontend.wol_art, dialog).is_some() {
+    // VERA: art a match kept from before `[VERA] WideMainMenu=` changed in
+    // its Options loads again, with or without its blurred background.
+    let wide = shell_layout.wide();
+    if art(&frontend.wol_art, dialog).is_some_and(|art| art.wide == wide) {
         return true;
     }
+    free_art(&mut frontend.wol_art, dialog);
     let (Some((background, icons)), Some(assets)) = (art_files(dialog), process_assets.manager())
     else {
         return false;
@@ -101,6 +108,7 @@ pub(crate) fn open_art(
         shell_layout::art_key_screen_width(&renderer.gpu),
         background,
         &icons,
+        wide,
     );
     let loaded = art.is_some();
     frontend.wol_art.extend(art.map(|art| (dialog, art)));
@@ -204,24 +212,18 @@ pub(super) enum Pointer {
     Up,
 }
 
-/// The pointer at the cursor into the top dialog's widgets: their cues play
-/// (a list row's GenericClick is the page's to play) and the rest returns.
+/// The pointer at the cursor into the top dialog's widgets: their cues'
+/// sounds go in `sounds` (a list row's GenericClick is the page's to cue)
+/// and the rest returns.
 pub(super) fn pointer(
     frontend: &mut FrontendState,
-    window: &Window,
+    dialogs: &mut DialogController,
+    window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     at: Pointer,
 ) -> Vec<PageEvent> {
-    let events = pointer_quiet(
-        frontend,
-        window,
-        match_state,
-        process_assets,
-        sfx_player,
-        at,
-    );
+    let events = pointer_quiet(dialogs, window, match_state, sounds, at);
     frontend.shell_status_line.repaint();
     events
 }
@@ -229,15 +231,14 @@ pub(super) fn pointer(
 /// [`pointer`] without repainting the status line, for a dialog whose hit
 /// test writes its status help only on a move (a hover message, `0x4B2`).
 pub(super) fn pointer_quiet(
-    frontend: &mut FrontendState,
-    window: &Window,
+    dialogs: &mut DialogController,
+    window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     at: Pointer,
 ) -> Vec<PageEvent> {
     let (x, y) = match_state.input.cursor_px();
-    let controller = &mut frontend.shell_controller;
+    let controller = &mut *dialogs;
     match at {
         Pointer::Move => controller.on_pointer_move(x, y),
         Pointer::Down => controller.on_pointer_down(x, y),
@@ -245,7 +246,7 @@ pub(super) fn pointer_quiet(
             controller.on_pointer_up(x, y);
         }
     }
-    let events = App::shell_page_events(frontend, match_state, process_assets, sfx_player, false);
+    let events = App::shell_page_events(dialogs, sounds, false);
     window.request_redraw();
     events
 }
@@ -254,7 +255,7 @@ pub(super) fn pointer_quiet(
 /// deadline.
 pub(super) fn poll(
     controller: &mut DialogController,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     open: bool,
 ) -> Option<crate::util::time::Instant> {
     if !open {
@@ -270,22 +271,24 @@ pub(crate) fn status_key(controller: &DialogController, dialog: DialogResourceId
 
 /// The widgets under `dialog`'s root through the generic painter.
 pub(crate) fn paint(
-    frontend: &FrontendState,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
     ime: &ImeState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     bit_font: &BitFont,
     dialog: DialogResourceId,
     scale: ShellScale,
 ) -> crate::render::hud_paint::HudPaint {
-    let controller = &frontend.shell_controller;
+    let controller = dialogs;
     match controller.root_in(dialog) {
         Some(root) => gui_paint::paint_gui_children(
             ime,
             bit_font,
-            frontend,
-            match_state,
-            process_assets,
+            shell_art,
+            dialogs,
+            rules,
+            strings,
             controller.gui(),
             root,
             scale,

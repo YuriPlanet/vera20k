@@ -6,8 +6,6 @@ lang: zh-CN
 
 # 扩展支持与原作者
 
-[English](../) · **简体中文**
-
 VERA20K 用 Rust 独立重写游戏行为，不加载 `Ares.dll`、`Phobos.dll`、`Kratos.dll` 或
 NPatch 补丁，也不重新分发其二进制。除可选的 Ares 支持外，不导入它们的源码：
 Ares 支持的部分代码译自 Ares 源码（包括从 Ares 3.0 DLL 还原的源码），并保留
@@ -18,12 +16,12 @@ Kratos 支持已移植的部分按 Kratos 源码的行为翻译，保留其署�
 
 ## Ares
 
-技术细节：[Ares 扩展支持](../ares.md)
+技术细节：[Ares 扩展支持](../en/ares.md)
 
 This product includes software developed by the Ares Contributors.
 
 Ares 由 **pd** 于 2007 年发起，现由
-[The Ares Contributors](https://ares-developers.github.io/Ares-docs/credits.html)
+[Ares 贡献者](https://ares-developers.github.io/Ares-docs/credits.html)
 维护：
 
 - 现任开发者：**AlexB**。
@@ -41,7 +39,7 @@ Ares 官方没有按 INI key 公布单个功能的作者，因此这里只署名
 
 ## Phobos
 
-技术细节：[Phobos 扩展支持](../phobos.md)
+技术细节：[Phobos 扩展支持](../en/phobos.md)
 
 This product includes software developed by the Phobos Developers.
 
@@ -100,13 +98,13 @@ VERA20K 已移植功能对应的原作者：
 完整贡献者名单见
 [Phobos CREDITS.md](https://github.com/Phobos-developers/Phobos/blob/develop/CREDITS.md)。
 VERA 的 include/inheritance 遍历还改编自 baixiong443 的 ra2-mono `IniFile`，
-见 [INI 指令文档](../ini-directives.md#source-mapping)。
+见 [INI 指令文档](../en/ini-directives.md#source-mapping)。
 
 ## Kratos PP
 
 技术细节：[Kratos 扩展支持](kratos.md)
 
-This product includes software developed by the Kratos Authors.
+本产品包含 Kratos PP 作者开发的软件。
 
 Kratos PP 是 **DPKratos** 的 C++ 移植版，作者 **双杀步枪（ChrisLv_CN）**，策划
 **艾木魁（M.Kenosis）**，测试 **冲冲冲14782**。它构建在 **Xkein** 的
@@ -141,9 +139,9 @@ GitHub 用户名标注每个链条对应的合并 PR 作者：
   脚本 68、自定义装甲、补充字符串表、按类型 SHP 建筑调色板、EVA 语音
   标签、通用生产前置、`FactoryOwners`、载具驾驶员与 KillDriver、扩展 IFV
   模式、类型选择编组、NoManualFire、Ares AttachEffect 链（地面弹头效果、
-  附带装甲/火力/速度/装填、自身附带潜影、强制显形、动画弹头与资源、弹头
+  附带装甲/火力/速度/加载、自身附带潜影、强制显形、动画弹头与资源、弹头
   阵营过滤）、HunterSeeker、阵营存续、零费与初始/虚拟充能超武、扩展 House
-  盟友列表、步兵装填与按武器弹药、按类型晋升音效、击杀赏金。
+  盟友列表、步兵加载与按武器弹药、按类型晋升音效、击杀赏金。
 - **baixiong443** — GenericWarhead、超武建筑门槛、单段/两段超武费用与
   奖励、UnitDelivery、INI include 与继承（含 ra2-mono `IniFile` 改编）。
 - **libi** — Ares 的武器光束/电弧/波视觉、弹头伤害修正与效果（铁幕时长、
@@ -163,7 +161,7 @@ GitHub 用户名标注每个链条对应的合并 PR 作者：
 
 ## VeraX 与自有功能
 
-技术细节：[VeraX 扩展](../verax.md)
+技术细节：[VeraX 扩展](../en/verax.md)
 
 VeraX 当前仅编译遭遇战地图热重载。下面的半透明
 迷雾与寻路步骤显示是相关自有功能，不属于 `verax` 特性。
@@ -186,7 +184,7 @@ VeraX 当前仅编译遭遇战地图热重载。下面的半透明
 
 ## NPatch / NPSE
 
-技术细节：[NPatch 扩展支持](../npatch.md)
+技术细节：[NPatch 扩展支持](../en/npatch.md)
 
 NPatch（NewPatch）是由前 RockPatch 开发者 **CnCVK（VK）** 制作的、基于
 RockPatch 的尤里复仇扩展平台，有多个版本：

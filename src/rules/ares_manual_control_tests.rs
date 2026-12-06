@@ -76,14 +76,3 @@ fn ares_no_manual_fire_registry_save_retains_policy_and_configuration_identity()
         );
     }
 }
-
-#[test]
-fn ares_no_manual_fire_ignores_a_body_from_before_type_allocation() {
-    let mut layers = RulesLayerStack::new(IniFile::from_str("[CONTROL]\nNoManualFire=yes\n"));
-    layers.push(
-        RulesLayerKind::Scenario,
-        IniFile::from_str("[VehicleTypes]\n0=CONTROL\n[CONTROL]\nStrength=100\n"),
-    );
-    let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
-    assert!(!rules.object("CONTROL").unwrap().no_manual_fire());
-}

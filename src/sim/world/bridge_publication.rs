@@ -34,8 +34,9 @@ mod occupants;
 #[path = "bridge_ordinary_publication.rs"]
 mod ordinary_publication;
 
-pub(crate) use ordinary_publication::{damage_ordinary, repair_from_engineer};
+pub(crate) use ordinary_publication::repair_from_engineer;
 
+use crate::sim::world::cell_content::cell_overlay;
 #[cfg(test)]
 pub(in crate::sim::world) use ordinary_publication::tests::{
     ready_engineer, ready_repair_fixture, repair_frame,
@@ -63,90 +64,88 @@ impl BodyResult {
     }
 }
 
-/// ProcessBridgeDamageStateMachine_High 0x00576BA0 or _Low 0x00571490. A
-/// structural cell runs the anchor switch (0x005776D6, 0x00571FEB); any other
-/// cell runs the middle-tile bridgehead branch. Both use the family's
-/// instruction-identical helpers.
-pub(super) fn run_state_machine(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    input: CellCoord,
-    family: Family,
-    frame_effects: &mut FrameEffects<'_>,
-) -> BodyResult {
-    let terrain = sim
-        .resolved_terrain
-        .as_ref()
-        .expect("bridge damage terrain");
-    let selected = terrain.native_cell_identity(input);
-    if terrain.native_cell_flags(selected) & BRIDGE_FLAG_STRUCTURAL == 0 {
-        let mut host = LivePublication {
-            sim,
-            rules,
+impl BridgeDamageDrivers<'_> {
+    /// Each damage step reports the collapse it caused, borrowing the driver's
+    /// live effects for just that step.
+    pub(super) fn publication(&mut self) -> LivePublication<'_> {
+        LivePublication {
+            sim: self.sim,
+            rules: self.rules,
             collapsed: false,
-            frame_effects: frame_effects.reborrow(),
-        };
-        let returned = publication::advance_bridgehead(&mut host, input, family);
-        return BodyResult {
-            returned,
-            collapsed: host.collapsed,
-        };
-    }
-    let anchor = if terrain.native_cell_flags(selected) & BRIDGE_FLAG_ANCHOR_SELF != 0 {
-        selected
-    } else {
-        match terrain.native_cell_anchor(selected) {
-            Some(anchor) => anchor,
-            None => return BodyResult::no_change(),
+            frame_effects: self.frame_effects.reborrow(),
         }
-    };
-    let overlay = sim.cell_overlay(anchor).overlay_id;
-    // Residual: ApplyDamageToCell 0x00587180 also admits a state machine by
-    // a middle tile, and neither driver tests the anchor overlay before its
-    // +11E switch. This gate keeps the pre-existing concrete behavior for
-    // both families; its no-change result for a structural cell whose anchor
-    // lacks these overlays is unproven against native.
-    let anchor_overlays = match family {
-        Family::High => [0x18, 0x19],
-        Family::Low => [0xed, 0xee],
-    };
-    if !overlay.is_some_and(|overlay| anchor_overlays.contains(&overlay)) {
-        return BodyResult::no_change();
-    }
-    let mut host = LivePublication {
-        sim,
-        rules,
-        collapsed: false,
-        frame_effects: frame_effects.reborrow(),
-    };
-    let returned = publication::advance_body_at_anchor(&mut host, input, anchor, family);
-    BodyResult {
-        returned,
-        collapsed: host.collapsed,
     }
 }
 
-/// UpdateAdjacentBridges outside a state machine: both CABHUT fallback twins
-/// call the concrete 576770 (0x005745B4, 0x005751D0). Its clears reach
-/// BlowUpBridge; returns whether one ran.
-pub(super) fn update_adjacent_bridges(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    input: CellCoord,
-    family: Family,
-    frame_effects: &mut FrameEffects<'_>,
-) -> bool {
-    let mut host = LivePublication {
-        sim,
-        rules,
-        collapsed: false,
-        frame_effects: frame_effects.reborrow(),
-    };
-    rim_publication::update(&mut host, input, family);
-    host.collapsed
+impl LivePublication<'_> {
+    /// ProcessBridgeDamageStateMachine_High 0x00576BA0 or _Low 0x00571490. A
+    /// structural cell runs the anchor switch (0x005776D6, 0x00571FEB); any other
+    /// cell runs the middle-tile bridgehead branch. Both use the family's
+    /// instruction-identical helpers.
+    pub(super) fn run_state_machine(mut self, input: CellCoord, family: Family) -> BodyResult {
+        let terrain = self
+            .sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .expect("bridge damage terrain");
+        let selected = terrain.native_cell_identity(input);
+        if terrain.native_cell_flags(selected) & BRIDGE_FLAG_STRUCTURAL == 0 {
+            let returned = publication::advance_bridgehead(&mut self, input, family);
+            return BodyResult {
+                returned,
+                collapsed: self.collapsed,
+            };
+        }
+        let anchor = if terrain.native_cell_flags(selected) & BRIDGE_FLAG_ANCHOR_SELF != 0 {
+            selected
+        } else {
+            match terrain.native_cell_anchor(selected) {
+                Some(anchor) => anchor,
+                None => return BodyResult::no_change(),
+            }
+        };
+        let overlay = cell_overlay(
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
+            anchor,
+        )
+        .overlay_id;
+        // Residual: ApplyDamageToCell 0x00587180 also admits a state machine by
+        // a middle tile, and neither driver tests the anchor overlay before its
+        // +11E switch. This gate keeps the pre-existing concrete behavior for
+        // both families; its no-change result for a structural cell whose anchor
+        // lacks these overlays is unproven against native.
+        let anchor_overlays = match family {
+            Family::High => [0x18, 0x19],
+            Family::Low => [0xed, 0xee],
+        };
+        if !overlay.is_some_and(|overlay| anchor_overlays.contains(&overlay)) {
+            return BodyResult::no_change();
+        }
+        let returned = publication::advance_body_at_anchor(&mut self, input, anchor, family);
+        BodyResult {
+            returned,
+            collapsed: self.collapsed,
+        }
+    }
+
+    /// The CABHUT fallback refreshes the rim at 5745B4/5751D0. Its 5745CC
+    /// base connectivity flood also preserves the existing hierarchy.
+    pub(super) fn finish_hut_fallback(mut self, extra: HutFallbackExecution) -> bool {
+        if let Some(ramp) = extra.rim_cell {
+            rim_publication::update(&mut self, ramp, Family::High);
+        }
+        if extra.zones_dirty
+            && let Err(error) = self.update_bridge_connectivity(true)
+        {
+            log::error!("bridge hut connectivity failed: {error}");
+        }
+        extra.zones_dirty || self.collapsed
+    }
 }
 
-struct LivePublication<'a> {
+pub(super) struct LivePublication<'a> {
     sim: &'a mut Simulation,
     rules: &'a RuleSet,
     collapsed: bool,
@@ -156,6 +155,7 @@ struct LivePublication<'a> {
 impl LivePublication<'_> {
     fn terrain(&self) -> &ResolvedTerrainGrid {
         self.sim
+            .map
             .resolved_terrain
             .as_ref()
             .expect("live bridge terrain")
@@ -171,20 +171,54 @@ impl LivePublication<'_> {
         }
     }
 
+    fn publish_current_bridge_path(&mut self, cell: Cell) -> Result<(), String> {
+        let Cell::Real(index) = cell else {
+            return Ok(());
+        };
+        let map = &mut self.sim.map;
+        let terrain = map.resolved_terrain.as_ref().expect("live bridge terrain");
+        let resolved = &terrain.cells()[index];
+        let blocked = map
+            .structure_navigation_cells
+            .contains((resolved.rx, resolved.ry));
+        crate::sim::world::navigation::publish_current_path_cell(
+            &mut map.path_grid,
+            terrain,
+            map.overlay_grid.as_ref(),
+            resolved,
+            blocked,
+        )
+    }
+
+    /// The next mover or recursive bridge callback can read these writes immediately.
+    fn retain_bridge_path_write(&mut self, cell: Cell) {
+        self.retain_real_write(cell);
+        if let Err(error) = self.publish_current_bridge_path(cell) {
+            log::error!("bridge path cell {cell:?} could not be published: {error}");
+        }
+    }
+
     /// Capture current values after this scalar store, never an outer-frame
     /// snapshot that could overwrite a later recursive receiver's writes.
     fn retain_real_write(&mut self, cell: Cell) {
         let Cell::Real(index) = cell else { return };
-        let terrain = self.sim.resolved_terrain.as_ref().expect("live terrain");
-        if !terrain.bridge_flag_authority_matches_shape(&self.sim.real_cell_bridge_flags_0x1180) {
-            *self.sim.real_cell_bridge_flags_0x1180 =
+        let terrain = self
+            .sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .expect("live terrain");
+        if !terrain.bridge_flag_authority_matches_shape(&self.sim.map.real_cell_bridge_flags_0x1180)
+        {
+            *self.sim.map.real_cell_bridge_flags_0x1180 =
                 terrain.capture_real_cell_bridge_flags_0x1180();
         }
         let resolved = &terrain.cells()[index];
         self.sim
+            .map
             .real_cell_bridge_flags_0x1180
             .set_allocated_cell(index, resolved.bridge_facts.raw_flags);
-        self.sim.dynamic_terrain_cells.record(resolved);
+        self.sim.map.dynamic_terrain_cells.record(resolved);
     }
 }
 
@@ -201,20 +235,26 @@ impl BridgePublicationHost for LivePublication<'_> {
         self.terrain().native_cell_flags(cell)
     }
     fn state(&self, cell: Cell) -> u8 {
-        self.sim.cell_overlay(cell).overlay_data
+        cell_overlay(
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
+            cell,
+        )
+        .overlay_data
     }
     fn write_flags(&mut self, cell: Cell, flags: u32) {
         self.sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
             .write_native_cell_flags(cell, flags);
-        self.retain_real_write(cell);
+        self.retain_bridge_path_write(cell);
     }
     fn write_state(&mut self, cell: Cell, state: u8) {
         match self.real_coord(cell) {
             Some((x, y)) => {
-                if let Some(grid) = self.sim.overlay_grid.as_mut() {
+                if let Some(grid) = self.sim.map.overlay_grid.as_mut() {
                     grid.write_literal_bridge_state(x, y, state);
                 }
             }
@@ -223,10 +263,11 @@ impl BridgePublicationHost for LivePublication<'_> {
                 .shared_cell_dummy()
                 .write_overlay_state(state),
         }
-        self.retain_real_write(cell);
+        self.retain_bridge_path_write(cell);
     }
     fn write_anchor(&mut self, cell: Cell, anchor: Option<Cell>) {
         self.sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -236,7 +277,7 @@ impl BridgePublicationHost for LivePublication<'_> {
     fn clear_overlay(&mut self, cell: Cell) {
         match self.real_coord(cell) {
             Some((x, y)) => {
-                if let Some(grid) = self.sim.overlay_grid.as_mut() {
+                if let Some(grid) = self.sim.map.overlay_grid.as_mut() {
                     grid.clear_literal_overlay_identity(x, y);
                 }
             }
@@ -245,7 +286,7 @@ impl BridgePublicationHost for LivePublication<'_> {
                 .shared_cell_dummy()
                 .write_overlay_identity(-1),
         }
-        self.retain_real_write(cell);
+        self.retain_bridge_path_write(cell);
     }
     fn corrected_deck_at(&self, (x, y): CellCoord) -> Option<i16> {
         let terrain = self.terrain();
@@ -255,14 +296,44 @@ impl BridgePublicationHost for LivePublication<'_> {
     fn fallout(&mut self, cell: Cell, corrected_deck_level: Option<i16>) {
         self.collapsed = true;
         let point = self.coord(cell);
-        publish_bridge_cell_fallout(
+        // The ground receivers complete before the deck pass and debris RNG.
+        kill_ground_occupants_at(
             self.sim,
+            self.rules,
+            point.0 as u16,
+            point.1 as u16,
+            Some(self.rules.overlay_registry()),
+            &mut self.frame_effects,
+        );
+        publish_bridge_cell_fallout(
+            self.sim.playfield_bounds(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &mut self.sim.terrain_objects,
+            &self.sim.ore_growth_config,
+            &mut self.sim.ore_growth_state,
+            &self.sim.session,
+            &self.sim.object_placement_scope,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.native_unique_ids,
+            &self.sim.fog,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.sound_events,
+            &mut self.sim.projectiles,
+            &mut self.sim.waves,
+            &mut self.sim.houses,
+            &mut self.sim.map,
+            &self.sim.bridge_explosions,
+            &self.sim.metallic_debris,
+            &mut self.sim.dirty_cells,
+            &mut self.sim.power_states,
+            &mut self.sim.alpha_shapes,
+            &self.sim.trigger_runtime,
             self.rules,
             PendingBridgeCell {
                 point,
                 corrected_deck_level,
             },
-            Some(self.rules.overlay_registry()),
             &mut self.frame_effects,
         );
     }
@@ -317,12 +388,9 @@ impl BridgePublicationHost for LivePublication<'_> {
         rim_publication::update(self, coord, family);
     }
     fn zones(&mut self, query: CellCoord) {
-        let _ = invalidate_bridge_zones(
-            &self.sim.resolved_terrain,
-            &mut self.sim.bridge_state,
-            query,
-        );
-        publish_bridge_navigation(self.sim, self.rules);
+        if let Err(error) = self.invalidate_bridge_zones(query) {
+            log::error!("bridge collapse at {query:?} could not update navigation: {error}");
+        }
     }
     fn tile(&self, cell: Cell) -> i32 {
         LivePublication::tile(self, cell)

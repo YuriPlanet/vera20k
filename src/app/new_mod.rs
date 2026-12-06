@@ -2,7 +2,7 @@
 //! main INI files, for the player to change. VERA-only; gamemd has no Mods
 //! folder. Each copy is the file the game folder gives with no mod in use,
 //! from an archive or loose, so an unchanged New Mod plays as the original
-//! game, and deleting its folder takes it away again (docs/modding.md).
+//! game, and deleting its folder takes it away again (docs/en/modding.md).
 //!
 //! The Mods folder and its list are `app::mods`'; this only adds a folder.
 
@@ -37,14 +37,14 @@ const STARTERS: [(&str, &str); 2] = [
          ;Terms=What others may do with your work.\r\n",
     ),
     // `ui::match_layout`: with no `[Layouts]` every side keeps the original
-    // interface. The example is docs/interface-layout.md's own.
+    // interface. The example is docs/en/interface-layout.md's own.
     (
         "veraui.ini",
         "; The match screen's layout for this mod. While every line here starts\r\n\
          ; with ; the game shows the original layout.\r\n\
          ;\r\n\
          ; The guide explains every part and key, and has a full sample:\r\n\
-         ; https://github.com/YuriPlanet/vera20k/blob/main/docs/interface-layout.md\r\n\
+         ; https://github.com/YuriPlanet/vera20k/blob/main/docs/en/interface-layout.md\r\n\
          ;\r\n\
          ; To try it, take away the ; at the start of the lines below. Every side\r\n\
          ; then gets the sidebar on the left and the command bar on top.\r\n\

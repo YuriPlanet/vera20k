@@ -131,6 +131,17 @@ impl EntityAtlasCheck {
             return true;
         }
         let anims: Vec<_> = anims.iter().filter_map(|&id| sim.anim(id)).collect();
+        // Browser build: an AnimClass object of a type the atlas has not
+        // registered asks for a growth (`sprite_atlas_demand`).
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        if !sprite_atlas::atlas_covers_anim_types(
+            sprite_atlas,
+            anims
+                .iter()
+                .map(|anim| sim.interner().resolve(anim.type_id())),
+        ) {
+            return true;
+        }
         let records = sim
             .fog()
             .fogged_objects()
@@ -198,6 +209,15 @@ impl EntityAtlasGrowth {
             &coverage.frozen_keys,
             source.rules,
         ) {
+            // Browser build: the live AnimTypes too (`sprite_atlas_demand`).
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            if sprite_atlas::atlas_covers_anim_types(
+                sprite_atlas,
+                coverage.anim_demand.live.iter().map(String::as_str),
+            ) {
+                return;
+            }
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             return;
         }
         // Growth pages must key on the palettes the load-time pages used.
@@ -227,6 +247,8 @@ impl EntityAtlasGrowth {
             Some(&cell_palette),
             sprite_atlas,
             Some(sim.interner()),
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            &coverage.anim_demand,
         );
         match prepared {
             PreparedSpriteAtlas::Unchanged => {}
@@ -252,7 +274,7 @@ impl EntityAtlasGrowth {
         }
     }
 
-    /// Test hook: a sprite growth from a raster the test prepared.
+    /// A test's growth, started now, before any worker draws it.
     #[cfg(test)]
     pub(crate) fn grow_sprites_for_test(&mut self, work: ShpRasterWork, upload: ShpAtlasUpload) {
         self.grow_sprites(work, upload, Instant::now());

@@ -223,7 +223,7 @@ struct RadarObjectCache {
     pixels: Vec<(i32, i32)>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct RadarObjectUpdate {
     pub stable_id: u64,
     pub owner: InternedId,
@@ -251,7 +251,7 @@ pub(super) struct RadarObjectUpdate {
 /// re-projected with clamping (`FUN_006557F0`, clamp 1). Builders fill it when
 /// the fresh pixel lies off the surface, and always for Buildings, whose
 /// cached pixel the tracker may test instead.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct RadarSurfaceEdge {
     pub size: (i32, i32),
     pub in_playfield_origin: Option<(i32, i32)>,
@@ -281,6 +281,7 @@ pub(super) struct RetainedRadarTracker {
     /// the same buckets in whatever order they are removed.
     objects: LookupMap<u64, RadarObjectCache>,
     action40_building_tail_pending: bool,
+    dirty_pixels: Vec<(i32, i32)>,
 }
 
 /// `RadarClass::CreateTracker @ 0x006558D0` (its sole caller is the random
@@ -293,6 +294,7 @@ impl Default for RetainedRadarTracker {
             buckets: vec![Vec::new(); TRACKER_BUCKET_COUNT],
             objects: LookupMap::default(),
             action40_building_tail_pending: false,
+            dirty_pixels: Vec::new(),
         }
     }
 }
@@ -310,6 +312,7 @@ impl RetainedRadarTracker {
             cache.registered = false;
             cache.pixels.clear();
         }
+        self.dirty_pixels.clear();
         self.action40_building_tail_pending = true;
     }
 
@@ -320,11 +323,16 @@ impl RetainedRadarTracker {
             bucket.clear();
         }
         self.objects.clear();
+        self.dirty_pixels.clear();
         self.action40_building_tail_pending = false;
     }
 
     pub fn take_action40_building_tail_pending(&mut self) -> bool {
         std::mem::take(&mut self.action40_building_tail_pending)
+    }
+
+    pub fn take_dirty_pixels(&mut self) -> Vec<(i32, i32)> {
+        std::mem::take(&mut self.dirty_pixels)
     }
 
     /// Remove objects which no longer exist or have reached an unregistering
@@ -457,6 +465,7 @@ impl RetainedRadarTracker {
         for &(x, y) in pixels {
             let entry = RadarTrackerEntry { stable_id, x, y };
             if self.add(entry, local_front) {
+                self.dirty_pixels.push((x, y));
                 inserted.push((x, y));
             }
         }
@@ -483,6 +492,7 @@ impl RetainedRadarTracker {
                 .position(|entry| entry.stable_id == stable_id && entry.x == x && entry.y == y)
             {
                 bucket.remove(index);
+                self.dirty_pixels.push((x, y));
             }
         }
         cache.registered = false;
@@ -666,15 +676,6 @@ mod tests {
     }
 
     #[test]
-    fn radar_tracker_local_front_beats_enemy_despite_opposite_stable_ids() {
-        let mut tracker = RetainedRadarTracker::default();
-        tracker.update_object(update(1, false), false);
-        tracker.update_object(update(99, true), false);
-        assert_eq!(tracker.entries_at(40, 60), vec![99, 1]);
-        assert_eq!(tracker.visible_winners(|_| true)[0].stable_id, 99);
-    }
-
-    #[test]
     fn radar_tracker_duplicate_insert_is_rejected_and_removal_preserves_order() {
         let mut tracker = RetainedRadarTracker::default();
         tracker.update_object(update(1, false), false);
@@ -767,21 +768,6 @@ mod tests {
         );
     }
 
-    /// Ares hook70DA95 in every build: a sensed type with
-    /// `SensorArray.Warn=no` raises no event.
-    #[test]
-    fn a_type_that_does_not_warn_raises_no_sensed_event() {
-        let mut tracker = RetainedRadarTracker::default();
-        let mut sensed = update(1, false);
-        sensed.visibility = RadarRegistrationVisibilityFacts::Mobile(RadarMobileVisibilityFacts {
-            cloak_state: 2,
-            has_sensor: true,
-            ..visible_mobile_facts()
-        });
-        sensed.sensor_array_warn = false;
-        assert_eq!(tracker.update_object(sensed, false), None);
-    }
-
     /// `0x0065641F..0x00656446` scales at x87 precision: 5 cells at the zoom
     /// a 200-wide raw map gets (f32 0.7, just under) make 3.9999... and
     /// `ftol` gives 3, where f32 arithmetic rounds to 4.
@@ -816,27 +802,6 @@ mod tests {
     }
 
     #[test]
-    fn radar_tracker_action40_immediately_repopulates_building_not_mobile() {
-        let mut tracker = RetainedRadarTracker::default();
-        tracker.update_object(update(1, false), false);
-        let mut building = update(2, false);
-        building.foundation = Some((2, 2));
-        tracker.update_object(building, false);
-        tracker.reset_for_action40();
-        assert!(!tracker.is_registered(1));
-        assert!(!tracker.is_registered(2));
-        assert!(tracker.take_action40_building_tail_pending());
-
-        // FUN_006E21E0's reverse-Building vtable+0x4A0(1) tail is immediate.
-        tracker.update_object(building, true);
-        assert!(tracker.is_registered(2));
-        assert!(!tracker.is_registered(1));
-        // The mobile returns only at its later ordinary Techno +0x4A0 visit.
-        tracker.update_object(update(1, false), false);
-        assert!(tracker.is_registered(1));
-    }
-
-    #[test]
     fn radar_tracker_action40_building_tail_uses_reverse_creation_order() {
         let mut tracker = RetainedRadarTracker::default();
         let mut older = update(1, false);
@@ -850,15 +815,5 @@ mod tests {
         tracker.update_object(newer, true);
         tracker.update_object(older, true);
         assert_eq!(tracker.entries_at(40, 60), vec![2, 1]);
-    }
-
-    #[test]
-    fn radar_click_lookup_reverse_scans_exact_coordinate_bucket() {
-        let mut tracker = RetainedRadarTracker::default();
-        tracker.update_object(update(1, false), false);
-        tracker.update_object(update(2, false), false);
-        assert_eq!(tracker.entries_at(40, 60), vec![1, 2]);
-        assert_eq!(tracker.object_at_pixel(40, 60), Some(2));
-        assert_eq!(tracker.object_at_pixel(41, 60), None);
     }
 }

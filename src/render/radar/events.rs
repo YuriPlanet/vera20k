@@ -314,6 +314,8 @@ fn native_decelerated_rotation_speed(current: f32, base: NativeF32Bits) -> f32 {
 #[derive(Debug)]
 pub(crate) struct ClientRadarEvents {
     events: Vec<ClientRadarEvent>,
+    /// Erase visits since the last picture, including events with no draw colour.
+    erased_outlines: Vec<[(i32, i32); 4]>,
     cycle_cells: [Option<(u16, u16)>; CYCLE_RING_LEN],
     newest_ring_index: Option<usize>,
     cycle_index: Option<usize>,
@@ -326,6 +328,7 @@ impl Default for ClientRadarEvents {
     fn default() -> Self {
         Self {
             events: Vec::new(),
+            erased_outlines: Vec::new(),
             cycle_cells: [None; CYCLE_RING_LEN],
             newest_ring_index: None,
             cycle_index: None,
@@ -345,6 +348,7 @@ impl ClientRadarEvents {
     /// RadarEvents. A baseline scan must not manufacture new sightings.
     pub fn restart_tracker_baseline(&mut self) {
         self.suppress_until_baseline = true;
+        self.erased_outlines.clear();
     }
 
     /// Save6607D0 copies the live array in insertion order. Keep animation
@@ -555,6 +559,11 @@ impl ClientRadarEvents {
             for frame in first..=current_frame {
                 for event in &mut self.events {
                     if event.created_frame <= frame {
+                        // 65FE3B erases before changing radius or rotation, including
+                        // the final tick which clears needs_draw.
+                        if event.needs_draw {
+                            self.erased_outlines.push(event.corners());
+                        }
                         event.tick(frame, config);
                     }
                 }
@@ -562,6 +571,10 @@ impl ClientRadarEvents {
             }
         }
         self.last_advanced_frame = Some(current_frame);
+    }
+
+    pub(super) fn take_erased_outlines(&mut self) -> Vec<[(i32, i32); 4]> {
+        std::mem::take(&mut self.erased_outlines)
     }
 
     /// The outlines' pixels on a `canvas`-sized surface, in draw order:
@@ -602,6 +615,28 @@ impl ClientRadarEvents {
                 );
             }
         }
+    }
+
+    /// The cell of the newest live base- or harvester-under-attack event:
+    /// what the browser touch HUD points to when it is off the screen.
+    #[cfg_attr(
+        not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        expect(dead_code, reason = "only the touch HUD reads it")
+    )]
+    pub(crate) fn newest_attack_cell(&self) -> Option<(u16, u16)> {
+        self.events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event.event_type,
+                    RadarEventType::BaseUnderAttack | RadarEventType::HarvesterUnderAttack
+                )
+            })
+            .max_by_key(|event| event.created_frame)
+            .map(|event| event.source.cell)
     }
 
     pub fn cycle_cell(&mut self, now: Instant) -> Option<(u16, u16)> {

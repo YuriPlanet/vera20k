@@ -17,6 +17,8 @@ use crate::sim::terrain_object::TerrainObjectState;
 use crate::sim::terrain_spawn::construct_terrain_objects;
 use crate::sim::wave::Wave;
 use crate::sim::world::Simulation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 
 fn terrain(stable_id: u64) -> TerrainObjectState {
     {
@@ -226,7 +228,7 @@ fn gsi_05_01_restore_rejects_mismatch_duplicate_and_counter_behind() {
             ProjectileCoord::new(1, 0, 0),
         ),
     );
-    behind.set_next_stable_object_id_for_test(highest_id);
+    set_next_stable_object_id_for_test(&mut behind.substrate.next_stable_object_id, highest_id);
     assert_eq!(
         behind.restore_after_snapshot_load(),
         Err(SnapshotRestoreError::ObjectIdCounterBehind {

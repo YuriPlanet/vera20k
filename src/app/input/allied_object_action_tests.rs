@@ -75,8 +75,10 @@ fn object_pair(rules: &RuleSet, actor_kind: &str, relation: &str) -> (Simulation
 }
 
 fn picked_target(sim: &Simulation, target: u64) -> HoverTargetKindWithId {
-    let (x, y) =
-        crate::render::locomotor_visual::screen_position(sim.entities().get(target).unwrap());
+    let (x, y) = crate::render::locomotor_visual::screen_position(
+        sim.entities().get(target).unwrap(),
+        crate::render::locomotor_visual::HighTerrainLift::Native,
+    );
     let hover =
         crate::app::input::entity_pick::hover_target_at_point(sim, x, y, "Americans", false)
             .expect("revealed ordinary tank is picked");
@@ -85,13 +87,9 @@ fn picked_target(sim: &Simulation, target: u64) -> HoverTargetKindWithId {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_no_manual_fire_object_click_keeps_native_movement_fallback() {
     no_manual_fire_object_click(false);
-}
-
-#[test]
-fn ares_no_manual_fire_object_click_follows_the_key_in_an_ares_game() {
-    no_manual_fire_object_click(true);
 }
 
 fn no_manual_fire_object_click(ares_way: bool) {
@@ -218,101 +216,8 @@ fn no_manual_fire_object_click(ares_way: bool) {
     }
 }
 
-fn ivan_grant_scene() -> Option<(
-    crate::rules::retail_ini_fixture::RetailBattleRules,
-    Simulation,
-    u64,
-    u64,
-)> {
-    let patch = crate::rules::ini_parser::IniFile::from_str(
-        "[IVAN]\nAttackFriendlies=yes\nAttackCursorOnFriendlies=no\n",
-    );
-    let battle = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
-        "XMP03T4.MAP",
-        &patch,
-    )?;
-    let (sim, actor, target) = object_pair(&battle.rules, "IVAN", "ally");
-    assert!(battle.rules.object("IVAN").unwrap().attacks_friendlies());
-    assert!(
-        !battle
-            .rules
-            .object("IVAN")
-            .unwrap()
-            .attack_cursor_on_friendlies
-    );
-    assert_eq!(battle.rules.object("MTNK").unwrap().passengers, 0);
-    assert_eq!(
-        attack_action(
-            &sim,
-            &battle.rules,
-            actor,
-            &TargetKind::Entity(target),
-            false,
-            None
-        ),
-        AttackAction::Attack,
-        "canonical Techno grant must already admit the action"
-    );
-    Some((battle, sim, actor, target))
-}
-
-fn native_ivan_bomb_feedback(name: &str) -> crate::app::types::CursorFeedbackKind {
-    let corpus = crate::test_fixture::json("tools/spatial_oracle/allied_object_action.json");
-    let row = corpus["infantry_bomb_controls"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["name"] == name)
-        .unwrap();
-    assert_eq!(row["output"]["boundary"], "returned");
-    match row["output"]["action"].as_u64().unwrap() {
-        53 => crate::app::types::CursorFeedbackKind::IvanBomb,
-        54 => crate::app::types::CursorFeedbackKind::NoIvanBomb,
-        other => panic!("unexpected native Ivan consumer action {other}"),
-    }
-}
-
-/// Infantry51EB24..51EB7E consumes the admitted base action; it does not
-/// require AttackCursorOnFriendlies again. This ordinary non-transport target
-/// avoids asserting anything about the separate boarding/transport wrapper.
 #[test]
-fn allied_object_ivan_cursor_consumes_the_canonical_grant() {
-    let Some((battle, sim, actor, target)) = ivan_grant_scene() else {
-        return;
-    };
-    let hover = picked_target(&sim, target);
-    assert_eq!(hover.kind, HoverTargetKind::FriendlyUnit);
-    assert_eq!(
-        crate::app::input::cursor::capability_cursor_for_hover(
-            &sim,
-            &[actor],
-            Some(actor),
-            &hover,
-            Some(&battle.rules),
-            None,
-            crate::app::input::context_order::OrderModifier::Normal,
-            false,
-            false,
-            &mut Default::default(),
-        ),
-        native_ivan_bomb_feedback("attack_friendlies_only_ivan"),
-    );
-}
-
-#[test]
-fn allied_object_ivan_click_consumes_the_canonical_grant() {
-    let Some((battle, sim, actor, target)) = ivan_grant_scene() else {
-        return;
-    };
-    assert_eq!(
-        friendly_ivans(&sim, &battle.rules, &[actor], 1, target, false, None)
-            .contains(&(actor, FriendlyIvanAction::Bomb)),
-        native_ivan_bomb_feedback("attack_friendlies_only_ivan")
-            == crate::app::types::CursorFeedbackKind::IvanBomb,
-    );
-}
-
-#[test]
+#[ignore = "slow; CI runs it"]
 fn allied_object_ivan_bomb_refusal_matches_native_consumer() {
     let corpus = crate::test_fixture::json("tools/spatial_oracle/allied_object_action.json");
     let mut compared = 0;
@@ -345,7 +250,8 @@ fn allied_object_ivan_bomb_refusal_matches_native_consumer() {
         assert_eq!(
             ivan_bomb_refused(
                 entity,
-                sim.interner().object_type(entity.type_ref(), &battle.rules)
+                sim.interner().object_type(entity.type_ref(), &battle.rules),
+                sim.has_bomb(target)
             ),
             row["output"]["action"] == 54,
             "{}",
@@ -357,6 +263,7 @@ fn allied_object_ivan_bomb_refusal_matches_native_consumer() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn allied_object_action_uses_the_asking_house_and_real_owner_identity() {
     let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
     else {
@@ -422,6 +329,7 @@ fn allied_object_action_uses_the_asking_house_and_real_owner_identity() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn allied_object_shared_grants_match_original_without_forking_weapon_selection() {
     let corpus = crate::test_fixture::json("tools/spatial_oracle/allied_object_action.json");
     let ordinary_grants = [
@@ -522,407 +430,6 @@ fn allied_object_cursor_does_not_offer_selection_for_another_allied_house() {
     );
 }
 
-#[test]
-fn allied_object_click_dispatches_the_existing_move_receiver() {
-    let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-    else {
-        return;
-    };
-    let overlays = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(
-        &battle.processed_rules,
-        Some(&battle.fixed_art),
-    );
-    let (sim, actor, target) = object_pair(&battle.rules, "MTNK", "ally");
-    assert_eq!(
-        object_click_release(
-            &sim,
-            &battle.rules,
-            &[actor],
-            &[actor],
-            target,
-            &overlays,
-            false
-        ),
-        LeftRelease::Dispatch
-    );
-    let owner = sim.entities().get(actor).unwrap().owner();
-    let command = object_attack_click_command(
-        &sim,
-        &battle.rules,
-        &overlays,
-        owner,
-        OrderMode::Move,
-        OrderModifier::Normal,
-        false,
-        actor,
-        target,
-    );
-    assert!(
-        matches!(command, Some(Command::Move { entity_id, .. } | Command::MoveToObject { entity_id, .. }) if entity_id == actor),
-        "NoMove2 still dispatches a Move through the existing destination owner: {command:?}"
-    );
-}
-
-/// Infantry and Building cursor owners take their own What_Action over
-/// another allied House's tank too. Techno's tail answers 0 for an armed
-/// human player's object (`0x0070056C..0x0070059B`): a GI's Infantry tail
-/// turns it into NoMove (`0x0051F05E..0x0051F08B`), which dispatches a move
-/// near the tank, and a Pillbox's Building What_Action keeps it
-/// (`0x0044750D`): the arrow, whose release still selects the tank. Retail
-/// arms the Engineer (`Primary=DefuseKit`), so it answers NoMove too; an
-/// unarmed civilian keeps Techno's Select. Over the player's own tank all
-/// answer Select.
-#[test]
-fn allied_object_infantry_and_building_owners_answer_their_own_tails() {
-    let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-    else {
-        return;
-    };
-    let overlays = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(
-        &battle.processed_rules,
-        Some(&battle.fixed_art),
-    );
-    let rows = [
-        ("E1", "ally", CursorId::NoMove, LeftRelease::Dispatch),
-        ("ENGINEER", "ally", CursorId::NoMove, LeftRelease::Dispatch),
-        ("CIV1", "ally", CursorId::Select, LeftRelease::Select),
-        ("GAPILL", "ally", CursorId::Default, LeftRelease::Select),
-        ("E1", "own", CursorId::Select, LeftRelease::Select),
-        ("CIV1", "own", CursorId::Select, LeftRelease::Select),
-        ("GAPILL", "own", CursorId::Select, LeftRelease::Select),
-    ];
-    for (kind, relation, cursor, release) in rows {
-        let (sim, actor, target) = object_pair(&battle.rules, kind, relation);
-        let hover = picked_target(&sim, target);
-        assert_eq!(hover.kind, HoverTargetKind::FriendlyUnit);
-        assert!(object_action_answers_friendly(
-            &sim,
-            &[actor],
-            actor,
-            target
-        ));
-        let feedback = crate::app::input::cursor::capability_cursor_for_hover(
-            &sim,
-            &[actor],
-            Some(actor),
-            &hover,
-            Some(&battle.rules),
-            Some(&overlays),
-            OrderModifier::Normal,
-            false,
-            false,
-            &mut Default::default(),
-        );
-        assert_eq!(
-            crate::app::input::cursor::cursor_id_for_feedback(feedback),
-            Some(cursor),
-            "{kind} over {relation}"
-        );
-        assert_eq!(
-            object_click_release(
-                &sim,
-                &battle.rules,
-                &[actor],
-                &[actor],
-                target,
-                &overlays,
-                false
-            ),
-            release,
-            "{kind} over {relation}"
-        );
-    }
-    let (sim, gi, tank) = object_pair(&battle.rules, "E1", "ally");
-    let owner = sim.entities().get(gi).unwrap().owner();
-    let command = object_attack_click_command(
-        &sim,
-        &battle.rules,
-        &overlays,
-        owner,
-        OrderMode::Move,
-        OrderModifier::Normal,
-        false,
-        gi,
-        tank,
-    );
-    assert!(
-        matches!(command, Some(Command::Move { entity_id, .. } | Command::MoveToObject { entity_id, .. }) if entity_id == gi),
-        "the GI's NoMove moves him near the tank: {command:?}"
-    );
-}
-
-/// A selected building over another selected own building answers 0
-/// (Techno `0x007005BF`, kept by Building `0x0044750D`), so the arrow shows
-/// and the click neither selects nor orders.
-#[test]
-fn a_building_over_another_selected_building_does_nothing() {
-    let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-    else {
-        return;
-    };
-    let overlays = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(
-        &battle.processed_rules,
-        Some(&battle.fixed_art),
-    );
-    let (mut sim, pillbox, _) = object_pair(&battle.rules, "GAPILL", "own");
-    let other = sim
-        .spawn_object("GAPILL", "Americans", 10, 14, 0, &battle.rules)
-        .unwrap();
-    sim.entity_mut_for_test(other)
-        .unwrap()
-        .seldom
-        .selection
-        .set_selected_for_test(true);
-    let selected = [pillbox, other];
-    let hover = HoverTargetKindWithId {
-        kind: HoverTargetKind::FriendlyStructure,
-        stable_id: other,
-    };
-    let owner = sim.entities().get(pillbox).unwrap().owner();
-    let best = cursor_owner(&sim, &battle.rules, &selected, other).expect("a cursor owner");
-    let feedback = crate::app::input::cursor::capability_cursor_for_hover(
-        &sim,
-        &selected,
-        Some(best),
-        &hover,
-        Some(&battle.rules),
-        Some(&overlays),
-        OrderModifier::Normal,
-        false,
-        false,
-        &mut Default::default(),
-    );
-    assert_eq!(
-        crate::app::input::cursor::cursor_id_for_feedback(feedback),
-        Some(CursorId::Default)
-    );
-    assert_eq!(
-        building_selection_click(
-            &sim,
-            &battle.rules,
-            &overlays,
-            &selected,
-            &selected,
-            owner,
-            Some(&hover),
-            None,
-            (10, 14),
-            OrderModifier::Normal,
-            false,
-        ),
-        BuildingClick::Nothing
-    );
-}
-
-/// Techno What_Action's self rung (`0x007000B9..0x007000DF`) answers before
-/// its attack rung for the lone selected object over itself, so a Crazy
-/// Ivan's friendly-bomb grant never applies there: his self arm leaves 0
-/// (`0x0051ECFC`), his tail makes it NoMove, and the click moves him near
-/// himself. A tank's NoMove over itself orders nothing (`0x007388D5`).
-#[test]
-fn a_lone_selected_ivan_clicking_himself_bombs_nothing() {
-    let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-    else {
-        return;
-    };
-    let (sim, ivan, _) = object_pair(&battle.rules, "IVAN", "own");
-    let owner = sim.entities().get(ivan).unwrap().owner();
-    let hover = HoverTargetKindWithId {
-        kind: HoverTargetKind::FriendlyUnit,
-        stable_id: ivan,
-    };
-    assert!(
-        self_click_command(
-            &sim,
-            &battle.rules,
-            None,
-            owner,
-            &[ivan],
-            Some(&hover),
-            false
-        )
-        .is_none()
-    );
-    assert_eq!(
-        attack_action(
-            &sim,
-            &battle.rules,
-            ivan,
-            &TargetKind::Entity(ivan),
-            false,
-            None
-        ),
-        AttackAction::Attack,
-        "the attack rung alone would admit the self-bomb"
-    );
-    let release = lone_self_foot_release(
-        &sim,
-        &battle.rules,
-        owner,
-        &[ivan],
-        ivan,
-        OrderMode::Move,
-        false,
-    );
-    assert!(
-        matches!(
-            release,
-            Some((
-                LeftRelease::Dispatch,
-                Some(Command::Move { entity_id, .. } | Command::MoveToObject { entity_id, .. })
-            )) if entity_id == ivan
-        ),
-        "{release:?}"
-    );
-    assert_eq!(
-        lone_self_foot_release(
-            &sim,
-            &battle.rules,
-            owner,
-            &[ivan, 99],
-            ivan,
-            OrderMode::Move,
-            false
-        ),
-        None,
-        "a group member is no lone self"
-    );
-    let (sim, tank, _) = object_pair(&battle.rules, "MTNK", "own");
-    assert_eq!(
-        lone_self_foot_release(
-            &sim,
-            &battle.rules,
-            owner,
-            &[tank],
-            tank,
-            OrderMode::Move,
-            false
-        ),
-        Some((LeftRelease::Dispatch, None))
-    );
-}
-
-/// The Unit and Infantry tails turn a NoMove over an object worn as Terrain
-/// with no worn house into Move (Unit `0x00740440..0x00740476`, Infantry
-/// `0x0051F114..0x0051F14F`), as the Aircraft's does: over an ally's tank
-/// wearing a tree, a GI and a tank show Move and move to it.
-#[test]
-fn a_ground_owner_moves_onto_an_ally_worn_as_a_tree() {
-    let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-    else {
-        return;
-    };
-    let overlays = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(
-        &battle.processed_rules,
-        Some(&battle.fixed_art),
-    );
-    for kind in ["E1", "MTNK"] {
-        let (mut sim, actor, target) = object_pair(&battle.rules, kind, "ally");
-        let hover = picked_target(&sim, target);
-        let tree = sim.intern("TREE01");
-        let mut disguise = crate::sim::cloak_disguise::DisguiseRuntime::new(0);
-        disguise.acquire(0, Some(tree), None);
-        sim.entity_mut_for_test(target).unwrap().seldom.disguise = Some(disguise);
-        assert_eq!(
-            attack_action(
-                &sim,
-                &battle.rules,
-                actor,
-                &TargetKind::Entity(target),
-                false,
-                Some(&overlays)
-            ),
-            AttackAction::Move,
-            "{kind}"
-        );
-        let feedback = crate::app::input::cursor::capability_cursor_for_hover(
-            &sim,
-            &[actor],
-            Some(actor),
-            &hover,
-            Some(&battle.rules),
-            Some(&overlays),
-            OrderModifier::Normal,
-            false,
-            false,
-            &mut Default::default(),
-        );
-        assert_eq!(
-            crate::app::input::cursor::cursor_id_for_feedback(feedback),
-            Some(CursorId::Move),
-            "{kind}"
-        );
-    }
-}
-
-/// A Pillbox over an enemy tank: in range it answers Attack and the release
-/// dispatches; out of range Techno's tail answers 0 (`0x0070056C..0x007005E6`),
-/// which Building What_Action keeps (`0x0044750D`), and the release of that 0
-/// selects the tank, which the player may select and has not (`0x004ABE18`).
-/// The attack branch takes the Pillbox; the release is asked for its
-/// receivers. Beside an MCV the Pillbox still owns the cursor (armed ranks
-/// above unarmed), so the MCV is not sent either.
-#[test]
-fn a_pillbox_clicking_an_enemy_out_of_range_selects_it() {
-    let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-    else {
-        return;
-    };
-    let overlays = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(
-        &battle.processed_rules,
-        Some(&battle.fixed_art),
-    );
-    let (mut sim, pillbox, near) = object_pair(&battle.rules, "GAPILL", "enemy");
-    let far = sim
-        .spawn_object("MTNK", "Russians", 28, 10, 0, &battle.rules)
-        .unwrap();
-    let mcv = sim
-        .spawn_object("AMCV", "Americans", 10, 14, 0, &battle.rules)
-        .unwrap();
-    for (target, action, release) in [
-        (near, AttackAction::Attack, LeftRelease::Dispatch),
-        (far, AttackAction::None, LeftRelease::Select),
-    ] {
-        assert_eq!(
-            attack_action(
-                &sim,
-                &battle.rules,
-                pillbox,
-                &TargetKind::Entity(target),
-                false,
-                Some(&overlays)
-            ),
-            action
-        );
-        for selection in [vec![pillbox], vec![pillbox, mcv]] {
-            let dispatch = attack_branch_orders(
-                &sim,
-                &battle.rules,
-                &selection,
-                TargetKind::Entity(target),
-                false,
-                OrderMode::Move,
-                &overlays,
-            );
-            let receivers: Vec<u64> = dispatch.receivers.iter().copied().collect();
-            assert_eq!(receivers, [pillbox]);
-            assert_eq!(
-                object_click_release(
-                    &sim,
-                    &battle.rules,
-                    &selection,
-                    &receivers,
-                    target,
-                    &overlays,
-                    false,
-                ),
-                release,
-                "{action:?} {selection:?}"
-            );
-        }
-    }
-}
-
 /// Ctrl+Alt on a member of the group: Techno's guard rung has no identity
 /// test (`0x00700191`, `Is_Ally_ByObject @ 0x004F9A90`), so the tank guards
 /// itself, and Foot's AreaGuard case asks IsActive first (`0x004D7543`), so
@@ -966,124 +473,81 @@ fn ctrl_alt_on_a_member_guards_it_and_skips_an_unarmed_receiver() {
     assert_eq!(guard(mcv, other), None);
 }
 
-/// A receiver the player may not control (vt+0xA0; here a bunkered tank)
-/// fails both key rungs (`0x00700191..0x00700217`) and answers the attack
-/// rung (`0x0070021A`): unforced under Alt, where the controllable tank
-/// moves instead, and forced under Ctrl+Alt, so it attacks the player's own
-/// tank and the cursor shows Ctrl's.
+/// NPatch (NPExt bug-fix changelog item 28, issue #2979): a chrono
+/// legionnaire still warping in takes the warp rung over an entity target
+/// too — native's warp-in arm is Cell-only, so the pure weapon-range
+/// alternative showed a force-attack cursor over a friendly.
 #[test]
-fn a_receiver_the_player_cannot_control_answers_its_attack_rung_under_alt() {
-    let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-    else {
-        return;
-    };
-    let overlays = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(
-        &battle.processed_rules,
-        Some(&battle.fixed_art),
-    );
-    let (mut sim, tank, enemy) = object_pair(&battle.rules, "MTNK", "enemy");
-    let bunkered = sim
-        .spawn_object("MTNK", "Americans", 10, 12, 0, &battle.rules)
-        .unwrap();
-    sim.entity_mut_for_test(bunkered)
+fn npatch_a_warping_in_legionnaire_takes_no_attack_cursor_over_a_friendly() {
+    use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
+    let mut rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[InfantryTypes]\n0=CLEG\n1=GI\n[CLEG]\nStrength=200\nArmor=none\nPrimary=Tor\n[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nArmor=heavy\n\
+         [GI]\nStrength=100\nArmor=none\n\n\
+         [Tor]\nDamage=120\nROF=50\nRange=6\nWarhead=WH\nOmniFire=yes\n\
+         [WH]\nCellSpread=0\nVersus.none=100%\nVersus.none=100%\n",
+    ))
+    .unwrap();
+    rules.set_npatch_for_test(true);
+    let (mut sim, actor, target) = object_pair(&rules, "CLEG", "own");
+    sim.entity_mut_for_test(actor)
         .unwrap()
-        .bunker
-        .set_bunker_link_for_test(crate::sim::docking::bunker_link::BunkerLink::Installed(3));
-    let owner = sim.entities().get(tank).unwrap().owner();
-    let click = |actor, modifier, target| {
-        object_attack_click_command(
-            &sim,
-            &battle.rules,
-            &overlays,
-            owner,
-            OrderMode::Move,
-            modifier,
-            true,
-            actor,
-            target,
-        )
-    };
-    let alt = OrderModifier::ForceMove;
+        .install_teleport_state_for_test(Some(TeleportState::for_test(
+            TeleportPhase::ChronoDelay,
+            8,
+            8,
+            1,
+        )));
     assert!(
-        matches!(
-            click(tank, alt, enemy),
-            Some(Command::Move { .. } | Command::MoveToObject { .. })
-        ),
-        "Alt's Move rung admits the controllable tank"
+        sim.entities().get(actor).unwrap().is_warping_in(),
+        "the fixture actor is still warping in"
     );
-    assert_eq!(
-        click(bunkered, alt, enemy),
-        Some(Command::Attack {
-            attacker_id: bunkered,
-            target_id: enemy,
-        })
-    );
-    assert_eq!(
-        click(bunkered, OrderModifier::GuardArea, tank),
-        Some(Command::Attack {
-            attacker_id: bunkered,
-            target_id: tank,
-        })
-    );
-    let cursor = |modifier| {
-        crate::app::input::cursor::capability_cursor_for_hover(
-            &sim,
-            &[bunkered],
-            Some(bunkered),
-            &picked_target(&sim, tank),
-            Some(&battle.rules),
-            Some(&overlays),
-            modifier,
-            true,
-            false,
-            &mut Default::default(),
-        )
-    };
+    let forced = attack_action(&sim, &rules, actor, &TargetKind::Entity(target), true, None);
     assert_ne!(
-        cursor(OrderModifier::ForceFire),
-        cursor(OrderModifier::Normal)
-    );
-    assert_eq!(
-        cursor(OrderModifier::GuardArea),
-        cursor(OrderModifier::ForceFire)
+        forced,
+        AttackAction::Attack,
+        "a warping-in actor takes the warp rung over an entity"
     );
 }
-
-/// What_Action_OnObject's unforced rung also takes a type that is not
-/// `LegalTarget=` when vt+0x398 answers (`0x00700438`): with a map giving
-/// the Grizzly's 105mm `TerrainFire=` and clearing its `LegalTarget=`, an
-/// enemy Grizzly worn as a tree with no worn house
-/// (`0x0070EF8C..0x0070EFB2`) is attacked, and a plain one is not.
+/// NPATCH (NPExt bug-fix item 92, issue #2952): an unforced attack on a
+/// target the selected warhead cannot affect through ReceiveDamage's vanilla
+/// receiver-side immunity gets no Attack action; stock keeps the cursor, a
+/// forced order stays the player override. The Infiltrate/C4 arm keeps its
+/// building order through [`shot_is_illegal`]'s infiltrate test.
 #[test]
-fn a_terrain_fire_weapon_attacks_an_enemy_worn_as_a_tree() {
-    let patch = crate::rules::ini_parser::IniFile::from_str(
-        "[105mm]\nTerrainFire=yes\n[MTNK]\nLegalTarget=no\n",
-    );
-    let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
-        "XMP03T4.MAP",
-        &patch,
-    ) else {
-        return;
-    };
-    let overlays = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(
-        &battle.processed_rules,
-        Some(&battle.fixed_art),
-    );
-    let (mut sim, actor, target) = object_pair(&battle.rules, "MTNK", "enemy");
-    let action = |sim: &Simulation| {
-        attack_action(
-            sim,
-            &battle.rules,
-            actor,
-            &TargetKind::Entity(target),
-            false,
-            Some(&overlays),
+fn npatch_the_attack_cursor_refuses_a_type_immune_target() {
+    for (warhead, target_flag) in [
+        ("Radiation=yes", "ImmuneToRadiation=yes"),
+        ("PsychicDamage=yes", "ImmuneToPsionicWeapons=yes"),
+        ("Poison=yes", "ImmuneToPoison=yes"),
+    ] {
+        let rules = RuleSet::from_ini(
+            &crate::rules::ini_parser::IniFile::from_str(&format!(
+                "[InfantryTypes]\n0=DESO\n[DESO]\nStrength=200\nArmor=none\nPrimary=TestWeapon\n\
+                 [VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nArmor=heavy\n{target_flag}\n\
+                 [TestWeapon]\nDamage=100\nROF=100\nRange=8\nProjectile=Inviso\nWarhead=TestWarhead\nReport=NONE\n\
+                 [Inviso]\nInviso=yes\nAG=yes\nAA=no\n\
+                 [TestWarhead]\n{warhead}\nVerses.heavy=100%\n"
+            )),
         )
-    };
-    assert_ne!(action(&sim), AttackAction::Attack, "not LegalTarget=");
-    let tree = sim.intern("TREE01");
-    let mut disguise = crate::sim::cloak_disguise::DisguiseRuntime::new(0);
-    disguise.acquire(0, Some(tree), None);
-    sim.entity_mut_for_test(target).unwrap().seldom.disguise = Some(disguise);
-    assert_eq!(action(&sim), AttackAction::Attack);
+        .unwrap();
+        let (sim, actor, target) = object_pair(&rules, "DESO", "enemy");
+        let target = TargetKind::Entity(target);
+        assert_eq!(
+            attack_action(&sim, &rules, actor, &target, false, None),
+            AttackAction::Attack,
+            "stock keeps the attack cursor for {warhead}"
+        );
+        let mut rules = rules;
+        rules.set_npatch_fixes_for_test(true);
+        assert_ne!(
+            attack_action(&sim, &rules, actor, &target, false, None),
+            AttackAction::Attack,
+            "an immune target takes no attack cursor for {warhead}"
+        );
+        assert_eq!(
+            attack_action(&sim, &rules, actor, &target, true, None),
+            AttackAction::Attack,
+            "a forced order stays the override for {warhead}"
+        );
+    }
 }

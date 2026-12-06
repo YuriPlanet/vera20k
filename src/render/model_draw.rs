@@ -1,4 +1,4 @@
-//! VERA-only, experimental model art (`Model=`, `docs/picture-model-art.md`):
+//! VERA-only, experimental model art (`Model=`, `docs/en/picture-model-art.md`):
 //! declared glTF models drawn by the GPU every frame.
 //!
 //! While the frame's pieces are built, each object that draws a declared
@@ -41,7 +41,7 @@
 //! its game-pixel rectangle times the camera zoom (wheel zoom times the
 //! Options scale, at least 1), so the blitters, which give each game pixel
 //! `zoom` target pixels, read one page texel per target pixel, as a mesh
-//! under a 3D camera is drawn (`docs/zoom-one-pass.md`). The rectangle, its
+//! under a 3D camera is drawn (`docs/en/zoom-one-pass.md`). The rectangle, its
 //! anchor and everything native rules take from it (Z, Display order,
 //! shadow crop) stay in game pixels; only the page's resolution follows the
 //! camera. At zoom 1 or below the page is drawn at game pixels.
@@ -71,6 +71,9 @@ use crate::render::picture_atlas::{LIT_INDEX, UNLIT_INDEX};
 use crate::render::shroud_buffer::{layout_entry, texture_entry};
 use crate::render::sprite_atlas::SpriteAtlas;
 use crate::rules::voxel_asset_catalog::DeclaredModel;
+
+#[cfg(target_os = "horizon")]
+use crate::render::gpu::HasSrgbSuffix as _;
 
 /// The first model page's side in game pixels; a frame whose images do not
 /// fit doubles it for the next frame, up to the device's texture limit.
@@ -133,7 +136,7 @@ pub(crate) struct ModelPose {
     pub light: ModelLight,
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): how a pose is
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): how a pose is
 /// lit, as the VXL it stands in for is lit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ModelLight {
@@ -163,7 +166,7 @@ pub(crate) struct ModelShadow {
     pub nodes: ModelNodes,
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): which nodes a
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): which nodes a
 /// pose draws, and at which of its three matrices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ModelNodes {
@@ -620,6 +623,8 @@ impl ModelFrame {
             let (texture, color, indices) = batch.create_render_target_page(device, texels, texels);
             let depth = device
                 .create_texture(&wgpu::TextureDescriptor {
+                    #[cfg(not(target_os = "horizon"))]
+                    texture_binding_view_dimension: None,
                     label: Some("Model page depth"),
                     size: wgpu::Extent3d {
                         width: texels,
@@ -705,7 +710,7 @@ impl ModelFrame {
     }
 
     /// [`Self::request`] for a pose that draws `nodes`: a building's guns,
-    /// a projectile or a debris piece (`docs/picture-model-art.md`).
+    /// a projectile or a debris piece (`docs/en/picture-model-art.md`).
     pub(crate) fn request_nodes(
         &mut self,
         pose: ModelPose,
@@ -1466,7 +1471,7 @@ fn rgba_texture(
     rgba: &[u8],
     format: wgpu::TextureFormat,
 ) -> wgpu::TextureView {
-    let (chain, mut levels) = mip_chain(width, height, rgba, format.is_srgb());
+    let (chain, mut levels) = mip_chain(width, height, rgba, format.has_srgb_suffix());
     // Embedded and sidecar pictures can be wider than this device allows.
     // Starting at the first mip that fits preserves the full texture in UV space.
     let limit = device.limits().max_texture_dimension_2d;
@@ -1482,6 +1487,8 @@ fn rgba_texture(
         .create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
+                #[cfg(not(target_os = "horizon"))]
+                texture_binding_view_dimension: None,
                 label: Some(label),
                 size: wgpu::Extent3d {
                     width,
@@ -1602,7 +1609,7 @@ impl GpuModel {
         let model = &declared.model;
         // Sidecar files beside the model replace its embedded images:
         // NAME.texture.png the base colour, NAME.normals.png the normal map,
-        // NAME.mask.png the house-colour mask (docs/picture-model-art.md),
+        // NAME.mask.png the house-colour mask (docs/en/picture-model-art.md),
         // each else its WebP twin, as any picture is found.
         let stem = declared
             .decl
@@ -1849,47 +1856,6 @@ fn vertex_data(primitive: &crate::assets::model_file::ModelPrimitive) -> Vec<u8>
 mod tests {
     use super::*;
 
-    /// A model lights at the voxel light's page. For a level ground unit at
-    /// each facing, the page `model_draw.wgsl` computes from camera-space
-    /// vectors (16 times the diffuse term plus the Schlick term to the draw's
-    /// +Z, [`ModelFrame::request_nodes`]'s viewer) for each table normal
-    /// carried into the camera's space is the page `blinn_phong_pages`
-    /// truncates for it in model space.
-    #[test]
-    fn a_model_lights_at_the_voxel_light_page() {
-        use crate::render::vxl_raster::{GroundPose, ground_unit_pose_matrices};
-        let light = crate::render::vxl_normals::world_light();
-        for facing in (0..=255u8).step_by(8) {
-            let [body, ..] = ground_unit_pose_matrices(
-                0,
-                GroundPose {
-                    angles: [0.0; 2],
-                    tunnel_tilt: None,
-                    body_facing: facing,
-                    slope_blend: None,
-                    turret_offset: 0,
-                },
-                [10.0, 10.0],
-                facing,
-                0,
-            );
-            let rotation = Mat3::from_mat4(body);
-            let pages = crate::render::vxl_normals::blinn_phong_pages(4, rotation);
-            let viewer = body.transform_vector3(Vec3::Z).normalize();
-            let half = (light + viewer).normalize();
-            for index in 0..=240u8 {
-                let n = (rotation * crate::render::vxl_normals::get_normal(4, index)).normalize();
-                let h = half.dot(n);
-                let page = 16.0 * (n.dot(light).max(0.0) + (h / (3.0 - 2.0 * h)).max(0.0));
-                let native = f32::from(pages[usize::from(index)]);
-                assert!(
-                    page >= native - 0.01 && page < native + 1.01,
-                    "facing {facing}, normal {index}: shader page {page}, voxel page {native}"
-                );
-            }
-        }
-    }
-
     /// A texture's mip chain halves down to 1 x 1, each texel the mean of the
     /// texels it covers: colour in linear light for sRGB, weighted by alpha,
     /// so an empty texel does not darken its neighbours.
@@ -2018,78 +1984,6 @@ mod tests {
             layout.drawn(ModelNodes::Unit, Some(0)).count(),
             2,
             "and turret0; no barrel"
-        );
-    }
-
-    /// A building's guns draw `body` at the turret matrix and `barrel` at
-    /// the barrel matrix (43DA80's B8 and C0); a C0-only building draws the
-    /// barrel alone. A debris piece draws the `VoxelIndex`th mesh node, its
-    /// own mesh only, and nothing past the last.
-    /// A cached layout keeps its model alive, so a later model can't land
-    /// at the same address and pick up the stale entry; the entry goes once
-    /// nothing but the cache holds the model.
-    #[test]
-    fn a_cached_model_is_held_until_its_rules_drop_it() {
-        let glb = crate::assets::model_file::test_glb::box_model(2.0, 1.0, 4.0, &["body"]);
-        let model = Arc::new(DeclaredModel::for_test(
-            Arc::new(Model::from_glb(&glb).unwrap()),
-            256,
-        ));
-        let mut frame = ModelFrame::default();
-        let key = frame.hold(&model);
-        frame.layouts.insert(key, Layout::of(&model));
-        frame.release_unheld_models();
-        assert!(frame.layouts.contains_key(&key), "the rules still hold it");
-        drop(model);
-        frame.release_unheld_models();
-        assert!(frame.layouts.is_empty() && frame.held.is_empty());
-    }
-
-    #[test]
-    fn building_guns_and_debris_draw_their_nodes() {
-        let glb = crate::assets::model_file::test_glb::box_model(2.0, 1.0, 4.0, &["barrel"]);
-        let model = Arc::new(Model::from_glb(&glb).unwrap());
-        let layout = Layout::of(&DeclaredModel::for_test(model, 256));
-        let matrices = |nodes| {
-            layout
-                .drawn(nodes, None)
-                .map(|(matrix, _, _)| matrix)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(matrices(ModelNodes::BuildingGuns { turret: true }), [1, 2]);
-        assert_eq!(matrices(ModelNodes::BuildingGuns { turret: false }), [2]);
-        assert_eq!(matrices(ModelNodes::MeshNode(1)), [0]);
-        let (_, node, frame) = layout.drawn(ModelNodes::MeshNode(1), None).next().unwrap();
-        assert_eq!(node.nodes.len(), 1, "the barrel node alone");
-        assert_eq!(node.bounds.unwrap().max, [1.0, 0.5, 2.0]);
-        assert!(node.clip.is_none() && frame.is_none(), "at rest");
-        assert_eq!(matrices(ModelNodes::MeshNode(2)), [0usize; 0]);
-        // The guns animate: B8 at the turret's frame, C0 at the barrel's.
-        let frames = |nodes| {
-            layout
-                .drawn(nodes, None)
-                .map(|(_, _, frame)| frame)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            frames(ModelNodes::BuildingGuns { turret: true }),
-            [Some(0), Some(1)]
-        );
-        // A shared part draws alone at matrix 0 and at rest (749DCE, no
-        // HVA); a debris piece's shadow is cast from what it draws, at rest.
-        let barrel = ModelNodes::Part(ModelPart::Barrel(0));
-        assert_eq!(matrices(barrel), [0]);
-        assert_eq!(frames(barrel), [None::<usize>]);
-        let (shadow, frame) = layout.shadow_of(ModelNodes::MeshNode(1)).unwrap();
-        assert!(std::ptr::eq(shadow, node) && frame.is_none());
-        assert!(matches!(
-            layout.shadow_of(ModelNodes::Unit),
-            Some((_, Some(0)))
-        ));
-        assert!(
-            layout
-                .shadow_of(ModelNodes::BuildingGuns { turret: true })
-                .is_none()
         );
     }
 

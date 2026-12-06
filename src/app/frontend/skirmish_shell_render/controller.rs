@@ -4,7 +4,6 @@ use super::in_game_shell::{self, InGameShellFrame, ShellFrameArt, ShellFrameCurs
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::controller::{ControllerPage, Layout, Tab, action_label};
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::i18n::tr;
@@ -206,12 +205,19 @@ impl Paint<'_> {
     }
 }
 
-pub(super) fn render(
+pub(super) fn render<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
+    shell_art: &crate::app::frontend::shell_art::ShellArt,
     frontend: &FrontendState,
+    movie_player: &crate::app::frontend::fullscreen_movie::MoviePlayer<R>,
+    movies: &crate::app::frontend::movies_page::MoviesPage,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    saved_games: &crate::app::saved_games_page::SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     shell: Option<(i32, i32)>,
@@ -222,7 +228,7 @@ pub(super) fn render(
         renderer.render_height(&frontend.screen) as i32,
     );
     let layout = shell.map_or(layout, |(w, h)| Layout::new(w, h));
-    let Some(atlas) = frontend.skirmish_shell_chrome.as_ref() else {
+    let Some(atlas) = shell_art.skirmish_chrome() else {
         return Ok(());
     };
     let mut paint = Paint {
@@ -279,9 +285,16 @@ pub(super) fn render(
     in_game_shell::render_shell_frame(
         platform,
         renderer,
+        shell_art,
         frontend,
+        movie_player,
+        movies,
+        shell_layout,
         match_state,
-        persistence,
+        rules_source,
+        shell_rules,
+        settings,
+        saved_games,
         encoder,
         destination,
         InGameShellFrame {

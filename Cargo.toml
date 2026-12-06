@@ -1,7 +1,8 @@
 [package]
 name = "vera20k"
-version = "0.4.3"
+version = "0.4.8"
 edition = "2024"
+license.workspace = true
 description = "Vera20k Engine — a from-scratch Rust engine for Red Alert 2: Yuri's Revenge"
 autobins = false
 # Shipped as release builds (.github/workflows/release.yml), never on crates.io.
@@ -13,11 +14,13 @@ publish = false
 # asset tools and the game binary). The core manifest sits in `src/`, so rustc
 # still names every source file `src/...`.
 [workspace]
-members = ["src", "gui", "services/relay-protocol", "services/relay", "android", "wasm-ext"]
-# Module SDK examples build for wasm32 in their own workspace.
-exclude = ["sdk"]
+members = ["src", "crates/gui", "crates/wasm-ext", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic"]
 # Plain `cargo build`/`cargo test --lib` cover both crates.
 default-members = [".", "src"]
+
+[workspace.package]
+# Source code: GPLv3 with Section 7 additional terms where applicable; standalone branding is All Rights Reserved (see LEGAL.md).
+license = "GPL-3.0-only"
 
 # Main game client
 [[bin]]
@@ -32,6 +35,11 @@ path = "src/bin/asset.rs"
 [[bin]]
 name = "extract-ini"
 path = "src/bin/extract-ini.rs"
+
+# Offline PNG contact sheet of movie subtitles, for reviewing issue 5381.
+[[bin]]
+name = "subtitle-preview"
+path = "src/bin/subtitle-preview.rs"
 
 # Synthetic telemetry fixture; normal game integration is the vera20k binary.
 [[bin]]
@@ -58,7 +66,7 @@ render-a-r = [
     "render::o", "render::p", "render::q", "render::r",
 ]
 render-s-z = ["render"]
-root = ["i18n", "web", "entry", "architecture_guards", "browser_"]
+root = ["i18n", "web", "entry", "architecture_guards", "browser_", "touch_hud"]
 ui = ["ui"]
 
 [features]
@@ -76,20 +84,26 @@ wasm-threads = ["wasm", "vera20k-core/wasm-threads", "dep:wasm-bindgen-rayon", "
 default = ["dev-overlays"]
 # Optional Switch client and its frame timing diagnostics.
 horizon-client = []
-horizon-frame-profile = ["vera20k-core/telemetry"]
-# Optional Phobos extensions; neither default nor shipping builds enable this.
+horizon-frame-profile = ["vera20k-core/horizon-frame-profile"]
 # Ares and NPatch need no feature: they switch on from a game's data in every
-# build.
-phobos = ["vera20k-core/phobos"]
-# VERA20K's own first-party extension capability; VeraX-gated chains read it.
-verax = ["vera20k-core/verax"]
-# Optional NPBUG bug-fix extension; neither default nor shipping builds enable
-# it.
-npbug = ["vera20k-core/npbug"]
+# build, as does the ported part of Phobos (`rules::phobos_switch`). `phobos`
+# and `verax` are not features: code still behind `cfg(feature = "phobos")` or
+# `cfg(feature = "verax")` is unported and no build compiles it
+# (docs/en/phobos.md, docs/en/verax.md).
+# The Noto/Unifont fallback fonts (27 MB embedded) for text a retail font
+# lacks. Android only (docs/en/android.md#hd-map-previews): every other build has
+# them whatever its features; on Android the app library turns this on and the
+# map-picture helper, whose only text is GAME.FNT's, leaves it off. It does not
+# enter the network build (`network_build::add_features`).
+ui-fonts = []
 # The Ctrl+Shift dev chord: renderer-native diagnostic overlays (grid, heightmap,
 # pathgrid, foot path, fog), the debug pause and quicksave/quickload. Captures
 # rely on it (literal Ctrl+Shift+M/N quicksave/quickload).
 dev-overlays = ["vera20k-core/dev-overlays"]
+# Hidden replay-to-video renderer and its CLI. A tool, not a game switch: the
+# default and shipping builds carry none of the encoder, ffmpeg or watermark
+# code. Build it with `cargo build --features video`.
+video = []
 # Optional read-only local browser dashboard, absent from default/shipping builds.
 telemetry-dashboard = ["vera20k-core/telemetry", "dep:sha1"]
 # Explicit offline trainer and per-unit event hooks. Never enabled by the
@@ -123,9 +137,9 @@ tests-ui = []
 [dependencies]
 # The GPU-free engine. Its dev features follow this package's.
 vera20k-core = { path = "src" }
-vera20k-gui = { path = "gui" }
+vera20k-gui = { path = "crates/gui" }
 # Wasm module load checks for `asset wasm-*` (RFC 0001).
-vera20k-wasm-ext = { path = "wasm-ext" }
+vera20k-wasm-ext = { path = "crates/wasm-ext" }
 
 # Saved games are mostly terrain grids: deflate turns a 20 MiB snapshot into a
 # few MiB, which is what every console save writes to the SD card
@@ -140,6 +154,8 @@ getrandom = { version = "=0.3.4" }
 sha1 = { version = "=0.10.6", optional = true }
 
 # --- GPU rendering ---
+# wgpu and winit are declared per target below: desktop follows upstream's
+# version, while Horizon pins the NVK-patched build (see the horizon block).
 # winit 0.30 is the latest stable. 0.31 is still in beta.
 # Uses the ApplicationHandler trait pattern (deferred window creation).
 # The supported no-title CSD keeps Wayland borders/buttons and window title
@@ -209,16 +225,20 @@ image = { version = "0.25", default-features = false, features = ["png", "ico"] 
 rodio = { version = "0.22", default-features = false, features = ["playback"] }
 
 [target.'cfg(not(target_os = "horizon"))'.dependencies]
-wgpu = "30.0.1"
+wgpu = "31.0.1"
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita-notitle"] }
 
 [target.'cfg(target_os = "horizon")'.dependencies]
+# Pinned: the Switch build patches wgpu 30.0.1 for NVK
+# (platform/switch/third_party/wgpu-30.0.1-horizon.patch, build.py WGPU_VERSION).
 wgpu = { version = "=30.0.1", default-features = false, features = ["std", "vulkan", "wgsl", "counters"] }
 winit = { version = "=0.30.13", default-features = false, features = ["rwh_06"] }
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
 # Identify a selected save even through a hard link or symlink.
 same-file = "1.0.6"
+# Stage a replay and its map before publishing the directory.
+tempfile = "=3.27.0"
 # platform-verifier: the updater trusts the system's certificates first
 # (src/app/updater/fetch.rs); the lobby's agents keep ureq's webpki roots.
 ureq = { version = "3.5", default-features = false, features = ["rustls", "json", "platform-verifier"] }
@@ -235,7 +255,7 @@ ring = "0.17"
 wasm-bindgen = { version = "0.2", optional = true }
 wasm-bindgen-futures = { version = "0.4", optional = true }
 js-sys = { version = "0.3", optional = true }
-web-sys = { version = "0.3", optional = true, features = ["Window", "Document", "HtmlCanvasElement", "Element", "HtmlElement", "AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioDestinationNode", "AudioNode", "AudioScheduledSourceNode", "BaseAudioContext", "CompositionEvent", "CssStyleDeclaration", "DomRect", "Event", "EventTarget", "FocusEvent", "HtmlTextAreaElement", "KeyboardEvent", "KeyboardEventInit", "Node", "UiEvent"] }
+web-sys = { version = "0.3", optional = true, features = ["Window", "Document", "HtmlCanvasElement", "Element", "HtmlElement", "AudioContext", "BaseAudioContext", "CompositionEvent", "CssStyleDeclaration", "DomRect", "Event", "EventTarget", "FocusEvent", "HtmlTextAreaElement", "KeyboardEvent", "KeyboardEventInit", "Node", "UiEvent"] }
 console_log = { version = "1", optional = true }
 console_error_panic_hook = { version = "0.1", optional = true }
 # Starts rayon's pool on Web Workers. `no-bundler` fits the plain `--target web`
@@ -244,19 +264,23 @@ wasm-bindgen-rayon = { version = "1.3", optional = true, features = ["no-bundler
 # Whether that pool runs, before the simulation worker starts (src/web/sim_worker.rs).
 rayon = { version = "1.11", optional = true, features = ["web_spin_lock"] }
 # Browser WebGL2 fallback for pages without WebGPU; desktop backends are unchanged.
-wgpu = { version = "30.0.1", features = ["webgl"] }
+wgpu = { version = "31.0.1", features = ["webgl"] }
 
 [target.'cfg(unix)'.dependencies]
 # Continuing presentation uptime across saved-game process restarts. The
 # existing core dependency already pins the same libc version in Cargo.lock.
 libc = "0.2"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Read X11 input focus independently of keyboard grabs. Already used by winit.
+x11-dl = "2.21"
+
 # --- Android ---
 # The client crate also builds for Android, where winit refuses to compile
 # without a platform backend feature; the desktop features above stay in the
 # unconditional table, and winit gates their crates by target internally, so
 # this only adds the Android backend: `android-game-activity`, whose
-# GameActivity carries the platform's text input (docs/android.md).
+# GameActivity carries the platform's text input (docs/en/android.md).
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "android-game-activity"] }
 
@@ -266,10 +290,12 @@ winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "
 # after the window buttons (`app::mac_title_bar`). The app bundle's first launch asks for
 # the game folder with NSAlert and NSOpenPanel (`app::app_bundle`). objc2 0.6 and Foundation 0.3
 # are the versions already in the lock (via cpal), and AppKit 0.3 matches them;
-# default features are off because they enable every AppKit framework class.
+# default features are off because they enable every AppKit framework class. The Cmd+Q
+# monitor (`app::quit_guard`) hands AppKit a block2 block (block2 0.6 is in the lock too).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAlert", "NSApplication", "NSBitmapImageRep", "NSButton", "NSColor", "NSControl", "NSCursor", "NSFont", "NSImage", "NSImageRep", "NSImageView", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSTextField", "NSView", "NSWindow", "objc2-core-foundation"] }
+block2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAlert", "NSApplication", "NSBitmapImageRep", "NSButton", "NSColor", "NSControl", "NSCursor", "NSEvent", "NSFont", "NSImage", "NSImageRep", "NSImageView", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSTextField", "NSView", "NSWindow", "objc2-core-foundation", "block2"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSGeometry", "NSLocale", "NSString", "NSURL", "objc2-core-foundation"] }
 
 # --- Clipboard ---
@@ -315,7 +341,7 @@ winresource = { version = "0.1.34", default-features = false }
 vera20k-core = { path = "src", features = ["test-support"] }
 # wgpu's own naga, with the GLSL ES writer its WebGL2 backend uses, so the
 # browser fallback's shaders are translated in ordinary test runs.
-naga = { version = "30.0.1", features = ["wgsl-in", "glsl-out"] }
+naga = { version = "31.0.1", features = ["wgsl-in", "glsl-out"] }
 
 # Dependencies both crates use, declared once so they cannot drift apart.
 [workspace.dependencies]
@@ -355,6 +381,9 @@ unused_must_use = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 # A lifetime parameter equal to another (or to `'static`) is noise to read.
 redundant_lifetimes = "deny"
+# `phobos` and `verax` are no features (see `[features]`): their gates mark
+# unported code that no build compiles, so the values are declared, not warned.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("phobos", "verax"))'] }
 
 # --- Build speed ---
 # Optimize all code at opt-level 1 in dev builds. The game rebuilds sprite

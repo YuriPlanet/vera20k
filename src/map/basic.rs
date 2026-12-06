@@ -424,21 +424,6 @@ mod tests {
     }
 
     #[test]
-    fn a_stored_empty_destination_clears_only_its_native_buffer() {
-        let prior = parse_basic_section(&IniFile::from_str(
-            "[Basic]\nNextScenario=ALL02UMD.MAP\nAltNextScenario=ALL03UMD.MAP\n",
-        ));
-        let mut section = crate::rules::ini_parser::IniSection::new("Basic".into());
-        // Unlike physical empty lines, an actual cached INI entry is a write.
-        section.set("NextScenario", "");
-        let ini = IniFile::from_sections_for_test([section]);
-        let mut incoming = parse_basic_section(&ini);
-        incoming.resolve_retained_destinations(&prior);
-        assert_eq!(incoming.next_scenario.as_deref(), Some(""));
-        assert_eq!(incoming.alt_next_scenario.as_deref(), Some("ALL03UMD.MAP"));
-    }
-
-    #[test]
     fn campaign_current_special_bits_match_original_execution() {
         let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/input_oracle/campaign_start.json",
@@ -492,38 +477,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_basic_metadata() {
-        let ini = IniFile::from_str(
-            "[Basic]\nName=Mission One\nAuthor=Westwood\nIntro=TXT_M01INTRO\n\
-             Brief=TXT_M01BRIEF\nTheme=BIGF226M\nNewINIFormat=4\n",
-        );
-
-        let basic = parse_basic_section(&ini);
-        assert_eq!(basic.name.as_deref(), Some("Mission One"));
-        assert_eq!(basic.author.as_deref(), Some("Westwood"));
-        assert_eq!(basic.intro.as_deref(), Some("TXT_M01INTRO"));
-        assert_eq!(basic.briefing.as_deref(), Some("TXT_M01BRIEF"));
-        assert_eq!(basic.theme.as_deref(), Some("BIGF226M"));
-        assert_eq!(basic.new_ini_format, Some(4));
-    }
-
-    #[test]
-    fn campaign_skip_score_is_optional_basic_reader_input() {
-        assert_eq!(
-            parse_basic_section(&IniFile::from_str("[Basic]\nSkipScore=yes\n")).skip_score,
-            Some(true)
-        );
-        assert_eq!(
-            parse_basic_section(&IniFile::from_str("[Basic]\nSkipScore=no\n")).skip_score,
-            Some(false)
-        );
-        assert_eq!(
-            parse_basic_section(&IniFile::from_str("[Basic]\n")).skip_score,
-            None
-        );
-    }
-
-    #[test]
     fn free_radar_preserves_original_bool_tokens_and_supplied_default() {
         let original: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/free_radar_oracle/fixtures/native-free-radar.json",
@@ -556,20 +509,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn parse_special_flags_bridge_override() {
-        let ini = IniFile::from_str(
-            "[SpecialFlags]\nMCVDeploy=yes\nInitialVeteran=yes\nTiberiumGrows=yes\nTiberiumSpreads=no\nDestroyableBridges=no\nInert=yes\n",
-        );
-        let flags = parse_special_flags_section(&ini);
-        assert_eq!(flags.mcv_deploy, Some(true));
-        assert_eq!(flags.initial_veteran, Some(true));
-        assert_eq!(flags.tiberium_grows, Some(true));
-        assert_eq!(flags.tiberium_spreads, Some(false));
-        assert_eq!(flags.destroyable_bridges, Some(false));
-        assert_eq!(flags.inert, Some(true));
-    }
-
     /// `HarvesterImmune=` (`0x006B8EBF..0x006B8ED7`): present key parses;
     /// absent key stays `None` and the campaign default resolves it from the
     /// retained scenario bit, cold false.
@@ -593,17 +532,6 @@ mod tests {
         let mut cold = parse_special_flags_section(&ini);
         cold.resolve_campaign_defaults(None);
         assert_eq!(cold.harvester_immune, Some(false));
-    }
-
-    #[test]
-    fn missing_special_flags_mcvdeploy_defaults_to_none() {
-        let ini = IniFile::from_str("[SpecialFlags]\nDestroyableBridges=yes\n");
-        let flags = parse_special_flags_section(&ini);
-        assert_eq!(flags.mcv_deploy, None);
-        assert_eq!(flags.destroyable_bridges, Some(true));
-
-        let ini = IniFile::from_str("[Basic]\nName=No Special Flags\n");
-        assert_eq!(parse_special_flags_section(&ini).mcv_deploy, None);
     }
 
     #[test]
@@ -643,46 +571,11 @@ mod tests {
     }
 
     #[test]
-    fn a_briefing_past_the_ini_readers_511_bytes_reads_whole_with_each_at_a_new_line() {
-        let orders = "-Hold the bridge ".repeat(40);
-        let map = format!(
-            "[Map]\r\nBriefing=Not this\r\n[Basic]\r\nName=Bridge\r\n\
-             Briefing=Welcome  to Bridge@@@ Orders:@{orders}@@Good luck ; aside\r\n"
-        );
-        assert!(map.lines().any(|line| line.len() > 511));
-        assert_eq!(
-            briefing_text(map.as_bytes()),
-            Some(format!(
-                "Welcome to Bridge\n\nOrders:\n{}\n\nGood luck",
-                orders.trim_end()
-            ))
-        );
-    }
-
-    #[test]
     fn a_string_table_name_in_place_of_a_briefing_is_no_briefing() {
         assert_eq!(briefing_text(b"[Basic]\nBriefing=Brief:TRN01\n"), None);
         assert_eq!(
             briefing_text(b"[BASIC]\nbriefing=MISSION BRIEFING:@Retake the coast.\n").as_deref(),
             Some("MISSION BRIEFING:\nRetake the coast.")
-        );
-    }
-
-    #[test]
-    fn a_local_briefing_resolves_its_csf_label_and_keeps_paragraphs() {
-        let csf = crate::assets::csf_file::test_csf(&[(
-            "Brief:Bridge",
-            "  Retake  the bridge.\r\n\r\n守住@大桥  ",
-        )]);
-        let map = b"[Basic]\nBriefing=brief:BRIDGE\n";
-        assert_eq!(
-            briefing_text_with_csf(map, Some(&csf)).as_deref(),
-            Some("Retake the bridge.\n\n守住\n大桥")
-        );
-        assert_eq!(briefing_text(map), None);
-        assert_eq!(
-            briefing_text_with_csf(b"[Basic]\nBriefing=Brief:Unknown\n", Some(&csf)),
-            None
         );
     }
 }

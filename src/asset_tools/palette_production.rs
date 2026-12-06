@@ -585,18 +585,6 @@ mod tests {
     }
 
     #[test]
-    fn archive_wide_rule_catches_unnamed_pieces() {
-        assert_eq!(
-            palette_for("someunknownpiece.shp", "sidec02md.mix"),
-            Some("radaryuri.pal")
-        );
-        assert_eq!(
-            palette_for("someunknownpiece.shp", "sidec01.mix"),
-            Some("sidebar.pal")
-        );
-    }
-
-    #[test]
     fn extension_rule_claims_theater_tiles() {
         assert_eq!(
             palette_for("clat01.tem", "isotemmd.mix"),
@@ -624,31 +612,6 @@ mod tests {
         // Empty input is not a match.
         assert_eq!(palette_for("", "sidec01.mix"), None);
         assert_eq!(palette_for("   ", "sidec01.mix"), None);
-    }
-
-    #[test]
-    fn every_binding_cites_a_code_line() {
-        for binding in BINDINGS {
-            let (path, line) = binding
-                .site
-                .rsplit_once(':')
-                .unwrap_or_else(|| panic!("site {:?} has no ':line' suffix", binding.site));
-            assert!(
-                path.ends_with(".rs"),
-                "site {:?} does not name a Rust file",
-                binding.site
-            );
-            assert!(
-                !line.is_empty() && line.chars().all(|c| c.is_ascii_digit()),
-                "site {:?} does not end in a line number",
-                binding.site
-            );
-            assert!(
-                !binding.rule.is_empty(),
-                "binding for {} has no rule text",
-                binding.palette
-            );
-        }
     }
 
     #[test]

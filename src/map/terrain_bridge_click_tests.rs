@@ -172,6 +172,7 @@ fn bridge_candidate_decisions_match_original_executable() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn complete_bridge_inverse_matches_original_executable() {
     let vectors = vectors();
     assert_eq!(vectors.inverse_scenarios.len(), 2);

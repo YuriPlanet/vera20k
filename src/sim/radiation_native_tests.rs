@@ -19,6 +19,7 @@ fn cell(value: &serde_json::Value) -> (u16, u16) {
 /// The before-AI refresh is an explicit component input, separate from the
 /// paid opening's Bullet phase. Neither history imports Rust expected values.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn light_lifecycle_matches_original_site_and_cell_boundaries() {
     assert_light_lifecycle(
         "XMP03T4.MAP",
@@ -35,6 +36,7 @@ fn light_lifecycle_matches_original_site_and_cell_boundaries() {
 /// (`0x65B5FB`), so the corpus does not hold in an Ares game either.
 #[cfg(not(feature = "phobos"))]
 #[test]
+#[ignore = "slow; CI runs it"]
 fn snow_light_lifecycle_matches_original_site_and_cell_boundaries() {
     assert_light_lifecycle(
         "XXmas.MAP",
@@ -50,7 +52,7 @@ fn assert_light_lifecycle(map: &str, packet: &'static str) {
     };
     let scene = crate::headless_scenario::load(&root, map, 0).unwrap();
     let rules = &scene.runtime.resources.rules;
-    let terrain = scene.sim().resolved_terrain.as_ref();
+    let terrain = scene.sim().map.resolved_terrain.as_ref();
     let native = crate::test_fixture::json(packet);
     for history in native["histories"].as_array().unwrap() {
         let name = history["name"].as_str().unwrap();
@@ -309,7 +311,7 @@ fn field_operations_match_native_overlap_controls() {
     ))
     .unwrap();
     let scene = crate::sim::arena_fixture::rival_arena_with_size(&fixture.rules, 31, 48);
-    let terrain = scene.resolved_terrain.as_ref();
+    let terrain = scene.map.resolved_terrain.as_ref();
     for row in native["rows"].as_array().unwrap() {
         let name = row["name"].as_str().unwrap();
         let mut rules = fixture.rules.clone();

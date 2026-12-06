@@ -14,6 +14,7 @@ use super::{arena, entity};
 use crate::rules::object_type::Ability;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::house_state::HouseDifficulty;
+use crate::sim::passenger::remove_gunner;
 use crate::sim::rng::{SimRng, trace_draws};
 use crate::sim::timer::CdTimer;
 use crate::sim::world::Simulation;
@@ -494,10 +495,28 @@ fn native_temporal_gunner_callbacks_match_retained_histories() {
                             actors.transport,
                             actors.passenger,
                         ),
-                        "remove" => {
-                            sim.remove_gunner(rules, actors.transport, Some(actors.passenger))
-                        }
-                        "remove_null" => sim.remove_gunner(rules, actors.transport, None),
+                        "remove" => remove_gunner(
+                            &mut sim.substrate,
+                            &sim.interner,
+                            &sim.session,
+                            &mut sim.scenario_rng,
+                            &mut sim.houses,
+                            &mut sim.power_states,
+                            rules,
+                            actors.transport,
+                            Some(actors.passenger),
+                        ),
+                        "remove_null" => remove_gunner(
+                            &mut sim.substrate,
+                            &sim.interner,
+                            &sim.session,
+                            &mut sim.scenario_rng,
+                            &mut sim.houses,
+                            &mut sim.power_states,
+                            rules,
+                            actors.transport,
+                            None,
+                        ),
                         other => panic!("unknown native operation {other}"),
                     });
                     let native_draws = operation["raw_draws"].as_array().unwrap();

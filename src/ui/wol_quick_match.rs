@@ -110,6 +110,15 @@ impl WolQuickMatchLayout {
         Self { page, rects }
     }
 
+    /// VERA: this page, laid out on [`crate::ui::shell::menu_page::wide_scale`],
+    /// as a wide one, its controls in the middle of the space left of the
+    /// panel.
+    pub(crate) fn widened(self) -> Self {
+        let page = self.page.widened();
+        let rects = self.rects.placed(|rect| page.wide_shifted(rect));
+        Self { page, rects }
+    }
+
     /// Where control `id` sits.
     pub(crate) fn rect_of(&self, id: u16) -> Option<RectPx> {
         self.rects.get(id).or_else(|| self.page.button_rect(id))
@@ -197,5 +206,37 @@ mod tests {
         page.dot(add);
         assert_eq!(page.lines.len(), 2);
         assert_eq!(page.lines[1].text, [u16::from(b'.')]);
+    }
+
+    /// VERA: the wide page docks the panel and keeps its controls in the
+    /// middle of the space beside it.
+    #[test]
+    fn the_wide_page_centres_its_transcript_beside_the_docked_panel() {
+        use crate::ui::shell::menu_page;
+        for (w, h) in [(1280, 720), (1366, 768), (1920, 1080), (1920, 1200)]
+            .into_iter()
+            .chain([(2560, 1440), (3440, 1440), (3840, 2160)])
+        {
+            let docked = menu_page::wide_scale(w, h).unwrap();
+            let fitted = docked.centred();
+            let wide = WolQuickMatchLayout::new(w, h, docked).widened();
+            let page = WolQuickMatchLayout::new(w, h, fitted);
+            let panel_x = wide.page.right_panel.top.x;
+            let step = docked.factor().ceil() as i32 + 1;
+            assert!(wide.page.is_wide() && !page.page.is_wide(), "{w}x{h}");
+            assert_eq!(wide.page.lower_strip.x, 0, "{w}x{h}");
+            assert_eq!(wide.page.lower_strip.w, panel_x, "{w}x{h}");
+            let status_x = page.page.status_help.x - fitted.dialog_rect().x;
+            assert!((wide.page.status_help.x - status_x).abs() <= 1, "{w}x{h}");
+            for (id, centred) in page.rects.iter() {
+                let placed = wide.rects.get(id).unwrap();
+                assert!((placed.x - centred.x).abs() <= step, "{id:#x} at {w}x{h}");
+                assert!((placed.w - centred.w).abs() <= 1, "{id:#x} at {w}x{h}");
+                assert_eq!((placed.y, placed.h), (centred.y, centred.h));
+                assert!(placed.x >= 0 && placed.x + placed.w <= panel_x, "{id:#x} at {w}x{h}");
+            }
+        }
+        assert!(menu_page::wide_scale(1024, 768).is_none());
+        assert!(menu_page::wide_scale(800, 600).is_none());
     }
 }

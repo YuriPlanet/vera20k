@@ -11,8 +11,8 @@ use crate::sim::replay::{ReplayHeader, ReplayLog, ReplayRunner};
 use crate::sim::runtime::{SimResources, SimRuntime};
 use crate::sim::selection::SelectionState;
 use crate::sim::world::{
-    FrameClient, FrameEffects, LocalPlanningBoundary, SimSoundEvent, Simulation, SoundBoundary,
-    TickLane, UninitContext,
+    ClientWorld, FrameClient, FrameEffects, LocalPlanningBoundary, SimSoundEvent, Simulation,
+    SoundBoundary, TickLane, UninitContext,
 };
 
 /// Observe the existing queue before the production dispatcher appends the
@@ -50,7 +50,7 @@ impl FrameClient for SoundAndPlanning<'_, '_> {
 impl SoundBoundary for OutcomeCueBoundary<'_, '_> {
     fn consume(
         &mut self,
-        sim: &Simulation,
+        sim: ClientWorld<'_>,
         rules: &crate::rules::ruleset::RuleSet,
         events: &[SimSoundEvent],
     ) {
@@ -131,7 +131,7 @@ fn retail_local_defeat_leaves_planning_in_the_same_house_frame() {
         planning
             .set_active(
                 true,
-                Some(&rt.simulation),
+                Some(rt.simulation.client_world()),
                 Some(&rt.resources.rules),
                 &mut selection,
                 &mut sounds,
@@ -228,7 +228,7 @@ fn retail_local_defeat_leaves_planning_in_the_same_house_frame() {
             planning
                 .set_active(
                     active,
-                    Some(&rt.simulation),
+                    Some(rt.simulation.client_world()),
                     Some(&rt.resources.rules),
                     &mut selection,
                     &mut sounds,

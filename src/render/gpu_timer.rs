@@ -11,7 +11,7 @@
 //! submitted outside a frame's encoders, such as loading repaints.
 //!
 //! Apple GPUs take timestamps only at pass boundaries, and Metal writes none
-//! for a pass with no work (wgpu-hal 30.0.1 `metal/command.rs`, `enter_blit`;
+//! for a pass with no work (wgpu-hal 31.0.1 `metal/command.rs`, `enter_blit`;
 //! <https://github.com/gpuweb/gpuweb/issues/2046#issuecomment-1205793680>).
 //! Each mark is therefore a compute pass of one invocation that stores a word,
 //! with the timestamp at its end. A frame's timestamps resolve and map back
@@ -446,6 +446,8 @@ mod tests {
             adapter.get_info()
         );
         let target = device.create_texture(&wgpu::TextureDescriptor {
+            #[cfg(not(target_os = "horizon"))]
+            texture_binding_view_dimension: None,
             label: Some("GPU timer test target"),
             size: wgpu::Extent3d {
                 width: 512,
@@ -483,7 +485,7 @@ mod tests {
         timer.begin_frame(&mut hidden);
         clear(&mut hidden);
         timer.end_frame(&mut hidden);
-        queue.submit([hidden.finish()]);
+        let _ = queue.submit([hidden.finish()]);
         timer.set_active(true);
         for _ in 0..3 {
             // A frame that `PassSubmission` split in two.
@@ -491,12 +493,12 @@ mod tests {
             timer.begin_frame(&mut first);
             clear(&mut first);
             timer.end(&mut first);
-            queue.submit([first.finish()]);
+            let _ = queue.submit([first.finish()]);
             let mut last = device.create_command_encoder(&Default::default());
             timer.begin(&mut last);
             clear(&mut last);
             timer.end_frame(&mut last);
-            queue.submit([last.finish()]);
+            let _ = queue.submit([last.finish()]);
         }
         device
             .poll(wgpu::PollType::wait_indefinitely())

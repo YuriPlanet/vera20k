@@ -13,6 +13,7 @@
 
 use crate::rules::digital_display::DigitalInfoType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::capture_manager::capture_effective_count;
 use crate::sim::combat::veterancy::VeterancyRank;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
@@ -70,14 +71,18 @@ pub fn values_for_display(
         }
         DigitalInfoType::Ammo => (entity.ammo()?.current(), object.ammo),
         DigitalInfoType::MindControl => {
-            let manager = entity.capture_manager.as_ref()?;
-            let count = sim
-                .capture_effective_count(entity.stable_id(), rules)
-                .unwrap_or_else(|| manager.count());
+            let manager = entity.capture_manager()?;
+            let count = capture_effective_count(
+                &sim.substrate.entities,
+                &sim.interner,
+                entity.stable_id(),
+                rules,
+            )
+            .unwrap_or_else(|| manager.count());
             (count, manager.max_control())
         }
         DigitalInfoType::Spawns => {
-            let manager = entity.spawn_manager.as_ref()?;
+            let manager = entity.spawn_manager()?;
             if object.spawns.is_none() || object.spawns_number <= 0 {
                 return None;
             }
@@ -176,7 +181,7 @@ pub fn values_for_display(
             (value, maximum)
         }
         DigitalInfoType::SpawnTimer => {
-            let manager = entity.spawn_manager.as_ref()?;
+            let manager = entity.spawn_manager()?;
             if object.spawns.is_none() || object.spawns_number <= 0 {
                 return None;
             }
@@ -222,7 +227,11 @@ pub fn values_for_display(
             {
                 return None;
             }
-            let timer = entity.produce_cash.timer();
+            let timer = sim
+                .entities()
+                .produce_cash(entity.stable_id())
+                .unwrap_or_default()
+                .timer();
             (timer.remaining(frame), timer.duration())
         }
         // No Phobos PassengerDeletion or AutoDeath owner exists in VERA.

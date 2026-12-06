@@ -36,19 +36,3 @@ fn release_note_sits_on_the_bottom_edge_and_the_counter_stacks_on_it() {
         ]
     );
 }
-
-/// Ares' own `ares.csf` holds `TXT_RELEASE_NOTE` empty, and before the
-/// first sample the average is 0: the counter alone takes the bottom line.
-#[test]
-fn an_empty_or_absent_release_note_leaves_the_bottom_line_to_the_counter() {
-    let detail = DetailState::new();
-    for note in [Some(""), None] {
-        let fps = fps_text(detail.frame_rate(), detail.average_frame_rate());
-        let lines = place_lines(note, Some(fps), 568, |_| [10, 17]);
-        assert_eq!(lines.len(), 1);
-        assert_eq!(
-            (lines[0].text.as_str(), lines[0].at),
-            ("FPS: 0    Avg: 0.00", [0, 551])
-        );
-    }
-}

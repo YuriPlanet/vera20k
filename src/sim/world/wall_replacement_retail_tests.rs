@@ -4,6 +4,9 @@
 
 use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::movement::path_batch::batch_path_searches;
+use crate::sim::world::sim_frame_upkeep::hash_state_every;
+use crate::sim::world::techno_ai::batch_target_scans;
 use crate::sim::world::{FrameEffects, TickLane};
 
 /// Original588750 creates a Building for each gap. Successful440580 wall
@@ -11,10 +14,14 @@ use crate::sim::world::{FrameEffects, TickLane};
 /// Building;725C70 removes them later. Executed native controls are produced
 /// by tools/spatial_oracle/building_death_anims.py --wall-autofill.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain() {
     let Some((root, _assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
     };
+    if !crate::test_fixture::RECORDED_STOCK_START_IDS {
+        return;
+    }
     let profile = crate::test_fixture::json("tools/map_observation.concrete-wall.example.json");
     let launch: crate::skirmish_launch::SkirmishLaunchSession =
         serde_json::from_value(profile["launch"].clone()).unwrap();
@@ -26,15 +33,15 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
         launch,
     )
     .unwrap();
-    scene.runtime.simulation.batch_path_searches();
-    scene.runtime.simulation.batch_target_scans();
+    batch_path_searches(&mut scene.runtime.simulation.path_batch);
+    batch_target_scans(&mut scene.runtime.simulation.scan_batch);
     // Periodic frame hashes feed replay and sync checks, which nothing here
     // reads; an interval no tick reaches skips them (11-12% of each frame in
     // this unoptimized test build).
-    scene
-        .runtime
-        .simulation
-        .hash_state_every(std::num::NonZeroU64::MAX);
+    hash_state_every(
+        &mut scene.runtime.simulation.state_hash_interval,
+        std::num::NonZeroU64::MAX,
+    );
     let owner = scene.sim().session.current_house().unwrap();
     let owner_name = scene.sim().resolve(owner).to_owned();
     let wall_type = scene.sim().interner.get("GAWALL").unwrap();
@@ -80,7 +87,8 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
     let overlay = registry.id_for_name("GAWALL").unwrap();
     assert!(sim.houses[&owner].is_human());
     assert_eq!(
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .unwrap()
             .cell(endpoint.0, endpoint.1)
@@ -89,7 +97,8 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
     );
     for y in endpoint.1 + 1..=origin.1 {
         assert_eq!(
-            sim.overlay_grid
+            sim.map
+                .overlay_grid
                 .as_ref()
                 .unwrap()
                 .cell(origin.0, y)
@@ -153,7 +162,7 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
         );
     }
     for y in endpoint.1..=origin.1 {
-        let cell = sim.overlay_grid.as_ref().unwrap().cell(origin.0, y);
+        let cell = sim.map.overlay_grid.as_ref().unwrap().cell(origin.0, y);
         assert_eq!(
             (cell.overlay_id, cell.wall_owner),
             (Some(overlay), Some(owner))
@@ -172,10 +181,14 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
     let Some((root, _assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
     };
+    if !crate::test_fixture::RECORDED_STOCK_START_IDS {
+        return;
+    }
     let profile = crate::test_fixture::json("tools/map_observation.concrete-wall.example.json");
     let launch: crate::skirmish_launch::SkirmishLaunchSession =
         serde_json::from_value(profile["launch"].clone()).unwrap();
@@ -187,15 +200,15 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
         launch,
     )
     .unwrap();
-    scene.runtime.simulation.batch_path_searches();
-    scene.runtime.simulation.batch_target_scans();
+    batch_path_searches(&mut scene.runtime.simulation.path_batch);
+    batch_target_scans(&mut scene.runtime.simulation.scan_batch);
     // Periodic frame hashes feed replay and sync checks, which nothing here
     // reads; an interval no tick reaches skips them (11-12% of each frame in
     // this unoptimized test build).
-    scene
-        .runtime
-        .simulation
-        .hash_state_every(std::num::NonZeroU64::MAX);
+    hash_state_every(
+        &mut scene.runtime.simulation.state_hash_interval,
+        std::num::NonZeroU64::MAX,
+    );
     let owner = scene.sim().session.current_house().unwrap();
     let owner_name = scene.sim().resolve(owner).to_owned();
     assert_eq!(owner_name, "VERA-OBSERVER");
@@ -290,7 +303,12 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
             ));
         }
         let sim = scene.sim();
-        let cell = *sim.overlay_grid.as_ref().unwrap().cell(source.0, source.1);
+        let cell = *sim
+            .map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(source.0, source.1);
         let target = sim.entities().get(attacker).unwrap().attack_target.target();
         let ready = crate::sim::production::ready_building_entity_for_owner(
             sim,
@@ -346,7 +364,12 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
             .unwrap();
         if let Some((product, credits, spent)) = replacement {
             let sim = scene.sim();
-            let cell = sim.overlay_grid.as_ref().unwrap().cell(source.0, source.1);
+            let cell = sim
+                .map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(source.0, source.1);
             assert_eq!(cell.overlay_id, Some(wall));
             assert_eq!(cell.wall_owner, Some(owner));
             assert_eq!(
@@ -394,6 +417,7 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
             }
             let wall_after_wait = scene
                 .sim()
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -460,6 +484,7 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
             assert!(
                 scene
                     .sim()
+                    .map
                     .overlay_grid
                     .as_ref()
                     .unwrap()

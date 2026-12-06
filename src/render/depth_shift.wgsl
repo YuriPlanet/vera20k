@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Moves a kept layer of stored native Z under a scrolled camera.
 // Group 0: the kept depth, and the pixel offset and rows of the move.
 struct Shift { offset: vec2i, rows: i32, pad: i32 };

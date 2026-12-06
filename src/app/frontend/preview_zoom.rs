@@ -9,8 +9,8 @@
 //! press there and its release, Enter or Escape close it. The briefing hides while the pointer is over it, so the map under it
 //! shows.
 //!
-//! It shows the box's own picture (`skirmish_shell_render::
-//! SkirmishPreviewTexture`): VERA's picture of the map when one is kept,
+//! It shows the box's own picture (`shell_art::SkirmishPreviewTexture`):
+//! VERA's picture of the map when one is kept,
 //! which the menus draw up to eight times the box's size
 //! (`map_picture::canvas::MAX_PICTURE`), else the map's own preview.
 
@@ -18,7 +18,7 @@ use vera20k_gui::{InputEvent, Key, MouseButton, NodeKind, NodeSpec, Prop, Value}
 use winit::event::KeyEvent;
 use winit::keyboard::{KeyCode, PhysicalKey};
 
-use crate::app::frontend::skirmish_shell_render::SkirmishPreviewTexture;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::state::MatchInputState;
 use crate::ui::shell::controller::DialogController;
@@ -46,8 +46,8 @@ pub(crate) struct PreviewZoom {
 
 /// Whether a press on the preview box would enlarge it: the box shows a
 /// picture.
-fn available(skirmish_preview_texture: &Option<SkirmishPreviewTexture>) -> bool {
-    skirmish_preview_texture.is_some()
+fn available(shell_art: &ShellArt) -> bool {
+    shell_art.map_preview().is_some()
 }
 
 /// Whether the pointer is on `dialog`'s preview static `0x468`, as its
@@ -69,12 +69,14 @@ pub(crate) fn over_box(
 /// Enlarge the preview when a press lands on the box (`over`) while it
 /// shows a picture. True when it did, as the press is then the preview's.
 pub(crate) fn press_on_box(
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     input: &MatchInputState,
     over: bool,
 ) -> bool {
     let (x, y) = input.cursor_px();
-    if !over || !available(&frontend.skirmish_preview_texture) {
+    if !over || !available(shell_art) {
         return false;
     }
     frontend.preview_zoom = Some(PreviewZoom {
@@ -82,7 +84,7 @@ pub(crate) fn press_on_box(
     });
     // The press that opened it was the page's: its release finds nothing
     // held here and closes nothing.
-    let controller = &mut frontend.shell_controller;
+    let controller = dialogs;
     controller.close(DIALOG);
     controller.push_modal_overlay(DIALOG);
     if let Some(root) = controller.root_in(DIALOG) {
@@ -105,11 +107,8 @@ pub(crate) fn press_on_box(
 }
 
 /// The preview box's `help`, ending with the hint that a press enlarges it.
-pub(crate) fn box_help(
-    skirmish_preview_texture: &Option<SkirmishPreviewTexture>,
-    help: String,
-) -> String {
-    if !available(skirmish_preview_texture) {
+pub(crate) fn box_help(shell_art: &ShellArt, help: String) -> String {
+    if !available(shell_art) {
         return help;
     }
     if help.is_empty() {
@@ -119,9 +118,13 @@ pub(crate) fn box_help(
     }
 }
 
-pub(crate) fn close(window: &winit::window::Window, frontend: &mut FrontendState) {
+pub(crate) fn close(
+    window: &crate::app::state::PlatformWindow,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+) {
     if frontend.preview_zoom.take().is_some() {
-        frontend.shell_controller.close(DIALOG);
+        dialogs.close(DIALOG);
         window.request_redraw();
     }
 }
@@ -145,11 +148,12 @@ impl PreviewZoom {
 /// over the enlarged preview, where the pointer is now.
 pub(crate) fn shows_briefing(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     input: &MatchInputState,
     frame: RectPx,
 ) -> bool {
     let pointer = input.cursor_px();
-    let controller = &mut frontend.shell_controller;
+    let controller = dialogs;
     controller.set_prop(DIALOG, BRIEFING, Prop::Rect, Value::Rect(frame));
     let over = controller.hovered_node_in(DIALOG).is_some()
         && controller.hovered_node_in(DIALOG) == controller.control(DIALOG, BRIEFING);
@@ -162,14 +166,15 @@ pub(crate) fn shows_briefing(
 /// One input for the enlarged preview's dialog; true while it shows, as it
 /// takes every input. Its button closes it on activation.
 fn input(
-    window: &winit::window::Window,
+    window: &crate::app::state::PlatformWindow,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     event: Option<InputEvent>,
 ) -> bool {
     if frontend.preview_zoom.is_none() {
         return false;
     }
-    let controller = &mut frontend.shell_controller;
+    let controller = &mut *dialogs;
     let Some(event) = event.filter(|_| controller.root_in(DIALOG).is_some()) else {
         return true;
     };
@@ -179,7 +184,7 @@ fn input(
         .iter()
         .any(|event| matches!(event, vera20k_gui::UiEvent::Activated { .. }));
     if closes {
-        close(window, frontend);
+        close(window, frontend, dialogs);
     }
     true
 }
@@ -188,8 +193,9 @@ fn input(
 /// button's press or release, every button its one button's press. A press
 /// and then its release close it. True while it shows.
 pub(crate) fn pointer(
-    window: &winit::window::Window,
+    window: &crate::app::state::PlatformWindow,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     match_input: &MatchInputState,
     pressed: Option<bool>,
 ) -> bool {
@@ -200,15 +206,16 @@ pub(crate) fn pointer(
         Some(true) => InputEvent::PointerDown { x, y, button },
         Some(false) => InputEvent::PointerUp { x, y, button },
     };
-    input(window, frontend, Some(event))
+    input(window, frontend, dialogs, Some(event))
 }
 
 /// A key while the enlarged preview shows: Enter (and Space, which clicks
 /// its button) its default, Escape its cancel; both close it. True while it
 /// shows, as it takes every key.
 pub(crate) fn key(
-    window: &winit::window::Window,
+    window: &crate::app::state::PlatformWindow,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     event: &KeyEvent,
 ) -> bool {
     let key = match event.physical_key {
@@ -219,13 +226,17 @@ pub(crate) fn key(
         }
         _ => None,
     };
-    input(window, frontend, key.map(InputEvent::Key))
+    input(window, frontend, dialogs, key.map(InputEvent::Key))
 }
 
 /// The wheel while the enlarged preview shows, which nothing takes. True
 /// while it shows.
-pub(crate) fn wheel(window: &winit::window::Window, frontend: &mut FrontendState) -> bool {
-    input(window, frontend, None)
+pub(crate) fn wheel(
+    window: &crate::app::state::PlatformWindow,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+) -> bool {
+    input(window, frontend, dialogs, None)
 }
 
 pub(crate) fn is_open(

@@ -75,6 +75,7 @@ fn network_match_discards_retained_scalars_and_tables_but_keeps_host_options() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_network_match_removes_prior_map_tiberium_and_restores_cold_type_ids() {
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;

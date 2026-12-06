@@ -1,9 +1,19 @@
 use super::*;
 use crate::headless_scenario::{HeadlessScenario, battle_session, load_with_launch_and_ini};
 use crate::map::source::test_support::TestDirectory;
+use crate::sim::anim_class::present_effect_anims;
+use crate::sim::campaign_carry_over::restore_campaign_carry_over;
+use crate::sim::campaign_carry_over::save_campaign_carry_over;
 use crate::sim::house_state::HouseOutcomeKind;
+use crate::sim::movement::path_batch::batch_path_searches;
 use crate::sim::scenario_bootstrap::MatchLaunchDescriptor;
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::trigger_runtime::global_variables;
+use crate::sim::world::batch_target_scans;
+use crate::sim::world::control_scope_for_source;
+use crate::sim::world::install_network_timing;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_trigger_variable_for_test;
 use crate::sim::world::{FrameEffects, TickLane, TickResult};
 use crate::skirmish_launch::{
     AiDifficulty, LaunchCountry, LaunchStartPosition, SkirmishLaunchMode, SkirmishLaunchSession,
@@ -223,18 +233,21 @@ AllowsManualAlliances=Yes
         [(0, primary), (1, primary)]
     );
     assert_eq!(
-        sim.control_scope_for_source(0, soviet),
+        control_scope_for_source(&sim.session, &sim.houses, 0, soviet),
         ControlScope::FullControl
     );
     assert_eq!(
-        sim.control_scope_for_source(1, soviet),
+        control_scope_for_source(&sim.session, &sim.houses, 1, soviet),
         ControlScope::UnitsOnly
     );
     assert_eq!(
-        sim.control_scope_for_source(0, yuri),
+        control_scope_for_source(&sim.session, &sim.houses, 0, yuri),
         ControlScope::UnitsOnly
     );
-    assert_eq!(sim.control_scope_for_source(1, yuri), ControlScope::None);
+    assert_eq!(
+        control_scope_for_source(&sim.session, &sim.houses, 1, yuri),
+        ControlScope::None
+    );
     for (id, credits) in balances {
         assert_eq!(sim.houses()[&id].economy().available_money(), credits);
     }
@@ -272,9 +285,10 @@ AllowsManualAlliances=Yes
 
     let sim = scene.sim();
     assert!(
-        sim.entities()
-            .values()
-            .any(|entity| entity.move_sound.countdown() != 0),
+        sim.entities().values().any(|entity| sim
+            .entities()
+            .move_sound(entity.stable_id())
+            .is_some_and(|s| s.countdown() != 0)),
         "snapshot exercises live Foot move-sound state"
     );
     let rules = &scene.runtime.resources.rules;
@@ -347,13 +361,21 @@ impl AuthoredReplay {
         mut options: ReplayStartOptions,
     ) -> Self {
         let sim = &mut scene.runtime.simulation;
-        sim.batch_path_searches();
-        sim.batch_target_scans();
-        sim.present_effect_anims();
+        batch_path_searches(&mut sim.path_batch);
+        batch_target_scans(&mut sim.scan_batch);
+        present_effect_anims(&mut sim.effect_anims);
         sim.separate_turn_streams(true);
         sim.sleep_idle_objects_in_match();
         if let Some(record) = &options.campaign_carry_over {
-            sim.restore_campaign_carry_over(record, &scene.runtime.resources.rules);
+            restore_campaign_carry_over(
+                &sim.interner,
+                &mut sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.houses,
+                &mut sim.trigger_runtime,
+                record,
+                &scene.runtime.resources.rules,
+            );
         }
         sim.hash_state_every(NonZeroU64::MIN);
         let lockstep = sim.session().execution_topology().is_lockstep();
@@ -366,7 +388,7 @@ impl AuthoredReplay {
                     sim.houses()[&owner].is_human().then_some(source)
                 })
                 .collect();
-            sim.install_network_timing(10);
+            install_network_timing(&mut sim.session, 10);
             sim.network_command_queues()
                 .install_timing(0, NonZeroU8::MIN, sources);
         }
@@ -452,6 +474,93 @@ impl AuthoredReplay {
             self.scene.sim().terminal_score_snapshot(),
         );
     }
+}
+
+#[test]
+#[ignore = "retail YR match recorded and reconstructed offline against two installations"]
+fn room_replay_restores_official_prices_and_historical_replays_keep_local_sources() {
+    crate::test_fixture::on_game_stack(|| {
+        use crate::rules::room_inis::{OfficialRuleset, RecordedRoomRules};
+        use crate::util::{base64::base64_encode, sha256::sha256_hex};
+        let (retail, assets) =
+            crate::rules::retail_ini_fixture::retail_assets().expect("retail RA2_DIR");
+        let archive = crate::rules::retail_sources::ShippedInis::new(&assets);
+        let names = [
+            "rulesmd.ini",
+            "artmd.ini",
+            "aimd.ini",
+            "mpbattlemd.ini",
+            "langrule.ini",
+        ];
+        let mut files = Vec::new();
+        let mut roots = Vec::new();
+        for name in names {
+            if name == "langrule.ini" {
+                files.push(serde_json::Value::Null);
+                roots.push(serde_json::Value::Null);
+            } else {
+                let (_, bytes) = archive.shipped(name).unwrap();
+                files.push(serde_json::json!({"name":name,"source_sha256":sha256_hex(bytes),"byte_length":bytes.len()}));
+                roots.push(serde_json::json!({"file":base64_encode(bytes)}));
+            }
+        }
+        let bytes = serde_json::to_vec(&serde_json::json!({"version":1,"names":names,"roots":roots,"includes":{},"mod_rules":false})).unwrap();
+        let official: OfficialRuleset = serde_json::from_value(serde_json::json!({"version":"replay-test","source_sha256":sha256_hex(&bytes),"byte_length":bytes.len(),"files":files})).unwrap();
+        let pack = official.verify_download(&bytes, "MPBattleMD.ini").unwrap();
+        let directory = TestDirectory::new("official-replay-match");
+        let map_name = "PriceTest.MAP";
+        directory.write(map_name, assets.resolve_ref("XMP03T4.MAP").unwrap().bytes);
+        let map_path = directory.path().join(map_name);
+        let map = map_path.to_str().unwrap();
+        let descriptor = MatchLaunchDescriptor::from_resolved(battle_session(
+            map_name,
+            &[(LaunchCountry::Russia, AiDifficulty::Normal)],
+        ))
+        .unwrap();
+        let mut recording = AuthoredReplay::begin(
+            &retail,
+            map,
+            descriptor,
+            ScenarioGameMode::Wol,
+            ReplayStartOptions::default(),
+        );
+        recording.frame(&[]);
+        let historical = recording.roundtrip();
+        assert!(historical.standalone_startup().unwrap().room_inis.is_none());
+        recording.verify(&retail, map, &historical);
+        recording.log.startup.as_mut().unwrap().room_inis =
+            Some(RecordedRoomRules::capture(&pack, "MPBattleMD.ini", Some(&official)).unwrap());
+        let recorded = recording.roundtrip();
+
+        let personal = TestDirectory::new("official-replay-personal");
+        for entry in std::fs::read_dir(&retail).unwrap().flatten() {
+            let path = entry.path();
+            if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("mix"))
+                && path.is_file()
+            {
+                let target = personal.path().join(entry.file_name());
+                std::fs::hard_link(&path, &target)
+                    .or_else(|_| std::fs::copy(&path, &target).map(|_| ()))
+                    .unwrap();
+            }
+        }
+        let mut edited = archive.shipped("rulesmd.ini").unwrap().1.to_vec();
+        let section = edited.windows(6).position(|w| w == b"[HTNK]").unwrap();
+        let at = edited[section..]
+            .windows(8)
+            .position(|w| w == b"Cost=900")
+            .unwrap();
+        edited[section + at + 5] = b'4';
+        personal.write("rulesmd.ini", &edited);
+        assert!(ReplayRunner::verify(personal.path(), &historical, Some(map)).is_err());
+        recording.verify(personal.path(), map, &recorded);
+        assert_eq!(
+            std::fs::read(personal.path().join("rulesmd.ini")).unwrap(),
+            edited
+        );
+    });
 }
 
 fn add_partner(launch: &mut SkirmishLaunchSession) {
@@ -574,7 +683,14 @@ fn authored_stock_cooperative_restores_stage_and_keeps_the_native_no_score_outco
         .unwrap()
         .with_quick_coop_starts();
     let mut previous = Simulation::new();
-    previous.set_trigger_variable_for_test(true, 3, true);
+    set_trigger_variable_for_test(
+        &previous.session,
+        &mut previous.scenario_rng,
+        &mut previous.trigger_runtime,
+        true,
+        3,
+        true,
+    );
     let mut recording = AuthoredReplay::begin(
         &root,
         map_path,
@@ -582,12 +698,16 @@ fn authored_stock_cooperative_restores_stage_and_keeps_the_native_no_score_outco
         ScenarioGameMode::Wol,
         ReplayStartOptions {
             quick_coop_starts: true,
-            campaign_carry_over: Some(previous.save_campaign_carry_over()),
+            campaign_carry_over: Some(save_campaign_carry_over(
+                &previous.session,
+                &previous.houses,
+                &previous.trigger_runtime,
+            )),
             ..Default::default()
         },
     );
     let sim = recording.scene.sim();
-    assert!(sim.global_variables()[3]);
+    assert!(global_variables(&sim.trigger_runtime)[3]);
     assert!(sim.session().has_stock_rule_policy());
     assert!(sim.session().rule_policy().skips_network_score_dialog());
     assert_eq!(

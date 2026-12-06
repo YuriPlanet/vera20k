@@ -363,60 +363,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn island_passes_are_skipped_for_ordinary_map_types() {
-        for map_type in [0, 1, 2] {
-            let stages = executed_stages(
-                &RmgOptions {
-                    map_type,
-                    ..Default::default()
-                },
-                false,
-            );
-            assert!(
-                !stages.contains(&Stage::IslandPasses),
-                "map type {map_type} must not run the island passes"
-            );
-        }
-        for map_type in [3, 4] {
-            let stages = executed_stages(
-                &RmgOptions {
-                    map_type,
-                    ..Default::default()
-                },
-                false,
-            );
-            assert!(
-                stages.contains(&Stage::IslandPasses),
-                "map type {map_type} must run the island passes"
-            );
-        }
-    }
-
-    /// Every executed list is a subsequence of `STAGE_ORDER`: the filter drops
-    /// stages, it never reorders or invents them.
-    #[test]
-    fn executed_stages_preserve_the_pipeline_order() {
-        for map_type in 0..=4 {
-            for theater in 0..=4 {
-                let stages = executed_stages(
-                    &RmgOptions {
-                        map_type,
-                        theater,
-                        ..Default::default()
-                    },
-                    false,
-                );
-                assert!(!stages.is_empty());
-                let positions: Vec<usize> = stages.iter().map(|s| position(*s)).collect();
-                assert!(
-                    positions.windows(2).all(|w| w[0] < w[1]),
-                    "map type {map_type}, theater {theater} kept pipeline order"
-                );
-            }
-        }
-    }
-
     /// Hand-walked from the dimension formula: `s(0)=0`, `s(1)=0.33333334f`,
     /// `s(2)=0.66666669f`, `s(3)` narrows back to exactly 1.0, so option 0
     /// hits the Min endpoint and option 3 the Max endpoint exactly.

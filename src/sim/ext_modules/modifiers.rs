@@ -82,7 +82,7 @@
 //!   store keeps that native word while the property holds (`native_rots`,
 //!   saved), and the engine's later type-rate writes on the body
 //!   (conversion, a Carryall's drop) go through
-//!   [`Simulation::set_body_rot`], which updates it. A rate change during a
+//!   [`set_body_rot`], which updates it. A rate change during a
 //!   turn is native `Set_ROT`: the turn keeps its start and its frame count,
 //!   so it still ends when it would have, and the heading in between is
 //!   resampled at the new rate (it jumps; a rate above the remaining arc
@@ -119,7 +119,17 @@
 //! `ModifierExpire` after expiry, `unmodify`, `RemoveModifiers` or a
 //! same-group replacement. A removed object's modifiers go without events.
 //!
-//! Residuals: houses take no modifiers (`PowerOutage` would have to compose
+//! House modifiers (RFC 0001 0.3.0): `BuildTimeMultiplier` is the one
+//! house property; it takes a house reference and nothing else, every
+//! other property an object. A house modifier's `target` is the house's
+//! reference ([`super::house_ref`]), unique against every creation serial.
+//! Its composed factor goes to the house's `HouseState` (the cache the
+//! production owner reads, `module_build_time_factor`, Q16.16), and a change asks
+//! the factory rate pass for that house again
+//! ([`refresh_module_house_rates`]), as a power change does.
+//! Its events are global, with the house in `house` and no subject.
+//!
+//! Residuals: `PowerOutage` takes no modifiers (it would have to compose
 //! with the power owner's blackout timer, which several owners read);
 //! `CritMultiplier`, `CritExtraChance` and `Unkillable` answer `Unsupported`
 //! in a build without Phobos, whose owners are not compiled there.
@@ -133,8 +143,13 @@ use vera20k_wasm_ext::triggers::{
 use super::{ModuleEvent, ModuleSource};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ExtModules;
 use crate::sim::game_entity::GameEntity;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::power_system::PowerStates;
+use crate::sim::production::ProductionState;
+use crate::sim::trigger_runtime::TriggerRuntime;
 
 /// `ModifierOp` (appendix 8.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -183,6 +198,8 @@ pub enum Stat {
     Rot,
     TintColor,
     TintIntensity,
+    /// A house's build times (0.3.0).
+    BuildTime,
 }
 
 /// `ImmunityFlags` bits (appendix 7.2).
@@ -221,7 +238,7 @@ enum Unit {
 }
 
 impl Stat {
-    const COUNT: usize = 16;
+    const COUNT: usize = 17;
 
     pub(super) fn from_property(name: &str) -> Option<Self> {
         Some(match name {
@@ -241,6 +258,7 @@ impl Stat {
             "ROTMultiplier" => Self::Rot,
             "TintColor" => Self::TintColor,
             "TintIntensity" => Self::TintIntensity,
+            "BuildTimeMultiplier" => Self::BuildTime,
             _ => return None,
         })
     }
@@ -268,7 +286,13 @@ impl Stat {
             Self::Rot => "ROTMultiplier",
             Self::TintColor => "TintColor",
             Self::TintIntensity => "TintIntensity",
+            Self::BuildTime => "BuildTimeMultiplier",
         }
+    }
+
+    /// Whether the property belongs to a house, not an object.
+    pub(super) const fn on_house(self) -> bool {
+        matches!(self, Self::BuildTime)
     }
 
     /// Whether an owner reads this property in this build: crits and
@@ -294,7 +318,8 @@ impl Stat {
             | Self::Rof
             | Self::RangeMultiplier
             | Self::CritMultiplier
-            | Self::Rot => Unit::Factor,
+            | Self::Rot
+            | Self::BuildTime => Unit::Factor,
             Self::CritExtraChance | Self::TintIntensity => Unit::Fixed,
             Self::RangeExtra => Unit::Leptons,
             Self::Unkillable | Self::Cloakable | Self::ForceDecloak | Self::DisableWeapons => {
@@ -353,7 +378,7 @@ impl Stat {
             Self::Speed => entity.phobos_speed_multiplier(),
             Self::Rof => entity.phobos_rof_multiplier(),
             // Phobos has no turn-rate effect.
-            Self::RangeMultiplier | Self::CritMultiplier | Self::Rot => 1.0,
+            Self::RangeMultiplier | Self::CritMultiplier | Self::Rot | Self::BuildTime => 1.0,
             Self::RangeExtra | Self::CritExtraChance | Self::DisableWeapons => 0.0,
             // Phobos' tints compose with the module tint where the draw
             // folds them (`lighting::custom_tint`), not here.
@@ -376,7 +401,7 @@ pub const MAX_MODIFIERS_PER_ORIGIN: usize = 4096;
 /// One modifier.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Modifier {
-    /// The modified object's creation serial.
+    /// The modified object's creation serial, or a house's reference.
     pub target: u64,
     pub stat: Stat,
     pub op: ModifierOp,
@@ -595,11 +620,13 @@ impl GameEntity {
             (Immunity::MindControl, mind_control),
             (
                 Immunity::Radiation,
-                object.immune_to_radiation || rank.is_some_and(|abilities| abilities.rad_immune(xp)),
+                object.immune_to_radiation
+                    || rank.is_some_and(|abilities| abilities.rad_immune(xp)),
             ),
             (
                 Immunity::Poison,
-                object.immune_to_poison || rank.is_some_and(|abilities| abilities.poison_immune(xp)),
+                object.immune_to_poison
+                    || rank.is_some_and(|abilities| abilities.poison_immune(xp)),
             ),
             (
                 Immunity::Psychic,
@@ -618,7 +645,10 @@ impl GameEntity {
             (
                 Immunity::Berserk,
                 if ares {
-                    object.techno_combat().combat().immune_to_berserk(mind_control)
+                    object
+                        .techno_combat()
+                        .combat()
+                        .immune_to_berserk(mind_control)
                 } else {
                     mind_control
                 },
@@ -734,6 +764,7 @@ impl ModifierStore {
     pub(super) fn remove_group(
         &mut self,
         entities: &mut EntityStore,
+        houses: &mut Houses,
         target: u64,
         origin: ModuleSource,
         group: i32,
@@ -746,7 +777,7 @@ impl ModifierStore {
                 && stat.is_none_or(|stat| m.stat == stat))
         });
         if !removed.is_empty() {
-            self.refresh(entities, target);
+            self.refresh(entities, houses, target);
         }
         removed
     }
@@ -757,6 +788,7 @@ impl ModifierStore {
     pub(super) fn insert(
         &mut self,
         entities: &mut EntityStore,
+        houses: &mut Houses,
         handle: u64,
         modifier: Modifier,
     ) -> Option<Removed> {
@@ -774,25 +806,35 @@ impl ModifierStore {
         }
         let replaced = self.take(|m| !replaces(m));
         self.modifiers.insert(handle, modifier);
-        self.refresh(entities, target);
+        self.refresh(entities, houses, target);
         Some(replaced)
     }
 
     /// Removes one modifier; `None` when none has that handle.
-    pub(super) fn remove(&mut self, entities: &mut EntityStore, handle: u64) -> Option<Modifier> {
+    pub(super) fn remove(
+        &mut self,
+        entities: &mut EntityStore,
+        houses: &mut Houses,
+        handle: u64,
+    ) -> Option<Modifier> {
         let removed = self.modifiers.remove(&handle)?;
-        self.refresh(entities, removed.target);
+        self.refresh(entities, houses, removed.target);
         Some(removed)
     }
 
     /// Removes the modifiers whose time is up at `frame`, in handle order.
-    pub(super) fn expire(&mut self, entities: &mut EntityStore, frame: u32) -> Removed {
+    pub(super) fn expire(
+        &mut self,
+        entities: &mut EntityStore,
+        houses: &mut Houses,
+        frame: u32,
+    ) -> Removed {
         let removed = self.take(|m| m.expires.is_none_or(|at| at > frame));
         let mut touched: Vec<u64> = removed.iter().map(|(_, m)| m.target).collect();
         touched.sort_unstable();
         touched.dedup();
         for target in touched {
-            self.refresh(entities, target);
+            self.refresh(entities, houses, target);
         }
         removed
     }
@@ -805,18 +847,22 @@ impl ModifierStore {
 
     /// Rebuilds every object's cache, after a load. The body rates it
     /// writes are the saved ones: the saved native word scaled again.
-    pub(super) fn refresh_all(&mut self, entities: &mut EntityStore) {
+    pub(super) fn refresh_all(&mut self, entities: &mut EntityStore, houses: &mut Houses) {
         let mut targets: Vec<u64> = self.modifiers.values().map(|m| m.target).collect();
         targets.sort_unstable();
         targets.dedup();
         for target in targets {
-            self.refresh(entities, target);
+            self.refresh(entities, houses, target);
         }
     }
 
     /// Recomputes `target`'s cache from its modifiers, then its body rate
     /// ([`Self::apply_rot`]).
-    fn refresh(&mut self, entities: &mut EntityStore, target: u64) {
+    fn refresh(&mut self, entities: &mut EntityStore, houses: &mut Houses, target: u64) {
+        if let Some(house) = house_target(target) {
+            self.refresh_house(houses, house, target);
+            return;
+        }
         let Some(entity) = entities.get_mut(target) else {
             return;
         };
@@ -848,6 +894,56 @@ impl ModifierStore {
             })
         });
         self.apply_rot(entity, target, rot_held);
+    }
+
+    /// Recomposes house `index`'s `BuildTimeMultiplier` (target `target`)
+    /// into its `HouseState`, in Q16.16 integers as the composition rule
+    /// reads (RFC 6c): 1 + the additions, times each multiplier in handle
+    /// order (truncated), or the latest override; clamped to 0..32768.
+    /// `None` once no modifier touches it.
+    fn refresh_house(&mut self, houses: &mut Houses, index: usize, target: u64) {
+        const ONE: i64 = 1 << 16;
+        let mut touched = false;
+        let mut added = 0i64;
+        let mut multipliers = Vec::new();
+        let mut replace = None;
+        for modifier in self.modifiers.values().filter(|m| m.target == target) {
+            touched = true;
+            match modifier.op {
+                ModifierOp::Add => added = added.saturating_add(modifier.value),
+                ModifierOp::Multiply => multipliers.push(modifier.value),
+                ModifierOp::Override => replace = Some(modifier.value),
+            }
+        }
+        let factor = touched.then(|| {
+            replace
+                .unwrap_or_else(|| {
+                    multipliers
+                        .iter()
+                        .fold(ONE.saturating_add(added), |value, m| {
+                            (i128::from(value) * i128::from(*m) >> 16)
+                                .clamp(0, i128::from(32768 * ONE))
+                                as i64
+                        })
+                })
+                .clamp(0, 32768 * ONE)
+        });
+        let Some(owner) = houses.order().get(index).copied() else {
+            return;
+        };
+        if let Some(house) = houses.get_mut(&owner) {
+            house.set_module_build_time(factor);
+        }
+    }
+
+    /// The composed module `BuildTimeMultiplier` of house `index`, raw
+    /// `fixed`: 1.0 without a modifier.
+    pub(super) fn house_build_time(houses: &Houses, index: usize) -> i64 {
+        houses
+            .order()
+            .get(index)
+            .and_then(|owner| houses.get(owner))
+            .map_or(1 << 16, |house| house.module_build_time_factor())
     }
 
     /// The `ROTMultiplier` write after `target`'s terms changed: while the
@@ -887,6 +983,12 @@ impl ModifierStore {
     }
 }
 
+/// The house array index a modifier target names, `None` for an object.
+fn house_target(target: u64) -> Option<usize> {
+    let reference = i64::try_from(target).ok()?;
+    (reference & super::HOUSE_REF_BIT != 0).then(|| (reference & !super::HOUSE_REF_BIT) as usize)
+}
+
 /// Every [`Stat`], in discriminant order.
 const ALL_STATS: [Stat; Stat::COUNT] = [
     Stat::Firepower,
@@ -905,6 +1007,7 @@ const ALL_STATS: [Stat; Stat::COUNT] = [
     Stat::Rot,
     Stat::TintColor,
     Stat::TintIntensity,
+    Stat::BuildTime,
 ];
 
 impl Modifier {
@@ -927,75 +1030,140 @@ impl Modifier {
 
     /// Its event record on the target object: `modifier` the handle,
     /// `value` the property, `other` the source.
+    /// A house modifier's record is global, with the house in `house`.
     fn event(&self, kind: i32, handle: u64) -> ModuleEvent {
+        let house = house_target(self.target);
         ModuleEvent {
             modifier: handle,
             other: u64::try_from(self.source).unwrap_or(0),
             value: vera20k_wasm_ext::property_id(self.stat.property()).map_or(-1, i64::from),
-            ..ModuleEvent::new(kind, self.target)
+            house: house.and_then(|index| u32::try_from(index).ok()),
+            ..ModuleEvent::new(kind, if house.is_some() { 0 } else { self.target })
         }
     }
 }
 
-impl Simulation {
-    /// The engine's type-rate write on an object's body facing after
-    /// construction (`Set_ROT @ 0x004C9680` with a type's `ROT=`): Ares'
-    /// type conversion and a Carryall's drop. A module `ROTMultiplier` on
-    /// the object scales the new native rate; without one this is
-    /// `set_rot` itself. The class constructor's write
-    /// ([`GameEntity::set_body_facing_rot`]) needs no module: a new object
-    /// holds no modifier.
-    pub(crate) fn set_body_rot(&mut self, id: u64, rot: i32) {
-        self.ext_modules
-            .modifiers
-            .set_body_rot(&mut self.substrate.entities, id, rot);
-    }
+/// The engine's type-rate write on an object's body facing after
+/// construction (`Set_ROT @ 0x004C9680` with a type's `ROT=`): Ares'
+/// type conversion and a Carryall's drop. A module `ROTMultiplier` on
+/// the object scales the new native rate; without one this is
+/// `set_rot` itself. The class constructor's write
+/// ([`GameEntity::set_body_facing_rot`]) needs no module: a new object
+/// holds no modifier.
+pub(crate) fn set_body_rot(
+    entities: &mut EntityStore,
+    ext_modules: &mut ExtModules,
+    id: u64,
+    rot: i32,
+) {
+    ext_modules.modifiers.set_body_rot(&mut *entities, id, rot);
+}
 
+/// `HouseClass::RecalcFactoryRates @ 0x004CA6E0` for house `index`
+/// after its module `BuildTimeMultiplier` changed, as the power pass
+/// calls it after a power change: every build of the house takes its
+/// new rate at once, the running step keeps its armed timer.
+pub(super) fn refresh_module_house_rates(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &mut ProductionState,
+    houses: &Houses,
+    power_states: &PowerStates,
+    rules: &RuleSet,
+    index: usize,
+) {
+    let Some(owner) = houses.order().get(index).copied() else {
+        return;
+    };
+    crate::sim::production::refresh_factory_rates_for_house(
+        entities,
+        interner,
+        &mut *production,
+        houses,
+        power_states,
+        rules,
+        owner,
+    );
+}
+
+/// [`refresh_module_house_rates`] for each house a removed
+/// modifier in `removed` was on.
+pub(super) fn refresh_rates_after_removal(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &mut ProductionState,
+    houses_owner: &Houses,
+    power_states: &PowerStates,
+    rules: &RuleSet,
+    removed: &[(u64, Modifier)],
+) {
+    let mut houses: Vec<usize> = removed
+        .iter()
+        .filter_map(|(_, m)| house_target(m.target))
+        .collect();
+    houses.sort_unstable();
+    houses.dedup();
+    for house in houses {
+        refresh_module_house_rates(
+            entities,
+            interner,
+            production,
+            houses_owner,
+            power_states,
+            rules,
+            house,
+        );
+    }
+}
+
+impl ModuleEvent {
     /// `ModifierExpire` for each modifier in `removed`, in handle order.
-    pub(super) fn raise_modifiers_expired(
-        &mut self,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-        removed: &[(u64, Modifier)],
-    ) {
-        if !self.trigger_runtime.module_listens(EVENT_MODIFIER_EXPIRE) {
-            return;
-        }
-        for (handle, modifier) in removed {
-            let event = modifier.event(EVENT_MODIFIER_EXPIRE, *handle);
-            self.raise_module_event(rules, frame_effects, event);
-        }
+    /// Whoever took them out of the store raises each
+    /// (`Simulation::raise_module_event`): the module phase's expiry,
+    /// `modify`'s same-group replacement, `unmodify` and `RemoveModifiers`.
+    #[must_use = "raise each (Simulation::raise_module_event)"]
+    pub(super) fn modifiers_expired<'a>(
+        removed: &'a [(u64, Modifier)],
+    ) -> impl Iterator<Item = Self> + use<'a> {
+        removed
+            .iter()
+            .map(|(handle, modifier)| modifier.event(EVENT_MODIFIER_EXPIRE, *handle))
     }
 
-    /// `ModifierStart` for the modifier just added as `handle`, then
-    /// `ModifierStacks` when its group on the target grew from `before`.
-    pub(super) fn raise_modifier_started(
-        &mut self,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
+    /// `ModifierStart` for the modifier just added as `handle`, with that
+    /// modifier as the store holds it then; `None` once it is gone.
+    /// `modify` raises it after the `ModifierExpire` of the modifiers it
+    /// replaced (`Simulation::raise_module_event`), then
+    /// [`Self::modifier_stacks`] for the same modifier.
+    #[must_use = "raise it (Simulation::raise_module_event)"]
+    pub(super) fn modifier_started(
+        modifiers: &ModifierStore,
+        handle: u64,
+    ) -> Option<(Modifier, Self)> {
+        let modifier = modifiers.get(handle).cloned()?;
+        let event = modifier.event(EVENT_MODIFIER_START, handle);
+        Some((modifier, event))
+    }
+
+    /// `ModifierStacks` for `modifier`, added as `handle`, when its group on
+    /// the target grew from `before`, counted after its `ModifierStart`
+    /// raise (whose triggers may change the group); `None` without a
+    /// listener. `modify` raises it (`Simulation::raise_module_event`).
+    #[must_use = "raise it (Simulation::raise_module_event)"]
+    pub(super) fn modifier_stacks(
+        trigger_runtime: &TriggerRuntime,
+        modifiers: &ModifierStore,
+        modifier: &Modifier,
         handle: u64,
         before: usize,
-    ) {
-        let Some(modifier) = self.ext_modules.modifiers.get(handle).cloned() else {
-            return;
-        };
-        if self.trigger_runtime.module_listens(EVENT_MODIFIER_START) {
-            let event = modifier.event(EVENT_MODIFIER_START, handle);
-            self.raise_module_event(rules, frame_effects, event);
+    ) -> Option<Self> {
+        if modifier.group == 0 || !trigger_runtime.module_listens(EVENT_MODIFIER_STACKS) {
+            return None;
         }
-        if modifier.group == 0 || !self.trigger_runtime.module_listens(EVENT_MODIFIER_STACKS) {
-            return;
-        }
-        let count = self
-            .ext_modules
-            .modifiers
-            .group_count(modifier.target, modifier.group);
-        if count > before {
-            let event = ModuleEvent {
-                value: count as i64,
-                ..modifier.event(EVENT_MODIFIER_STACKS, handle)
-            };
-            self.raise_module_event(rules, frame_effects, event);
-        }
+        let count = modifiers.group_count(modifier.target, modifier.group);
+        (count > before).then(|| Self {
+            value: count as i64,
+            ..modifier.event(EVENT_MODIFIER_STACKS, handle)
+        })
     }
 }

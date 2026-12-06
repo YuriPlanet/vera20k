@@ -51,7 +51,7 @@ pub fn install_desktop_map(maps_dir: &Path) -> io::Result<()> {
             let cwd = std::env::current_dir().ok()?;
             cwd.join("src/map/mod.rs")
                 .is_file()
-                .then(|| cwd.join("maps"))
+                .then(|| cwd.join("data/Maps"))
         });
         let Some(source_dir) = source_dir else {
             return Ok(());
@@ -65,7 +65,7 @@ pub fn install_desktop_map(maps_dir: &Path) -> io::Result<()> {
 }
 
 #[cfg(target_os = "horizon")]
-static PACKAGED_MAP: &[u8] = include_bytes!("../../maps/Arctic_Circle_16_Ice_Passages.map");
+static PACKAGED_MAP: &[u8] = include_bytes!("../../data/Maps/Arctic_Circle_16_Ice_Passages.map");
 
 #[cfg(all(test, tests_map))]
 mod tests {

@@ -97,7 +97,7 @@ fn retail_mirage_catalog_loads_without_placed_terrain() {
             assert_eq!([entry.offset_x, entry.offset_y], [offset.0, offset.1]);
         }
     }
-    gpu.queue.submit(std::iter::empty());
+    let _ = gpu.queue.submit(std::iter::empty());
     gpu.device
         .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();

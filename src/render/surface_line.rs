@@ -392,15 +392,6 @@ impl SurfaceStroke {
         self.word as u16
     }
 
-    /// The same stroke storing `word`.
-    #[cfg(test)]
-    pub(crate) fn with_word(self, word: u16) -> Self {
-        Self {
-            word: u32::from(word),
-            ..self
-        }
-    }
-
     pub(crate) fn gate(&self) -> StoreGate {
         match (self.style >> STROKE_GATE_SHIFT) & 3 {
             1 => StoreGate::ANonzero,
@@ -490,6 +481,26 @@ pub(crate) fn solid_line(mut from: [i32; 2], mut to: [i32; 2], mut emit: impl Fn
     });
     if let Some(rect) = span {
         emit(rect);
+    }
+}
+
+/// XSurface7BAB90 walks a clipped line for a pixel callback (radar event
+/// erasure). It visits both endpoints, including for a zero-length edge.
+pub(crate) fn visit_line_inclusive(
+    mut a: [i32; 2],
+    mut b: [i32; 2],
+    clip: [i32; 4],
+    mut visit: impl FnMut([i32; 2]),
+) {
+    if clip[2] <= 0 || clip[3] <= 0 || !clip_line(&mut a, &mut b, clip) {
+        return;
+    }
+    if a[0] > b[0] {
+        std::mem::swap(&mut a, &mut b);
+    }
+    walk_line(a, b, &mut visit);
+    if a[0] != b[0] && a[1] != b[1] {
+        visit(b);
     }
 }
 

@@ -6,18 +6,15 @@ use super::build::{
     merge_tmp_metadata, ordinary_variant_selection_enabled,
 };
 use super::cliffs::DestroyableCliffFamily;
-use super::tubes::{
-    AUTO_TUBE_DIRECTIONS, auto_tube_direction_for_tile, build_auto_low_bridge_tubes,
-};
+use super::tubes::{AUTO_TUBE_DIRECTIONS, build_auto_low_bridge_tubes};
 use super::*;
 use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
 use crate::assets::mix_hash::mix_hash;
 use crate::assets::tmp_file::TmpTile;
-use crate::map::overlay::{OverlayDataPack, TerrainObject};
+use crate::map::overlay::TerrainObject;
 use crate::map::tube_facts::TubeSource;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
-use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::TerrainRules;
 use crate::sim::rng::SimRng;
 use crate::util::save_codec;
@@ -100,17 +97,6 @@ fn gsi_04_04_asset_manager_with_loose_tmp(
     )
     .expect("construct synthetic retail archive stack");
     (directory, manager)
-}
-
-fn gsi_04_04_sparse_tmp_bytes() -> Vec<u8> {
-    let mut data = Vec::new();
-    data.extend_from_slice(&2u32.to_le_bytes());
-    data.extend_from_slice(&1u32.to_le_bytes());
-    data.extend_from_slice(&88u32.to_le_bytes());
-    data.extend_from_slice(&45u32.to_le_bytes());
-    data.extend_from_slice(&0u32.to_le_bytes());
-    data.extend_from_slice(&0u32.to_le_bytes());
-    data
 }
 
 fn gsi_04_02_last_tiles_tmp_bytes(
@@ -357,28 +343,6 @@ fn clear_and_road_rules() -> TerrainRules {
     TerrainRules::from_ini(&IniFile::from_str(
         "[Clear]\nBuildable=yes\n[Road]\nBuildable=yes\n",
     ))
-}
-
-/// Loose 1x1 TMPs reading Clear (byte 0) and Road (byte 11) land, for the
-/// `clear` and `road` tilesets these CliffBack fixtures register.
-fn clear_and_road_tmp_assets(theater: &TheaterData) -> (Gsi0404AssetDirectory, AssetManager) {
-    let tmps: Vec<(String, Vec<u8>)> = (0..theater.lookup.len() as u16)
-        .map(|tile| {
-            let filename = theater
-                .lookup
-                .filename_for_variant(tile, 0)
-                .expect("registered tile filename")
-                .to_string();
-            let land_byte = if filename.starts_with("road") { 11 } else { 0 };
-            let tmp = gsi_04_02_last_tiles_tmp_bytes(land_byte, [1, 2, 3], [4, 5, 6]);
-            (filename, tmp)
-        })
-        .collect();
-    let files: Vec<(&str, &[u8])> = tmps
-        .iter()
-        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
-        .collect();
-    gsi_04_02_asset_manager_with_loose_tmps(&files)
 }
 
 fn anim_cell(rx: u16, ry: u16, tile_index: i32, sub_tile: u8, z: u8) -> MapCell {

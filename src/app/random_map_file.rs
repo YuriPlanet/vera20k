@@ -1,5 +1,5 @@
 //! VERA extension: a random map's file made without the game's menus, for a
-//! launcher's random-map room (docs/spawn.md, "Random maps"). The room
+//! launcher's random-map room (docs/en/spawn.md, "Random maps"). The room
 //! carries only the share code and the file's SHA-256, and every player makes
 //! the file from the code, so it must come out byte for byte the same on
 //! every machine: desktop `vera20k --generate-map` and the browser's
@@ -27,7 +27,7 @@ const SEED_KEY: &str = "Seed";
 /// otherwise carry megabytes of preview.
 const MAX_PREVIEW_WIDTH: u32 = 512;
 
-/// The JSON a generation reports (docs/spawn.md, "Random maps").
+/// The JSON a generation reports (docs/en/spawn.md, "Random maps").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct RandomMapReport {
     /// The options' share code as this build writes it (with its version).
@@ -242,7 +242,7 @@ pub(crate) fn run_desktop(
     let mut config = crate::util::config::GameConfig::load()?;
     // RA2 Mode's theaters, as the game the launcher starts plays them.
     config.use_ra2_mode(
-        crate::app::spawn_probe::existing_profile(config.paths.settings_dir()).ra2_mode,
+        crate::app::spawn_probe::existing_profile(config.paths.settings_dir()).ra2_mode(),
     );
     let map = generate_from_game(
         &config,
@@ -367,6 +367,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn selected_mode_rules_reach_generation_and_its_random_map_gate() {
         let Some((retail, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;

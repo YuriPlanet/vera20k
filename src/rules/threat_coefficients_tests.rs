@@ -28,6 +28,7 @@ fn take_state(processed: ProcessedRulesLayers) -> NativeRulesRegistryState {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn zero_type_weights_wait_for_an_admitted_section_after_restoring_rules() {
     let Some((mut root, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
         return;

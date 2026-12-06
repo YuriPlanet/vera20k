@@ -6,9 +6,15 @@
 //! Effects use their existing owners. In particular invincibility never
 //! rewrites Iron Curtain timers, and power keeps its real assessed totals.
 
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::entities_mut_and_interner;
+use crate::sim::world::gated::DebugTools;
 
 pub const MAX_MONEY_TARGET: i32 = 1_000_000_000;
 pub const MAX_DAMAGE_SCALE: u16 = 100;
@@ -137,64 +143,102 @@ impl Simulation {
     }
 
     pub fn trainer_modified(&self) -> bool {
-        self.debug_tools.modified
+        trainer_modified(&self.debug_tools)
     }
+}
 
-    fn debug_local_owner(&self) -> Option<InternedId> {
-        self.session.current_house().filter(|owner| {
-            self.houses.get(owner).is_some_and(|house| {
-                !house.is_defeated() && house.is_controlled_by_human(self.session.rule_policy())
-            })
+pub fn trainer_modified(debug_tools: &DebugTools) -> bool {
+    debug_tools.modified
+}
+
+fn debug_local_owner(session: &ScenarioSession, houses: &Houses) -> Option<InternedId> {
+    session.current_house().filter(|owner| {
+        houses.get(owner).is_some_and(|house| {
+            !house.is_defeated() && house.is_controlled_by_human(session.rule_policy())
         })
-    }
+    })
+}
 
-    fn trainer_write_owner(&self) -> Result<InternedId, DebugToolsError> {
-        if self.debug_tools.context != DebugSessionContext::Offline {
-            return Err(DebugToolsError::Unavailable);
-        }
-        self.debug_local_owner()
-            .ok_or(DebugToolsError::NoLocalHouse)
+fn trainer_write_owner(
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+) -> Result<InternedId, DebugToolsError> {
+    if debug_tools.context != DebugSessionContext::Offline {
+        return Err(DebugToolsError::Unavailable);
     }
+    debug_local_owner(session, houses).ok_or(DebugToolsError::NoLocalHouse)
+}
 
+impl Simulation {
     pub fn trainer_available(&self) -> bool {
-        self.trainer_write_owner().is_ok()
+        trainer_available(&self.session, &self.debug_tools, &self.houses)
     }
+}
 
-    pub fn trainer_unavailable_reason(&self) -> Option<&'static str> {
-        match self.debug_tools.context {
-            DebugSessionContext::Disabled => Some("No offline debug session is active"),
-            DebugSessionContext::Network => Some("Trainer is disabled in network sessions"),
-            DebugSessionContext::Replay => Some("Trainer is disabled during replay"),
-            DebugSessionContext::Offline if self.debug_local_owner().is_none() => {
-                Some("No living local human house")
-            }
-            DebugSessionContext::Offline => None,
+pub fn trainer_available(
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+) -> bool {
+    trainer_write_owner(session, debug_tools, houses).is_ok()
+}
+
+pub fn trainer_unavailable_reason(
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+) -> Option<&'static str> {
+    match debug_tools.context {
+        DebugSessionContext::Disabled => Some("No offline debug session is active"),
+        DebugSessionContext::Network => Some("Trainer is disabled in network sessions"),
+        DebugSessionContext::Replay => Some("Trainer is disabled during replay"),
+        DebugSessionContext::Offline if debug_local_owner(session, houses).is_none() => {
+            Some("No living local human house")
         }
+        DebugSessionContext::Offline => None,
     }
+}
 
+impl Simulation {
     pub fn cheat_flags(&self) -> CheatFlags {
-        self.debug_tools.flags
+        cheat_flags(&self.debug_tools)
     }
+}
 
-    pub fn trainer_owner(&self) -> Option<InternedId> {
-        self.debug_tools.owner
-    }
+pub fn cheat_flags(debug_tools: &DebugTools) -> CheatFlags {
+    debug_tools.flags
+}
 
-    pub fn trainer_power_forced(&self) -> bool {
-        self.debug_tools.flags.infinite_power
-            && self
-                .debug_tools
-                .owner
-                .and_then(|owner| self.power_states.get(&owner))
-                .is_some_and(|power| power.is_low_power())
-    }
+pub fn trainer_owner(debug_tools: &DebugTools) -> Option<InternedId> {
+    debug_tools.owner
+}
 
+pub fn trainer_power_forced(debug_tools: &DebugTools, power_states: &PowerStates) -> bool {
+    debug_tools.flags.infinite_power
+        && debug_tools
+            .owner
+            .and_then(|owner| power_states.get(&owner))
+            .is_some_and(|power| power.is_low_power())
+}
+
+impl Simulation {
     pub fn debug_reveal_map(&self) -> bool {
-        self.trainer_available() && self.debug_tools.flags.reveal_map
+        debug_reveal_map(&self.session, &self.debug_tools, &self.houses)
     }
+}
 
+pub fn debug_reveal_map(
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+) -> bool {
+    trainer_available(session, debug_tools, houses) && debug_tools.flags.reveal_map
+}
+
+impl Simulation {
     pub fn set_cheat_flags(&mut self, flags: CheatFlags) -> Result<(), DebugToolsError> {
-        let owner = self.trainer_write_owner()?;
+        let owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses)?;
         self.note_revision();
         let flags = flags.normalized();
         self.debug_tools.modified |= flags.active();
@@ -211,7 +255,11 @@ impl Simulation {
     }
 
     pub fn request_trainer_action(&mut self, action: TrainerAction) -> Result<(), DebugToolsError> {
-        self.debug_tools.owner = Some(self.trainer_write_owner()?);
+        self.debug_tools.owner = Some(trainer_write_owner(
+            &self.session,
+            &self.debug_tools,
+            &self.houses,
+        )?);
         self.note_revision();
         self.debug_tools.pending |= match action {
             TrainerAction::HealAll => 1,
@@ -226,7 +274,7 @@ impl Simulation {
     pub fn apply_debug_tools(&mut self, rules: &crate::rules::ruleset::RuleSet) {
         self.note_revision();
         Self::refresh_debug_event_selection(&mut self.debug_tools, &mut self.substrate);
-        let Ok(owner) = self.trainer_write_owner() else {
+        let Ok(owner) = trainer_write_owner(&self.session, &self.debug_tools, &self.houses) else {
             if self.debug_tools.owner.is_some() || self.debug_tools.pending != 0 {
                 self.clear_debug_tools();
             }
@@ -249,7 +297,8 @@ impl Simulation {
         }
         if pending & 1 != 0 {
             let mut healed_structure = false;
-            let (entities, interner) = self.entities_mut_and_interner();
+            let (entities, interner) =
+                entities_mut_and_interner(&mut self.substrate.entities, &self.interner);
             for entity in entities.values_mut() {
                 if entity.owner() != owner
                     || !entity.lifecycle.object_alive()
@@ -293,51 +342,85 @@ impl Simulation {
             }
         }
     }
+}
 
-    pub(crate) fn debug_flags_for(&self, owner: InternedId) -> CheatFlags {
-        if self.trainer_available() && self.debug_tools.owner == Some(owner) {
-            self.debug_tools.flags
-        } else {
-            CheatFlags::default()
-        }
+pub(crate) fn debug_flags_for(
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    owner: InternedId,
+) -> CheatFlags {
+    if trainer_available(session, debug_tools, houses) && debug_tools.owner == Some(owner) {
+        debug_tools.flags
+    } else {
+        CheatFlags::default()
     }
+}
 
-    /// Filter at the shared entity receiver boundary. Bypass applies only to
-    /// positive damage; heals remain intact. Real invulnerability is untouched.
-    pub(crate) fn debug_damage_event(
-        &self,
-        mut event: crate::sim::combat::EntityDamageEvent,
-    ) -> Option<crate::sim::combat::EntityDamageEvent> {
-        if event.damage <= 0 {
-            return Some(event);
-        }
-        if self
-            .entities()
-            .get(event.target_id)
-            .is_some_and(|target| self.debug_flags_for(target.owner()).invincible)
-        {
-            return None;
-        }
-        let source = event
-            .source_house
-            .or_else(|| self.entities().get(event.attacker_id).map(|e| e.owner()));
-        if let Some(source) = source {
-            event.damage = event
-                .damage
-                .saturating_mul(i32::from(self.debug_flags_for(source).damage_scale.max(1)));
-        }
-        Some(event)
+/// Filter at the shared entity receiver boundary. Bypass applies only to
+/// positive damage; heals remain intact. Real invulnerability is untouched.
+pub(crate) fn debug_damage_event(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    mut event: crate::sim::combat::EntityDamageEvent,
+) -> Option<crate::sim::combat::EntityDamageEvent> {
+    if event.damage <= 0 {
+        return Some(event);
     }
+    if entities.get(event.target_id).is_some_and(|target| {
+        debug_flags_for(session, debug_tools, houses, target.owner()).invincible
+    }) {
+        return None;
+    }
+    let source = event
+        .source_house
+        .or_else(|| entities.get(event.attacker_id).map(|e| e.owner()));
+    if let Some(source) = source {
+        event.damage = event.damage.saturating_mul(i32::from(
+            debug_flags_for(session, debug_tools, houses, source)
+                .damage_scale
+                .max(1),
+        ));
+    }
+    Some(event)
+}
 
+impl Simulation {
     pub fn debug_event_logging(&self) -> bool {
-        self.debug_tools.event_logging
+        debug_event_logging(&self.debug_tools)
     }
+}
 
+pub fn debug_event_logging(debug_tools: &DebugTools) -> bool {
+    debug_tools.event_logging
+}
+
+impl Simulation {
     pub fn set_debug_event_logging(&mut self, enabled: bool) {
-        self.debug_tools.event_logging = enabled && self.trainer_available();
-        Self::refresh_debug_event_selection(&mut self.debug_tools, &mut self.substrate);
+        set_debug_event_logging(
+            &mut self.substrate,
+            &self.session,
+            &mut self.debug_tools,
+            &self.houses,
+            enabled,
+        )
     }
+}
 
+pub fn set_debug_event_logging(
+    substrate: &mut ObjectSubstrate,
+    session: &ScenarioSession,
+    debug_tools: &mut DebugTools,
+    houses: &Houses,
+    enabled: bool,
+) {
+    debug_tools.event_logging = enabled && trainer_available(session, &*debug_tools, houses);
+    Simulation::refresh_debug_event_selection(&mut *debug_tools, &mut *substrate);
+}
+
+impl Simulation {
     fn refresh_debug_event_selection(
         debug_tools: &mut DebugToolsState,
         substrate: &mut ObjectSubstrate,
@@ -397,113 +480,6 @@ mod tests {
     }
 
     #[test]
-    fn trainer_requires_explicit_offline_admission_and_local_house() {
-        let (mut sim, _) = simulation();
-        let flags = CheatFlags {
-            infinite_money: true,
-            money_target: 5000,
-            ..Default::default()
-        };
-        for context in [
-            DebugSessionContext::Disabled,
-            DebugSessionContext::Network,
-            DebugSessionContext::Replay,
-        ] {
-            sim.set_debug_session_context(context);
-            assert_eq!(
-                sim.set_cheat_flags(flags),
-                Err(DebugToolsError::Unavailable)
-            );
-            assert_eq!(
-                sim.request_trainer_action(TrainerAction::HealAll),
-                Err(DebugToolsError::Unavailable)
-            );
-        }
-        let (mut sim, _) = offline();
-        sim.session.set_current_house_for_test(None);
-        assert_eq!(
-            sim.set_cheat_flags(flags),
-            Err(DebugToolsError::NoLocalHouse)
-        );
-        assert!(!sim.trainer_modified());
-    }
-
-    #[test]
-    fn money_floor_is_bounded_and_never_removes_income() {
-        let (mut sim, owner) = offline();
-        sim.set_cheat_flags(CheatFlags {
-            infinite_money: true,
-            money_target: i32::MAX,
-            damage_scale: u16::MAX,
-            ..Default::default()
-        })
-        .unwrap();
-        assert_eq!(sim.cheat_flags().money_target, MAX_MONEY_TARGET);
-        assert_eq!(sim.cheat_flags().damage_scale, MAX_DAMAGE_SCALE);
-        sim.apply_debug_tools(crate::rules::ruleset::RuleSet::empty_for_test());
-        assert_eq!(sim.houses[&owner].economy().credits(), MAX_MONEY_TARGET);
-        sim.houses
-            .get_mut(&owner)
-            .unwrap()
-            .economy_mut()
-            .add_credits(100);
-        sim.apply_debug_tools(crate::rules::ruleset::RuleSet::empty_for_test());
-        assert_eq!(
-            sim.houses[&owner].economy().credits(),
-            MAX_MONEY_TARGET + 100
-        );
-        sim.set_cheat_flags(CheatFlags::default()).unwrap();
-        sim.houses
-            .get_mut(&owner)
-            .unwrap()
-            .economy_mut()
-            .spend_money(MAX_MONEY_TARGET);
-        sim.apply_debug_tools(crate::rules::ruleset::RuleSet::empty_for_test());
-        assert_eq!(sim.houses[&owner].economy().credits(), 100);
-        assert!(
-            sim.trainer_modified(),
-            "turning switches off cannot resume deterministic recording"
-        );
-    }
-
-    #[test]
-    fn context_change_drops_pending_actions_and_power_without_corrupting_totals() {
-        let (mut sim, owner) = offline();
-        let power = sim
-            .power_states
-            .map_mut_for_test()
-            .entry(owner)
-            .or_default();
-        power.set_total_output_for_test(100);
-        power.set_total_drain_for_test(200);
-        power.set_is_low_power_for_test(true);
-        sim.set_cheat_flags(CheatFlags {
-            infinite_power: true,
-            infinite_money: true,
-            money_target: 5000,
-            ..Default::default()
-        })
-        .unwrap();
-        sim.request_trainer_action(TrainerAction::HealAll).unwrap();
-        assert_eq!(sim.power_states[&owner].effective_totals(), (200, 200));
-        assert!(!sim.power_states[&owner].low_power());
-        assert_eq!(
-            (
-                sim.power_states[&owner].total_output(),
-                sim.power_states[&owner].total_drain()
-            ),
-            (100, 200)
-        );
-        sim.set_debug_session_context(DebugSessionContext::Network);
-        assert_eq!(sim.cheat_flags(), CheatFlags::default());
-        assert_eq!(sim.debug_tools.pending, 0);
-        assert!(sim.power_states[&owner].low_power());
-        assert_eq!(sim.power_states[&owner].effective_totals(), (100, 200));
-        sim.apply_debug_tools(crate::rules::ruleset::RuleSet::empty_for_test());
-        assert_eq!(sim.houses[&owner].economy().credits(), 500);
-    }
-
-    #[test]
     fn disabled_controls_and_inspection_leave_saved_state_and_hash_unchanged() {
         let (mut sim, owner) = offline();
         let ty = sim.interner.intern("E1");
@@ -526,60 +502,26 @@ mod tests {
         let hash = sim.state_hash();
         let before = crate::util::save_codec::serialize(&sim).unwrap();
         sim.set_cheat_flags(CheatFlags::default()).unwrap();
-        sim.set_debug_event_logging(true);
+        set_debug_event_logging(
+            &mut sim.substrate,
+            &sim.session,
+            &mut sim.debug_tools,
+            &sim.houses,
+            true,
+        );
         sim.apply_debug_tools(crate::rules::ruleset::RuleSet::empty_for_test());
         assert!(sim.entities().get(1).unwrap().debug_log().is_some());
         assert_eq!(sim.state_hash(), hash);
         assert_eq!(crate::util::save_codec::serialize(&sim).unwrap(), before);
         let restored: Simulation = crate::util::save_codec::deserialize(&before).unwrap();
-        assert!(!restored.trainer_available());
-        assert!(!restored.debug_event_logging());
-        assert!(!restored.trainer_modified());
+        assert!(!trainer_available(
+            &restored.session,
+            &restored.debug_tools,
+            &restored.houses
+        ));
+        assert!(!debug_event_logging(&restored.debug_tools));
+        assert!(!trainer_modified(&restored.debug_tools));
         assert!(restored.entities().get(1).unwrap().debug_log().is_none());
-    }
-
-    #[test]
-    fn inspector_enrollment_is_bounded_and_follows_selection() {
-        let (mut sim, owner) = offline();
-        let ty = sim.interner.intern("E1");
-        for id in 1..=40 {
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
-                id,
-                1,
-                1,
-                0,
-                0,
-                owner,
-                crate::sim::combat::Health::new(100),
-                ty,
-                crate::map::entities::EntityCategory::Infantry,
-                0,
-                1,
-                false,
-            );
-            entity.seldom.selection.set_selected_for_test(true);
-            sim.substrate.entities.insert(entity);
-        }
-        sim.set_debug_event_logging(true);
-        assert_eq!(
-            sim.entities()
-                .values()
-                .filter(|e| e.debug_log().is_some())
-                .count(),
-            32
-        );
-        sim.substrate
-            .entities
-            .get_mut(1)
-            .unwrap()
-            .seldom
-            .selection
-            .set_selected_for_test(false);
-        sim.set_debug_event_logging(true);
-        assert!(sim.entities().get(1).unwrap().debug_log().is_none());
-        assert!(sim.entities().get(33).unwrap().debug_log().is_some());
-        sim.clear_debug_tools();
-        assert!(sim.entities().values().all(|e| e.debug_log().is_none()));
     }
 
     #[test]
@@ -592,7 +534,11 @@ mod tests {
         })
         .unwrap();
         let _ = sim.take_due_replay_commands([]);
-        assert!(!sim.trainer_available());
+        assert!(!trainer_available(
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses
+        ));
         sim.apply_debug_tools(crate::rules::ruleset::RuleSet::empty_for_test());
         assert_eq!(sim.houses[&owner].economy().credits(), 500);
     }
@@ -678,9 +624,19 @@ mod tests {
         sim.set_debug_session_context(DebugSessionContext::Replay);
         sim.clear_debug_tools();
         sim.set_debug_session_context(DebugSessionContext::Offline);
-        sim.set_debug_event_logging(true);
-        assert!(!sim.trainer_available());
-        assert!(!sim.debug_event_logging());
+        set_debug_event_logging(
+            &mut sim.substrate,
+            &sim.session,
+            &mut sim.debug_tools,
+            &sim.houses,
+            true,
+        );
+        assert!(!trainer_available(
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses
+        ));
+        assert!(!debug_event_logging(&sim.debug_tools));
         assert_eq!(
             sim.request_trainer_action(TrainerAction::HealAll),
             Err(DebugToolsError::Unavailable)

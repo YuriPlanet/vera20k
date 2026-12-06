@@ -46,6 +46,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::authority::{LiveReadyInputProvider, rate_epilogue};
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::world::house_return_cell;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// `FootClass::Mission_Rescue @ 0x004DDF90`. The MissionClass dispatcher
@@ -79,7 +80,11 @@ pub(crate) fn mission_rescue(
             .mission_commence_exact(id, sim.session.binary_frame());
     } else if state == 0 && actor.attack_target.target().is_none() {
         if actor.archive_target().is_none() {
-            let post = crate::sim::movement::ground_pose::physical_cell_target(sim, id);
+            let post = crate::sim::movement::ground_pose::physical_cell_target(
+                &sim.substrate.entities,
+                sim.map.resolved_terrain.as_ref(),
+                id,
+            );
             sim.substrate
                 .entities
                 .get_mut(id)
@@ -101,8 +106,11 @@ pub(crate) fn mission_rescue(
         let coords = |sim: &Simulation, target| {
             crate::sim::movement::ground_pose::target_get_coords(
                 target,
-                sim,
-                sim.resolved_terrain
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.terrain_objects,
+                sim.map
+                    .resolved_terrain
                     .as_ref()
                     .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
                     .as_ref(),
@@ -126,7 +134,12 @@ pub(crate) fn mission_rescue(
             //scaled comparison preserves its strict FCOMP result without
             //rounding a fractional threshold or discounting foundations.
             let distance = crate::util::native_x87::object_distance(point, target, None);
-            let range = crate::sim::combat::threat_range::object_threat_range(sim, id, rules);
+            let range = crate::sim::combat::threat_range::object_threat_range(
+                &sim.substrate.entities,
+                &sim.interner,
+                id,
+                rules,
+            );
             if i64::from(distance) * 2 < i64::from(range) * 3 {
                 let _ = sim.assign_target_represented(id, Some(pick), rules, effects);
             }
@@ -151,9 +164,25 @@ pub(crate) fn mission_rescue(
             .get(id)
             .expect("Rescue receiver")
             .owner();
-        let destination = sim
-            .house_return_cell(owner, id)
-            .map(|(rx, ry)| NavTargetRef::cell(rx, ry));
+        let destination = house_return_cell(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &sim.houses,
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            owner,
+            id,
+            rules.ra2(),
+        )
+        .map(|(rx, ry)| NavTargetRef::cell(rx, ry));
         let _ = sim.assign_destination_represented(id, destination, rules, effects);
         sim.substrate
             .entities

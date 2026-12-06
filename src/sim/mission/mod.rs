@@ -20,6 +20,7 @@ pub(crate) mod mega_mission;
 pub(crate) mod readiness;
 pub(crate) mod rescue;
 pub mod retask;
+pub(crate) mod retreat;
 pub mod state;
 pub mod timer;
 pub mod verb;

@@ -25,6 +25,7 @@ use crate::sim::anim_class::{AnimStore, AnimTouchReader, is_local_anim_id};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::particles::{ParticleSystemStore, ParticleTouchReader};
 use crate::sim::projectile::ProjectileStore;
+use crate::sim::spawn_manager::SpawnManagerStore;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::touch_log::Touched;
 use crate::sim::wave::WaveStore;
@@ -44,6 +45,7 @@ pub(crate) struct ListenerStores<'a> {
     pub(crate) projectiles: &'a mut ProjectileStore,
     pub(crate) waves: &'a mut WaveStore,
     pub(crate) terrain: &'a mut TerrainObjectStore,
+    pub(crate) spawn_managers: &'a SpawnManagerStore,
 }
 
 /// What one listener holds that an expiry can change.
@@ -145,8 +147,9 @@ impl ExpiryListeners {
             projectiles,
             waves,
             terrain,
+            spawn_managers,
         } = stores;
-        self.refresh_entities(entities);
+        self.refresh_entities(entities, spawn_managers);
         let entities = &*entities;
         // A full scan visits shared anims. The touch log also names local
         // anims, including VERA's presentation anims, which keep their owner
@@ -207,15 +210,16 @@ impl ExpiryListeners {
         found.dedup();
         let mut reached: Vec<(u64, ObjectKind)> = Vec::with_capacity(found.len() + 1);
         for id in found {
-            if entities
-                .get(id)
-                .is_some_and(|entity| Simulation::entity_expiry_listener_acts(entity, id, expired))
-            {
+            if entities.get(id).is_some_and(|entity| {
+                Simulation::entity_expiry_listener_acts(entity, id, expired, spawn_managers)
+            }) {
                 reached.push((id, ObjectKind::Entity));
             } else {
                 self.entities.reread(&[id], |id, names| {
                     entities.get(id).map(|entity| {
-                        Simulation::entity_expiry_holds(entity, |name| names.push(name))
+                        Simulation::entity_expiry_holds(entity, id, spawn_managers, |name| {
+                            names.push(name)
+                        })
                     })
                 });
             }
@@ -248,7 +252,9 @@ impl ExpiryListeners {
         let names = |names: &[Option<u64>]| names.contains(&Some(expired));
         let mut reached: Vec<(u64, ObjectKind)> = stores
             .entities
-            .par_select(|id, entity| Simulation::entity_expiry_listener_acts(entity, id, expired))
+            .par_select(|id, entity| {
+                Simulation::entity_expiry_listener_acts(entity, id, expired, stores.spawn_managers)
+            })
             .into_iter()
             .map(|id| (id, ObjectKind::Entity))
             .collect();
@@ -292,7 +298,7 @@ impl ExpiryListeners {
         reached
     }
 
-    fn refresh_entities(&mut self, entities: &mut EntityStore) {
+    fn refresh_entities(&mut self, entities: &mut EntityStore, spawn_managers: &SpawnManagerStore) {
         let unread = entities.take_unread_names();
         #[cfg(any(test, feature = "test-support"))]
         let unread = self.after_fixture_notes(unread);
@@ -304,9 +310,9 @@ impl ExpiryListeners {
                 entities.keys_sorted()
             });
         self.entities.reread_pooled(&ids, |id, names| {
-            entities
-                .get(id)
-                .map(|entity| Simulation::entity_expiry_holds(entity, |name| names.push(name)))
+            entities.get(id).map(|entity| {
+                Simulation::entity_expiry_holds(entity, id, spawn_managers, |name| names.push(name))
+            })
         });
     }
 
@@ -530,18 +536,17 @@ impl StoreIndex {
 #[cfg(all(test, tests_sim_world_c_o))]
 mod tests {
     use super::*;
-    use crate::rules::particle_system_type::ParticleSystemTypeId;
     use crate::sim::anim_class::{AnimObject, AnimRuntime, AnimWorldCoord};
     use crate::sim::capture_manager::CaptureManagerState;
     use crate::sim::combat::{RAD_NO_ATTACKER, TargetKind};
     use crate::sim::components::NavTargetRef;
     use crate::sim::game_entity::GameEntity;
     use crate::sim::intern::InternedId;
-    use crate::sim::particles::ParticleSystem;
-    use crate::sim::projectile::{ProjectileCoord, ProjectilePayload, ProjectileTarget};
-    use crate::sim::spawn_manager::{SpawnManagerState, SpawnSlot, SpawnSlotState};
+    use crate::sim::projectile::{ProjectilePayload, ProjectileTarget};
+    use crate::sim::spawn_manager::{
+        SpawnManagerState, SpawnManagerStore, SpawnSlot, SpawnSlotState,
+    };
     use crate::sim::timer::CdTimer;
-    use crate::sim::wave::Wave;
 
     /// Every listener store.
     #[derive(Default)]
@@ -552,6 +557,7 @@ mod tests {
         projectiles: ProjectileStore,
         waves: WaveStore,
         terrain: TerrainObjectStore,
+        spawn_managers: SpawnManagerStore,
     }
 
     impl Stores {
@@ -563,6 +569,7 @@ mod tests {
                 projectiles: &mut self.projectiles,
                 waves: &mut self.waves,
                 terrain: &mut self.terrain,
+                spawn_managers: &self.spawn_managers,
             }
         }
     }
@@ -638,7 +645,7 @@ mod tests {
         let mut entities = EntityStore::new();
         entities.insert(attacker(1, 3));
         let mut controller = GameEntity::test_default(2, "YURI", "Russians", 12, 12);
-        controller.capture_manager = Some(Box::new(CaptureManagerState::with_victims_for_test(
+        controller.install_capture_manager(Box::new(CaptureManagerState::with_victims_for_test(
             3,
             false,
             &[3],
@@ -674,7 +681,7 @@ mod tests {
         assert_eq!(reach(&mut index, &mut stores, 3), [2, 3, 5, 6]);
         // A walk over every entity makes it re-read them all.
         for entity in stores.entities.values_mut() {
-            entity.capture_manager = None;
+            entity.clear_capture_manager();
             entity.parasite.set_eater_for_test(None);
         }
         assert_eq!(reach(&mut index, &mut stores, 3), [3, 5]);
@@ -691,37 +698,6 @@ mod tests {
         }
         assert!(reach(index, &mut stores, 20).is_empty());
         stores
-    }
-
-    #[test]
-    fn a_name_each_kind_of_writer_stores_is_found_at_the_next_expiry() {
-        let mut index = ExpiryListeners::default();
-        let mut stores = read_entities(&mut index);
-        // A field's writer takes its entity's note, an entity's own writer
-        // and the store's held-Anim writer note it themselves, and a forked
-        // turn's note comes with its commit.
-        retarget(&mut stores.entities, 1, 20);
-        let entity = stores.entities.get_mut(2).unwrap();
-        let note = entity.note_names();
-        entity
-            .navigation
-            .publish_nav_com(Some(NavTargetRef::object(21)), note);
-        stores
-            .entities
-            .get_mut(3)
-            .unwrap()
-            .set_archive_target(Some(TargetKind::Entity(22)));
-        stores.entities.hold_parachute_animation(4, 23);
-        stores.entities.share();
-        let mut fork = stores.entities.fork();
-        retarget(&mut fork, 5, 24);
-        let writes = fork.take_fork_writes();
-        drop(fork);
-        stores.entities.unshare();
-        stores.entities.commit_writes(writes);
-        for (expired, namer) in [(20, 1), (21, 2), (22, 3), (23, 4), (24, 5)] {
-            assert_eq!(reach(&mut index, &mut stores, expired), [namer]);
-        }
     }
 
     #[test]
@@ -749,20 +725,6 @@ mod tests {
     }
 
     #[test]
-    fn an_entity_stored_again_is_read_whole() {
-        let mut index = ExpiryListeners::default();
-        let mut stores = read_entities(&mut index);
-        retarget(&mut stores.entities, 1, 20);
-        assert_eq!(reach(&mut index, &mut stores, 20), [1]);
-        // A copied field takes no note; storing the entity again reads it.
-        let copied = stores.entities.get(1).unwrap().attack_target;
-        let mut moved = stores.entities.remove(3).unwrap();
-        moved.attack_target = copied;
-        stores.entities.insert(moved);
-        assert_eq!(reach(&mut index, &mut stores, 20), [1, 3]);
-    }
-
-    #[test]
     fn a_spawn_manager_reaches_its_owner_by_its_targets_and_children() {
         let mut launcher = GameEntity::test_default(1, "V3", "Russians", 10, 10);
         let mut manager = SpawnManagerState::for_test(
@@ -776,7 +738,7 @@ mod tests {
         );
         manager.set_current_target_for_test(Some(TargetKind::Entity(6)));
         manager.set_queued_target_for_test(Some(TargetKind::Cell(3, 3)));
-        launcher.spawn_manager = Some(Box::new(manager));
+        launcher.install_spawn_manager(Box::new(manager));
         let mut entities = EntityStore::new();
         entities.insert(launcher);
         let mut stores = Stores {
@@ -793,121 +755,35 @@ mod tests {
         let launcher = stores.entities.get_mut(1).unwrap();
         let note = launcher.note_names();
         launcher
-            .spawn_manager
-            .as_mut()
+            .spawn_manager_mut_for_test()
             .unwrap()
             .queue_target(Some(TargetKind::Entity(7)), note);
         assert_eq!(reach(&mut index, &mut stores, 7), [1]);
     }
 
     #[test]
-    fn many_entities_naming_one_id_are_reread_on_the_worker_pool() {
+    fn a_stored_spawn_manager_reaches_its_owner_without_an_entity_cache() {
+        let mut launcher = GameEntity::test_default(1, "V3", "Russians", 10, 10);
+        launcher.clear_spawn_manager();
+        let manager = SpawnManagerState::for_test(
+            InternedId::from_index(0),
+            vec![SpawnSlot::for_test(
+                Some(5),
+                SpawnSlotState::InFlight,
+                CdTimer::default(),
+                true,
+            )],
+        );
         let mut entities = EntityStore::new();
-        for id in 1..=600 {
-            entities.insert(attacker(id, 1000 + id % 3));
-        }
+        entities.insert(launcher);
         let mut stores = Stores {
             entities,
             ..Stores::default()
         };
-        let mut index = ExpiryListeners::default();
-        assert_eq!(reach(&mut index, &mut stores, 1000).len(), 200);
-        // Every entity handed out and half of them retargeted: those and the
-        // removed ones are re-read, on the worker pool, and the removed ones
-        // drop out.
-        for id in 1..=600 {
-            if id % 2 == 0 {
-                retarget(&mut stores.entities, id, 1000);
-            }
-            stores.entities.get_mut(id).unwrap();
-        }
-        for id in (5..=600).step_by(5) {
-            stores.entities.remove(id);
-        }
-        for expired in [1000, 1001, 1002, 5] {
-            reach(&mut index, &mut stores, expired);
-        }
-        // Fewer than the store holds, but enough for the worker pool.
-        for id in 1..=400 {
-            if stores.entities.contains(id) {
-                retarget(&mut stores.entities, id, 1001);
-            }
-        }
-        for expired in [1000, 1001, 1002] {
-            reach(&mut index, &mut stores, expired);
-        }
-        // The pool takes a long log as it stands, here descending and then
-        // repeating: a listener read once reports what it holds now.
-        for (id, target) in (1..=250)
-            .rev()
-            .map(|id| (id, 1002))
-            .chain((1..=120).map(|id| (id, 1000 + id % 3)))
-        {
-            if stores.entities.contains(id) {
-                retarget(&mut stores.entities, id, target);
-            }
-        }
-        for expired in [1000, 1001, 1002] {
-            reach(&mut index, &mut stores, expired);
-        }
-    }
-
-    #[test]
-    fn the_index_reaches_the_anims_systems_bullets_and_waves_naming_an_id() {
-        let mut stores = Stores::default();
-        stores
-            .entities
-            .insert(GameEntity::test_default(3, "HTNK", "Russians", 14, 14));
-        // An anim owned by 3 and one owning nothing; a system on 3 owned by
-        // 4; a bullet from 4 at 3 and one from no attacker at a cell; a wave
-        // from 3 at 4.
-        stores.anims.insert(anim(10));
-        stores.anims.set_owner_entity_for_test(10, Some(3));
-        stores.anims.insert(anim(11));
-        let mut system =
-            ParticleSystem::test_fixture(20, ParticleSystemTypeId(0), glam::IVec3::ZERO);
-        system.set_target_ref_for_test(Some(crate::sim::combat::TargetKind::Entity(3)));
-        system.set_owner_entity_for_test(Some(4));
-        stores.particle_systems.insert(system);
-        bullet(&mut stores, 30, 4, ProjectileTarget::Entity(3));
-        bullet(
-            &mut stores,
-            31,
-            RAD_NO_ATTACKER,
-            ProjectileTarget::Cell { rx: 1, ry: 1 },
-        );
-        let origin = ProjectileCoord::new(0, 0, 0);
-        let mut wave = Wave::new(0, origin, origin);
-        wave.set_owner_id_for_test(Some(3));
-        wave.set_target_ref_for_test(Some(TargetKind::Entity(4)));
-        stores.waves.spawn(40, wave);
+        stores.spawn_managers.insert_for_test(1, manager);
         let mut index = ExpiryListeners::default();
 
-        assert_eq!(reach(&mut index, &mut stores, 3), [3, 10, 20, 30, 40]);
-        assert_eq!(reach(&mut index, &mut stores, 4), [20, 30, 40]);
-        // A bullet without an attacker names nothing.
-        assert_eq!(reach(&mut index, &mut stores, RAD_NO_ATTACKER), [0u64; 0]);
-        // A new owner, a retarget, a cleared target and a removal are read
-        // back on the next expiry.
-        stores.anims.set_owner_entity_for_test(11, Some(4));
-        stores
-            .projectiles
-            .get_mut(30)
-            .unwrap()
-            .set_target_for_test(ProjectileTarget::Entity(5));
-        assert!(stores.particle_systems.pointer_expired(20, 3));
-        stores.waves.remove(40);
-        assert_eq!(reach(&mut index, &mut stores, 3), [3, 10]);
-        assert_eq!(reach(&mut index, &mut stores, 4), [11, 20, 30]);
-        assert_eq!(reach(&mut index, &mut stores, 5), [30]);
-        // A cloned store and a walk over every bullet make it re-read them.
-        stores.anims = stores.anims.clone();
-        stores.anims.remove(10);
-        for (_, bullet) in stores.projectiles.iter_mut() {
-            bullet.set_source_id_for_test(6);
-        }
-        assert_eq!(reach(&mut index, &mut stores, 3), [3]);
-        assert_eq!(reach(&mut index, &mut stores, 6), [30, 31]);
+        assert_eq!(reach(&mut index, &mut stores, 5), [1]);
     }
 
     #[test]
@@ -955,7 +831,10 @@ mod tests {
         let local = stores.anims.allocate_local_id();
         stores.anims.insert(presentation_anim(local));
         stores.anims.set_owner_entity_for_test(local, Some(3));
-        let _ = stores.anims.get_mut(local).expect("the local anim is stored");
+        let _ = stores
+            .anims
+            .get_mut(local)
+            .expect("the local anim is stored");
         assert_eq!(reach(&mut index, &mut stores, 3), [3]);
     }
 

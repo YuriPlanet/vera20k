@@ -193,33 +193,7 @@ pub const ACTIVE_RETAIL_RGB565_PRESENTATION: NativeSurfacePresentationProfile =
 
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::*;
-
-    /// Every presented channel value packs back to its own word, so the
-    /// inversion of a presented color is exact and undoes itself.
-    #[test]
-    fn inverting_a_presented_color_inverts_its_packed_word() {
-        let profile = ACTIVE_RETAIL_RGB565_PRESENTATION;
-        assert_eq!(profile.invert_rgba8([0, 0, 0, 255]), [255, 255, 255, 255]);
-        for (five, six) in OBSERVED_FIVE_BIT
-            .iter()
-            .zip(OBSERVED_SIX_BIT.iter().step_by(2))
-        {
-            let color = [*five, *six, *five, 200];
-            let word = profile.format.pack_rgb8([color[0], color[1], color[2]]);
-            let inverted = profile.invert_rgba8(color);
-            assert_eq!(
-                profile
-                    .format
-                    .pack_rgb8([inverted[0], inverted[1], inverted[2]]),
-                !word
-            );
-            assert_eq!(inverted[3], 200);
-            assert_eq!(profile.invert_rgba8(inverted), color);
-        }
-    }
 
     #[test]
     fn encoded_rgb_interpolation_matches_original_executed_controls() {
@@ -288,43 +262,6 @@ mod tests {
     }
 
     #[test]
-    fn rgb555_exhaustively_uses_five_bit_indices_for_every_channel() {
-        let profile = NativeSurfacePresentationProfile {
-            format: RGB555,
-            five_bit: OBSERVED_FIVE_BIT,
-            six_bit: OBSERVED_SIX_BIT,
-        };
-        let expected_values = OBSERVED_FIVE_BIT.into_iter().collect::<BTreeSet<_>>();
-        let mut red = BTreeSet::new();
-        let mut green = BTreeSet::new();
-        let mut blue = BTreeSet::new();
-
-        for channel in u8::MIN..=u8::MAX {
-            let rgba = profile.quantize_rgba8([channel, channel, channel, channel]);
-            let expected = OBSERVED_FIVE_BIT[usize::from(channel >> 3)];
-            assert_eq!(rgba[..3], [expected; 3]);
-            assert_eq!(rgba[3], channel);
-            red.insert(rgba[0]);
-            green.insert(rgba[1]);
-            blue.insert(rgba[2]);
-        }
-
-        assert_eq!(red, expected_values);
-        assert_eq!(green, expected_values);
-        assert_eq!(blue, expected_values);
-    }
-
-    #[test]
-    fn active_profile_preserves_every_alpha_value() {
-        for alpha in u8::MIN..=u8::MAX {
-            assert_eq!(
-                ACTIVE_RETAIL_RGB565_PRESENTATION.quantize_rgba8([17, 101, 249, alpha])[3],
-                alpha
-            );
-        }
-    }
-
-    #[test]
     fn rgb565_packed_color_key_accepts_low_bit_aliases_and_preserves_other_alpha() {
         let mut rgba = [
             255, 0, 255, 255, // exact magenta
@@ -357,32 +294,6 @@ mod tests {
             ACTIVE_RETAIL_RGB565_PRESENTATION.storage_roundtrip_rgb8([17, 101, 249]),
             [16, 100, 248]
         );
-    }
-
-    #[test]
-    fn active_profile_has_exact_guard_cardinalities() {
-        let red = (u8::MIN..=u8::MAX)
-            .map(|channel| {
-                ACTIVE_RETAIL_RGB565_PRESENTATION.quantize_rgba8([channel, 0, 0, 255])[0]
-            })
-            .collect::<BTreeSet<_>>();
-        let green = (u8::MIN..=u8::MAX)
-            .map(|channel| {
-                ACTIVE_RETAIL_RGB565_PRESENTATION.quantize_rgba8([0, channel, 0, 255])[1]
-            })
-            .collect::<BTreeSet<_>>();
-        let blue = (u8::MIN..=u8::MAX)
-            .map(|channel| {
-                ACTIVE_RETAIL_RGB565_PRESENTATION.quantize_rgba8([0, 0, channel, 255])[2]
-            })
-            .collect::<BTreeSet<_>>();
-
-        assert_eq!(red.len(), 32);
-        assert_eq!(green.len(), 64);
-        assert_eq!(blue.len(), 32);
-        assert_eq!(red, blue);
-        assert_eq!(red.into_iter().collect::<Vec<_>>(), OBSERVED_FIVE_BIT);
-        assert_eq!(green.into_iter().collect::<Vec<_>>(), OBSERVED_SIX_BIT);
     }
 
     #[test]

@@ -10,12 +10,16 @@
 
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::cell_grid;
 
 /// Techno `+0x508`, the threat this object last published to its enemies'
 /// spatial maps. The constructor leaves the dword unwritten
@@ -231,52 +235,53 @@ impl HouseSpatialThreat {
     }
 }
 
+/// 56BCD0: resolve the Cell through the canonical fixed-stride/dummy owner
+/// before reading that Cell's retained signed coordinate and the House map.
+pub(crate) fn house_threat_at_cell(
+    houses: &Houses,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    owner: InternedId,
+    coord: (i16, i16),
+) -> Result<i32, String> {
+    let terrain = resolved_terrain.ok_or("House threat lookup requires map cells")?;
+    let coord = terrain.native_cell_coord(terrain.native_cell_identity(coord));
+    houses
+        .get(&owner)
+        .ok_or("House threat lookup requires a live House")?
+        .spatial_threat_at(coord)
+}
+
+fn spatial_threat_current_cell(
+    entities: &EntityStore,
+    resolved_terrain_grid: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    id: u64,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> Option<(i16, i16)> {
+    let actor = entities.get(id)?;
+    let terrain = terrain.or(resolved_terrain_grid)?;
+    let coord = (actor.position.rx() as i16, actor.position.ry() as i16);
+    Some(terrain.native_cell_coord(terrain.native_cell_identity(coord)))
+}
+
+fn live_spatial_threat(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<i32> {
+    let actor = entities.get(id)?;
+    let object =
+        interner.object_type_in_category(actor.type_ref(), actor.category().into(), rules)?;
+    Some(crate::sim::combat::live_threat_posed(
+        actor,
+        Some(object),
+        entities,
+        rules,
+        interner,
+    ))
+}
+
 impl Simulation {
-    /// 56BCD0: resolve the Cell through the canonical fixed-stride/dummy owner
-    /// before reading that Cell's retained signed coordinate and the House map.
-    pub(crate) fn house_threat_at_cell(
-        &self,
-        owner: InternedId,
-        coord: (i16, i16),
-    ) -> Result<i32, String> {
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("House threat lookup requires map cells")?;
-        let coord = terrain.native_cell_coord(terrain.native_cell_identity(coord));
-        self.houses
-            .get(&owner)
-            .ok_or("House threat lookup requires a live House")?
-            .spatial_threat_at(coord)
-    }
-
-    fn spatial_threat_current_cell(
-        &self,
-        id: u64,
-        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    ) -> Option<(i16, i16)> {
-        let actor = self.substrate.entities.get(id)?;
-        let terrain = terrain.or(self.resolved_terrain.as_ref())?;
-        let coord = (actor.position.rx() as i16, actor.position.ry() as i16);
-        Some(terrain.native_cell_coord(terrain.native_cell_identity(coord)))
-    }
-
-    fn live_spatial_threat(&self, id: u64, rules: &RuleSet) -> Option<i32> {
-        let actor = self.substrate.entities.get(id)?;
-        let object = self.interner.object_type_in_category(
-            actor.type_ref(),
-            actor.category().into(),
-            rules,
-        )?;
-        Some(crate::sim::combat::live_threat_posed(
-            actor,
-            Some(object),
-            &self.substrate.entities,
-            rules,
-            &self.interner,
-        ))
-    }
-
     /// Cell481870: each receiver excludes the source House and its directional
     /// allies. Unlike509400's rebuild, this applies to every concrete class.
     /// Every other House takes the write, clamp included. The walk goes in
@@ -303,25 +308,37 @@ impl Simulation {
                 .expect("native Cell UpdateThreat requires an addressable House kernel");
         }
     }
+}
 
-    fn add_spatial_threat_at(&mut self, id: u64, cell: (i16, i16), rules: &RuleSet) {
-        let Some(value) = self.live_spatial_threat(id, rules) else {
-            return;
-        };
-        let actor = self.substrate.entities.get_mut(id).unwrap();
-        let owner = actor.owner();
-        actor.cached_spatial_threat.publish(value);
-        Self::cell_update_spatial_threat(
-            &self.interner,
-            &self.house_alliances,
-            &mut self.houses,
-            owner,
-            cell,
-            value,
-            rules.ares_form(),
-        );
-    }
+fn add_spatial_threat_at(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &mut Houses,
+    id: u64,
+    cell: (i16, i16),
+    rules: &RuleSet,
+) {
+    let Some(value) = live_spatial_threat(&*entities, interner, id, rules) else {
+        return;
+    };
+    let owner = entities.get(id).unwrap().owner();
+    entities
+        .cached_spatial_threat_mut(id)
+        .unwrap()
+        .publish(value);
+    Simulation::cell_update_spatial_threat(
+        interner,
+        alliances,
+        &mut *houses,
+        owner,
+        cell,
+        value,
+        rules.ares_form(),
+    );
+}
 
+impl Simulation {
     fn remove_spatial_threat_at(
         interner: &StringInterner,
         house_alliances: &HouseAlliances,
@@ -331,10 +348,10 @@ impl Simulation {
         cell: (i16, i16),
         ares: bool,
     ) {
-        let actor = substrate.entities.get(id).unwrap();
-        let owner = actor.owner();
-        let value = actor
-            .cached_spatial_threat()
+        let owner = substrate.entities.get(id).unwrap().owner();
+        let value = substrate
+            .entities
+            .cached_spatial_threat(id)
             .expect("required native Techno+508 read before an admitted threat publication");
         Self::cell_update_spatial_threat(
             interner,
@@ -347,260 +364,321 @@ impl Simulation {
         );
         substrate
             .entities
-            .get_mut(id)
+            .cached_spatial_threat_mut(id)
             .unwrap()
-            .cached_spatial_threat
             .withdraw();
     }
+}
 
-    /// TechnoUnlimbo6F6EB7..6F6EDE, after successful Reveal and the alive gate,
-    /// before Foot Unlimbo discovery/neighbors. The caller carries the single
-    /// pre-sight-callback6F6D04 admission; this writer does not recheck alive.
-    /// Initially dead successful Reveal retains the constructor-uninitialized
-    /// cache. Missing objects and map-less fixtures have no current Cell.
-    pub(crate) fn spatial_threat_after_unlimbo(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    ) {
-        if let Some(cell) = self.spatial_threat_current_cell(id, terrain) {
-            self.add_spatial_threat_at(id, cell, rules);
-        }
+/// TechnoUnlimbo6F6EB7..6F6EDE, after successful Reveal and the alive gate,
+/// before Foot Unlimbo discovery/neighbors. The caller carries the single
+/// pre-sight-callback6F6D04 admission; this writer does not recheck alive.
+/// Initially dead successful Reveal retains the constructor-uninitialized
+/// cache. Missing objects and map-less fixtures have no current Cell.
+pub(crate) fn spatial_threat_after_unlimbo(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &mut Houses,
+    resolved_terrain_grid: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) {
+    if let Some(cell) = spatial_threat_current_cell(&*entities, resolved_terrain_grid, id, terrain)
+    {
+        add_spatial_threat_at(entities, interner, alliances, houses, id, cell, rules);
     }
+}
 
-    /// TechnoLimbo6F6BDA..6F6C2F: guard on current positive live threat,
-    /// remove the retained value at Foot+55C (else current Cell), clear before
-    /// ObjectConceal. A failed Conceal must not roll these writes back.
-    pub(crate) fn spatial_threat_before_limbo(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    ) {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if actor.lifecycle.in_limbo()
-            || self
-                .live_spatial_threat(id, rules)
-                .is_none_or(|value| value <= 0)
-        {
-            return;
-        }
-        let cell = if actor.category() == EntityCategory::Structure {
-            self.spatial_threat_current_cell(id, terrain)
-        } else {
-            terrain.or(self.resolved_terrain.as_ref()).map(|terrain| {
-                terrain.native_cell_coord(
-                    terrain.native_cell_identity(actor.navigation.neighbor_state().cell()),
-                )
-            })
-        };
-        if let Some(cell) = cell {
-            Self::remove_spatial_threat_at(
-                &self.interner,
-                &self.house_alliances,
-                &mut self.substrate,
-                &mut self.houses,
-                id,
-                cell,
-                rules.ares_form(),
-            );
-        }
+/// TechnoLimbo6F6BDA..6F6C2F: guard on current positive live threat,
+/// remove the retained value at Foot+55C (else current Cell), clear before
+/// ObjectConceal. A failed Conceal must not roll these writes back.
+pub(crate) fn spatial_threat_before_limbo(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &mut Houses,
+    resolved_terrain_grid: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) {
+    let Some(actor) = substrate.entities.get(id) else {
+        return;
+    };
+    if actor.lifecycle.in_limbo()
+        || live_spatial_threat(&substrate.entities, interner, id, rules)
+            .is_none_or(|value| value <= 0)
+    {
+        return;
     }
-
-    /// Techno701701..701719, after detach and before writing the new owner.
-    /// Return the retained Cell so the post-owner half cannot resample it.
-    pub(crate) fn spatial_threat_before_owner_change(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-    ) -> Option<(i16, i16)> {
-        let actor = self.substrate.entities.get(id)?;
-        if actor.lifecycle.in_limbo() {
-            return None;
-        }
-        let cell = if actor.category() == EntityCategory::Structure {
-            self.spatial_threat_current_cell(id, None)
-        } else {
-            self.resolved_terrain.as_ref().map(|terrain| {
-                terrain.native_cell_coord(
-                    terrain.native_cell_identity(actor.navigation.neighbor_state().cell()),
-                )
-            })
-        }?;
-        Self::remove_spatial_threat_at(
-            &self.interner,
-            &self.house_alliances,
-            &mut self.substrate,
-            &mut self.houses,
+    let cell = if actor.category() == EntityCategory::Structure {
+        spatial_threat_current_cell(&substrate.entities, resolved_terrain_grid, id, terrain)
+    } else {
+        terrain.or(resolved_terrain_grid).map(|terrain| {
+            terrain.native_cell_coord(
+                terrain.native_cell_identity(actor.navigation.neighbor_state().cell()),
+            )
+        })
+    };
+    if let Some(cell) = cell {
+        Simulation::remove_spatial_threat_at(
+            interner,
+            alliances,
+            &mut *substrate,
+            &mut *houses,
             id,
             cell,
             rules.ares_form(),
         );
-        Some(cell)
-    }
-
-    /// Techno701769..701780 uses the saved Cell and newly committed owner.
-    pub(crate) fn spatial_threat_after_owner_change(
-        &mut self,
-        id: u64,
-        cell: Option<(i16, i16)>,
-        rules: &RuleSet,
-    ) {
-        if let Some(cell) = cell {
-            self.add_spatial_threat_at(id, cell, rules);
-        }
-    }
-
-    /// Foot4D8657..4D868D, BEFORE the existing +55C neighbor-history writer.
-    /// Same bucket keeps both cache and map untouched, even if live threat
-    /// changed. Zero history skips this whole prefix, like neighbor migration.
-    pub(crate) fn spatial_threat_at_per_cell(&mut self, id: u64, rules: &RuleSet) {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if actor.category() == EntityCategory::Structure {
-            return;
-        }
-        let old = actor.navigation.neighbor_state().cell();
-        if old == (0, 0) {
-            return;
-        }
-        let current = (actor.position.rx() as i16, actor.position.ry() as i16);
-        let ares = rules.ares_form();
-        if HouseSpatialThreat::caller_index(self.cell_grid(), old, ares)
-            == HouseSpatialThreat::caller_index(self.cell_grid(), current, ares)
-        {
-            return;
-        }
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return;
-        };
-        let old = terrain.native_cell_coord(terrain.native_cell_identity(old));
-        Self::remove_spatial_threat_at(
-            &self.interner,
-            &self.house_alliances,
-            &mut self.substrate,
-            &mut self.houses,
-            id,
-            old,
-            ares,
-        );
-        if let Some(current) = self.spatial_threat_current_cell(id, None) {
-            self.add_spatial_threat_at(id, current, rules);
-        }
-    }
-
-    ///70F6E0 refresh: garrison append52298D and ejection4581D6/458732 own
-    /// their exact invocation boundaries. Health changes alone do not call it.
-    pub(crate) fn refresh_spatial_threat(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    ) {
-        if let Some(cell) = self.spatial_threat_current_cell(id, terrain) {
-            Self::remove_spatial_threat_at(
-                &self.interner,
-                &self.house_alliances,
-                &mut self.substrate,
-                &mut self.houses,
-                id,
-                cell,
-                rules.ares_form(),
-            );
-            self.add_spatial_threat_at(id, cell, rules);
-        }
-    }
-
-    ///509400 is an explicit rebuild at diplomacy, never a navigation cache.
-    pub(crate) fn rebuild_house_spatial_threat(&mut self, owner: InternedId, rules: &RuleSet) {
-        let Some(house) = self.houses.get(&owner) else {
-            return;
-        };
-        let controlled = house.is_controlled_by_human(self.session.rule_policy());
-        let contributions = self.spatial_threat_contributions(owner, controlled, rules);
-        let house = self.houses.get_mut(&owner).unwrap();
-        house.clear_spatial_threat();
-        for (cell, value) in contributions {
-            house
-                .adjust_spatial_threat(cell, value, rules.ares_form())
-                .expect("native diplomacy rebuild requires an addressable House kernel");
-        }
     }
 }
 
-impl Simulation {
-    /// What each object adds to `owner`'s rebuilt spatial threat, in the
-    /// rebuild's order: descending stable id, which as monotonic construction
-    /// ids keeps Techno array order independently of active Logic membership
-    /// (including limbo). VERA-only: the objects are read side by side, each
-    /// detached from the shared Dummy; when one would stamp it (a building
-    /// whose cell is off the map), the walk runs again one by one on the
-    /// shared Dummy, as native leaves it.
-    fn spatial_threat_contributions(
-        &self,
-        owner: InternedId,
-        controlled: bool,
-        rules: &RuleSet,
-    ) -> Vec<((i16, i16), i32)> {
-        let contribution = |id: u64, actor: &crate::sim::game_entity::GameEntity| {
-            if actor.lifecycle.in_limbo() || !actor.lifecycle.object_alive() {
+/// Techno701701..701719, after detach and before writing the new owner.
+/// Return the retained Cell so the post-owner half cannot resample it.
+pub(crate) fn spatial_threat_before_owner_change(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &mut Houses,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<(i16, i16)> {
+    let actor = substrate.entities.get(id)?;
+    if actor.lifecycle.in_limbo() {
+        return None;
+    }
+    let cell = if actor.category() == EntityCategory::Structure {
+        spatial_threat_current_cell(&substrate.entities, resolved_terrain, id, None)
+    } else {
+        resolved_terrain.map(|terrain| {
+            terrain.native_cell_coord(
+                terrain.native_cell_identity(actor.navigation.neighbor_state().cell()),
+            )
+        })
+    }?;
+    Simulation::remove_spatial_threat_at(
+        interner,
+        alliances,
+        &mut *substrate,
+        &mut *houses,
+        id,
+        cell,
+        rules.ares_form(),
+    );
+    Some(cell)
+}
+
+/// Techno701769..701780 uses the saved Cell and newly committed owner.
+pub(crate) fn spatial_threat_after_owner_change(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &mut Houses,
+    id: u64,
+    cell: Option<(i16, i16)>,
+    rules: &RuleSet,
+) {
+    if let Some(cell) = cell {
+        add_spatial_threat_at(entities, interner, alliances, houses, id, cell, rules);
+    }
+}
+
+/// Foot4D8657..4D868D, BEFORE the existing +55C neighbor-history writer.
+/// Same bucket keeps both cache and map untouched, even if live threat
+/// changed. Zero history skips this whole prefix, like neighbor migration.
+pub(crate) fn spatial_threat_at_per_cell(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &mut Houses,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(actor) = substrate.entities.get(id) else {
+        return;
+    };
+    if actor.category() == EntityCategory::Structure {
+        return;
+    }
+    let old = actor.navigation.neighbor_state().cell();
+    if old == (0, 0) {
+        return;
+    }
+    let current = (actor.position.rx() as i16, actor.position.ry() as i16);
+    let ares = rules.ares_form();
+    if HouseSpatialThreat::caller_index(
+        cell_grid(playfield_bounds, playfield_size_height, resolved_terrain),
+        old,
+        ares,
+    ) == HouseSpatialThreat::caller_index(
+        cell_grid(playfield_bounds, playfield_size_height, resolved_terrain),
+        current,
+        ares,
+    ) {
+        return;
+    }
+    let Some(terrain) = resolved_terrain else {
+        return;
+    };
+    let old = terrain.native_cell_coord(terrain.native_cell_identity(old));
+    Simulation::remove_spatial_threat_at(
+        interner,
+        alliances,
+        &mut *substrate,
+        &mut *houses,
+        id,
+        old,
+        ares,
+    );
+    if let Some(current) =
+        spatial_threat_current_cell(&substrate.entities, resolved_terrain, id, None)
+    {
+        add_spatial_threat_at(
+            &mut substrate.entities,
+            interner,
+            alliances,
+            houses,
+            id,
+            current,
+            rules,
+        );
+    }
+}
+
+///70F6E0 refresh: garrison append52298D and ejection4581D6/458732 own
+/// their exact invocation boundaries. Health changes alone do not call it.
+pub(crate) fn refresh_spatial_threat(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &mut Houses,
+    resolved_terrain_grid: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) {
+    if let Some(cell) =
+        spatial_threat_current_cell(&substrate.entities, resolved_terrain_grid, id, terrain)
+    {
+        Simulation::remove_spatial_threat_at(
+            interner,
+            alliances,
+            &mut *substrate,
+            &mut *houses,
+            id,
+            cell,
+            rules.ares_form(),
+        );
+        add_spatial_threat_at(
+            &mut substrate.entities,
+            interner,
+            alliances,
+            houses,
+            id,
+            cell,
+            rules,
+        );
+    }
+}
+
+///509400 is an explicit rebuild at diplomacy, never a navigation cache.
+pub(crate) fn rebuild_house_spatial_threat(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &mut Houses,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    owner: InternedId,
+    rules: &RuleSet,
+) {
+    let Some(house) = houses.get(&owner) else {
+        return;
+    };
+    let controlled = house.is_controlled_by_human(session.rule_policy());
+    let contributions = spatial_threat_contributions(
+        entities, interner, alliances, terrain, owner, controlled, rules,
+    );
+    let house = houses.get_mut(&owner).unwrap();
+    house.clear_spatial_threat();
+    for (cell, value) in contributions {
+        house
+            .adjust_spatial_threat(cell, value, rules.ares_form())
+            .expect("native diplomacy rebuild requires an addressable House kernel");
+    }
+}
+
+/// What each object adds to `owner`'s rebuilt spatial threat, in the
+/// rebuild's order: descending stable id, which as monotonic construction
+/// ids keeps Techno array order independently of active Logic membership
+/// (including limbo). VERA-only: the objects are read side by side, each
+/// detached from the shared Dummy; when one would stamp it (a building
+/// whose cell is off the map), the walk runs again one by one on the
+/// shared Dummy, as native leaves it.
+fn spatial_threat_contributions(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    owner: InternedId,
+    controlled: bool,
+    rules: &RuleSet,
+) -> Vec<((i16, i16), i32)> {
+    let contribution = |id: u64, actor: &crate::sim::game_entity::GameEntity| {
+        if actor.lifecycle.in_limbo() || !actor.lifecycle.object_alive() {
+            return None;
+        }
+        let value =
+            live_spatial_threat(entities, interner, id, rules).filter(|value| *value > 0)?;
+        let cell = if actor.category() == EntityCategory::Structure {
+            // Native non-Foot arm intentionally has no house/ally filter.
+            spatial_threat_current_cell(entities, resolved_terrain, id, None)?
+        } else {
+            let cell = actor.navigation.neighbor_state().cell();
+            if cell == (0, 0)
+                || actor.owner() == owner
+                || (controlled && alliances.is_allied(interner, owner, actor.owner()))
+            {
                 return None;
             }
-            let value = self
-                .live_spatial_threat(id, rules)
-                .filter(|value| *value > 0)?;
-            let cell = if actor.category() == EntityCategory::Structure {
-                // Native non-Foot arm intentionally has no house/ally filter.
-                self.spatial_threat_current_cell(id, None)?
-            } else {
-                let cell = actor.navigation.neighbor_state().cell();
-                if cell == (0, 0)
-                    || actor.owner() == owner
-                    || (controlled
-                        && self
-                            .house_alliances
-                            .is_allied(&self.interner, owner, actor.owner()))
-                {
-                    return None;
-                }
-                cell //56BC50 directly reads Foot+55C; no GetCell here.
-            };
-            Some((cell, value))
+            cell //56BC50 directly reads Foot+55C; no GetCell here.
         };
-        let one_by_one = || {
-            self.substrate
-                .entities
-                .iter_sorted()
-                .rev()
-                .filter_map(|(id, actor)| contribution(id, actor))
-                .collect::<Vec<_>>()
-        };
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return one_by_one();
-        };
-        let dummy = terrain.shared_cell_dummy();
-        let read = self.substrate.entities.par_filter_map(|id, actor| {
-            let (found, stamped) = dummy.detached_stamps(|| contribution(id, actor));
-            (found.is_some() || stamped).then_some((found, stamped))
-        });
-        if read.iter().any(|&(_, stamped)| stamped) {
-            return one_by_one();
-        }
-        let contributions: Vec<_> = read
-            .into_iter()
+        Some((cell, value))
+    };
+    let one_by_one = || {
+        entities
+            .iter_sorted()
             .rev()
-            .filter_map(|(found, _)| found)
-            .collect();
-        debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled() || contributions == one_by_one(),
-            "the side-by-side threat census differs from the walk one by one"
-        );
-        contributions
+            .filter_map(|(id, actor)| contribution(id, actor))
+            .collect::<Vec<_>>()
+    };
+    let Some(terrain) = resolved_terrain else {
+        return one_by_one();
+    };
+    let dummy = terrain.shared_cell_dummy();
+    let read = entities.par_filter_map(|id, actor| {
+        let (found, stamped) = dummy.detached_stamps(|| contribution(id, actor));
+        (found.is_some() || stamped).then_some((found, stamped))
+    });
+    if read.iter().any(|&(_, stamped)| stamped) {
+        return one_by_one();
     }
+    let contributions: Vec<_> = read
+        .into_iter()
+        .rev()
+        .filter_map(|(found, _)| found)
+        .collect();
+    debug_assert!(
+        !crate::sim::touch_log::live_read_check_enabled() || contributions == one_by_one(),
+        "the side-by-side threat census differs from the walk one by one"
+    );
+    contributions
 }
 
 #[cfg(all(test, tests_sim_h_o))]

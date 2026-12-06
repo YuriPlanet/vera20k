@@ -31,8 +31,8 @@ impl StartupProgressPresentation {
         depth: &wgpu::TextureView,
         fraction: f32,
     ) -> Result<bool> {
-        let width = gpu.config.width.max(1);
-        let height = gpu.config.height.max(1);
+        let width = gpu.config().width.max(1);
+        let height = gpu.config().height.max(1);
         let bar_width = (width * 3 / 4).clamp(1, 960);
         let bar_height = BAR_HEIGHT.min(height);
         let x = (width - bar_width) / 2;
@@ -76,7 +76,7 @@ impl StartupProgressPresentation {
         };
         let source_view = presenter.source_render_view();
         let mut encoder = gpu
-            .device
+            .device()
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Startup Progress"),
             });
@@ -111,9 +111,12 @@ impl StartupProgressPresentation {
                 count,
             );
         }
+        // The progress card presents outside the frame loop, so it uses the
+        // shared frame-output filter too.
+        gpu.encode_color_vision(&mut encoder, &output.texture);
         presenter.encode_present(&mut encoder, &output.texture);
-        gpu.queue.submit(std::iter::once(encoder.finish()));
-        output.present(&gpu.queue);
+        gpu.queue().submit(std::iter::once(encoder.finish()));
+        output.present(gpu.queue());
         Ok(true)
     }
 }

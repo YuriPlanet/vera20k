@@ -1,7 +1,9 @@
 //! UpdateAnimation's depot arm (`0x00450A86..0x00450B34`) on retail GADEPT.
 use super::*;
+use crate::sim::building_art::admission::update_depot_raise_anim;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
+use crate::sim::world::intern_rule_type_ids;
 
 /// A depot off its Repair mission that still holds SpecialAnimTwo (slot 11,
 /// GADEPT_B, the lowered arm) raises it on its next Building AI:
@@ -42,16 +44,58 @@ fn a_depot_off_its_repair_mission_raises_its_arm() {
         32,
         (0..10).flat_map(|y| (20..=27).map(move |x| (x, y))),
     );
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let mut lowered = |name, x, y, slot| {
         let id = sim
             .spawn_object(name, "Americans", x, y, 0, rules)
             .expect("building");
-        sim.clear_building_anim_slot(id, 12);
+        clear_building_anim_slot(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            sim.map.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            id,
+            12,
+        );
         assert!(
-            sim.set_building_anim_slot(id, slot, false, false, 0, rules)
-                .is_some()
+            set_building_anim_slot(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                id,
+                slot,
+                false,
+                false,
+                0,
+                rules
+            )
+            .is_some()
         );
         id
     };
@@ -119,12 +163,90 @@ fn a_depot_off_its_repair_mission_raises_its_arm() {
     // These rows ask the UpdateAnimation owner directly: the Repair mission's
     // own exits, once the Building AI promotes or runs it, also restore it.
     for id in [servicing, waiting] {
-        sim.update_depot_raise_anim(id, rules);
+        update_depot_raise_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            rules,
+        );
         assert_eq!(slots(&sim, id), lowered_arm);
     }
-    sim.update_depot_raise_anim(queued, rules);
+    update_depot_raise_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        queued,
+        rules,
+    );
     assert_eq!(slots(&sim, queued), raised_arm);
-    sim.update_depot_raise_anim(shipyard, rules);
+    update_depot_raise_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        shipyard,
+        rules,
+    );
     assert_eq!(anim(&sim, shipyard, 8).as_deref(), Some("GAYARD_D"));
 
     sim.advance_tick(&[], Some(rules), None, None, 67);

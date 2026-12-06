@@ -1,4 +1,4 @@
-//! The browser's simulation thread (docs/sim-thread.md, "The browser"): a
+//! The browser's simulation thread (docs/en/sim-thread.md, "The browser"): a
 //! module Web Worker sharing the engine's memory, started the way
 //! wasm-bindgen-rayon starts the pool's workers. It runs the job loop
 //! `SimHost` hands it.
@@ -103,7 +103,7 @@ pub(crate) fn spawn(body: Body) {
     failed.forget();
 }
 
-/// The page's simulation-thread setting (docs/sim-thread.md). The
+/// The page's simulation-thread setting (docs/en/sim-thread.md). The
 /// simulation worker is off (`"0"`) unless the page calls this with `"1"`,
 /// which lends a frame when that saves the main thread time, or `"always"`,
 /// which lends every frame the worker can take. Call it before `start_game`

@@ -4,13 +4,19 @@
 use super::gui_paint::{ButtonArt, FrameArt, GuiStyle};
 use super::in_game_shell::{self, InGamePaint};
 use super::launcher_options;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::hud_paint::Material;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::pause_menu::{
     FOOTER, INTERNET_CAPTIONS, INTERNET_GROUP, INTERNET_GROUP_LABEL, INTERNET_VALUES,
     InternetSlider, KEYBOARD_LABEL, PAUSE_MENU_FOOTER, PauseMenuButton, PauseMenuButtonState,
@@ -25,13 +31,21 @@ use crate::ui::shell::pause_menu::{
 /// statics paint from its `vera20k-gui` nodes ([`super::gui_paint`]), made
 /// current first every frame. The Options page's column buttons are its
 /// own dialog's nodes, painted as the menu's on the side's art.
-pub(crate) fn render_pause_menu_shell(
+pub(crate) fn render_pause_menu_shell<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     buttons: [PauseMenuButtonState; 8],
@@ -41,7 +55,9 @@ pub(crate) fn render_pause_menu_shell(
         renderer,
         frontend,
         match_state,
-        persistence,
+        rules_source,
+        shell_rules,
+        settings,
         &buttons,
     )
     .expect("active shell");
@@ -53,7 +69,20 @@ pub(crate) fn render_pause_menu_shell(
         PauseMenuTemplate::Internet => "Active Pause Menu FF",
     };
     let frame = {
-        let mut paint = InGamePaint::new(platform, renderer, frontend, match_state, persistence);
+        let mut paint = InGamePaint::new(
+            platform,
+            renderer,
+            shell_art,
+            frontend,
+            shell_layout,
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            settings,
+        );
         let (ime, bit_font) = (&platform.ime, &renderer.bit_font);
         let ui = &match_state.match_presentation.dialog_ui;
         let pause = &match_state.match_presentation.internet_pause;
@@ -63,7 +92,7 @@ pub(crate) fn render_pause_menu_shell(
             let index = ids.iter().position(|of| *of == id)?;
             Some(InternetSlider::ALL[index])
         };
-        let caption = |(key, fallback): (&str, &str)| process_assets.csf_label(key, fallback);
+        let caption = |(key, fallback): (&str, &str)| strings.label(key, fallback);
         let text_of = |id: i32| -> Option<String> {
             let id = u16::try_from(id).ok()?;
             if let Some(button) = template.button(id) {
@@ -76,7 +105,7 @@ pub(crate) fn render_pause_menu_shell(
                     }
                     PauseMenuButton::Keyboard => {
                         #[cfg(target_os = "horizon")]
-                        if !crate::app::input::controller::keyboard_present() {
+                        if !crate::util::input_device::keyboard_present() {
                             return Some(crate::i18n::tr("VERA:Controller"));
                         }
                         caption(KEYBOARD_LABEL)
@@ -120,9 +149,14 @@ pub(crate) fn render_pause_menu_shell(
         paint.nodes(
             ime,
             bit_font,
-            frontend,
-            match_state,
-            process_assets,
+            shell_art,
+            dialogs,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            strings,
             ui,
             &PauseMenuButton::ALL.map(|button| template.id(button)),
             style,
@@ -130,9 +164,14 @@ pub(crate) fn render_pause_menu_shell(
         paint.nodes(
             ime,
             bit_font,
-            frontend,
-            match_state,
-            process_assets,
+            shell_art,
+            dialogs,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            strings,
             ui,
             &[TITLE, FOOTER],
             style,
@@ -149,9 +188,14 @@ pub(crate) fn render_pause_menu_shell(
             let mut widgets = launcher_options::paint_page(
                 ime,
                 bit_font,
-                frontend,
-                match_state,
-                process_assets,
+                shell_art,
+                dialogs,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                strings,
                 &page.dialog,
                 page_layout.scale,
                 column,
@@ -166,7 +210,7 @@ pub(crate) fn render_pause_menu_shell(
         // FF's group box, then each plaque trackbar with its caption and
         // value static (60B7A0), where its page shows them and the control
         // art is there.
-        if frontend.skirmish_shell_chrome.is_some() {
+        if shell_art.skirmish_chrome().is_some() {
             let [connection, speed] = InternetSlider::ALL.map(InternetSlider::id);
             let internet = [
                 INTERNET_GROUP,
@@ -180,9 +224,14 @@ pub(crate) fn render_pause_menu_shell(
             paint.nodes(
                 ime,
                 bit_font,
-                frontend,
-                match_state,
-                process_assets,
+                shell_art,
+                dialogs,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                strings,
                 ui,
                 &internet,
                 style,
@@ -193,9 +242,16 @@ pub(crate) fn render_pause_menu_shell(
     in_game_shell::render_shell_frame(
         platform,
         renderer,
+        shell_art,
         frontend,
+        movie_player,
+        movies,
+        shell_layout,
         match_state,
-        persistence,
+        rules_source,
+        shell_rules,
+        settings,
+        saved_games,
         encoder,
         destination,
         frame,

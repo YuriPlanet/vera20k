@@ -18,16 +18,54 @@ use super::track_fresh::BlockingObject;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::cell_kernel::native_xyz_distance;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::DriveCoord;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_override_movement_blocker;
+use crate::sim::movement::cell_contact::uncloak_cell_contacts;
+use crate::sim::movement::foot_path::foot_path_zone_precheck;
+use crate::sim::movement::mech::mech_crush_ahead;
+use crate::sim::movement::path_batch::batched_code2_urgency;
+use crate::sim::movement::track_fresh::find_blocking_object;
+use crate::sim::movement::track_fresh::scatter_cell_contacts;
+use crate::sim::movement::track_fresh::track_stop_band;
+use crate::sim::movement::track_path::assign_null_destination;
+use crate::sim::movement::tube_movement::walk_tube_head;
+use crate::sim::movement::walk_head::walk_find_sub_cell_dest;
+use crate::sim::movement::walk_path::walk_stop_moving;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
+use crate::sim::world::cell_overlay;
+use crate::sim::world::foot_can_enter;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::fixed_math::SIM_ZERO;
 use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 
@@ -45,7 +83,36 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<Option<FootPathRequest>, String> {
         let id = request.entity_id;
-        if self.walk_tube_head(id, rules, registry, frame_effects)? {
+        let tube = walk_tube_head(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            id,
+            rules,
+            registry,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
+        if tube? {
             return Ok(None);
         }
         #[cfg(test)]
@@ -90,6 +157,7 @@ impl Simulation {
         //queries, then75B687 looks up the retained packed candidate again.
         let mismatch = {
             let terrain = self
+                .map
                 .resolved_terrain
                 .as_ref()
                 .ok_or("Walk admission requires map cells")?;
@@ -107,11 +175,27 @@ impl Simulation {
                 .latch();
         }
         let (height, cell) = {
-            let cells = NativeCellQuery::canonical(self.resolved_terrain.as_ref().unwrap());
+            let cells = NativeCellQuery::canonical(self.map.resolved_terrain.as_ref().unwrap());
             let height = ground_pose::query_object_cell_height(&cells, physical, on_bridge);
             (height, cells.lookup(packed))
         };
-        let code = self.foot_can_enter(
+        let code = foot_can_enter(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            &self.ares_firestorm,
             id,
             cell,
             InfantryEntryArgs {
@@ -160,12 +244,39 @@ impl Simulation {
                 .get(id)
                 .and_then(|a| self.interner.object_type(a.type_ref(), rules))
                 .is_some_and(|ty| ty.crusher)
-            && self.cell_overlay(self.walk_lookup_cell(packed)?).overlay_id == Some(0);
+            && cell_overlay(
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                walk_lookup_cell(self.map.resolved_terrain.as_ref(), packed)?,
+            )
+            .overlay_id
+                == Some(0);
         if code == 0 || crushes_wall {
-            let selected =
-                self.walk_find_sub_cell_dest(id, Some(candidate), rules, registry, frame_effects)?;
+            let selected = walk_find_sub_cell_dest(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.scenario_rng,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
+                id,
+                Some(candidate),
+                rules,
+                registry,
+            )?;
+            self.apply_call_follow_ups(rules, frame_effects);
             if selected && mech {
-                self.mech_crush_ahead(id, rules);
+                mech_crush_ahead(
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    &self.map.resolved_terrain,
+                    self.map.overlay_grid.as_ref(),
+                    id,
+                    rules,
+                );
             }
             let actor = self
                 .substrate
@@ -189,8 +300,19 @@ impl Simulation {
             1 => {
                 //75BB9D..75BBAE runs every ground resident's+FC before
                 //testing the once-only recursive retry flag.
-                let native = self.walk_lookup_cell(packed)?;
-                self.uncloak_cell_contacts(native, rules)?;
+                let native = walk_lookup_cell(self.map.resolved_terrain.as_ref(), packed)?;
+                uncloak_cell_contacts(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &mut self.sound_events,
+                    self.map.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    native,
+                    rules,
+                )?;
                 Self::walk_retry_admission(&self.session, &mut self.substrate, request)
             }
             2 => {
@@ -201,7 +323,12 @@ impl Simulation {
                 //75BA0E..75BA27: ignore gate answer, then+64C=10. Neither
                 //timer nor path words are reset on this response.
                 crate::sim::gate_runtime::request_gate_open_for_cell(
-                    self,
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
                     (packed.0 as u16, packed.1 as u16),
                     id,
                     rules,
@@ -217,18 +344,41 @@ impl Simulation {
             }
             4 | 5 => {
                 //75BA46..75BA6C resolves the blocker BEFORE retry admission.
-                let native = self.walk_lookup_cell(packed)?;
+                let native = walk_lookup_cell(self.map.resolved_terrain.as_ref(), packed)?;
                 let at = self
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .unwrap()
                     .native_cell_coord(native);
-                let blocker =
-                    self.find_blocking_object((at.0 as u16, at.1 as u16), MovementLayer::Ground);
+                let blocker = find_blocking_object(
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    (at.0 as u16, at.1 as u16),
+                    MovementLayer::Ground,
+                );
                 if request.allows_retry() {
                     return Self::walk_retry_admission(&self.session, &mut self.substrate, request);
                 }
-                self.walk_override_blocker(id, packed, blocker, rules, registry, frame_effects)?;
+                let overridden = walk_override_blocker(
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    &self.map,
+                    id,
+                    packed,
+                    blocker,
+                    rules,
+                    registry,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
+                overridden?;
                 //75BB59..75BB90: clear path, speed0, WalkStop. NavCom is
                 //changed only by an admitted Override, not this Stop itself.
                 self.substrate.clear_walk_admission_path(id)?;
@@ -238,7 +388,34 @@ impl Simulation {
                     .get_mut(id)
                     .ok_or("retired Walk stop owner")?;
                 actor.foot_speed.set_speed_fraction(SIM_ZERO);
-                self.walk_stop_moving(id, rules, frame_effects)?;
+                let answer = walk_stop_moving(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
+                answer?;
                 let actor = self
                     .substrate
                     .entities
@@ -251,11 +428,40 @@ impl Simulation {
             6 => {
                 //75B6B8..75B6C7 retains this Cell pointer across the stop
                 //band's current-cell query, including the shared Dummy alias.
-                let cell = self.walk_lookup_cell(packed)?;
+                let cell = walk_lookup_cell(self.map.resolved_terrain.as_ref(), packed)?;
                 if request.allows_retry() {
                     return Self::walk_retry_admission(&self.session, &mut self.substrate, request);
                 }
-                self.walk_scatter_or_stop(id, cell, rules, registry, frame_effects)?;
+                let stopped = walk_scatter_or_stop(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.ares_tunnels,
+                    &self.trigger_runtime,
+                    id,
+                    cell,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
+                stopped?;
                 Ok(None)
             }
             7 => Self::walk_retry_admission(&self.session, &mut self.substrate, request),
@@ -287,15 +493,18 @@ impl Simulation {
             &mut crate::sim::world::FrameEffects::default(),
         )
     }
+}
 
-    fn walk_lookup_cell(&self, cell: (i16, i16)) -> Result<NativeCellIdentity, String> {
-        Ok(self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("Walk response requires map cells")?
-            .native_cell_identity(cell))
-    }
+fn walk_lookup_cell(
+    terrain: Option<&ResolvedTerrainGrid>,
+    cell: (i16, i16),
+) -> Result<NativeCellIdentity, String> {
+    Ok(terrain
+        .ok_or("Walk response requires map cells")?
+        .native_cell_identity(cell))
+}
 
+impl Simulation {
     ///75B6D1/75BA76/75BBBF: clear one live path word, null the no-head
     ///coordinate, expire+640, and recurse once withargument0. Codes1/7 do
     ///nothing beyond+548 when that argument was alreadyfalse.
@@ -358,8 +567,8 @@ impl Simulation {
         // heads for the Foot's own cell.
         if Self::defer_path_search(
             &mut self.path_batch,
-            &self.resolved_terrain,
-            &self.overlay_grid,
+            &self.map.resolved_terrain,
+            &self.map.overlay_grid,
             &self.substrate.entities,
             id,
             super::path_batch::WaitingRequest::Code2Ladder { urgency },
@@ -367,7 +576,7 @@ impl Simulation {
             return Ok(());
         }
         // An answered re-path searches at the urgency it registered at.
-        let urgency = self.batched_code2_urgency(id, urgency);
+        let urgency = batched_code2_urgency(self.path_batch.as_ref(), id, urgency);
         let request = request.into_path_request(destination, urgency);
         let found = self.foot_find_path(&request, rules, registry, frame_effects)?;
         self.substrate
@@ -388,200 +597,380 @@ impl Simulation {
                 .and_then(|actor| actor.locomotor.as_ref())
                 .and_then(|loco| loco.walk_destination())
                 .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
-            if self.foot_path_zone_precheck(id, destination, rules)? {
-                self.walk_failed_path_receiver(id, rules, frame_effects)?;
-            } else {
-                self.assign_null_destination(
+            if foot_path_zone_precheck(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.team_script_vm,
+                self.map.zone_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                id,
+                destination,
+                rules,
+            )? {
+                walk_failed_path_receiver(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     id,
                     rules,
-                    Some(rules.overlay_registry()),
-                    frame_effects,
+                )?;
+                self.apply_call_follow_ups(rules, frame_effects);
+            } else {
+                assign_null_destination(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.ares_tunnels,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
                 );
+                self.apply_call_follow_ups(rules, frame_effects);
             }
         } else {
-            self.walk_short_path_receiver(id, rules)?;
+            walk_short_path_receiver(&self.substrate.entities, &self.interner, id, rules)?;
         }
         Ok(())
     }
+}
 
-    fn walk_scatter_or_stop(
-        &mut self,
-        id: u64,
-        cell: NativeCellIdentity,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        let actor = self
-            .substrate
+fn walk_scatter_or_stop(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    cell: NativeCellIdentity,
+    rules: &RuleSet,
+) -> Result<(), String> {
+    let actor = substrate
+        .entities
+        .get(id)
+        .ok_or("retired Walk code6 owner")?;
+    let physical = ground_pose::position_world_coord(&actor.position);
+    let destination = actor
+        .locomotor
+        .as_ref()
+        .and_then(|loco| loco.walk_destination())
+        .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
+    let close = native_xyz_distance(
+        physical.x.wrapping_sub(destination.x),
+        physical.y.wrapping_sub(destination.y),
+        physical.z.wrapping_sub(destination.z),
+    ) < rules.general.close_enough;
+    if close
+        && actor.seldom.radio_contacts.is_empty()
+        && track_stop_band(resolved_terrain.as_ref(), physical, destination)
+    {
+        //75B7E1..75B828: headNULL, Stop, speed0, classNULL setter, then
+        //clearFoot+5E0 even when the class setter refuses the request.
+        let actor = substrate
             .entities
-            .get(id)
+            .get_mut(id)
             .ok_or("retired Walk code6 owner")?;
-        let physical = ground_pose::position_world_coord(&actor.position);
-        let destination = actor
-            .locomotor
-            .as_ref()
-            .and_then(|loco| loco.walk_destination())
-            .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
-        let close = native_xyz_distance(
-            physical.x.wrapping_sub(destination.x),
-            physical.y.wrapping_sub(destination.y),
-            physical.z.wrapping_sub(destination.z),
-        ) < rules.general.close_enough;
-        if close
-            && actor.seldom.radio_contacts.is_empty()
-            && self.track_stop_band(physical, destination)
-        {
-            //75B7E1..75B828: headNULL, Stop, speed0, classNULL setter, then
-            //clearFoot+5E0 even when the class setter refuses the request.
-            let actor = self
-                .substrate
-                .entities
-                .get_mut(id)
-                .ok_or("retired Walk code6 owner")?;
-            if let Some(loco) = actor.locomotor.as_mut() {
-                loco.set_step_head(None);
-            }
-            self.walk_stop_moving(id, rules, frame_effects)?;
-            self.substrate
-                .entities
-                .get_mut(id)
-                .ok_or("Walk code6 owner retired during its callback")?
-                .foot_speed
-                .set_speed_fraction(SIM_ZERO);
-            self.assign_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
-            self.substrate.clear_walk_admission_path(id)?;
-            return Ok(());
+        if let Some(loco) = actor.locomotor.as_mut() {
+            loco.set_step_head(None);
         }
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("Walk scatter requires map cells")?;
-        let cells = NativeCellQuery::canonical(terrain);
-        let deck = cells.flags(cell) & 0x100 != 0
-            && (physical.z / GROUND_LEVEL_HEIGHT_LEPTONS
-                - i32::from(cells.ground_fields(cell).0 as i8))
-            .wrapping_abs()
-                > 2;
-        let at = cells.coord(cell);
-        self.scatter_cell_contacts(at, deck, true, rules, registry, frame_effects)
-    }
-
-    fn walk_override_blocker(
-        &mut self,
-        id: u64,
-        cell: (i16, i16),
-        blocker: Option<BlockingObject>,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        let target = match blocker {
-            Some(BlockingObject::Entity(blocker)) => {
-                let actor = self
-                    .substrate
-                    .entities
-                    .get(id)
-                    .ok_or("retired Walk override owner")?;
-                let other = self
-                    .substrate
-                    .entities
-                    .get(blocker)
-                    .ok_or("retired Walk blocker")?;
-                if self
-                    .house_alliances
-                    .is_allied(&self.interner, actor.owner(), other.owner())
-                {
-                    return Ok(());
-                }
-                Some(TargetKind::Entity(blocker))
-            }
-            // 75BACE..75BAEB asks Is_Ally (0x004F9A90) for the tree too. A
-            // TerrainClass has no house (vt+0x3C is 0x004104A0, which returns
-            // NULL), so native orders Attack on it.
-            Some(BlockingObject::Terrain(blocker)) => Some(TargetKind::Entity(blocker)),
-            None => {
-                //75BAF3..75BB49: three lookups of the Cell, for its +0x44,
-                //its OverlayType's +0x2A8 and the Attack target.
-                let first = self.walk_lookup_cell(cell)?;
-                if self.cell_overlay(first).overlay_id.is_none() {
-                    return Ok(());
-                }
-                let second = self.walk_lookup_cell(cell)?;
-                let wall = self
-                    .cell_overlay(second)
-                    .overlay_id
-                    .and_then(|overlay| registry.and_then(|registry| registry.flags(overlay)))
-                    .is_some_and(|flags| flags.wall);
-                if !wall {
-                    return Ok(());
-                }
-                let target_cell = self.walk_lookup_cell(cell)?;
-                let terrain = self.resolved_terrain.as_ref().unwrap();
-                let at = terrain.native_cell_coord(target_cell);
-                Some(TargetKind::Cell(at.0 as u16, at.1 as u16))
-            }
-        };
-        if let Some(target) = target {
-            #[cfg(test)]
-            if super::fresh_oracle_seam::substitute(
-                super::fresh_oracle_seam::FreshCallRecord::Override { target },
-            ) {
-                return Ok(());
-            }
-            self.mission_override_movement_blocker(id, target, rules, frame_effects);
-        }
-        Ok(())
-    }
-
-    /// Foot4DC030 (Infantry521DD0 prefix, Unit+4F4): Hunt alone clears
-    /// TarCom then calls the class NULL destination setter. Original gamemd.exe
-    /// InfantryClass +4F4 @00521DD0 only queries and discards the locomotor's
-    /// GetClassID afterward; it adds no conversion, RNG or timer writes.
-    pub(super) fn walk_failed_path_receiver(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        let actor = self
-            .substrate
+        let left = substrate.call_follow_ups.len();
+        let answer = walk_stop_moving(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            &mut *substrate,
+            &mut *interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            &mut *rng,
+            fog,
+            alliances,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            teams,
+            houses,
+            zone_grid,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
+            ares_firestorm,
+            triggers,
+            id,
+            rules,
+        );
+        answer?;
+        substrate
             .entities
-            .get(id)
-            .ok_or("retired Walk failed-path receiver")?;
-        if actor.mission.effective().raw() == 15 {
-            self.assign_target_represented(id, None, rules, frame_effects)
-                .map_err(|error| format!("{error:?}"))?;
-            self.assign_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
-        }
-        Ok(())
-    }
-
-    /// Original gamemd.exe InfantryClass +4F8 @00521EB0 / Unit41C080.
-    /// Infantry with a current Walk returns false even with JumpJet=true;
-    /// only a current unpiggybacked Jumpjet admits the separate handoff body.
-    pub(super) fn walk_short_path_receiver(&self, id: u64, rules: &RuleSet) -> Result<(), String> {
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("retired Walk short-path receiver")?;
-        if actor.category() == EntityCategory::Infantry
-            && actor.locomotor.as_ref().is_some_and(|locomotor| {
-                locomotor.active_kind() == LocomotorKind::Jumpjet && locomotor.piggyback().is_none()
-            })
-            && actor.navigation.path_replay().remaining_directions().len() < 4
-            && self
-                .interner
-                .object_type(actor.type_ref(), rules)
-                .is_some_and(|object| object.jumpjet)
-        {
-            return Err(
-                "Infantry+4F8 JumpJet short-path continuation requires its locomotor owner".into(),
+            .get_mut(id)
+            .ok_or("Walk code6 owner retired during its callback")?
+            .foot_speed
+            .set_speed_fraction(SIM_ZERO);
+        if substrate.call_follow_ups.len() > left {
+            // The stop left its +0x54C deploy (a Wasm DeployAllowed check):
+            // gamemd deploys inside Stop, before the setter's refusal gate
+            // (0x0051AA49) reads Doing, so the setter waits behind it.
+            substrate.call_follow_ups.null_destination(id);
+        } else {
+            assign_null_destination(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                rng,
+                fog,
+                alliances,
+                lifecycle_test_events,
+                sounds,
+                teams,
+                houses,
+                zone_grid,
+                path_grid_slot,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlays,
+                ares_firestorm,
+                ares_tunnels,
+                triggers,
+                id,
+                rules,
             );
         }
-        Ok(())
+        substrate.clear_walk_admission_path(id)?;
+        return Ok(());
     }
+    let terrain = resolved_terrain
+        .as_ref()
+        .ok_or("Walk scatter requires map cells")?;
+    let cells = NativeCellQuery::canonical(terrain);
+    let deck = cells.flags(cell) & 0x100 != 0
+        && (physical.z / GROUND_LEVEL_HEIGHT_LEPTONS
+            - i32::from(cells.ground_fields(cell).0 as i8))
+        .wrapping_abs()
+            > 2;
+    let at = cells.coord(cell);
+    scatter_cell_contacts(
+        &substrate.occupancy,
+        &substrate.entities,
+        &mut substrate.call_follow_ups,
+        &*interner,
+        houses,
+        at,
+        deck,
+        true,
+        rules,
+    );
+    Ok(())
+}
+
+fn walk_override_blocker(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    cell: (i16, i16),
+    blocker: Option<BlockingObject>,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Result<(), String> {
+    let target = match blocker {
+        Some(BlockingObject::Entity(blocker)) => {
+            let actor = entities.get(id).ok_or("retired Walk override owner")?;
+            let other = entities.get(blocker).ok_or("retired Walk blocker")?;
+            if alliances.is_allied(interner, actor.owner(), other.owner()) {
+                return Ok(());
+            }
+            Some(TargetKind::Entity(blocker))
+        }
+        // 75BACE..75BAEB asks Is_Ally (0x004F9A90) for the tree too. A
+        // TerrainClass has no house (vt+0x3C is 0x004104A0, which returns
+        // NULL), so native orders Attack on it.
+        Some(BlockingObject::Terrain(blocker)) => Some(TargetKind::Entity(blocker)),
+        None => {
+            //75BAF3..75BB49: three lookups of the Cell, for its +0x44,
+            //its OverlayType's +0x2A8 and the Attack target.
+            let first = walk_lookup_cell(map.resolved_terrain.as_ref(), cell)?;
+            if cell_overlay(
+                map.resolved_terrain.as_ref(),
+                map.overlay_grid.as_ref(),
+                first,
+            )
+            .overlay_id
+            .is_none()
+            {
+                return Ok(());
+            }
+            let second = walk_lookup_cell(map.resolved_terrain.as_ref(), cell)?;
+            let wall = cell_overlay(
+                map.resolved_terrain.as_ref(),
+                map.overlay_grid.as_ref(),
+                second,
+            )
+            .overlay_id
+            .and_then(|overlay| registry.and_then(|registry| registry.flags(overlay)))
+            .is_some_and(|flags| flags.wall);
+            if !wall {
+                return Ok(());
+            }
+            let target_cell = walk_lookup_cell(map.resolved_terrain.as_ref(), cell)?;
+            let terrain = map.resolved_terrain.as_ref().unwrap();
+            let at = terrain.native_cell_coord(target_cell);
+            Some(TargetKind::Cell(at.0 as u16, at.1 as u16))
+        }
+    };
+    if let Some(target) = target {
+        #[cfg(test)]
+        if super::fresh_oracle_seam::substitute(
+            super::fresh_oracle_seam::FreshCallRecord::Override { target },
+        ) {
+            return Ok(());
+        }
+        mission_override_movement_blocker(
+            entities,
+            call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map,
+            id,
+            target,
+            rules,
+        );
+    }
+    Ok(())
+}
+
+/// Foot4DC030 (Infantry521DD0 prefix, Unit+4F4): Hunt alone clears
+/// TarCom then calls the class NULL destination setter. Original gamemd.exe
+/// InfantryClass +4F4 @00521DD0 only queries and discards the locomotor's
+/// GetClassID afterward; it adds no conversion, RNG or timer writes.
+/// Both setters are the receiver's last acts: left for the caller
+/// ([`crate::sim::world::CallFollowUp::Target`], whose preflight answers
+/// here, then [`crate::sim::world::CallFollowUp::NullDestination`]),
+/// which makes them when its call returns.
+pub(super) fn walk_failed_path_receiver(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> Result<(), String> {
+    let actor = entities
+        .get(id)
+        .ok_or("retired Walk failed-path receiver")?;
+    if actor.mission.effective().raw() == 15 {
+        crate::sim::mission::authority::leave_target_represented(
+            entities,
+            &mut *call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            terrain,
+            overlays,
+            id,
+            None,
+            rules,
+            false,
+        )
+        .map_err(|error| format!("{error:?}"))?;
+        call_follow_ups.null_destination(id);
+    }
+    Ok(())
+}
+
+/// Original gamemd.exe InfantryClass +4F8 @00521EB0 / Unit41C080.
+/// Infantry with a current Walk returns false even with JumpJet=true;
+/// only a current unpiggybacked Jumpjet admits the separate handoff body.
+pub(super) fn walk_short_path_receiver(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> Result<(), String> {
+    let actor = entities.get(id).ok_or("retired Walk short-path receiver")?;
+    if actor.category() == EntityCategory::Infantry
+        && actor.locomotor.as_ref().is_some_and(|locomotor| {
+            locomotor.active_kind() == LocomotorKind::Jumpjet && locomotor.piggyback().is_none()
+        })
+        && actor.navigation.path_replay().remaining_directions().len() < 4
+        && interner
+            .object_type(actor.type_ref(), rules)
+            .is_some_and(|object| object.jumpjet)
+    {
+        return Err(
+            "Infantry+4F8 JumpJet short-path continuation requires its locomotor owner".into(),
+        );
+    }
+    Ok(())
 }
 
 impl crate::sim::world::ObjectSubstrate {
@@ -615,7 +1004,7 @@ impl crate::sim::world::ObjectSubstrate {
 /// and starts the BlockagePathDelay grace (+668); a running +640 movement
 /// delay waits; otherwise Find_Path runs with urgency 2 once the grace has
 /// expired, else 1.
-fn walk_code2_gate(
+pub(super) fn walk_code2_gate(
     runtime: &mut crate::sim::components::FootPathRuntime,
     frame: u32,
     blockage_delay: i32,
@@ -681,7 +1070,13 @@ mod tests {
             .insert(tree, 900);
         mark_terrain_raw_occupation(&mut sim.substrate.raw_cell_occupation, tree, 5);
         assert!(matches!(
-            sim.find_blocking_object(tree, crate::sim::movement::locomotor::MovementLayer::Ground,),
+            crate::sim::movement::track_fresh::find_blocking_object(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                tree,
+                crate::sim::movement::locomotor::MovementLayer::Ground,
+            ),
             Some(super::BlockingObject::Terrain(900))
         ));
         let candidate = crate::sim::components::DriveCoord::cell(11, 10, 0);

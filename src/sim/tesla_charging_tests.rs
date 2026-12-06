@@ -9,6 +9,7 @@ use crate::sim::projectile::{
 };
 use crate::sim::snapshot::{GameSnapshot, SnapshotRestoreError};
 use crate::sim::world::ObjectAiCtx;
+use crate::sim::world::building_operational_state;
 
 struct Fixture {
     sim: Simulation,
@@ -61,6 +62,30 @@ impl Fixture {
             .unwrap();
     }
 
+    /// The adjacency scan as its Guard and AreaGuard callers run it: the
+    /// scan, then the notes it left.
+    fn acquire(&mut self, id: u64) -> bool {
+        let sim = &mut self.sim;
+        let found = acquire_adjacent_tesla_coil(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
+            id,
+            &self.rules,
+        );
+        sim.apply_call_follow_ups_for_test(&self.rules);
+        found
+    }
+
     fn hit(&mut self, source: u64, target: u64) {
         let assault = self.rules.weapon("AssaultBolt").unwrap();
         assert!(
@@ -71,7 +96,7 @@ impl Fixture {
         );
         let at = ground_pose::object_get_coords(
             self.sim.substrate.entities.get(target).unwrap(),
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
         );
         let payload = ProjectilePayload::new(
             assault.damage,
@@ -186,9 +211,12 @@ fn retail_electric_assault_enables_the_coils_overpowered_weapon() {
         object,
         &combat_weapon::attacker_facts(coil, object),
         Some(&TargetKind::Entity(target)),
-        &f.sim,
+        &f.sim.substrate.entities,
+        &f.sim.terrain_objects,
+        f.sim.map.overlay_grid.as_ref(),
+        f.sim.session.binary_frame(),
         &f.sim.interner,
-        f.sim.resolved_terrain.as_ref(),
+        f.sim.map.resolved_terrain.as_ref(),
         Some(&f.sim.house_alliances),
     )
     .unwrap();
@@ -307,7 +335,14 @@ fn operational_power_and_overpowered_weapon_use_different_thresholds() {
             f.hit(f.troopers[i], f.coil);
         }
         assert_eq!(
-            f.sim.building_operational_state(f.coil, &f.rules),
+            building_operational_state(
+                &f.sim.substrate.entities,
+                &f.sim.interner,
+                &f.sim.power_states,
+                f.sim.session.binary_frame(),
+                f.coil,
+                &f.rules
+            ),
             Some(operational)
         );
         crate::sim::world::Simulation::update_tesla_charge(
@@ -349,12 +384,26 @@ fn two_retained_chargers_bypass_the_buildings_offline_latch() {
     );
     f.hit(f.troopers[0], f.coil);
     assert_eq!(
-        f.sim.building_operational_state(f.coil, &f.rules),
+        building_operational_state(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.power_states,
+            f.sim.session.binary_frame(),
+            f.coil,
+            &f.rules
+        ),
         Some(false)
     );
     f.hit(f.troopers[1], f.coil);
     assert_eq!(
-        f.sim.building_operational_state(f.coil, &f.rules),
+        building_operational_state(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.power_states,
+            f.sim.session.binary_frame(),
+            f.coil,
+            &f.rules
+        ),
         Some(true)
     );
 }
@@ -578,10 +627,7 @@ fn adjacency_uses_native_direction_order_and_same_owner_not_alliance() {
         .entry("Americans".into())
         .or_default()
         .insert("Russians".into());
-    assert!(
-        f.sim
-            .acquire_adjacent_tesla_coil(foot, &f.rules, &mut FrameEffects::default())
-    );
+    assert!(f.acquire(foot));
     assert_eq!(
         f.sim
             .substrate
@@ -618,10 +664,7 @@ fn adjacency_uses_native_direction_order_and_same_owner_not_alliance() {
         )
         .unwrap();
     f.assign(foot, None);
-    assert!(
-        f.sim
-            .acquire_adjacent_tesla_coil(foot, &f.rules, &mut FrameEffects::default())
-    );
+    assert!(f.acquire(foot));
     assert_eq!(
         f.sim
             .substrate
@@ -638,10 +681,7 @@ fn adjacency_uses_native_direction_order_and_same_owner_not_alliance() {
 fn infantry_same_target_clears_intent_but_deployment_refusal_preserves_it() {
     let Some(mut f) = Fixture::new() else { return };
     let a = f.troopers[0];
-    assert!(
-        f.sim
-            .acquire_adjacent_tesla_coil(a, &f.rules, &mut FrameEffects::default())
-    );
+    assert!(f.acquire(a));
     f.assign(a, Some(f.coil));
     assert!(
         !f.sim
@@ -734,11 +774,8 @@ fn guard_and_area_guard_queue_charging_before_their_normal_cadence() {
 fn charging_attack_keeps_its_coil_until_a_direct_enemy_scan_succeeds() {
     let Some(mut f) = Fixture::new() else { return };
     let source = f.troopers[0];
-    assert!(
-        f.sim
-            .acquire_adjacent_tesla_coil(source, &f.rules, &mut FrameEffects::default())
-    );
-    let passive = f.sim.substrate.entities.get(source).unwrap().passive_scan;
+    assert!(f.acquire(source));
+    let passive = f.sim.substrate.entities.passive_scan(source).unwrap();
     f.dispatch(source, MissionType::Attack);
     assert_eq!(
         f.sim
@@ -761,7 +798,7 @@ fn charging_attack_keeps_its_coil_until_a_direct_enemy_scan_succeeds() {
             .is_active()
     );
     assert_eq!(
-        f.sim.substrate.entities.get(source).unwrap().passive_scan,
+        f.sim.substrate.entities.passive_scan(source).unwrap(),
         passive
     );
 
@@ -781,7 +818,12 @@ fn charging_attack_keeps_its_coil_until_a_direct_enemy_scan_succeeds() {
     );
     assert!(!source.seldom.tesla_charger.is_active());
     assert_eq!(
-        source.passive_scan.timer(),
+        f.sim
+            .substrate
+            .entities
+            .passive_scan(source.stable_id())
+            .unwrap()
+            .timer(),
         passive.timer(),
         "direct scan never rearms the passive timer"
     );
@@ -797,10 +839,7 @@ fn freezing_a_retail_charger_clears_its_intent_before_release() {
         .unwrap();
     let owner = f.sim.substrate.entities.get(source).unwrap().owner();
     f.sim.fog.reveal_all_for_owner(owner);
-    assert!(
-        f.sim
-            .acquire_adjacent_tesla_coil(source, &f.rules, &mut FrameEffects::default())
-    );
+    assert!(f.acquire(source));
     f.hit(source, f.coil);
     crate::sim::world::Simulation::update_tesla_charge(
         &f.sim.interner,
@@ -892,7 +931,14 @@ fn retail_fireat_charges_low_power_coil_and_pruning_disables_it_again() {
         "real SHK FireAt routes Inviso into ElectricAssault"
     );
     assert_eq!(
-        f.sim.building_operational_state(f.coil, &f.rules),
+        building_operational_state(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.power_states,
+            f.sim.session.binary_frame(),
+            f.coil,
+            &f.rules
+        ),
         Some(true)
     );
     crate::sim::world::Simulation::update_tesla_charge(
@@ -908,7 +954,14 @@ fn retail_fireat_charges_low_power_coil_and_pruning_disables_it_again() {
     );
     f.assign(f.troopers[0], None);
     assert_eq!(
-        f.sim.building_operational_state(f.coil, &f.rules),
+        building_operational_state(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.power_states,
+            f.sim.session.binary_frame(),
+            f.coil,
+            &f.rules
+        ),
         Some(true),
         "retained list is sampled before its later prune"
     );
@@ -920,7 +973,14 @@ fn retail_fireat_charges_low_power_coil_and_pruning_disables_it_again() {
         &f.rules,
     );
     assert_eq!(
-        f.sim.building_operational_state(f.coil, &f.rules),
+        building_operational_state(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.power_states,
+            f.sim.session.binary_frame(),
+            f.coil,
+            &f.rules
+        ),
         Some(false)
     );
 }

@@ -9,6 +9,7 @@ use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::CommandRefusal;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::intern::{InternKey, InternedId};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::world::FrameEffects;
@@ -19,6 +20,33 @@ use super::production_tech::{
 };
 use super::production_types::*;
 use super::wall_placement;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::ares_firestorm::ares_firestorm_placement_shadow;
+use crate::sim::ares_tunnel::AresTunnels;
+use crate::sim::building_upgrades::can_install_building_upgrade;
+use crate::sim::cell_rect::PlayfieldBounds;
+#[cfg(feature = "debug-tools")]
+use crate::sim::cheats::debug_flags_for;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::production::ProductionState;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::slave_manager::slave_manager_hand_off;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::building_upgrade_host_at;
+use crate::sim::world::cell_objects;
+use crate::sim::world::entity_object_type;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::owner_is_human;
+use crate::sim::world::terrain_cell_level;
 
 pub fn placement_preview_for_owner_with_overlays(
     sim: &Simulation,
@@ -34,11 +62,25 @@ pub fn placement_preview_for_owner_with_overlays(
     // One fork covers admission, ground/shroud reads and wall filler queries;
     // none of the cursor's nested lookups may stamp simulation's live Dummy.
     let native_cells = sim
+        .map
         .resolved_terrain
         .as_ref()
         .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
     let evaluation = evaluate_building_placement(
-        sim,
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.production,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         rules,
         owner,
         type_id,
@@ -48,18 +90,25 @@ pub fn placement_preview_for_owner_with_overlays(
         native_cells.as_ref(),
     );
     let mut reason = evaluation.reason;
-    // UpdateFoundationCenter4A9480/4A9485 stores proximity independently;
-    // Cell47EE6C/47EE73 rejects every active cell before IsClearToBuild when
-    // it is false. A terrain-refusal label cannot stand in for this result.
     let in_build_area = evaluation.in_build_area;
+    let replaces_tile = sim
+        .map
+        .resolved_terrain
+        .as_ref()
+        .is_some_and(|terrain| crate::sim::build_site::resolved_to_tile(terrain, obj));
+    let is_upgrade = obj.building_upgrade().host().is_some();
+    // The shrouded draw at 47ED82 reads the raw proximity stored at 4A9485.
+    // The placement gate can also pass via a compatible upgrade host.
+    let valid_in_shroud = in_build_area
+        && obj.category == ObjectCategory::Building
+        && replaces_tile
+        && (!is_upgrade || sim.is_within_build_area(rules, owner, obj, rx, ry));
     let owner_id = sim.interner.get(owner);
     let wall_overlay_id = overlay_registry.and_then(|registry| {
         obj.wall
             .then(|| wall_placement::linked_overlay_id(obj, registry))
             .flatten()
     });
-    // The cursor paints each cell with `CellClass::Is_Clear_To_Build`
-    // (`BuildingPlacement_per_cell_draw`, `0x0047EE93`) for the placing house.
     let mut cells = Vec::with_capacity(usize::from(width) * usize::from(height));
     //4A9070 is a separate rectangle visibility query using declared width
     //and height. It cannot reuse just the sparse active marker cells.
@@ -87,25 +136,41 @@ pub fn placement_preview_for_owner_with_overlays(
             // vision owner handles odd levels and the retained Dummy.
             // A headless evaluation with no current viewer enrolls no
             // client visibility; active local gameplay always has one.
-            let unshrouded = sim.session.current_house().is_none_or(|viewer| {
-                !crate::sim::vision::cell_is_shrouded(&sim.fog, query, viewer, (cx, cy))
+            let shrouded = sim.session.current_house().is_some_and(|viewer| {
+                crate::sim::vision::cell_is_shrouded(&sim.fog, query, viewer, (cx, cy))
             });
-            let upgrade = obj.building_upgrade().host().is_some();
-            let clear = if upgrade {
-                // Per-cell preview47EE61 is separate from ordinary
-                // Cell47C620. An admitted host jumps straight to the
-                // valid frame; an absent/invalid host stays red even on
-                // clear ground. It bypasses proximity, never shroud.
+            let valid = if shrouded {
+                valid_in_shroud
+            } else if is_upgrade {
+                // Cell47EE61 tests the upgrade host and bypasses proximity.
                 owner_id.is_some_and(|owner| {
-                    sim.building_upgrade_host_at((cx, cy), true)
-                        .is_some_and(|host| {
-                            sim.can_install_building_upgrade(host, obj, owner, rules)
-                        })
+                    accepts_upgrade_at(
+                        &sim.substrate.occupancy,
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        rules,
+                        owner,
+                        obj,
+                        (cx, cy),
+                    )
                 })
             } else {
-                (!obj.wall || wall_overlay_id.is_some())
+                in_build_area
+                    && (!obj.wall || wall_overlay_id.is_some())
                     && crate::sim::build_site::is_clear_to_build(
-                        sim,
+                        sim.playfield_bounds(),
+                        sim.object_placement_scope_depth(),
+                        &sim.substrate.occupancy,
+                        &sim.substrate.raw_cell_occupation,
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.houses,
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.overlay_grid.as_ref(),
                         rules,
                         overlay_registry,
                         query.lookup((cx as i16, cy as i16)),
@@ -118,7 +183,7 @@ pub fn placement_preview_for_owner_with_overlays(
             };
             cells.push(BuildingPlacementCell {
                 coord: (cx, cy),
-                valid: (upgrade || in_build_area) && unshrouded && clear,
+                valid,
                 level: level as i8,
                 slope,
             });
@@ -129,14 +194,13 @@ pub fn placement_preview_for_owner_with_overlays(
     // resolved pointer (+E58) alone bypasses that visibility refusal.
     let local_owner =
         sim.session.current_house().is_some() && sim.session.current_house() == owner_id;
-    let replaces_tile = sim
-        .resolved_terrain
-        .as_ref()
-        .is_some_and(|terrain| crate::sim::build_site::resolved_to_tile(terrain, obj));
     let foundation_visible = !local_owner || all_unshrouded || replaces_tile;
     if !foundation_visible && reason.is_none() {
         reason = Some(BuildingPlacementError::BlockedTerrain);
     }
+    // Tactical6D53CB only draws connections when every active foundation marker
+    // passed its cursor check. The PLACE command has separate checks.
+    let foundation_allows_connections = || cells.iter().all(|cell| cell.valid);
     // Ares sub_6D5030 (10015140, hook 0x6D5455): a non-LaserFencePost
     // linkable type (a firestorm wall or a trench, IsLinkable 1000D770)
     // draws the firestorm shadow in place of the wall's.
@@ -144,8 +208,21 @@ pub fn placement_preview_for_owner_with_overlays(
         (!obj.laser_fence_post && obj.building_type_ext().is_linkable())
             .then(|| owner_id.zip(native_cells.as_ref()))
             .flatten()
+            .filter(|_| foundation_allows_connections())
             .map(|(owner_id, query)| {
-                sim.ares_firestorm_placement_shadow(
+                ares_firestorm_placement_shadow(
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.houses,
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     obj,
                     (rx, ry),
                     owner_id,
@@ -161,9 +238,22 @@ pub fn placement_preview_for_owner_with_overlays(
         cells
     } else {
         match (owner_id, wall_overlay_id, overlay_registry) {
-            (Some(owner_id), Some(overlay_id), Some(registry)) if obj.wall => {
+            (Some(owner_id), Some(overlay_id), Some(registry))
+                if foundation_allows_connections() =>
+            {
                 wall_placement::autofill_cells(
-                    sim,
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.houses,
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     rules,
                     registry,
                     obj,
@@ -176,8 +266,7 @@ pub fn placement_preview_for_owner_with_overlays(
             _ => Vec::new(),
         }
     };
-    // Wall filler is derived by the same production/terrain owners, refreshed
-    // with the active preview. Rendering needs no cross-owner raw Cell access.
+    // Both wall preview routines draw each accepted gap cell with PLACE frame 0.
     let wall_autofill_cells = native_cells.as_ref().map_or_else(Vec::new, |query| {
         wall_coords
             .into_iter()
@@ -186,7 +275,7 @@ pub fn placement_preview_for_owner_with_overlays(
                     query.ground_fields(query.lookup((coord.0 as i16, coord.1 as i16)));
                 BuildingPlacementCell {
                     coord,
-                    valid: reason.is_none(),
+                    valid: true,
                     level: level as i8,
                     slope,
                 }
@@ -207,19 +296,25 @@ pub fn placement_preview_for_owner_with_overlays(
     })
 }
 
-pub fn cycle_active_producer_for_owner_category<'k>(
-    sim: &mut Simulation,
+pub(crate) fn cycle_active_producer_for_owner_category<'k>(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &mut ProductionState,
+    session: &ScenarioSession,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &mut Houses,
     rules: &RuleSet,
     owner: impl Into<InternKey<'k>>,
     category: ProductionCategory,
 ) -> bool {
     let candidates = producer_candidates_for_owner_category(
-        &sim.substrate.entities,
+        entities,
         rules,
-        sim.interner.key_name(owner.into()),
+        interner.key_name(owner.into()),
         category,
         true,
-        &sim.interner,
+        interner,
     );
     if candidates.is_empty() {
         return false;
@@ -227,15 +322,25 @@ pub fn cycle_active_producer_for_owner_category<'k>(
 
     let next_sid = match candidates
         .iter()
-        .position(|candidate| sim.production.is_primary_factory(candidate.0))
+        .position(|candidate| production.is_primary_factory(candidate.0))
     {
         Some(index) => candidates[(index + 1) % candidates.len()].0,
         None => candidates[0].0,
     };
     // Choosing the already-primary sole candidate keeps the VERA-only cycle
     // a no-op. Every actual change goes through the native manual owner.
-    sim.production.is_primary_factory(next_sid)
-        || super::can_build::toggle_factory_primary(sim, rules, next_sid)
+    production.is_primary_factory(next_sid)
+        || super::can_build::toggle_factory_primary(
+            playfield_bounds,
+            entities,
+            interner,
+            production,
+            session,
+            sounds,
+            houses,
+            rules,
+            next_sid,
+        )
 }
 
 /// One HouseClass::Place_Production4FB0E0 owner. A building PLACE uses
@@ -321,7 +426,7 @@ pub(crate) fn place_production_with_overlays<'k>(
             .substrate
             .entities
             .get(entity_id)
-            .and_then(|entity| sim.entity_object_type(entity, rules))
+            .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
         else {
             return Err(CommandRefusal::Other);
         };
@@ -330,15 +435,56 @@ pub(crate) fn place_production_with_overlays<'k>(
         // aircraft (`What_Am_I` 2) alone retries with the busy-airfield
         // gate skipped (1,1) (0x004FB524..0x004FB54C). A null producer
         // leaves the head and queue untouched.
-        let producer =
-            super::object_find_factory(sim, rules, entity_id, false, true).or_else(|| {
-                (obj.category == ObjectCategory::Aircraft)
-                    .then(|| super::object_find_factory(sim, rules, entity_id, true, true))
-                    .flatten()
-            });
+        let producer = super::object_find_factory(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            entity_id,
+            false,
+            true,
+        )
+        .or_else(|| {
+            (obj.category == ObjectCategory::Aircraft)
+                .then(|| {
+                    super::object_find_factory(
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.type_tech_levels,
+                        &sim.production,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.houses,
+                        &sim.trigger_runtime,
+                        &sim.ext_modules,
+                        rules,
+                        entity_id,
+                        true,
+                        true,
+                    )
+                })
+                .flatten()
+        });
         let Some(producer) = producer else {
             return Err(CommandRefusal::CannotPlace);
         };
+        // NPatch item 49 (#2954): the same construction hold as the exit
+        // owner, applied before the selector's accept/refund tail so a
+        // manual PLACE keeps the finished object held instead of releasing it.
+        if super::production_queue::npatch_holds_unfinished_factory(
+            &sim.substrate.entities,
+            &sim.interner,
+            rules,
+            producer,
+        ) {
+            return Err(CommandRefusal::CannotPlace);
+        }
         let exit = super::production_queue::exit_produced_object(
             sim,
             rules,
@@ -363,12 +509,12 @@ pub(crate) fn place_production_with_overlays<'k>(
             // then4FB600..FB622 truncates XY into packed CellStruct words.
             // Source: factory_infantry_output native notification controls;
             // a fallback GI can occupy14,15 while radar6 names15,15.
-            if sim.owner_is_human(owner_id)
+            if owner_is_human(&sim.session, &sim.houses, owner_id)
                 && let Some(factory_entity) = sim.substrate.entities.get(producer)
             {
                 let coords = crate::sim::movement::ground_pose::object_get_coords(
                     factory_entity,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                 );
                 sim.sound_events
                     .emit(crate::sim::world::SimSoundEvent::UnitComplete {
@@ -397,13 +543,24 @@ pub(crate) fn place_production_with_overlays<'k>(
         } else {
             // Exit0 or Exit1 with producer+524zero: the original selector
             // decides whether Abandon refunds/disposes the held object.
-            super::factory_lifecycle::refund_failed_delivery(
-                sim,
+            // HousePlace4FB663 forwards it after terminal mobile failure; a
+            // matching finished object refunds its whole Cost_Of and may
+            // start a successor.
+            if super::cancel_production_notes(
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &mut sim.interner,
+                &mut sim.production,
+                &sim.session,
+                &mut sim.lifecycle_outputs,
+                &mut sim.houses,
                 rules,
                 owner_id,
                 cancellation,
-                effects,
-            );
+                false,
+            ) {
+                sim.apply_call_follow_ups(rules, effects);
+            }
         }
         return CommandRefusal::CannotPlace.unless(accepted);
     } else {
@@ -421,14 +578,33 @@ pub(crate) fn place_production_with_overlays<'k>(
 
     let type_interned = type_id;
     // Retain the selected Factory even if its held type's own category differs.
-    let Some(held) = super::factory_lifecycle::ready_object(sim, owner_id, category, type_interned)
-    else {
+    let Some(held) = super::factory_lifecycle::ready_object(
+        &sim.substrate.entities,
+        &sim.production,
+        owner_id,
+        category,
+        type_interned,
+    ) else {
         return Err(CommandRefusal::NotReady);
     };
     // Original PLACE4FB1DA keeps Object::FindFactory(0,0)'s yard through
     // HELLO, Unlimbo (including the wall arm), the child's C message and the
     // yard's FirstContact BREAK. The House factory owns the completed object.
-    let Some(yard) = super::object_find_factory(sim, rules, held.entity_id(), false, false) else {
+    let Some(yard) = super::object_find_factory(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        rules,
+        held.entity_id(),
+        false,
+        false,
+    ) else {
         return Err(CommandRefusal::CannotPlace);
     };
     crate::sim::radio::transmit(
@@ -442,7 +618,20 @@ pub(crate) fn place_production_with_overlays<'k>(
     );
     let new_sid = if obj.wall {
         if evaluate_resolved_building_placement(
-            sim,
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.production,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             rules,
             sim.interner.key_name(owner),
             Some(obj),
@@ -454,11 +643,41 @@ pub(crate) fn place_production_with_overlays<'k>(
         .reason
         .is_some()
         {
-            failed_building_unlimbo(sim, rules, owner_id, yard, effects);
+            failed_building_unlimbo(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                &mut sim.lifecycle_outputs,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.ares_tunnels,
+                sim.session.binary_frame(),
+                rules,
+                owner_id,
+                yard,
+            );
             return Err(CommandRefusal::CannotPlace);
         }
         let Some(registry) = overlay_registry else {
-            failed_building_unlimbo(sim, rules, owner_id, yard, effects);
+            failed_building_unlimbo(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                &mut sim.lifecycle_outputs,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.ares_tunnels,
+                sim.session.binary_frame(),
+                rules,
+                owner_id,
+                yard,
+            );
             return Err(CommandRefusal::CannotPlace);
         };
         //4FB1F7..4FB22E forms centered XY and literal Z0 for +D8. The
@@ -479,7 +698,22 @@ pub(crate) fn place_production_with_overlays<'k>(
             )
             .is_none()
         {
-            failed_building_unlimbo(sim, rules, owner_id, yard, effects);
+            failed_building_unlimbo(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                &mut sim.lifecycle_outputs,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.ares_tunnels,
+                sim.session.binary_frame(),
+                rules,
+                owner_id,
+                yard,
+            );
             return Err(CommandRefusal::CannotPlace);
         }
         wall_placement::autofill_walls(sim, rules, registry, obj, (rx, ry), owner_id, effects);
@@ -491,7 +725,7 @@ pub(crate) fn place_production_with_overlays<'k>(
         held.entity_id()
     } else {
         let foundation = &obj.foundation;
-        let z: u8 = sim.terrain_cell_level(rx, ry).unwrap_or(0);
+        let z: u8 = terrain_cell_level(sim.map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
         log::info!(
             "Placing building {} at ({},{}) z={} foundation={}",
             sim.interner.resolve(type_id),
@@ -504,7 +738,20 @@ pub(crate) fn place_production_with_overlays<'k>(
         // House4FB0E0. Its placement refusal occurs after HELLO4FB1F1, and
         // still reaches the yard's FirstContact BREAK4FB4A6.
         if evaluate_resolved_building_placement(
-            sim,
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.production,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             rules,
             sim.interner.key_name(owner),
             Some(obj),
@@ -516,7 +763,22 @@ pub(crate) fn place_production_with_overlays<'k>(
         .reason
         .is_some()
         {
-            failed_building_unlimbo(sim, rules, owner_id, yard, effects);
+            failed_building_unlimbo(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                &mut sim.lifecycle_outputs,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.ares_tunnels,
+                sim.session.binary_frame(),
+                rules,
+                owner_id,
+                yard,
+            );
             return Err(CommandRefusal::CannotPlace);
         }
         let Some(new_sid) = sim.reveal_constructed_object_at_height(
@@ -531,7 +793,22 @@ pub(crate) fn place_production_with_overlays<'k>(
         ) else {
             // The failed placement reaches the same4FB4A6 FirstContact teardown;
             // its retained limbo object remains in the house factory for retry.
-            failed_building_unlimbo(sim, rules, owner_id, yard, effects);
+            failed_building_unlimbo(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                &mut sim.lifecycle_outputs,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.ares_tunnels,
+                sim.session.binary_frame(),
+                rules,
+                owner_id,
+                yard,
+            );
             return Err(CommandRefusal::CannotPlace);
         };
         // Log screen position for debugging placement alignment.
@@ -560,7 +837,7 @@ pub(crate) fn place_production_with_overlays<'k>(
             );
         }
         // The placed building's Unlimbo queued Construction
-        // (`Simulation::building_enter_idle_mode`); the HELLO above kept its
+        // (`crate::sim::world::world_spawn::building_enter_idle_mode`); the HELLO above kept its
         // cell-put discovery from opening it. A computer house's yard places its
         // own through `sim::ai_base_building::exit_building`.
         // Shared Building Unlimbo requested the owner's native1FC House tail.
@@ -569,7 +846,8 @@ pub(crate) fn place_production_with_overlays<'k>(
     };
     // House4FB240..4FB252 tests RTTI, not the alive byte: the common
     // successful tail includes a temporary consumed by an upgrade or wall.
-    sim.slave_manager_hand_off(new_sid, rules, effects);
+    slave_manager_hand_off(&mut sim.substrate, new_sid);
+    sim.apply_call_follow_ups(rules, effects);
     // Ares HouseClass_UnitFromFactory_Firewall (10014D50, hook 0x4FB257):
     // a firestorm wall section fills the gaps to the sections it links to.
     if rules.ares_form() {
@@ -592,12 +870,23 @@ pub(crate) fn place_production_with_overlays<'k>(
         rules,
         effects,
     );
-    held.abandon_after_placement(
-        sim,
+    let (abandon_owner, abandon) =
+        held.abandon_after_placement(selection.expect("tactical PLACE has a selector"));
+    if super::cancel_production_notes(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &mut sim.interner,
+        &mut sim.production,
+        &sim.session,
+        &mut sim.lifecycle_outputs,
+        &mut sim.houses,
         rules,
-        selection.expect("tactical PLACE has a selector"),
-        effects,
-    );
+        abandon_owner,
+        abandon,
+        false,
+    ) {
+        sim.apply_call_follow_ups(rules, effects);
+    }
     // `0x004FB2CC..0x004FB314`: BuildingSlam follows every successful
     // Unlimbo, before the yard's FirstContact BREAK, whatever the release.
     sim.sound_events
@@ -616,7 +905,7 @@ pub(crate) fn place_production_with_overlays<'k>(
     );
     // Original4FB4B7 records the successful build after FirstContact BREAK,
     // not during CompletedProduction4FB2A1 or its C message4FB2AD.
-    let object = super::factory_lifecycle::BuiltObject::capture(sim, new_sid);
+    let object = super::factory_lifecycle::BuiltObject::capture(&sim.substrate.entities, new_sid);
     super::factory_lifecycle::record_last_built(
         &sim.interner,
         &mut sim.sound_events,
@@ -626,7 +915,7 @@ pub(crate) fn place_production_with_overlays<'k>(
         object,
     );
     // Wasm module `Birth` (RFC 0001 appendix 4.3), the yard as producer.
-    sim.raise_module_birth(rules, effects, new_sid, Some(yard));
+    sim.raise_module_event(rules, effects, ModuleEvent::birth(new_sid, Some(yard)));
     Ok(())
 }
 
@@ -635,22 +924,36 @@ pub(crate) fn place_production_with_overlays<'k>(
 /// retry and EVA is consumed by existing app output owners.
 /// Source: tools/sidebar_oracle/cameo_order.md, ready-building histories.
 fn failed_building_unlimbo(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::lifecycle::LifecycleOutput>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ares_tunnels: &AresTunnels,
+    binary_frame: u32,
     rules: &RuleSet,
     owner: InternedId,
     yard: u64,
-    effects: &mut FrameEffects<'_>,
 ) {
-    sim.sound_events
-        .emit(crate::sim::world::SimSoundEvent::CannotDeployHere { owner });
-    sim.lifecycle_outputs
-        .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRetry { owner });
-    crate::sim::radio::transmit_to_contact(
-        sim,
+    sounds.emit(crate::sim::world::SimSoundEvent::CannotDeployHere { owner });
+    lifecycle_outputs.emit(crate::sim::world::LifecycleOutput::BuildingPlacementRetry { owner });
+    crate::sim::radio::transmit_object_message_to_contact(
+        &mut *substrate,
+        interner,
+        alliances,
+        houses,
+        ares_tunnels,
+        terrain_objects,
+        terrain,
+        binary_frame,
+        &mut *lifecycle_test_events,
         yard,
         crate::sim::radio::RadioMessage::Break,
         rules,
-        effects,
     );
 }
 
@@ -662,7 +965,20 @@ struct BuildingPlacementEvaluation {
 }
 
 fn evaluate_building_placement(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &ProductionState,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     owner: &str,
     type_id: &str,
@@ -672,7 +988,20 @@ fn evaluate_building_placement(
     native_cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> BuildingPlacementEvaluation {
     evaluate_resolved_building_placement(
-        sim,
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        production,
+        terrain_objects,
+        session,
+        debug_tools,
+        alliances,
+        houses,
+        terrain,
+        overlays,
         rules,
         owner,
         rules.object(type_id),
@@ -686,7 +1015,20 @@ fn evaluate_building_placement(
 // HousePlace4FB1DA uses the held object's typed descriptor; cursor callers
 // above still use their existing name-only API.
 fn evaluate_resolved_building_placement(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &ProductionState,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     owner: &str,
     obj: Option<&crate::rules::object_type::ObjectType>,
@@ -698,16 +1040,35 @@ fn evaluate_resolved_building_placement(
     // Display4ABA94 asks452670 for the selected host, independently of the
     // ordinary foundation query. Actual upgrade Unlimbo also returns before
     // Techno/Object clear-to-build, through the same installation predicate.
-    let upgrade_host = obj
-        .zip(sim.interner.get(owner))
-        .is_some_and(|(obj, owner)| {
-            obj.building_upgrade().host().is_some()
-                && sim
-                    .building_upgrade_host_at((rx, ry), true)
-                    .is_some_and(|host| sim.can_install_building_upgrade(host, obj, owner, rules))
+    let upgrade_host = obj.zip(interner.get(owner)).is_some_and(|(obj, owner)| {
+        accepts_upgrade_at(
+            occupancy,
+            entities,
+            interner,
+            terrain_objects,
+            rules,
+            owner,
+            obj,
+            (rx, ry),
+        )
+    });
+    let in_build_area = upgrade_host
+        || obj.is_some_and(|obj| {
+            is_within_build_area(
+                occupancy,
+                entities,
+                interner,
+                session,
+                debug_tools,
+                alliances,
+                houses,
+                rules,
+                owner,
+                obj,
+                rx,
+                ry,
+            )
         });
-    let in_build_area =
-        upgrade_host || obj.is_some_and(|obj| is_within_build_area(sim, rules, owner, obj, rx, ry));
     let reason = (|| {
         let Some(obj) = obj else {
             return Err(BuildingPlacementError::NotBuilding);
@@ -715,12 +1076,15 @@ fn evaluate_resolved_building_placement(
         if obj.category != ObjectCategory::Building {
             return Err(BuildingPlacementError::NotBuilding);
         }
-        let owner_id = sim.interner.get(owner);
+        let owner_id = interner.get(owner);
         let ready = owner_id
-            .zip(sim.interner.get(&obj.id))
+            .zip(interner.get(&obj.id))
             .is_some_and(|(owner_id, type_id)| {
                 let category = production_category_for_object(obj);
-                super::factory_lifecycle::ready_object(sim, owner_id, category, type_id).is_some()
+                super::factory_lifecycle::ready_object(
+                    entities, production, owner_id, category, type_id,
+                )
+                .is_some()
             });
         if !ready {
             return Err(BuildingPlacementError::NotReady);
@@ -739,7 +1103,18 @@ fn evaluate_resolved_building_placement(
         // Can_Enter_Cell (`0x00449440`): BuildingTypeClass::CanPlaceAt at the
         // clicked cell for the owning house.
         if !crate::sim::build_site::can_place_building_at(
-            sim,
+            playfield_bounds,
+            object_placement_scope_depth,
+            occupancy,
+            raw_occupation,
+            entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            houses,
+            terrain,
+            overlays,
             rules,
             overlay_registry,
             obj,
@@ -750,13 +1125,15 @@ fn evaluate_resolved_building_placement(
         ) {
             // The error variant only labels the refusal for presentation.
             let overlaps_structure = obj.foundation.cell_offsets().into_iter().any(|(dx, dy)| {
-                sim.cell_objects(
+                cell_objects(
+                    occupancy,
+                    terrain_objects,
                     (rx.wrapping_add(dx as u16), ry.wrapping_add(dy as u16)),
                     MovementLayer::Ground,
                 )
                 .any(|member| {
                     matches!(member, crate::sim::occupancy::CellObjectMember::Entity(id)
-                    if sim.substrate.entities.get(id).is_some_and(|e| {
+                    if entities.get(id).is_some_and(|e| {
                         e.category() == EntityCategory::Structure
                     }))
                 })
@@ -782,21 +1159,139 @@ fn evaluate_resolved_building_placement(
     }
 }
 
+impl Simulation {
+    pub(crate) fn player_build_area_admits(
+        &self,
+        rules: &RuleSet,
+        owner: InternedId,
+        obj: &ObjectType,
+        cell: (i16, i16),
+    ) -> bool {
+        player_build_area_admits(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.debug_tools,
+            &self.house_alliances,
+            &self.houses,
+            &self.terrain_objects,
+            rules,
+            owner,
+            obj,
+            cell,
+        )
+    }
+    /// [`is_within_build_area`] for the client, which holds the world.
+    pub fn is_within_build_area(
+        &self,
+        rules: &RuleSet,
+        owner: &str,
+        obj: &ObjectType,
+        rx: u16,
+        ry: u16,
+    ) -> bool {
+        is_within_build_area(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.debug_tools,
+            &self.house_alliances,
+            &self.houses,
+            rules,
+            owner,
+            obj,
+            rx,
+            ry,
+        )
+    }
+}
+
+/// Player placement accepts a compatible upgrade host or a nearby base.
+pub(crate) fn player_build_area_admits(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain_objects: &TerrainObjectStore,
+
+    rules: &RuleSet,
+    owner: InternedId,
+    obj: &ObjectType,
+    cell: (i16, i16),
+) -> bool {
+    let (Ok(x), Ok(y)) = (u16::try_from(cell.0), u16::try_from(cell.1)) else {
+        return false;
+    };
+    accepts_upgrade_at(
+        occupancy,
+        entities,
+        interner,
+        terrain_objects,
+        rules,
+        owner,
+        obj,
+        (x, y),
+    ) || is_within_build_area(
+        occupancy,
+        entities,
+        interner,
+        session,
+        debug_tools,
+        alliances,
+        houses,
+        rules,
+        interner.resolve(owner),
+        obj,
+        x,
+        y,
+    )
+}
+
+fn accepts_upgrade_at(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    rules: &RuleSet,
+    owner: InternedId,
+    obj: &ObjectType,
+    cell: (u16, u16),
+) -> bool {
+    obj.building_upgrade().host().is_some()
+        && building_upgrade_host_at(occupancy, entities, terrain_objects, cell, true).is_some_and(
+            |host| can_install_building_upgrade(entities, interner, host, obj, owner, rules),
+        )
+}
+
 /// Read-only Display4A8EB0 proximity query, shared by preview and the fresh
 /// LeftUp event gate. Production owns provider lifecycle and adjacency policy.
 pub fn is_within_build_area(
-    sim: &Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    alliances: &HouseAlliances,
+    houses: &Houses,
     rules: &RuleSet,
     owner: &str,
     obj: &ObjectType,
     rx: u16,
     ry: u16,
 ) -> bool {
+    #[cfg(not(feature = "debug-tools"))]
+    let _ = houses;
+    #[cfg(not(feature = "debug-tools"))]
+    let _ = debug_tools;
     #[cfg(feature = "debug-tools")]
-    if sim
-        .interner
+    if interner
         .get(owner)
-        .is_some_and(|id| sim.debug_flags_for(id).build_anywhere)
+        .is_some_and(|id| debug_flags_for(session, debug_tools, houses, id).build_anywhere)
     {
         return true;
     }
@@ -806,7 +1301,7 @@ pub fn is_within_build_area(
         return false;
     }
     let ares = rules.ares_form();
-    for e in sim.substrate.entities.values() {
+    for e in entities.values() {
         // A dying structure provides no build-area adjacency during its window.
         if e.death.is_dying() || e.lifecycle.in_limbo() {
             continue;
@@ -817,8 +1312,8 @@ pub fn is_within_build_area(
         if !ares && !e.unit_delivery_provides_base_space() {
             continue;
         }
-        let provider_owner = sim.interner.resolve(e.owner());
-        let Some(existing) = sim.entity_object_type(e, rules) else {
+        let provider_owner = interner.resolve(e.owner());
+        let Some(existing) = entity_object_type(interner, e, rules) else {
             continue;
         };
         // Ares 3.0 MapClass_CanBuildingTypeBePlacedHere_Ignore 10014890
@@ -832,9 +1327,9 @@ pub fn is_within_build_area(
                 if !existing.base_normal {
                     continue;
                 }
-            } else if !(sim.session.game_options().build_off_ally
+            } else if !(session.game_options().build_off_ally
                 && existing.eligibile_for_ally_building
-                && (own || is_allied_with(sim.house_alliances.as_map(), provider_owner, owner)))
+                && (own || is_allied_with(alliances.as_map(), provider_owner, owner)))
             {
                 continue;
             }
@@ -845,10 +1340,10 @@ pub fn is_within_build_area(
             if !existing.base_normal {
                 continue;
             }
-        } else if !(sim.session.game_options().build_off_ally
+        } else if !(session.game_options().build_off_ally
             && existing.eligibile_for_ally_building
             // The provider's house asks about the placer's (`0x004A900E`).
-            && is_allied_with(sim.house_alliances.as_map(), provider_owner, owner))
+            && is_allied_with(alliances.as_map(), provider_owner, owner))
         {
             continue;
         }
@@ -860,11 +1355,8 @@ pub fn is_within_build_area(
             .into_iter()
             .any(|cell| {
                 cell_in_build_area_ring((rx, ry, width, height), cell, placed_adjacent)
-                    && sim.substrate.occupancy.first_building_on_layer(
-                        cell.0,
-                        cell.1,
-                        MovementLayer::Ground,
-                    ) == Some(e.stable_id())
+                    && occupancy.first_building_on_layer(cell.0, cell.1, MovementLayer::Ground)
+                        == Some(e.stable_id())
             })
         {
             return true;

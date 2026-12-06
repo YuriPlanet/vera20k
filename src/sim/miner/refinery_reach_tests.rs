@@ -8,7 +8,8 @@ use super::{CargoBale, MinerState, ResourceType};
 use crate::rules::tiberium_type::TiberiumTypeId;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::tiberium::test_support::{overlay_registry_with_land, place_tiberium_on_map};
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::world::Simulation;
+use crate::sim::world::path_grid_snapshot;
 
 /// A War Miner standing in an ore field, a refinery at NW (22, 10) and a
 /// farther one at NW (4, 24) on the miner's ground, with the cells `water`
@@ -20,7 +21,7 @@ fn pick(water: impl IntoIterator<Item = (u16, u16)>) -> Option<(Option<u64>, u64
     let far = spawn(&mut sim, &rules, "NAREFN", "Russians", 4, 24);
     let miner = spawn(&mut sim, &rules, "HARV", "Russians", 14, 12);
     crate::sim::arena_fixture::flood(&mut sim, &rules, 40, water);
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(40, 40));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(40, 40));
     for y in 11..=13 {
         for x in 13..=15 {
             place_tiberium_on_map(&mut sim, (x, y), ResourceType::Ore, 5);
@@ -28,13 +29,24 @@ fn pick(water: impl IntoIterator<Item = (u16, u16)>) -> Option<(Option<u64>, u64
     }
     assert!(sim.rebuild_dynamic_navigation(&rules));
     let found = find_docking_bay(
-        &mut sim,
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.production,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.ares_tunnels,
         &rules,
         miner,
         &rules.object("HARV").unwrap().dock,
         false,
         false,
-        &mut crate::sim::world::FrameEffects::default(),
     );
     Some((found, near, far))
 }
@@ -89,13 +101,24 @@ fn an_extended_map_picks_the_true_nearest_refinery() {
     let miner = spawn(&mut sim, &rules, "HARV", "Russians", 5, 5);
     assert!(sim.rebuild_dynamic_navigation(&rules));
     let found = find_docking_bay(
-        &mut sim,
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.production,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.ares_tunnels,
         &rules,
         miner,
         &rules.object("HARV").unwrap().dock,
         false,
         false,
-        &mut FrameEffects::default(),
     );
     assert_eq!(found, Some(near));
 }
@@ -124,13 +147,24 @@ fn a_native_readable_map_keeps_the_original_wrapped_distance() {
     let miner = spawn(&mut sim, &rules, "HARV", "Russians", 5, 5);
     assert!(sim.rebuild_dynamic_navigation(&rules));
     let found = find_docking_bay(
-        &mut sim,
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.production,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.ares_tunnels,
         &rules,
         miner,
         &rules.object("HARV").unwrap().dock,
         false,
         false,
-        &mut FrameEffects::default(),
     );
     assert_eq!(found, Some(far));
 }
@@ -143,6 +177,7 @@ fn a_native_readable_map_keeps_the_original_wrapped_distance() {
 /// only VERA loads, the whole loop must finish at the near refinery: contact
 /// it, dock and empty the hold.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_512_map_war_miner_returns_to_the_near_refinery_and_deposits() {
     let Some((mut sim, rules, grid)) = scene_with_size(300) else {
         return;
@@ -159,20 +194,31 @@ fn a_512_map_war_miner_returns_to_the_near_refinery_and_deposits() {
         off_104: 2000,
         off_108: 2000,
     }));
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(300, 300));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(300, 300));
     let near = spawn(&mut sim, &rules, "NAREFN", "Americans", 20, 20);
     let far = spawn(&mut sim, &rules, "NAREFN", "Americans", 196, 196);
     let pad = crate::sim::radio::receive::dock_pad_cell(20, 20);
     let miner = spawn(&mut sim, &rules, "HARV", "Americans", pad.0, pad.1);
     assert_eq!(
         find_docking_bay(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.production,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &sim.houses,
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
             &rules,
             miner,
             &rules.object("HARV").unwrap().dock,
             false,
-            false,
-            &mut FrameEffects::default(),
+            false
         ),
         Some(near),
         "the return pass picks the refinery beside the miner, not the far one"
@@ -200,13 +246,7 @@ fn a_512_map_war_miner_returns_to_the_near_refinery_and_deposits() {
             !entity.seldom.radio_contacts.contains(far),
             "the miner contacted the far refinery at tick {tick}"
         );
-        if entity
-            .miner
-            .as_ref()
-            .expect("miner component")
-            .cargo
-            .is_empty()
-        {
+        if entity.miner().expect("miner component").cargo.is_empty() {
             deposited_at = Some(tick);
             break;
         }
@@ -221,7 +261,7 @@ fn a_512_map_war_miner_returns_to_the_near_refinery_and_deposits() {
         .substrate
         .entities
         .get(miner)
-        .and_then(|entity| entity.miner.as_ref())
+        .and_then(|entity| entity.miner())
         .expect("miner component")
         .capacity_bales;
     assert_eq!(
@@ -241,6 +281,7 @@ fn a_512_map_war_miner_returns_to_the_near_refinery_and_deposits() {
 /// native 32-bit pair wraps negative. The fixed scan must pick the near
 /// refinery, warp the miner onto its pad and unload the hold.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_512_map_chrono_miner_warps_to_the_near_refinery_and_deposits() {
     let Some((mut sim, rules, _)) = scene_with_size(300) else {
         return;
@@ -254,20 +295,31 @@ fn a_512_map_chrono_miner_warps_to_the_near_refinery_and_deposits() {
         off_104: 2000,
         off_108: 2000,
     }));
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(300, 300));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(300, 300));
     let near = spawn(&mut sim, &rules, "NAREFN", "Americans", 20, 20);
     let _far = spawn(&mut sim, &rules, "NAREFN", "Americans", 196, 196);
     let pad = crate::sim::radio::receive::dock_pad_cell(20, 20);
     let miner = spawn(&mut sim, &rules, "CMIN", "Americans", 43, 43);
     assert_eq!(
         find_docking_bay(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.production,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &sim.houses,
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
             &rules,
             miner,
             &rules.object("CMIN").unwrap().dock,
             false,
-            false,
-            &mut FrameEffects::default(),
+            false
         ),
         Some(near),
         "the Chrono return pass picks the refinery beside it, not the far one"
@@ -277,8 +329,7 @@ fn a_512_map_chrono_miner_warps_to_the_near_refinery_and_deposits() {
             .mission_assign_exact(miner, MissionId::from_known(MissionType::Harvest), 100);
     arm_full_ore_return(&mut sim, miner, &rules);
     assert!(sim.rebuild_dynamic_navigation(&rules));
-    let grid = sim
-        .path_grid_snapshot()
+    let grid = path_grid_snapshot(&sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .expect("navigation grid");
 
@@ -302,13 +353,7 @@ fn a_512_map_chrono_miner_warps_to_the_near_refinery_and_deposits() {
             }
         }
         let entity = sim.substrate.entities.get(miner).expect("miner");
-        if entity
-            .miner
-            .as_ref()
-            .expect("miner component")
-            .cargo
-            .is_empty()
-        {
+        if entity.miner().expect("miner component").cargo.is_empty() {
             deposited = true;
             break;
         }
@@ -323,7 +368,7 @@ fn a_512_map_chrono_miner_warps_to_the_near_refinery_and_deposits() {
         .substrate
         .entities
         .get(miner)
-        .and_then(|entity| entity.miner.as_ref())
+        .and_then(|entity| entity.miner())
         .expect("miner component")
         .capacity_bales;
     assert_eq!(
@@ -343,17 +388,18 @@ fn arm_full_ore_return(sim: &mut Simulation, miner: u64, rules: &crate::rules::r
         .substrate
         .entities
         .get(miner)
-        .and_then(|entity| entity.miner.as_ref())
+        .and_then(|entity| entity.miner())
         .expect("miner component")
         .capacity_bales;
-    let entity = sim.substrate.entities.get_mut(miner).expect("miner");
     let bales = (0..capacity)
         .map(|_| {
             CargoBale::of_type(TiberiumTypeId(0), ResourceType::Ore, rules)
                 .expect("rules list the first Tiberium type")
         })
         .collect();
-    entity.miner.as_mut().expect("miner component").cargo = bales;
+    sim.substrate
+        .update_miner(miner, |record| record.cargo = bales);
+    let entity = sim.substrate.entities.get_mut(miner).expect("miner");
     entity
         .mission
         .set_handler_state(MinerState::ReturnToRefinery.cursor());

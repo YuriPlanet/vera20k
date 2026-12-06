@@ -6,6 +6,11 @@ use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::MissionType;
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::trigger_runtime::lifecycle::classify_map_triggers;
+use crate::sim::trigger_runtime::lifecycle::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::lifecycle::object_has_trigger_tag;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::rng_state;
 use crate::sim::world::{FrameEffects, Simulation};
 
 #[test]
@@ -15,12 +20,12 @@ fn authored_signed_group_queues_guard_across_houses() {
     };
     let rules = &retail.rules;
     let mut sim = Simulation::with_seed(0x6DDC_EC);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     // The clear arena and registered Houses are scene priors. Group, missions,
     // object construction and the live elapsed Trigger use production readers.
     crate::sim::arena_fixture::flat_arena(&mut sim, rules);
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     sim.session.set_game_mode(ScenarioGameMode::Skirmish);
     // This unit-only scene uses the normal non-short-game defeat policy.
     sim.session.game_options_mut_for_test().short_game = false;
@@ -47,9 +52,24 @@ fn authored_signed_group_queues_guard_across_houses() {
         &map.ini,
         RulePolicy::stock_multiplayer(),
     );
-    sim.initialize_trigger_definitions(&map, &teams, None, None, None);
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &teams,
+        None,
+        None,
+        None,
+    );
     assert_eq!(sim.spawn_from_map(&map.entities, Some(rules)), 4);
-    sim.classify_map_triggers(rules);
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        rules,
+    );
     let ids = [8, 20, 10, 12].map(|rx| {
         sim.entities()
             .values()
@@ -61,7 +81,7 @@ fn authored_signed_group_queues_guard_across_houses() {
         let entity = sim.entities().get(id).unwrap();
         assert_eq!(entity.object_group(), group, "the map's signed Group");
         assert!(
-            !sim.object_has_trigger_tag(id),
+            !object_has_trigger_tag(&sim.trigger_runtime, id),
             "no object attachment prior"
         );
     }
@@ -70,7 +90,7 @@ fn authored_signed_group_queues_guard_across_houses() {
     let before = ids.map(|id| sim.entities().get(id).unwrap().mission.clone());
     assert_eq!(before[0].current().known(), Some(MissionType::Sleep));
     assert_eq!(before[1].current().known(), Some(MissionType::Harmless));
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
 
     // Poll the real Event13/Tag separately from per-object AI so an eager
     // Commence, timer reset or unrelated House/Tag gate is observable.
@@ -96,5 +116,9 @@ fn authored_signed_group_queues_guard_across_houses() {
             assert_eq!(mission, before[index], "different group or active mission");
         }
     }
-    assert_eq!(sim.rng_state(), rng, "WakeupGroup draws no RNG");
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng,
+        "WakeupGroup draws no RNG"
+    );
 }

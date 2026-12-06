@@ -5,6 +5,8 @@
 //! | --- | --- |
 //! | `Passable.<SpeedType>` | the land row's cost for that SpeedType (`ResolvedTerrainGrid::land_speed_costs`, the 89EA40 table CheckCellPassability reads): passable when not zero. Terrain only; objects and overlays standing there are not asked |
 //! | `Revealed` | the viewpoint house's revealed map (`FogState::is_cell_revealed`) |
+//! | `Waypoint` | the lowest waypoint the map sets on the cell (`ScenarioSession::waypoint_at`, an index of the Scenario waypoint table), -1 for none |
+//! | `Cell` | the cell's own reference; read through a waypoint reference, the waypoint's cell |
 //! | `Placeable` | `production::is_within_build_area` (Display4A8EB0's proximity) and `build_site::can_place_building_at` (BuildingTypeClass::CanPlaceAt `0x00464AC0`) for the viewpoint house and the query's TechnoType at this cell as the foundation's top left; 0 for a type that is not a building. Only in `find` with a type, else `Unsupported` |
 //! | `Difficulty` | the trigger difficulty (`Simulation::trigger_difficulty`), the index the `TriggerDef.difficulty` mask uses |
 //! | `MissionTimer`, `MissionTimerRunning` | the scenario countdown (TAction 23..27): frames left, also while stopped, and whether it runs |
@@ -33,6 +35,7 @@ use crate::map::resolved_terrain::{overlay_reduced_zone_type, zone_class};
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::object_type::ObjectCategory;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::trigger_runtime::trigger_difficulty;
 
 /// The MovementZone a `Zone.<MovementZone>` property names.
 fn zone_movement_zone(name: &str) -> Option<MovementZone> {
@@ -73,13 +76,13 @@ impl Reader<'_> {
     /// A cell's property (appendix 7.6), viewpoint properties for `view`.
     /// A cell outside the map is `NotFound`.
     pub(super) fn cell_property(&self, x: u16, y: u16, name: &str, view: View) -> (i64, Status) {
-        let Some(terrain) = self.sim.resolved_terrain() else {
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return (0, Status::Unsupported);
         };
         let Some(cell) = terrain.cell(x, y) else {
             return (0, Status::NotFound);
         };
-        let overlay = || self.sim.overlay_grid().map(|grid| grid.cell(x, y));
+        let overlay = || self.map.overlay_grid.as_ref().map(|grid| grid.cell(x, y));
         let value = match name {
             "LandType" => i64::from(cell.land_type),
             "Height" => i64::from(cell.level),
@@ -100,28 +103,30 @@ impl Reader<'_> {
                 )
                 .map_or(0, i64::from)
             }
-            "Waypoint" => (0..crate::map::waypoints::WAYPOINT_SLOT_COUNT as i32)
-                .find(|&n| {
-                    self.sim.session.waypoint_is_valid(n)
-                        && self.sim.session.waypoint_cell(n) == Some((x as i16, y as i16))
-                })
+            // One lookup in the session's index of the waypoint table.
+            "Waypoint" => self
+                .session
+                .waypoint_at((x as i16, y as i16))
                 .map_or(-1, i64::from),
+            // The cell's own reference: for a waypoint reference, its cell.
+            "Cell" => cell_ref(x, y),
             "CellTag" => {
                 let identity = terrain.native_cell_identity((x as i16, y as i16));
-                if self.sim.trigger_runtime.cell_tag(identity).is_some() {
+                if self.triggers.cell_tag(identity).is_some() {
                     return (0, Status::Unsupported);
                 }
                 0
             }
             "Revealed" => match self.viewpoint(view) {
-                Ok(house) => i64::from(self.sim.fog.is_cell_revealed(house, x, y)),
+                Ok(house) => {
+                    i64::from(self.fog.shows_objects_to(house, x, y, false, Some(terrain)))
+                }
                 Err(status) => return (0, status),
             },
             "Placeable" => return self.placeable(x, y, view),
             "Obstructed" => {
                 let building = self
-                    .sim
-                    .occupancy()
+                    .occupancy
                     .first_building_on_layer(x, y, MovementLayer::Ground)
                     .is_some();
                 let blocking_overlay = overlay()
@@ -133,7 +138,7 @@ impl Reader<'_> {
             }
             _ if name.starts_with("Zone.") => {
                 let (Some(movement_zone), Some(zones)) =
-                    (zone_movement_zone(name), self.sim.zone_grid.as_ref())
+                    (zone_movement_zone(name), self.map.zone_grid.as_ref())
                 else {
                     return (0, Status::Unsupported);
                 };
@@ -174,40 +179,62 @@ impl Reader<'_> {
         if object.category != ObjectCategory::Building {
             return (0, Status::Ok);
         }
-        let Some(owner) = self.sim.interner.try_resolve(house) else {
+        let Some(owner) = self.interner.try_resolve(house) else {
             return (0, Status::Gone);
         };
-        let placeable =
-            crate::sim::production::is_within_build_area(self.sim, self.rules, owner, object, x, y)
-                && crate::sim::build_site::can_place_building_at(
-                    self.sim,
-                    self.rules,
-                    self.overlay_registry,
-                    object,
-                    (x as i16, y as i16),
-                    Some(house),
-                    None,
-                    None,
-                );
+        let placeable = crate::sim::production::is_within_build_area(
+            self.occupancy,
+            self.entities,
+            self.interner,
+            self.session,
+            self.debug_tools,
+            self.alliances,
+            self.houses,
+            self.rules,
+            owner,
+            object,
+            x,
+            y,
+        ) && crate::sim::build_site::can_place_building_at(
+            self.playfield_bounds,
+            self.object_placement_scope_depth,
+            self.occupancy,
+            self.raw_occupation,
+            self.entities,
+            self.interner,
+            self.terrain_objects,
+            self.session,
+            self.debug_tools,
+            self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            self.rules,
+            self.overlay_registry,
+            object,
+            (x as i16, y as i16),
+            Some(house),
+            None,
+            None,
+        );
         (i64::from(placeable), Status::Ok)
     }
 
     /// A global rules reference property (appendix 7.8).
     pub(super) fn global_property(&self, name: &str) -> (i64, Status) {
-        let session = &self.sim.session;
+        let session = self.session;
         let value = match name {
             "Frame" => i64::from(session.binary_frame()),
-            "PlayerCount" => i64::from(crate::sim::crates::human_player_count(self.sim)),
+            "PlayerCount" => i64::from(crate::sim::crates::human_player_count(self.houses)),
             "GameSpeed" => i64::from(session.game_options().game_speed),
-            "Difficulty" => i64::from(self.sim.trigger_difficulty()),
+            "Difficulty" => i64::from(trigger_difficulty(self.session, self.triggers)),
             "MissionTimer" => i64::from(session.campaign_countdown_frames()),
             "MissionTimerRunning" => i64::from(session.scenario_timer_view().is_some()),
             "AmbientLight" => i64::from(session.lighting().current_ambient()),
-            "IonStormActive" => {
-                i64::from(crate::sim::superweapon::lightning_storm::raging(self.sim))
-            }
+            "IonStormActive" => i64::from(crate::sim::superweapon::lightning_storm::raging(
+                self.lightning_storm,
+            )),
             // The room switch "Allow automation" (RFC 0001 6i, 10).
-            "AutomationAllowed" => i64::from(self.sim.ext_modules.automation_allowed),
+            "AutomationAllowed" => i64::from(self.ext_modules.automation_allowed),
             _ => return (0, Status::Unsupported),
         };
         (value, Status::Ok)
@@ -237,7 +264,7 @@ impl Reader<'_> {
                 )));
             }
         }
-        let Some(terrain) = self.sim.resolved_terrain() else {
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return Ok((FindPage::default(), Status::Unsupported));
         };
         let (width, height) = (i64::from(terrain.width()), i64::from(terrain.height()));
@@ -245,7 +272,9 @@ impl Reader<'_> {
         let (centre, x0, y0, x1, y1) = match query.area {
             Area::Map => (None, 0, 0, width, height),
             Area::Circle { cell, radius } => {
-                let (cx, cy) = area_cell(cell)?;
+                let Some((cx, cy)) = self.area_cell(cell)? else {
+                    return Ok((FindPage::default(), Status::NotFound));
+                };
                 let cells = i64::from(radius) / 256 + 1;
                 (
                     Some((cx, cy)),
@@ -260,7 +289,9 @@ impl Reader<'_> {
                 width: w,
                 height: h,
             } => {
-                let (cx, cy) = area_cell(cell)?;
+                let Some((cx, cy)) = self.area_cell(cell)? else {
+                    return Ok((FindPage::default(), Status::NotFound));
+                };
                 (None, cx, cy, cx + i64::from(w), cy + i64::from(h))
             }
         };
@@ -308,10 +339,17 @@ impl Reader<'_> {
     }
 }
 
-/// An area's cell, which must be a cell reference.
-fn area_cell(cell: i64) -> Result<(i64, i64), Invalid> {
-    match decode_ref(cell)? {
-        Some(Ref::Cell { x, y }) => Ok((i64::from(x), i64::from(y))),
-        _ => Err(Invalid(format!("{cell:#x} is not a cell reference"))),
+impl Reader<'_> {
+    /// A `find` area's cell (appendix "References"): a cell reference, or
+    /// a waypoint reference's cell, `None` for a waypoint the map does not
+    /// set (the search answers `NotFound`). Anything else is invalid.
+    pub(super) fn area_cell(&self, cell: i64) -> Result<Option<(i64, i64)>, Invalid> {
+        Ok(match decode_ref(cell)? {
+            Some(Ref::Cell { x, y }) => Some((i64::from(x), i64::from(y))),
+            Some(Ref::Waypoint(number)) => self
+                .waypoint_cell(number)
+                .map(|(x, y)| (i64::from(x), i64::from(y))),
+            _ => return Err(Invalid(format!("{cell:#x} is not a cell reference"))),
+        })
     }
 }

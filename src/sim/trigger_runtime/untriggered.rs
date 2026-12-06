@@ -2,13 +2,11 @@
 //! module `action` import (`sim::ext_modules::actions`, RFC 0001 section 6b)
 //! runs the same executor a map trigger does, with no live trigger.
 
-use super::{
-    DefinitionReference, RuntimeAction, TagEventInput, TriggerActionContext, TriggerEffect,
-};
+use super::{DefinitionReference, RuntimeAction, TagEventInput, TriggerActionContext};
 use crate::map::actions::ActionEntry;
 use crate::rules::sound_ini::SoundReference;
 use crate::sim::intern::InternedId;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::trigger_runtime::TriggerRuntime;
 
 /// A TeamType, TriggerType or TagType ordinal in the map's definitions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,87 +37,77 @@ pub(crate) struct StockActionCall {
     pub(crate) actor: Option<u64>,
 }
 
-impl Simulation {
-    /// Runs one stock action through `apply_live_trigger_action` with no live
-    /// trigger, then publishes its effects. Kinds that select a house through
-    /// the live trigger (`6E45E0`) or walk the trigger's tagged objects
-    /// refuse without one, as the native executor does for a null trigger.
-    /// Returns the executor's receipt.
-    pub(crate) fn run_untriggered_stock_action(
-        &mut self,
-        call: StockActionCall,
-        rules: &crate::rules::ruleset::RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+impl StockActionCall {
+    /// The executor's action and context for this stock action with no live
+    /// trigger. The caller (`ext_modules::actions`' stock arm) runs them
+    /// through `Simulation::apply_live_trigger_action` and publishes the
+    /// effects. Kinds that select a house through the live trigger (`6E45E0`)
+    /// or walk the trigger's tagged objects refuse without one, as the native
+    /// executor does for a null trigger.
+    #[must_use = "run it through Simulation::apply_live_trigger_action and publish the effects"]
+    pub(crate) fn into_untriggered_action(self) -> (RuntimeAction, TriggerActionContext) {
         let action = RuntimeAction {
             entry: ActionEntry {
-                kind: call.kind,
-                params: call.params,
-                waypoint_index: call.waypoint,
+                kind: self.kind,
+                params: self.params,
+                waypoint_index: self.waypoint,
             },
-            reference: call.reference.map(|reference| match reference {
+            reference: self.reference.map(|reference| match reference {
                 StockReference::Team(index) => DefinitionReference::Team(index),
                 StockReference::Trigger(index) => DefinitionReference::Trigger(index),
                 StockReference::Tag(index) => DefinitionReference::Tag(index),
             }),
-            value: call.value,
-            sound: call.sound,
+            value: self.value,
+            sound: self.sound,
         };
         let context = TriggerActionContext {
             live_index: None,
-            incoming_house: call.house,
+            incoming_house: self.house,
             input: TagEventInput {
-                actor: call.actor,
+                actor: self.actor,
                 ..TagEventInput::default()
             },
         };
-        let mut effects: Vec<TriggerEffect> = Vec::new();
-        let handled = self.apply_live_trigger_action(
-            &action,
-            context,
-            &mut effects,
-            rules,
-            overlay_registry,
-            frame_effects,
-        );
-        self.publish_trigger_effects(effects);
-        handled
-    }
-
-    /// A map definition's ordinal by ID, ignoring case, as the map reader
-    /// resolves a name operand. Unlike the reader, it never allocates a new
-    /// definition for an unknown name.
-    pub(crate) fn stock_definition(&self, kind: StockReferenceKind, id: &str) -> Option<usize> {
-        let definitions = &self.trigger_runtime.definitions;
-        match kind {
-            StockReferenceKind::Team => definitions
-                .team_types
-                .iter()
-                .position(|team| team.eq_ignore_ascii_case(id)),
-            StockReferenceKind::Trigger => definitions
-                .trigger_types
-                .iter()
-                .position(|trigger| trigger.id.eq_ignore_ascii_case(id)),
-            StockReferenceKind::Tag => definitions
-                .tag_types
-                .iter()
-                .position(|tag| tag.id.eq_ignore_ascii_case(id)),
-        }
-    }
-
-    /// The TeamType ID `index` names (the module API's TeamType ID is the
-    /// map definitions' ordinal).
-    pub(crate) fn stock_team_type_name(&self, index: usize) -> Option<&str> {
-        self.trigger_runtime
-            .definitions
-            .team_types
-            .get(index)
-            .map(String::as_str)
+        (action, context)
     }
 }
 
-/// Which definitions [`Simulation::stock_definition`] searches.
+/// A map definition's ordinal by ID, ignoring case, as the map reader
+/// resolves a name operand. Unlike the reader, it never allocates a new
+/// definition for an unknown name.
+pub(crate) fn stock_definition(
+    triggers: &TriggerRuntime,
+    kind: StockReferenceKind,
+    id: &str,
+) -> Option<usize> {
+    let definitions = &triggers.definitions;
+    match kind {
+        StockReferenceKind::Team => definitions
+            .team_types
+            .iter()
+            .position(|team| team.eq_ignore_ascii_case(id)),
+        StockReferenceKind::Trigger => definitions
+            .trigger_types
+            .iter()
+            .position(|trigger| trigger.id.eq_ignore_ascii_case(id)),
+        StockReferenceKind::Tag => definitions
+            .tag_types
+            .iter()
+            .position(|tag| tag.id.eq_ignore_ascii_case(id)),
+    }
+}
+
+/// The TeamType ID `index` names (the module API's TeamType ID is the
+/// map definitions' ordinal).
+pub(crate) fn stock_team_type_name(triggers: &TriggerRuntime, index: usize) -> Option<&str> {
+    triggers
+        .definitions
+        .team_types
+        .get(index)
+        .map(String::as_str)
+}
+
+/// Which definitions [`stock_definition`] searches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StockReferenceKind {
     Team,

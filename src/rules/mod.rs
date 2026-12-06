@@ -122,7 +122,6 @@
 pub mod aircraft_trailer;
 pub mod airstrike;
 pub(crate) mod threat_coefficients;
-#[cfg(feature = "phobos")]
 pub mod airstrike_targets;
 pub mod attach_effect;
 pub mod building_select_bracket;
@@ -131,6 +130,7 @@ pub mod insignia_type;
 pub mod kratos_crawling_flh;
 pub mod kratos_freeze;
 pub mod kratos_switch;
+pub(crate) mod npatch_side_features;
 pub mod npatch_switch;
 #[cfg(feature = "phobos")]
 pub mod invulnerability_rules;
@@ -162,18 +162,18 @@ pub mod phobos_sw_sidebar;
 pub mod phobos_warhead_anim;
 pub mod phobos_radiation;
 pub mod phobos_shields;
-/// Whether this binary compiles all the supported Phobos extensions. Whether
+/// False in every build: `phobos` is no Cargo feature, so the unported Phobos
+/// code still behind `cfg(feature = "phobos")` is compiled by no build. Whether
 /// Phobos plays in a game is the per-game switch [`ruleset::RuleSet::phobos`],
-/// decided from the game's data by [`phobos_switch`], which a build with this
-/// feature turns on in every game; this gates the `cfg(feature = "phobos")`
-/// sites not yet moved to that switch, and launch and network identity.
+/// decided from the game's data (`[General] Phobos=`), the launch setting
+/// (`[VERA] Phobos=`) and its keys by [`phobos_switch`]; the pieces still behind
+/// the feature and the launch and network identity are what this marks now.
+/// Every piece's PR moves its sites to the switch and deletes its feature
+/// (issue #5361).
 pub const PHOBOS_ENABLED: bool = cfg!(feature = "phobos");
-/// Whether this binary includes VERA20K's own extension behaviors. INIs cannot
-/// change it; builds without the feature keep every stock path.
+/// False in every build: `verax` is no Cargo feature, so VERA20K's own
+/// extension code still behind `cfg(feature = "verax")` is compiled by no build.
 pub const VERAX_ENABLED: bool = cfg!(feature = "verax");
-/// Whether this binary includes the NPBUG bug-fix extension. INIs cannot
-/// change it; builds without the feature keep every native path.
-pub const NPBUG_ENABLED: bool = cfg!(feature = "npbug");
 pub mod ares_switch;
 pub(crate) mod ares_prerequisites;
 pub(crate) mod ares_armor;
@@ -195,6 +195,7 @@ pub(crate) mod ares_firestorm;
 pub(crate) mod ares_prism_forwarding;
 pub mod ares_cloak_power;
 pub mod ares_mouse_cursor;
+pub mod ares_ui_settings;
 pub(crate) mod ares_veterancy;
 pub(crate) mod ares_production;
 pub(crate) mod ares_techno_type;
@@ -233,6 +234,8 @@ mod country_veterancy_tests;
 pub mod effect_asset_catalog;
 pub mod end_game;
 pub mod error;
+#[cfg(all(test, tests_rules_a_n))]
+mod extension_switch_tests;
 pub mod flh;
 pub mod foundation;
 pub mod gattling_type;
@@ -250,6 +253,8 @@ pub mod jumpjet_params;
 mod kratos_crawling_flh_tests;
 #[cfg(all(test, tests_rules_a_n))]
 mod kratos_switch_tests;
+#[cfg(all(test, tests_rules_a_n))]
+mod npatch_side_features_tests;
 #[cfg(all(test, tests_rules_a_n))]
 mod npatch_switch_tests;
 pub mod locomotor_type;
@@ -276,6 +281,7 @@ mod radial_indicator_tests;
 pub mod recoil;
 pub mod secret_lab;
 pub mod retail_sources;
+pub mod room_inis;
 pub mod rule_policy;
 pub(crate) mod rules_type_references;
 pub mod ruleset;
@@ -293,7 +299,9 @@ pub mod team_ai_ini;
 pub mod terrain_asset_catalog;
 pub mod terrain_object_type;
 pub mod terrain_rules;
+pub(crate) mod theater;
 pub mod tiberium_type;
+pub mod vera_ai;
 pub mod voxel_anim_type;
 pub mod voxel_asset_catalog;
 mod voxel_model_plan;

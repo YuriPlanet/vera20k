@@ -9,10 +9,14 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{Health, TargetKind};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
+use crate::sim::mission::retask::reset_orders_to_guard;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::passenger::open_topped_passengers_take_target;
 use crate::sim::passenger::{PassengerCargo, PassengerRole};
 use crate::sim::rng::SimRng;
 use crate::sim::world::Simulation;
+use crate::sim::world::order_actor_admits;
+use crate::sim::world::order_object_token_admits;
 use serde_json::Value;
 
 fn corpus() -> Value {
@@ -37,11 +41,13 @@ fn target(label: &str) -> Option<TargetKind> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_infantry_target_assignment_matches_58_ordinary_original_rows() {
     compare_original_infantry_target_rows(TargetConsumer::ClassSetter);
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ordered_attack_uses_the_class_setter_for_46_original_infantry_rows() {
     // Event4C7467 calls virtual+3C8 before its destination setter. Replay
     // eligible positive target rows through the production command consumer;
@@ -57,6 +63,7 @@ fn reset_orders_to_guard_uses_class_setter_for_native_null_rows() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn open_topped_passenger_target_clear_uses_class_setter_for_native_null_rows() {
     // Original710550 walks the cargo head and calls each virtual+3C8 at71056C.
     // The saved class receiver rows bound this caller comparison; native full
@@ -176,9 +183,6 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
             .set_is_prone_for_test(before["prone"].as_u64().unwrap() != 0);
         actor.set_falling_down_for_test(input["falling"].as_u64().unwrap() != 0);
         actor
-            .passive_scan
-            .set_passively_acquired_target_for_test(before["passive"].as_u64().unwrap() != 0);
-        actor
             .attack_target
             .set_for_test(
                 target(before["target"].as_str().unwrap()).map(|target| match target {
@@ -203,7 +207,13 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
             before["action_repeat"].as_i64().unwrap() as i32,
             1,
         ));
+        let actor_id = actor.stable_id();
         sim.substrate.entities.insert(actor);
+        sim.substrate
+            .entities
+            .passive_scan_mut_for_test(actor_id)
+            .unwrap()
+            .set_passively_acquired_target_for_test(before["passive"].as_u64().unwrap() != 0);
         for id in [2, 3] {
             let mut recipient = GameEntity::new_at_frame_zero_for_test(
                 id,
@@ -243,8 +253,14 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
         let main_before = sim.main_rng.logical_state();
         let mapgen_before = sim.mapgen_rng.logical_state();
         if consumer == TargetConsumer::OrderedAttack {
-            assert!(sim.order_actor_admits(1), "{name}: actor admission");
-            assert!(sim.order_object_token_admits(2), "{name}: target admission");
+            assert!(
+                order_actor_admits(&sim.substrate.entities, 1),
+                "{name}: actor admission"
+            );
+            assert!(
+                order_object_token_admits(&sim.substrate.entities, &sim.terrain_objects, 2),
+                "{name}: target admission"
+            );
             assert!(
                 sim.apply_command(
                     "Receiver",
@@ -280,11 +296,30 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
                             sim.session.binary_frame(),
                         )
                         .unwrap();
-                    sim.reset_orders_to_guard(
+                    reset_orders_to_guard(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        &mut sim.substrate,
+                        &mut sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.object_placement_scope,
+                        &mut sim.scenario_rng,
+                        &sim.fog,
+                        &sim.house_alliances,
+                        &mut sim.lifecycle_test_events,
+                        &mut sim.sound_events,
+                        &sim.team_script_vm,
+                        &sim.houses,
+                        &sim.map,
+                        &sim.ares_firestorm,
+                        &sim.ares_tunnels,
+                        &sim.trigger_runtime,
                         1,
                         rules,
-                        &mut crate::sim::world::FrameEffects::default(),
                     );
+                    sim.apply_call_follow_ups_for_test(rules);
                     let actor = sim.substrate.entities.get(1).unwrap();
                     assert_eq!(actor.archive_target(), None, "{name}: Guard archive");
                     assert_eq!(
@@ -315,12 +350,21 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
                     );
                     transport.set_passenger_role_for_test(PassengerRole::transport(cargo));
                     sim.substrate.entities.insert(transport);
-                    sim.open_topped_passengers_take_target(
+                    open_topped_passengers_take_target(
+                        &sim.substrate.entities,
+                        &mut sim.substrate.call_follow_ups,
+                        &sim.substrate.voxel_anims,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.house_alliances,
+                        &sim.houses,
+                        &sim.map,
                         4,
                         requested,
                         rules,
-                        &mut crate::sim::world::FrameEffects::default(),
                     );
+                    sim.apply_call_follow_ups_for_test(rules);
                 }
                 TargetConsumer::OwnerChange => {
                     let new_owner = sim.interner.intern("NewOwner");
@@ -369,7 +413,11 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
             "{name}",
         );
         assert_eq!(
-            actor.passive_scan.acquired(),
+            sim.substrate
+                .entities
+                .passive_scan(actor.stable_id())
+                .unwrap()
+                .acquired(),
             after["passive"].as_u64().unwrap() != 0,
             "{name}",
         );

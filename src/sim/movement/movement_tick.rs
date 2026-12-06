@@ -51,7 +51,8 @@ pub(super) fn snapshot_mover(
     entity_id: u64,
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
 ) -> Option<MoverSnapshot> {
-    let e = entities.get(entity_id)?;
+    let (slot, e) = entities.get_in_hot_slot(entity_id)?;
+    let mover_facts = entities.mover_facts_at(slot);
     Some(MoverSnapshot {
         category: e.category(),
         speed_type: e.locomotor.as_ref().map(|l| l.speed_type()),
@@ -60,8 +61,8 @@ pub(super) fn snapshot_mover(
             .as_ref()
             .map(|l| l.movement_zone())
             .unwrap_or(MovementZone::Normal),
-        omni_crusher: e.mover_facts.omni_crusher(),
-        regular_crusher: e.mover_facts.regular_crusher(),
+        omni_crusher: mover_facts.omni_crusher(),
+        regular_crusher: mover_facts.regular_crusher(),
         locomotor_kind: e.locomotor.as_ref().map(|l| l.active_kind()),
         allow_zone_hierarchy: playfield_bounds.is_none() || e.in_playfield(),
     })
@@ -888,9 +889,9 @@ pub(crate) fn tick_movement_with_grids(
     sim.session.set_tick_for_test(sim_tick);
     sim.session.set_binary_frame_for_test(native_frame);
     *sim.house_alliances_mut_for_test() = alliances.clone();
-    *sim.path_grid = path_grid.cloned().map(std::sync::Arc::new);
-    *sim.zone_grid = zone_grid.cloned().map(Into::into);
-    *sim.resolved_terrain = resolved_terrain.cloned();
+    *sim.map.path_grid = path_grid.cloned().map(std::sync::Arc::new);
+    *sim.map.zone_grid = zone_grid.cloned().map(Into::into);
+    *sim.map.resolved_terrain = resolved_terrain.cloned();
     sim.set_playfield_bounds_for_test(playfield_bounds);
     sim.set_terrain_speed_config_for_test(terrain_speed_config.clone());
     let order = live_order
@@ -959,14 +960,20 @@ impl PendingMovementPass {
     /// `MoverReentry`), reading the Simulation's current grids and state.
     pub(crate) fn reenter_mover(
         &mut self,
-        sim: &mut crate::sim::world::Simulation,
+        playfield_bounds: Option<PlayfieldBounds>,
+        entities: &mut EntityStore,
+        interner: &crate::sim::intern::StringInterner,
+        houses: &crate::sim::houses::Houses,
+        path_grid: Option<&PathGrid>,
+        terrain: Option<&ResolvedTerrainGrid>,
+        binary_frame: u32,
         reentry: MoverReentry,
         rules: &crate::rules::ruleset::RuleSet,
     ) {
         let grids = PassGrids {
-            path_grid: sim.path_grid.as_deref(),
-            resolved_terrain: sim.resolved_terrain.as_ref(),
-            playfield_bounds: sim.playfield_bounds(),
+            path_grid,
+            resolved_terrain: terrain,
+            playfield_bounds,
         };
         let (entity_id, entry) = match reentry {
             MoverReentry::FootPath(request) => {
@@ -975,13 +982,13 @@ impl PendingMovementPass {
             MoverReentry::AfterTrackEnd(entity_id) => (entity_id, VisitEntry::AfterTrackEnd),
         };
         advance_ordinary_mover(
-            &mut sim.substrate.entities,
+            &mut *entities,
             entity_id,
             grids,
-            sim.session.binary_frame(),
-            &sim.interner,
+            binary_frame,
+            interner,
             rules,
-            &sim.houses,
+            houses,
             &mut self.effects,
             entry,
         );
@@ -1025,6 +1032,29 @@ pub(crate) fn begin_movement(
         playfield_bounds,
     };
     let mut effects = MovementPassEffects::default();
+    // Drive/Ship enter the pass only to hand Process_Movement or its retained
+    // track to the Simulation. Ask their locomotor once here instead of
+    // running Walk's idle-tail preparation and the ordinary-mover dispatch,
+    // which would look the same entity up twice more and find no Walk work.
+    if let Some(actor) = entities.get(entity_id)
+        && let Some(family) = actor
+            .locomotor
+            .as_ref()
+            .and_then(|loco| super::track_process::TrackFamily::from_kind(loco.active_kind()))
+    {
+        effects.stats.movers_total = effects.stats.movers_total.saturating_add(1);
+        if super::track_head::active_track_family(actor).is_some() {
+            effects.native_track = Some(super::track_process::TrackInvocation {
+                entity_id,
+                family,
+                active_gate: true,
+                retry: false,
+            });
+        } else {
+            effects.track_movement = Some((entity_id, family));
+        }
+        return PendingMovementPass { effects };
+    }
     let ordinary_mover = prepare_movement_visit(entities, entity_id);
     if ordinary_mover {
         advance_ordinary_mover(

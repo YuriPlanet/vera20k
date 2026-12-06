@@ -320,7 +320,7 @@ fn whole_choices_match_native() {
             .iter()
             .map(|building| {
                 let ty = rules.object(building[0].as_str().unwrap()).unwrap();
-                (cell(&building[1]), ty)
+                CoverBuilding::plain(cell(&building[1]), ty)
             })
             .collect();
         let nodes = row_nodes(row);
@@ -329,18 +329,12 @@ fn whole_choices_match_native() {
             center: cell(&row["center"]),
             bounds: rect(&row["rect"]),
             buildings,
-            side_index: int(&row["side"]) as i32,
             country_bit: country_bit(country),
             tech_level: int(&row["tech"]) as i32,
-            candidate_tech_levels: rules
-                .base_defense_types(int(&row["side"]) as i32)
-                .iter()
-                .map(|id| {
-                    rules
-                        .object_in_category(ObjectCategory::Building, id)
-                        .map(|object| object.tech_level)
-                })
-                .collect(),
+            candidates: DefenseChoice::candidate_pool(&rules, int(&row["side"]) as i32, |object| {
+                object.tech_level
+            }),
+            cost_factors: None,
             enemy: (int(&row["enemy"]) != -1).then(|| force_values(&row["values"])),
             fudge: ints(&row["fudge"])[int(&row["difficulty"]) as usize],
             node_type: nodes[int(&row["index"]) as usize].type_or_control,
@@ -442,8 +436,265 @@ fn production_state_feeds_the_choice_as_native() {
         height,
     );
 
-    let choice = DefenseChoice::of_house(&sim, &rules, owner, int(&row["index"]) as usize)
-        .expect("the house's choice");
+    let choice = DefenseChoice::of_house(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.houses,
+        &rules,
+        owner,
+        int(&row["index"]) as usize,
+    )
+    .expect("the house's choice");
     assert_eq!(choice.buildings.len(), 9, "every building is the house's");
     assert!(check_choice(row, &choice, row_nodes(row)));
+}
+
+/// RA2 (`AI_ChooseNextProduction @ 0x004F1190`): no `[AI] *BaseDefenses=`
+/// list, values from the weapons (`0x0045EAA0`), a third each with no threat
+/// draws (`0x004F1541`), and each weight its value plus `10000 / Cost_Of`
+/// the house (`0x004F197E..0x004F19BD`), here at half price. Without
+/// defenses the gaps tie, so infantry is preferred; its candidates are every
+/// BuildingType first to last (`0x004F2190`): PILL (60 + 40) then TESL
+/// (60 + 13).
+#[test]
+fn ra2_choice_walks_every_building_type_and_weighs_cost() {
+    let text = "[AI]\nMaximumBaseDefenseValue=60\n\
+        [Countries]\n0=C0\n[C0]\nParentCountry=C0\nCostBuildingsMult=0.5\nCostDefensesMult=0.5\n\
+        [InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n\
+        [BuildingTypes]\n0=POWR\n1=FLAK\n2=PILL\n3=TESL\n\
+        [POWR]\nStrength=100\nOwner=C0\nTechLevel=1\n\
+        [FLAK]\nStrength=100\nIsBaseDefense=yes\nOwner=C0\nTechLevel=1\nCost=1000\nPrimary=Flak\n\
+        [PILL]\nStrength=100\nIsBaseDefense=yes\nOwner=C0\nTechLevel=1\nCost=500\nPrimary=Gun\n\
+        [TESL]\nStrength=100\nIsBaseDefense=yes\nOwner=C0\nTechLevel=1\nCost=1500\nPrimary=Zap\n\
+        [Flak]\nDamage=40\nROF=20\nProjectile=Up\nWarhead=HE\n\
+        [Gun]\nDamage=30\nROF=20\nProjectile=Flat\nWarhead=HE\n\
+        [Zap]\nDamage=100\nROF=20\nProjectile=Flat\nWarhead=HE\n\
+        [Up]\nAA=yes\nAG=no\n[Flat]\nAA=no\nAG=yes\n\
+        [HE]\nVerses=100%,100%,100%,90%,50%,100%,100%,100%,100%,100%,100%\n";
+    crate::util::ra2_launch::set_override(true);
+    let rules = RuleSet::from_ini(&IniFile::from_str(text));
+    crate::util::ra2_launch::clear_override();
+    let rules = rules.unwrap();
+    let values = |id: &str| {
+        let ty = rules.object(id).unwrap();
+        [
+            ty.anti_air_value,
+            ty.anti_armor_value,
+            ty.anti_infantry_value,
+        ]
+    };
+    // base = ftol(Damage / (ROF * 0.025)): 80, 60 and 200 (capped at 60).
+    assert_eq!(values("FLAK"), [60, 0, 0]);
+    assert_eq!(values("PILL"), [0, 30, 60]);
+    assert_eq!(values("TESL"), [0, 60, 60]);
+    let choice = ra2_house_choice(&rules, "C0", 10, (5, 5), (0, 0, 10, 10), &[]);
+    let mut asked = Vec::new();
+    let pick = choice
+        .pick(|low, high| {
+            asked.push((low, high));
+            101
+        })
+        .expect("a defense");
+    assert_eq!(asked, [(1, 173)], "no threat draws, one weighted draw");
+    assert_eq!(pick.defense.id, "TESL");
+}
+
+/// House `Computer` of `country` (side 0, `tech` level) as production state
+/// holds it, and its choice for plan node 0 ([`DefenseChoice::of_house`]):
+/// each of `buildings` (type, cell, upgrade slots) placed through Unlimbo on
+/// the arena, the plan `center`, the reserved `bounds` and the country's
+/// `Cost*Mult=`; no enemy.
+fn ra2_house_choice<'r>(
+    rules: &'r RuleSet,
+    country: &str,
+    tech: i32,
+    center: (u16, u16),
+    bounds: (i32, i32, i32, i32),
+    buildings: &[(&str, (u16, u16), [Option<&str>; 3])],
+) -> DefenseChoice<'r> {
+    let mut sim = Simulation::new();
+    crate::sim::arena_fixture::flat_ground(&mut sim, rules);
+    let owner = sim.interner.intern("Computer");
+    let country = sim.interner.intern(country);
+    let mut house = HouseState::new(owner, 0, Some(country), false, 0, tech);
+    house.set_base_plan_center_for_test(center);
+    house.base_plan_mut().set_nodes_for_test(vec![BasePlanNode {
+        type_or_control: -1,
+        packed_cell: pack_base_plan_cell(i32::from(center.0), i32::from(center.1) + 3),
+        filled: false,
+        retry_count: 0,
+    }]);
+    house.project_country_mults(rules, &sim.interner);
+    sim.houses.register(house);
+    for &(name, (x, y), upgrades) in buildings {
+        let id = sim
+            .spawn_object(name, "Computer", x, y, 0, rules)
+            .unwrap_or_else(|| panic!("{name} spawns"));
+        let upgrades = upgrades.map(|upgrade| upgrade.map(|name| sim.interner.intern(name)));
+        let count = upgrades.iter().flatten().count() as i8;
+        if count > 0 {
+            sim.substrate
+                .entities
+                .get_mut(id)
+                .unwrap()
+                .set_building_upgrades_for_test(count, upgrades);
+        }
+    }
+    let reservation = sim.houses.get_mut(&owner).unwrap().base_reservation_mut();
+    *reservation = Default::default();
+    reservation.update_bounds(bounds.0, bounds.1, bounds.2, bounds.3);
+    let choice = DefenseChoice::of_house(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.houses,
+        rules,
+        owner,
+        0,
+    )
+    .expect("the house's choice");
+    assert_eq!(
+        choice.buildings.len(),
+        buildings.len(),
+        "every building is the house's"
+    );
+    choice
+}
+
+/// game.exe's `AI_ChooseNextProduction @ 0x004F1190` executed on retail RA2
+/// `rules.ini` (`tools/ra2_ai_oracle/base_defense_choice.json`: house node 0, no threat
+/// cells, the Scenario RNG seeded and drawn `prerolls` times), replayed on
+/// the house's production state: the quadrant sums, through the building
+/// getters with their upgrade slots and the values some cases write, the
+/// gaps, the candidate lists, the draws, the pick with twice the weakest
+/// quadrant, and the RNG cursor after.
+#[test]
+fn ra2_choices_match_native_execution() {
+    let Some(bytes) = crate::rules::retail_ini_fixture::retail_archive_bytes("rules.ini") else {
+        return;
+    };
+    let ini = IniFile::from_bytes(&bytes).expect("RA2 rules.ini parses");
+    crate::util::ra2_launch::set_override(true);
+    let retail = RuleSet::from_ini(&ini);
+    crate::util::ra2_launch::clear_override();
+    let retail = retail.expect("the rules read");
+    let oracle = crate::test_fixture::json("tools/ra2_ai_oracle/base_defense_choice.json");
+    let cases = oracle["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 20);
+    const SHIFT: i64 = 34;
+    for row in cases {
+        let label = format!("{} seed {}", row["name"].as_str().unwrap(), row["seed"]);
+        let written;
+        let rules = match row["values"].as_object() {
+            Some(values) => {
+                let mut rules = retail.clone();
+                for (id, values) in values {
+                    rules.set_base_defense_values_for_test(id, ints(values).try_into().unwrap());
+                }
+                written = rules;
+                &written
+            }
+            None => &retail,
+        };
+        // The arena is smaller than the cases' map: every cell moves 34
+        // back along both axes, as the choice reads cells only relative to
+        // the centre and the bounds.
+        let shift = |value: &Value| (int(value) - SHIFT) as u16;
+        let buildings: Vec<_> = row["buildings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(index, building)| {
+                let slots = &row["upgrades"][index.to_string()];
+                (
+                    building[0].as_str().unwrap(),
+                    (shift(&building[1]), shift(&building[2])),
+                    std::array::from_fn(|slot| slots[slot].as_str()),
+                )
+            })
+            .collect();
+        let center = (shift(&row["center"][0]), shift(&row["center"][1]));
+        let choice = ra2_house_choice(
+            rules,
+            row["country"].as_str().unwrap(),
+            int(&row["tech"]) as i32,
+            center,
+            (i32::from(center.0) - 15, i32::from(center.1) - 15, 30, 30),
+            &buildings,
+        );
+
+        let (_, sums) = choice.coverage();
+        let native_sums: Vec<Vec<i32>> = row["sums"].as_array().unwrap().iter().map(ints).collect();
+        for (quadrant, native) in native_sums.iter().enumerate() {
+            let sums: Vec<i32> = (0..3).map(|category| sums[category][quadrant]).collect();
+            assert_eq!(&sums, native, "{label}: quadrant {quadrant} sums");
+        }
+        let (weakest, gaps) = choice.weakest_and_gaps(&sums, &mut |_, _| panic!("no threat draw"));
+        let native_gaps: Vec<u32> = row["gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|bits| {
+                u32::from_str_radix(bits.as_str().unwrap().trim_start_matches("0x"), 16).unwrap()
+            })
+            .collect();
+        assert_eq!(
+            gaps.map(|gap| gap.bits()).to_vec(),
+            native_gaps,
+            "{label}: gaps"
+        );
+        let owned = choice.owned_types();
+        if let Some(native) = row["candidates"].as_array() {
+            for (category, native) in Category::ALL.into_iter().zip(native) {
+                let ids: Vec<&str> = choice
+                    .candidates(category, &owned)
+                    .iter()
+                    .map(|ty| ty.id.as_str())
+                    .collect();
+                let native: Vec<&str> = native
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|id| id.as_str().unwrap())
+                    .collect();
+                assert_eq!(ids, native, "{label}: {category:?} candidates");
+            }
+        }
+
+        let mut rng = SimRng::new(int(&row["seed"]) as u64);
+        for _ in 0..int(&row["prerolls"]) {
+            rng.next_range_i32_inclusive(0, 99);
+        }
+        let mut asked = Vec::new();
+        let pick = choice.pick(|low, high| {
+            let answer = rng.next_range_i32_inclusive(low, high);
+            asked.push(vec![low, high, answer]);
+            answer
+        });
+        let native_asked: Vec<Vec<i32>> =
+            row["draws"].as_array().unwrap().iter().map(ints).collect();
+        assert_eq!(asked, native_asked, "{label}: draws");
+        assert_eq!(
+            pick.map(|pick| (pick.defense.id.as_str(), pick.argument)),
+            row["chosen"]
+                .as_str()
+                .map(|id| (id, 2 * int(&row["quadrant"]) as i32)),
+            "{label}: pick"
+        );
+        if row["chosen"].is_string() {
+            assert_eq!(
+                weakest,
+                Some(int(&row["quadrant"]) as usize),
+                "{label}: weakest"
+            );
+        }
+        let state = rng.logical_state();
+        assert_eq!(
+            vec![state.index_a, state.index_b],
+            ints(&row["rng_after"]),
+            "{label}: RNG cursor"
+        );
+    }
 }

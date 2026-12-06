@@ -50,11 +50,6 @@ impl AuthoredTerrainFill {
     pub fn dimensions(&self) -> (u16, u16) {
         (self.0.width(), self.0.height())
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn pending_grid(&self) -> &ResolvedTerrainGrid {
-        &self.0
-    }
 }
 
 impl ResolvedTerrainGrid {

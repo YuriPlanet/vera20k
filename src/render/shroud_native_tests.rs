@@ -92,7 +92,7 @@ fn compose_leaf(
     .unwrap();
     let submission = gpu.queue.submit([encoder.finish()]);
     let composed = pending
-        .finish(&gpu.device, submission, std::time::Duration::from_secs(30))
+        .finish(&gpu.device, submission.into(), std::time::Duration::from_secs(30))
         .unwrap();
     for (row, bytes) in composed.chunks_exact(extent[0] as usize).enumerate() {
         plane[rows(row as u32)].copy_from_slice(bytes);

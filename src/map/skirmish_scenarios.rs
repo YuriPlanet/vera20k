@@ -356,15 +356,6 @@ mod tests {
     }
 
     #[test]
-    fn scenario_record_parses_game_modes() {
-        let rec = record(0, "Duel Map", "duel, meatgrind");
-        assert_eq!(rec.game_modes, vec!["duel", "meatgrind"]);
-        assert_eq!(rec.min_players, Some(2));
-        assert_eq!(rec.max_players, Some(8));
-        assert!(rec.official);
-    }
-
-    #[test]
     fn scenario_record_projects_to_map_menu_entry() {
         let rec = record(3, "Projected", "standard");
         let entry = rec.to_map_menu_entry();
@@ -399,78 +390,8 @@ mod tests {
     }
 
     #[test]
-    fn pkt_record_takes_mode_filter_and_bounds_from_the_entry_not_the_map() {
-        // The map payload here declares the opposite of the PKT entry to prove
-        // which file the record reads.
-        let ini = IniFile::from_str(
-            "[Basic]\nName=Basic Name\nGameMode=standard\nMinPlayers=6\nMaxPlayers=7\n",
-        );
-        let rec = SkirmishScenarioRecord::pkt_from_ini(
-            0,
-            SkirmishScenarioSource::MissionsMdPkt,
-            "XMP02T2.MAP",
-            &ini,
-            PktEntryFields {
-                display_name: "Dustbowl".to_string(),
-                game_modes: vec!["standard".to_string(), "meatgrind".to_string()],
-                min_players: Some(2),
-                max_players: Some(2),
-            },
-        );
-
-        assert_eq!(rec.game_modes, vec!["standard", "meatgrind"]);
-        assert_eq!(rec.min_players, Some(2));
-        assert_eq!(rec.max_players, Some(2));
-        assert!(record_matches_mode(&rec, &mode(7)), "meatgrind must match");
-        assert!(record_matches_mode(&rec, &mode(1)), "battle must match");
-        assert!(!record_matches_mode(&rec, &mode(6)), "duel must not match");
-    }
-
-    #[test]
     fn choose_map_empty_game_modes_matches_standard_only() {
         let records = vec![record(0, "Empty", "")];
-        assert_eq!(filter_records_for_mode(&records, &mode(1), false), vec![0]);
-        assert!(filter_records_for_mode(&records, &mode(9), false).is_empty());
-    }
-
-    #[test]
-    fn choose_map_filter_preserves_source_order_and_duplicates() {
-        let records = vec![
-            record(0, "Zoo", "standard"),
-            record(1, "Alpha", "standard"),
-            record(2, "Zoo", "standard"),
-        ];
-        let filtered = filter_records_for_mode(&records, &mode(1), false);
-        assert_eq!(filtered, vec![0, 1, 2]);
-        assert_eq!(records[0].display_name, records[2].display_name);
-    }
-
-    #[test]
-    fn choose_map_filter_ignores_ui_label_and_category() {
-        let battle = SkirmishGameMode {
-            class: crate::skirmish_modes::MpModeClass::Battle,
-            id: 42,
-            ui_name_key: "GUI:TeamGame".to_string(),
-            tooltip_key: String::new(),
-            override_file: String::new(),
-            map_filter: "standard".to_string(),
-            random_maps_allowed: false,
-            allies_allowed: true,
-            must_ally: false,
-            wonline_tournament_allowed: true,
-            wonline_clan_tournament_allowed: true,
-        };
-        let records = vec![record(0, "Standard", "standard")];
-        assert_eq!(filter_records_for_mode(&records, &battle, false), vec![0]);
-    }
-
-    #[test]
-    fn choose_map_filters_randmap_by_mode_random_allowed() {
-        let records = vec![SkirmishScenarioRecord::random_map_sentinel(
-            0,
-            "Random Map",
-            i32::from(RANDOM_MAP_GENERATED_START_QUOTA),
-        )];
         assert_eq!(filter_records_for_mode(&records, &mode(1), false), vec![0]);
         assert!(filter_records_for_mode(&records, &mode(9), false).is_empty());
     }

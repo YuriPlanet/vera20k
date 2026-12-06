@@ -19,7 +19,13 @@ fn retail_plain_pavement_native_entry_draw_selection_and_snapshot() {
     .unwrap();
     let original = &corpus["stock"]["perpendicular"]["result"];
     assert_eq!(original["trace"], corpus["stock"]["steps"][0]["trace"]);
-    let initial = scenario.sim().resolved_terrain.as_ref().unwrap().clone();
+    let initial = scenario
+        .sim()
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .clone();
     // A plain cell carries no bridge deck or bridge walkability at map load.
     let plain_at_load = |p: (u16, u16)| {
         initial.cell(p.0, p.1).is_some_and(|cell| {
@@ -69,7 +75,7 @@ fn retail_plain_pavement_native_entry_draw_selection_and_snapshot() {
         assert_eq!(cell.bridge_facts.raw_flags, row[3].as_u64().unwrap() as u32);
         if expected_radar.contains(&p) {
             assert_eq!(
-                live.sim.dynamic_terrain_cells.get(&p),
+                live.sim.map.dynamic_terrain_cells.get(&p),
                 Some(&DynamicTerrainCellState::capture(cell))
             );
             assert_eq!(live.terrain().tactical_draw_variant(p.0, p.1), Some(1));
@@ -82,16 +88,16 @@ fn retail_plain_pavement_native_entry_draw_selection_and_snapshot() {
         .unwrap()
         .sim;
     assert_eq!(
-        *restored.dynamic_terrain_cells,
-        *live.sim.dynamic_terrain_cells
+        *restored.map.dynamic_terrain_cells,
+        *live.sim.map.dynamic_terrain_cells
     );
-    *restored.resolved_terrain = Some(initial.clone());
+    *restored.map.resolved_terrain = Some(initial.clone());
     restored.restore_after_snapshot_load().unwrap();
     restored
         .restore_map_authority_after_snapshot_load(live.rules, live.rules.overlay_registry(), None)
         .unwrap();
     for &p in &expected_radar {
-        let terrain = restored.resolved_terrain.as_ref().unwrap();
+        let terrain = restored.map.resolved_terrain.as_ref().unwrap();
         assert!(terrain.pavement_damaged_at(p.0, p.1));
         assert_eq!(terrain.tactical_draw_variant(p.0, p.1), Some(1));
         assert_eq!(

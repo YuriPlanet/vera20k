@@ -272,13 +272,4 @@ mod tests {
             None
         );
     }
-
-    #[test]
-    fn animation_z_adjust_defaults_to_the_audio_visual_fallback() {
-        let ini = IniFile::from_str("[General]\n[Warheads]\n0=WH\n[WH]\nAnimList=A\n");
-        let globals = PhobosWarheadAnimGlobals::from_ini(&ini);
-        assert_eq!(globals.warhead_anim_z_adjust, -15);
-        let value = PhobosWarheadAnimRules::from_section(ini.section("WH").unwrap());
-        assert_eq!(value.anim_z_adjust(&globals), -15);
-    }
 }

@@ -366,8 +366,10 @@ impl RelayServer {
         }
         // The tails `ordering_reply` adds to the STATUS as it sends it.
         let status_tail = crate::link::FEEDBACK_LEN
-            + if status_due && ordering.silent_sources(room.federation.as_ref(), now_ms) != 0 {
-                std::mem::size_of::<u32>()
+            + if status_due {
+                ordering
+                    .status_names(room.federation.as_ref(), now_ms)
+                    .tail_len()
             } else {
                 0
             };

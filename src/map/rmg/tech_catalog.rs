@@ -425,7 +425,7 @@ fn spawn_wild(rules: &RuleSet) -> SpawnFoots {
 /// Whether building `id`'s body art exists on this theater: `has_file`
 /// answers for the names [`crate::rules::art_data::building_body_shp_candidates`]
 /// tries, or, when its art declares `Picture=`, for the picture's
-/// (docs/picture-model-art.md); the SHP names are then never asked.
+/// (docs/en/picture-model-art.md); the SHP names are then never asked.
 fn body_art_exists(
     registry: &crate::rules::art_data::ArtRegistry,
     id: &str,
@@ -579,7 +579,7 @@ mod tests {
 
     /// Body art declared as `Picture=` exists when the picture's file does,
     /// and the body SHP names are then never asked; without the key only
-    /// they are (docs/picture-model-art.md).
+    /// they are (docs/en/picture-model-art.md).
     #[test]
     fn a_declared_body_picture_answers_for_the_body_art() {
         let registry = crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(
@@ -702,6 +702,7 @@ mod tests {
         assert_eq!(catalog[0].footprint[11], (3, 2));
     }
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn stock_contract_catalog_matches_selected_retail_startup() {
         let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;

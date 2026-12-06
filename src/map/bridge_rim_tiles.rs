@@ -171,7 +171,12 @@ impl WoodBridgeRimTiles {
                 let tile = bounds.start.checked_add(relative)?;
                 // Damaged art suffixes can carry a different footprint.
                 let filename = theater.lookup.filename_for_variant(tile, 0)?;
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
                 let tmp = TmpFile::from_bytes(assets.get_ref(filename)?).ok()?;
+                // The browser build's: read for its rim alone, not kept by
+                // its archive in wasm memory, which never shrinks.
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                let tmp = TmpFile::from_bytes(&assets.get_shared(filename)?).ok()?;
                 Some((i32::from(tile), WoodBridgeRim::from_template(&tmp)?))
             })
             .collect();

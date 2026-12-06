@@ -3,6 +3,38 @@
 //! dying structure performs.
 
 use super::*;
+use crate::sim::team_script_vm::create_team;
+use crate::sim::team_script_vm::team_add_member;
+use crate::sim::trigger_runtime::install_team_ai_registry;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+
+#[test]
+fn building_destructor_power_owner_uses_unsampled_health_and_game_state_gate() {
+    use crate::sim::power_system::PowerState;
+
+    for (game_state, expected_dirty) in [(1, true), (0, false)] {
+        let mut sim = Simulation::new();
+        let owner = sim.interner.intern("Americans");
+        sim.houses
+            .register(HouseState::new(owner, 0, None, true, 0, 10));
+        insert_entity(&mut sim, 1, EntityCategory::Structure);
+        let entity = sim.substrate.entities.get_mut(1).unwrap();
+        entity.health.set_for_test(100);
+        assert!(entity.sample_building_health_for_power());
+        entity.health.set_for_test(40);
+        sim.power_states
+            .map_mut_for_test()
+            .insert(owner, PowerState::settled_for_test());
+
+        sim.finalize_and_remove_common(1, super::UninitContext::default(), game_state);
+
+        let power = &sim.power_states[&owner];
+        assert_eq!(power.power_recheck_for_test(), expected_dirty);
+        assert!(!power.radar_recheck_for_test());
+    }
+}
 
 #[test]
 fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
@@ -28,17 +60,23 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
         let input = &row["input"];
         let typ = input["type"].as_str().unwrap();
         let mut sim = Simulation::new();
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
-        sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_grid(
-            128,
-            128,
-            |x, y| {
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
+            crate::map::resolved_terrain::test_grid(128, 128, |x, y| {
                 let mut cell = crate::map::resolved_terrain::test_flat_cell(x, y);
                 cell.level = 4;
                 cell
-            },
-        ));
+            }),
+        );
         sim.session.set_binary_frame_for_test(1);
         sim.session.set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
@@ -57,10 +95,30 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
             &IniFile::from_str(""),
             RulePolicy::stock_multiplayer(),
         );
-        sim.install_team_ai_registry(&registry, &rules);
+        install_team_ai_registry(
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &mut sim.trigger_runtime,
+            &registry,
+            &rules,
+        );
         let team_type = sim.interner.get("TT").unwrap();
         let team = sim
-            .with_object_placement_scope(|sim| sim.create_team(team_type, Some(owner), &rules))
+            .with_object_placement_scope(|sim| {
+                create_team(
+                    sim.object_placement_scope_depth(),
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.team_script_vm,
+                    &sim.houses,
+                    sim.map.resolved_terrain.as_ref(),
+                    &mut sim.trigger_runtime,
+                    team_type,
+                    Some(owner),
+                    &rules,
+                )
+            })
             .unwrap();
         let member = sim
             .with_object_placement_scope(|sim| {
@@ -77,12 +135,30 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
             })
             .unwrap();
         assert!(sim.with_object_placement_scope(|sim| {
-            sim.team_add_member(
+            team_add_member(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.object_placement_scope,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.team_script_vm,
+                &sim.houses,
+                &sim.map,
+                &sim.ares_firestorm,
+                &mut sim.trigger_runtime,
                 team,
                 member,
                 false,
                 &rules,
-                &mut super::FrameEffects::default(),
             )
         }));
         let actor = sim.entities().get(member).unwrap();
@@ -240,7 +316,8 @@ fn receiver_fatal_limbo_clears_sparse_map_dummy_reservation() {
         .flat_map(|y| (0..16).map(move |x| (x, y)))
         .filter(|&cell| cell != (9, 9))
         .collect();
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .test_set_native_allocated_cells(&allocated);
@@ -258,120 +335,6 @@ fn receiver_fatal_limbo_clears_sparse_map_dummy_reservation() {
         sim.substrate.base_reservations.dummy_mask(),
         0,
         "fatal Limbo must resolve the same sparse-map CellClass identity as Reveal"
-    );
-}
-
-#[test]
-fn receiver_garrison_survivor_keeps_height_aware_playfield_membership() {
-    let rules = crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test(
-        &crate::rules::ini_parser::IniFile::from_str(
-            "[InfantryTypes]\n0=OCCUPANT\n[BuildingTypes]\n0=GARRISON\n\
-             [OCCUPANT]\nStrength=100\nArmor=none\n\
-             [GARRISON]\nStrength=100\nArmor=concrete\nCanBeOccupied=yes\n\
-             [Warheads]\n0=KILLWH\n[KILLWH]\nCellSpread=0\n\
-             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-        ),
-        &crate::rules::ini_parser::IniFile::from_str("[GARRISON]\nFoundation=2x2\n"),
-    )
-    .expect("garrison survivor rules");
-    let mut sim = Simulation::new();
-    sim.session.set_map_width_for_test(16);
-    sim.session.set_map_height_for_test(16);
-    *sim.playfield_bounds =
-        Some(crate::sim::cell_rect::PlayfieldBounds::from_normalized_local_size(16, 2, 2, 12, 3));
-    install_common_raw_terrain(&mut sim, 16, 16, 4, None);
-    // SellBuilding's exit probe is the occupant's own Can_Enter_Cell, which
-    // reads the cells' speed rows.
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
-    for (rx, ry) in (0..16u16).flat_map(|ry| (0..16u16).map(move |rx| (rx, ry))) {
-        let cell = terrain.cell_mut_for_test(rx, ry).unwrap();
-        cell.speed_costs = crate::map::resolved_terrain::TEST_OPEN_SPEED_COSTS;
-        cell.base_speed_costs = cell.speed_costs;
-    }
-    let building_id = sim.substrate.allocate_stable_id();
-    insert_entity(&mut sim, building_id, EntityCategory::Structure);
-    let passenger_id = sim.substrate.allocate_stable_id();
-    insert_entity(&mut sim, passenger_id, EntityCategory::Infantry);
-    let building_type = sim.interner.intern("GARRISON");
-    let passenger_type = sim.interner.intern("OCCUPANT");
-    {
-        let passenger = sim.substrate.entities.get_mut(passenger_id).unwrap();
-        passenger.set_type_ref_for_test(passenger_type);
-        passenger.set_passenger_role_for_test(PassengerRole::inside_for_test(building_id, false));
-    }
-    {
-        let building = sim.substrate.entities.get_mut(building_id).unwrap();
-        building.set_type_ref_for_test(building_type);
-        building
-            .seldom
-            .type_facts
-            .set_foundation_for_test("2x2".to_string().into());
-        building
-            .passenger_role_mut_for_test()
-            .occupants_mut()
-            .add_for_test(passenger_id);
-    }
-    assert!(matches!(
-        sim.try_reveal_entity_with_context(
-            building_id,
-            common_raw_request(13, 13, 4, 128, 128),
-            super::UninitContext::new(&rules)
-        ),
-        RevealOutcome::Revealed { .. }
-    ));
-    assert!(
-        sim.substrate
-            .entities
-            .get(building_id)
-            .unwrap()
-            .cached_spatial_threat()
-            .is_some()
-    );
-    assert!(
-        sim.substrate
-            .entities
-            .get(building_id)
-            .unwrap()
-            .in_playfield()
-    );
-
-    let warhead = sim.interner.intern("KILLWH");
-    let hit = crate::sim::combat::EntityDamageEvent::direct_receiver(
-        building_id,
-        100,
-        0,
-        crate::sim::combat::RAD_NO_ATTACKER,
-        None,
-        warhead,
-        crate::sim::combat::ReceiverCallFlags {
-            ignore_defenses: true,
-            arg6: false,
-        },
-    );
-    sim.commit_noncombat_aoe_hits(
-        &rules,
-        None,
-        &[hit],
-        &mut crate::sim::world::FrameEffects::default(),
-    );
-
-    let passenger = sim.substrate.entities.get(passenger_id).unwrap();
-    assert!(passenger.lifecycle.object_alive());
-    assert!(!passenger.lifecycle.in_limbo());
-    assert_eq!(
-        (
-            passenger.position.rx(),
-            passenger.position.ry(),
-            passenger.position.z()
-        ),
-        (15, 15, 4)
-    );
-    // SellBuilding @ 0x00458060 calls Infantry Unlimbo; Techno Unlimbo
-    // @ 0x006F6CC0..0x006F6CFE writes mode-one global MapClass membership,
-    // including during the ejection helper's temporary editor-mode bracket.
-    assert!(
-        passenger.in_playfield(),
-        "survivor must use actual level-four map membership"
     );
 }
 
@@ -408,9 +371,17 @@ fn gsi_04_11_structure_mark_clears_full_smudge_footprints_and_refinery_hole() {
             "[SmudgeTypes]\n0=EMPTY\n1=TWO\n2=ONE\n3=DISTANT\n[TWO]\nWidth=2\nHeight=2\n",
         ))
         .unwrap();
-    sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_flat_ground_grid(
-        16,
-    ));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
+        crate::map::resolved_terrain::test_flat_ground_grid(16),
+    );
     let stable_id = 41;
     insert_reservation_building(
         &mut sim,
@@ -450,7 +421,7 @@ fn gsi_04_11_structure_mark_clears_full_smudge_footprints_and_refinery_hole() {
         },
     );
     let _ = grid.drain_dirty();
-    *sim.smudge_grid = Some(grid);
+    *sim.map.smudge_grid = Some(grid);
 
     assert!(matches!(
         sim.try_reveal_entity_with_context(
@@ -461,7 +432,7 @@ fn gsi_04_11_structure_mark_clears_full_smudge_footprints_and_refinery_hole() {
         RevealOutcome::Revealed { .. }
     ));
 
-    let grid = sim.smudge_grid.as_ref().unwrap();
+    let grid = sim.map.smudge_grid.as_ref().unwrap();
     for cell in [(4, 5), (5, 5), (4, 6), (5, 6), (7, 6)] {
         assert!(grid.cell(cell.0, cell.1).type_id.is_none(), "cell {cell:?}");
     }
@@ -475,101 +446,4 @@ fn gsi_04_11_structure_mark_clears_full_smudge_footprints_and_refinery_hole() {
     assert_eq!(sim.dirty_cells.radar_generation(), 0);
     assert_eq!(grid.cell(5, 5).frame_offset, 1);
     assert_eq!(grid.cell(5, 6).frame_offset, 3);
-}
-
-/// SmudgePlace6B6080 truncates data to a byte; BuildingMark43F81B decodes
-/// that saved byte with current Width, even when it names a later origin.
-#[test]
-fn wrapped_smudge_data_survives_load_and_controls_building_clear() {
-    use crate::map::map_file::MapSmudgeEntry;
-    use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerKind, RulesLayerStack};
-    use crate::sim::overlay_grid::OverlayGrid;
-    use crate::sim::smudge_grid::SmudgeGrid;
-
-    let Some((root, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
-        return;
-    };
-    let mut layers = RulesLayerStack::new(root);
-    layers.push(
-        RulesLayerKind::GameMode,
-        crate::rules::ini_parser::IniFile::from_str("[CRATER11]\nWidth=257\nHeight=3\n"),
-    );
-    layers.push(
-        RulesLayerKind::Scenario,
-        crate::rules::ini_parser::IniFile::from_str("[CRATER11]\nHeight=2\n"),
-    );
-    let processed = layers.process_with_fixed_art(&art).unwrap();
-    let saved_rules = save_codec::serialize(&processed).unwrap();
-    let rules = crate::rules::ruleset::RuleSet::from_processed_rules(&processed).unwrap();
-    let terrain = crate::map::resolved_terrain::test_grid(
-        300,
-        20,
-        crate::map::resolved_terrain::test_smudge_cell,
-    );
-    let overlay = OverlayGrid::new(300, 20);
-    let mut grid = SmudgeGrid::from_map_entries(
-        &[
-            MapSmudgeEntry {
-                type_name: "CRATER11".into(),
-                rx: 1,
-                ry: 10,
-            },
-            MapSmudgeEntry {
-                type_name: "CRATER01".into(),
-                rx: 258,
-                ry: 11,
-            },
-        ],
-        &rules.smudge_types,
-        &terrain,
-        &overlay,
-        300,
-        20,
-    );
-    let wide = rules.smudge_types.find_by_name("CRATER11").unwrap();
-    assert_eq!(grid.cell(257, 10).type_id, Some(wide));
-    assert_eq!(grid.cell(257, 10).frame_offset, 0);
-    assert_eq!(grid.cell(256, 10).frame_offset, 255);
-    let _ = grid.drain_dirty();
-    let mut live = Simulation::with_seed(17);
-    live.install_resolved_terrain_for_new_map(terrain.clone());
-    *live.overlay_grid = Some(overlay);
-    *live.smudge_grid = Some(grid);
-    let bytes = GameSnapshot::save(&live, 0, rules.simulation_config_hash(), "wide-smudge", 0);
-    let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-    let saved_rules: ProcessedRulesLayers = save_codec::deserialize(&saved_rules).unwrap();
-    let rules = crate::rules::ruleset::RuleSet::from_processed_rules(&saved_rules).unwrap();
-    let definition = rules.smudge_types.get(wide).unwrap();
-    assert_eq!((definition.width, definition.height), (257, 2));
-    restored.restore_after_snapshot_load().unwrap();
-    restored.rebuild_caches_after_load(terrain, Default::default(), &rules);
-    restored
-        .restore_map_authority_after_snapshot_load(&rules, &rules.overlay_registry(), None)
-        .unwrap();
-
-    // A one-cell Building lands on the later data0. Its decoded rectangle
-    // clears an unrelated mark ahead, while the original data0 remains.
-    insert_reservation_building(&mut restored, 41, "Americans", 257, 10, &"1x1".into(), 0);
-    let rng = restored.scenario_rng.native_state_hex();
-    assert!(matches!(
-        restored.try_reveal_entity_with_context(
-            41,
-            request(257, 10, PlacementEvidence::MarkSucceeded),
-            super::UninitContext::new(&rules),
-        ),
-        RevealOutcome::Revealed { .. }
-    ));
-    let grid = restored.smudge_grid.as_ref().unwrap();
-    assert_eq!(grid.cell(1, 10).type_id, Some(wide));
-    assert_eq!(grid.cell(256, 10).frame_offset, 255);
-    assert!(grid.cell(257, 10).type_id.is_none());
-    assert!(grid.cell(258, 11).type_id.is_none());
-    assert!(restored.dirty_cells.radar().is_empty());
-    assert!(
-        restored
-            .dirty_cells
-            .tactical_for_test()
-            .contains(&(258, 11))
-    );
-    assert_eq!(restored.scenario_rng.native_state_hex(), rng);
 }

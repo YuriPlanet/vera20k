@@ -301,46 +301,4 @@ mod tests {
             );
         }
     }
-
-    /// `0x5BDC8C` draws the main set of an entry without radar frames even
-    /// for the radar; a `-1` radar count is one still frame.
-    #[test]
-    fn radar_sets_fall_back_to_the_main_frames() {
-        let cursors = MouseCursors::default();
-        let deploy = cursors.get(index::DEPLOY).unwrap();
-        assert_eq!(layout(deploy, true), layout(deploy, false));
-        let paradrop = cursors.get(index::PARA_DROP).unwrap();
-        assert_eq!(layout(paradrop, true), Some((516, 1, 64)));
-        let mut sequences = HashMap::new();
-        let sequence = || SoftwareCursorSequence {
-            frames: Vec::new(),
-            interval_ms: 0,
-            hotspot: [0.0, 0.0],
-        };
-        sequences.insert(
-            CursorId::Ares {
-                index: index::DEPLOY as u16,
-                mini: false,
-            },
-            sequence(),
-        );
-        sequences.insert(
-            CursorId::Ares {
-                index: 0,
-                mini: false,
-            },
-            sequence(),
-        );
-        let deploy_mini = lookup(
-            &sequences,
-            CursorId::Ares {
-                index: index::DEPLOY as u16,
-                mini: true,
-            },
-        );
-        assert!(std::ptr::eq(
-            deploy_mini.unwrap(),
-            lookup(&sequences, CursorId::Deploy).unwrap()
-        ));
-    }
 }

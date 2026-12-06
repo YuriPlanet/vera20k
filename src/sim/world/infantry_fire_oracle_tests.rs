@@ -154,7 +154,7 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
         let cell = &pose["cell_after"];
         let x = signed(&cell["cell"][0]) as i16;
         let y = signed(&cell["cell"][1]) as i16;
-        let terrain = fixture.sim.resolved_terrain.as_mut().unwrap();
+        let terrain = fixture.sim.map.resolved_terrain.as_mut().unwrap();
         let identity = terrain.native_cell_identity((x, y));
         terrain.write_native_cell_flags(identity, cell["flags"].as_u64().unwrap() as u32);
         let occupants = fixture
@@ -286,10 +286,16 @@ fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
         ),
         "{name}: rearm"
     );
+    let scan = fixture
+        .sim
+        .substrate
+        .entities
+        .passive_scan(actor.stable_id())
+        .unwrap();
     assert_eq!(
         (
-            actor.passive_scan.timer().start_frame() as i32,
-            actor.passive_scan.timer().duration() as i32
+            scan.timer().start_frame() as i32,
+            scan.timer().duration() as i32
         ),
         (
             signed(&expected["targeting_timer_words"][0]),
@@ -351,7 +357,19 @@ fn command_attack(fixture: &mut SuppliedFootFixture, case: &Value, rules: &RuleS
 fn recorded_fire_error(fixture: &SuppliedFootFixture, case: &Value, rules: &RuleSet) -> i32 {
     let actor = fixture.sim.substrate.entities.get(fixture.actor).unwrap();
     FireSubject {
-        world: &fixture.sim,
+        occupancy: &fixture.sim.substrate.occupancy,
+        entities: &fixture.sim.substrate.entities,
+        bombs: &fixture.sim.bombs,
+        voxel_anims: &fixture.sim.substrate.voxel_anims,
+        interner: &fixture.sim.interner,
+        terrain_objects: &fixture.sim.terrain_objects,
+        session: &fixture.sim.session,
+        alliances: &fixture.sim.house_alliances,
+        active_wave_links: &fixture.sim.active_wave_links,
+        houses: &fixture.sim.houses,
+        terrain: fixture.sim.map.resolved_terrain.as_ref(),
+        overlays: fixture.sim.map.overlay_grid.as_ref(),
+        power_states: &fixture.sim.power_states,
         rules,
         fog: None,
         firer: actor,
@@ -507,7 +525,7 @@ fn emission_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
             signed(&cell["cell"][0]) as u16,
             signed(&cell["cell"][1]) as u16,
         );
-        let terrain = fixture.sim.resolved_terrain.as_mut().unwrap();
+        let terrain = fixture.sim.map.resolved_terrain.as_mut().unwrap();
         let identity = terrain.native_cell_identity((x as i16, y as i16));
         terrain.write_native_cell_flags(identity, cell["flags"].as_u64().unwrap() as u32);
         // The original controls alter XYZ/OnBridge AFTER ground registration.

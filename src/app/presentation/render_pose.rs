@@ -62,8 +62,15 @@ fn fly_bank_direction(
 }
 
 impl RenderPose {
-    pub(crate) fn read(entity: &GameEntity, frame: u32) -> Self {
-        let (x, y) = crate::render::locomotor_visual::screen_position(entity);
+    /// `entity`'s pose at binary `frame`, its buildings on high terrain
+    /// placed as `high_terrain` says.
+    pub(crate) fn read(
+        entity: &GameEntity,
+        ion_blast_lift: i8,
+        frame: u32,
+        high_terrain: crate::render::locomotor_visual::HighTerrainLift,
+    ) -> Self {
+        let (x, y) = crate::render::locomotor_visual::screen_position(entity, high_terrain);
         let body = body_draw_facing(entity, frame);
         Self {
             screen: [x, y],
@@ -79,7 +86,7 @@ impl RenderPose {
                 .as_ref()
                 .and_then(|l| l.rocket_runtime())
                 .map_or(0., |r| r.draw_pitch()),
-            visual_lift: f32::from(entity.ion_blast_lift_pixels()),
+            visual_lift: f32::from(ion_blast_lift),
             recoil: entity.voxel_recoil(),
             slope: crate::sim::movement::slope_transition::phase_for_entity(
                 entity,

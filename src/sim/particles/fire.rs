@@ -22,14 +22,28 @@
 //! replayed in `fire_native_tests`.
 
 use super::Particle;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::particle_type::{ParticleBehavesLike, ParticleType, ParticleTypeId};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{
     EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags, TerrainDamageEvent,
 };
+use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::rng::SimRng;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::cell_objects;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::lifecycle::logic_objects::retire_particle;
+use crate::sim::world::particle_rng;
 use crate::sim::world::{Simulation, UninitContext};
 use crate::util::native_x87::{
     MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF32Bits, NativeF64Bits, X87Chop53,
@@ -98,7 +112,12 @@ pub(super) struct FireHit {
 pub(super) trait FireWorld {
     fn owner(
         &mut self,
-        sim: &Simulation,
+        entities: &EntityStore,
+        voxel_anims: &VoxelAnimStore,
+        interner: &StringInterner,
+        terrain_objects: &TerrainObjectStore,
+        terrain: Option<&ResolvedTerrainGrid>,
+        binary_frame: u32,
         rules: &RuleSet,
         owner: Option<u64>,
     ) -> Option<OwnerFacts>;
@@ -110,7 +129,12 @@ pub(super) struct LiveFire<'a>(pub UninitContext<'a>);
 impl FireWorld for LiveFire<'_> {
     fn owner(
         &mut self,
-        sim: &Simulation,
+        entities: &EntityStore,
+        voxel_anims: &VoxelAnimStore,
+        interner: &StringInterner,
+        terrain_objects: &TerrainObjectStore,
+        resolved_terrain: Option<&ResolvedTerrainGrid>,
+        binary_frame: u32,
         rules: &RuleSet,
         owner: Option<u64>,
     ) -> Option<OwnerFacts> {
@@ -119,30 +143,40 @@ impl FireWorld for LiveFire<'_> {
         // 0x0062F9F8..0x0062FA0C: As_Techno on +0xE0. A VoxelAnim owner
         // (AttachedSystem=) is no Techno, so the caller ends spawning
         // (vt+0xF8, 0x0062FBC9) as for no owner.
-        let entity = sim.substrate.entities.get(owner?)?;
+        let entity = entities.get(owner?)?;
         let alive = entity.is_object_alive();
-        let frame = sim.session.binary_frame();
-        let terrain = sim.resolved_terrain.as_ref();
+        let frame = binary_frame;
+        let terrain = resolved_terrain;
         // 0x0062FA20 tests +0x2B4, which the killing hit already cleared.
         let sweep = entity
             .attack_target
             .target()
             .filter(|&target| {
                 alive
-                    && crate::sim::combat::target_present(Some(target), sim)
+                    && crate::sim::combat::target_present(Some(target), entities, terrain_objects)
                     && entity.body_facing.is_rotating(frame)
             })
             .and_then(|target| {
                 let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-                let target = target_get_coords(target, sim, cells.as_ref())?;
+                let target = target_get_coords(
+                    target,
+                    entities,
+                    voxel_anims,
+                    terrain_objects,
+                    cells.as_ref(),
+                )?;
                 let location = object_location(entity, terrain);
                 let flh = fire_coordinate(
-                    sim,
+                    entities,
+                    interner,
+                    terrain_objects,
+                    resolved_terrain,
+                    binary_frame,
                     rules,
                     &FireSource::of_entity(entity),
-                    sim.object_type(entity.type_ref(), rules)?,
+                    interner.object_type(entity.type_ref(), rules)?,
                     0,
-                    (entity.seldom.weapon_burst.index() & 1) as u8,
+                    entity.seldom.weapon_burst.index(),
                     crate::rules::flh::Flh::default(),
                 )
                 .coord;
@@ -213,16 +247,8 @@ impl FireWorld for LiveFire<'_> {
 }
 
 /// `ParticleSystemClass::AI_Fire @ 0x0062F9A0`. The system stays in the
-/// store: a particle's damage reaches other objects synchronously.
-pub(super) fn tick_system(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    system: u64,
-    context: UninitContext<'_>,
-) {
-    tick_system_with(sim, rules, system, &mut LiveFire(context));
-}
-
+/// store: a particle's damage reaches other objects synchronously. The live
+/// game's `world` is [`LiveFire`].
 pub(super) fn tick_system_with(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -252,7 +278,13 @@ pub(super) fn tick_system_with(
         } else {
             super::system_ai::tick_particle(&mut p, sim, rules, owner_house, owner);
         }
-        super::system_ai::move_dispatch(&mut p, sim, rules);
+        super::system_ai::move_dispatch(
+            &mut p,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.session.binary_frame(),
+            rules,
+        );
         sim.substrate
             .particle_systems
             .commit_particle_tick(system, index, p);
@@ -274,13 +306,27 @@ pub(super) fn tick_system_with(
             .get_mut(system)
             .and_then(|sys| sys.remove_expired_child(id));
         if let Some(particle) = particle {
-            sim.retire_particle(particle, rules);
+            retire_particle(
+                &mut sim.substrate.call_follow_ups,
+                &mut sim.substrate.particle_systems,
+                particle,
+            );
+            sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         }
     }
     sim.substrate.particle_systems.return_walk(marked);
 
     // 0x0062F9F8..0x0062FBC9: follow the owner, or end spawning without one.
-    let facts = world.owner(sim, rules, owner);
+    let facts = world.owner(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        rules,
+        owner,
+    );
     let Some(sys) = sim.substrate.particle_systems.get_mut(system) else {
         return;
     };
@@ -321,7 +367,18 @@ pub(super) fn tick_system_with(
         target,
         sim.session.map_exceeds_original_size(),
     );
-    spawn_with_insert(sim, rules, system, pst.holds_what, from, to);
+    spawn_with_insert(
+        &mut sim.substrate,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.alpha_shapes,
+        rules,
+        system,
+        pst.holds_what,
+        from,
+        to,
+    );
 }
 
 /// `0x0062FA41..0x0062FB84`: the point as far from the owner as its target,
@@ -406,7 +463,11 @@ fn load(bits: NativeF32Bits) -> X87Value {
 /// slots. A Random() of exactly INT_MIN with three particles would write past
 /// the vector natively; this draw folds it to two.
 fn spawn_with_insert(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     system: u64,
     kind: Option<ParticleTypeId>,
@@ -417,18 +478,27 @@ fn spawn_with_insert(
     let Some(kind) = kind else {
         return;
     };
-    let Some(count) = sim
-        .particle_systems()
+    let Some(count) = substrate
+        .particle_systems
         .get(system)
         .map(|sys| sys.particles.len() + 1)
     else {
         return;
     };
-    let particle = Particle::new(kind, from, to, rules, sim);
-    let back = sim
-        .particle_rng()
+    let particle = Particle::new(
+        kind,
+        from,
+        to,
+        rules,
+        substrate,
+        rng,
+        native_unique_ids_slot,
+        terrain,
+        alpha_shapes,
+    );
+    let back = particle_rng(&mut substrate.particle_systems, &mut *rng)
         .next_raw_abs_modulo(INSERT_RANGE.min(count) as u32) as usize;
-    if let Some(sys) = sim.substrate.particle_systems.get_mut(system) {
+    if let Some(sys) = substrate.particle_systems.get_mut(system) {
         sys.particles.insert(count - 1 - back, particle);
     }
 }
@@ -453,8 +523,7 @@ pub(super) fn tick_particle(
     // 0x0062CB36..0x0062CBC1: this frame's step, the direction scaled by
     // 1 + 0.02·(Random() % 10 − 5) and the speed. X and Y pass through
     // floats first; Z does not.
-    let raw = sim
-        .particle_rng()
+    let raw = particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
         .next_raw_modulo_signed(10)
         .wrapping_sub(5);
     let jitter = X87::add(
@@ -535,6 +604,7 @@ fn damage_cell(
     };
     let cell = (rx, ry);
     let deck = sim
+        .map
         .resolved_terrain
         .as_ref()
         .and_then(|terrain| terrain.cell(rx, ry))
@@ -550,9 +620,10 @@ fn damage_cell(
     } else {
         MovementLayer::Ground
     };
-    let mut current = sim.cell_objects(cell, layer).next();
+    let mut current =
+        cell_objects(&sim.substrate.occupancy, &sim.terrain_objects, cell, layer).next();
     while let Some(member) = current {
-        let terrain = sim.resolved_terrain.as_ref();
+        let terrain = sim.map.resolved_terrain.as_ref();
         let receiver = match member {
             CellObjectMember::Entity(id) => sim.substrate.entities.get(id).map(|entity| {
                 let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
@@ -594,7 +665,8 @@ fn damage_cell(
         // 0x0062CE09: NextObject (+0x30), read after the call. An object the
         // call took out of the cell ends the walk.
         current = {
-            let mut members = sim.cell_objects(cell, layer);
+            let mut members =
+                cell_objects(&sim.substrate.occupancy, &sim.terrain_objects, cell, layer);
             members
                 .find(|candidate| *candidate == member)
                 .and_then(|_| members.next())
@@ -606,7 +678,11 @@ fn damage_cell(
 /// (`0x0062D609..0x0062D6C0`): while it has speed, the particle takes its
 /// step, and dies (`+0x131`) if the ground there (`0x00578080`) is higher.
 /// It also sets `+0x12D`, which nothing in gamemd reads.
-pub(super) fn move_fire(p: &mut Particle, sim: &Simulation) {
+pub(super) fn move_fire(
+    p: &mut Particle,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+) {
     if !has_speed(p.velocity) {
         return;
     }
@@ -616,10 +692,10 @@ pub(super) fn move_fire(p: &mut Particle, sim: &Simulation) {
         old.y.wrapping_add(p.prev_delta[1]),
         old.z.wrapping_add(p.prev_delta[2]),
     );
-    let dummy = sim.effective_shared_cell_dummy();
+    let dummy = effective_shared_cell_dummy(terrain, shared_cell_dummy);
     let ground = |at: IVec3| {
         crate::sim::projectile::projectile_ground_z(
-            sim.resolved_terrain.as_ref(),
+            terrain,
             &dummy,
             crate::sim::projectile::ProjectileCoord::new(at.x, at.y, at.z),
         )

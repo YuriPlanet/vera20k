@@ -253,6 +253,48 @@ pub fn compute_layout(spec: &MenuPageSpec, screen_w: u32, screen_h: u32) -> Menu
 }
 
 impl MenuPageLayout {
+    /// Whether this is a wide page, whose panel stands away from the
+    /// centred shell.
+    pub fn is_wide(&self) -> bool {
+        self.scale.is_anchored_right()
+    }
+
+    /// How far a wide page moves its content left, in whole authored
+    /// pixels, to keep it in the middle of the space left of the panel.
+    pub fn wide_shift(&self) -> i32 {
+        let spare = self.scale.dialog_rect().x as f32 / self.scale.factor();
+        spare.floor() as i32 / 2
+    }
+
+    /// This page, laid out on [`wide_scale`], as a wide one: its status line
+    /// and lower strip from the window's left edge.
+    pub fn widened(mut self) -> Self {
+        self.status_help.x -= self.scale.dialog_rect().x;
+        self.lower_strip.x = 0;
+        self.lower_strip.w = self.right_panel.top.x;
+        self
+    }
+
+    /// Where a wide page has `rect`, a control laid out on its scale beside
+    /// the panel ([`Self::wide_shift`]).
+    pub fn wide_shifted(&self, rect: RectPx) -> RectPx {
+        let moved = self.wide_content(self.scale.base_rect(rect));
+        RectPx {
+            y: rect.y,
+            h: rect.h,
+            ..moved
+        }
+    }
+
+    /// Where a wide page has `rect` of the 800x600 page
+    /// ([`Self::wide_shift`]).
+    pub fn wide_content(&self, rect: RectPx) -> RectPx {
+        self.scale.scale_rect(RectPx {
+            x: rect.x - self.wide_shift(),
+            ..rect
+        })
+    }
+
     pub fn button_rect(&self, id: u16) -> Option<RectPx> {
         self.buttons
             .iter()
@@ -299,6 +341,29 @@ pub fn compute_responsive_layout(
         spec,
         crate::ui::shell::geom::shell_scale(screen_w as i32, screen_h as i32),
     )
+}
+
+/// VERA's wide page (`[VERA] WideMainMenu=`), laid out as the wide main menu
+/// is ([`crate::ui::main_menu_shell::compute_wide_layout`]): the right panel
+/// at the window's right edge, the lower strip across the rest, and the movie
+/// where the 4:3 page has it. None in a window no wider than 4:3.
+pub fn compute_wide_layout(
+    spec: &MenuPageSpec,
+    screen_w: u32,
+    screen_h: u32,
+) -> Option<MenuPageLayout> {
+    let docked = wide_scale(screen_w as i32, screen_h as i32)?;
+    let movie = compute_responsive_layout(spec, screen_w, screen_h).movie;
+    let mut layout = compute_layout_on(spec, docked).widened();
+    layout.movie = movie;
+    Some(layout)
+}
+
+/// A wide page's mapping: the fitted shell at the window's right edge. None
+/// in a window no wider than 4:3.
+pub fn wide_scale(screen_w: i32, screen_h: i32) -> Option<ShellScale> {
+    let docked = crate::ui::shell::geom::shell_scale(screen_w, screen_h).anchored_right();
+    (docked.dialog_rect().x > 0).then_some(docked)
 }
 
 /// The page on `scale`'s mapping into a `screen_w`x`screen_h` window: the

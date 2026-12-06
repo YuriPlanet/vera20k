@@ -12,6 +12,7 @@ use super::tests::{
 use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::map::entities::EntityCategory;
+use crate::sim::ext_modules::claims::seat_mod_ai_houses;
 
 /// (the computer house's index, the player's house index).
 fn houses(scene: &HeadlessScenario) -> (usize, usize) {
@@ -70,6 +71,7 @@ fn claiming_module(computer: usize, human: usize, domains: i64, stop_after: i32)
 /// unclaimed run deploys its MCV and builds, the claimed house builds
 /// nothing and starts no factory. The player's house refuses the claim.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_production_claim_stops_the_computer_building() {
     let Some(mut plain) = scenario_with_computer() else {
         return;
@@ -113,6 +115,7 @@ fn a_production_claim_stops_the_computer_building() {
 
 /// A module that stops releases its claims; a save keeps them.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_stopped_module_releases_and_a_save_keeps_its_claims() {
     let Some(mut scene) = scenario_with_computer() else {
         return;
@@ -142,11 +145,14 @@ fn a_stopped_module_releases_and_a_save_keeps_its_claims() {
         0
     );
     assert!(!scene.sim().module_claims(owner, DOMAIN_PRODUCTION));
+    // The house stays a seat: its sight map goes on (RFC 6i "Seat sight").
+    assert_eq!(scene.sim().houses.module_seats(), [owner]);
 }
 
 /// A "mod AI" seat's house starts with every domain claimed by the mod
 /// module when the mod is a controller; otherwise the native AI keeps it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_mod_ai_seat_starts_claimed_only_under_a_controller() {
     let mut session = session_with_computer();
     session.mod_ai_slots = vec![session.opponents[0].raw_slot_index];
@@ -160,10 +166,10 @@ fn a_mod_ai_seat_starts_claimed_only_under_a_controller() {
         wat::parse_str(r#"(module (memory (export "memory") 1))"#).expect("test module parses");
     install(&mut scene, ModuleSource::Mod, &module);
     let sim = &mut scene.runtime.simulation;
-    sim.seat_mod_ai_houses(&seats);
+    seat_mod_ai_houses(&sim.interner, &mut sim.houses, &mut sim.ext_modules, &seats);
     assert_eq!(sim.ext_modules().claimed_seats(ModuleSource::Mod), 0);
     sim.ext_modules.controller = true;
-    sim.seat_mod_ai_houses(&seats);
+    seat_mod_ai_houses(&sim.interner, &mut sim.houses, &mut sim.ext_modules, &seats);
     assert_eq!(sim.ext_modules().claimed_seats(ModuleSource::Mod), 1);
     assert_eq!(sim.ext_modules.claims.mask(computer), DOMAIN_ALL);
 }

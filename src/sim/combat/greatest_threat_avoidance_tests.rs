@@ -2,6 +2,7 @@
 //! scanner halves a candidate's score for each allied building cell on the
 //! rings 1 to `FireSupress=` less one around it.
 use crate::sim::house_state::HouseState;
+use crate::sim::world::greatest_threat_represented;
 
 /// `FireSupress=3`: rings 1 and 2. `OWNHUT` is 2x2.
 const EXTRA: &str = "[CombatDamage]\nFireSupress=3\n\
@@ -36,15 +37,33 @@ fn hunt_with_hut(hut: (u16, u16)) -> (Option<u64>, u64, u64) {
         .unwrap();
     sim.spawn_object("OWNHUT", "Americans", hut.0, hut.1, 0, &rules)
         .unwrap();
-    let held = sim
-        .greatest_threat_represented(
-            &rules,
-            Some(&registry),
-            scanner,
-            super::super::ScanMission::Hunt,
-            None,
-        )
-        .and_then(crate::sim::combat::TargetKind::object_id);
+    let held = greatest_threat_represented(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.bombs,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        &rules,
+        Some(&registry),
+        scanner,
+        super::super::ScanMission::Hunt,
+        None,
+    )
+    .and_then(crate::sim::combat::TargetKind::object_id);
     (held, near, far)
 }
 

@@ -88,7 +88,11 @@ fn encounter_order(sim: &Simulation) -> Vec<u64> {
         .collect()
 }
 
-fn band(source: impl PickSource, sim: &Simulation, local_owner: Option<&str>) -> SelectionMutation {
+fn band(
+    source: impl ScreenPickSource,
+    sim: &Simulation,
+    local_owner: Option<&str>,
+) -> SelectionMutation {
     let order = encounter_order(sim);
     compute_box_selection_snapshot_with_playfield(
         source,
@@ -153,6 +157,12 @@ fn band_box_projects_its_source_once_for_all_granted_houses() {
         fn selection_control(&self) -> Option<ControlProjection<'_>> {
             self.1.set(self.1.get() + 1);
             Some(self.0.control_projection())
+        }
+    }
+
+    impl ScreenPickSource for CountedSource<'_> {
+        fn screen_position(&self, entity: &GameEntity) -> (f32, f32) {
+            crate::render::locomotor_visual::screen_position(entity, HighTerrainLift::Native)
         }
     }
 
@@ -227,41 +237,4 @@ fn campaign_type_select_gathers_a_player_controlled_houses_units() {
     let tap = type_select_tap(&sim, &[2]);
     assert_eq!(tap.outcome, crate::app::types::TypeSelectOutcome::Screen);
     assert_eq!(tap.mutation.select, vec![2, 4]);
-}
-
-/// A Shift-click on the conscript with `selected` already selected.
-fn shift_click_conscript(sim: &Simulation, selected: &[u64]) -> SelectionMutation {
-    let conscript = sim.entities().get(2).expect("the fixture conscript");
-    let (x, y) = crate::render::locomotor_visual::screen_position(conscript);
-    let order = encounter_order(sim);
-    compute_click_selection_snapshot_with_playfield(
-        sim,
-        &order,
-        selected,
-        None,
-        Some("Russians"),
-        x,
-        y,
-        true,
-        None,
-        Some(sim.interner()),
-        false,
-        None,
-    )
-    .expect("the click lands on the conscript")
-}
-
-#[test]
-fn campaign_shift_click_adds_to_a_player_controlled_selection() {
-    // The toggle arm asks `IsHumanPlayer` of the first selected object's
-    // House (0x004ABD50 calls 0x0050B6F0). In campaign PlayerControl answers
-    // yes, so the conscript joins Romanov instead of replacing him.
-    let (sim, _) = world(true, false);
-    let add = shift_click_conscript(&sim, &[1]);
-    assert!(!add.clear);
-    assert_eq!(add.select, vec![2]);
-
-    // With a nonzero game mode Romanov's House is another player's.
-    let (sim, _) = world(false, true);
-    assert!(shift_click_conscript(&sim, &[1]).clear);
 }

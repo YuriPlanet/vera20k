@@ -6,7 +6,7 @@
 //! game world, the sidebar, menus, overlays and the software cursor together.
 //!
 //! The matrices come from open-northland PR #45 (offered for reuse without
-//! attribution) and are recorded in `docs/color-vision-config.md`. They were
+//! attribution) and are recorded in `docs/en/color-vision-config.md`. They were
 //! calibrated on gamma-encoded sRGB values through an SVG `feColorMatrix` with
 //! `color-interpolation-filters="sRGB"`. Both the native and the WebGL2 path
 //! bind ordinary sRGB views and convert to/from encoded bytes in the shader;
@@ -183,6 +183,8 @@ impl ColorVisionPass {
         }
 
         let scratch = device.create_texture(&wgpu::TextureDescriptor {
+            #[cfg(not(target_os = "horizon"))]
+            texture_binding_view_dimension: None,
             label: Some("Color vision snapshot"),
             size: extent,
             mip_level_count: 1,

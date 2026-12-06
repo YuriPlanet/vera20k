@@ -61,7 +61,7 @@ pub fn log_banner(log_path: Option<&Path>) {
     );
     // The build two games must share to play together. A release's
     // downloads.yml reads this line from its Linux program for latest.json,
-    // and the release's Linux test checks it (docs/Networking.md, "Build
+    // and the release's Linux test checks it (docs/en/Networking.md, "Build
     // check").
     log::info!(
         "Multiplayer build: {}",
@@ -73,7 +73,6 @@ pub fn log_banner(log_path: Option<&Path>) {
     );
     log::info!("NPatch support: in every build, from the game's data");
     log::info!("VeraX support compiled in: {}", crate::rules::VERAX_ENABLED);
-    log::info!("NPBUG support compiled in: {}", crate::rules::NPBUG_ENABLED);
     if let Some(path) = log_path {
         log::info!("Log file: {}", path.display());
     }
@@ -97,14 +96,63 @@ pub fn adopt_android_data_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Run one of the launcher's headless commands (`--version`, `--probe ...`,
+/// `--generate-map ...`; docs/en/spawn.md) inside an Android process that never
+/// ran `android_main`, such as a launcher shell. `args` are the desktop
+/// command line without the program name and `work_dir` is the directory the
+/// desktop command would run in: `config.toml` and `VERA.INI` are read from it.
+///
+/// Returns the JSON line the desktop command prints on stdout, or the message
+/// it prints on stderr. No window, event loop, logger or `process::exit`.
+/// The working directory and the settings folder are process-wide: the first
+/// `work_dir` of the process becomes the settings folder for good
+/// (`platform_dir::set`), so a caller passes the same directory every time.
+/// Calls are serialized because they move the working directory.
+#[cfg(target_os = "android")]
+pub fn run_headless_android(args: Vec<OsString>, work_dir: &Path) -> Result<String, String> {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    crate::sim::parallel::start_worker_pool();
+    {
+        let refs: Vec<_> = args.iter().map(OsString::as_os_str).collect();
+        crate::util::ra2_launch::configure(&refs);
+    }
+    adopt_android_data_dir(work_dir).map_err(|error| format!("{error:#}"))?;
+    match crate::app::frontend::launch::headless_command(args) {
+        Some(result) => result.map_err(|error| format!("{error:#}")),
+        None => Err("not a headless command: expected --version, --probe or --generate-map".into()),
+    }
+}
+
+/// How a run ended: the process status and the fresh start it asked for.
+pub struct RunEnd {
+    /// The process exit status: 0, or a `-SPAWN` launch's result status.
+    status: i32,
+    /// The fresh start the Mods page or the edition switch asked for
+    /// (`app::restart`); [`finish`] starts it once this copy is gone.
+    restart: Option<crate::app::restart::Restart>,
+}
+
+impl RunEnd {
+    /// A run that leaves with `status` and starts nothing after it.
+    fn status(status: i32) -> Self {
+        Self {
+            status,
+            restart: None,
+        }
+    }
+}
+
 /// Desktop start-up: parse the process arguments, then drive a fresh event loop.
 ///
-/// Returns the process exit status: 0, or a `-SPAWN` launch's result status.
-pub fn run(app_bundle: bool) -> Result<i32> {
+/// Returns how the run ended, for [`finish`].
+pub fn run(app_bundle: bool) -> Result<RunEnd> {
     run_with_args(app_bundle, std::env::args_os().skip(1))
 }
 
-fn run_with_args(app_bundle: bool, args: impl IntoIterator<Item = OsString>) -> Result<i32> {
+fn run_with_args(app_bundle: bool, args: impl IntoIterator<Item = OsString>) -> Result<RunEnd> {
     let (mod_switch, args) = crate::app::mods::take_switch(args.into_iter().collect())?;
     let launch_mode = parse_launch_args(args)?;
 
@@ -112,7 +160,7 @@ fn run_with_args(app_bundle: bool, args: impl IntoIterator<Item = OsString>) -> 
     // event loop, including when called from a non-main thread by a headless
     // command-line tool.
     if let AppLaunchMode::Exit(exit) = launch_mode {
-        return Ok(print_exit(exit));
+        return Ok(RunEnd::status(print_exit(exit)));
     }
 
     // gamemd's 1 ms Windows timer period, until the event loop returns.
@@ -128,6 +176,11 @@ fn run_with_args(app_bundle: bool, args: impl IntoIterator<Item = OsString>) -> 
         || matches!(&launch_mode, AppLaunchMode::Spawn(_))
             && crate::app::App::spawn_hidden_window_requested()
     {
+        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+        builder.with_activation_policy(ActivationPolicy::Prohibited);
+    }
+    #[cfg(all(target_os = "macos", feature = "video"))]
+    if matches!(&launch_mode, AppLaunchMode::ReplayVideo(_)) {
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
         builder.with_activation_policy(ActivationPolicy::Prohibited);
     }
@@ -152,13 +205,15 @@ fn print_exit(exit: crate::app::frontend::startup_options::StartupExit) -> i32 {
 /// Shared start-up once an event loop exists.
 ///
 /// Android passes a loop built from its `AndroidApp`; the desktop passes the one
-/// [`run`] built. Everything after this point is platform-neutral.
+/// [`run`] built. Everything after this point is platform-neutral. Returns the
+/// process exit status: Android starts and ends an app by its own rules, so a
+/// fresh start the run asked for is not made.
 pub fn run_with_loop(
     launch_mode: AppLaunchMode,
     app_bundle: bool,
     event_loop: EventLoop<()>,
 ) -> Result<i32> {
-    run_with(launch_mode, app_bundle, event_loop, None)
+    run_with(launch_mode, app_bundle, event_loop, None).map(|end| end.status)
 }
 
 /// [`run_with_loop`] for a launcher that hands over an entry, such as an
@@ -170,7 +225,7 @@ pub fn run_with_loop_and_entry(
     entry: Option<&str>,
 ) -> Result<i32> {
     let mod_switch = entry.and_then(crate::app::mods::launch_entry_switch);
-    run_with(launch_mode, app_bundle, event_loop, mod_switch)
+    run_with(launch_mode, app_bundle, event_loop, mod_switch).map(|end| end.status)
 }
 
 fn run_with(
@@ -178,7 +233,7 @@ fn run_with(
     app_bundle: bool,
     event_loop: EventLoop<()>,
     mut mod_switch: Option<crate::app::mods::ModSwitch>,
-) -> Result<i32> {
+) -> Result<RunEnd> {
     // Android reaches here without `main`; on the desktop `main` started it.
     #[cfg(not(target_arch = "wasm32"))]
     crate::sim::parallel::start_worker_pool();
@@ -195,7 +250,7 @@ fn run_with(
     // Callers supplying their own loop share the same exit output. Desktop
     // startup handles this before creating its event loop.
     if let AppLaunchMode::Exit(exit) = launch_mode {
-        return Ok(print_exit(exit));
+        return Ok(RunEnd::status(print_exit(exit)));
     }
 
     // Native claims its single-instance gate before it creates a window: a
@@ -221,7 +276,7 @@ fn run_with(
                     // code reads "already running" as a clean run. Anything
                     // asserting on a window must assert on the window.
                     log::info!("VERA20k is already running — raised the existing window");
-                    return Ok(0);
+                    return Ok(RunEnd::status(0));
                 }
             }
         }
@@ -246,16 +301,12 @@ fn run_with(
         }
         AppLaunchMode::Spawn(options) => crate::app::App::new_spawn(options)?,
         AppLaunchMode::Replay(request) => crate::app::App::new_replay(request),
+        #[cfg(feature = "video")]
+        AppLaunchMode::ReplayVideo(request) => crate::app::App::new_replay_video(request),
         // A hidden map-picture run is desktop automation the menus start; it
         // watches its parent's lifetime and never reaches Android.
         AppLaunchMode::MapPicture(mut request) => {
-            if let Some(prepared) = request.prepared_mod.take() {
-                use crate::app::mods::ModSwitch;
-                let Some(ModSwitch::Use(folder)) = mod_switch.take() else {
-                    anyhow::bail!("--prepared-mod needs a selected mod");
-                };
-                mod_switch = Some(ModSwitch::Picture { folder, prepared });
-            }
+            mod_switch = request.take_mod_switch(mod_switch.take())?;
             crate::app::map_picture::watch_lifetime();
             crate::app::App::new_map_picture(request)
         }
@@ -288,24 +339,30 @@ fn run_with(
     }
     // Written for failed launches too, before the failure returns below.
     let spawn_status = app.finish_spawn_launch();
-    app.finish_capture()?;
+    let restart = app.finish_run()?;
 
     log::info!("VERA20k shut down cleanly");
-    Ok(spawn_status.unwrap_or(0))
+    Ok(RunEnd {
+        status: spawn_status.unwrap_or(0),
+        restart,
+    })
 }
 
 /// Flush the log, report a failed launch, and return the process status.
-/// A successful shutdown starts the next copy when the Mods page asked.
-pub fn finish(result: Result<i32>) -> Result<i32> {
+/// A successful shutdown starts the next copy when the Mods page or the
+/// edition switch asked.
+pub fn finish(result: Result<RunEnd>) -> Result<i32> {
     if let Err(error) = &result {
         log::error!("VERA20k exited with an error: {error:#}");
     }
     log::logger().flush();
-    let status = result?;
-    if status == 0 {
-        crate::app::restart::start_again_if_asked();
+    let RunEnd { status, restart } = result?;
+    if status == 0
+        && let Some(restart) = restart
+    {
+        crate::app::restart::start_again(restart);
     }
-    // docs/spawn.md: a `-SPAWN` launch exits with its result's status.
+    // docs/en/spawn.md: a `-SPAWN` launch exits with its result's status.
     Ok(status)
 }
 
@@ -319,8 +376,16 @@ mod tests {
         // The test runs off the main thread, where constructing an OS event
         // loop would fail even on a machine with a display server.
         // WinMain returns 1 on this path (0x006BE161).
-        assert_eq!(run_with_args(false, [OsString::from("-h")]).unwrap(), 1);
+        assert_eq!(
+            run_with_args(false, [OsString::from("-h")]).unwrap().status,
+            1
+        );
         // An invalid `-X` tail leaves the same way (0x0052FB41).
-        assert_eq!(run_with_args(false, [OsString::from("-XA")]).unwrap(), 1);
+        assert_eq!(
+            run_with_args(false, [OsString::from("-XA")])
+                .unwrap()
+                .status,
+            1
+        );
     }
 }

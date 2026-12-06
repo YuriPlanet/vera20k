@@ -71,7 +71,7 @@ impl TerrainAssetCatalog {
         theater_ext: &str,
         phase: TerrainAssetLoadPhase,
     ) -> Self {
-        let theater_name = crate::map::theater::theater_names_and_extensions()
+        let theater_name = crate::rules::theater::theater_names_and_extensions()
             .find(|(_, ext)| ext.eq_ignore_ascii_case(theater_ext))
             .map_or("", |(name, _)| name);
         let mut image_colors = BTreeMap::<String, Option<[u8; 3]>>::new();
@@ -82,15 +82,37 @@ impl TerrainAssetCatalog {
                     let image_color = *image_colors
                         .entry(image.to_ascii_uppercase())
                         .or_insert_with(|| {
-                            // VERA-only (docs/picture-model-art.md): a declared
+                            // VERA-only (docs/en/picture-model-art.md): a declared
                             // picture's frame 0 mean colour stands in for the
                             // SHP header's.
+                            #[cfg(not(all(
+                                feature = "wasm",
+                                target_arch = "wasm32",
+                                target_os = "unknown"
+                            )))]
                             if let Some((section, decl)) = art.resolve_declared_picture(image, "") {
                                 return art
                                     .find_picture(section, decl, theater_name, |file| {
                                         asset_manager.get_ref(file)
                                     })
                                     .and_then(|(_, bytes)| PictureFrames::decode(bytes).ok())
+                                    .and_then(|picture| picture.mean_color(0));
+                            }
+                            // The browser build's: the picture read for this
+                            // colour alone, not kept by its archive in wasm
+                            // memory, which never shrinks (every terrain type's
+                            // picture, not only the map's).
+                            #[cfg(all(
+                                feature = "wasm",
+                                target_arch = "wasm32",
+                                target_os = "unknown"
+                            ))]
+                            if let Some((section, decl)) = art.resolve_declared_picture(image, "") {
+                                return art
+                                    .find_picture(section, decl, theater_name, |file| {
+                                        asset_manager.get_shared(file)
+                                    })
+                                    .and_then(|(_, bytes)| PictureFrames::decode(&bytes).ok())
                                     .and_then(|picture| picture.mean_color(0));
                             }
                             // TerrainTypeReadINI71DF9E..71DFC0 uses ImageFile.SHP
@@ -121,7 +143,7 @@ impl TerrainAssetCatalog {
                 continue;
             };
             let filename = terrain.shape_filename(theater_ext);
-            // VERA-only (docs/picture-model-art.md): a type whose art declares
+            // VERA-only (docs/en/picture-model-art.md): a type whose art declares
             // `Picture=` counts the picture's frames; its SHP is never opened.
             let picture = terrain.declared_picture(art);
             let spawner = terrain.spawns_tiberium && terrain.is_animated;
@@ -390,6 +412,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_theater_spawner_keeps_own_shape_when_rules_image_changes() {
         // TerrainType InitTheater71DCD8..71DD3B replaces shape+A4 with
         // <stored type ID>.<theater>, independently of retained ImageFile.
@@ -500,7 +523,7 @@ mod tests {
         );
     }
 
-    /// VERA-only (docs/picture-model-art.md): a TerrainType whose image's
+    /// VERA-only (docs/en/picture-model-art.md): a TerrainType whose image's
     /// art declares `Picture=` takes the picture's frame count for the
     /// spawner timer and its frame 0 mean colour for its radar colour; its
     /// SHP is never opened.

@@ -370,6 +370,12 @@ def host_bin_profile(target: Path, executable: Path) -> str | None:
     return None
 
 
+# Loose terrain data copied beside each preserved executable (`<i>/Terrain/`) so a
+# saved game can run after its checkout is gone. Not manifest artifacts; label
+# retirement knows them by this list.
+TERRAIN_SIDECAR = ('vera_ice.mix', 'vera_ice_tiles.ini')
+
+
 def preserved_manifest(store: Path, label: str) -> tuple[Path, Path, list[dict]]:
     """Validate the shared schema-1 owner; selection and retention use it alike."""
     validate_label(label)
@@ -534,11 +540,15 @@ def run_recorded_tests(record: Path) -> int:
             if status:
                 print(f'error: test failed: {executable} exited with status {status}', file=sys.stderr, flush=True)
                 failed = 101
-    counts = [sum(map(int, summary.groups())) for summary in counts if summary]
-    if counts and not sum(counts):
+    counts = [tuple(map(int, summary.groups())) for summary in counts if summary]
+    if counts and not any(map(sum, counts)):
         print('error: no test matched: the filter names no test, or none in the test group '
               'that was compiled (tools/README.md, "Test groups")', file=sys.stderr, flush=True)
         failed = 101
+    elif counts and not any(passed + failed_tests for passed, failed_tests, _ in counts):
+        # A match, but nothing ran: a module whose tests are all slow is one.
+        print('warning: every test the filter matched is ignored, so none ran; slow and retail tests '
+              'run with `python -m tools.retail_tests run --filter TEXT`', file=sys.stderr, flush=True)
     return failed
 
 
@@ -717,11 +727,11 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
                         destination.parent.mkdir()
                         shutil.copy2(path, destination)
                         # Preserved games/tools can outlive their source checkout.
-                        terrain = root / 'Terrain'
+                        terrain = root / 'data' / 'Terrain'
                         if terrain.is_dir():
                             loose = destination.parent / terrain.name
                             loose.mkdir()
-                            for name in ('vera_ice.mix', 'vera_ice_tiles.ini'):
+                            for name in TERRAIN_SIDECAR:
                                 shutil.copyfile(terrain / name, loose / name)
                         records.append({'source': str(path), 'file': destination.relative_to(staging).as_posix(),
                                         'sha256': hashlib.sha256(destination.read_bytes()).hexdigest()})

@@ -75,30 +75,6 @@ impl CustomMusicLibrary {
             .get(index)
             .map(|track| (&track.bytes, track.opus))
     }
-
-    /// Build a library of empty, decodable-free entries for selection tests.
-    /// The bytes are unused there: tests inject their own `prepare` closure.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn for_test(exclusive: bool, count: usize) -> Arc<Self> {
-        let tracks = (0..count)
-            .map(|index| CustomTrack {
-                bytes: Arc::<[u8]>::from([]).into(),
-                opus: false,
-                entry: ThemeEntry {
-                    key: format!("custom{index}"),
-                    sound: format!("{CUSTOM_STEM_PREFIX}{index}"),
-                    name_key: String::new(),
-                    duration_seconds: 0,
-                    scenario: 0,
-                    normal: true,
-                    repeat: false,
-                    side_name: None,
-                    available: true,
-                },
-            })
-            .collect();
-        Arc::new(Self { exclusive, tracks })
-    }
 }
 
 /// Read `musics/music.ini` and index every loadable WAV/AUD/Opus file.

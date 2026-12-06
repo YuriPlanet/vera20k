@@ -1,6 +1,7 @@
 //! Presentation and transport of a completed authored campaign stage.
 //! MatchSession owns the immutable options, vote, and handoff.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::ShellMessageBoxPurpose;
 use crate::app::lan_service::CampaignControlSend;
 use crate::app::shell_network_setup::campaign_room;
@@ -18,19 +19,15 @@ pub(crate) fn open(state: &mut AppState, outcome: HouseOutcomeKind) {
         App::return_to_main_menu(state);
         return;
     }
-    let captured = capture(
-        state.platform.game_config.as_ref(),
-        &state.match_state,
-        outcome,
-    )
-    .and_then(|result| state.match_state.session.open_campaign_result(result));
+    let captured = capture(state.config.game_config(), &state.match_state, outcome)
+        .and_then(|result| state.match_state.session.open_campaign_result(result));
     if let Err(error) = captured {
         log::warn!("Cannot open campaign stage result: {error:#}");
         abort(state, Some("VERA:CampaignStageUnavailable"));
         return;
     }
-    super::sim_tick::flush_replay_log(state);
-    App::destroy_current_shell_dialog(&mut state.frontend);
+    let _ = super::sim_tick::flush_replay_log(state);
+    App::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
     state.frontend.screen = GameScreen::MainMenu;
     state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
     let initial = usize::from(
@@ -44,10 +41,12 @@ pub(crate) fn open(state: &mut AppState, outcome: HouseOutcomeKind) {
     present(
         &state.platform.window,
         &state.renderer,
+        &mut state.shell_art,
         &mut state.frontend,
+        &mut state.dialogs,
         &state.match_state.session,
         &state.process_assets,
-        &state.persistence.options_profile,
+        &state.settings,
         initial,
     );
 }
@@ -79,9 +78,11 @@ fn capture(
 }
 
 fn present(
-    window: &winit::window::Window,
+    window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
     session: &super::session::MatchSession,
     process_assets: &crate::app::process_assets::ProcessAssets,
     options_profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
@@ -111,7 +112,9 @@ fn present(
     App::open_shell_message_box(
         window,
         renderer,
+        shell_art,
         frontend,
+        dialogs,
         process_assets,
         options_profile,
         shell_box,
@@ -131,10 +134,12 @@ pub(crate) fn answer(state: &mut AppState, index: Option<usize>, response: usize
             present(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
+                &mut state.dialogs,
                 &state.match_state.session,
                 &state.process_assets,
-                &state.persistence.options_profile,
+                &state.settings,
                 (index + 1) % result.plans().len(),
             );
         }
@@ -155,9 +160,11 @@ pub(crate) fn answer(state: &mut AppState, index: Option<usize>, response: usize
             App::open_shell_message_box(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
+                &mut state.dialogs,
                 &state.process_assets,
-                &state.persistence.options_profile,
+                &state.settings,
                 shell_box,
                 ShellMessageBoxPurpose::AuthoredCampaignResult(None),
             );
@@ -229,7 +236,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
     }
     if let Some(plan) = result.plan_to_prepare().cloned() {
         let result = campaign_room::prepare_stage(
-            state.platform.game_config.as_ref(),
+            state.config.game_config(),
             &state.match_state.session,
             &state.process_assets,
             &plan.stage,
@@ -237,7 +244,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         )
         .and_then(|room| {
             let start = campaign_room::prepare_current(
-                state.platform.game_config.as_ref(),
+                state.config.game_config(),
                 &state.match_state.session,
                 &state.process_assets,
                 &room,
@@ -305,15 +312,18 @@ fn abort(state: &mut AppState, notice: Option<&str>) {
             Signal::StageAbort,
         );
     }
-    App::close_shell_message_box_from_controller(&mut state.frontend);
+    App::close_shell_message_box_from_controller(&mut state.frontend, &mut state.dialogs);
     App::return_to_main_menu(state);
     if let Some(notice) = notice {
         App::open_shell_notice(
             &state.platform.window,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
+            &mut state.dialogs,
             &state.process_assets,
-            &state.persistence.options_profile,
+            &state.strings,
+            &state.settings,
             crate::i18n::tr(notice),
         );
     }
@@ -335,7 +345,7 @@ fn commit(state: &mut AppState, now_ms: u64) {
     }
     match state.match_state.session.commit_campaign_stage(now_ms) {
         Ok(StageHandoff::Lan(startup)) => {
-            App::close_shell_message_box_from_controller(&mut state.frontend);
+            App::close_shell_message_box_from_controller(&mut state.frontend, &mut state.dialogs);
             App::retire_finished_scenario(state);
             crate::app::loading::pump::begin_loading(
                 state,
@@ -343,7 +353,7 @@ fn commit(state: &mut AppState, now_ms: u64) {
             );
         }
         Ok(StageHandoff::Wol) => {
-            App::close_shell_message_box_from_controller(&mut state.frontend);
+            App::close_shell_message_box_from_controller(&mut state.frontend, &mut state.dialogs);
             App::retire_finished_scenario(state);
             App::resume_shell_after_match(state);
         }

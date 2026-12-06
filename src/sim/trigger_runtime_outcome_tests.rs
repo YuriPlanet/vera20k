@@ -4,6 +4,9 @@ use crate::rules::ruleset::CountryIdx;
 use crate::sim::house_state::{HouseOutcomeKind, HouseState};
 use crate::sim::intern::InternedId;
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::world::install_session_mode;
+use crate::sim::world::publish_scenario_started;
+use crate::sim::world::register_house;
 use crate::sim::world::{FrameStep, OutcomeWaitBoundary, TickLane};
 
 struct VoxIdle(std::cell::Cell<bool>);
@@ -28,8 +31,12 @@ fn admitted_victory_survives_a_later_house_tag_replacing_the_pending_result() {
         90
     );
     let mut sim = Simulation::new();
-    sim.install_session_mode(ScenarioGameMode::Skirmish);
-    sim.publish_scenario_started();
+    install_session_mode(
+        &mut sim.session,
+        &mut sim.mapgen_rng,
+        ScenarioGameMode::Skirmish,
+    );
+    publish_scenario_started(&mut sim.session);
     sim.session.set_map_width_for_test(32);
     sim.session.set_map_height_for_test(32);
     sim.install_resolved_terrain_for_new_map(test_grid(32, 32, test_clear_cell));
@@ -40,14 +47,17 @@ fn admitted_victory_survives_a_later_house_tag_replacing_the_pending_result() {
     .map(|(name, country, human)| {
         let owner = sim.interner.intern(name);
         let country_id = sim.interner.intern(country);
-        sim.register_house(HouseState::new(
-            owner,
-            rules.country_side_index_raw(country).unwrap(),
-            Some(country_id),
-            human,
-            0,
-            10,
-        ));
+        register_house(
+            &mut sim.houses,
+            HouseState::new(
+                owner,
+                rules.country_side_index_raw(country).unwrap(),
+                Some(country_id),
+                human,
+                0,
+                10,
+            ),
+        );
         owner
     });
     sim.session.set_current_house_for_test(Some(player));
@@ -140,21 +150,24 @@ fn allow_win_gates_live_and_restored_victory_waits() {
         (ScenarioGameMode::Skirmish, true),
     ] {
         let mut sim = Simulation::new();
-        sim.install_session_mode(mode);
-        sim.publish_scenario_started();
+        install_session_mode(&mut sim.session, &mut sim.mapgen_rng, mode);
+        publish_scenario_started(&mut sim.session);
         sim.session.set_map_width_for_test(32);
         sim.session.set_map_height_for_test(32);
         sim.install_resolved_terrain_for_new_map(test_grid(32, 32, test_clear_cell));
         let player = sim.interner.intern("Player");
         let country = sim.interner.intern("Russians");
-        sim.register_house(HouseState::new(
-            player,
-            rules.country_side_index_raw("Russians").unwrap(),
-            Some(country),
-            true,
-            0,
-            10,
-        ));
+        register_house(
+            &mut sim.houses,
+            HouseState::new(
+                player,
+                rules.country_side_index_raw("Russians").unwrap(),
+                Some(country),
+                true,
+                0,
+                10,
+            ),
+        );
         sim.session.set_current_house_for_test(Some(player));
         super::tests::install_event_ingress_map(
             &mut sim,
@@ -193,7 +206,11 @@ fn allow_win_gates_live_and_restored_victory_waits() {
         );
 
         let mut incompatible = GameSnapshot::load(&bytes).unwrap().sim;
-        incompatible.install_session_mode(ScenarioGameMode::Campaign);
+        install_session_mode(
+            &mut incompatible.session,
+            &mut incompatible.mapgen_rng,
+            ScenarioGameMode::Campaign,
+        );
         assert_eq!(
             incompatible.restore_after_snapshot_load(),
             Err(SnapshotRestoreError::InvalidFrameContinuation {

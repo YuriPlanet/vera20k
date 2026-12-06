@@ -338,6 +338,13 @@ impl IniSection {
         self.value(key)
     }
 
+    /// The stored text of `key` without noting the read, for a scanner that
+    /// chooses which reader owns the key before that reader runs. The caller
+    /// must not use this in place of a reader's own [`Self::value`] lookup.
+    pub(crate) fn peek_value(&self, key: &str) -> Option<&str> {
+        self.get(key)
+    }
+
     /// Test builds only: the raw stored text, for tests that inspect storage.
     #[cfg(any(test, feature = "test-support"))]
     pub fn get_for_test(&self, key: &str) -> Option<&str> {
@@ -591,6 +598,7 @@ impl IniFile {
     }
 
     /// Remove a reserved configuration section before composing gameplay data.
+    #[cfg(all(test, tests_rules_o_z))]
     pub(crate) fn remove_section(&mut self, name: &str) {
         while let Some(position) = self
             .sections
@@ -937,12 +945,18 @@ impl IniFile {
 
 /// CRCEngine4A1DE0 over the native name bytes, without case folding.
 fn ini_name_crc(name: &str) -> i32 {
-    let bytes = crate::util::native_string::narrow_widened(name);
-    let end = bytes
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(bytes.len());
-    crate::assets::mix_hash::crc_engine(&bytes[..end]) as i32
+    // An ASCII name, as every retail key is, narrows to its own bytes.
+    // Readers hash a key per lookup, so only other names build the copy.
+    let narrowed;
+    let bytes = if name.is_ascii() {
+        name.as_bytes()
+    } else {
+        narrowed = crate::util::native_string::narrow_widened(name);
+        narrowed.as_slice()
+    };
+    // The native name ends at its first NUL.
+    let name = std::ffi::CStr::from_bytes_until_nul(bytes).map_or(bytes, std::ffi::CStr::to_bytes);
+    crate::assets::mix_hash::crc_engine(name) as i32
 }
 
 /// One visible line as `LoadFromStraw` (`0x00525A60`) reads it.

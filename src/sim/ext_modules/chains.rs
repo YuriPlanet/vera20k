@@ -32,7 +32,11 @@ use vera20k_wasm_ext::{EventRecord, Export, Fault};
 
 use super::ModuleEvent;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ext_modules::disable_ext_module;
+use crate::sim::ext_modules::triggers::module_trigger_house;
 use crate::sim::trigger_runtime::DeferredFiring;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::trigger_runtime::trigger_difficulty;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// Module-trigger firings nested inside one chain before the next waits.
@@ -70,26 +74,31 @@ impl ChainState {
     }
 }
 
-impl Simulation {
-    /// Keeps a firing past the caps for the next module phase. One past
-    /// [`MAX_DEFERRED`] is kept so the phase sees the overflow; more are
-    /// dropped, the module being stopped anyway.
-    pub(super) fn defer_module_firing(&mut self, trigger: u64, holder: u64, record: EventRecord) {
-        let triggers = self.trigger_runtime.module_triggers_mut();
-        let Some(source) = triggers.get(trigger).map(|t| t.source) else {
-            return;
-        };
-        if triggers.deferred_of(source) > MAX_DEFERRED {
-            return;
-        }
-        log::debug!(target: "ext_module", "trigger {trigger} chain capped; fires next frame");
-        triggers.defer(DeferredFiring {
-            trigger,
-            holder,
-            record,
-        });
+/// Keeps a firing past the caps for the next module phase. One past
+/// [`MAX_DEFERRED`] is kept so the phase sees the overflow; more are
+/// dropped, the module being stopped anyway.
+pub(super) fn defer_module_firing(
+    trigger_runtime: &mut TriggerRuntime,
+    trigger: u64,
+    holder: u64,
+    record: EventRecord,
+) {
+    let triggers = trigger_runtime.module_triggers_mut();
+    let Some(source) = triggers.get(trigger).map(|t| t.source) else {
+        return;
+    };
+    if triggers.deferred_of(source) > MAX_DEFERRED {
+        return;
     }
+    log::debug!(target: "ext_module", "trigger {trigger} chain capped; fires next frame");
+    triggers.defer(DeferredFiring {
+        trigger,
+        holder,
+        record,
+    });
+}
 
+impl Simulation {
     /// The start of the module phase: stops a module with too many waiting
     /// firings, then fires the others in raise order.
     pub(super) fn fire_deferred_module_triggers(
@@ -101,10 +110,17 @@ impl Simulation {
             let source = self.ext_modules.slots[index].source;
             let waiting = self.trigger_runtime.module_triggers().deferred_of(source);
             if waiting > MAX_DEFERRED && self.ext_modules.slots[index].disabled.is_none() {
-                self.disable_ext_module(index, Export::Events, Fault::Backlog(waiting));
+                disable_ext_module(
+                    &mut self.trigger_effects,
+                    &mut self.trigger_runtime,
+                    &mut self.ext_modules,
+                    index,
+                    Export::Events,
+                    Fault::Backlog(waiting),
+                );
             }
         }
-        let difficulty = self.trigger_difficulty();
+        let difficulty = trigger_difficulty(&self.session, &self.trigger_runtime);
         for firing in self.trigger_runtime.module_triggers_mut().take_deferred() {
             let Some(trigger) = self.trigger_runtime.module_triggers().get(firing.trigger) else {
                 continue;
@@ -124,7 +140,15 @@ impl Simulation {
                 other: u64::try_from(record.other).unwrap_or(0),
                 ..ModuleEvent::new(record.kind, u64::try_from(record.subject).unwrap_or(0))
             };
-            let house = fixed_house.or_else(|| self.module_trigger_house(rules, event.subject));
+            let house = fixed_house.or_else(|| {
+                module_trigger_house(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    rules,
+                    event.subject,
+                )
+            });
             let holds = clauses
                 .iter()
                 .any(|clauses| self.module_clauses_hold(rules, source, clauses, &event, house));

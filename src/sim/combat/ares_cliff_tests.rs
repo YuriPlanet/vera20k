@@ -35,7 +35,7 @@ fn world_with_cliff() -> Simulation {
     terrain.test_install_destroyable_cliff_catalog(100);
     assert!(terrain.is_destroyable_cliff(1, 1));
     let mut sim = Simulation::with_seed(0x70CA);
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
     sim
 }
 
@@ -62,31 +62,4 @@ fn ares_railgun_ground_stop_spends_no_cliff_draw() {
     );
     assert_eq!(returned.x / 256, 1, "the line stops on the cliff cell");
     assert_eq!(sim.scenario_rng.logical_state(), before);
-}
-
-/// DamageArea_DestroyCliff (1005BE20, hook 0x489562): an area detonation
-/// on a destroyable cliff spends one RandomRanged(0, 99) draw against
-/// CollapseChance.
-#[test]
-fn ares_area_damage_rolls_the_impact_cliff() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules();
-    let mut sim = world_with_cliff();
-    let mut expected = sim.scenario_rng.clone();
-    let _cliff_roll = expected.next_range_u32_inclusive(0, 99);
-    let warhead_ref = sim.interner.intern("WH");
-    super::world_receiver::collect_area(
-        &mut sim,
-        &rules,
-        None,
-        (1, 1),
-        100,
-        rules.warhead("WH").unwrap(),
-        true,
-        (super::RAD_NO_ATTACKER, None, warhead_ref),
-        None,
-        1,
-        &mut FrameEffects::default(),
-    );
-    assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
 }

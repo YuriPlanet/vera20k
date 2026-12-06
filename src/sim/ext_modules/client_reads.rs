@@ -13,10 +13,10 @@
 //! | Own house | every `all` and `own` property | — |
 //! | Other house (allies too) | — | `Name`, `Country`, `Side`, `Index`, `IsDefeated`, `IsHuman`, `IsCivilian`, `Relation`; the rest `Refused` |
 //! | Own object, own superweapon | every `all`, `own`, `seen` property | — |
-//! | Other object seen now | — | `Type`, `Owner`, `Category`, `Health`, `Strength`, `HealthPercent`, `X`, `Y`, `Z`, `Cell`, `UnderConstruction`, `DoorOpen`, `Animating`, tint, laser trail and `ImageOverride`; the rest `Refused` |
+//! | Other object seen now | — | `Type`, `Owner`, `Category`, `Health`, `Strength`, `HealthPercent`, `X`, `Y`, `Z`, `Cell`, `OnMap`, `UnderConstruction`, `DoorOpen`, `Animating`, tint, laser trail and `ImageOverride`; the rest `Refused` |
 //! | Other object not seen now | — | `Gone` (and `find` skips it) |
 //! | Other house's superweapon | — | `Refused` |
-//! | Cell | `LandType`, `Height`, `Waypoint`, `Zone.*` always; `Overlay`, `Ore`, `Obstructed`, `Passable.*` in current sight; `Revealed`, `Placeable` for the own house | as for this player |
+//! | Cell | `LandType`, `Height`, `Waypoint`, `Cell`, `Zone.*` always; `Overlay`, `Ore`, `Obstructed`, `Passable.*` in current sight; `Revealed`, `Placeable` for the own house | as for this player |
 //! | Type, global rules | everything (viewpoint: the own house) | |
 //!
 //! `sim` properties (`Team`, `Tag`, `ControlDomains`, `AiTriggersActive`,
@@ -63,18 +63,18 @@ use vera20k_wasm_ext::{
     TABLE_PROPERTY, Visibility, action_kind_id, action_kind_name, property_id, property_name,
 };
 
-use vera20k_wasm_ext::Source;
-use crate::map::entities::EntityCategory;
 use super::vars::FIRST_DECLARED_VAR;
 use super::{
     ModuleSource, ReadGate, Reader, Ref, View, decode_ref, house_ref, lookup_name, name_of_id,
     techno_type, type_ref,
 };
+use crate::map::entities::EntityCategory;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::projectile::Projectile;
 use crate::sim::runtime::SimRuntime;
 use crate::sim::world::Simulation;
+use vera20k_wasm_ext::Source;
 
 /// Whose view a client module reads with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +86,9 @@ pub struct Viewer {
     pub sees_whole_map: bool,
 }
 
+use crate::sim::cloak_disguise::forced_disguise_type;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::world::object_seen_by;
 /// Name kinds the glue routes elsewhere (appendix 8.1): `Notify` to the
 /// simulation's declared notify table, `Hotkey` to the module's own.
 use vera20k_wasm_ext::{NAME_HOTKEY, NAME_NOTIFY};
@@ -111,6 +114,7 @@ const SEEN_OBJECT: &[&str] = &[
     "Y",
     "Z",
     "Cell",
+    "OnMap",
     "UnderConstruction",
     "DoorOpen",
     "Animating",
@@ -137,7 +141,7 @@ const PUBLIC_HOUSE: &[&str] = &[
 const SIM_HOUSE: &[&str] = &["AiTriggersActive", "ControlDomains"];
 /// Cell properties (appendix 7.6): public (with every `Zone.*`), the own
 /// house's viewpoint ones and `sim`; the rest need the cell in sight.
-const PUBLIC_CELL: &[&str] = &["LandType", "Height", "Waypoint"];
+const PUBLIC_CELL: &[&str] = &["LandType", "Height", "Waypoint", "Cell"];
 const OWN_CELL: &[&str] = &["Revealed", "Placeable"];
 const SIM_CELL: &[&str] = &["CellTag"];
 /// Properties only the client has: object ones answered here from
@@ -149,6 +153,10 @@ const CLIENT_PROPERTIES: &[&str] = &[
     "Name",
     "Label",
     "Art",
+    "ArtFrame",
+    "ArtFrames",
+    "ArtSpeed",
+    "ArtLoop",
     "X",
     "Y",
     "Width",
@@ -210,7 +218,31 @@ impl ClientView<'_> {
     fn reader(&self) -> Reader<'_> {
         let rules = &self.runtime.resources.rules;
         Reader {
-            sim: &self.runtime.simulation,
+            playfield_bounds: self.runtime.simulation.playfield_bounds(),
+            object_placement_scope_depth: self.runtime.simulation.object_placement_scope_depth(),
+            occupancy: &self.runtime.simulation.substrate.occupancy,
+            raw_occupation: &self.runtime.simulation.substrate.raw_cell_occupation,
+            entities: &self.runtime.simulation.substrate.entities,
+            bombs: &self.runtime.simulation.bombs,
+            voxel_anims: &self.runtime.simulation.substrate.voxel_anims,
+            interner: &self.runtime.simulation.interner,
+            type_tech_levels: &self.runtime.simulation.type_tech_levels,
+            production: &self.runtime.simulation.production,
+            terrain_objects: &self.runtime.simulation.terrain_objects,
+            session: &self.runtime.simulation.session,
+            debug_tools: &self.runtime.simulation.debug_tools,
+            fog: &self.runtime.simulation.fog,
+            alliances: &self.runtime.simulation.house_alliances,
+            projectiles: &self.runtime.simulation.projectiles,
+            active_wave_links: &self.runtime.simulation.active_wave_links,
+            teams: &self.runtime.simulation.team_script_vm,
+            houses: &self.runtime.simulation.houses,
+            map: &self.runtime.simulation.map,
+            power_states: &self.runtime.simulation.power_states,
+            super_weapons: &self.runtime.simulation.super_weapons,
+            lightning_storm: &self.runtime.simulation.lightning_storm,
+            triggers: &self.runtime.simulation.trigger_runtime,
+            ext_modules: &self.runtime.simulation.ext_modules,
             rules,
             overlay_registry: Some(rules.overlay_registry()),
             gate: None,
@@ -252,10 +284,13 @@ impl ClientView<'_> {
     fn cell_in_sight(&self, x: u16, y: u16) -> bool {
         let sim = self.sim();
         match self.me().id {
-            Some(viewer) => {
-                sim.fog
-                    .shows_objects_to(viewer, x, y, sim.session.game_options().fog_of_war)
-            }
+            Some(viewer) => sim.fog.shows_objects_to(
+                viewer,
+                x,
+                y,
+                sim.session.game_options().fog_of_war,
+                sim.resolved_terrain(),
+            ),
             None => self.viewer.spectator && self.viewer.sees_whole_map,
         }
     }
@@ -264,7 +299,11 @@ impl ClientView<'_> {
     /// draws, explored and not under a hostile gap.
     fn cell_listed(&self, x: u16, y: u16) -> bool {
         match self.me().id {
-            Some(viewer) => self.sim().fog.shows_objects_to(viewer, x, y, false),
+            Some(viewer) => {
+                self.sim()
+                    .fog
+                    .shows_objects_to(viewer, x, y, false, self.sim().resolved_terrain())
+            }
             None => self.viewer.spectator && self.viewer.sees_whole_map,
         }
     }
@@ -308,7 +347,16 @@ fn sight(view: &ClientView<'_>, entity: &GameEntity) -> Sight {
             Sight::Unseen
         };
     };
-    if !sim.object_seen_by(rules, entity, viewer) {
+    if !object_seen_by(
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        sim.map.resolved_terrain.as_ref(),
+        rules,
+        entity,
+        viewer,
+    ) {
         return Sight::Unseen;
     }
     let disguised = matches!(
@@ -329,7 +377,14 @@ fn sight(view: &ClientView<'_>, entity: &GameEntity) -> Sight {
     else {
         return Sight::Unseen;
     };
-    match sim.forced_disguise_type(entity.stable_id(), rules) {
+    match forced_disguise_type(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        entity.stable_id(),
+        rules,
+    ) {
         None => Sight::Disguised { worn: None, house },
         Some(worn) => match sim.interner.type_handle(worn, rules) {
             Some(handle) => Sight::Disguised {
@@ -348,17 +403,15 @@ fn object_exists(view: &ClientView<'_>, entity: &GameEntity) -> bool {
 }
 
 /// The house a projectile belongs to: its source object's owner.
-fn projectile_owner(sim: &Simulation, projectile: &Projectile) -> Option<InternedId> {
-    sim.entities()
-        .get(projectile.source_id())
-        .map(GameEntity::owner)
+fn projectile_owner(entities: &EntityStore, projectile: &Projectile) -> Option<InternedId> {
+    entities.get(projectile.source_id()).map(GameEntity::owner)
 }
 
 /// Whether `projectile` exists for this player: its own or an ally's, or
 /// over a cell in sight.
 fn projectile_exists(view: &ClientView<'_>, projectile: &Projectile) -> bool {
     let sim = view.sim();
-    let owner = projectile_owner(sim, projectile);
+    let owner = projectile_owner(&sim.substrate.entities, projectile);
     if let (Some(me), Some(owner)) = (view.me().id, owner)
         && (me == owner || sim.house_alliances.is_allied(&sim.interner, me, owner))
     {
@@ -392,11 +445,7 @@ pub fn sees_object(view: &ClientView<'_>, handle: i64) -> bool {
 }
 
 /// `client_get` for simulation references (kinds 0..4).
-pub fn get(
-    view: &ClientView<'_>,
-    reference: i64,
-    prop: i32,
-) -> Result<(i64, Status), Invalid> {
+pub fn get(view: &ClientView<'_>, reference: i64, prop: i32) -> Result<(i64, Status), Invalid> {
     read_gated(view, reference, prop, view.own_view())
 }
 
@@ -421,7 +470,8 @@ fn read_gated(
                 return object_read(view, entity, reference, prop, name, at);
             }
             if let Some(projectile) = sim.projectiles.get(id) {
-                let own = me.id.is_some() && projectile_owner(sim, projectile) == me.id;
+                let own = me.id.is_some()
+                    && projectile_owner(&sim.substrate.entities, projectile) == me.id;
                 if !own && !projectile_exists(view, projectile) {
                     return Ok((0, Status::Gone));
                 }
@@ -676,11 +726,7 @@ impl ReadGate for ClientView<'_> {
 /// `client_var_get`: a variable under its declared visibility (RFC 6e;
 /// module docs). A wrong scope or unknown variable is invalid, as in the
 /// simulation.
-pub fn var_get(
-    view: &ClientView<'_>,
-    scope: i64,
-    var: i32,
-) -> Result<(i64, Status), Invalid> {
+pub fn var_get(view: &ClientView<'_>, scope: i64, var: i32) -> Result<(i64, Status), Invalid> {
     let answer = view.reader().read_var(scope, var)?;
     let sim = view.sim();
     let visibility = if var < FIRST_DECLARED_VAR {
@@ -725,11 +771,7 @@ pub fn var_get(
 /// `client_lookup` for every name kind but `Notify` and `Hotkey` (the glue
 /// routes those; here they answer `Unsupported`). Variable names are the
 /// match's declared ones, found for this module's source.
-pub fn lookup(
-    view: &ClientView<'_>,
-    kind: i32,
-    name: &str,
-) -> Result<(i32, Status), Invalid> {
+pub fn lookup(view: &ClientView<'_>, kind: i32, name: &str) -> Result<(i32, Status), Invalid> {
     if !(0..NAME_KINDS).contains(&kind) {
         return Err(Invalid(format!("unknown name kind {kind}")));
     }
@@ -739,7 +781,8 @@ pub fn lookup(
         NAME_PROPERTY => found(property_id(name)),
         NAME_ACTION_KIND => found(action_kind_id(name)),
         _ => lookup_name(
-            view.sim(),
+            &view.runtime.simulation.trigger_runtime,
+            &view.runtime.simulation.ext_modules,
             &view.runtime.resources.rules,
             module_source(view.source),
             kind,
@@ -749,11 +792,7 @@ pub fn lookup(
 }
 
 /// `client_name_of`, the counterpart of [`lookup`].
-pub fn name_of(
-    view: &ClientView<'_>,
-    kind: i32,
-    id: i32,
-) -> Result<(String, Status), Invalid> {
+pub fn name_of(view: &ClientView<'_>, kind: i32, id: i32) -> Result<(String, Status), Invalid> {
     if !(0..NAME_KINDS).contains(&kind) {
         return Err(Invalid(format!("unknown name kind {kind}")));
     }
@@ -771,7 +810,13 @@ pub fn name_of(
         NAME_ACTION_KIND => action_kind_name(id)
             .map(named)
             .ok_or_else(|| Invalid(format!("unknown action kind {id}"))),
-        _ => name_of_id(view.sim(), &view.runtime.resources.rules, kind, id),
+        _ => name_of_id(
+            &view.runtime.simulation.trigger_runtime,
+            &view.runtime.simulation.ext_modules,
+            &view.runtime.resources.rules,
+            kind,
+            id,
+        ),
     }
 }
 
@@ -791,9 +836,9 @@ pub fn has_kind(view: &ClientView<'_>, table: i32, id: i32) -> bool {
                 || crate::sim::ext_modules::has_kind(rules, table, id)
         }
         TABLE_NODE_KIND => (node_kind::TEXT..=node_kind::BAR).contains(&id),
-        TABLE_CLIENT_EVENT => (client_event::CLICK..=client_event::SIM_EVENT).contains(&id),
+        TABLE_CLIENT_EVENT => (client_event::CLICK..=client_event::ART_ENDED).contains(&id),
         TABLE_CLIENT_ACTION => {
-            (client_action::PLAY_SOUND..=client_action::REGISTER_HOTKEY).contains(&id)
+            (client_action::PLAY_SOUND..=client_action::BEGIN_PLACEMENT).contains(&id)
                 && id != client_action::HOME_CAMERA
         }
         _ => crate::sim::ext_modules::has_kind(rules, table, id),

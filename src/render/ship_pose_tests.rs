@@ -20,7 +20,10 @@ fn physical_destroyer_pose_uses_loaded_hull_and_omits_unregistered_guns() {
         body_facing: 64,
         slope_blend: None,
         tunnel_tilt: None,
-        turret_offset: rules.art().get("DEST").map_or(0, |art| art.turret_offset),
+        turret_offset: rules
+            .art()
+            .get("DEST")
+            .map_or([0; 3], |art| art.turret_offset),
     };
     let key = UnitSpriteKey {
         type_id: "DEST".into(),
@@ -32,7 +35,7 @@ fn physical_destroyer_pose_uses_loaded_hull_and_omits_unregistered_guns() {
         barrel_pitch: 0,
     };
     let (body, body_bounds) = model
-        .render_pose(&key, Some(&vpl), PoseTilt::Ground(pose), false, None)
+        .render_pose(&key, Some(&vpl), PoseTilt::Ground(pose), false, None, false)
         .unwrap();
     assert!(body.palette_indices.iter().any(|&index| index != 0));
     assert!(body_bounds.is_some());
@@ -57,7 +60,7 @@ fn physical_destroyer_pose_uses_loaded_hull_and_omits_unregistered_guns() {
         };
         assert!(
             model
-                .render_pose(&key, Some(&vpl), PoseTilt::Ground(pose), false, None)
+                .render_pose(&key, Some(&vpl), PoseTilt::Ground(pose), false, None, false)
                 .is_none(),
             "no invented stock DEST gun assets"
         );
@@ -72,7 +75,14 @@ fn physical_destroyer_pose_uses_loaded_hull_and_omits_unregistered_guns() {
         ..pose
     };
     let (unposed, _) = model
-        .render_pose(&key, Some(&vpl), PoseTilt::Ground(level), false, None)
+        .render_pose(
+            &key,
+            Some(&vpl),
+            PoseTilt::Ground(level),
+            false,
+            None,
+            false,
+        )
         .unwrap();
     assert_ne!(
         (body.width, body.height, body.palette_indices),
@@ -104,7 +114,7 @@ fn ship_parts_reuse_native_unit_uncached_gun_arm_controls() {
             body_facing: body_step * 8,
             slope_blend: None,
             tunnel_tilt: None,
-            turret_offset: row["turret_offset"].as_i64().unwrap() as i32,
+            turret_offset: [row["turret_offset"].as_i64().unwrap() as i32, 0, 0],
         };
         let matrices = ground_unit_pose_matrices(
             0,
@@ -122,7 +132,7 @@ fn ship_parts_reuse_native_unit_uncached_gun_arm_controls() {
                 serde_json::json!(bits(matrix)),
                 row[field],
                 "body{body_step} turret{turret_step} pitch{raw_pitch:x} offset{} {field}",
-                pose.turret_offset
+                pose.turret_offset[0]
             );
         }
     }
@@ -152,7 +162,7 @@ pub(crate) fn native_ground_pose(input: &serde_json::Value) -> GroundPose {
             phase_den: total as u8,
         }),
         tunnel_tilt: None,
-        turret_offset: 0,
+        turret_offset: [0; 3],
     }
 }
 
@@ -182,7 +192,7 @@ pub(crate) fn native_ground_part(
     let mut barrel_pitch = 0;
     if layer != VxlLayer::Body {
         let gun = &row["gun_component"]["input"];
-        pose.turret_offset = gun["turret_offset"].as_i64().unwrap() as i32;
+        pose.turret_offset = [gun["turret_offset"].as_i64().unwrap() as i32, 0, 0];
         facing = gun["turret_step"].as_u64().unwrap() as u8 * 8;
         if layer == VxlLayer::Barrel {
             barrel_pitch =
@@ -274,7 +284,7 @@ fn assert_native_ground_matrices_and_parts(
             let control = &gun["input"];
             let pose = GroundPose {
                 tunnel_tilt: None,
-                turret_offset: control["turret_offset"].as_i64().unwrap() as i32,
+                turret_offset: [control["turret_offset"].as_i64().unwrap() as i32, 0, 0],
                 ..pose
             };
             let matrices = ground_unit_pose_matrices(
@@ -308,7 +318,7 @@ fn assert_native_ground_matrices_and_parts(
             };
             let (pose, key) = native_ground_part(type_id, row, layer);
             let (sprite, bounds) = model
-                .render_pose(&key, Some(&vpl), PoseTilt::Ground(pose), false, None)
+                .render_pose(&key, Some(&vpl), PoseTilt::Ground(pose), false, None, false)
                 .unwrap();
             let rect: [i32; 6] =
                 std::array::from_fn(|i| raster["rect"][i].as_i64().unwrap() as i32);

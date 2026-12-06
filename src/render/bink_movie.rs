@@ -8,6 +8,7 @@ use crate::assets::bink_file::BinkFile;
 use crate::assets::mix_archive::SharedBytes;
 use crate::render::batch::{BatchRenderer, BatchTexture};
 use crate::render::gpu::GpuContext;
+use crate::render::movie_backdrop::MovieBackdrop;
 
 pub enum BinkMovieStep {
     Unchanged,
@@ -23,6 +24,8 @@ pub struct BinkMovieSurface {
     texture: wgpu::Texture,
     batch_texture: BatchTexture,
     rgba: Vec<u8>,
+    /// VERA's blurred copy of the frame, while a page shows it.
+    backdrop: Option<MovieBackdrop>,
     looping: bool,
     source_archive: String,
 }
@@ -64,8 +67,8 @@ impl BinkMovieSurface {
         let frame = decoder.decode_frame(first_packet)?;
         let rgba = frame_to_rgba(frame);
         let (texture, batch_texture) = batch.create_updatable_texture(
-            &gpu.device,
-            &gpu.queue,
+            gpu.device(),
+            gpu.queue(),
             &rgba,
             file.header.width,
             file.header.height,
@@ -79,6 +82,7 @@ impl BinkMovieSurface {
             texture,
             batch_texture,
             rgba,
+            backdrop: None,
             looping,
             source_archive,
         })
@@ -86,6 +90,20 @@ impl BinkMovieSurface {
 
     pub fn batch_texture(&self) -> &BatchTexture {
         &self.batch_texture
+    }
+
+    /// Keep a blurred copy of each frame from now on, or drop it.
+    pub(crate) fn show_backdrop(&mut self, gpu: &GpuContext, batch: &BatchRenderer, shown: bool) {
+        if !shown {
+            self.backdrop = None;
+        } else if self.backdrop.is_none() {
+            let size = (self.width(), self.height());
+            self.backdrop = Some(MovieBackdrop::movie(gpu, batch, &self.rgba, size));
+        }
+    }
+
+    pub(crate) fn backdrop(&self) -> Option<&MovieBackdrop> {
+        self.backdrop.as_ref()
     }
 
     pub fn width(&self) -> u32 {
@@ -191,7 +209,7 @@ impl BinkMovieSurface {
         // Intervening frames supply prediction data. Only the displayed frame
         // needs RGB pixels, even when several frames were due on this redraw.
         write_frame_rgba(&self.decoder.cur, &mut self.rgba);
-        gpu.queue.write_texture(
+        gpu.queue().write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.texture,
                 mip_level: 0,
@@ -210,6 +228,9 @@ impl BinkMovieSurface {
                 depth_or_array_layers: 1,
             },
         );
+        if let Some(backdrop) = &self.backdrop {
+            backdrop.update(gpu, &self.rgba);
+        }
     }
 
     fn restart_at_original_frame_one(&mut self) -> Result<(), crate::assets::error::AssetError> {

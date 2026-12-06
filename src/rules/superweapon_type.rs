@@ -18,7 +18,7 @@
 //! - Part of rules/ — no dependencies on sim/, render/, ui/, etc.
 
 use crate::rules::ini_parser::IniSection;
-use crate::rules::ini_value::truncate_native_bytes;
+use crate::rules::ini_value::{NPATCH_ACTION_NAMES, truncate_native_bytes};
 
 /// `SuperWeaponTypeClass` constructor recharge, `0x1194` frames (5 minutes)
 /// at `0x006CE5E9`.
@@ -81,7 +81,7 @@ pub enum SuperWeaponKind {
     /// `DropPod.Types` units around the cell in drop pods
     /// (`sim::superweapon::drop_pod`).
     DropPod,
-    /// Tiberian Sun `Type=IonCannon` (docs/ts-ion-cannon.md), a VERA feature:
+    /// Tiberian Sun `Type=IonCannon` (docs/en/ts-ion-cannon.md), a VERA feature:
     /// Firestorm 2.0's name list (0x70FED4, index 3) holds it and gamemd's
     /// does not. Retail RULESMD.INI keeps Tiberian Sun's `[IonCannonSpecial]`
     /// with this Type but lists it in no `[SuperWeaponTypes]`, so only a mod
@@ -946,9 +946,15 @@ impl SuperWeaponType {
                 // the IonCannon action (its table 0x6CCC70, index 37), which
                 // gamemd's lacks; this type reads it beside gamemd's names.
                 SuperWeaponKind::IonCannon => section
-                    .read_action_name_with("Action", Some("IonCannon"))
+                    .read_action_name_with("Action", &["IonCannon"])
                     .map(str::to_string),
-                _ if !ares_way => section.read_action_name("Action").map(str::to_string),
+                // NPatch Extended patches ReadAction474EE0's name table, and
+                // the `Action=` it accepts are its `[MouseCursors]` keys (NPSE
+                // Ext #173); its source is not public, the names are read from
+                // the patched gamemd.exe. Retail rules have none of them.
+                _ if !ares_way => section
+                    .read_action_name_with("Action", &NPATCH_ACTION_NAMES)
+                    .map(str::to_string),
                 SuperWeaponKind::GenericWarhead => Some("Attack".to_string()),
                 // SW_HunterSeeker::Initialize clears Action (10072A16) after
                 // the first pass's stock read; a later Action= is not modeled.
@@ -2648,33 +2654,6 @@ impl PhobosSuperWeaponAvailability {
 mod tests {
     use super::*;
 
-    /// `ParaDrop.Count=` and its Side and Country variants clamp at VERA's
-    /// plane bound instead of sizing the list by the raw value.
-    #[test]
-    fn paradrop_counts_clamp_at_the_plane_limit() {
-        use crate::rules::ini_parser::IniFile;
-        let ini = IniFile::from_str(
-            "[Drop]\nParaDrop.Count=1000000\nParaDrop.Soviet.Count=-5\n\
-             ParaDrop.Russians.Count=1000000\n",
-        );
-        let mut paradrop = AresParaDropRules::default();
-        paradrop.read_pass(
-            ini.section_or_empty("Drop"),
-            &["Soviet".to_owned()],
-            &[("Russians".to_owned(), 0)],
-            |_| None,
-            |_| None,
-        );
-        let count = |owner| paradrop.planes(&owner).map(<[_]>::len);
-        let limit = Some(PARADROP_PLANE_LIMIT as usize);
-        assert_eq!(count(AresParaDropOwner::Default), limit);
-        assert_eq!(count(AresParaDropOwner::Side(0)), Some(0));
-        assert_eq!(
-            count(AresParaDropOwner::Country("Russians".to_owned())),
-            limit
-        );
-    }
-
     #[test]
     fn huge_lightning_counts_clamp_at_their_limits() {
         use crate::rules::ini_parser::IniFile;
@@ -2705,206 +2684,42 @@ mod tests {
         assert_eq!(launch.spy_plane().count, PARADROP_PLANE_LIMIT);
     }
 
-    #[test]
-    fn ares_superweapon_eva_uses_fixed_catalog_defaults_and_ordered_retention() {
-        use crate::rules::ini_parser::IniFile;
-        use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
-        use crate::rules::sound_ini::{EvaRegistry, SoundRegistry};
-        use std::sync::Arc;
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let eva = Arc::new(EvaRegistry::from_ini(&IniFile::from_str(
-            "[DialogList]\n0=EVA_HunterSeekerReady\n1=EVA_HunterSeekerLaunched\n\
-             2=EVA_HunterSeekerDetected\n3=Custom\n4=none\n",
-        )));
-        let root = IniFile::from_str(
-            "[SuperWeaponTypes]\n0=Seek\n1=Plain\n2=Strike\n3=Delivery\n4=Late\n\
-             [Seek]\nType=HunterSeeker\nEVA.Ready=Custom\nEVA.Activated=none\n\
-             [Plain]\nType=HunterSeeker\n[Strike]\nType=GenericWarhead\n\
-             [Delivery]\nType=UnitDelivery\n",
-        );
-        let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
-            root,
-            None,
-            IniFile::empty(),
-            Arc::new(SoundRegistry::from_ini(&IniFile::empty())),
-            eva,
-        )
-        .unwrap();
-        // `Late` has no section in the first pass, which ends its first call
-        // (10033284 -> 10033347): Initialize never runs for it.
-        let map = IniFile::from_str(
-            "[Seek]\nEVA.Ready=UNKNOWN\nEVA.Activated=?invalid\nEVA.Detected=<none>\n\
-             [Late]\nType=HunterSeeker\n",
-        );
-        let (rules, ..) = owner
-            .load_scenario(NativeScenarioRulesPrefix::NonCampaign(None), &map)
-            .unwrap()
-            .into_parts();
-        let seek = rules.super_weapon("Seek").unwrap().ares_eva().unwrap();
-        assert_eq!(
-            (seek.ready(), seek.activated(), seek.detected()),
-            (Some("Custom"), Some("none"), None)
-        );
-        let plain = rules.super_weapon("Plain").unwrap().ares_eva().unwrap();
-        assert_eq!(
-            (plain.ready(), plain.activated(), plain.detected()),
-            (
-                Some("EVA_HunterSeekerReady"),
-                Some("EVA_HunterSeekerLaunched"),
-                Some("EVA_HunterSeekerDetected")
-            )
-        );
-        use crate::rules::superweapon_targeting::{AiTargetingMode, HouseMask};
-        let policy = |name| rules.super_weapon_target_policy(name).unwrap();
-        assert_eq!(
-            (policy("Plain").mode(), policy("Plain").affects_house()),
-            (AiTargetingMode::HunterSeeker, HouseMask::ENEMIES)
-        );
-        assert_eq!(
-            (policy("Late").mode(), policy("Late").affects_house()),
-            (AiTargetingMode::None, HouseMask::ALL)
-        );
-        for name in ["Strike", "Delivery", "Late"] {
-            let eva = rules.super_weapon(name).unwrap().ares_eva().unwrap();
-            assert_eq!(
-                (eva.ready(), eva.activated(), eva.detected()),
-                (None, None, None)
-            );
-        }
-        let saved =
-            crate::util::save_codec::serialize(owner.saved_scenario_rules().unwrap()).unwrap();
-        let restored = crate::util::save_codec::deserialize(&saved).unwrap();
-        let restored = owner.project_saved_scenario_rules(&restored).unwrap();
-        assert_eq!(
-            rules.super_weapon("Seek").unwrap().ares_eva(),
-            restored.super_weapon("Seek").unwrap().ares_eva()
-        );
-    }
-
-    #[test]
-    fn ares_refusal_messages_retain_layers_and_resolve_registered_none_before_sentinel() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::rules::ini_parser::IniFile;
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-        let base = IniFile::from_str(
-            "[Colors]\nnone=0,255,255\nGold=85,255,255\n\
-             [SuperWeaponTypes]\n0=Strike\n1=Clear\n\
-             [Strike]\nType=GenericWarhead\nMessage.Color=none\nMessage.FirerColor=yes\n\
-             Message.CannotFire=123456789012345678901234567890 TARGET\n\
-             Message.InsufficientFunds=MSG:Funds\n\
-             [Clear]\nType=GenericWarhead\nMessage.Color=Gold\n",
-        );
-        let mut layers = RulesLayerStack::new(base);
-        layers.push(RulesLayerKind::Scenario, IniFile::from_str(
-            "[Strike]\nMessage.Color=Unknown\nMessage.FirerColor=?invalid\nMessage.CannotFire=\n\
-             [Clear]\nMessage.Color=<none>\n",
-        ));
-        let processed = layers.process_with_fixed_art(&IniFile::empty()).unwrap();
-        let rules = crate::rules::ruleset::RuleSet::from_processed_rules(&processed).unwrap();
-        assert_eq!(
-            rules.super_weapon_target_policy("Strike").unwrap().mode(),
-            crate::rules::superweapon_targeting::AiTargetingMode::Offensive,
-            "handler initialization supplies the default mode in the metadata owner",
-        );
-        let strike = rules.super_weapon("Strike").unwrap().ares_messages();
-        assert_eq!(
-            strike.color_scheme(),
-            0,
-            "the registered none is a real colour; Find(name, 1) gives 2i"
-        );
-        assert!(strike.firer_color());
-        assert_eq!(strike.cannot_fire(), "123456789012345678901234567890 ");
-        assert_eq!(strike.insufficient_funds(), "MSG:Funds");
-        let clear = rules.super_weapon("Clear").unwrap().ares_messages();
-        assert_eq!(clear.color_scheme(), -1, "unregistered <none> clears");
-        assert!(!clear.firer_color());
-        assert!(clear.cannot_fire().is_empty() && clear.insufficient_funds().is_empty());
-    }
-
     use crate::rules::ini_parser::IniFile;
 
+    /// NPatch Extended's `Action=` names pass the stock read verbatim, so the
+    /// armed type's action and the release lookup name the same type.
     #[test]
-    fn ares_common_labels_charge_and_launch_fields_retain_ordered_layers() {
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let base = IniFile::from_str(
-            "[BuildingTypes]\n0=PLANT\n[PLANT]\nStrength=10\n\
-             [SuperWeaponTypes]\n0=Seek\n1=Cell\n2=Shield\n\
-             [Seek]\nType=HunterSeeker\nSW.CreateRadarEvent=yes\nText.Hold=TXT_WAIT\n\
-             EVA.Impatient=Hurry\n\
-             [Cell]\nType=Battery\nBattery.Power=40\nBattery.KeepOnline=PLANT,LATER\n\
-             SW.Group=3\nMessage.Launch=MSG:Launch\nSW.ChargeToDrainRatio=2\nSW.Range=4.5\n\
-             Money.DrainAmount=-7\nSW.Unstoppable=yes\nSW.AlwaysGranted=yes\n\
-             [Shield]\nType=Protect\nProtect.Duration=300\nSW.AnimationHeight=-2\n",
+    fn npatch_action_names_read_verbatim() {
+        // Section shapes from 无敌之师 3.0 `ExpandMD04.mix` rulesmd.ini; the
+        // `;` cuts the value before the stock name, so only the patch's name
+        // is read. No gamemd address: these names come from the patch.
+        let ini = IniFile::from_str(
+            "[IronCurtainSpecial]\nType=IronCurtain\n\
+             Action=NewIronCurtain;IronCurtain  ; animated cursor\n\
+             [ChronoSphereSpecial]\nType=ChronoSphere\n\
+             Action=NewChronoSphere;ChronoSphere\n\
+             [ChronoWarpSpecial]\nType=ChronoWarp\n\
+             Action=NewChronoWarp;ChronoWarp\n\
+             [Stock]\nType=IronCurtain\nAction=IronCurtain\n\
+             [Unknown]\nType=IronCurtain\nAction=NotAnAction\n",
         );
-        let mut layers = RulesLayerStack::new(base);
-        layers.push(
-            RulesLayerKind::Scenario,
-            IniFile::from_str(
-                "[Cell]\nSW.ChargeToDrainRatio=bad\nSW.Group=x\nBattery.KeepOnline=\n\
-                 Text.Preparing=TXT_PREP\nEVA.SelectTarget=none\n\
-                 [Shield]\nProtect.Duration=?\n",
-            ),
-        );
-        let processed = layers.process_with_fixed_art(&IniFile::empty()).unwrap();
-        let mut rules = crate::rules::ruleset::RuleSet::from_processed_rules(&processed).unwrap();
-        let eva = crate::rules::sound_ini::EvaRegistry::from_ini(&IniFile::from_str(
-            "[DialogList]\n0=EVA_SelectTarget\n1=Hurry\n",
-        ));
-        rules.bind_type_eva_references(processed.ini(), &eva);
-        let metadata = |name| rules.super_weapon_metadata(name).unwrap();
-        let seek = rules.super_weapon("Seek").unwrap();
-        assert_eq!(
-            (seek.ares_texts().ready(), seek.ares_texts().hold()),
-            ("TXT_RELEASE", "TXT_WAIT"),
-            "Initialize10072990 replaces Ready before the read"
-        );
+        let sw = |id: &str| SuperWeaponType::from_ini_section(id, ini.section(id).unwrap());
+        for (id, action) in [
+            ("IronCurtainSpecial", "NewIronCurtain"),
+            ("ChronoSphereSpecial", "NewChronoSphere"),
+            ("ChronoWarpSpecial", "NewChronoWarp"),
+        ] {
+            let special = sw(id);
+            assert_eq!(special.action.as_deref(), Some(action));
+            assert!(special.has_action(action));
+        }
         assert!(
-            !metadata("Seek").launch().radar_event(),
-            "10072A30 hard-codes it after the common read"
+            !sw("IronCurtainSpecial").has_action("IronCurtain"),
+            "kept verbatim, not an alias of the stock action"
         );
-        assert_eq!(
-            (
-                seek.impatient_eva.as_deref(),
-                seek.select_target_eva.as_deref()
-            ),
-            (Some("Hurry"), Some("EVA_SelectTarget"))
-        );
-        let cell = rules.super_weapon("Cell").unwrap();
-        let launch = metadata("Cell").launch();
-        assert_eq!(
-            (launch.group(), launch.battery_power(), launch.range()),
-            (3, 40, (4.5, 0))
-        );
-        assert_eq!(launch.battery_keep_online(), ["PLANT".to_owned()]);
-        assert!(launch.radar_event());
-        let charge = metadata("Cell").charge();
-        assert_eq!(
-            charge
-                .charge_to_drain_ratio(crate::util::native_x87::NativeF64Bits::ONE)
-                .bits(),
-            2.0_f64.to_bits()
-        );
-        assert_eq!(charge.money_drain(), (-7, 0));
-        assert!(charge.unstoppable() && metadata("Cell").availability().always_granted());
-        assert_eq!(
-            cell.ares_messages().label(AresSuperWeaponMessage::Launch),
-            "MSG:Launch"
-        );
-        assert_eq!(cell.ares_texts().preparing(), "TXT_PREP");
-        assert_eq!(cell.ares_texts().active(), "TXT_FIRESTORM_ON");
-        assert_eq!(cell.select_target_eva, None, "an explicit none clears");
-        let shield = rules.super_weapon("Shield").unwrap();
-        assert_eq!(metadata("Shield").launch().protect_duration(), Some(300));
-        assert_eq!(
-            shield.presentation.height, -2,
-            "the read follows Initialize's 5"
-        );
-        assert_eq!(
-            shield.ares_eva().unwrap().ready(),
-            None,
-            "the stock lines are absent from this catalog"
-        );
+        // Stock and unknown text read exactly as gamemd does.
+        assert_eq!(sw("Stock").action.as_deref(), Some("IronCurtain"));
+        assert_eq!(sw("Unknown").action.as_deref(), Some("None"));
     }
 
     #[test]
@@ -2935,52 +2750,6 @@ DisableableFromShell=yes
         // and not the section id. Retail value, not a plausible-looking one.
         assert_eq!(sw.ui_name.as_deref(), Some("Name:Storm"));
         assert_eq!(sw.sidebar_image.as_deref(), Some("BOLTICON"));
-    }
-
-    #[test]
-    fn retail_battle_superweapon_fields_follow_production_rules_reader() {
-        let Some(retail) =
-            crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-        else {
-            return;
-        };
-        let nuke = retail.rules.super_weapon("NukeSpecial").unwrap();
-        assert_eq!(nuke.range, 7.0);
-        assert_eq!(nuke.line_multiplier, 2);
-        for id in [
-            "ForceShieldSpecial",
-            "SpyPlaneSpecial",
-            "PsychicRevealSpecial",
-        ] {
-            assert_eq!(
-                retail
-                    .rules
-                    .super_weapon(id)
-                    .expect("retail SuperWeaponType")
-                    .flash_sidebar_tab_frames,
-                120,
-                "the selected retail map pass omits this RULESMD value"
-            );
-        }
-        assert_eq!(
-            nuke.flash_sidebar_tab_frames, -1,
-            "a type without the key keeps the constructor default"
-        );
-
-        let patch = IniFile::from_str("[ForceShieldSpecial]\nFlashSidebarTabFrames=0\n");
-        let Some(overridden) =
-            crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(&patch)
-        else {
-            return;
-        };
-        assert_eq!(
-            overridden
-                .rules
-                .super_weapon("ForceShieldSpecial")
-                .unwrap()
-                .flash_sidebar_tab_frames,
-            0
-        );
     }
 
     #[test]
@@ -3015,28 +2784,6 @@ Type=BogusType
         let default_sw =
             SuperWeaponType::from_ini_section("Default", defaults.section("Default").unwrap());
         assert_eq!(default_sw.generic_warhead.as_ref().unwrap().damage, 0);
-    }
-
-    /// The Ares PsychicReveal handler (LoadFromINI `0x10075360`) writes the
-    /// custom action whatever `Action=` says, so a reveal with
-    /// `Action=Custom` and `SW.Range=12` asks for a target; a negative
-    /// `SW.Range` is a whole-map reveal with none.
-    #[test]
-    fn ares_psychic_reveal_targets_unless_its_range_is_the_whole_map() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let ini = IniFile::from_str(
-            "[CombatDamage]\nPsychicRevealRadius=2\n[SuperWeaponTypes]\n0=ScanSpecial\n1=Plain\n2=Whole\n3=DefaultRange\n\
-             [ScanSpecial]\nType=PsychicReveal\nAction=Custom\nSW.Range=12\n\
-             [Plain]\nType=PsychicReveal\nAction=None\n\
-             [Whole]\nType=PsychicReveal\nAction=PsychicReveal\nSW.Range=-1\n\
-             [DefaultRange]\nType=PsychicReveal\nSW.Range=-1,-1\n",
-        );
-        let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).unwrap();
-        let action = |id| rules.super_weapon(id).unwrap().action.as_deref();
-        assert_eq!(action("ScanSpecial"), Some("PsychicReveal"));
-        assert_eq!(action("Plain"), Some("PsychicReveal"));
-        assert_eq!(action("Whole"), None);
-        assert_eq!(action("DefaultRange"), Some("PsychicReveal"));
     }
 
     #[test]

@@ -43,6 +43,9 @@ pub fn status_help_key_for_hover(target: SkirmishHoverTarget) -> Option<&'static
             Some(crate::ui::skirmish_shell::game_options::GAME_OPTIONS_HELP)
         }
         SkirmishHoverTarget::OwnerDrawButton(OwnerDrawButton::Setups) => Some("VERA:SetupsHelp"),
+        SkirmishHoverTarget::OwnerDrawButton(OwnerDrawButton::SwitchLayout) => {
+            Some("VERA:SwitchLayoutHelp")
+        }
         SkirmishHoverTarget::GameOptions(control) => control.status_help_key(),
         SkirmishHoverTarget::OwnerDrawButton(OwnerDrawButton::Back0x5c0) => {
             Some("STT:SkirmishButtonBack")

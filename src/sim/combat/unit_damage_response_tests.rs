@@ -325,14 +325,16 @@ fn damaged_computer_miner_heads_for_its_refinery() {
         let tank = spawn(&mut sim, &rules, "MTNK", "Americans", (12, 14));
         let entity = sim.substrate.entities.get_mut(miner).unwrap();
         entity.health.set_for_test(health);
-        entity.miner.as_mut().unwrap().set_cargo_for_test(vec![
-            CargoBale {
-                tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
-                resource_type: ResourceType::Ore,
-                value: 25,
-            };
-            bales
-        ]);
+        sim.substrate.update_miner(miner, |record| {
+            record.set_cargo_for_test(vec![
+                CargoBale {
+                    tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
+                    resource_type: ResourceType::Ore,
+                    value: 25,
+                };
+                bales
+            ]);
+        });
         setup(&mut sim, miner, refinery);
         hit(&mut sim, &rules, miner, tank, 1);
         let contact = sim
@@ -365,6 +367,7 @@ fn damaged_computer_miner_heads_for_its_refinery() {
 /// ammo-pip corpus supplies these changed outcomes; the old Storage>0
 /// approximation refused a loaded zero-storage miner.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn damaged_miner_retreat_consumes_original_signed_storage_fill() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch;
@@ -396,14 +399,16 @@ fn damaged_miner_retreat_consumes_original_signed_storage_fill() {
             entity
                 .health
                 .set_for_test(rules.object("HARV").unwrap().strength / 2);
-            entity.miner.as_mut().unwrap().set_cargo_for_test(vec![
-                CargoBale {
-                    tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
-                    resource_type: ResourceType::Ore,
-                    value: 25
-                };
-                total as usize
-            ]);
+            sim.substrate.update_miner(miner, |record| {
+                record.set_cargo_for_test(vec![
+                    CargoBale {
+                        tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
+                        resource_type: ResourceType::Ore,
+                        value: 25
+                    };
+                    total as usize
+                ]);
+            });
             hit(&mut sim, rules, miner, tank, 1);
             let positive = row["result"].as_i64().unwrap() > 0;
             assert_eq!(queued(&sim, miner) == ENTER, positive, "{row}");

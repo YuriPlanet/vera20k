@@ -30,6 +30,7 @@ use crate::sim::movement::track_host::TrackWorldEvent;
 use crate::sim::movement::track_process::{TrackFamily, TrackInvocation};
 use crate::sim::world::LifecycleTestEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::foot_can_enter;
 use crate::util::fixed_math::SimFixed;
 
 const MOVER: u64 = 1;
@@ -89,7 +90,7 @@ fn chain_fixture(passive: bool) -> (Simulation, RuleSet, TrackInvocation) {
     sim.substrate.entities.insert(mover);
     *sim.interner = test_interner();
     *sim.substrate.occupancy = OccupancyGrid::rebuild(&sim.substrate.entities);
-    *sim.path_grid = Some(std::sync::Arc::new(PathGrid::test_all_passable(24, 24)));
+    *sim.map.path_grid = Some(std::sync::Arc::new(PathGrid::test_all_passable(24, 24)));
     (
         sim,
         rules,
@@ -125,7 +126,6 @@ fn add_blocker(sim: &mut Simulation, moving: bool) {
                         .with_destination_for_test(Some(DriveCoord::cell(20, 9, 0)))
                 ))
         );
-        blocker.set_foot_occupation_enabled(true);
     }
     sim.substrate.entities.insert(blocker);
     *sim.interner = test_interner();
@@ -244,22 +244,38 @@ fn production_chain_clear_and_code2_share_admission_and_never_scatter_or_repath(
                     .mark_ground(CANDIDATE.0, CANDIDATE.1, 0x20);
             }
             let cell = sim
+                .map
                 .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .native_cell_identity((CANDIDATE.0 as i16, CANDIDATE.1 as i16));
-            let classified = sim
-                .foot_can_enter(
-                    MOVER,
-                    cell,
-                    crate::sim::movement::infantry_entry::InfantryEntryArgs {
-                        direction: 2,
-                        height: 0,
-                        previous_cell: None,
-                    },
-                    &rules,
-                )
-                .unwrap();
+            let classified = foot_can_enter(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                MOVER,
+                cell,
+                crate::sim::movement::infantry_entry::InfantryEntryArgs {
+                    direction: 2,
+                    height: 0,
+                    previous_cell: None,
+                },
+                &rules,
+            )
+            .unwrap();
             assert_eq!(classified, if blocker == 0 { 0 } else { 2 });
             let rng_before = sim.scenario_rng.logical_state();
             let path_before = sim
@@ -334,9 +350,8 @@ fn accepted_chain_per_cell_crush_finishes_lifecycle_in_list_order_before_continu
     let position = sim.substrate.entities.get(MOVER).unwrap().position;
     sim.substrate
         .entities
-        .get_mut(MOVER)
+        .mover_facts_mut_for_test(MOVER)
         .unwrap()
-        .mover_facts
         .set_regular_crusher_for_test(true);
     // Two victims prove the saved list successor survives removal of the first.
     for id in [20, 10] {

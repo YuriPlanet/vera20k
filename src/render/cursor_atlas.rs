@@ -157,9 +157,9 @@ pub(crate) enum CursorId {
     },
 }
 
-/// All loaded cursor animation sequences from mouse.sha, keyed by CursorId.
+/// The cursor sequences and source artwork for a menu or battlefield.
 pub(crate) struct SoftwareCursor {
-    pub(crate) sequences: HashMap<CursorId, SoftwareCursorSequence>,
+    sequences: HashMap<CursorId, SoftwareCursorSequence>,
     /// PlanNode63D630 reuses the loaded mouse shape, rows76/77, through the
     /// same mouse palette. CPU logical pixels preserve its interleaving with
     /// line/rectangle stores without adding a second asset loader or atlas.
@@ -697,17 +697,12 @@ const CURSOR_DEFS: &[(CursorId, usize, usize, u64, CursorHotspot)] = &[
     ),
 ];
 
-/// The art every cursor draws from: MOUSE.SHA, and its pixels through
-/// MOUSEPAL.PAL or from the picture beside it ([`MouseArt`]); the picture
-/// needs no MOUSE.SHA. `sizes` gives its `PictureSize=`.
-fn load_mouse_shape(
-    asset_manager: &AssetManager,
-    sizes: crate::render::interface_picture::PictureSizes<'_>,
-) -> Option<MouseArt> {
+/// The action sheet read by the YR cursor table and existing cursor pictures.
+fn load_mouse_sha(asset_manager: &AssetManager) -> Option<ShpFile> {
     // MouseClass::One_Time (0x005BDF30) loads MOUSE.SHA and nothing else;
     // MouseClass__FreeCursorShapes (0x005BE940) frees it at shutdown, which
     // dropping this owner covers.
-    let shp = if asset_manager.mod_dir().is_some() {
+    if asset_manager.mod_dir().is_some() {
         ui_art_candidates(asset_manager, "mouse.sha").find_map(|asset| {
             let shp = decode_ui_shp(asset.bytes).ok()?;
             if shp.frames.is_empty() {
@@ -723,29 +718,43 @@ fn load_mouse_shape(
             .get_ref("mouse.sha")
             .and_then(|bytes| ShpFile::from_bytes(bytes).ok())
     }
-    .filter(|shp| !shp.frames.is_empty());
-    // VERA-only, experimental (`docs/picture-model-art.md`, "Interface
-    // art"): `mouse.png` beside mouse.sha (`render::interface_picture`).
-    let picture = crate::render::interface_picture::find(
-        "mouse.sha",
-        shp.as_ref()
-            .map(crate::render::interface_picture::ArtShape::of_shp),
-        sizes,
-        false,
-        |name| asset_manager.get_ref(name),
-    );
-    if let Some(found) = picture {
-        return Some(MouseArt {
-            canvas: found.canvas,
-            frames: found.picture.frames.len(),
-            pixels: MousePixels::Picture {
-                picture: found.picture,
-                scale: found.scale,
-            },
-        });
-    }
-    let shp = shp?;
-    // Init_Game 0x0052BA60 converts MOUSEPAL.PAL like every palette load.
+    .filter(|shp| !shp.frames.is_empty())
+}
+
+/// The interface picture for either cursor sheet (`docs/en/picture-model-art.md`).
+fn mouse_picture(
+    assets: &AssetManager,
+    name: &str,
+    original: Option<crate::render::interface_picture::ArtShape>,
+    sizes: crate::render::interface_picture::PictureSizes<'_>,
+) -> Option<MouseArt> {
+    let found = crate::render::interface_picture::find(name, original, sizes, false, |name| {
+        assets.get_ref(name)
+    })?;
+    Some(MouseArt {
+        canvas: found.canvas,
+        frames: found.picture.frames.len(),
+        pixels: MousePixels::Picture {
+            picture: found.picture,
+            scale: found.scale,
+        },
+    })
+}
+
+fn load_mouse_shape(
+    assets: &AssetManager,
+    sizes: crate::render::interface_picture::PictureSizes<'_>,
+) -> Option<MouseArt> {
+    let shp = load_mouse_sha(assets);
+    let original = shp
+        .as_ref()
+        .map(crate::render::interface_picture::ArtShape::of_shp);
+    mouse_picture(assets, "mouse.sha", original, sizes)
+        .or_else(|| mouse_art_with_palette(assets, shp?))
+}
+
+fn mouse_art_with_palette(asset_manager: &AssetManager, shp: ShpFile) -> Option<MouseArt> {
+    // Init_Game converts MOUSEPAL.PAL (RA2 0x511D6E, YR 0x52BA60).
     let palette = ui_art_candidates(asset_manager, "mousepal.pal")
         .find_map(|asset| Palette::from_bytes(asset.bytes).ok())?;
     maybe_export_mouse_sheet(&shp, &palette);
@@ -765,7 +774,7 @@ pub(crate) struct MouseArt {
 }
 
 enum MousePixels {
-    /// mouse.sha's own, through MOUSEPAL.PAL.
+    /// The indexed cursor sheet, through MOUSEPAL.PAL.
     Shp { shp: ShpFile, palette: Palette },
     /// `mouse.png`: `scale` picture pixels to a game pixel.
     Picture { picture: PictureFrames, scale: u32 },
@@ -800,8 +809,8 @@ impl MouseArt {
                 let rgba =
                     bleed_into_holes(picture.frames.get(frame)?, picture.width, picture.height);
                 let (_, texture) = batch.create_updatable_texture(
-                    &gpu.device,
-                    &gpu.queue,
+                    gpu.device(),
+                    gpu.queue(),
                     &rgba,
                     picture.width,
                     picture.height,
@@ -877,6 +886,69 @@ pub(crate) fn build_software_cursor(
     Some(SoftwareCursor {
         sequences,
         planning_badges,
+        ares: false,
+        art,
+        art_id: next_art_id(),
+    })
+}
+
+fn load_ra2_shell_art(
+    assets: &AssetManager,
+    sizes: crate::render::interface_picture::PictureSizes<'_>,
+) -> Option<MouseArt> {
+    use crate::assets::picture_file::{PictureHeader, find_picture};
+    use crate::render::interface_picture::ArtShape;
+    use crate::render::shell_ui_style_assets::{base_art_candidates, mod_art_candidates};
+
+    // A mod's own cursor takes precedence over the installed RA2 sheet.
+    let shp = mod_art_candidates(assets, "mouse.shp")
+        .chain(mod_art_candidates(assets, "mouse.sha"))
+        .chain(base_art_candidates(assets, "mouse.shp"))
+        .find_map(|asset| {
+            let shp = decode_ui_shp(asset.bytes).ok()?;
+            (shp.width > 0 && shp.height > 0 && !shp.frames.is_empty()).then_some(shp)
+        });
+    let Some(shp) = shp else {
+        return load_mouse_shape(assets, sizes);
+    };
+
+    // Existing pictures can fit MOUSE.SHA's 517 frames. An RA2 picture can
+    // use MOUSE.SHP's 450. Without a SHA, standalone pictures still work.
+    let native = ArtShape::of_shp(&shp);
+    let mut original = Some(native);
+    if let Some((_, bytes)) = find_picture("mouse.png", |name| assets.get_ref(name))
+        && let Ok(header) = PictureHeader::read(bytes)
+    {
+        let fits = |shape: ArtShape| shape.fits_picture(header, "mouse", sizes);
+        original = match load_mouse_sha(assets).as_ref().map(ArtShape::of_shp) {
+            Some(legacy) if fits(legacy) => Some(legacy),
+            None if !fits(native) => None,
+            _ => Some(native),
+        };
+    }
+    mouse_picture(assets, "mouse.shp", original, sizes)
+        .or_else(|| mouse_art_with_palette(assets, shp))
+}
+
+/// game.exe 0x511F7D..0x511FBB installs MOUSE.SHP frame zero at (0, 0).
+/// The match loads its action sequences separately.
+pub(crate) fn build_ra2_shell_cursor(
+    gpu: &GpuContext,
+    batch: &BatchRenderer,
+    assets: &AssetManager,
+    sizes: crate::render::interface_picture::PictureSizes<'_>,
+) -> Option<SoftwareCursor> {
+    let mut art = load_ra2_shell_art(assets, sizes)?;
+    // The menu keeps only its arrow across matches, including for large custom pictures.
+    match &mut art.pixels {
+        MousePixels::Shp { shp, .. } => shp.frames.truncate(1),
+        MousePixels::Picture { picture, .. } => picture.frames.truncate(1),
+    }
+    art.frames = 1;
+    let sequence = build_cursor_sequence(gpu, batch, &art, 0, 1, 0, CursorHotspot::TopLeft)?;
+    Some(SoftwareCursor {
+        sequences: HashMap::from([(CursorId::Default, sequence)]),
+        planning_badges: [None, None],
         ares: false,
         art,
         art_id: next_art_id(),
@@ -1247,80 +1319,74 @@ fn bleed_into_holes(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    /// A far-edge hotspot grows the image so the window system accepts it,
-    /// and scaling doubles each pixel as the sprite's sampler does.
     #[test]
-    fn an_os_cursor_image_holds_its_far_edge_hotspot_and_keeps_hard_pixels() {
-        const RED: [u8; 4] = [255, 0, 0, 255];
-        const BLUE: [u8; 4] = [0, 0, 255, 255];
-        let canvas = [RED, BLUE].concat();
-        let image = os_cursor_image(
-            &nearest_resample(&canvas, (2, 1), 2.0),
-            drawn_size((2, 1), 2.0),
-            hotspot_offset(CursorHotspot::RightBottom, 2, 1),
-            2.0,
-        );
-        assert_eq!((image.width, image.height, image.hotspot), (5, 3, (4, 2)));
-        let row = |y: usize| &image.rgba[y * 20..y * 20 + 20];
-        assert_eq!(row(0), [RED, RED, BLUE, BLUE, [0; 4]].concat());
-        assert_eq!(row(1), row(0));
-        assert_eq!(row(2), [0; 20], "the hotspot's added row stays transparent");
-        let (width, height, (x, y)) = (image.width, image.height, image.hotspot);
-        assert!(winit::window::CustomCursor::from_rgba(image.rgba, width, height, x, y).is_ok());
-    }
+    fn ra2_menu_uses_its_own_arrow_and_honors_the_cursor_picture() {
+        use crate::assets::asset_manager::test_support::TestDirectory;
+        use crate::render::interface_picture::PictureSizes;
 
-    /// A 2x picture of a 2x1 mouse.sha whose frame 0 is red and frame 1 red
-    /// then blue.
-    fn two_frame_picture() -> PictureFrames {
-        const RED: [u8; 4] = [255, 0, 0, 255];
-        const BLUE: [u8; 4] = [0, 0, 255, 255];
-        let row = |left: [u8; 4], right: [u8; 4]| [left, left, right, right].concat();
-        PictureFrames {
-            width: 4,
-            height: 2,
-            frames: vec![
-                [row(RED, RED), row(RED, RED)].concat(),
-                [row(RED, BLUE), row(RED, BLUE)].concat(),
-            ],
+        // A 1x1 SHP with one indexed pixel in each frame.
+        fn sheet(indices: &[u8]) -> Vec<u8> {
+            let mut bytes = vec![0, 0, 1, 0, 1, 0, indices.len() as u8, 0];
+            for index in 0..indices.len() {
+                let mut header = [0; 24];
+                header[4] = 1;
+                header[6] = 1;
+                let offset = 8 + 24 * indices.len() + index;
+                header[20..].copy_from_slice(&(offset as u32).to_le_bytes());
+                bytes.extend_from_slice(&header);
+            }
+            bytes.extend_from_slice(indices);
+            bytes
         }
-    }
 
-    /// The window system's image of a picture frame is that frame resampled
-    /// to the SHP's drawn size, smoothly, with the hotspot scaled as the
-    /// SHP's.
-    #[test]
-    fn a_picture_cursor_image_resamples_its_frame_to_the_shp_size() {
-        let art = MouseArt {
-            canvas: [2, 1],
-            frames: 2,
-            pixels: MousePixels::Picture {
-                picture: two_frame_picture(),
-                scale: 2,
-            },
-        };
-        let hotspot = hotspot_offset(CursorHotspot::RightBottom, 2, 1);
-        let at = |image: &OsCursorImage, x: u32| {
-            let at = (x * 4) as usize;
-            [0, 1, 2, 3].map(|channel| image.rgba[at + channel])
-        };
-        // 1x shrinks each 2x2 block to its mean: frame 1's red and blue.
-        let image = art.os_image(1, hotspot, 1.0).unwrap();
-        assert_eq!((image.width, image.height, image.hotspot), (3, 2, (2, 1)));
+        let dir = TestDirectory::new("ra2-menu-cursor");
+        let root = dir.path();
+        std::fs::write(root.join("mouse.shp"), sheet(&[1])).unwrap();
+        std::fs::write(root.join("mouse.sha"), sheet(&[2, 2])).unwrap();
+        let mut palette = [0; 768];
+        palette[3] = 63;
+        palette[7] = 63;
+        std::fs::write(root.join("mousepal.pal"), palette).unwrap();
+        let pixel = |art: MouseArt| art.os_image(0, [0.0, 0.0], 1.0).unwrap().rgba;
+        let manager = || AssetManager::from_loose_root_for_test(root);
+        let assets = manager();
+        let menu = |assets: &AssetManager| load_ra2_shell_art(assets, PictureSizes::None).unwrap();
+        assert_eq!(pixel(menu(&assets)), [252, 0, 0, 255]);
         assert_eq!(
-            (at(&image, 0), at(&image, 1)),
-            ([255, 0, 0, 255], [0, 0, 255, 255])
+            pixel(load_mouse_shape(&assets, PictureSizes::None).unwrap()),
+            [0, 252, 0, 255]
         );
-        // 3x grows 4 picture pixels to 6 window pixels, blending at the seam.
-        let image = art.os_image(1, hotspot, 3.0).unwrap();
-        assert_eq!((image.width, image.height, image.hotspot), (7, 4, (6, 3)));
-        assert_eq!(at(&image, 0), [255, 0, 0, 255]);
-        let seam = at(&image, 3);
-        assert!(seam[0] > 0 && seam[2] > 0 && seam[3] == 255, "{seam:?}");
-        assert_eq!(at(&image, 5), [0, 0, 255, 255]);
-        assert_eq!(
-            at(&art.os_image(0, hotspot, 3.0).unwrap(), 5),
-            [255, 0, 0, 255]
-        );
+
+        // Existing pictures fit the action sheet, even when RA2's sheet has fewer frames.
+        let blue = vec![0, 0, 255, 255];
+        let png = crate::assets::picture_file::encode_frames(1, 1, &[blue.clone(), blue.clone()])
+            .unwrap();
+        std::fs::write(root.join("mouse.png"), png).unwrap();
+        assert_eq!(pixel(menu(&manager())), blue);
+
+        // A picture made for the RA2 sheet has just one frame in this fixture.
+        let yellow = vec![255, 255, 0, 255];
+        let png = crate::assets::picture_file::encode_frames(1, 1, std::slice::from_ref(&yellow))
+            .unwrap();
+        std::fs::write(root.join("mouse.png"), png).unwrap();
+        assert_eq!(pixel(menu(&manager())), yellow);
+
+        std::fs::write(root.join("mouse.png"), b"unreadable").unwrap();
+        assert_eq!(pixel(menu(&manager())), [252, 0, 0, 255]);
+        std::fs::remove_file(root.join("mouse.png")).unwrap();
+        std::fs::remove_file(root.join("mouse.shp")).unwrap();
+        assert_eq!(pixel(menu(&manager())), [0, 252, 0, 255]);
+
+        // Without MOUSE.SHA a 2× RA2 picture uses the SHP canvas. A standalone
+        // picture with a different aspect ratio supplies its own canvas.
+        std::fs::remove_file(root.join("mouse.sha")).unwrap();
+        std::fs::write(root.join("mouse.shp"), sheet(&[1])).unwrap();
+        let png = crate::assets::picture_file::encode_frames(2, 2, &[vec![255; 16]]).unwrap();
+        std::fs::write(root.join("mouse.png"), png).unwrap();
+        assert_eq!(menu(&manager()).canvas(), (1, 1));
+        let png = crate::assets::picture_file::encode_frames(3, 2, &[vec![255; 24]]).unwrap();
+        std::fs::write(root.join("mouse.png"), png).unwrap();
+        assert_eq!(menu(&manager()).canvas(), (3, 2));
     }
 
     fn row(id: CursorId) -> (usize, usize, u64) {

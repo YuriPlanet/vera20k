@@ -10,6 +10,8 @@ use crate::map::tubes::{
     construct_raw_tube_section,
 };
 use crate::rules::ini_parser::IniFile;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::world::Simulation;
 
 pub(crate) const FRESH_SCENARIO_NATIVE_ID_SEED: u32 = 1_000_000;
@@ -200,12 +202,23 @@ impl Simulation {
     /// later allocations. It may be Full_Init's process-history result or an
     /// accepted network startup policy; replay records the actual chosen input.
     pub fn native_identity_prefix_checkpoint(&self) -> Option<u32> {
-        self.native_unique_ids.as_ref().and_then(|cursor| {
-            (cursor.phase == NativeFreshIdPhase::MapReadReserved)
-                .then_some(cursor.saved_after_fresh_prefix)
-        })
+        native_identity_prefix_checkpoint(self.native_unique_ids.as_ref())
     }
+}
 
+/// Effective saved pre-map checkpoint used by this world, independent of
+/// later allocations. It may be Full_Init's process-history result or an
+/// accepted network startup policy; replay records the actual chosen input.
+pub fn native_identity_prefix_checkpoint(
+    native_unique_ids: Option<&crate::sim::native_identity::NativeUniqueIdCursor>,
+) -> Option<u32> {
+    native_unique_ids.and_then(|cursor| {
+        (cursor.phase == NativeFreshIdPhase::MapReadReserved)
+            .then_some(cursor.saved_after_fresh_prefix)
+    })
+}
+
+impl Simulation {
     /// An immutable startup supplies its checkpoint: the actual recorded
     /// prefix for replay, or the network startup policy above. Install
     /// it at the same pre-map fence;
@@ -215,46 +228,83 @@ impl Simulation {
         &mut self,
         checkpoint: u32,
     ) -> Result<(), NativeIdentityError> {
-        if !self.houses.is_empty()
-            || !self.substrate.entities.is_empty()
-            || self.session.tick() != 0
-            || self.session.binary_frame() != 0
-            || self
-                .native_unique_ids
-                .as_ref()
-                .is_none_or(|cursor| cursor.phase != NativeFreshIdPhase::PrefixSaved)
-        {
-            return Err(NativeIdentityError::AcceptedPrefixRequiresPreMapWorld);
-        }
-        *self.native_unique_ids = Some(NativeUniqueIdCursor::from_saved_prefix(checkpoint));
-        Ok(())
+        install_accepted_native_id_prefix(
+            &self.substrate.entities,
+            &mut self.native_unique_ids,
+            &self.houses,
+            self.session.binary_frame(),
+            self.session.tick(),
+            checkpoint,
+        )
     }
+}
 
+/// An immutable startup supplies its checkpoint: the actual recorded
+/// prefix for replay, or the network startup policy above. Install
+/// it at the same pre-map fence;
+/// mapreader4AD026 still performs the one saved+0x2710 reservation and all
+/// subsequent constructors allocate normally through this cursor.
+pub fn install_accepted_native_id_prefix(
+    entities: &EntityStore,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    houses: &Houses,
+    binary_frame: u32,
+    tick: u64,
+    checkpoint: u32,
+) -> Result<(), NativeIdentityError> {
+    if !houses.is_empty()
+        || !entities.is_empty()
+        || tick != 0
+        || binary_frame != 0
+        || native_unique_ids_slot
+            .as_ref()
+            .is_none_or(|cursor| cursor.phase != NativeFreshIdPhase::PrefixSaved)
+    {
+        return Err(NativeIdentityError::AcceptedPrefixRequiresPreMapWorld);
+    }
+    *native_unique_ids_slot = Some(NativeUniqueIdCursor::from_saved_prefix(checkpoint));
+    Ok(())
+}
+
+impl Simulation {
     /// Immutable Scenario+214 cursor for capture. Reading never reserves IDs.
     pub fn native_identity_cursor(&self) -> Option<u32> {
-        self.native_unique_ids.as_ref().map(|cursor| cursor.value)
+        native_identity_cursor(self.native_unique_ids.as_ref())
     }
+}
 
-    /// Assign an object's native identity at its concrete constructor boundary.
-    /// Techno6F3254 spends its Scenario RNG word before the concrete Unit,
-    /// Infantry or Aircraft constructor calls Create_ID410230/68BCB0. Team
-    /// 6E8A90 and Script6913C0 use Abstract410170, whose identity remains -1;
-    /// neither consumes this cursor. A later failed admission retains the spent
-    /// identity. Never derive it from the independent Rust stable handle.
-    pub(crate) fn next_native_runtime_id(&mut self) -> i32 {
-        NativeUniqueIdCursor::assign_runtime(&mut self.native_unique_ids)
-    }
+/// Immutable Scenario+214 cursor for capture. Reading never reserves IDs.
+pub fn native_identity_cursor(
+    native_unique_ids: Option<&crate::sim::native_identity::NativeUniqueIdCursor>,
+) -> Option<u32> {
+    native_unique_ids.map(|cursor| cursor.value)
+}
 
-    /// Assign one native numeric identity for an actual fresh-map constructor.
-    /// Stable Rust handles remain independent; callers must invoke this only
-    /// after the native-equivalent allocation/type gate has succeeded.
-    pub(crate) fn next_native_load_id(&mut self) -> Result<i32, NativeMapTubeConstructionError> {
-        self.native_unique_ids
-            .as_mut()
-            .map(NativeUniqueIdCursor::next_id)
-            .ok_or(NativeMapTubeConstructionError::MissingFreshCursor)
-    }
+/// Assign an object's native identity at its concrete constructor boundary.
+/// Techno6F3254 spends its Scenario RNG word before the concrete Unit,
+/// Infantry or Aircraft constructor calls Create_ID410230/68BCB0. Team
+/// 6E8A90 and Script6913C0 use Abstract410170, whose identity remains -1;
+/// neither consumes this cursor. A later failed admission retains the spent
+/// identity. Never derive it from the independent Rust stable handle.
+pub(crate) fn next_native_runtime_id(
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+) -> i32 {
+    NativeUniqueIdCursor::assign_runtime(&mut *native_unique_ids_slot)
+}
 
+/// Assign one native numeric identity for an actual fresh-map constructor.
+/// Stable Rust handles remain independent; callers must invoke this only
+/// after the native-equivalent allocation/type gate has succeeded.
+pub(crate) fn next_native_load_id(
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+) -> Result<i32, NativeMapTubeConstructionError> {
+    native_unique_ids_slot
+        .as_mut()
+        .map(NativeUniqueIdCursor::next_id)
+        .ok_or(NativeMapTubeConstructionError::MissingFreshCursor)
+}
+
+impl Simulation {
     /// Apply the one gameplay map-read reservation and construct every raw
     /// `[Tubes]` row in source order. This runs only after fallible asset-root
     /// discovery, so an earlier asset error leaves the saved prefix untouched.
@@ -262,14 +312,31 @@ impl Simulation {
         &mut self,
         map_ini: &IniFile,
     ) -> Result<(), NativeMapTubeConstructionError> {
-        Self::construct_native_map_tubes_with_allocator(
+        construct_native_map_tubes(
             &mut self.native_unique_ids,
             &mut self.native_map_tubes,
             map_ini,
-            |_| true,
         )
     }
+}
 
+/// Apply the one gameplay map-read reservation and construct every raw
+/// `[Tubes]` row in source order. This runs only after fallible asset-root
+/// discovery, so an earlier asset error leaves the saved prefix untouched.
+pub(crate) fn construct_native_map_tubes(
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    native_map_tubes: &mut NativeMapTubes,
+    map_ini: &IniFile,
+) -> Result<(), NativeMapTubeConstructionError> {
+    Simulation::construct_native_map_tubes_with_allocator(
+        &mut *native_unique_ids_slot,
+        &mut *native_map_tubes,
+        map_ini,
+        |_| true,
+    )
+}
+
+impl Simulation {
     fn construct_native_map_tubes_with_allocator(
         native_unique_ids: &mut Option<NativeUniqueIdCursor>,
         native_map_tubes: &mut NativeMapTubes,
@@ -290,21 +357,21 @@ impl Simulation {
         construct_raw_tube_section(raw_section, receipt, &mut allocate, &mut assign_native_id)?;
         Ok(())
     }
+}
 
-    pub(crate) fn take_native_map_tubes_receipt(
-        &mut self,
-    ) -> Result<NativeMapTubeReceipt, NativeMapTubeConstructionError> {
-        self.native_map_tubes
-            .take_receipt()
-            .map_err(|error| match error {
-                NativeMapTubesTakeError::NotConstructed => {
-                    NativeMapTubeConstructionError::ReceiptNotConstructed
-                }
-                NativeMapTubesTakeError::AlreadyBound => {
-                    NativeMapTubeConstructionError::ReceiptAlreadyBound
-                }
-            })
-    }
+pub(crate) fn take_native_map_tubes_receipt(
+    native_map_tubes: &mut NativeMapTubes,
+) -> Result<NativeMapTubeReceipt, NativeMapTubeConstructionError> {
+    native_map_tubes
+        .take_receipt()
+        .map_err(|error| match error {
+            NativeMapTubesTakeError::NotConstructed => {
+                NativeMapTubeConstructionError::ReceiptNotConstructed
+            }
+            NativeMapTubesTakeError::AlreadyBound => {
+                NativeMapTubeConstructionError::ReceiptAlreadyBound
+            }
+        })
 }
 
 /// Consumed-once native-ID half of the stock-offline pre-Fill plan.
@@ -420,15 +487,6 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(
-        expected = "runtime constructor requires the admitted Scenario native-ID cursor"
-    )]
-    fn runtime_identity_rejects_an_unstaged_production_descriptor() {
-        let mut sim = Simulation::from_descriptor(&Default::default());
-        sim.next_native_runtime_id();
-    }
-
-    #[test]
     fn campaign_prefix_requires_one_resize_checkpoint_before_one_map_reservation() {
         let mut cursor = NativeUniqueIdCursor::begin_campaign_prefix(2, 5);
         assert_eq!(
@@ -482,7 +540,8 @@ mod tests {
             let rng = sim.scenario_rng.logical_state();
             let stable_cursor = sim.next_stable_object_id();
             assert_eq!(
-                sim.next_native_runtime_id() as u32,
+                crate::sim::native_identity::next_native_runtime_id(&mut sim.native_unique_ids)
+                    as u32,
                 case["next"].as_u64().unwrap() as u32,
             );
             assert_ne!(
@@ -542,31 +601,6 @@ mod tests {
             }
         );
         assert_eq!(receipt.cursor.saved_after_fresh_prefix(), 1_000_037);
-    }
-
-    #[test]
-    fn raw_tubes_reserve_then_assign_every_source_row_in_order() {
-        let ini = IniFile::from_str(
-            "[Tubes]\n\
-             7=7,0,6,4,0,6,6,-1\n\
-             2=2,0,2,5,0,2,2,-1\n",
-        );
-        let mut simulation = simulation_with_saved_prefix(1_000_037);
-
-        simulation.construct_native_map_tubes(&ini).unwrap();
-
-        assert_eq!(
-            simulation.native_unique_ids.as_ref().unwrap().current_raw(),
-            1_010_039
-        );
-        let receipt = simulation.native_map_tubes.as_ref().unwrap();
-        assert_eq!(receipt.entries.len(), 2);
-        assert_eq!(receipt.entries[0].native_init.source_entry_ordinal, 0);
-        assert_eq!(receipt.entries[0].native_init.native_unique_id, 1_010_038);
-        assert_eq!(receipt.entries[0].fact.entry, (7, 0));
-        assert_eq!(receipt.entries[1].native_init.source_entry_ordinal, 1);
-        assert_eq!(receipt.entries[1].native_init.native_unique_id, 1_010_039);
-        assert_eq!(receipt.entries[1].fact.entry, (2, 0));
     }
 
     #[test]
@@ -657,7 +691,12 @@ mod tests {
         let ini = IniFile::from_str("[Map]\nSize=0,0,2,3\n");
         let mut simulation = simulation_with_saved_prefix(0xFFFF_FFF0);
 
-        simulation.construct_native_map_tubes(&ini).unwrap();
+        crate::sim::native_identity::construct_native_map_tubes(
+            &mut simulation.native_unique_ids,
+            &mut simulation.native_map_tubes,
+            &ini,
+        )
+        .unwrap();
 
         assert_eq!(
             simulation.native_unique_ids.as_ref().unwrap().current_raw(),
@@ -672,7 +711,12 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(
-            simulation.construct_native_map_tubes(&ini).unwrap_err(),
+            crate::sim::native_identity::construct_native_map_tubes(
+                &mut simulation.native_unique_ids,
+                &mut simulation.native_map_tubes,
+                &ini
+            )
+            .unwrap_err(),
             NativeMapTubeConstructionError::ReceiptAlreadyInstalled
         );
     }

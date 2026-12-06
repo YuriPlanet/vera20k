@@ -1,4 +1,4 @@
-//! VERA-only, experimental (`docs/picture-model-art.md`, `docs/zoom-one-pass.md`):
+//! VERA-only, experimental (`docs/en/picture-model-art.md`, `docs/en/zoom-one-pass.md`):
 //! picture pages on the GPU.
 //!
 //! A picture frame is on the GPU for good at game pixels, on a page
@@ -37,6 +37,8 @@ impl PictureHdPage {
                 .create_texture_with_data(
                     queue,
                     &wgpu::TextureDescriptor {
+                        #[cfg(not(target_os = "horizon"))]
+                        texture_binding_view_dimension: None,
                         label: Some(label),
                         size,
                         mip_level_count,
@@ -85,6 +87,8 @@ impl PictureHdPage {
         let texture = |label, format, mip_level_count| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
+                    #[cfg(not(target_os = "horizon"))]
+                    texture_binding_view_dimension: None,
                     label: Some(label),
                     size: wgpu::Extent3d {
                         width: side,
@@ -108,6 +112,45 @@ impl PictureHdPage {
                 wgpu::TextureFormat::Rg8Unorm,
                 levels,
             )),
+            size: [side, side],
+        }
+    }
+
+    /// The browser build's: [`Self::empty`], with a house layer only when
+    /// `house`: a page of the picture budget (`sprite_atlas_budget.rs`),
+    /// whose frames without house colour go on pages without one.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn empty_with(device: &wgpu::Device, side: u32, levels: u32, house: bool) -> Self {
+        let texture = |label, format, mip_level_count| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    #[cfg(not(target_os = "horizon"))]
+                    texture_binding_view_dimension: None,
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: side,
+                        height: side,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        Self {
+            color: texture("Picture page", wgpu::TextureFormat::Rgba8Unorm, levels),
+            indices: texture("Picture page indices", wgpu::TextureFormat::R8Uint, 1),
+            house: house.then(|| {
+                texture(
+                    "Picture page house layer",
+                    wgpu::TextureFormat::Rg8Unorm,
+                    levels,
+                )
+            }),
             size: [side, side],
         }
     }
@@ -196,4 +239,19 @@ pub(crate) fn page_texture(
     page: &PicturePage,
 ) -> BatchTexture {
     PictureHdPage::new(device, queue, page).texture(device, batch)
+}
+
+/// Android: submit what the page uploads queued, wait for the GPU to take it,
+/// and hand the allocator's freed pages back. `queue.write_texture` stages a
+/// copy of every level it writes, and wgpu frees the staging buffers only
+/// once a submission that carried them has finished: without this, every
+/// page's staging copy (as large as the page again) stays alive until the
+/// frame's first submit.
+#[cfg(target_os = "android")]
+pub(crate) fn retire_page_upload(device: &wgpu::Device, queue: &wgpu::Queue) {
+    let _ = queue.submit(std::iter::empty());
+    if let Err(error) = device.poll(wgpu::PollType::wait_indefinitely()) {
+        log::warn!("Picture page upload could not wait for the GPU: {error}");
+    }
+    crate::util::android_memory::release_free_memory();
 }

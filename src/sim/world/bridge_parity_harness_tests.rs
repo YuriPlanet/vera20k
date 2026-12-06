@@ -35,6 +35,8 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::replay::{ReplayHeader, ReplayLog, ReplayRunner};
+use crate::sim::world::sim_frame_upkeep::hash_state_every;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use std::collections::BTreeSet;
 
 const BRIDGE_HARNESS_SEED: u64 = 0x0B21_D6E5_C0DE;
@@ -648,7 +650,7 @@ fn unit(owner: &str, type_id: &str, cx: u16, cy: u16, cat: EntityCategory) -> Ma
 /// Spawn order fixes stable ids: 1 = the crossing tank, 2 = a far-away Soviet
 /// rifleman that exists only so neither house is defeated at once.
 fn seed_bridge_scenario(sim: &mut Simulation, rules: &RuleSet) {
-    *sim.resolved_terrain = Some(bridge_resolved_terrain(&bridge_grid(), rules));
+    *sim.map.resolved_terrain = Some(bridge_resolved_terrain(&bridge_grid(), rules));
     // Storage dimensions are independent of the isometric Map Size diamond.
     // This narrow synthetic playfield retains the original route and distant
     // actor while supplying the mandatory mode-one constructor input.
@@ -660,22 +662,33 @@ fn seed_bridge_scenario(sim: &mut Simulation, rules: &RuleSet) {
     // A Drive Process searches: the bridge records, zones and Map Size a map
     // load installs.
     *sim.playfield_size_height = Some(64);
-    *sim.bridge_state = Some(
+    *sim.map.bridge_state = Some(
         crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain_with_map_size(
-            sim.resolved_terrain.as_ref().unwrap(),
+            sim.map.resolved_terrain.as_ref().unwrap(),
             true,
             rules.bridge_rules.strength,
             (16, 64),
         ),
     );
-    let records = sim.bridge_state.as_ref().unwrap().endpoint_records();
+    let records = sim.map.bridge_state.as_ref().unwrap().endpoint_records();
     assert_eq!(records.len(), 1, "one high-bridge record: {records:?}");
     assert!(records[0].is_high() && records[0].active);
     assert_eq!(
         (records[0].endpoint_a, records[0].endpoint_b),
         ((ENTRY_RAMP_X, SPAN_Y), (EXIT_RAMP_X, SPAN_Y))
     );
-    assert!(sim.rebuild_dynamic_navigation(rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules
+    ));
     for (rx, ry) in (APPROACH_A_X..=APPROACH_B_X)
         .map(|rx| (rx, SPAN_Y))
         .chain(std::iter::once((58, 58)))
@@ -684,7 +697,7 @@ fn seed_bridge_scenario(sim: &mut Simulation, rules: &RuleSet) {
             crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                 (i32::from(rx), i32::from(ry)),
                 *sim.playfield_bounds,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             ),
             "fixture actor/route cell ({rx},{ry}) must be in the native playfield"
         );
@@ -766,7 +779,7 @@ fn bridge_crossing_replay_is_deterministic_and_baseline_stable() {
 
     // ---- Record pass: drive the crossing through the live advance_tick path. ----
     let mut rec = Simulation::with_seed(BRIDGE_HARNESS_SEED);
-    rec.hash_state_every(std::num::NonZeroU64::MIN);
+    hash_state_every(&mut rec.state_hash_interval, std::num::NonZeroU64::MIN);
     let mut diagnostic = super::global_parity_harness_tests::replay_diagnostic_file("bridge");
     let mut seed = || seed_bridge_scenario(&mut rec, &rules);
     let (_, seed_draws) = if diagnostic.is_some() {

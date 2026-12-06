@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Native stored Z is an unsigned 16-bit word; lower is nearer, empty=65535.
 // The independent row seed is32768. Preserve the entire word in Depth32Float.
 // TREE leaves 4990E0/497390 compare signed candidate BEFORE this low16 store.

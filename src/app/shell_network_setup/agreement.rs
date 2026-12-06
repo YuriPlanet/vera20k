@@ -16,13 +16,14 @@ pub(crate) struct MultiplayerAgreement {
 
 /// The build two games must share to play together: the package version and
 /// build.rs's hash of the sources and enabled Cargo features
-/// (docs/Networking.md, "Build check").
+/// (docs/en/Networking.md, "Build check").
 pub(crate) fn version() -> String {
-    // Cross-platform builds (desktop vs the Switch port) share the game rules
-    // but differ in source and enabled features, so the per-build source hash
-    // would always refuse them. The rules digest still gates a match; here the
-    // version is just the package version both builds share.
-    env!("CARGO_PKG_VERSION").to_owned()
+    concat!(
+        env!("CARGO_PKG_VERSION"),
+        ":",
+        env!("VERA20K_NETWORK_BUILD")
+    )
+    .to_owned()
 }
 
 pub(crate) fn local(
@@ -30,6 +31,12 @@ pub(crate) fn local(
     session: &MatchSession,
     process_assets: &mut ProcessAssets,
 ) -> Result<MultiplayerAgreement> {
+    if !process_assets.sync_room_inis(session.room_ini_inputs())? {
+        return Ok(MultiplayerAgreement {
+            version: version(),
+            rules_digest: "0".repeat(64),
+        });
+    }
     let rules = session
         .network_personal_rules()
         .ok_or_else(|| anyhow!("no setup"))?
@@ -86,6 +93,12 @@ pub(crate) fn local(
         process_assets.multiplayer_match_rules_digest(&mode, seats_computers)
     }
     .map_err(anyhow::Error::msg)?;
+    let digest = match session.room_inis() {
+        Some(pack) => crate::util::sha256::sha256_hex(
+            format!("VERA room INIs v1\0{digest}\0{}", pack.source_sha256).as_bytes(),
+        ),
+        None => digest,
+    };
     Ok(MultiplayerAgreement {
         version: version(),
         rules_digest: digest,
@@ -133,13 +146,28 @@ pub(crate) fn rules_differ_text(mods: &Mods, process_assets: &ProcessAssets) -> 
     format!("{} {own}", crate::i18n::tr("VERA:RulesDiffer"))
 }
 
+/// A published online ruleset replaces these loose gameplay INIs before play.
+pub(crate) fn online_original_game_changes<'a>(
+    mod_title: Option<&'a str>,
+    assets: &'a ProcessAssets,
+) -> Vec<OriginalGameChange<'a>> {
+    let mut changes = original_game_changes(mod_title, assets);
+    if assets.official_online_ini_roots_are_stock() {
+        changes.retain(|change| !matches!(change, OriginalGameChange::IniRoots));
+    }
+    changes.retain(|change| !matches!(change,
+        OriginalGameChange::ChangedFiles(files) if files.iter().all(|file| assets.official_online_replaces_loose_file(file))
+    ));
+    changes
+}
+
 /// One way this game changes the original game, which other players'
 /// games must change the same way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OriginalGameChange<'a> {
     /// The mod in use, by its title.
     Mod(&'a str),
-    /// RA2 Mode is on (`util::ra2_launch`, docs/ra2-mode.md).
+    /// RA2 Mode is on (`util::ra2_launch`, docs/en/ra2-mode.md).
     Ra2,
     /// `config.toml`'s INI roots that games compare (`IniRoots::agreed_files`)
     /// or its theater suffix are not YR's.
@@ -149,17 +177,27 @@ pub(crate) enum OriginalGameChange<'a> {
     Ares(crate::util::ares_launch::AresSetting),
     /// The rules enable Kratos (forced or detected from ART).
     Kratos,
+    /// The startup rules play Phobos (`ProcessAssets::startup_phobos`).
+    Phobos,
     /// The game-folder files that change the original game.
     ChangedFiles(&'a [String]),
+    /// Yuri's Revenge without its patch 1.001
+    /// (`retail_sources::OriginalFiles::unpatched`).
+    Unpatched,
+    /// The original game's own archives, by name, that hold other rules than
+    /// the original game's (`retail_sources::OriginalFiles::edited`).
+    EditedOriginalFiles(&'a [String]),
 }
 
 /// What this game changes from the original game: its mod, RA2 Mode or else
-/// `config.toml`'s INI roots (RA2 Mode picks its own), the Ares setting where it decides which game this is and
-/// changed game files, in that order. The rules-differ text names them all,
-/// Quick Match refuses on the first. Ares comes before the files: On can
-/// mount the installation's `ares.mix`, which counts as a changed file, and a
-/// box naming the files would send the player to delete it. Empty when it
-/// plays the original.
+/// `config.toml`'s INI roots (RA2 Mode picks its own), the Ares setting where it decides which game this is,
+/// changed game files, then the original game's own files where they are not
+/// the original game's (a missing patch 1.001, edited archives;
+/// `ProcessAssets::original_files`), in that order. The rules-differ text
+/// names them all, Quick Match refuses on the first. Ares comes before the
+/// files: On can mount the installation's `ares.mix`, which counts as a
+/// changed file, and a box naming the files would send the player to delete
+/// it. Empty when it plays the original.
 /// The Options switches never count: the room decides which its players play
 /// (`MatchSession::network_personal_rules`). Nor does the Ares setting Off
 /// without a mod whose `ares.mix` it leaves out, or On with one: each opens
@@ -170,6 +208,7 @@ pub(crate) fn original_game_changes<'a>(
 ) -> Vec<OriginalGameChange<'a>> {
     let ares = assets.agreed_ares_setting();
     let files = assets.changed_game_files();
+    let original = assets.original_files();
     let ra2 = crate::util::ra2_launch::enabled();
     [
         mod_title.map(OriginalGameChange::Mod),
@@ -180,7 +219,13 @@ pub(crate) fn original_game_changes<'a>(
         assets
             .startup_kratos()
             .then_some(OriginalGameChange::Kratos),
+        assets
+            .startup_phobos()
+            .then_some(OriginalGameChange::Phobos),
         (!files.is_empty()).then_some(OriginalGameChange::ChangedFiles(files)),
+        original.unpatched.then_some(OriginalGameChange::Unpatched),
+        (!original.edited.is_empty())
+            .then_some(OriginalGameChange::EditedOriginalFiles(&original.edited)),
     ]
     .into_iter()
     .flatten()
@@ -189,11 +234,15 @@ pub(crate) fn original_game_changes<'a>(
 
 /// `changes` as the `Vera-Changes` sign-in header names them, so that a room
 /// whose rules differ hears which of them only one game has
-/// (docs/lobby-protocol.md "Sign-in headers"): percent-encoded JSON with
+/// (docs/en/lobby-protocol.md "Sign-in headers"): percent-encoded JSON with
 /// `mod`, `ini_roots: true`, `ares: "on"|"off"` and `files` with `count`, each
-/// left out when unchanged, `{}` for the original game. Texts keep to the
-/// lobby's 64 bytes of whole characters without control characters, and the
-/// files to the lobby's first 32 names.
+/// left out when unchanged, `{}` for the original game. `files` names the
+/// changed game files, then the original game's edited archives, which the
+/// lobby names as it does any changed file. A missing patch 1.001 has no
+/// name there: the room line says the installed game files differ
+/// (`LobbyNoChangesNamed`), and this game's own text names it. Texts keep to
+/// the lobby's 64 bytes of whole characters without control characters, and
+/// the files to the lobby's first 32 names.
 pub(crate) fn changes_header(changes: &[OriginalGameChange]) -> String {
     use crate::util::ares_launch::AresSetting;
     use serde_json::{Map, Value};
@@ -209,6 +258,7 @@ pub(crate) fn changes_header(changes: &[OriginalGameChange]) -> String {
         kept
     };
     let mut header = Map::new();
+    let mut files: Vec<&String> = Vec::new();
     for change in changes {
         match *change {
             OriginalGameChange::Mod(name) => {
@@ -229,16 +279,22 @@ pub(crate) fn changes_header(changes: &[OriginalGameChange]) -> String {
             OriginalGameChange::Kratos => {
                 header.insert("kratos".into(), true.into());
             }
-            OriginalGameChange::ChangedFiles(files) => {
-                let named: Vec<Value> = files
-                    .iter()
-                    .take(FILES)
-                    .map(|file| text(file).into())
-                    .collect();
-                header.insert("files".into(), named.into());
-                header.insert("count".into(), files.len().min(65535).into());
+            OriginalGameChange::Phobos => {
+                header.insert("phobos".into(), true.into());
             }
+            OriginalGameChange::ChangedFiles(named)
+            | OriginalGameChange::EditedOriginalFiles(named) => files.extend(named),
+            OriginalGameChange::Unpatched => {}
         }
+    }
+    if !files.is_empty() {
+        let named: Vec<Value> = files
+            .iter()
+            .take(FILES)
+            .map(|file| text(file).into())
+            .collect();
+        header.insert("files".into(), named.into());
+        header.insert("count".into(), files.len().min(65535).into());
     }
     Value::Object(header)
         .to_string()
@@ -262,10 +318,10 @@ pub(crate) fn own_changes_text(mods: &Mods, process_assets: &ProcessAssets) -> O
 /// room's digest, then what only the loaded match says. `terrain` names the
 /// game folder's terrain files a match read whose map needs them
 /// (`ProcessAssets::match_terrain_digest`). `rules` are the loaded match's,
-/// for whether Ares plays in it (`RuleSet::ares`): with the same files that
-/// differs only between a player whose Ares setting is Off and one it is
-/// not, and only when the match's mode or map holds an Ares key, which the
-/// room's digest cannot know (`ProcessAssets::agreed_ares_setting`). Both add
+/// for whether Ares, Kratos or Phobos plays in it: with the same files these
+/// can differ only between a player whose setting is Off and one it is not,
+/// and only when the match's mode or map holds one of their keys, which the
+/// room's digest cannot know (`ProcessAssets::agreed_ares_setting`). All add
 /// nothing to a match of the original game on its own terrain.
 pub(crate) fn start_rules(
     mut rules_digest: String,
@@ -283,6 +339,19 @@ pub(crate) fn start_rules(
     // peers whose games differ by it must not start together.
     if rules.kratos() {
         rules_digest.push_str(" kratos");
+    }
+    // Phobos' launch setting and the map's keys can turn it on where the
+    // room's startup digest saw neither; the loaded rules name that answer.
+    if rules.phobos() {
+        rules_digest.push_str(" phobos");
+    }
+    // NPatch's launch setting and the map's keys can turn it on where the
+    // room's startup digest saw neither; the loaded rules name both answers.
+    if rules.npatch() {
+        rules_digest.push_str(" npatch");
+    }
+    if rules.npatch_fixes() {
+        rules_digest.push_str(" npatch fixes");
     }
     rules_digest
 }
@@ -345,7 +414,9 @@ fn start_files(changed: &[String], read: impl IntoIterator<Item = String>) -> Op
 /// ([`match_picture_files`]). No room compares either, so they are named
 /// before the changed files. And where the Ares setting Off is what keeps
 /// Ares from playing in the match (`RuleSet::ares_kept_off`), which no room
-/// compares either, it is named as the setting.
+/// compares either, it is named as the setting. Kratos and Phobos loaded by
+/// the mode or map are named where the startup rules did not already name
+/// them.
 pub(crate) fn start_changes_text(
     mods: &Mods,
     sim_runtime: &SimHost,
@@ -374,6 +445,13 @@ pub(crate) fn start_changes_text(
     {
         changes.push(OriginalGameChange::Kratos);
     }
+    if !assets.startup_phobos()
+        && sim_runtime
+            .runtime()
+            .is_some_and(|runtime| runtime.resources.rules.phobos())
+    {
+        changes.push(OriginalGameChange::Phobos);
+    }
     let read = assets
         .match_terrain_files()
         .iter()
@@ -387,8 +465,18 @@ pub(crate) fn start_changes_text(
     changes_text(changes)
 }
 
+/// The changes, then what the player can do about the original game's own
+/// files: neither is a file to move out of the game folder.
 fn changes_text(changes: Vec<OriginalGameChange<'_>>) -> Option<String> {
     use crate::i18n::{tr, tr_fill};
+    let fixes: Vec<String> = changes
+        .iter()
+        .filter_map(|change| match change {
+            OriginalGameChange::Unpatched => Some(tr("VERA:RulesFixUnpatched")),
+            OriginalGameChange::EditedOriginalFiles(_) => Some(tr("VERA:RulesFixEditedFiles")),
+            _ => None,
+        })
+        .collect();
     let named: Vec<String> = changes
         .into_iter()
         .map(|change| match change {
@@ -403,11 +491,44 @@ fn changes_text(changes: Vec<OriginalGameChange<'_>>) -> Option<String> {
                 )],
             ),
             OriginalGameChange::Kratos => tr("VERA:RulesChangeKratos"),
+            OriginalGameChange::Phobos => tr("VERA:RulesChangePhobos"),
             OriginalGameChange::ChangedFiles(files) => changed_files_text(files),
+            OriginalGameChange::Unpatched => tr("VERA:RulesChangeUnpatched"),
+            OriginalGameChange::EditedOriginalFiles(files) => tr_fill(
+                "VERA:RulesChangeEditedFiles",
+                &[("files", &changed_files_text(files))],
+            ),
         })
         .collect();
-    (!named.is_empty())
-        .then(|| tr_fill("VERA:RulesDifferChanges", &[("changes", &named.join(", "))]))
+    (!named.is_empty()).then(|| {
+        let mut text = tr_fill("VERA:RulesDifferChanges", &[("changes", &named.join(", "))]);
+        for fix in fixes {
+            text.push(' ');
+            text.push_str(&fix);
+        }
+        text
+    })
+}
+
+/// VERA: what the lobby tells a player on arrival whose own original game
+/// files keep them out of the original game's rooms
+/// (`ProcessAssets::original_files`): every other change is one the player
+/// made and knows, but these come with the installation. `None` for a game
+/// that has none of them.
+pub(crate) fn original_files_notice(process_assets: &ProcessAssets) -> Option<String> {
+    use crate::i18n::{tr, tr_fill};
+    let original = process_assets.original_files();
+    let mut text = Vec::new();
+    if original.unpatched {
+        text.push(tr("VERA:LobbyUnpatchedNotice"));
+    }
+    if !original.edited.is_empty() {
+        text.push(tr_fill(
+            "VERA:LobbyEditedFilesNotice",
+            &[("files", &changed_files_text(&original.edited))],
+        ));
+    }
+    (!text.is_empty()).then(|| text.join(" "))
 }
 
 #[cfg(all(test, tests_app))]
@@ -416,6 +537,29 @@ mod tests {
     use crate::util::ares_launch::AresSetting;
     use serde_json::{Value, json};
 
+    /// Phobos' loaded answer is named by the start like Ares', Kratos' and
+    /// NPatch's, because a mode or map can turn it on after the room's digest.
+    #[test]
+    fn a_start_names_phobos_loaded_by_the_match() {
+        use crate::rules::ini_parser::IniFile;
+        let rules = crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str("[General]\nPhobos=yes\n"),
+            &IniFile::empty(),
+        )
+        .unwrap();
+        assert!(rules.phobos());
+        assert_eq!(
+            start_rules("digest".to_owned(), None, &rules),
+            "digest phobos"
+        );
+        let stock = crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::empty(),
+            &IniFile::empty(),
+        )
+        .unwrap();
+        assert_eq!(start_rules("digest".to_owned(), None, &stock), "digest");
+    }
+
     /// A start certifies the room's digest alone for a match of the original
     /// game on its own terrain. On a map with an Ares key, the player whose
     /// Ares setting is Off and the one set to Auto loaded other rules from
@@ -423,6 +567,7 @@ mod tests {
     /// loaded the same and their starts agree. The terrain files a match read
     /// are named too.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_start_names_what_only_the_loaded_match_says() {
         use crate::rules::ini_parser::IniFile;
         use crate::rules::process_owner::NativeScenarioRulesPrefix;
@@ -486,7 +631,9 @@ mod tests {
     /// The `Vera-Changes` header names each change in the JSON and bounds the
     /// lobby takes: Auto is no change, texts keep to 64 bytes of whole
     /// characters without control characters, and the files to the first 32
-    /// of their count, all in the characters a header may carry.
+    /// of their count, all in the characters a header may carry. The original
+    /// game's edited archives follow the changed files; a missing patch 1.001
+    /// has no name there.
     #[test]
     fn the_changes_header_names_what_the_lobby_compares() {
         let decoded = |header: String| -> Value {
@@ -513,6 +660,10 @@ mod tests {
             )])),
             json!({})
         );
+        assert_eq!(
+            decoded(changes_header(&[OriginalGameChange::Phobos])),
+            json!({"phobos": true})
+        );
         let title = format!("Long\u{7}ModName {}", "é".repeat(40));
         let files: Vec<String> = (0..40).map(|n| format!("expandmd{n:02}.mix")).collect();
         let header = changes_header(&[
@@ -530,6 +681,20 @@ mod tests {
                 "files": files[..32],
                 "count": 40,
             })
+        );
+        let changed = ["rulesmd.ini".to_owned()];
+        let archives = ["expandmd01.mix".to_owned()];
+        assert_eq!(
+            decoded(changes_header(&[
+                OriginalGameChange::ChangedFiles(&changed),
+                OriginalGameChange::Unpatched,
+                OriginalGameChange::EditedOriginalFiles(&archives),
+            ])),
+            json!({"files": ["rulesmd.ini", "expandmd01.mix"], "count": 2})
+        );
+        assert_eq!(
+            decoded(changes_header(&[OriginalGameChange::Unpatched])),
+            json!({})
         );
     }
 }

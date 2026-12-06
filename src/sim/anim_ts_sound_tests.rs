@@ -6,6 +6,8 @@ use super::{AnimClassSpawnDescriptor, AnimWorldCoord};
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::spawn::spawn_anim_at_world;
+use crate::sim::world::emit_debris_voxel;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 /// The sound names, upper-cased as the SHP anim slots hold them, of every
@@ -49,21 +51,39 @@ fn a_bouncing_chunk_plays_its_tiberian_sun_sounds() {
     crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
     let chunk_type = sim.interner.intern("CHUNK");
     let center = crate::util::lepton::CELL_CENTER_LEPTON;
-    let chunk = sim
-        .spawn_anim_at_world(
-            &rules,
-            AnimClassSpawnDescriptor {
-                loop_count: 1,
-                draw_flags: 0x600,
-                ..AnimClassSpawnDescriptor::new(chunk_type, 8, 8, center, center, 0)
-            },
-            AnimWorldCoord {
-                x: 8 * 256 + 128,
-                y: 8 * 256 + 128,
-                z: 20,
-            },
-        )
-        .unwrap();
+    let chunk = spawn_anim_at_world(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        AnimClassSpawnDescriptor {
+            loop_count: 1,
+            draw_flags: 0x600,
+            ..AnimClassSpawnDescriptor::new(chunk_type, 8, 8, center, center, 0)
+        },
+        AnimWorldCoord {
+            x: 8 * 256 + 128,
+            y: 8 * 256 + 128,
+            z: 20,
+        },
+    )
+    .unwrap();
     let mut sounds = Vec::new();
     for frame in 1..400 {
         sim.session.set_binary_frame_for_test(frame);
@@ -95,7 +115,18 @@ fn a_voxel_piece_plays_its_tiberian_sun_sounds() {
     let mut sim = Simulation::with_seed(3);
     crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
     let rock = rules.voxel_anim_type_id_by_name("ROCK").unwrap();
-    sim.emit_debris_voxel(
+    emit_debris_voxel(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.map.resolved_terrain,
+        sim.map.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
         rock,
         rules.voxel_anim_type(rock),
         None,

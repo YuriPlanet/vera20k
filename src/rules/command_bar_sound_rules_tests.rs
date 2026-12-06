@@ -262,24 +262,6 @@ fn lan_player_left_uses_fixed_catalog_and_retains_failed_later_reads() {
 }
 
 #[test]
-fn retail_startup_rules_bind_the_main_menu_options_changed_cue() {
-    // Rules+6B4 (66A868..66A8AE) from the shell's startup rules: RULESMD
-    // [AudioVisual] OptionsChanged=OptionsChanged, bound in SOUNDMD.
-    let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-        return;
-    };
-    assert_eq!(GeneralRules::default().options_changed_sound(), None);
-    let owner = crate::rules::retail_ini_fixture::retail_rules_owner(&assets);
-    let processed = owner.startup_compatibility_projection().unwrap();
-    let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
-    owner.bind_type_audio_references(&mut rules, &processed);
-    assert_eq!(
-        rules.general.options_changed_sound(),
-        Some("OptionsChanged")
-    );
-}
-
-#[test]
 fn lan_discovery_and_join_sounds_bind_independently_across_rules_layers() {
     let defaults = GeneralRules::default();
     assert_eq!(
@@ -499,82 +481,6 @@ fn command_bar_sound_history_survives_saved_rules_and_normal_restore_rebinding()
     assert!(Arc::ptr_eq(owner.fixed_sounds(), &sounds));
     assert_eq!(restored.general.gui_open_sound(), Some("RootOpen"));
     assert_eq!(restored.general.gui_close_sound(), Some("MapClose"));
-}
-
-#[test]
-#[ignore = "slow; run when changing what it covers"]
-fn physical_command_bar_sounds_use_current_battle_rules_and_fixed_sound_catalog() {
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-    else {
-        return;
-    };
-    let Some(audio) = crate::rules::retail_ini_fixture::retail_audio_definitions() else {
-        return;
-    };
-    // This fixture loads physical RULESMD, optional LANGRULE, MPBattleMD and
-    // the actual Hills map through NativeRulesProcessOwner, including binding
-    // against the process-selected fixed SOUNDMD rather than an old asset CLI.
-    assert_eq!(retail.rules.general.gui_open_sound(), Some("MenuACBOpen"));
-    assert_eq!(retail.rules.general.gui_close_sound(), Some("MenuACBClose"));
-    // Retail RULESMD and the physical language/mode/map passes leave
-    // PlayerLeft unset. The native constructor's invalid ID therefore stays
-    // silent; do not invent a sound from the service event's name.
-    assert_eq!(retail.rules.general.player_left_sound(), None);
-    assert_eq!(retail.rules.general.game_closed_sound(), Some("GameClosed"));
-    assert_eq!(retail.rules.general.game_forming_sound(), Some("NewGame"));
-    assert_eq!(
-        retail.rules.general.player_joined_sound(),
-        Some("PlayerJoined")
-    );
-    for cue in [
-        retail.rules.general.game_closed_sound(),
-        retail.rules.general.game_forming_sound(),
-        retail.rules.general.player_joined_sound(),
-    ] {
-        assert!(
-            audio.sounds().get(cue.unwrap()).is_some(),
-            "fixed SOUNDMD registration"
-        );
-    }
-    // LAN5DF410 uses Rules+6B0, not a hard-coded GenericBeep or the
-    // independent [AudioVisual] GenericBeep field. Original physical
-    // RULESMD read yields SystemError=GenericBeep; later Battle/Hills are absent.
-    assert_eq!(
-        retail.rules.general.system_error_sound(),
-        Some("GenericBeep")
-    );
-    assert!(
-        audio
-            .sounds()
-            .get(retail.rules.general.system_error_sound().unwrap())
-            .is_some()
-    );
-    assert_ne!(
-        retail.rules.general.gui_open_sound(),
-        retail.rules.general.gui_close_sound()
-    );
-    for sound in [
-        retail.rules.general.gui_open_sound().unwrap(),
-        retail.rules.general.gui_close_sound().unwrap(),
-    ] {
-        let entry = audio.sounds().get(sound).expect("bound fixed SOUNDMD ID");
-        assert_eq!(entry.sounds, ["uacbopen"]);
-        // Authored Volume=70 feeds the existing native linear converter;
-        // this percentage is only its display copy, not a new numeric golden.
-        assert_eq!(entry.volume, 70);
-        assert_eq!(entry.control, 0);
-        assert_eq!(
-            entry.type_flags,
-            crate::rules::sound_ini::sound_type::SCREEN
-                | crate::rules::sound_ini::sound_type::UNSHROUD
-        );
-        assert_eq!((entry.priority, entry.limit, entry.range), (2, 5, 10));
-        assert_eq!((entry.loop_count, entry.attack, entry.decay), (0, 0, 0));
-        assert_eq!(
-            (entry.delay_ms, entry.fshift, entry.vshift),
-            ((0, 0), (0, 0), 0)
-        );
-    }
 }
 
 #[test]

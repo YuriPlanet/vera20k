@@ -110,6 +110,21 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+/// An open [`SharedCellDummy::detach`] run of this thread. Dropping it ends
+/// the run and resumes the enclosing one, if any.
+#[must_use = "dropping the run ends it at once"]
+pub(crate) struct DetachedRun {
+    enclosing: Option<DetachedWord>,
+    /// The run is this thread's: it never moves to another.
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+impl Drop for DetachedRun {
+    fn drop(&mut self) {
+        DETACHED_CELL.set(self.enclosing);
+    }
+}
+
 /// A detached run's private copy of one Dummy's packed cell word.
 #[derive(Clone, Copy)]
 struct DetachedWord {
@@ -639,21 +654,25 @@ impl SharedCellDummy {
     /// nested side by side in the run started from the shared word, where
     /// one by one it would have seen the change.
     pub(crate) fn detached_stamps<R>(&self, work: impl FnOnce() -> R) -> (R, bool) {
-        struct Restore(Option<DetachedWord>);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                DETACHED_CELL.set(self.0);
-            }
-        }
+        let _run = self.detach();
+        let result = work();
+        let changed = DETACHED_CELL.get().is_some_and(|run| run.changed);
+        (result, changed)
+    }
+
+    /// A [`Self::detached`] run held open until the returned value drops,
+    /// for work that is several steps rather than one closure. Runs end in
+    /// the reverse of the order they began.
+    pub(crate) fn detach(&self) -> DetachedRun {
         let run = DetachedWord {
             address: self.address(),
             word: self.state.cell.load(Ordering::Relaxed),
             changed: false,
         };
-        let _restore = Restore(DETACHED_CELL.replace(Some(run)));
-        let result = work();
-        let changed = DETACHED_CELL.get().is_some_and(|run| run.changed);
-        (result, changed)
+        DetachedRun {
+            enclosing: DETACHED_CELL.replace(Some(run)),
+            _thread: std::marker::PhantomData,
+        }
     }
 
     fn address(&self) -> usize {
@@ -950,6 +969,13 @@ impl ResolvedTerrainGrid {
             i32::from(x),
             i32::from(y),
         )
+    }
+
+    /// The real receiver's coordinate for a packed Map lookup, without stamping the Dummy.
+    pub(crate) fn allocated_cell_coord(&self, (x, y): (u16, u16)) -> Option<(u16, u16)> {
+        let index = self.native_fixed_cell_index(x as i16, y as i16)?;
+        let (x, y) = self.native_cell_coord(NativeCellIdentity::Real(index));
+        Some((x as u16, y as u16))
     }
 
     /// Native5657A0 lookup; retain the returned identity across callbacks.

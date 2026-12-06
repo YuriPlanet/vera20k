@@ -578,24 +578,29 @@ fn download(release: &Release, progress: Arc<Progress>) -> Result<PathBuf> {
     Ok(target)
 }
 
-fn close_box(frontend: &mut FrontendState) {
+fn close_box(frontend: &mut FrontendState, dialogs: &mut crate::ui::shell::controller::DialogController) {
     if frontend.shell_message_box.is_some() {
-        App::close_shell_message_box_from_controller(frontend);
+        App::close_shell_message_box_from_controller(frontend, dialogs);
     }
 }
 
 fn open_checking(
-    window: &winit::window::Window,
+    window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
+    shell_art: &mut crate::app::frontend::shell_art::ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
     process_assets: &ProcessAssets,
+    strings: &crate::app::strings::Strings,
     options_profile: &RetailOptionsProfile,
 ) {
-    let cancel = process_assets.csf_label("TXT_CANCEL", "Cancel");
+    let cancel = strings.label("TXT_CANCEL", "Cancel");
     App::open_shell_message_box(
         window,
         renderer,
+        shell_art,
         frontend,
+        dialogs,
         process_assets,
         options_profile,
         ShellBox::notice(tr("VERA:SwitchUpdateChecking"), cancel),
@@ -604,18 +609,23 @@ fn open_checking(
 }
 
 fn open_progress(
-    window: &winit::window::Window,
+    window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
+    shell_art: &mut crate::app::frontend::shell_art::ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
     process_assets: &ProcessAssets,
+    strings: &crate::app::strings::Strings,
     options_profile: &RetailOptionsProfile,
     text: String,
 ) {
-    let cancel = process_assets.csf_label("TXT_CANCEL", "Cancel");
+    let cancel = strings.label("TXT_CANCEL", "Cancel");
     App::open_shell_message_box(
         window,
         renderer,
+        shell_art,
         frontend,
+        dialogs,
         process_assets,
         options_profile,
         ShellBox::notice(text, cancel),
@@ -627,9 +637,12 @@ fn notice(state: &mut AppState, text: String) {
     App::open_shell_notice(
         &state.platform.window,
         &state.renderer,
+        &mut state.shell_art,
         &mut state.frontend,
+        &mut state.dialogs,
         &state.process_assets,
-        &state.persistence.options_profile,
+        &state.strings,
+        &state.settings,
         text,
     );
 }
@@ -649,9 +662,11 @@ fn open_offer(state: &mut AppState, release: &Release) {
     App::open_shell_message_box(
         &state.platform.window,
         &state.renderer,
+        &mut state.shell_art,
         &mut state.frontend,
+        &mut state.dialogs,
         &state.process_assets,
-        &state.persistence.options_profile,
+        &state.settings,
         ShellBox::message(body, update, later, String::new()),
         ShellMessageBoxPurpose::SwitchUpdateOffer(Box::new(Offer {
             release: release.clone(),
@@ -667,9 +682,11 @@ fn open_ready(state: &mut AppState, release: &Release) {
     App::open_shell_message_box(
         &state.platform.window,
         &state.renderer,
+        &mut state.shell_art,
         &mut state.frontend,
+        &mut state.dialogs,
         &state.process_assets,
-        &state.persistence.options_profile,
+        &state.settings,
         ShellBox::message(body, exit, later, String::new()),
         // ExitGame: OK runs the ordinary Exit Game path, Cancel just closes.
         ShellMessageBoxPurpose::ExitGame,
@@ -705,25 +722,40 @@ fn progress_text(release: &Release, progress: &Progress) -> String {
 /// Vera Options' Check for Updates on the Switch: open the box and start the
 /// check on a worker.
 pub(super) fn open_check(
-    window: &winit::window::Window,
+    window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
+    shell_art: &mut crate::app::frontend::shell_art::ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
     process_assets: &ProcessAssets,
+    strings: &crate::app::strings::Strings,
     options_profile: &RetailOptionsProfile,
 ) {
-    App::destroy_current_shell_dialog(frontend);
+    App::destroy_current_shell_dialog(frontend, dialogs);
     match start(true) {
         Ok(phase) => {
             frontend.updater.phase = phase;
-            open_checking(window, renderer, frontend, process_assets, options_profile);
+            open_checking(
+                window,
+                renderer,
+                shell_art,
+                frontend,
+                dialogs,
+                process_assets,
+                strings,
+                options_profile,
+            );
         }
         Err(reason) => {
             frontend.updater.phase = Phase::Finished;
             App::open_shell_notice(
                 window,
                 renderer,
+                shell_art,
                 frontend,
+                dialogs,
                 process_assets,
+                strings,
                 options_profile,
                 tr_fill("VERA:SwitchUpdateFailed", &[("reason", &tr(reason))]),
             );
@@ -736,9 +768,23 @@ pub(super) fn advance_found(state: &mut AppState, release: Release) -> Option<In
     let at_rest = crate::app::state::main_menu_at_rest(
         &state.platform,
         &state.renderer,
+        &state.shell_art,
         &state.frontend,
+        &state.movie_player,
+        &state.movies,
         &state.match_state,
-        &state.persistence,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        &state.settings,
+        &state.saved_games,
+        &state.startup,
+        &state.exit,
     ) || crate::app::state::main_menu_not_shown(&state.frontend);
     if at_rest {
         open_offer(state, &release);
@@ -758,15 +804,18 @@ pub(crate) fn answer_offer(state: &mut AppState, offer: Offer, answer: usize) {
 }
 
 fn begin_download(state: &mut AppState, release: Release) {
-    close_box(&mut state.frontend);
+    close_box(&mut state.frontend, &mut state.dialogs);
     let progress = Arc::new(Progress::new(release.size));
     let text = progress_text(&release, &progress);
     open_progress(
         &state.platform.window,
         &state.renderer,
+        &mut state.shell_art,
         &mut state.frontend,
+        &mut state.dialogs,
         &state.process_assets,
-        &state.persistence.options_profile,
+        &state.strings,
+        &state.settings,
         text,
     );
     let (sender, done) = std::sync::mpsc::channel();
@@ -779,7 +828,7 @@ fn begin_download(state: &mut AppState, release: Release) {
         })
         .is_err()
     {
-        close_box(&mut state.frontend);
+        close_box(&mut state.frontend, &mut state.dialogs);
         state.frontend.updater.phase = Phase::Finished;
         let reason = tr("VERA:UpdateTryLater");
         notice(
@@ -802,7 +851,7 @@ pub(super) fn advance_checking(
 ) -> Option<Instant> {
     match result.try_recv() {
         Ok(Ok(Some(release))) => {
-            close_box(&mut state.frontend);
+            close_box(&mut state.frontend, &mut state.dialogs);
             // Ask at the idle main menu, whether the startup check or Options
             // found it.
             state.frontend.updater.phase = Phase::SwitchFound { release };
@@ -811,7 +860,7 @@ pub(super) fn advance_checking(
         Ok(Ok(None)) => {
             state.frontend.updater.phase = Phase::Finished;
             if asked {
-                close_box(&mut state.frontend);
+                close_box(&mut state.frontend, &mut state.dialogs);
                 let text = tr_fill(
                     "VERA:SwitchUpdateUpToDate",
                     &[("version", &current_version())],
@@ -824,7 +873,7 @@ pub(super) fn advance_checking(
             log::warn!("Switch updater: check failed: {error:#}");
             state.frontend.updater.phase = Phase::Finished;
             if asked {
-                close_box(&mut state.frontend);
+                close_box(&mut state.frontend, &mut state.dialogs);
                 let reason = reason_text(&error);
                 let text = tr_fill("VERA:SwitchUpdateFailed", &[("reason", &reason)]);
                 notice(state, text);
@@ -850,7 +899,7 @@ pub(super) fn advance_downloading(
 ) -> Option<Instant> {
     match result.try_recv() {
         Ok(Ok(path)) => {
-            close_box(&mut state.frontend);
+            close_box(&mut state.frontend, &mut state.dialogs);
             state.frontend.updater.phase = Phase::Finished;
             log::info!(
                 "Switch updater: installed {} at {}",
@@ -862,7 +911,7 @@ pub(super) fn advance_downloading(
         }
         Ok(Err(error)) => {
             log::warn!("Switch updater: download failed: {error:#}");
-            close_box(&mut state.frontend);
+            close_box(&mut state.frontend, &mut state.dialogs);
             state.frontend.updater.phase = Phase::Finished;
             // Cancelling the progress box stops the transfer; that answer is
             // not an update failure and gets no notice.

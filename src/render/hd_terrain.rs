@@ -4,7 +4,7 @@
 //!
 //! VERA-only presentation extension, part of HD art (`[VERA] HdArt=`,
 //! `render::hd_switch`, off by default), experimental
-//! (`docs/zoom-one-pass.md`, phase 2). The tile atlas and the overlay atlas
+//! (`docs/en/zoom-one-pass.md`, phase 2). The tile atlas and the overlay atlas
 //! each keep an [`RgbaTwin`]: a copy of their page at twice the resolution in
 //! the same layout, each picture the pack's where it has one and the 1x one
 //! doubled where not, with the 1x picture's coverage. While the camera zooms
@@ -105,7 +105,7 @@ pub(crate) fn dump_rgba<'a>(
     );
 }
 
-/// VERA-only, experimental (`docs/zoom-one-pass.md`): an RGBA atlas page's
+/// VERA-only, experimental (`docs/en/zoom-one-pass.md`): an RGBA atlas page's
 /// HD twin, the tile atlas's or the overlay atlas's. Made the first frame it
 /// is asked for, from the 1x page (each picture doubled, nearest); then the
 /// pack readers (`render::hd_loader`, at most [`MAX_IN_FLIGHT`] at a time)
@@ -124,6 +124,8 @@ pub(crate) struct RgbaTwin {
     debug: [u8; 3],
     texture: Option<wgpu::Texture>,
     binding: Option<wgpu::BindGroup>,
+    /// Pictures whose art was put on `texture`, which `binding` then shows.
+    generation: u64,
     /// Pictures whose art was asked for, in `pictures` order.
     asked: usize,
     /// The pack readers while art is being read; a finished picture's key
@@ -154,6 +156,7 @@ impl RgbaTwin {
             debug,
             texture: None,
             binding: None,
+            generation: 0,
             asked: 0,
             loader: None,
             left_out: false,
@@ -196,6 +199,13 @@ impl RgbaTwin {
             size.map(|v| v * 2),
             &texels,
         );
+    }
+
+    /// A number that changes whenever the twin's texels change under its
+    /// binding: the pack's art lands on it a few pictures a frame
+    /// ([`Self::bind`]).
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// Put the twin's binding (`make` makes it from the twin's view) in
@@ -254,6 +264,7 @@ impl RgbaTwin {
                 if let Some(art) = loaded.rgba {
                     uploaded += art.len();
                     self.put_art(queue, texture, loaded.key as usize, &art);
+                    self.generation += 1;
                 }
             }
             if on && self.asked < self.pictures.len() {
@@ -262,6 +273,7 @@ impl RgbaTwin {
                         let (path, size) = self.art_path(index);
                         if let Some(art) = super::hd_loader::read_picture(&path, size) {
                             self.put_art(queue, texture, index, &art);
+                            self.generation += 1;
                         }
                     }
                     self.asked = self.pictures.len();

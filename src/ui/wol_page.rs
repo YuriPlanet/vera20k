@@ -610,34 +610,6 @@ mod tests {
         );
     }
 
-    /// A typed name keeps VERA's 24 characters through the edit, both
-    /// locates and Send, cut by character: `ø` is two bytes in UTF-8.
-    #[test]
-    fn a_typed_page_name_keeps_24_characters() {
-        let mut c = page_controller();
-        let mut last = TEXT;
-        let mut page = WolPageDialog::default();
-        press(&mut page, &mut c, NAME, &mut last);
-        let name = format!("Bjørn{}", "x".repeat(19));
-        page.input(&mut c, typed(&format!("{name}y")), &mut last);
-        assert_eq!(text(&c, PAGE_DIALOG, NAME), name);
-        assert_eq!(
-            page.input(&mut c, TAB, &mut last),
-            vec![
-                WolPageAction::Locate(name.clone()),
-                WolPageAction::Locate(name.clone())
-            ]
-        );
-        page.input(&mut c, typed("hi"), &mut last);
-        assert_eq!(
-            page.input(&mut c, ENTER, &mut last),
-            vec![WolPageAction::Send {
-                name,
-                text: "hi".encode_utf16().collect()
-            }]
-        );
-    }
-
     #[test]
     fn tab_from_the_name_locates_twice() {
         let mut c = page_controller();

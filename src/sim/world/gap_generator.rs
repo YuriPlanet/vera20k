@@ -5,12 +5,26 @@ use super::Simulation;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_art::update_building_anim_power;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::power_system::PowerStates;
+use crate::sim::powered_unit::powered_center_edge;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::sensor_lifecycle::update_ares_sensor_array;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::vision::FogState;
+use crate::sim::vision::RevealViewers;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
+use crate::sim::world::building_working_sound::building_working_sound_edge;
+use crate::sim::world::building_working_sound::update_building_working_sound;
+use crate::sim::world::shroud_refresh::fog_viewers;
 use crate::sim::{intern::InternedId, power_system, vision};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -116,127 +130,348 @@ impl LastOperational {
     }
 }
 
+/// The client maps a gap writes. Gap add `0x006FB170` and remove
+/// `0x006FB470` test PlayerPtr (`0x00A83D4C`) and write only the running
+/// client's Map (`0x0087F7E8`), so a computer house has none.
+fn gap_viewers(
+    session: &ScenarioSession,
+    fog: &FogState,
+    houses: &Houses,
+    reveal_viewers: &RevealViewers,
+) -> Vec<InternedId> {
+    fog_viewers(session, houses, reveal_viewers)
+        .iter()
+        .chain(fog.by_owner().keys())
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
 impl Simulation {
-    /// The client maps a gap writes. Gap add `0x006FB170` and remove
-    /// `0x006FB470` test PlayerPtr (`0x00A83D4C`) and write only the running
-    /// client's Map (`0x0087F7E8`), so a computer house has none.
-    fn gap_viewers(&self) -> Vec<InternedId> {
-        self.fog_viewers()
-            .iter()
-            .chain(self.fog.by_owner().keys())
-            .copied()
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect()
+    /// The live hostile gap on a computer house's map, which has no client
+    /// fog plane. Use the same operating state, centre and radius as a
+    /// player's map callback.
+    pub(crate) fn hostile_gap_for_viewer(
+        &self,
+        entity: &crate::sim::game_entity::GameEntity,
+        viewer: InternedId,
+        rules: &RuleSet,
+    ) -> Option<vision::GapGeneratorSource> {
+        hostile_gap_for_viewer(
+            &self.substrate.entities,
+            &self.interner,
+            &self.house_alliances,
+            &self.power_states,
+            self.map.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            entity,
+            viewer,
+            rules,
+        )
     }
+
     /// Shared4555D0 inputs represented by Building and House owners. Native
     /// The warp's HasPower latch and Tesla charger list retain separate owners.
     pub fn building_operational_state(&self, id: u64, rules: &RuleSet) -> Option<bool> {
-        let entity = self.substrate.entities.get(id)?;
-        if entity.category() != EntityCategory::Structure {
-            return None;
-        }
-        let object = self.interner.object_type(entity.type_ref(), rules)?;
-        let facts = power_system::OperationalFacts {
-            // `0x004555DA`: an offline building (independent latch) is not
-            // operational unless two retained Tesla chargers bypass it.
-            online: entity.building_online(),
-            tesla_chargers: entity.building.tesla_charge.chargers().len() as i32,
-            charger_bypass: {
-                let keep = rules.ares()
-                    && self
-                        .power_states
-                        .get(&entity.owner())
-                        .is_some_and(|state| state.keeps_online(&object.id));
-                if keep { 0 } else { 2 }
-            },
-            emp_remaining: entity.emp_remaining(),
-            health: entity.health.current(),
-            powered: object.powered,
-            power_drain: object.power_drain(),
-            powered_special: object.powered_special,
-            owner_outage: self.building_power_outage(id),
-            needs_engineer: object.needs_engineer,
-            has_engineer: entity.building.building_has_engineer.is_set(),
-            effective_mission: entity.mission.effective().raw(),
-        };
-        Some(power_system::is_operational_for_output(&facts, || {
-            self.power_states
-                .get(&entity.owner())
-                .is_some_and(|state| !state.has_full_power())
-        }))
+        building_operational_state(
+            &self.substrate.entities,
+            &self.interner,
+            &self.power_states,
+            self.session.binary_frame(),
+            id,
+            rules,
+        )
     }
+}
 
-    pub(crate) fn building_power_outage(&self, id: u64) -> bool {
-        self.substrate
-            .entities
-            .get(id)
-            .and_then(|entity| self.power_states.get(&entity.owner()))
-            .is_some_and(|state| {
-                state.blackout_remaining(self.session.binary_frame()) > 0
-                    || state.has_drained_power_source()
-            })
+#[allow(
+    clippy::too_many_arguments,
+    reason = "narrow owner inputs so object-pass callers do not pass the full Simulation"
+)]
+pub(crate) fn hostile_gap_for_viewer(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    house_alliances: &HouseAlliances,
+    power_states: &PowerStates,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    entity: &crate::sim::game_entity::GameEntity,
+    viewer: InternedId,
+    rules: &RuleSet,
+) -> Option<vision::GapGeneratorSource> {
+    let ty = interner.object_type(entity.type_ref(), rules)?;
+    if !ty.gap_generator
+        || house_alliances.is_allied(interner, entity.owner(), viewer)
+        || building_operational_state(
+            entities,
+            interner,
+            power_states,
+            binary_frame,
+            entity.stable_id(),
+            rules,
+        ) != Some(true)
+    {
+        return None;
     }
+    Some(building_gap_source(
+        entity,
+        ty.gap_radius_in_cells,
+        resolved_terrain,
+    ))
+}
 
-    /// The gap add `0x006FB170`'s inputs: the operational recheck (vt+0x350,
-    /// `0x004555D0`) and the type's signed radius (`+0xCD2`) it caches in `+0x26C`.
-    pub(super) fn gap_operational_state(&self, id: u64, rules: &RuleSet) -> Option<(bool, i32)> {
-        let entity = self.substrate.entities.get(id)?;
-        if !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo() {
-            return None;
-        }
-        let object = self.interner.object_type(entity.type_ref(), rules)?;
-        object
-            .gap_generator
-            .then(|| {
-                (
-                    self.building_operational_state(id, rules),
-                    object.gap_radius_in_cells,
-                )
-            })
-            .and_then(|(state, radius)| state.map(|state| (state, radius)))
+/// Shared4555D0 inputs represented by Building and House owners. Native
+/// The warp's HasPower latch and Tesla charger list retain separate owners.
+pub fn building_operational_state(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<bool> {
+    building_operational_state_for_mission(
+        entities,
+        interner,
+        power_states,
+        binary_frame,
+        id,
+        rules,
+        None,
+    )
+}
+
+/// [`building_operational_state`] with an overriding effective mission.
+/// NPATCH (#2972) asks it with a non-Construction mission so a player-built
+/// sensor array stamps at its opening.
+pub(crate) fn building_operational_state_ignoring_construction(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<bool> {
+    building_operational_state_for_mission(
+        entities,
+        interner,
+        power_states,
+        binary_frame,
+        id,
+        rules,
+        Some(0),
+    )
+}
+
+fn building_operational_state_for_mission(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+    mission: Option<i32>,
+) -> Option<bool> {
+    let entity = entities.get(id)?;
+    if entity.category() != EntityCategory::Structure {
+        return None;
     }
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    let facts = power_system::OperationalFacts {
+        // `0x004555DA`: an offline building (independent latch) is not
+        // operational unless two retained Tesla chargers bypass it.
+        online: entity.building_online(),
+        tesla_chargers: entity.building.tesla_charge.chargers().len() as i32,
+        charger_bypass: {
+            let keep = rules.ares()
+                && power_states
+                    .get(&entity.owner())
+                    .is_some_and(|state| state.keeps_online(&object.id));
+            if keep { 0 } else { 2 }
+        },
+        emp_remaining: entity.emp_remaining(),
+        health: entity.health.current(),
+        powered: object.powered,
+        power_drain: object.power_drain(),
+        powered_special: object.powered_special,
+        owner_outage: building_power_outage(entities, power_states, binary_frame, id),
+        needs_engineer: object.needs_engineer,
+        has_engineer: entity.building.building_has_engineer.is_set(),
+        effective_mission: mission.unwrap_or_else(|| entity.mission.effective().raw()),
+    };
+    Some(power_system::is_operational_for_output(&facts, || {
+        power_states
+            .get(&entity.owner())
+            .is_some_and(|state| !state.has_full_power())
+    }))
+}
 
-    ///43FB20 visits all Buildings, not just gap generators. The4549B0 dispatcher
-    /// publishes gap changes before slot power changes, then43FBEF stores6C8.
-    pub(crate) fn visit_building_operational(
+pub(crate) fn building_power_outage(
+    entities: &EntityStore,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    id: u64,
+) -> bool {
+    entities
+        .get(id)
+        .and_then(|entity| power_states.get(&entity.owner()))
+        .is_some_and(|state| {
+            state.blackout_remaining(binary_frame) > 0 || state.has_drained_power_source()
+        })
+}
+
+/// The gap add `0x006FB170`'s inputs: the operational recheck (vt+0x350,
+/// `0x004555D0`) and the type's signed radius (`+0xCD2`) it caches in `+0x26C`.
+pub(super) fn gap_operational_state(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<(bool, i32)> {
+    let entity = entities.get(id)?;
+    if !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo() {
+        return None;
+    }
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    object
+        .gap_generator
+        .then(|| {
+            (
+                building_operational_state(
+                    entities,
+                    interner,
+                    power_states,
+                    binary_frame,
+                    id,
+                    rules,
+                ),
+                object.gap_radius_in_cells,
+            )
+        })
+        .and_then(|(state, radius)| state.map(|state| (state, radius)))
+}
+
+/// `0x0043FBEF`: Building43FB20 stores the sample an edge of
+/// [`visit_building_operational`] answered in `+0x6C8`
+/// ([`LastOperational`]) after the dispatcher returns, independently of the
+/// dispatcher's fresh vt350 read. Action36 also calls4549B0 but does not
+/// store6C8.
+pub(super) fn store_last_operational(entities: &mut EntityStore, id: u64, operational: bool) {
+    if let Some(entity) = entities.get_mut(id) {
+        entity.building.building_last_operational.operational = operational;
+    }
+}
+
+///43FB20 visits all Buildings, not just gap generators. On an operational
+/// edge it plays the working sound and answers the new sample; its caller
+/// then runs the4549B0 dispatcher ([`Simulation::dispatch_building_operational`]),
+/// which publishes gap changes before slot power changes, and then43FBEF
+/// stores6C8 ([`store_last_operational`]). No edge answers `None`.
+#[must_use = "an edge owes dispatch_building_operational, then store_last_operational"]
+pub(crate) fn visit_building_operational(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    map: &WorldMap,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
+    id: u64,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) -> Option<bool> {
+    if entities
+        .get(id)
+        .is_none_or(|entity| !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo())
+    {
+        return None;
+    }
+    let operational = building_operational_state(
+        entities,
+        interner,
+        power_states,
+        session.binary_frame(),
+        id,
+        rules,
+    )?;
+    if entities
+        .get(id)
+        .unwrap()
+        .building
+        .building_last_operational
+        .is_operational()
+        == operational
+    {
+        update_building_working_sound(
+            entities,
+            interner,
+            session,
+            fog,
+            alliances,
+            sounds,
+            houses,
+            map.resolved_terrain.as_ref(),
+            super_weapons,
+            id,
+            rules,
+            frame_effects,
+        );
+        return None;
+    }
+    // `0x0043FB6D..0x0043FBE3`: the working sound precedes the dispatcher.
+    building_working_sound_edge(
+        entities,
+        interner,
+        session,
+        fog,
+        alliances,
+        sounds,
+        houses,
+        map.resolved_terrain.as_ref(),
+        super_weapons,
+        id,
+        operational,
+        rules,
+        frame_effects,
+    );
+    Some(operational)
+}
+
+impl Simulation {
+    /// For a test: [`visit_building_operational`] and, on an edge, the
+    /// dispatcher and the `0x0043FBEF` store, as its Logic caller
+    /// (`object_ai_visit_one_with_effects`) runs them.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn visit_building_operational_for_test(
         &mut self,
         id: u64,
         rules: &RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .is_none_or(|entity| !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo())
-        {
-            return;
-        }
-        let Some(operational) = self.building_operational_state(id, rules) else {
-            return;
-        };
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .building
-            .building_last_operational
-            .is_operational()
-            == operational
-        {
-            self.update_building_working_sound(id, rules, frame_effects);
-            return;
-        }
-        // `0x0043FB6D..0x0043FBE3`: the working sound precedes the dispatcher.
-        self.building_working_sound_edge(id, operational, rules, frame_effects);
-        self.dispatch_building_operational(id, rules, registry, frame_effects);
-        //43FBEF stores the caller's sample, independently of the dispatcher's
-        //fresh vt350 read. Action36 also calls4549B0 but does not store6C8.
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.building.building_last_operational.operational = operational;
+        if let Some(operational) = visit_building_operational(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.sound_events,
+            &self.houses,
+            &self.map,
+            &self.power_states,
+            &self.super_weapons,
+            id,
+            rules,
+            frame_effects,
+        ) {
+            self.dispatch_building_operational(id, rules, registry, frame_effects);
+            store_last_operational(&mut self.substrate.entities, id, operational);
         }
     }
 
@@ -249,16 +484,61 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        let Some(operational) = self.building_operational_state(id, rules) else {
+        let Some(operational) = building_operational_state(
+            &self.substrate.entities,
+            &self.interner,
+            &self.power_states,
+            self.session.binary_frame(),
+            id,
+            rules,
+        ) else {
             return;
         };
         // The dispatcher opens with its `PowersUnit=` arms
         // (`sim::powered_unit`).
-        self.powered_center_edge(id, operational, rules, frame_effects);
+        powered_center_edge(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &mut self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            operational,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
         // Ares hook4549F8 (10016E30) updates a sensor array on the on edge
         // right after that arm.
         if rules.ares() && operational {
-            self.update_ares_sensor_array(id, rules, registry);
+            update_ares_sensor_array(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                &self.power_states,
+                id,
+                rules,
+                registry,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         // The `0x004549B0` off edge frees a Psychic Tower's captives
         // (`0x00454B3D`) before its gap and power slots.
@@ -271,13 +551,34 @@ impl Simulation {
             self.free_all_captures(id, rules, registry, frame_effects);
             // Ares hook454B5F (10016E30) on the off edge.
             if rules.ares() {
-                self.update_ares_sensor_array(id, rules, registry);
+                update_ares_sensor_array(
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &mut self.lifecycle_outputs,
+                    &self.houses,
+                    &self.power_states,
+                    id,
+                    rules,
+                    registry,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
             }
         }
-        if let Some((_, radius)) = self.gap_operational_state(id, rules) {
+        if let Some((_, radius)) = gap_operational_state(
+            &self.substrate.entities,
+            &self.interner,
+            &self.power_states,
+            self.session.binary_frame(),
+            id,
+            rules,
+        ) {
             // `0x00454B91..0x00454BEB`: the off edge's removal (`+0x269` set)
             // also drops a super-charge.
-            let deciding_client = self.gap_supercharge_deciding_client();
+            let deciding_client = gap_supercharge_deciding_client(&self.session);
             let deposited = self.substrate.entities.get(id).is_some_and(|entity| {
                 let viewers = &entity.building.gap_generator.viewers;
                 match deciding_client {
@@ -285,7 +586,7 @@ impl Simulation {
                     None => viewers.values().any(|deposit| deposit.active),
                 }
             });
-            let viewers = self.gap_viewers();
+            let viewers = gap_viewers(&self.session, &self.fog, &self.houses, &self.reveal_viewers);
             for viewer in viewers {
                 Self::set_building_gap_for_viewer(
                     &self.interner,
@@ -293,7 +594,7 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.substrate,
                     &self.houses,
-                    &self.resolved_terrain,
+                    &self.map.resolved_terrain,
                     id,
                     viewer,
                     operational,
@@ -301,83 +602,130 @@ impl Simulation {
                 );
             }
             if !operational && deposited {
-                self.drop_gap_supercharge(id, radius);
+                drop_gap_supercharge(
+                    &mut self.substrate.entities,
+                    &self.session,
+                    &self.fog,
+                    &self.houses,
+                    &self.reveal_viewers,
+                    &mut self.power_states,
+                    id,
+                    radius,
+                );
             }
         }
-        self.update_building_anim_power(id, operational, rules);
+        update_building_anim_power(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.building_upgrade_art_names,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+            &mut self.dirty_cells,
+            &self.power_states,
+            &mut self.alpha_shapes,
+            id,
+            operational,
+            rules,
+        );
     }
+}
 
-    /// Whose `+0x269` gates the off edge's removal and super-charge reset
-    /// (`0x00454B9B`): native reads the running client's own copy, written by
-    /// gap add `0x006FB170` (`0x006FB1CD`) and remove `0x006FB470`
-    /// (`0x006FB4BB`). Their PlayerPtr (`0x00A83D4C`) test passes on every
-    /// client in play, so the copies differ only through the reveal and
-    /// alliance brackets below. In a single-client game the running client is
-    /// the current House, so its viewer's deposit decides. `None` asks
-    /// whether any viewer holds a deposit.
-    ///
-    /// Residual: `None` for a network game, where the current House is
-    /// client-local (absent from the peer hash) and must not decide the
-    /// shared super-charge and its 9000 drain, and for a session without a
-    /// current House (headless, a bare fixture). Native multiplayer desyncs
-    /// whenever the clients' copies disagree, so it gives no single answer;
-    /// `any` is VERA's deterministic stand-in. The copies diverge in two ways
-    /// (case 1 runs in `gap_supercharge_tests` for the skirmish answer):
-    /// 1. Trigger: Make_Ally under `[AudioVisual] AllyReveal=yes` (retail) while
-    ///    the generator is operational. The remove bracket (`0x004F9B9A`,
-    ///    before the ally bit) takes the gap arm on the new ally's client and
-    ///    the re-add bracket (`0x004F9F4F`) takes the allied-Building arm, so
-    ///    that client keeps 0 until a later add on it: the generator's next on
-    ///    edge, the Mission_Unload toggle's re-add (`0x0044E29D..0x0044E36B`),
-    ///    a Make_Enemy re-add bracket (`0x004FA1E3`) or an owner change's
-    ///    remove/re-add (`0x00448260`).
-    /// 2. Trigger: a one-client map transition (Reveal or Reset_Shroud for
-    ///    PlayerPtr: SpySat gain or loss, a reveal crate, a trigger) after the
-    ///    generator stops being operational and before its Update edge; the
-    ///    re-add rechecks the lost operational state and leaves 0.
-    ///
-    /// Effect in a network game: a client holding 0 keeps the charge and the
-    /// extra drain where VERA drops both; downstream, the kept drain can hold
-    /// the owner in low power on that client. Frequency: rare. Case 1 needs
-    /// an alliance with a charged generator's owner followed by its power
-    /// loss with none of those re-adds in between (an owner toggling the
-    /// charge already re-adds); case 2 needs a same-frame coincidence.
-    fn gap_supercharge_deciding_client(&self) -> Option<InternedId> {
-        if self.session.execution_topology().is_lockstep() {
-            return None;
-        }
-        self.session.current_house()
+/// Whose `+0x269` gates the off edge's removal and super-charge reset
+/// (`0x00454B9B`): native reads the running client's own copy, written by
+/// gap add `0x006FB170` (`0x006FB1CD`) and remove `0x006FB470`
+/// (`0x006FB4BB`). Their PlayerPtr (`0x00A83D4C`) test passes on every
+/// client in play, so the copies differ only through the reveal and
+/// alliance brackets below. In a single-client game the running client is
+/// the current House, so its viewer's deposit decides. `None` asks
+/// whether any viewer holds a deposit.
+///
+/// Residual: `None` for a network game, where the current House is
+/// client-local (absent from the peer hash) and must not decide the
+/// shared super-charge and its 9000 drain, and for a session without a
+/// current House (headless, a bare fixture). Native multiplayer desyncs
+/// whenever the clients' copies disagree, so it gives no single answer;
+/// `any` is VERA's deterministic stand-in. The copies diverge in two ways
+/// (case 1 runs in `gap_supercharge_tests` for the skirmish answer):
+/// 1. Trigger: Make_Ally under `[AudioVisual] AllyReveal=yes` (retail) while
+///    the generator is operational. The remove bracket (`0x004F9B9A`,
+///    before the ally bit) takes the gap arm on the new ally's client and
+///    the re-add bracket (`0x004F9F4F`) takes the allied-Building arm, so
+///    that client keeps 0 until a later add on it: the generator's next on
+///    edge, the Mission_Unload toggle's re-add (`0x0044E29D..0x0044E36B`),
+///    a Make_Enemy re-add bracket (`0x004FA1E3`) or an owner change's
+///    remove/re-add (`0x00448260`).
+/// 2. Trigger: a one-client map transition (Reveal or Reset_Shroud for
+///    PlayerPtr: SpySat gain or loss, a reveal crate, a trigger) after the
+///    generator stops being operational and before its Update edge; the
+///    re-add rechecks the lost operational state and leaves 0.
+///
+/// Effect in a network game: a client holding 0 keeps the charge and the
+/// extra drain where VERA drops both; downstream, the kept drain can hold
+/// the owner in low power on that client. Frequency: rare. Case 1 needs
+/// an alliance with a charged generator's owner followed by its power
+/// loss with none of those re-adds in between (an owner toggling the
+/// charge already re-adds); case 2 needs a same-frame coincidence.
+fn gap_supercharge_deciding_client(session: &ScenarioSession) -> Option<InternedId> {
+    if session.execution_topology().is_lockstep() {
+        return None;
     }
+    session.current_house()
+}
 
-    /// The off edge's super-charge reset (`0x00454BAF..0x00454BEB`): clear
-    /// `+0x268`/`+0x669`, dirty House+5778 and restore `+0x26C` to
-    /// `GapRadiusInCells=` (`Type+0xCD2`). Its closing add (vt+0x414,
-    /// `0x006FB170`) rechecks the operational state the edge just lost, so it
-    /// deposits nothing. It runs only inside the removal that
-    /// [`Self::gap_supercharge_deciding_client`]'s deposit admits.
-    fn drop_gap_supercharge(&mut self, id: u64, radius: i32) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if !entity.building.gap_generator.supercharged {
-            return;
-        }
-        let owner = entity.owner();
-        let viewers = self.gap_viewers();
-        let entity = self.substrate.entities.get_mut(id).unwrap();
-        entity.building.gap_generator.supercharged = false;
-        for viewer in viewers {
-            entity
-                .building
-                .gap_generator
-                .viewers
-                .entry(viewer)
-                .or_default()
-                .radius = radius;
-        }
-        Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, false);
+/// The off edge's super-charge reset (`0x00454BAF..0x00454BEB`): clear
+/// `+0x268`/`+0x669`, dirty House+5778 and restore `+0x26C` to
+/// `GapRadiusInCells=` (`Type+0xCD2`). Its closing add (vt+0x414,
+/// `0x006FB170`) rechecks the operational state the edge just lost, so it
+/// deposits nothing. It runs only inside the removal that
+/// [`gap_supercharge_deciding_client`]'s deposit admits.
+fn drop_gap_supercharge(
+    entities: &mut EntityStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    houses: &Houses,
+    reveal_viewers: &RevealViewers,
+    power_states: &mut PowerStates,
+    id: u64,
+    radius: i32,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if !entity.building.gap_generator.supercharged {
+        return;
     }
+    let owner = entity.owner();
+    let viewers = gap_viewers(session, fog, houses, reveal_viewers);
+    let entity = entities.get_mut(id).unwrap();
+    entity.building.gap_generator.supercharged = false;
+    for viewer in viewers {
+        entity
+            .building
+            .gap_generator
+            .viewers
+            .entry(viewer)
+            .or_default()
+            .radius = radius;
+    }
+    crate::sim::world::Simulation::invalidate_house_power(houses, &mut *power_states, owner, false);
+}
 
+impl Simulation {
     /// Building What_Action's gap rung (`BuildingClass::What_Action @
     /// 0x00447210`, `0x00447286..0x004472E7`) once Techno What_Action
     /// answered the self action for the current player's lone selected
@@ -390,105 +738,159 @@ impl Simulation {
     /// (`Type+0xEEC`, signed `JLE`); otherwise it answers 0 (`0x004473B9`).
     /// The self click then queues Mission Unload
     /// (`BuildingClass::ClickedAction @ 0x00443410`, `0x004434FF..0x00443514`),
-    /// which runs [`Self::toggle_gap_supercharge`].
+    /// which runs [`toggle_gap_supercharge`].
     pub fn gap_generator_self_action(&self, id: u64, rules: &RuleSet) -> Option<bool> {
-        let entity = self.substrate.entities.get(id)?;
-        if entity.category() != EntityCategory::Structure {
-            return None;
-        }
-        let object = self.interner.object_type(entity.type_ref(), rules)?;
-        if !object.gap_generator {
-            return None;
-        }
-        if entity.building.gap_generator.supercharged {
-            return Some(true);
-        }
-        let (output, drain) = self
-            .power_states
-            .get(&entity.owner())
-            .map_or((0, 0), power_system::PowerState::effective_totals);
-        Some(output.wrapping_sub(drain) > object.extra_power.drain())
+        gap_generator_self_action(
+            &self.substrate.entities,
+            &self.interner,
+            &self.power_states,
+            id,
+            rules,
+        )
     }
+}
 
-    /// Mission_Unload's gap arm (`BuildingClass::Mission_Unload @ 0x0044D880`,
-    /// `0x0044E29D..0x0044E36B`) for a `GapGenerator=` type with a nonzero
-    /// `SuperGapRadiusInCells=` (`Type+0xCD1`, `Type+0xCD3`). On every client
-    /// it removes the gap (vt+0x418, `0x006FB470`), then:
-    /// - uncharged and operational (vt+0x350, `0x004555D0`): caches the
-    ///   super radius in `+0x26C`, re-adds the gap (vt+0x414, `0x006FB170`)
-    ///   and sets `+0x268`/`+0x669`;
-    /// - uncharged and not operational: restores `GapRadiusInCells=` to
-    ///   `+0x26C` and its add deposits nothing; no flag or House write;
-    /// - charged: clears `+0x268`/`+0x669`, restores `GapRadiusInCells=` and
-    ///   re-adds the gap.
-    ///
-    /// A charge or discharge dirties House+5778 (`0x0044E365`), so the next
-    /// House update reassesses power with GetPowerDrain's extra drain.
-    pub(crate) fn toggle_gap_supercharge(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        if !object.gap_generator || object.super_gap_radius_in_cells == 0 {
-            return;
-        }
-        let owner = entity.owner();
-        let charged = entity.building.gap_generator.supercharged;
-        let normal = object.gap_radius_in_cells;
-        let super_radius = object.super_gap_radius_in_cells;
-        let operational = self.building_operational_state(id, rules) == Some(true);
-        let charge = !charged && operational;
-        let radius = if charge { super_radius } else { normal };
-        for viewer in self.gap_viewers() {
-            Self::set_building_gap_for_viewer(
-                &self.interner,
-                &mut self.fog,
-                &self.house_alliances,
-                &mut self.substrate,
-                &self.houses,
-                &self.resolved_terrain,
+/// Building What_Action's gap rung (`BuildingClass::What_Action @
+/// 0x00447210`, `0x00447286..0x004472E7`) once Techno What_Action
+/// answered the self action for the current player's lone selected
+/// object: `None` for a non-`GapGenerator=` type (`Type+0xCD1`), which
+/// takes the other self rungs. A gap generator owned by the current
+/// player (`0x004472A0`) keeps the self action while super-charged
+/// (`+0x268`), or while its House's retained output less drain (IHouse
+/// Power_Output vt+0x20 `0x004F6A00` minus Power_Drain vt+0x24
+/// `0x004F6A10`, a wrapping SUB) exceeds the type's extra drain
+/// (`Type+0xEEC`, signed `JLE`); otherwise it answers 0 (`0x004473B9`).
+/// The self click then queues Mission Unload
+/// (`BuildingClass::ClickedAction @ 0x00443410`, `0x004434FF..0x00443514`),
+/// which runs [`toggle_gap_supercharge`].
+pub fn gap_generator_self_action(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    power_states: &PowerStates,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<bool> {
+    let entity = entities.get(id)?;
+    if entity.category() != EntityCategory::Structure {
+        return None;
+    }
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    if !object.gap_generator {
+        return None;
+    }
+    if entity.building.gap_generator.supercharged {
+        return Some(true);
+    }
+    let (output, drain) = power_states
+        .get(&entity.owner())
+        .map_or((0, 0), power_system::PowerState::effective_totals);
+    Some(output.wrapping_sub(drain) > object.extra_power.drain())
+}
+
+/// Mission_Unload's gap arm (`BuildingClass::Mission_Unload @ 0x0044D880`,
+/// `0x0044E29D..0x0044E36B`) for a `GapGenerator=` type with a nonzero
+/// `SuperGapRadiusInCells=` (`Type+0xCD1`, `Type+0xCD3`). On every client
+/// it removes the gap (vt+0x418, `0x006FB470`), then:
+/// - uncharged and operational (vt+0x350, `0x004555D0`): caches the
+///   super radius in `+0x26C`, re-adds the gap (vt+0x414, `0x006FB170`)
+///   and sets `+0x268`/`+0x669`;
+/// - uncharged and not operational: restores `GapRadiusInCells=` to
+///   `+0x26C` and its add deposits nothing; no flag or House write;
+/// - charged: clears `+0x268`/`+0x669`, restores `GapRadiusInCells=` and
+///   re-adds the gap.
+///
+/// A charge or discharge dirties House+5778 (`0x0044E365`), so the next
+/// House update reassesses power with GetPowerDrain's extra drain.
+pub(crate) fn toggle_gap_supercharge(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    reveal_viewers: &RevealViewers,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    power_states: &mut PowerStates,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    if !object.gap_generator || object.super_gap_radius_in_cells == 0 {
+        return;
+    }
+    let owner = entity.owner();
+    let charged = entity.building.gap_generator.supercharged;
+    let normal = object.gap_radius_in_cells;
+    let super_radius = object.super_gap_radius_in_cells;
+    let operational = building_operational_state(
+        &substrate.entities,
+        interner,
+        &*power_states,
+        session.binary_frame(),
+        id,
+        rules,
+    ) == Some(true);
+    let charge = !charged && operational;
+    let radius = if charge { super_radius } else { normal };
+    for viewer in gap_viewers(session, &*fog, houses, reveal_viewers) {
+        crate::sim::world::Simulation::set_building_gap_for_viewer(
+            interner,
+            &mut *fog,
+            alliances,
+            &mut *substrate,
+            houses,
+            resolved_terrain,
+            id,
+            viewer,
+            false,
+            radius,
+        );
+        let entity = substrate.entities.get_mut(id).unwrap();
+        entity
+            .building
+            .gap_generator
+            .viewers
+            .entry(viewer)
+            .or_default()
+            .radius = radius;
+        if operational {
+            crate::sim::world::Simulation::set_building_gap_for_viewer(
+                interner,
+                &mut *fog,
+                alliances,
+                &mut *substrate,
+                houses,
+                resolved_terrain,
                 id,
                 viewer,
-                false,
+                true,
                 radius,
             );
-            let entity = self.substrate.entities.get_mut(id).unwrap();
-            entity
-                .building
-                .gap_generator
-                .viewers
-                .entry(viewer)
-                .or_default()
-                .radius = radius;
-            if operational {
-                Self::set_building_gap_for_viewer(
-                    &self.interner,
-                    &mut self.fog,
-                    &self.house_alliances,
-                    &mut self.substrate,
-                    &self.houses,
-                    &self.resolved_terrain,
-                    id,
-                    viewer,
-                    true,
-                    radius,
-                );
-            }
-        }
-        if charged || charge {
-            self.substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .building
-                .gap_generator
-                .supercharged = charge;
-            Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, false);
         }
     }
+    if charged || charge {
+        substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .building
+            .gap_generator
+            .supercharged = charge;
+        crate::sim::world::Simulation::invalidate_house_power(
+            houses,
+            &mut *power_states,
+            owner,
+            false,
+        );
+    }
+}
 
+impl Simulation {
     /// One viewer's gap add `0x006FB170` or removal `0x006FB470` (latch `+0x269`,
     /// radius `+0x26C`) around the cell of the building's Location.
     fn set_building_gap_for_viewer(
@@ -584,87 +986,149 @@ impl Simulation {
             );
         }
     }
+}
 
-    /// Building448260 removes before owner transfer and rechecks4555D0 after
-    /// it, independently of6C8. Production ownership supplies the RuleSet.
-    pub(super) fn reapply_building_gap_after_owner_change(&mut self, id: u64, rules: &RuleSet) {
-        let Some((operational, radius)) = self.gap_operational_state(id, rules) else {
-            return;
-        };
-        let viewers = self.gap_viewers();
-        for viewer in viewers {
-            Self::set_building_gap_for_viewer(
-                &self.interner,
-                &mut self.fog,
-                &self.house_alliances,
-                &mut self.substrate,
-                &self.houses,
-                &self.resolved_terrain,
-                id,
-                viewer,
-                operational,
-                radius,
-            );
-        }
-    }
-
-    /// Map4ADEE0/4ADCD0's virtual418/414 calls, on one logical player's map.
-    /// Removal6FB470 reads269 without an operational gate; admission6FB170
-    /// rechecks4555D0. Both reuse the ordinary gap event owner and leave the
-    /// Building43FB20 sample6C8 alone.
-    pub(super) fn refresh_map_callback_gap(
-        &mut self,
-        id: u64,
-        viewer: InternedId,
-        admit: bool,
-        rules: &RuleSet,
-    ) {
-        let Some(radius) = self.map_callback_gap_radius(id, rules) else {
-            return;
-        };
-        if admit && self.building_operational_state(id, rules) != Some(true) {
-            return;
-        }
-        Self::set_building_gap_for_viewer(
-            &self.interner,
-            &mut self.fog,
-            &self.house_alliances,
-            &mut self.substrate,
-            &self.houses,
-            &self.resolved_terrain,
+/// Building448260 removes before owner transfer and rechecks4555D0 after
+/// it, independently of6C8. Production ownership supplies the RuleSet.
+pub(super) fn reapply_building_gap_after_owner_change(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    reveal_viewers: &RevealViewers,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some((operational, radius)) = gap_operational_state(
+        &substrate.entities,
+        interner,
+        power_states,
+        session.binary_frame(),
+        id,
+        rules,
+    ) else {
+        return;
+    };
+    let viewers = gap_viewers(session, &*fog, houses, reveal_viewers);
+    for viewer in viewers {
+        crate::sim::world::Simulation::set_building_gap_for_viewer(
+            interner,
+            &mut *fog,
+            alliances,
+            &mut *substrate,
+            houses,
+            resolved_terrain,
             id,
             viewer,
-            admit,
+            operational,
             radius,
         );
     }
+}
 
-    /// [`Self::refresh_map_callback_gap`] for each of `viewers` in order. A
-    /// callback for an object that is no gap generator changes nothing, so
-    /// one read settles the whole run; a gap generator takes each callback
-    /// with its own reread, as before.
-    pub(super) fn refresh_map_callback_gaps(
-        &mut self,
-        id: u64,
-        viewers: &[InternedId],
-        admit: bool,
-        rules: &RuleSet,
-    ) {
-        if viewers.is_empty() || self.map_callback_gap_radius(id, rules).is_none() {
-            return;
-        }
-        for &viewer in viewers {
-            self.refresh_map_callback_gap(id, viewer, admit, rules);
-        }
+/// Map4ADEE0/4ADCD0's virtual418/414 calls, on one logical player's map.
+/// Removal6FB470 reads269 without an operational gate; admission6FB170
+/// rechecks4555D0. Both reuse the ordinary gap event owner and leave the
+/// Building43FB20 sample6C8 alone.
+pub(super) fn refresh_map_callback_gap(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    id: u64,
+    viewer: InternedId,
+    admit: bool,
+    rules: &RuleSet,
+) {
+    let Some(radius) = map_callback_gap_radius(&substrate.entities, interner, id, rules) else {
+        return;
+    };
+    if admit
+        && building_operational_state(
+            &substrate.entities,
+            interner,
+            power_states,
+            binary_frame,
+            id,
+            rules,
+        ) != Some(true)
+    {
+        return;
     }
+    crate::sim::world::Simulation::set_building_gap_for_viewer(
+        interner,
+        &mut *fog,
+        alliances,
+        &mut *substrate,
+        houses,
+        resolved_terrain,
+        id,
+        viewer,
+        admit,
+        radius,
+    );
+}
 
-    /// The gap radius the map callbacks act on: `None` unless the object
-    /// exists and its type is a `GapGenerator=`.
-    fn map_callback_gap_radius(&self, id: u64, rules: &RuleSet) -> Option<i32> {
-        let entity = self.substrate.entities.get(id)?;
-        let object = self.interner.object_type(entity.type_ref(), rules)?;
-        object.gap_generator.then(|| object.gap_radius_in_cells)
+/// [`refresh_map_callback_gap`] for each of `viewers` in order. A
+/// callback for an object that is no gap generator changes nothing, so
+/// one read settles the whole run; a gap generator takes each callback
+/// with its own reread, as before.
+pub(super) fn refresh_map_callback_gaps(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    id: u64,
+    viewers: &[InternedId],
+    admit: bool,
+    rules: &RuleSet,
+) {
+    if viewers.is_empty()
+        || map_callback_gap_radius(&substrate.entities, interner, id, rules).is_none()
+    {
+        return;
     }
+    for &viewer in viewers {
+        refresh_map_callback_gap(
+            substrate,
+            interner,
+            fog,
+            alliances,
+            houses,
+            resolved_terrain,
+            power_states,
+            binary_frame,
+            id,
+            viewer,
+            admit,
+            rules,
+        );
+    }
+}
+
+/// The gap radius the map callbacks act on: `None` unless the object
+/// exists and its type is a `GapGenerator=`.
+fn map_callback_gap_radius(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<i32> {
+    let entity = entities.get(id)?;
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    object.gap_generator.then(|| object.gap_radius_in_cells)
 }
 
 /// The gap source of `entity` with `radius`: CreateGap and DestroyGap

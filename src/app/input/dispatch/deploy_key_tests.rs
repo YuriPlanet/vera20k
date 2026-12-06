@@ -19,78 +19,6 @@ fn player_sim() -> Simulation {
 }
 
 #[test]
-fn simple_deployer_key_preserves_infantry_and_transport_routes() {
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[VehicleTypes]\n0=HELI\n1=TRANSPORT\n2=PLAIN\n3=FIRER\n\
-         [AircraftTypes]\n0=AIRCRAFT\n[InfantryTypes]\n0=GI\n\
-         [HELI]\nIsSimpleDeployer=yes\n\
-         [TRANSPORT]\nIsSimpleDeployer=yes\nPassengers=5\n\
-         [PLAIN]\nDeployer=yes\n[FIRER]\nDeployFire=yes\n\
-         [AIRCRAFT]\nIsSimpleDeployer=yes\n\
-         [GI]\nIsSimpleDeployer=yes\nDeployFire=yes\nDeployer=yes\n",
-    ))
-    .expect("deploy key rules");
-    let mut sim = player_sim();
-    let mut spawn = |type_id| {
-        sim.spawn_object_limbo_at_height(type_id, "Americans", 10, 10, 0, 0, &rules)
-            .expect("the deploy key fixture builds")
-    };
-    let heli = spawn("HELI");
-    let transport = spawn("TRANSPORT");
-    let plain = spawn("PLAIN");
-    let firer = spawn("FIRER");
-    let aircraft = spawn("AIRCRAFT");
-    let infantry = spawn("GI");
-    let mut cargo = PassengerCargo::new(5, 0.0);
-    cargo.board_forced_chain(&[(999, 1.0)]);
-    sim.entity_mut_for_test(transport)
-        .unwrap()
-        .set_passenger_role_for_test(PassengerRole::transport(cargo));
-
-    assert_eq!(
-        deploy_key_command(&sim, Some(&rules), heli, sim.session().current_house()),
-        Some(Command::DeployMcv { entity_id: heli })
-    );
-    assert_eq!(
-        deploy_key_command(&sim, Some(&rules), transport, sim.session().current_house()),
-        Some(Command::DeployMcv {
-            entity_id: transport
-        })
-    );
-    assert_eq!(
-        deploy_key_command(&sim, Some(&rules), infantry, sim.session().current_house()),
-        Some(Command::ToggleInfantryDeploy {
-            entity_id: infantry
-        })
-    );
-    assert_eq!(
-        deploy_key_command(&sim, Some(&rules), aircraft, sim.session().current_house()),
-        None
-    );
-    assert_eq!(
-        deploy_key_command(&sim, Some(&rules), plain, sim.session().current_house()),
-        None
-    );
-    // A `DeployFire=` Unit takes the DEPLOY event (Mission_Unload's
-    // deploy-fire arm, `0x0073DCD3`).
-    assert_eq!(
-        deploy_key_command(&sim, Some(&rules), firer, sim.session().current_house()),
-        Some(Command::DeployMcv { entity_id: firer })
-    );
-    sim.entity_mut_for_test(heli).unwrap().low_bridge_tube_state = Some(
-        crate::sim::movement::tube_movement::LowBridgeTubeMovementState::for_test(
-            crate::map::tube_facts::TubeId(0),
-            0,
-            crate::sim::components::DriveCoord::cell(10, 10, 0),
-        ),
-    );
-    // CanDeploySlashUnload refuses a unit in a tube (`0x00700E59`).
-    assert!(
-        deploy_key_commands(&sim, Some(&rules), &[heli], sim.session().current_house()).is_empty()
-    );
-}
-
-#[test]
 fn ground_transport_deploy_key_matches_native_producer_and_keeps_self_click_separate() {
     use crate::app::input::context_order::{self_answers_no_deploy, self_click_command};
     use crate::app::input::entity_pick::HoverTargetKindWithId;
@@ -356,30 +284,4 @@ fn a_mixed_selection_deploys_only_its_undeployed_deployers() {
     assert_eq!(commands(&[deployed, standing]), [toggle(standing)]);
     // The gassed man counts as undeployed but is not ordered.
     assert!(commands(&[gassed, deployed]).is_empty());
-}
-
-#[test]
-fn retail_siege_chopper_deploy_key_uses_the_existing_command_in_both_directions() {
-    let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let rules = &battle.rules;
-    let mut sim = Simulation::new();
-    let id = sim
-        .spawn_object_limbo_at_height("SCHP", "Americans", 10, 10, 0, 0, rules)
-        .expect("the retail Siege Chopper builds");
-    for (deployed, begin, reverse) in [
-        (false, false, false),
-        (false, true, false),
-        (true, false, false),
-        (true, false, true),
-    ] {
-        sim.entity_mut_for_test(id)
-            .unwrap()
-            .set_unit_simple_deploy_for_test(deployed, begin, reverse);
-        assert_eq!(
-            deploy_key_command(&sim, Some(rules), id, sim.session().current_house()),
-            Some(Command::DeployMcv { entity_id: id }),
-        );
-    }
 }

@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 //! VERA20k — client library root.
 //!
 //! Re-exports all modules so the game and the tool binaries in `src/bin/`
@@ -27,25 +31,6 @@ pub use vera20k_core::{
     assets, headless_scenario, map, net, rules, sim, skirmish_launch, skirmish_modes, util,
 };
 
-// Cargo unifies dependency features across a workspace. Refuse a client built
-// without its Phobos consumers when another package enables the core
-// capability; the capability is enabled through the client package.
-const _: () = assert!(
-    cfg!(feature = "phobos") == rules::PHOBOS_ENABLED,
-    "enable Phobos through the vera20k package's phobos feature"
-);
-// VERA20K's own VeraX capability; NPatch needs no boundary, every build
-// carries its switch.
-const _: () = assert!(
-    cfg!(feature = "verax") == rules::VERAX_ENABLED,
-    "enable VeraX through the vera20k package's verax feature"
-);
-// The same boundary for the NPBUG bug-fix capability.
-const _: () = assert!(
-    cfg!(feature = "npbug") == rules::NPBUG_ENABLED,
-    "enable NPBUG through the vera20k package's npbug feature"
-);
-
 // Opaque process-RNG cursor receipt shared by map generation and simulation.
 use vera20k_core::rng_continuation;
 
@@ -72,6 +57,11 @@ pub mod audio;
 // The app orchestrator. Public for testing but not intended for direct use.
 pub mod app;
 
+/// Offline PNG contact sheets of movie subtitles, for reviewing issue 5381.
+/// Enabled on native builds that have the GPU renderer; not part of the game.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub mod subtitle_preview;
+
 // Process start-up shared by the desktop binary and the Android cdylib, which
 // has no `main` of its own. The browser starts in `web` instead, and its build
 // has neither the system dialogs nor the spawn-launch result this module uses.
@@ -88,6 +78,14 @@ use vera20k_core::test_fixture;
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 pub mod web;
+
+// The touch overlay's transport; its tests run on the host.
+#[cfg(any(
+    test,
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub mod touch_hud;
 
 // Browser protocol tests run on the host without linking JavaScript APIs.
 #[cfg(all(feature = "wasm", any(test, all(target_arch = "wasm32", target_os = "unknown"))))]

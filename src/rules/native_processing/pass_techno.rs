@@ -20,6 +20,7 @@ impl RulesPassProcessor {
         fixed_sounds: &SoundRegistry,
     ) {
         let ares_way = crate::rules::ares_switch::ares_way();
+        let npatch_fixes = self.npatch_fixes;
         let mut index = 0;
         while index < self.family_len(family) {
             // `0x005240BD` clears +C8F on every pass, before the section
@@ -108,7 +109,7 @@ impl RulesPassProcessor {
                 }
                 if family == RulesTypeFamily::Infantry {
                     let member = read_member(&mut self.families, family, index);
-                    member.infantry_pips.apply_pass(&raw);
+                    member.infantry_pips.apply_pass(&raw, npatch_fixes);
                     member.infantry_civilian = raw.read_bool("Civilian", member.infantry_civilian);
                     // `effective` holds every pass so far, so its `Cyborg` is
                     // the retained +EAC; `0x005243E5..0x005243E7` only sets.
@@ -122,6 +123,7 @@ impl RulesPassProcessor {
                 // visual asset loading.
                 let theater = self.image_theater;
                 let art_image_swap = self.rules_art_image_swap;
+                let phobos_art_image_swap = self.phobos_art_image_swap;
                 let member = &mut self.family_mut(family)[index];
                 if ares_way {
                     member.object_image.read_ares_alternate_theater_art(&raw);
@@ -131,7 +133,7 @@ impl RulesPassProcessor {
                     .read_ini(&raw, fixed_art, ObjectImageKind::Ordinary, theater);
                 // Phobos ArtImageSwap names a TechnoType's visuals from its
                 // own ART `Image=` while its flags stay on that section.
-                if art_image_swap && family != RulesTypeFamily::Building {
+                if art_image_swap && phobos_art_image_swap && family != RulesTypeFamily::Building {
                     member.object_image.apply_phobos_art_image_swap(fixed_art);
                 }
                 // TechnoRead7157B5..715825 loads current Image.SHP once
@@ -165,6 +167,13 @@ impl RulesPassProcessor {
                     slots.turret_count,
                     slots.weapon_count,
                 );
+                // Phobos `UnitTypeExt::LoadFromINIFile` reads the multi-turret
+                // ART fields at the end of the UnitType pass only.
+                if family == RulesTypeFamily::Vehicle {
+                    slots
+                        .offsets
+                        .read_unit_multi_turret(&fixed_art.section_or_empty(&image));
+                }
                 // TechnoRead716090..7160A4 reaches LoadVoxel5F8110 only
                 // with the retained Voxel byte. Later Image changes cannot
                 // rename a resource whose load was skipped.

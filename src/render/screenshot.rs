@@ -74,8 +74,10 @@ impl<T> PresentedFrameSlots<T> {
 /// Last cursor-free composition committed to successful presentation.
 #[derive(Default)]
 pub(crate) struct PresentedFrameCache {
-    // Shell draw lists borrow their source atlases while this derived GPU cache
-    // is staged. Keep this presentation-only mutation inside its single owner.
+    // A `RefCell`: the shell composition stages it through the
+    // `&RendererState` every shell page's paint holds, while the page's draw
+    // lists borrow their source atlases from the same state. Keep this
+    // presentation-only mutation inside its single owner.
     state: RefCell<PresentedFrameCacheState>,
 }
 
@@ -359,7 +361,7 @@ impl PresentedFrameCache {
 
 impl PresentedFrameCacheState {
     /// The retained composition is a match frame at the window's pixels (the
-    /// frame's rect there, `docs/zoom-one-pass.md`) or an active-game shell's
+    /// frame's rect there, `docs/en/zoom-one-pass.md`) or an active-game shell's
     /// at frame pixels. Into a `frame` the cache's own size it is copied.
     /// Into the whole client it goes through the zoom pass: a match
     /// composition between the bars (`UpscalePass::present`), a shell's
@@ -450,6 +452,8 @@ impl PresentedFrameCacheState {
 
         let create = |label| {
             device.create_texture(&wgpu::TextureDescriptor {
+                #[cfg(not(target_os = "horizon"))]
+                texture_binding_view_dimension: None,
                 label: Some(label),
                 size: wgpu::Extent3d {
                     width,
@@ -497,6 +501,8 @@ impl PresentedFrameCacheState {
             return;
         }
         self.client_readback_texture = Some(device.create_texture(&wgpu::TextureDescriptor {
+            #[cfg(not(target_os = "horizon"))]
+            texture_binding_view_dimension: None,
             label: Some("Cursor-free client screenshot target"),
             size: wgpu::Extent3d {
                 width,
@@ -652,7 +658,7 @@ mod tests {
                 multiview_mask: None,
             });
         }
-        gpu.queue.submit([encoder.finish()]);
+        let _ = gpu.queue.submit([encoder.finish()]);
         cache.commit_presented([0, 0]);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         // A staged successor is not the visible frame until present commits it.

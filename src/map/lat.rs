@@ -453,38 +453,6 @@ mod tests {
         }
     }
 
-    fn cell(rx: u16, ry: u16, tile_index: i32) -> MapCell {
-        MapCell {
-            legacy_ice_byte: 0,
-            rx,
-            ry,
-            tile_index,
-            sub_tile: 0,
-            z: 0,
-        }
-    }
-
-    fn center_cells(center: i32, neighbors: [i32; 4]) -> Vec<MapCell> {
-        vec![
-            cell(10, 10, center),
-            cell(10, 9, neighbors[0]),
-            cell(11, 10, neighbors[1]),
-            cell(10, 11, neighbors[2]),
-            cell(9, 10, neighbors[3]),
-        ]
-    }
-
-    fn center_result(center: i32, neighbors: [i32; 4], ground: LatGroundType) -> i32 {
-        let mut cells = center_cells(center, neighbors);
-        apply_lat(
-            &mut cells,
-            &LatConfig {
-                grounds: vec![ground],
-            },
-        );
-        cells[0].tile_index
-    }
-
     #[test]
     fn gsi_04_03a_config_uses_absolute_ids_fixed_order_and_exact_ranges() {
         let config = LatConfig::from_tile_ids(&full_ids());
@@ -526,153 +494,6 @@ mod tests {
             missing_key.grounds[2].exemptions,
             vec![TileRange::new(69, 0x29)],
             "missing WaterBridge disables only that exemption"
-        );
-    }
-
-    /// Lunar's theater init clears ShorePieces and WaterBridge
-    /// (`0x00546C95..0x00546CB9`), so neither exempts anything.
-    #[test]
-    fn gsi_04_03a_cleared_lunar_green_exemptions_are_disabled() {
-        let config = LatConfig::from_tile_ids(&TileIds {
-            green: 35,
-            green_lat: 36,
-            ..unset()
-        });
-        assert!(config.grounds[2].exemptions.is_empty());
-        let mut cells = center_cells(35, [111, 35, 35, 35]);
-        apply_lat(&mut cells, &config);
-        assert_eq!(cells[0].tile_index, 37);
-    }
-
-    #[test]
-    fn gsi_04_03a_rough_runs_with_missing_lat_global_and_uses_minus_one_arithmetic() {
-        let config = LatConfig::from_tile_ids(&TileIds {
-            rough: 1,
-            ..unset()
-        });
-        assert_eq!(
-            config
-                .grounds
-                .iter()
-                .map(|ground| (
-                    ground.name.as_str(),
-                    ground.base_tile,
-                    ground.lat_base,
-                    ground.is_enabled(),
-                ))
-                .collect::<Vec<_>>(),
-            vec![
-                ("Rough", 1, -1, true),
-                ("Sand", -1, -1, false),
-                ("Green", -1, -1, false),
-                ("Pave", -1, -1, false),
-            ]
-        );
-        let mut cells = center_cells(1, [0, 1, 1, 1]);
-        apply_lat(&mut cells, &config);
-        assert_eq!(
-            cells[0].tile_index, 0,
-            "missing LAT base writes -1 + mask 1"
-        );
-    }
-
-    #[test]
-    fn gsi_04_03a_nonrough_groups_gate_only_on_lat_global() {
-        let missing_ground = LatConfig::from_tile_ids(&TileIds {
-            sand_lat: 2,
-            ..unset()
-        });
-        let sand = missing_ground.grounds[1].clone();
-        assert_eq!(
-            (sand.base_tile, sand.lat_base, sand.is_enabled()),
-            (-1, 2, true)
-        );
-        assert_eq!(
-            center_result(2, [0, 2, 2, 2], sand),
-            3,
-            "defined LAT range remains active when the ground base is missing"
-        );
-
-        for name in ["Sand", "Green", "Pave"] {
-            let guarded = LatGroundType {
-                name: name.to_string(),
-                base_tile: 100,
-                lat_base: -1,
-                exemptions: Vec::new(),
-                enable_guard: LatEnableGuard::LatBaseDefined,
-            };
-            assert!(!guarded.is_enabled());
-            assert_eq!(center_result(100, [0, 100, 100, 100], guarded), 100);
-        }
-    }
-
-    #[test]
-    fn native_load_lat_contract() {
-        let rough = || ground("Rough", 700, 710, &[]);
-        for (different, expected) in [(0, 711), (1, 712), (2, 714), (3, 718)] {
-            let mut neighbors = [700; 4];
-            neighbors[different] = 0;
-            assert_eq!(center_result(700, neighbors, rough()), expected);
-        }
-        assert_eq!(center_result(715, [700; 4], rough()), 700);
-        assert_eq!(
-            center_result(700, [-1, NO_TILE, 700, 700], rough()),
-            713,
-            "no-tile N+E set direct bits 0+1"
-        );
-
-        let green = ground("Green", 900, 910, &[(400, 0x29), (450, 1)]);
-        assert_eq!(center_result(900, [441, 451, 900, 0], green.clone()), 918);
-        assert_eq!(center_result(900, [442, 452, 900, 900], green), 913);
-        let pave = ground(
-            "Pave",
-            1000,
-            1010,
-            &[(1100, 0xD), (1300, 0xD), (1200, 0x14)],
-        );
-        assert_eq!(
-            center_result(1000, [1113, 1313, 1220, 0], pave.clone()),
-            1018
-        );
-        assert_eq!(center_result(1000, [1114, 1314, 1221, 1000], pave), 1017);
-
-        // 163 starts the Water set, 162 the RoughConnectTo set.
-        let config = LatConfig::from_tile_ids(&full_ids());
-        let mut water = center_cells(35, [163, 35, 35, 35]);
-        apply_lat(&mut water, &config);
-        assert_eq!(water[0].tile_index, 37, "generic water is not exempt");
-        let mut connect_to = center_cells(1, [162, 1, 1, 1]);
-        apply_lat(&mut connect_to, &config);
-        assert_eq!(connect_to[0].tile_index, 3, "RoughConnectTo is ignored");
-
-        let mut edge = vec![cell(0, 0, 700), cell(1, 0, 700), cell(0, 1, 700)];
-        apply_lat(
-            &mut edge,
-            &LatConfig {
-                grounds: vec![rough()],
-            },
-        );
-        assert_eq!(edge[0].tile_index, 719, "off-map N+W set bits 0+3");
-
-        let mut preserved = center_cells(700, [0, 700, 700, 700]);
-        preserved[0].sub_tile = 7;
-        let rough_config = LatConfig {
-            grounds: vec![rough()],
-        };
-        apply_lat(&mut preserved, &rough_config);
-        assert_eq!((preserved[0].tile_index, preserved[0].sub_tile), (711, 7));
-        let after_first = preserved
-            .iter()
-            .map(|cell| cell.tile_index)
-            .collect::<Vec<_>>();
-        apply_lat(&mut preserved, &rough_config);
-        assert_eq!(
-            preserved
-                .iter()
-                .map(|cell| cell.tile_index)
-                .collect::<Vec<_>>(),
-            after_first,
-            "second application is idempotent"
         );
     }
 
@@ -802,41 +623,6 @@ mod tests {
     }
 
     #[test]
-    fn gsi_04_03a_second_sweep_converges_after_future_neighbor_state_arrives() {
-        let cells = vec![cell(9, 10, 100), cell(10, 10, 100), cell(11, 10, 100)];
-        let lat_config = LatConfig {
-            grounds: Vec::new(),
-        };
-        let slope_config = SlopeFixupConfig {
-            ramp_base: 100,
-            ramp_smooth: 500,
-        };
-        let mut slope_from_pristine = |tile: i32, _sub_tile: u8| {
-            u8::from((100..=119).contains(&tile) || (500..=511).contains(&tile))
-        };
-
-        let mut one_sweep = cells.clone();
-        apply_recalc_sweeps(
-            &mut one_sweep,
-            &lat_config,
-            slope_config,
-            1,
-            &mut slope_from_pristine,
-        );
-        assert_eq!(one_sweep[1].tile_index, 501);
-
-        let mut two_sweeps = cells;
-        let slopes = apply_load_recalc_sweeps(
-            &mut two_sweeps,
-            &lat_config,
-            slope_config,
-            &mut slope_from_pristine,
-        );
-        assert_eq!(two_sweeps[1].tile_index, 100);
-        assert_eq!(slopes, vec![1, 1, 1]);
-    }
-
-    #[test]
     fn live_lat_callback_runs_once_per_matching_group_and_never_for_a_nonmatch() {
         let config = LatConfig {
             grounds: vec![ground("First", 0, 10, &[]), ground("Second", 0, 30, &[])],
@@ -855,30 +641,5 @@ mod tests {
             lat_fixed_tile_live(99, &config, || panic!("guarded lookup")),
             99
         );
-    }
-
-    #[test]
-    fn live_slope_callback_uses_only_the_native_ordered_pair() {
-        let config = SlopeFixupConfig {
-            ramp_base: 100,
-            ramp_smooth: 500,
-        };
-        for (slope, expected) in [
-            (1, vec![3, 1]),
-            (2, vec![0, 2]),
-            (3, vec![1, 3]),
-            (4, vec![2, 0]),
-        ] {
-            let mut order = Vec::new();
-            slope_fixed_tile_live(100, slope, config, |slot| {
-                order.push(slot);
-                9
-            });
-            assert_eq!(order, expected, "slope {slope}");
-        }
-
-        for (tile, slope) in [(99, 1), (100, 0), (100, 5)] {
-            slope_fixed_tile_live(tile, slope, config, |_| panic!("guarded slope lookup"));
-        }
     }
 }

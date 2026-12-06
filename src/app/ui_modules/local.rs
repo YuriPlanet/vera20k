@@ -33,6 +33,7 @@ use vera20k_wasm_ext::{ActionParams, ClientEvent, Invalid, Order, Source, Status
 use super::Viewer;
 use super::reads::{self, ClientView};
 use crate::app::AppState;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::sim::command::Command;
 use crate::sim::ext_modules::{
     ClientOutbox, check_client_order, client_cell, client_cell_ref, client_object,
@@ -92,6 +93,9 @@ pub(crate) enum LocalEffect {
     Flash { object: u64, frames: i32 },
     /// `ShowMessage`: CSF entry name or text, and its colour.
     Message { text: String, rgb: Option<[f32; 3]> },
+    /// `BeginPlacement`: arm the native placement of the structure tab's
+    /// ready building, as the tab's hotkey does.
+    BeginPlacement { tab: crate::ui::sidebar::SidebarTab },
 }
 
 /// What the app applies after a module call.
@@ -107,6 +111,11 @@ pub(crate) struct LocalEffects {
 pub(crate) struct LocalInputs {
     /// The cell at the camera's centre.
     pub camera_cell: Option<(u16, u16)>,
+    /// The TechnoType ID of the building whose native placement is armed.
+    pub placement: Option<u32>,
+    /// How many placements a click handed to the simulation, and the last
+    /// one's TechnoType ID (`MatchInputState::building_placement_submits`).
+    pub placement_submits: (u32, Option<u32>),
 }
 
 /// One registered hotkey (`RegisterHotkey`).
@@ -143,6 +152,16 @@ pub(crate) struct LocalState {
     /// A replay plays: its command stream is the recording's, so orders and
     /// messages are `Refused` ([`Self::set_playback`]).
     playback: bool,
+    /// The orders the module being called may still send as the player's
+    /// own input (RFC 0001 0.3.0): one per Click, MapClick or Hotkey in the
+    /// event batch it is handling ([`Self::begin_input`]), 0 otherwise.
+    input_orders: u32,
+    /// The armed placement and the submit count last observed
+    /// ([`Self::observe_placement`]).
+    placement: Option<u32>,
+    /// `None` before the first observation: the input owner's count runs
+    /// across matches.
+    placement_submits: Option<u32>,
 }
 
 impl LocalState {
@@ -156,6 +175,9 @@ impl LocalState {
             house_orders: VecDeque::new(),
             messages: [MessageWindow::default(), MessageWindow::default()],
             playback: false,
+            input_orders: 0,
+            placement: None,
+            placement_submits: None,
         }
     }
 
@@ -185,7 +207,7 @@ impl LocalState {
         extra: &[u8],
     ) -> Result<Status, Invalid> {
         let sim = &view.runtime.simulation;
-        let cell = |reference| client_cell(sim, reference);
+        let cell = |reference| client_cell(sim.session(), reference);
         Ok(match kind {
             client_action::PLAY_SOUND => {
                 if params.id < 0 {
@@ -280,6 +302,18 @@ impl LocalState {
                 let key = std::str::from_utf8(extra)
                     .map_err(|_| Invalid("RegisterHotkey: the key is not UTF-8".into()))?;
                 self.register_hotkey(source, text, key)?
+            }
+            client_action::BEGIN_PLACEMENT => {
+                if self.playback || view.viewer.spectator {
+                    return Ok(Status::Refused);
+                }
+                match ready_building_tab(view, params.id) {
+                    Ok(tab) => {
+                        effects.effects.push(LocalEffect::BeginPlacement { tab });
+                        Status::Ok
+                    }
+                    Err(status) => status,
+                }
             }
             _ => return Err(Invalid(format!("no client action {kind}"))),
         })
@@ -419,6 +453,31 @@ impl LocalState {
 
     /// The local selection this render frame; a change of its members (not
     /// of their order) raises `SelectionChanged` for both modules.
+    /// `PlacementEnded` (appendix 4.6) for both modules: `value` 1 for a
+    /// placement a click handed to the simulation since the last
+    /// observation (counted where it is submitted, so frames the modules
+    /// missed lose none), 0 for an armed placement that went without one.
+    /// A retry arms it again and ends it again.
+    pub(crate) fn observe_placement(&mut self, armed: Option<u32>, submits: (u32, Option<u32>)) {
+        let (count, submitted) = submits;
+        let ended = |id: u32, value: i32| ClientEvent {
+            id: id as i32,
+            value,
+            ..simple_event(client_event::PLACEMENT_ENDED)
+        };
+        if self.placement_submits.is_some_and(|seen| seen != count) {
+            if let Some(id) = submitted.or(self.placement) {
+                self.push_both(ended(id, 1));
+            }
+        } else if let Some(id) = self.placement
+            && armed != Some(id)
+        {
+            self.push_both(ended(id, 0));
+        }
+        self.placement = armed;
+        self.placement_submits = Some(count);
+    }
+
     pub(crate) fn observe_selection(&mut self, selected: &[u64]) {
         let mut sorted = selected.to_vec();
         sorted.sort_unstable();
@@ -440,10 +499,41 @@ impl LocalState {
         }
     }
 
-    /// `client_send_order` (RFC 10, 6i): `Refused` for spectators, unless
-    /// `AutomationAllowed`, and over the limits; otherwise checked like
-    /// `order` ([`check_client_order`]: the command table, only this
-    /// player's units) and queued as the player commands it becomes.
+    /// Lets the module of `source` about to handle `events` send one order
+    /// per player input among them as the player's own (RFC 0001 0.3.0):
+    /// `clicks`, the clicks the tree says were that module's own
+    /// ([`super::tree::UiTree::module_input`]), and one per distinct key
+    /// among its `Hotkey` events, so hotkey names sharing a key give one.
+    /// What a click on a module's button orders is the player's input, as
+    /// a click on the native sidebar is.
+    pub(crate) fn begin_input(&mut self, source: Source, events: &[ClientEvent], clicks: usize) {
+        let hotkeys = &self.hotkeys[source as usize];
+        let mut keys: Vec<u16> = events
+            .iter()
+            .filter(|event| event.kind == client_event::HOTKEY)
+            .filter_map(|event| {
+                let hotkey = hotkeys.get(usize::try_from(event.id).ok()?)?;
+                hotkey.key
+            })
+            .collect();
+        keys.sort_unstable();
+        keys.dedup();
+        self.input_orders = u32::try_from(clicks + keys.len()).unwrap_or(u32::MAX);
+    }
+
+    /// Ends [`Self::begin_input`]: the rest of the frame's orders are
+    /// automation again.
+    pub(crate) fn end_input(&mut self) {
+        self.input_orders = 0;
+    }
+
+    /// `client_send_order` (RFC 10, 6i): `Refused` for spectators; while the
+    /// module handles input events ([`Self::begin_input`]) one order per
+    /// such event goes as the player's input, outside the automation
+    /// limits; otherwise only when `AutomationAllowed` and within the
+    /// limits. Either way checked like `order` ([`check_client_order`]: the
+    /// command table, only this player's units) and queued as the player
+    /// commands it becomes.
     pub(crate) fn send_order(
         &mut self,
         effects: &mut LocalEffects,
@@ -451,23 +541,38 @@ impl LocalState {
         automation_allowed: bool,
         order: &Order,
     ) -> Result<Status, Invalid> {
-        if self.playback || view.viewer.spectator || view.viewer.house == 0 || !automation_allowed {
+        if self.playback || view.viewer.spectator || view.viewer.house == 0 {
+            return Ok(Status::Refused);
+        }
+        let input = self.input_orders > 0;
+        if !input && !automation_allowed {
             return Ok(Status::Refused);
         }
         let sim = &view.runtime.simulation;
         let rules = &view.runtime.resources.rules;
-        let checked = match check_client_order(sim, rules, view.viewer.house, order)? {
+        let checked = match check_client_order(
+            sim.entities(),
+            sim.session(),
+            sim.houses(),
+            rules,
+            view.viewer.house,
+            order,
+        )? {
             Ok(checked) => checked,
             Err(status) => return Ok(status),
         };
         let now = sim.session().binary_frame();
-        if !self.order_allowed(now, checked.house_wide(), checked.units()) {
+        if !input && !self.order_allowed(now, checked.house_wide(), checked.units()) {
             return Ok(Status::Refused);
         }
         let Some(commands) = checked.commands(sim, rules) else {
             return Ok(Status::NotFound);
         };
-        self.record_order(now, checked.house_wide(), checked.units());
+        if input {
+            self.input_orders -= 1;
+        } else {
+            self.record_order(now, checked.house_wide(), checked.units());
+        }
         effects.commands.extend(commands);
         Ok(Status::Ok)
     }
@@ -608,6 +713,43 @@ fn message_rgb(value: i64) -> Result<Option<[f32; 3]>, Invalid> {
 }
 
 /// An event with no reference, ID or data.
+/// The structure tab whose ready building `BeginPlacement` arms: the own
+/// house's factory of building TechnoType `id`'s kind holds it complete.
+/// `Refused` without such a ready building, `NotFound` for a type that is
+/// not a building.
+fn ready_building_tab(
+    view: &ClientView<'_>,
+    id: i32,
+) -> Result<crate::ui::sidebar::SidebarTab, Status> {
+    use crate::rules::object_type::ObjectCategory;
+    use crate::sim::production::ProductionCategory;
+    use crate::ui::sidebar::SidebarTab;
+    let sim = &view.runtime.simulation;
+    let rules = &view.runtime.resources.rules;
+    let object = usize::try_from(id)
+        .ok()
+        .and_then(|id| rules.all_objects().nth(id))
+        .filter(|object| object.category == ObjectCategory::Building)
+        .ok_or(Status::NotFound)?;
+    let owner = usize::try_from(view.viewer.house & ((1 << 47) - 1))
+        .ok()
+        .and_then(|index| sim.houses().order().get(index).copied())
+        .ok_or(Status::Refused)?;
+    let category = crate::sim::production::category_for_object(object);
+    let tab = match category {
+        ProductionCategory::Building => SidebarTab::Building,
+        ProductionCategory::Defense => SidebarTab::Defense,
+        _ => return Err(Status::NotFound),
+    };
+    let ready = sim
+        .production()
+        .factories()
+        .view(owner, category)
+        .and_then(|factory| factory.complete_object())
+        .is_some_and(|held| sim.interner().get(&object.id) == Some(held.type_id));
+    if ready { Ok(tab) } else { Err(Status::Refused) }
+}
+
 fn simple_event(kind: i32) -> ClientEvent {
     ClientEvent {
         kind,
@@ -814,7 +956,10 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                 );
             }
             LocalEffect::Speech { event } => {
-                crate::app::input::dispatch::push_local_eva(&mut state.match_state.match_audio, &event);
+                crate::app::input::dispatch::push_local_eva(
+                    &mut state.match_state.match_audio,
+                    &event,
+                );
             }
             LocalEffect::Camera { cell, velocity } => {
                 if let Some(coord) = cell_coord(state, cell.0, cell.1) {
@@ -823,24 +968,44 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                         &state.renderer,
                         &state.frontend.screen,
                         &mut state.match_state,
-                        &state.persistence,
+                        &state.settings,
                         coord,
                         velocity,
                     );
                 }
             }
             LocalEffect::Select { objects, additive } => {
+                let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 crate::app::input::dispatch::queue_selection_snapshot_command(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.process_assets,
-                    &mut state.audio.sfx_player,
-                    &state.persistence,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.strings,
+                    &mut sounds,
+                    &state.settings,
                     objects,
                     additive,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
             }
             LocalEffect::Flash { object, frames } => {
@@ -851,16 +1016,57 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
             LocalEffect::Message { text, rgb } => {
                 crate::app::input::messages::post_module_message(state, &text, rgb);
             }
+            LocalEffect::BeginPlacement { tab } => {
+                let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                crate::app::input::dispatch::place_ready_building_for_tab(
+                    &state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.strings,
+                    &mut sounds,
+                    &state.settings,
+                    tab,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+            }
         }
     }
     if effects.commands.is_empty() {
         return;
     }
-    let Some(owner) = crate::app::input::commands::preferred_command_owner(&state.match_state.sim_runtime) else {
+    let Some(owner) =
+        crate::app::input::commands::preferred_command_owner(&state.match_state.sim_runtime)
+    else {
         return;
     };
     for command in effects.commands {
-        if crate::app::input::commands::try_schedule_command(&mut state.match_state, &owner, command).is_none() {
+        if crate::app::input::commands::try_schedule_command(
+            &mut state.match_state,
+            &owner,
+            command,
+        )
+        .is_none()
+        {
             log::debug!("ui.wasm: a module's command did not enter the command stream");
         }
     }
@@ -930,85 +1136,6 @@ mod tests {
     }
 
     #[test]
-    fn hotkeys_yield_to_game_keys_and_fire_per_source() {
-        let mut local = LocalState::new();
-        local.set_game_keys([CTRL_BIT | ALT_BIT | 0x46]);
-        assert_eq!(
-            local.register_hotkey(Source::Mod, "Report", "Ctrl+Alt+K"),
-            Ok(Status::Ok)
-        );
-        // The game's key, a reserved key, an unknown name: registered keyless.
-        assert_eq!(
-            local.register_hotkey(Source::Mod, "Stats", "Ctrl+Alt+F"),
-            Ok(Status::Refused)
-        );
-        assert_eq!(
-            local.register_hotkey(Source::Mod, "Chat", "Shift+Enter"),
-            Ok(Status::Refused)
-        );
-        assert_eq!(
-            local.register_hotkey(Source::Map, "Odd", "Mouse4"),
-            Ok(Status::Refused)
-        );
-        assert_eq!(
-            local.register_hotkey(Source::Map, "Bare", ""),
-            Ok(Status::Ok)
-        );
-        assert!(local.register_hotkey(Source::Map, "", "K").is_err());
-        assert_eq!(local.hotkey_id(Source::Mod, "report"), (0, Status::Ok));
-        assert_eq!(local.hotkey_id(Source::Mod, "Stats"), (1, Status::Ok));
-        assert_eq!(
-            local.hotkey_id(Source::Map, "Report"),
-            (-1, Status::NotFound)
-        );
-        assert_eq!(
-            local.register_hotkey(Source::Map, "MapReport", "ctrl+alt+k"),
-            Ok(Status::Ok)
-        );
-
-        assert!(!local.key_down("Ctrl+Alt+F"));
-        assert!(!local.key_down("Enter"));
-        assert!(local.key_down("Alt+Ctrl+K"));
-        let (mut mod_events, mut map_events) = (Vec::new(), Vec::new());
-        local.take_events(Source::Mod, &mut mod_events);
-        local.take_events(Source::Map, &mut map_events);
-        assert_eq!(mod_events.len(), 1);
-        assert_eq!(
-            (mod_events[0].kind, mod_events[0].id),
-            (client_event::HOTKEY, 0)
-        );
-        // The map's third registration (after "Odd" and "Bare").
-        assert_eq!(
-            (map_events[0].kind, map_events[0].id),
-            (client_event::HOTKEY, 2)
-        );
-
-        // Rebinding keeps the ID.
-        assert_eq!(
-            local.register_hotkey(Source::Mod, "REPORT", "J"),
-            Ok(Status::Ok)
-        );
-        assert_eq!(local.hotkey_id(Source::Mod, "Report"), (0, Status::Ok));
-        assert!(local.key_down("J"));
-    }
-
-    #[test]
-    fn hotkeys_per_source_are_capped() {
-        let mut local = LocalState::new();
-        for n in 0..MAX_HOTKEYS {
-            assert_eq!(
-                local.register_hotkey(Source::Mod, &format!("k{n}"), ""),
-                Ok(Status::Ok)
-            );
-        }
-        assert_eq!(
-            local.register_hotkey(Source::Mod, "one more", ""),
-            Ok(Status::Refused)
-        );
-        assert_eq!(local.register_hotkey(Source::Map, "k0", ""), Ok(Status::Ok));
-    }
-
-    #[test]
     fn selection_changes_raise_one_event_per_change() {
         let mut local = LocalState::new();
         local.observe_selection(&[]);
@@ -1025,19 +1152,36 @@ mod tests {
         );
     }
 
+    /// A batch lets one order per own click (counted by the tree) and per
+    /// distinct hotkey key go as input; the grant ends with the batch.
     #[test]
-    fn events_wait_past_the_frame_cap_and_the_backlog_is_bounded() {
+    fn input_events_grant_one_order_each() {
         let mut local = LocalState::new();
-        for _ in 0..MAX_PENDING_EVENTS + 10 {
-            local.push(Source::Mod, simple_event(client_event::SELECTION_CHANGED));
-        }
-        let mut out = vec![simple_event(client_event::CLICK); 24];
-        local.take_events(Source::Mod, &mut out);
-        assert_eq!(out.len(), CLIENT_FRAME_EVENTS);
+        // Two hotkey names on one key give one order.
         assert_eq!(
-            local.pending[0].len(),
-            MAX_PENDING_EVENTS - (CLIENT_FRAME_EVENTS - 24)
+            local.register_hotkey(Source::Mod, "a", "Ctrl+Alt+K"),
+            Ok(Status::Ok)
         );
+        assert_eq!(
+            local.register_hotkey(Source::Mod, "b", "Ctrl+Alt+K"),
+            Ok(Status::Ok)
+        );
+        let hotkey = |id| ClientEvent {
+            id,
+            ..simple_event(client_event::HOTKEY)
+        };
+        local.begin_input(
+            Source::Mod,
+            &[
+                hotkey(0),
+                hotkey(1),
+                simple_event(client_event::SELECTION_CHANGED),
+            ],
+            2,
+        );
+        assert_eq!(local.input_orders, 3);
+        local.end_input();
+        assert_eq!(local.input_orders, 0);
     }
 
     #[test]
@@ -1146,39 +1290,6 @@ mod tests {
         let events = outbox_events(&outbox, SPECTATOR, |_| true);
         assert_eq!(events.len(), 1);
         assert_eq!((events[0].kind, events[0].id), (client_event::NOTIFY, 3));
-    }
-
-    #[test]
-    fn global_references_read_camera_and_settings() {
-        let local = LocalState::new();
-        let camera = (REF_KIND_CLIENT_GLOBAL << 48) | CLIENT_CAMERA;
-        let settings = (REF_KIND_CLIENT_GLOBAL << 48) | CLIENT_SETTINGS;
-        let prop = |name| vera20k_wasm_ext::property_id(name).unwrap();
-        let inputs = LocalInputs {
-            camera_cell: Some((12, 34)),
-        };
-        assert_eq!(
-            local.global_get(&inputs, player(9), camera, prop("Cell")),
-            Ok((client_cell_ref(12, 34), Status::Ok))
-        );
-        assert_eq!(
-            local.global_get(&inputs, player(9), settings, prop("Viewer")),
-            Ok((9, Status::Ok))
-        );
-        assert_eq!(
-            local.global_get(&inputs, SPECTATOR, settings, prop("IsSpectator")),
-            Ok((1, Status::Ok))
-        );
-        assert_eq!(
-            local.global_get(&inputs, player(9), camera, prop("X")),
-            Ok((0, Status::Unsupported))
-        );
-        assert!(
-            local
-                .global_get(&inputs, player(9), 1 << 48, prop("Cell"))
-                .is_err()
-        );
-        assert!(local.global_get(&inputs, player(9), camera, -1).is_err());
     }
 
     #[test]

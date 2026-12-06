@@ -23,11 +23,11 @@ use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::object_image::ImageTheater;
 use crate::rules::retail_sources::{RetailArchive, registered_retail, retail_archive};
 
-/// VERA's drawing key in a theater INI's tilesets (`PictureFileName=`, the
-/// tile pictures, docs/picture-model-art.md): it changes no cell's land or
-/// height, so the theater INI's multiplayer digest leaves it out and a
-/// picture pack agrees with the original theater online.
-pub const VERA_THEATER_KEYS: &[&str] = &["PictureFileName"];
+use crate::rules::theater::{THEATER_DEFS, TheaterDef, theater_def, theater_ini_name};
+pub use crate::rules::theater::{
+    VERA_THEATER_KEYS, theater_extension, theater_ini_names, theater_names_and_extensions,
+    theater_radar_brightness,
+};
 
 /// Marker for "no tile" after raw Pack5 compatibility translation.
 ///
@@ -65,107 +65,6 @@ pub struct TileImage {
     /// Y offset of diamond origin within this buffer (negative = extra data extends above).
     pub offset_y: i32,
 }
-
-/// Static definition for a theater.
-struct TheaterDef {
-    /// Theater control-file name. `Read_Theater_TileSets_INI` (`0x00545150`)
-    /// appends the INI suffix to it (`IniRoots::theater_ini`).
-    control_name: &'static str,
-    /// The radar's terrain brightness, `+0x58` of the TheaterType records at
-    /// `0x007E1B78 + index*0x70` that `CellClass::GetRadarColor` reads: 0.8
-    /// for Snow and 1.0 for every other theater.
-    radar_brightness: f32,
-    /// File extension for TMP files (e.g., "tem" for temperate).
-    extension: &'static str,
-    /// Exact isometric, unit, and theater/ore palette filenames.
-    iso_palette_name: &'static str,
-    unit_palette_name: &'static str,
-    theater_palette_name: &'static str,
-    /// Theater-specific MIX archives in retail construction order.
-    mix_archives: &'static [&'static str],
-}
-
-/// All active Yuri's Revenge theater definitions.
-const THEATER_DEFS: &[(&str, TheaterDef)] = &[
-    (
-        "TEMPERATE",
-        TheaterDef {
-            control_name: "temperat",
-            radar_brightness: 1.0,
-            extension: "tem",
-            iso_palette_name: "isotem.pal",
-            unit_palette_name: "unittem.pal",
-            theater_palette_name: "temperat.pal",
-            mix_archives: &["temperat.mix", "tem.mix", "isotemmd.mix", "isotemp.mix"],
-        },
-    ),
-    (
-        "SNOW",
-        TheaterDef {
-            control_name: "snow",
-            radar_brightness: 0.8,
-            extension: "sno",
-            iso_palette_name: "isosno.pal",
-            unit_palette_name: "unitsno.pal",
-            theater_palette_name: "snow.pal",
-            mix_archives: &[
-                "snowmd.mix",
-                "snow.mix",
-                "sno.mix",
-                "isosnomd.mix",
-                "isosnow.mix",
-            ],
-        },
-    ),
-    (
-        "URBAN",
-        TheaterDef {
-            control_name: "urban",
-            radar_brightness: 1.0,
-            extension: "urb",
-            iso_palette_name: "isourb.pal",
-            unit_palette_name: "uniturb.pal",
-            theater_palette_name: "urban.pal",
-            mix_archives: &["urban.mix", "urb.mix", "isourbmd.mix", "isourb.mix"],
-        },
-    ),
-    (
-        "LUNAR",
-        TheaterDef {
-            control_name: "lunar",
-            radar_brightness: 1.0,
-            extension: "lun",
-            iso_palette_name: "isolun.pal",
-            unit_palette_name: "unitlun.pal",
-            theater_palette_name: "lunar.pal",
-            mix_archives: &["lunar.mix", "lun.mix", "isolunmd.mix", "isolun.mix"],
-        },
-    ),
-    (
-        "DESERT",
-        TheaterDef {
-            control_name: "desert",
-            radar_brightness: 1.0,
-            extension: "des",
-            iso_palette_name: "isodes.pal",
-            unit_palette_name: "unitdes.pal",
-            theater_palette_name: "desert.pal",
-            mix_archives: &["desert.mix", "des.mix", "isodesmd.mix", "isodes.mix"],
-        },
-    ),
-    (
-        "NEWURBAN",
-        TheaterDef {
-            control_name: "urbann",
-            radar_brightness: 1.0,
-            extension: "ubn",
-            iso_palette_name: "isoubn.pal",
-            unit_palette_name: "unitubn.pal",
-            theater_palette_name: "urbann.pal",
-            mix_archives: &["urbann.mix", "ubn.mix", "isoubnmd.mix", "isoubn.mix"],
-        },
-    ),
-];
 
 /// Start tile_id and count for one tileset section (e.g., [TileSet0013]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -354,7 +253,7 @@ pub struct TilesetLookup {
     /// Existing suffix siblings are discovered after theater archive activation.
     /// Empty means that this tile has only its pristine file.
     variant_filenames: Vec<Vec<String>>,
-    /// VERA-only, experimental (`docs/picture-model-art.md`): tile_id → the
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): tile_id → the
     /// stem of its template picture, `{PictureFileName}{NN:02}`, when its
     /// tileset declares `PictureFileName=`; None draws the TMP's pixels.
     picture_stems: Vec<Option<String>>,
@@ -462,7 +361,7 @@ impl TilesetLookup {
             .unwrap_or(&[])
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`): the picture
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): the picture
     /// that draws template `tile_id`'s file `variant` in place of its TMP's
     /// pixels: `{stem}.png` for the pristine file, `{stem}a.png`, `b`, ...
     /// for its suffix siblings. None when its tileset declares no
@@ -617,7 +516,7 @@ fn parse_tileset_sections(ini: &IniFile, extension: &str) -> Result<TilesetLooku
         // blank instead (every retail tileset names its file).
         let filename: &str = section.read_name("FileName", 0x40).unwrap_or("");
         let set_name: &str = section.read_name("SetName", 0x40).unwrap_or("No Name");
-        // VERA-only, experimental (docs/picture-model-art.md): the set's
+        // VERA-only, experimental (docs/en/picture-model-art.md): the set's
         // templates draw from `{PictureFileName}{NN:02}.png`.
         let picture_name = section.read_name("PictureFileName", 0x40);
         let last_tiles_in_set = section.read_int("LastTilesInSet", -1);
@@ -769,36 +668,6 @@ fn parse_tile_anim(section: &IniSection, tile_ordinal: u32) -> Option<TileAnimAt
     })
 }
 
-/// The TMP extension of a theater name (e.g. "TEMPERATE" -> "tem").
-pub fn theater_extension(name: &str) -> Option<&'static str> {
-    theater_def(name).map(|def| def.extension)
-}
-
-/// Every active-YR theater as `(name, TMP extension)`, e.g.
-/// `("TEMPERATE", "tem")`, in definition order.
-pub fn theater_names_and_extensions() -> impl Iterator<Item = (&'static str, &'static str)> {
-    THEATER_DEFS
-        .iter()
-        .map(|(name, def)| (*name, def.extension))
-}
-
-/// The radar's terrain brightness for a theater name: that of the theater
-/// [`theater_def`] finds, 1.0 when it finds none.
-pub fn theater_radar_brightness(name: &str) -> f32 {
-    theater_def(name).map_or(1.0, |def| def.radar_brightness)
-}
-
-/// Look up the theater definition for a theater name (e.g., "TEMPERATE"):
-/// the definition of the theater `FindTheater @ 0x0048DBE0`
-/// ([`ImageTheater::from_name`]) finds for it, `None` when it finds none.
-fn theater_def(name: &str) -> Option<&'static TheaterDef> {
-    let theater = ImageTheater::from_name(name);
-    THEATER_DEFS
-        .iter()
-        .find(|(identifier, _)| ImageTheater::from_name(identifier) == theater)
-        .map(|(_, def)| def)
-}
-
 /// Result of loading theater data: tilesets, palettes, extension, raw INI bytes.
 pub struct TheaterData {
     pub lookup: TilesetLookup,
@@ -843,7 +712,7 @@ pub struct TheaterData {
     /// Tile-identity `[General]` keys consumed by the random-map generator.
     pub rmg_tiles: RmgTileKeys,
     /// First tiles of `[General] Ice1Set`/`Ice2Set`/`Ice3Set`, the Firestorm
-    /// ice chain's three families (docs/ts-ice.md). `None` keeps ice off.
+    /// ice chain's three families (docs/en/ts-ice.md). `None` keeps ice off.
     pub ice_sets: Option<[u16; 3]>,
     pub(crate) terrain_files: TerrainFiles,
 }
@@ -897,31 +766,6 @@ impl BridgeMiddleTiles {
         }
         (!tile_ids.is_empty()).then_some(Self { tile_ids })
     }
-}
-
-/// The theater INI `load_theater` reads for a control name: the one the
-/// selected INI roots name (`IniRoots::theater_ini`), else the stock
-/// `%sMD.INI` name. VERA: falling back keeps a game folder that loaded the
-/// stock INI before a suffix was selected loading.
-fn theater_ini_name(asset_manager: &AssetManager, control_name: &str) -> String {
-    let selected = asset_manager.ini_roots().theater_ini(control_name);
-    if asset_manager.installed_file(&selected).is_some() {
-        return selected;
-    }
-    crate::util::ini_roots::IniRoots::default().theater_ini(control_name)
-}
-
-/// VERA: each theater's INI as `load_theater` names it, in table order. Its
-/// tilesets decide every map cell's land and height, so the multiplayer
-/// agreement and Quick Match's check for changed game files compare it.
-/// The lookup sees whichever theater MIX group the last load activated, and a
-/// suffixed INI that only a theater MIX holds is outside this; theater MIXes
-/// search last, and retail theater INIs come from `localmd.mix`.
-pub fn theater_ini_names(asset_manager: &AssetManager) -> Vec<String> {
-    THEATER_DEFS
-        .iter()
-        .map(|(_, def)| theater_ini_name(asset_manager, def.control_name))
-        .collect()
 }
 
 /// VERA: the theater tiles the game folder changes ([`changed_tiles`]).
@@ -1497,9 +1341,21 @@ fn resolve_contiguous_variant_chains(lookup: &mut TilesetLookup, asset_manager: 
         let Some(pristine) = pristine.as_deref() else {
             continue;
         };
-        *siblings = contiguous_variant_filenames(pristine, |candidate| {
-            asset_manager.get_ref(candidate).is_some()
-        });
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            *siblings = contiguous_variant_filenames(pristine, |candidate| {
+                asset_manager.get_ref(candidate).is_some()
+            });
+        }
+        // The browser build reads the probe for this question alone: a
+        // borrowed lookup would keep every variant TMP of the theater in wasm
+        // memory, which never shrinks, for a yes or no.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        {
+            *siblings = contiguous_variant_filenames(pristine, |candidate| {
+                asset_manager.get_shared(candidate).is_some()
+            });
+        }
         if !siblings.is_empty() {
             groups += 1;
             sibling_files += siblings.len();
@@ -1779,9 +1635,18 @@ pub fn inject_template_tiles(
     let filename = lookup
         .filename(tile_id as i32)
         .ok_or("no entry in TilesetLookup")?;
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let tmp_data = asset_manager
         .get_ref(filename)
         .ok_or_else(|| format!("TMP {filename} missing from MIX archives"))?;
+    // The browser build's: read for this call alone, not kept by its archive
+    // (wasm memory never shrinks); only the cell list is taken from it.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let tmp_share = asset_manager
+        .get_shared(filename)
+        .ok_or_else(|| format!("TMP {filename} missing from MIX archives"))?;
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let tmp_data: &[u8] = &tmp_share;
     let tmp = TmpFile::from_bytes(tmp_data)
         .map_err(|error| format!("TMP {filename} failed to parse: {error:#}"))?;
     // A map cell names its subtile in one byte, so a template's cells past
@@ -1798,7 +1663,7 @@ pub fn inject_template_tiles(
     Ok(())
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): a template's
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): a template's
 /// picture, one frame per TMP cell slot in file order (empty slots
 /// included), each cell's canvas (`pixel_width` x `pixel_height`, the
 /// diamond and its extra data) at the frame's top-left corner, the frames as
@@ -1820,8 +1685,19 @@ impl TilePicture {
         let max = tmp.tiles.iter().flatten().fold([1u32, 1u32], |max, tile| {
             [max[0].max(tile.pixel_width), max[1].max(tile.pixel_height)]
         });
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let found =
             crate::assets::picture_file::find_picture(name, |name| asset_manager.get_ref(name));
+        // The browser build's: the picture read for this template alone. Its
+        // archive would otherwise keep every tile picture the map draws in
+        // wasm memory, which never shrinks, after its cells are cut out.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let shared =
+            crate::assets::picture_file::find_picture(name, |name| asset_manager.get_shared(name));
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let found = shared
+            .as_ref()
+            .map(|(file, bytes)| (file.clone(), &**bytes));
         let file = found.as_ref().map_or(name, |(file, _)| &**file);
         let loaded = found
             .as_ref()
@@ -1949,7 +1825,25 @@ pub fn load_tile_images(
             }
         };
 
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let tmp_data: &[u8] = match asset_manager.get_ref(filename) {
+            Some(d) => d,
+            None => {
+                missing_file_count += sub_tiles.len() as u32;
+                if missing_file_samples.len() < SAMPLE_CAP {
+                    missing_file_samples.push((*tile_id, filename.to_string()));
+                }
+                log::trace!("TMP not found: {} (tile_id {})", filename, tile_id);
+                continue;
+            }
+        };
+        // The browser build's: the TMP read for this template alone, not kept
+        // by its archive (wasm memory never shrinks); its cells are decoded
+        // below and the file is not read again.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let tmp_share = asset_manager.get_shared(filename);
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let tmp_data: &[u8] = match tmp_share.as_deref() {
             Some(d) => d,
             None => {
                 missing_file_count += sub_tiles.len() as u32;
@@ -2031,7 +1925,16 @@ pub fn load_tile_images(
             continue;
         }
         for (var_idx, var_name) in var_names.iter().enumerate() {
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             let Some(var_data) = asset_manager.get_ref(var_name) else {
+                log::warn!("Resolved TMP variant disappeared during atlas load: {var_name}");
+                break;
+            };
+            // The browser build's, read for this variant alone as above.
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            let var_share = asset_manager.get_shared(var_name);
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            let Some(var_data) = var_share.as_deref() else {
                 log::warn!("Resolved TMP variant disappeared during atlas load: {var_name}");
                 break;
             };

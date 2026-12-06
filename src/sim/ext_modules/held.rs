@@ -36,14 +36,51 @@
 //!   the model or the infantry image. A write of 0 drops it, and so does the
 //!   object leaving the game; a conversion keeps it, as a conversion stays
 //!   in the category.
+//! - The house production controls (appendix 7.5), by house array index:
+//!   `IgnorePrerequisites` lets CanBuild (`production::can_build`) skip the
+//!   technology, country and prerequisite gates for that house as the
+//!   developer trainer's Tech All does, but after the room bans and module
+//!   refusals, and keeping the build limits; `InstantProduction` finishes
+//!   that house's builds of the factory kinds in its mask in the Factory
+//!   sweep (`production::step_factories`), as the trainer's Instant Build
+//!   does. One value per house, whichever source wrote last; the house's
+//!   defeat leaves them, as it leaves `AllowType`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::TechnoTypeReference;
 use crate::sim::anim_class::AnimId;
+use crate::sim::anim_class::anim_owner_coords;
+use crate::sim::anim_class::destroy_anim_with_context;
+use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::ext_modules::ExtModules;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// A pending reversion of a timed conversion.
@@ -72,6 +109,23 @@ pub(crate) struct ActionHeld {
     /// creation serial.
     #[serde(default)]
     images: BTreeMap<u64, String>,
+    /// `IgnorePrerequisites` and `InstantProduction` writes, by house array
+    /// index; a house both cleared drops out.
+    #[serde(default)]
+    houses: BTreeMap<u32, HouseControls>,
+}
+
+/// What modules set on one house's production (appendix 7.5).
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub(crate) struct HouseControls {
+    /// `IgnorePrerequisites`: CanBuild skips the technology, country and
+    /// prerequisite gates, keeping bans, module refusals and build limits.
+    pub(crate) ignore_prerequisites: bool,
+    /// `InstantProduction`: the factory kinds whose builds finish at once,
+    /// bits in `Factory.<Kind>` order.
+    pub(crate) instant_production: u8,
 }
 
 /// An animation a module keeps on an object.
@@ -94,9 +148,9 @@ impl ActionHeld {
             && self.forbidden.is_empty()
             && self.doors.is_empty()
             && self.images.is_empty()
+            && self.houses.is_empty()
             && self.anims.is_empty()
     }
-
 
     /// A held animation lives in engine memory across module callbacks. Bound
     /// the total, including attachments waiting for their owner to reappear.
@@ -111,6 +165,33 @@ impl ActionHeld {
             Some(open) => self.doors.insert(object, open),
             None => self.doors.remove(&object),
         };
+    }
+
+    /// One house's production controls, the defaults when none is held.
+    pub(super) fn house_controls(&self, house: u32) -> HouseControls {
+        self.houses.get(&house).copied().unwrap_or_default()
+    }
+
+    /// The production controls as checksum bytes, `None` when no house
+    /// holds any.
+    pub(super) fn house_controls_bytes(&self) -> Option<impl Iterator<Item = u8> + '_> {
+        (!self.houses.is_empty()).then(|| {
+            self.houses.iter().flat_map(|(house, c)| {
+                house
+                    .to_le_bytes()
+                    .into_iter()
+                    .chain([u8::from(c.ignore_prerequisites), c.instant_production])
+            })
+        })
+    }
+
+    /// Stores `house`'s production controls; the defaults drop the entry.
+    pub(super) fn set_house_controls(&mut self, house: u32, controls: HouseControls) {
+        if controls == HouseControls::default() {
+            self.houses.remove(&house);
+        } else {
+            self.houses.insert(house, controls);
+        }
     }
 
     /// `ImageOverride`: draws `object` as `image`, or as itself with `None`.
@@ -132,8 +213,8 @@ impl ActionHeld {
         frames: i64,
         frame: u32,
     ) {
-        let until = (frames >= 0)
-            .then(|| frame.saturating_add(u32::try_from(frames).unwrap_or(u32::MAX)));
+        let until =
+            (frames >= 0).then(|| frame.saturating_add(u32::try_from(frames).unwrap_or(u32::MAX)));
         self.anims.push(HeldAnim {
             object,
             anim_type,
@@ -218,124 +299,392 @@ impl ActionHeld {
 }
 
 pub(super) fn held_anim_hidden(entity: &crate::sim::game_entity::GameEntity) -> bool {
-    entity.lifecycle.in_limbo()
-        || entity.cloak.as_ref().is_some_and(|cloak| cloak.is_fully_cloaked())
+    entity.lifecycle.in_limbo() || entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
 }
 
 impl Simulation {
     /// How a module's `DoorOpen` write has object `id`'s door drawn.
     pub fn ext_module_door(&self, id: u64) -> Option<bool> {
-        self.ext_modules.held.doors.get(&id).copied()
+        ext_module_door(&self.ext_modules, id)
     }
+}
 
+/// How a module's `DoorOpen` write has object `id`'s door drawn.
+pub fn ext_module_door(ext_modules: &ExtModules, id: u64) -> Option<bool> {
+    ext_modules.held.doors.get(&id).copied()
+}
+
+impl Simulation {
     /// Every TechnoType a module's `ImageOverride` draws some object as.
     pub fn ext_module_images(&self) -> impl Iterator<Item = &str> {
-        self.ext_modules.held.images.values().map(String::as_str)
+        ext_module_images(&self.ext_modules)
     }
+}
 
+/// Every TechnoType a module's `ImageOverride` draws some object as.
+pub fn ext_module_images(ext_modules: &ExtModules) -> impl Iterator<Item = &str> {
+    ext_modules.held.images.values().map(String::as_str)
+}
+
+impl Simulation {
     /// The TechnoType a module's `ImageOverride` draws object `id` as.
     pub fn ext_module_image(&self, id: u64) -> Option<&str> {
-        self.ext_modules.held.images.get(&id).map(String::as_str)
+        ext_module_image(&self.ext_modules, id)
     }
+}
 
-    /// The module phase's kept animations, in attach order: one whose time
-    /// is up or whose object left the game is destroyed and dropped; one
-    /// whose object is in limbo or fully cloaked is destroyed and kept; one
-    /// that is gone or no longer the object's while it shows is made again.
-    pub(super) fn maintain_ext_module_anims(&mut self, rules: &RuleSet) {
-        if self.ext_modules.held.anims.is_empty() {
-            return;
+/// The TechnoType a module's `ImageOverride` draws object `id` as.
+pub fn ext_module_image(ext_modules: &ExtModules, id: u64) -> Option<&str> {
+    ext_modules.held.images.get(&id).map(String::as_str)
+}
+
+/// The module phase's kept animations, in attach order: one whose time
+/// is up or whose object left the game is destroyed and dropped; one
+/// whose object is in limbo or fully cloaked is destroyed and kept; one
+/// that is gone or no longer the object's while it shows is made again.
+pub(super) fn maintain_ext_module_anims(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    ext_modules: &mut ExtModules,
+    rules: &RuleSet,
+) {
+    if ext_modules.held.anims.is_empty() {
+        return;
+    }
+    let frame = session.binary_frame();
+    let mut held = std::mem::take(&mut ext_modules.held.anims);
+    held.retain_mut(|kept| {
+        let entity = substrate.entities.get(kept.object);
+        let gone = kept.until.is_some_and(|until| until <= frame)
+            || entity.is_none_or(|entity| !entity.lifecycle.object_alive());
+        let hidden = entity.is_some_and(held_anim_hidden);
+        let live = kept.anim.filter(|&anim| {
+            substrate
+                .anims
+                .get(anim)
+                .is_some_and(|live| live.owner_entity() == Some(kept.object))
+        });
+        if gone || hidden {
+            if let Some(anim) = live {
+                destroy_anim_with_context(
+                    object_placement_scope_depth,
+                    substrate,
+                    interner,
+                    building_upgrade_art_names,
+                    terrain_objects,
+                    ore_growth_config,
+                    ore_growth_state,
+                    session,
+                    rng,
+                    native_unique_ids_slot,
+                    fog,
+                    lifecycle_test_events,
+                    sounds,
+                    projectiles,
+                    waves,
+                    expiry_listeners,
+                    resolved_terrain,
+                    shared_cell_dummy,
+                    overlay_grid,
+                    smudge_grid_slot,
+                    dirty_cells,
+                    power_states,
+                    alpha_shapes,
+                    anim,
+                    rules,
+                );
+            }
+            kept.anim = None;
+            return !gone;
         }
-        let frame = self.session.binary_frame();
-        let mut held = std::mem::take(&mut self.ext_modules.held.anims);
-        held.retain_mut(|kept| {
-            let entity = self.substrate.entities.get(kept.object);
-            let gone = kept.until.is_some_and(|until| until <= frame)
-                || entity.is_none_or(|entity| !entity.lifecycle.object_alive());
-            let hidden = entity.is_some_and(held_anim_hidden);
-            let live = kept.anim.filter(|&anim| {
-                self.substrate
-                    .anims
-                    .get(anim)
-                    .is_some_and(|live| live.owner_entity() == Some(kept.object))
-            });
-            if gone || hidden {
-                if let Some(anim) = live {
-                    self.destroy_anim_with_context(anim, rules);
-                }
-                kept.anim = None;
-                return !gone;
-            }
-            if live.is_none() {
-                kept.anim = self.spawn_attached_anim(rules, kept.object, kept.anim_type, true);
-            }
-            true
-        });
-        self.ext_modules.held.anims = held;
-    }
+        if live.is_none() {
+            kept.anim = spawn_attached_anim(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                alpha_shapes,
+                rules,
+                kept.object,
+                kept.anim_type,
+                true,
+            );
+        }
+        true
+    });
+    ext_modules.held.anims = held;
+}
 
-    /// One pass (or held loops) of AnimType `anim_type` (its array index) attached to
-    /// `object` as team script action 51 (`0x006EF610`) attaches one: delay
-    /// 0, the type's loops, draw flags `0x600`, at the object's GetCoords.
-    /// `None` for an object not on the map or an animation that does not
-    /// construct.
-    pub(super) fn spawn_attached_anim(
-        &mut self,
-        rules: &RuleSet,
-        object: u64,
-        anim_type: i32,
-        hold: bool,
-    ) -> Option<AnimId> {
-        let type_name = rules.anim_type_runtime_key_by_index(anim_type)?;
-        let placed = self.substrate.entities.get(object).is_some_and(|entity| {
-            entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo()
-        });
-        let world = placed.then(|| self.anim_owner_coords(object)).flatten()?;
-        let type_id = self.interner.intern(&type_name);
-        let (rx, ry, sub_x, sub_y, level) = world.to_cell_sub_z();
-        let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
-            loop_count: 1,
-            draw_flags: 0x600,
-            owner: Some(object),
-            ..crate::sim::components::AnimClassSpawnDescriptor::new(
-                type_id, rx, ry, sub_x, sub_y, level,
+/// One pass (or held loops) of AnimType `anim_type` (its array index) attached to
+/// `object` as team script action 51 (`0x006EF610`) attaches one: delay
+/// 0, the type's loops, draw flags `0x600`, at the object's GetCoords.
+/// `None` for an object not on the map or an animation that does not
+/// construct.
+pub(super) fn spawn_attached_anim(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    object: u64,
+    anim_type: i32,
+    hold: bool,
+) -> Option<AnimId> {
+    let type_name = rules.anim_type_runtime_key_by_index(anim_type)?;
+    let placed = substrate
+        .entities
+        .get(object)
+        .is_some_and(|entity| entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo());
+    let world = placed
+        .then(|| {
+            anim_owner_coords(
+                &substrate.entities,
+                &*terrain_objects,
+                resolved_terrain.as_ref(),
+                object,
             )
-        };
-        let anim = self.spawn_anim_at_world(rules, descriptor, world).ok()?;
-        if hold && let Some(live) = self.substrate.anims.get_mut(anim) {
-            live.hold_loops();
-        }
-        Some(anim)
+        })
+        .flatten()?;
+    let type_id = interner.intern(&type_name);
+    let (rx, ry, sub_x, sub_y, level) = world.to_cell_sub_z();
+    let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
+        loop_count: 1,
+        draw_flags: 0x600,
+        owner: Some(object),
+        ..crate::sim::components::AnimClassSpawnDescriptor::new(
+            type_id, rx, ry, sub_x, sub_y, level,
+        )
+    };
+    let anim = spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        world,
+    )
+    .ok()?;
+    if hold && let Some(live) = substrate.anims.get_mut(anim) {
+        live.hold_loops();
     }
+    Some(anim)
+}
 
-    /// Destroys a module-kept animation the engine has not destroyed yet.
-    pub(super) fn destroy_held_anim(&mut self, anim: AnimId, rules: &RuleSet) {
-        if self.substrate.anims.get(anim).is_some() {
-            self.destroy_anim_with_context(anim, rules);
-        }
+/// Destroys a module-kept animation the engine has not destroyed yet.
+pub(super) fn destroy_held_anim(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    anim: AnimId,
+    rules: &RuleSet,
+) {
+    if substrate.anims.get(anim).is_some() {
+        destroy_anim_with_context(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            anim,
+            rules,
+        );
     }
+}
 
-    /// Whether a module's `AllowType` forbade `obj` to `owner`.
-    pub(crate) fn ext_module_forbids(
-        &self,
-        rules: &RuleSet,
-        owner: InternedId,
-        obj: &ObjectType,
-    ) -> bool {
-        let forbidden = &self.ext_modules.held.forbidden;
-        if forbidden.is_empty() {
-            return false;
-        }
-        let house = self
-            .houses
+/// Whether a module's `IgnorePrerequisites` holds for `owner`.
+pub(crate) fn ext_module_ignores_prerequisites(
+    houses: &Houses,
+    ext_modules: &ExtModules,
+    owner: InternedId,
+) -> bool {
+    let held = &ext_modules.held.houses;
+    !held.is_empty()
+        && houses
             .index_of(owner)
-            .and_then(|index| u32::try_from(index).ok());
-        match (house, rules.type_handle(&obj.id)) {
-            (Some(house), Some(handle)) => forbidden.contains(&(house, handle.0)),
-            _ => false,
-        }
-    }
+            .and_then(|index| u32::try_from(index).ok())
+            .is_some_and(|house| held.get(&house).is_some_and(|c| c.ignore_prerequisites))
+}
 
+impl super::Host<'_, '_> {
+    /// `set` of `IgnorePrerequisites` (0 or 1) or `InstantProduction` (a
+    /// mask of the six factory kinds) on house `index` (module docs). A
+    /// change of `IgnorePrerequisites` asks for the house's tech-tree
+    /// recheck (House+0x1FC), as the trainer's Tech All does, so its
+    /// sidebar and superweapons follow at the late house step.
+    pub(super) fn write_house_controls(
+        &mut self,
+        index: usize,
+        name: &str,
+        value: i64,
+    ) -> Result<vera20k_wasm_ext::Status, vera20k_wasm_ext::Invalid> {
+        let valid = match name {
+            "IgnorePrerequisites" => (0..=1).contains(&value),
+            _ => (0..=i64::from(crate::sim::production::ALL_FACTORY_KINDS)).contains(&value),
+        };
+        if !valid {
+            return Err(vera20k_wasm_ext::Invalid(format!(
+                "{name} {value:#x} is out of range"
+            )));
+        }
+        let (Some(owner), Ok(house)) = (
+            self.sim.houses.order().get(index).copied(),
+            u32::try_from(index),
+        ) else {
+            return Ok(vera20k_wasm_ext::Status::Gone);
+        };
+        let held = &mut self.sim.ext_modules.held;
+        let mut controls = held.house_controls(house);
+        let was = controls.ignore_prerequisites;
+        match name {
+            "IgnorePrerequisites" => controls.ignore_prerequisites = value == 1,
+            _ => controls.instant_production = value as u8,
+        }
+        held.set_house_controls(house, controls);
+        if was != controls.ignore_prerequisites {
+            self.sim.houses.request_house_tech_tree_recheck(owner);
+        }
+        Ok(vera20k_wasm_ext::Status::Ok)
+    }
+}
+
+impl ExtModules {
+    /// Each house a module's `InstantProduction` holds for, by house array
+    /// index, with its factory-kind bits.
+    pub(crate) fn instant_production(&self) -> impl Iterator<Item = (usize, u8)> + '_ {
+        self.held
+            .houses
+            .iter()
+            .filter(|(_, c)| c.instant_production != 0)
+            .map(|(&house, c)| (house as usize, c.instant_production))
+    }
+}
+
+/// Whether a module's `AllowType` forbade `obj` to `owner`.
+pub(crate) fn ext_module_forbids(
+    houses: &Houses,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    owner: InternedId,
+    obj: &ObjectType,
+) -> bool {
+    let forbidden = &ext_modules.held.forbidden;
+    if forbidden.is_empty() {
+        return false;
+    }
+    let house = houses
+        .index_of(owner)
+        .and_then(|index| u32::try_from(index).ok());
+    match (house, rules.type_handle(&obj.id)) {
+        (Some(house), Some(handle)) => forbidden.contains(&(house, handle.0)),
+        _ => false,
+    }
+}
+
+impl Simulation {
     /// The module phase's reversions: each timed conversion whose time is
     /// up converts back, in object order. One that no longer converts (the
     /// object changed class meanwhile) is dropped.

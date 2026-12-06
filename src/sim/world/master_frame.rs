@@ -12,7 +12,51 @@
 //! repeating any earlier step.
 
 use super::*;
+use crate::map::overlay::OverlayEntry;
 use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::sim::anim_class::destroy_anim;
+use crate::sim::anim_class::presentation_anim_orphaned;
+use crate::sim::ares_make_stuff_up::ares_make_stuff_up_logic;
+use crate::sim::building_power::ares_refresh_temporal_factories;
+use crate::sim::combat::CombatLightRequest;
+use crate::sim::combat::ScreenShakeUpdate;
+use crate::sim::light_sources::LightingSources;
+use crate::sim::multiplayer_checksum::compute_multiplayer_frame_checksum;
+use crate::sim::scenario_post_map::refresh_bridge_runtime_after_crate_mark;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::SimFireEvent;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::command_schedule::issue_generated_frame_commands;
+use crate::sim::world::command_schedule::transfer_local_commands;
+use crate::sim::world::gated::FrameStepTrace;
+use crate::sim::world::ice::solidify_ice;
+use crate::sim::world::ice::tick_ice_growth;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::trace_lifecycle_for_test;
+use crate::sim::world::network_commands::network_command_queues;
+use crate::sim::world::planning::prune_invalid_planning_nodes;
+use crate::sim::world::planning::publish_planning_commands;
+use crate::sim::world::shroud_refresh::tick_fog_regrowth;
+use crate::sim::world::shroud_refresh::tick_shroud_growth;
+use crate::sim::world::sim_frame_upkeep::refresh_fog;
+use crate::sim::world::sim_frame_upkeep::spawn_wakes_for_frame;
+use crate::sim::world::sim_map_services::natural_outcome_exit_ready;
+use crate::sim::world::sim_map_services::termination_frame_requested;
+use crate::sim::world::sim_map_services::tick_ore_growth_rungs;
+use crate::sim::world::sim_map_services::tick_scenario_lighting_transition;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_map_services::trace_house_ai_activation_order;
+use crate::sim::world::sim_navigation_rebuild::finalize_frame_overlays_and_navigation;
+use crate::sim::world::sim_navigation_rebuild::finish_terrain_navigation_changes;
+#[cfg(debug_assertions)]
+use crate::sim::world::sim_object_admission::debug_assert_factory_invariants;
+#[cfg(debug_assertions)]
+use crate::sim::world::sim_object_admission::debug_assert_lifecycle_consistent;
+#[cfg(debug_assertions)]
+use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
+use crate::sim::world::sim_state_access::note_revision;
+use crate::sim::world::terrain_deformation::finish_terrain_dent;
 
 /// One named step of the master frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,24 +239,36 @@ impl Simulation {
     pub(crate) fn has_suspended_frame(&self) -> bool {
         self.frame_continuation.is_some()
     }
+}
 
-    /// Mark the step the frame enters: it advances the world's revision, and
-    /// tests observe the step itself.
-    #[inline]
-    fn enter_frame_step(&mut self, step: FrameStep) {
-        self.note_revision();
-        #[cfg(any(test, feature = "test-support"))]
-        self.frame_step_trace.push(step);
-        #[cfg(not(any(test, feature = "test-support")))]
-        let _ = step;
-    }
+/// Mark the step the frame enters: it advances the world's revision, and
+/// tests observe the step itself.
+#[inline]
+fn enter_frame_step(revision: &mut u64, frame_step_trace: &mut FrameStepTrace, step: FrameStep) {
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = frame_step_trace;
+    note_revision(revision);
+    #[cfg(any(test, feature = "test-support"))]
+    frame_step_trace.push(step);
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = step;
+}
 
+impl Simulation {
     /// The steps the frames since the last call entered, in order.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn take_frame_step_trace(&mut self) -> Vec<FrameStep> {
-        std::mem::take(&mut *self.frame_step_trace)
+        take_frame_step_trace(&mut self.frame_step_trace)
     }
+}
 
+/// The steps the frames since the last call entered, in order.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn take_frame_step_trace(frame_step_trace: &mut FrameStepTrace) -> Vec<FrameStep> {
+    std::mem::take(&mut *frame_step_trace)
+}
+
+impl Simulation {
     /// Advance exactly one authoritative simulation frame.
     ///
     /// This is the sole Main_Tick-shaped entry point, reached in production
@@ -240,8 +296,29 @@ impl Simulation {
                 "pending frame must be resumed before another Logic visit".to_owned(),
             ));
         }
+        // Nothing an anim or a discovery left for the world waits between
+        // frames: the frame's producers applied theirs, and none runs in the
+        // pending-delete drain or outside a frame
+        // ([`Self::apply_world_follow_ups`]).
+        debug_assert!(
+            !has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups),
+            "an anim or discovery follow-up was left between frames"
+        );
+        // Nor what a locomotor's stop left: its caller applied it
+        // ([`Self::apply_call_follow_ups`]).
+        debug_assert!(
+            self.substrate.call_follow_ups.is_empty(),
+            "a call's follow-up was left between frames"
+        );
+        // Nor a placement scope a step opened (`0xA8E7AC` is balanced
+        // around every native bracket).
+        debug_assert_eq!(
+            self.object_placement_scope.depth(),
+            0,
+            "a placement scope was left open between frames"
+        );
         // The disabled path reads no clock and does not construct a ledger.
-        let mut frame_clock = self
+        let frame_clock = self
             .frame_profiling
             .then(crate::sim::frame_profile::FrameClock::start);
         #[cfg(feature = "debug-tools")]
@@ -265,7 +342,7 @@ impl Simulation {
         // mid-tick raw-store consumers (vision, power, production, movement,
         // miner, aircraft, …) are dying-gated, so a corpse is excluded until
         // that drain.
-        let mut frame = FrameCompletion {
+        let frame = FrameCompletion {
             commands: Vec::new(),
             execute_tick: self.session.tick().saturating_add(1),
             executed_commands: 0,
@@ -279,27 +356,76 @@ impl Simulation {
             lane,
             poll_triggers,
         };
-        for step in LOGIC_STEPS {
-            self.enter_frame_step(step);
-            match frame_clock.as_mut() {
-                Some(clock) if step == FrameStep::LogicVector => clock.split_object_pass(|| {
-                    self.run_logic_step(step, &mut inputs, request, &mut frame)
-                })?,
-                _ => self.run_logic_step(step, &mut inputs, request, &mut frame)?,
+        self.run_logic_suffix(&mut inputs, request, frame, 0, None, frame_clock)
+    }
+
+    fn run_logic_suffix(
+        &mut self,
+        inputs: &mut FrameInputs<'_>,
+        request: LogicRequest<'_>,
+        mut frame: FrameCompletion,
+        first_step: usize,
+        finishing_step: Option<bool>,
+        mut frame_clock: Option<crate::sim::frame_profile::FrameClock>,
+    ) -> Result<MasterFrameOutput, FrameAdvanceError> {
+        for (logic_step, &step) in LOGIC_STEPS.iter().enumerate().skip(first_step) {
+            let mut finish_trigger_modules = step == FrameStep::Triggers;
+            if let Some(resume_modules) = finishing_step.filter(|_| logic_step == first_step) {
+                finish_trigger_modules = resume_modules;
+            } else {
+                enter_frame_step(&mut self.revision, &mut self.frame_step_trace, step);
+                match frame_clock.as_mut() {
+                    Some(clock) if step == FrameStep::LogicVector => {
+                        clock.split_object_pass(|| {
+                            self.run_logic_step(step, inputs, request, &mut frame)
+                        })?
+                    }
+                    Some(clock) if step == FrameStep::LocalAnims => {
+                        clock.split_particle_step(|| {
+                            self.run_logic_step(step, inputs, request, &mut frame)
+                        })?
+                    }
+                    _ => self.run_logic_step(step, inputs, request, &mut frame)?,
+                }
+            }
+            if !self.trigger_movie_waiting() && finish_trigger_modules {
+                finish_trigger_modules = false;
+                // The module phase follows the native Trigger poll, including
+                // a poll that continues on return from Play_Movie.
+                if !self.ext_modules.is_empty() {
+                    self.run_ext_module_phase(
+                        inputs.rules,
+                        inputs.overlay_registry,
+                        &mut inputs.effects,
+                    );
+                }
+            }
+            if !self.trigger_movie_waiting()
+                && has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups)
+            {
+                self.apply_world_follow_ups(inputs.rules, &mut inputs.effects);
+            }
+            if self.trigger_movie_waiting() {
+                let resume = TriggerMovieResume::Logic {
+                    step: logic_step,
+                    finish_trigger_modules,
+                };
+                return Ok(self.complete_or_suspend_frame(
+                    frame,
+                    FrameTailResult::TriggerMovie(resume),
+                    inputs,
+                    frame_clock,
+                ));
             }
             if let (Some(clock), Some(slot)) = (frame_clock.as_mut(), step.profile_slot()) {
                 clock.stamp(slot);
             }
         }
-        let tail_result = self.run_late_region(&mut inputs, &mut frame, None)?;
+        let tail_result = self.run_late_region(inputs, &mut frame, None)?;
         if let Some(clock) = frame_clock.as_mut() {
             clock.stamp(crate::sim::frame_profile::phase::LATE_AI);
         }
-        frame.bridge_state_changed |= self
-            .trigger_effects
-            .iter()
-            .any(|effect| matches!(effect, TriggerEffect::BridgeStateChanged));
-        Ok(self.complete_or_suspend_frame(frame, tail_result, &mut inputs, frame_clock))
+        Ok(self.complete_or_suspend_frame(frame, tail_result, inputs, frame_clock))
     }
 
     /// Run one step before the tail. Each arm calls the step's owner.
@@ -342,34 +468,150 @@ impl Simulation {
                 // Ares LogicClass_Update_1000 100680F0 heads Logic55AFB0
                 // (hook 0x55AFB3), before its trigger poll.
                 if rules.ares() {
-                    self.ares_make_stuff_up_logic(rules);
+                    ares_make_stuff_up_logic(
+                        &mut self.substrate.entities,
+                        &mut self.substrate.anims,
+                        &self.interner,
+                        &mut self.scenario_rng,
+                        self.map.resolved_terrain.as_ref(),
+                        self.session.binary_frame(),
+                        rules,
+                    );
                 }
                 if request.poll_triggers {
                     self.poll_triggers_for_master_frame(rules, overlay_registry, effects);
                 }
-                // The Wasm module phase (RFC 0001 section 5; its place in the
-                // frame is open question 8). Without modules it does nothing.
-                if !self.ext_modules.is_empty() {
-                    self.run_ext_module_phase(rules, overlay_registry, effects);
-                }
             }
             FrameStep::Shroud => {
-                self.tick_shroud_growth(UninitContext::new(rules).with_effects(effects));
+                tick_shroud_growth(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.display,
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.discovery_follow_ups,
+                    &self.interner,
+                    &mut self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.houses,
+                    &mut self.reveal_viewers,
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    UninitContext::new(rules).with_effects(effects),
+                );
                 // Logic55B29A/55B2AD: consume prior pending conceal at the signed
                 // pre-increment native frame boundary, before ore, Teams and live objects.
                 self.tick_pending_shroud_conceal(UninitContext::new(rules).with_effects(effects));
-                self.tick_fog_regrowth(UninitContext::new(rules).with_effects(effects));
+                tick_fog_regrowth(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.display,
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &self.substrate.anims,
+                    &mut self.substrate.discovery_follow_ups,
+                    &self.interner,
+                    &self.type_tech_levels,
+                    &self.terrain_objects,
+                    &mut self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_outputs,
+                    &mut self.houses,
+                    &mut self.reveal_viewers,
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &mut self.map.native_allocated_cell_cursor,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    UninitContext::new(rules).with_effects(effects),
+                );
             }
-            FrameStep::Lighting => self.tick_scenario_lighting_transition(rules),
-            FrameStep::IceGrowth => self.tick_ice_growth(rules, overlay_registry),
-            FrameStep::OreGrowth => self.tick_ore_growth_rungs(rules, overlay_registry, effects)?,
-            FrameStep::IceSolidify => self.solidify_ice(rules, overlay_registry),
+            FrameStep::Lighting => tick_scenario_lighting_transition(
+                &mut self.session,
+                &mut self.lighting_sources,
+                &self.lightning_storm,
+                &self.psychic_dominator,
+                &mut self.trigger_runtime,
+                rules,
+            ),
+            FrameStep::IceGrowth => tick_ice_growth(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.entities,
+                &self.interner,
+                &mut self.session,
+                &mut self.scenario_rng,
+                &mut self.navigation_requests,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &mut self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.dynamic_terrain_cells,
+                self.map.bridge_state.as_ref(),
+                &mut self.map.overlay_grid,
+                &mut self.dirty_cells,
+                rules,
+                overlay_registry,
+            ),
+            FrameStep::OreGrowth => tick_ore_growth_rungs(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.load_objects,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.lighting_sources,
+                &mut self.projectiles,
+                &mut self.waves,
+                &self.houses,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                overlay_registry,
+            )?,
+            FrameStep::IceSolidify => solidify_ice(
+                self.playfield_bounds(),
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.navigation_requests,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &mut self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.dynamic_terrain_cells,
+                &mut self.map.ice_cracks,
+                self.map.bridge_state.as_ref(),
+                &mut self.map.overlay_grid,
+                &mut self.dirty_cells,
+                rules,
+                overlay_registry,
+            ),
             // `BombListClass::UpdateAll` follows growth and spread (0x0055B4E1).
             FrameStep::BombList => Self::bomb_list_update(
                 &self.interner,
                 &mut self.substrate,
                 &self.houses,
-                &self.resolved_terrain,
+                &self.map.resolved_terrain,
                 &mut self.bombs,
                 &mut self.sound_events,
                 rules,
@@ -399,7 +641,7 @@ impl Simulation {
                 self.radiation.tick_decay(
                     self.session.binary_frame(),
                     rules,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     &mut self.lighting_sources,
                 );
                 // `LightSourceClass::UpdateLightConverts @ 0x00554D50`
@@ -439,13 +681,59 @@ impl Simulation {
                 // Ready/Commence.
             }
             // Native gate and cadence in `spawn_wakes_for_frame`.
-            FrameStep::Wakes => self.spawn_wakes_for_frame(rules, &inputs.tube_turns),
+            FrameStep::Wakes => spawn_wakes_for_frame(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &self.houses,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                &inputs.tube_turns,
+            ),
             FrameStep::Vision => {
                 // Sources open, move and close their sight at their own events
                 // (Unlimbo, arrival, Limbo), so an object spawned after this
                 // pass holds its sight already.
-                let vision_config = self.sight_reveal_config(rules);
-                self.refresh_fog(&vision_config, rules);
+                let vision_config = sight_reveal_config(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.houses,
+                    rules,
+                );
+                refresh_fog(
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.discovery_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.houses,
+                    &mut self.reveal_viewers,
+                    &self.map.path_grid,
+                    self.map.resolved_terrain.as_ref(),
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    &vision_config,
+                    rules,
+                );
             }
             FrameStep::TerrainNavigation => {
                 // Every class fired in its own live Logic slot (an aircraft
@@ -472,8 +760,22 @@ impl Simulation {
                 // (or this call), path searches read the old cell. Frequency:
                 // rare; a harvest, a crate pickup and a destroyed wall happen
                 // in a Foot turn or a damage commit.
-                self.finish_terrain_navigation_changes(rules, &[]);
-                Self::flush_smudge_dirty(&mut self.smudge_grid, &mut self.dirty_cells);
+                finish_terrain_navigation_changes(
+                    self.playfield_bounds(),
+                    &self.substrate.entities,
+                    &self.interner,
+                    self.object_placement_scope.depth(),
+                    &mut self.map.zone_grid,
+                    &mut self.map.path_grid,
+                    &mut self.map.structure_navigation_cells,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.bridge_state.as_ref(),
+                    &mut self.map.overlay_grid,
+                    &mut self.dirty_cells,
+                    rules,
+                    &[],
+                );
+                Self::flush_smudge_dirty(&mut self.map.smudge_grid, &mut self.dirty_cells);
                 // Retaliation is not a step: every receiver issues its Mission
                 // Override inline (`TechnoClass::ReceiveDamage 0x00702A43`),
                 // and passengers board in their class PerCellProcess.
@@ -499,8 +801,38 @@ impl Simulation {
                         // No expiry reaches a presentation anim, which nothing
                         // lists: it ends with its owner's UnInit instead
                         // (`AnimConstructorInput::Presentation`).
-                        if self.presentation_anim_orphaned(id) {
-                            self.destroy_anim(id, rules);
+                        if presentation_anim_orphaned(
+                            &self.substrate.entities,
+                            &self.substrate.anims,
+                            id,
+                        ) {
+                            destroy_anim(
+                                self.object_placement_scope_depth(),
+                                &mut self.substrate,
+                                &mut self.interner,
+                                &self.building_upgrade_art_names,
+                                &mut self.terrain_objects,
+                                &self.ore_growth_config,
+                                &mut self.ore_growth_state,
+                                &self.session,
+                                &mut self.scenario_rng,
+                                &mut self.native_unique_ids,
+                                &mut self.fog,
+                                &mut self.lifecycle_test_events,
+                                &mut self.sound_events,
+                                &mut self.projectiles,
+                                &mut self.waves,
+                                &mut self.expiry_listeners,
+                                &mut self.map.resolved_terrain,
+                                &self.map.shared_cell_dummy,
+                                &mut self.map.overlay_grid,
+                                &mut self.map.smudge_grid,
+                                &mut self.dirty_cells,
+                                &self.power_states,
+                                &mut self.alpha_shapes,
+                                id,
+                                rules,
+                            );
                             continue;
                         }
                         frame.bridge_state_changed |= self
@@ -528,7 +860,34 @@ impl Simulation {
             FrameStep::CrateRegen => {
                 // Firestorm's pending terrain dent (Firestorm 2.0 0x51EA50)
                 // runs in this slot of its LogicClass::AI.
-                self.finish_terrain_dent(rules, effects);
+                finish_terrain_dent(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.building_upgrade_art_names,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.fog,
+                    &mut self.lifecycle_test_events,
+                    &mut self.lighting_sources,
+                    &mut self.houses,
+                    &mut self.map.zone_grid,
+                    &mut self.map.path_grid,
+                    &mut self.map.structure_navigation_cells,
+                    &mut self.map.resolved_terrain,
+                    &mut self.map.dynamic_terrain_cells,
+                    &mut self.map.terrain_dent,
+                    self.map.bridge_state.as_ref(),
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    rules,
+                    effects,
+                );
                 // Called between `AlphaShapeClass::PurgeDisabled` and the
                 // Tactical, Factory and House callbacks, on the
                 // pre-increment frame counter this tick's steps have all
@@ -540,10 +899,30 @@ impl Simulation {
                 // pins that.
                 if let Some(overlay_registry) = overlay_registry {
                     let regen = crate::sim::crates::tick_crate_regeneration(
-                        self,
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.object_placement_scope,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.load_objects,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.lighting_sources,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &self.houses,
+                        &mut self.map,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
                         rules,
                         overlay_registry,
-                        effects,
                     )
                     .map_err(|error| {
                         FrameAdvanceError::new(
@@ -566,8 +945,12 @@ impl Simulation {
                         // random placer refuses any cell that already carries
                         // an overlay, so a crate can never sit on — or
                         // un-stamp — a bridge piece under stock rules.
-                        frame.bridge_state_changed |=
-                            self.refresh_bridge_runtime_after_crate_mark();
+                        frame.bridge_state_changed |= refresh_bridge_runtime_after_crate_mark(
+                            self.playfield_bounds(),
+                            self.playfield_size_height(),
+                            self.map.resolved_terrain.as_ref(),
+                            &mut self.map.bridge_state,
+                        );
                     }
                 }
             }
@@ -586,11 +969,21 @@ impl Simulation {
                 // object's repair. The tank-bunker install runs in the
                 // bunker's Repair mission.
                 if rules.ares() {
-                    self.ares_refresh_temporal_factories(rules, effects);
+                    ares_refresh_temporal_factories(&mut self.substrate, &self.interner, rules);
+                    // The queue refreshes it left (BuildingExt::
+                    // UpdateFactoryQueues `10013250`), before the sweep.
+                    self.apply_call_follow_ups(rules, effects);
                 }
-                production::step_factories(self);
+                production::step_factories(
+                    &mut self.production,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.ext_modules,
+                    &mut self.houses,
+                );
                 #[cfg(any(test, feature = "test-support"))]
-                self.trace_house_ai_activation_order(
+                trace_house_ai_activation_order(
+                    &mut self.house_ai_activation_order_test_trace,
                     HouseAiActivationOrderTestEvent::ProductionCompleted,
                 );
             }
@@ -618,7 +1011,11 @@ impl Simulation {
             ..
         } = *inputs;
         if cursor.is_none() {
-            self.enter_frame_step(FrameStep::Houses);
+            enter_frame_step(
+                &mut self.revision,
+                &mut self.frame_step_trace,
+                FrameStep::Houses,
+            );
         }
         // The factory sweep has already run. This early House update assesses
         // its services before both defeat processing and strategic AI command
@@ -638,15 +1035,53 @@ impl Simulation {
             cursor,
         ) {
             Ok(generated) => generated,
+            Err(cursor) if self.trigger_movie_waiting() => {
+                return Ok(FrameTailResult::TriggerMovie(
+                    TriggerMovieResume::HouseOutcome(cursor),
+                ));
+            }
             Err(cursor) => return Ok(FrameTailResult::OutcomeWait(cursor)),
         };
-        self.issue_generated_frame_commands(generated);
+        issue_generated_frame_commands(
+            &self.substrate.entities,
+            &self.session,
+            &self.houses,
+            &mut self.pending_commands,
+            &mut self.local_commands,
+            &self.dispatch_reserved_slots,
+            &mut self.frame_command_admissions,
+            *self.replaying_recorded_commands,
+            generated,
+        );
+        if self.trigger_movie_waiting() {
+            return Ok(FrameTailResult::TriggerMovie(
+                TriggerMovieResume::BeforeQueue,
+            ));
+        }
+        self.run_late_queue(inputs, frame)
+    }
+
+    fn run_late_queue(
+        &mut self,
+        inputs: &mut FrameInputs<'_>,
+        frame: &mut FrameCompletion,
+    ) -> Result<FrameTailResult, FrameAdvanceError> {
         // MainTick55DD9B -> PlanMgr637550 publishes Logic-generated plan
         // events before Queue_AI's CRC and network exchange, even if it waits.
-        self.publish_planning_commands();
+        publish_planning_commands(
+            &self.session,
+            &mut self.pending_commands,
+            &self.local_commands,
+            &self.dispatch_reserved_slots,
+            &mut self.frame_command_admissions,
+            &mut self.planning,
+        );
         #[cfg(any(test, feature = "test-support"))]
         if self.session.tick() > 0 {
-            self.trace_house_ai_activation_order(HouseAiActivationOrderTestEvent::DefeatProcessed);
+            trace_house_ai_activation_order(
+                &mut self.house_ai_activation_order_test_trace,
+                HouseAiActivationOrderTestEvent::DefeatProcessed,
+            );
         }
 
         // `Queue_AI_Multiplayer` computes and stores the sync checksum
@@ -657,7 +1092,24 @@ impl Simulation {
         {
             *self.frame_sync_checksum = Some(FrameSyncChecksum {
                 frame: self.session.binary_frame(),
-                checksum: self.compute_multiplayer_frame_checksum(),
+                checksum: compute_multiplayer_frame_checksum(
+                    &self.substrate.logic,
+                    &self.substrate.display,
+                    &self.substrate.entities,
+                    &self.substrate.anims,
+                    &self.substrate.voxel_anims,
+                    &self.substrate.spotlights,
+                    &self.substrate.particle_systems,
+                    &self.terrain_objects,
+                    &mut self.scenario_rng,
+                    &self.projectiles,
+                    &self.waves,
+                    &self.houses,
+                    self.map.smudge_grid.as_ref(),
+                    &self.trigger_runtime,
+                    &self.ext_modules,
+                    self.session.binary_frame(),
+                ),
             });
         }
 
@@ -670,7 +1122,9 @@ impl Simulation {
                     format!("multiplayer checksum: {error}"),
                 )
             })?;
-            effects.record_frame_checksum(sync.frame, checksum.value);
+            inputs
+                .effects
+                .record_frame_checksum(sync.frame, checksum.value);
             Some(NetworkQueueContext {
                 frame: sync.frame,
                 checksum: checksum.value,
@@ -696,7 +1150,19 @@ impl Simulation {
             ..
         } = *inputs;
         let pass = if let Some(context) = context {
-            match effects.exchange_commands(context, &mut self.network_command_queues()) {
+            match effects.exchange_commands(
+                context,
+                &mut network_command_queues(
+                    &self.substrate.entities,
+                    &mut self.session,
+                    &self.houses,
+                    &mut self.pending_commands,
+                    &mut self.local_commands,
+                    &self.dispatch_reserved_slots,
+                    &mut self.frame_command_admissions,
+                    *self.replaying_recorded_commands,
+                ),
+            ) {
                 Ok(pass) => pass,
                 Err(NetworkCommandError::Interrupted(reason)) => {
                     frame
@@ -727,7 +1193,14 @@ impl Simulation {
         // Keep local occupancy until this transfer; the earlier app drain is
         // only for already-admitted commands and local frame ingress.
         if pass.is_none() {
-            self.transfer_local_commands();
+            transfer_local_commands(
+                &self.session,
+                &mut self.pending_commands,
+                &mut self.local_commands,
+                &self.dispatch_reserved_slots,
+                &mut self.frame_command_admissions,
+                *self.replaying_recorded_commands,
+            );
         }
 
         // EventClass dispatch is a Main_Tick tail rung: the complete live
@@ -741,6 +1214,11 @@ impl Simulation {
             // including earlier wait polls; never admit that journal twice.
             self.dispatch_owned_commands(&[], rules, frame.execute_tick, effects)
         };
+        // What the commands' anims and discoveries left for the world lands
+        // after them ([`Self::apply_world_follow_ups`]).
+        if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
+            self.apply_world_follow_ups(rules, effects);
+        }
         let failure = match result {
             Ok((executed, spawned)) => {
                 frame.executed_commands += executed;
@@ -768,6 +1246,15 @@ impl Simulation {
         // step (RFC 0001 section 6g). Without modules this does nothing.
         if failure.is_none() && pass != Some(NetworkQueuePass::SkipDispatch) {
             frame.spawned_entities |= self.run_ext_module_orders(rules, effects);
+            if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
+                self.apply_world_follow_ups(rules, effects);
+            }
+            // VERA improvement: VERA AI's commanders give their orders after
+            // the players' and the modules' (docs/en/vera-ai.md).
+            frame.spawned_entities |= self.run_vera_commanders(rules, effects);
+            if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
+                self.apply_world_follow_ups(rules, effects);
+            }
         }
         frame
             .commands
@@ -780,54 +1267,101 @@ impl Simulation {
                 failure.expect("checksum failure"),
             ));
         }
-        Ok(FrameTailResult::Complete(
-            self.commit_frame_tail(inputs, frame.execute_tick),
-        ))
+        if self.trigger_movie_waiting() {
+            return Ok(FrameTailResult::TriggerMovie(
+                TriggerMovieResume::BeforeCommit,
+            ));
+        }
+        Ok(self.commit_frame_tail(inputs, frame.execute_tick))
     }
 
     /// MainTick55DE7E..55DEA4 is also reached after a CRC modal returns.
     /// Independent victory/defeat/restart/EXIT flags still skip this tail.
-    pub(super) fn commit_frame_tail(
+    fn commit_frame_tail(
         &mut self,
         inputs: &mut FrameInputs<'_>,
         execute_tick: u64,
-    ) -> bool {
-        let FrameInputs {
-            rules,
-            overlay_registry: _,
-            tick_ms,
-            ref mut effects,
-            ..
-        } = *inputs;
+    ) -> FrameTailResult {
         // MainTick55DE45 -> PlanMgr637550 publishes command-generated plans
         // after Queue_AI, using any TIMING change it just applied. Native
         // publishes before checking the terminal flags55DE4F..55DE71 too.
-        self.publish_planning_commands();
+        publish_planning_commands(
+            &self.session,
+            &mut self.pending_commands,
+            &self.local_commands,
+            &self.dispatch_reserved_slots,
+            &mut self.frame_command_admissions,
+            &mut self.planning,
+        );
         // Main_Tick returns immediately on a terminal result. The wrapping
         // frame commit, pacing tail, and pending-delete drain are all skipped
         // on that same terminating call.
-        if self.termination_frame_requested() {
-            return false;
+        if termination_frame_requested(&self.session, *self.quit_requested, *self.connection_lost) {
+            return FrameTailResult::Complete(false);
         }
 
         // Commit the wrapping native frame LATE, after every phase has observed
         // frame N. Stored-start timer consumers therefore capture N, and the
         // next admitted advance begins on N+1. The host's step paces the frame
         // and never sets the session clock, which counts native frames.
-        self.session.commit_native_frame(tick_ms);
-        self.enter_frame_step(FrameStep::FrameCommit);
+        self.session.commit_native_frame(inputs.tick_ms);
+        enter_frame_step(
+            &mut self.revision,
+            &mut self.frame_step_trace,
+            FrameStep::FrameCommit,
+        );
         #[cfg(any(test, feature = "test-support"))]
-        self.trace_lifecycle_for_test(LifecycleTestEvent::BinaryFrameCommitted);
+        trace_lifecycle_for_test(
+            &mut self.lifecycle_test_events,
+            LifecycleTestEvent::BinaryFrameCommitted,
+        );
+
+        // Every producer above applied what its anims and discoveries left for
+        // the world: none is saved, so none may wait for the next frame.
+        debug_assert!(
+            !has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups),
+            "an anim or discovery follow-up outlived its frame"
+        );
+        debug_assert!(
+            self.substrate.call_follow_ups.is_empty(),
+            "a call's follow-up outlived its frame"
+        );
 
         // The one ordinary ProcessPendingDelete drain follows the native frame
         // commit. Alive queue entries keep their position; ready duplicate IDs
         // collapse and physically finalize exactly once.
-        self.enter_frame_step(FrameStep::PendingDelete);
-        self.process_pending_delete_with(rules, effects, 1, self.session.started());
+        enter_frame_step(
+            &mut self.revision,
+            &mut self.frame_step_trace,
+            FrameStep::PendingDelete,
+        );
+        self.finish_pending_delete_frame(inputs, execute_tick, None)
+    }
+
+    fn finish_pending_delete_frame(
+        &mut self,
+        inputs: &mut FrameInputs<'_>,
+        execute_tick: u64,
+        resume: Option<usize>,
+    ) -> FrameTailResult {
+        if let Some(next) = self.drain_pending_delete_from(
+            inputs.rules,
+            &mut inputs.effects,
+            1,
+            self.session.started(),
+            resume,
+        ) {
+            return FrameTailResult::TriggerMovie(TriggerMovieResume::PendingDelete(next));
+        }
 
         // MainTick55DEA4 follows Frame++ and ProcessPendingDelete725C70.
         // Network waits and terminal transitions never enter this tail.
-        self.prune_invalid_planning_nodes();
+        prune_invalid_planning_nodes(
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.map.resolved_terrain.as_ref(),
+            &mut self.planning,
+        );
 
         // Validate actual membership after the drain. Rebuilding from current
         // phase/terrain would erase legitimate retained Cell list history.
@@ -844,7 +1378,7 @@ impl Simulation {
         // The separate Rust session tick has no direct native field; preserve
         // its existing post-debug-validation relation.
         self.session.complete_tick(execute_tick);
-        true
+        FrameTailResult::Complete(true)
     }
 
     /// Fixture-only frame adapter (F09): unit tests drive one Main_Tick-shaped
@@ -863,7 +1397,7 @@ impl Simulation {
         overlay_registry: Option<&OverlayTypeRegistry>,
         tick_ms: u32,
     ) -> TickResult {
-        self.install_fixture_path_grid(path_grid);
+        install_fixture_path_grid(&mut self.map.path_grid, path_grid);
         self.advance_master_frame(
             commands,
             rules.unwrap_or(RuleSet::empty_for_test()),
@@ -902,19 +1436,6 @@ impl Simulation {
         )
     }
 
-    /// Exercise a frame whose fixture deliberately withholds overlay types.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn advance_app_frame_without_overlay_types_for_test(
-        &mut self,
-        commands: &[CommandEnvelope],
-        rules: &RuleSet,
-        tick_ms: u32,
-        lane: TickLane,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<SimFrameOutput, FrameAdvanceError> {
-        self.advance_and_collect_frame(commands, rules, None, tick_ms, lane, effects)
-    }
-
     fn advance_and_collect_frame(
         &mut self,
         commands: &[CommandEnvelope],
@@ -933,43 +1454,170 @@ impl Simulation {
             true,
             effects,
         );
-        // A failed frame must not carry a previous caller's derived interest
-        // into a later headless, replay or ordinary presentation frame.
-        self.unit_voice_visit_interest.clear();
-        Ok(self.collect_frame_output(frame?, effects))
+        if !self.trigger_movie_waiting() {
+            // Derived interest normally lasts one visit, including any
+            // remainder of Logic that plays after a fullscreen movie.
+            self.unit_voice_visit_interest.clear();
+        }
+        Ok(self.collect_frame(frame?, effects))
+    }
+
+    fn collect_frame(
+        &mut self,
+        frame: MasterFrameOutput,
+        effects: &mut FrameEffects<'_>,
+    ) -> SimFrameOutput {
+        collect_frame_output(
+            &mut self.lifecycle_outputs,
+            &mut self.frame_overlay_updates,
+            &mut self.frame_overlay_removals,
+            &mut self.trigger_effects,
+            &mut self.sound_events,
+            &mut self.lighting_sources,
+            &mut self.fire_events,
+            &mut self.combat_light_requests,
+            &mut self.screen_shake_updates,
+            &mut self.frame_sync_checksum,
+            frame,
+            effects,
+        )
+    }
+
+    pub fn resume_after_trigger_movie(
+        &mut self,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) -> Result<SimFrameOutput, FrameAdvanceError> {
+        if !self.trigger_movie_waiting() {
+            return Err(FrameAdvanceError::new(
+                self.session.tick(),
+                self.session.binary_frame(),
+                0,
+                "no trigger movie frame is pending".to_owned(),
+            ));
+        }
+        let Some(FrameContinuation::TriggerMovie(pending)) = self.frame_continuation.take() else {
+            unreachable!("a playing trigger movie has a suspended Logic frame");
+        };
+        let mut inputs = FrameInputs::bound(rules, pending.tick_ms, effects.reborrow());
+        inputs.tube_turns = pending.tube_turns;
+        self.resume_trigger_movie_actions(rules, inputs.overlay_registry, &mut inputs.effects);
+        // Logic steps drain their own discoveries and anims. A movie in the
+        // tail may create more when its remaining actions run (e.g. reveal
+        // a tagged unit). Deliver those at this boundary, before committing.
+        if !matches!(pending.resume, TriggerMovieResume::Logic { .. })
+            && !self.trigger_movie_waiting()
+            && has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups)
+        {
+            self.apply_world_follow_ups(rules, &mut inputs.effects);
+        }
+        let mut frame = pending.frame;
+        let outcome = if self.trigger_movie_waiting() {
+            Ok(self.complete_or_suspend_frame(
+                frame,
+                FrameTailResult::TriggerMovie(pending.resume),
+                &mut inputs,
+                None,
+            ))
+        } else {
+            match pending.resume {
+                TriggerMovieResume::Logic {
+                    step,
+                    finish_trigger_modules,
+                } => {
+                    let request = LogicRequest {
+                        ingress: &[],
+                        lane: TickLane::Ordinary,
+                        poll_triggers: true,
+                    };
+                    self.run_logic_suffix(
+                        &mut inputs,
+                        request,
+                        frame,
+                        step,
+                        Some(finish_trigger_modules),
+                        None,
+                    )
+                }
+                late => {
+                    let tail = match late {
+                        TriggerMovieResume::HouseOutcome(cursor) => {
+                            self.run_late_region(&mut inputs, &mut frame, Some(cursor))?
+                        }
+                        TriggerMovieResume::BeforeQueue => {
+                            self.run_late_queue(&mut inputs, &mut frame)?
+                        }
+                        TriggerMovieResume::BeforeCommit => {
+                            self.commit_frame_tail(&mut inputs, frame.execute_tick)
+                        }
+                        TriggerMovieResume::PendingDelete(index) => self
+                            .finish_pending_delete_frame(
+                                &mut inputs,
+                                frame.execute_tick,
+                                Some(index),
+                            ),
+                        TriggerMovieResume::Logic { .. } => unreachable!(),
+                    };
+                    Ok(self.complete_or_suspend_frame(frame, tail, &mut inputs, None))
+                }
+            }
+        };
+        if !self.trigger_movie_waiting() {
+            self.unit_voice_visit_interest.clear();
+        }
+        Ok(self.collect_frame(outcome?, &mut inputs.effects))
     }
 
     /// HouseClass::Update4F860F/4F8736 has not yet published its request.
     pub fn pending_outcome_wait(&self) -> Option<crate::sim::house_state::HouseOutcomeKind> {
-        match &*self.frame_continuation {
-            Some(FrameContinuation::Outcome(pending)) => Some(pending.cursor.kind),
-            _ => None,
-        }
+        pending_outcome_wait(&self.frame_continuation)
     }
+}
 
+/// HouseClass::Update4F860F/4F8736 has not yet published its request.
+pub fn pending_outcome_wait(
+    frame_continuation_slot: &Option<crate::sim::world::FrameContinuation>,
+) -> Option<crate::sim::house_state::HouseOutcomeKind> {
+    match frame_continuation_slot {
+        Some(FrameContinuation::Outcome(pending)) => Some(pending.cursor.kind),
+        _ => None,
+    }
+}
+
+impl Simulation {
     pub(crate) fn validate_frame_continuation_for_restore(&self) -> Result<(), &'static str> {
-        if let Some(FrameContinuation::Outcome(pending)) = &*self.frame_continuation {
-            let owner = self
-                .houses
-                .order()
-                .get(pending.cursor.index)
-                .ok_or("outcome cursor has no House")?;
-            let kind = self.houses.get(owner).and_then(|house| {
-                house.pending_outcome(
-                    self.session.binary_frame() as i32,
-                    self.session.rule_policy(),
-                )
-            });
-            if kind != Some(pending.cursor.kind) {
-                return Err("outcome cursor disagrees with the waiting House result");
-            }
-            if pending.frame.execute_tick != self.session.tick().saturating_add(1) {
-                return Err("outcome cursor disagrees with the suspended frame");
-            }
-        }
-        Ok(())
+        validate_frame_continuation_for_restore(
+            &self.session,
+            &self.houses,
+            &self.frame_continuation,
+        )
     }
+}
 
+pub(crate) fn validate_frame_continuation_for_restore(
+    session: &ScenarioSession,
+    houses: &crate::sim::houses::Houses,
+    frame_continuation_slot: &Option<crate::sim::world::FrameContinuation>,
+) -> Result<(), &'static str> {
+    if let Some(FrameContinuation::Outcome(pending)) = frame_continuation_slot {
+        let owner = houses
+            .order()
+            .get(pending.cursor.index)
+            .ok_or("outcome cursor has no House")?;
+        let kind = houses.get(owner).and_then(|house| {
+            house.pending_outcome(session.binary_frame() as i32, session.rule_policy())
+        });
+        if kind != Some(pending.cursor.kind) {
+            return Err("outcome cursor disagrees with the waiting House result");
+        }
+        if pending.frame.execute_tick != session.tick().saturating_add(1) {
+            return Err("outcome cursor disagrees with the suspended frame");
+        }
+    }
+    Ok(())
+}
+
+impl Simulation {
     /// Resume the saved House head, then its suffix and remaining frame.
     /// Earlier object/House visits and input admission are never repeated.
     pub fn resume_outcome_wait(
@@ -977,7 +1625,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, FrameAdvanceError> {
-        if self.pending_outcome_wait().is_none() {
+        if pending_outcome_wait(&self.frame_continuation).is_none() {
             return Err(FrameAdvanceError::new(
                 self.session.tick(),
                 self.session.binary_frame(),
@@ -992,51 +1640,101 @@ impl Simulation {
         let result = self.run_late_region(&mut inputs, &mut pending.frame, Some(pending.cursor))?;
         let output = self.complete_or_suspend_frame(pending.frame, result, &mut inputs, None);
         self.unit_voice_visit_interest.clear();
-        Ok(self.collect_frame_output(output, &mut inputs.effects))
+        Ok(collect_frame_output(
+            &mut self.lifecycle_outputs,
+            &mut self.frame_overlay_updates,
+            &mut self.frame_overlay_removals,
+            &mut self.trigger_effects,
+            &mut self.sound_events,
+            &mut self.lighting_sources,
+            &mut self.fire_events,
+            &mut self.combat_light_requests,
+            &mut self.screen_shake_updates,
+            &mut self.frame_sync_checksum,
+            output,
+            &mut inputs.effects,
+        ))
     }
 
     /// The modal is client-owned; this world-owned continuation identifies
     /// the suspended native frame without permitting another Logic pass.
     pub fn pending_network_failure(&self) -> Option<crate::sim::command_queue::ChecksumMismatch> {
-        match self.frame_continuation.as_ref() {
-            Some(FrameContinuation::Checksum(pending)) => Some(pending.failure),
-            _ => None,
-        }
+        pending_network_failure(self.frame_continuation.as_ref())
     }
+}
 
+/// The modal is client-owned; this world-owned continuation identifies
+/// the suspended native frame without permitting another Logic pass.
+pub fn pending_network_failure(
+    frame_continuation: Option<&crate::sim::world::FrameContinuation>,
+) -> Option<crate::sim::command_queue::ChecksumMismatch> {
+    match frame_continuation {
+        Some(FrameContinuation::Checksum(pending)) => Some(pending.failure),
+        _ => None,
+    }
+}
+
+impl Simulation {
     pub fn pending_network_wait(&self) -> bool {
-        matches!(
-            *self.frame_continuation,
-            Some(FrameContinuation::Waiting(_))
-        )
+        pending_network_wait(&self.frame_continuation)
     }
+}
 
+pub fn pending_network_wait(
+    frame_continuation_slot: &Option<crate::sim::world::FrameContinuation>,
+) -> bool {
+    matches!(
+        *frame_continuation_slot,
+        Some(FrameContinuation::Waiting(_))
+    )
+}
+
+impl Simulation {
     pub fn pending_network_interruption(&self) -> Option<NetworkInterruption> {
-        match self.frame_continuation.as_ref() {
-            Some(FrameContinuation::Interrupted(pending)) => Some(pending.interruption),
-            _ => None,
-        }
+        pending_network_interruption(self.frame_continuation.as_ref())
     }
+}
 
+pub fn pending_network_interruption(
+    frame_continuation: Option<&crate::sim::world::FrameContinuation>,
+) -> Option<NetworkInterruption> {
+    match frame_continuation {
+        Some(FrameContinuation::Interrupted(pending)) => Some(pending.interruption),
+        _ => None,
+    }
+}
+
+impl Simulation {
     /// The app's native wait timeout supplies the failure result; no second
     /// Logic pass or attempted command decode runs before its error modal.
     pub fn interrupt_network_wait(&mut self, interruption: NetworkInterruption) -> bool {
-        let Some(FrameContinuation::Waiting(_)) = self.frame_continuation.as_ref() else {
-            return false;
-        };
-        let Some(FrameContinuation::Waiting(pending)) = self.frame_continuation.take() else {
-            unreachable!("checked wait continuation")
-        };
-        *self.frame_continuation = Some(FrameContinuation::Interrupted(
-            NetworkInterruptionContinuation {
-                interruption,
-                tick_ms: pending.tick_ms,
-                frame: pending.frame,
-            },
-        ));
-        true
+        interrupt_network_wait(&mut self.frame_continuation, interruption)
     }
+}
 
+/// The app's native wait timeout supplies the failure result; no second
+/// Logic pass or attempted command decode runs before its error modal.
+pub fn interrupt_network_wait(
+    frame_continuation_slot: &mut Option<crate::sim::world::FrameContinuation>,
+    interruption: NetworkInterruption,
+) -> bool {
+    let Some(FrameContinuation::Waiting(_)) = frame_continuation_slot.as_ref() else {
+        return false;
+    };
+    let Some(FrameContinuation::Waiting(pending)) = frame_continuation_slot.take() else {
+        unreachable!("checked wait continuation")
+    };
+    *frame_continuation_slot = Some(FrameContinuation::Interrupted(
+        NetworkInterruptionContinuation {
+            interruption,
+            tick_ms: pending.tick_ms,
+            frame: pending.frame,
+        },
+    ));
+    true
+}
+
+impl Simulation {
     /// Resume only MainTick's tail after Stop acknowledges64CCEB's modal.
     /// Queue_AI's false result clears GameActive but does not set EXIT; the
     /// caller returns through normal network-shell cleanup after this output.
@@ -1094,7 +1792,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, FrameAdvanceError> {
-        if !self.pending_network_wait() {
+        if !pending_network_wait(&self.frame_continuation) {
             return Err(FrameAdvanceError::new(
                 self.session.tick(),
                 self.session.binary_frame(),
@@ -1116,12 +1814,25 @@ impl Simulation {
         frame: FrameCompletion,
         inputs: &mut FrameInputs<'_>,
     ) -> SimFrameOutput {
-        let committed = self.commit_frame_tail(inputs, frame.execute_tick);
-        let mut frame = self.finish_master_frame(frame, committed, inputs, None);
+        let tail = self.commit_frame_tail(inputs, frame.execute_tick);
+        let mut frame = self.complete_or_suspend_frame(frame, tail, inputs, None);
         // This is the terminal match frame even when its native commit ran.
         frame.tick.state_hash = Some(self.state_hash());
         self.unit_voice_visit_interest.clear();
-        self.collect_frame_output(frame, &mut inputs.effects)
+        collect_frame_output(
+            &mut self.lifecycle_outputs,
+            &mut self.frame_overlay_updates,
+            &mut self.frame_overlay_removals,
+            &mut self.trigger_effects,
+            &mut self.sound_events,
+            &mut self.lighting_sources,
+            &mut self.fire_events,
+            &mut self.combat_light_requests,
+            &mut self.screen_shake_updates,
+            &mut self.frame_sync_checksum,
+            frame,
+            &mut inputs.effects,
+        )
     }
 
     /// Poll the saved post-Logic Queue_AI visit without re-running House,
@@ -1132,7 +1843,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, FrameAdvanceError> {
-        if !self.pending_network_wait() {
+        if !pending_network_wait(&self.frame_continuation) {
             return Err(FrameAdvanceError::new(
                 self.session.tick(),
                 self.session.binary_frame(),
@@ -1154,91 +1865,118 @@ impl Simulation {
             }
         };
         let output = self.complete_or_suspend_frame(pending.frame, result, &mut inputs, None);
-        Ok(self.collect_frame_output(output, &mut inputs.effects))
+        Ok(collect_frame_output(
+            &mut self.lifecycle_outputs,
+            &mut self.frame_overlay_updates,
+            &mut self.frame_overlay_removals,
+            &mut self.trigger_effects,
+            &mut self.sound_events,
+            &mut self.lighting_sources,
+            &mut self.fire_events,
+            &mut self.combat_light_requests,
+            &mut self.screen_shake_updates,
+            &mut self.frame_sync_checksum,
+            output,
+            &mut inputs.effects,
+        ))
     }
+}
 
-    fn collect_frame_output(
-        &mut self,
-        frame: MasterFrameOutput,
-        effects: &mut FrameEffects<'_>,
-    ) -> SimFrameOutput {
-        let MasterFrameOutput {
-            tick,
-            admitted_commands,
-            network_failure,
-            network_waiting,
-            outcome_waiting,
-        } = frame;
-        let lighting_events = if outcome_waiting {
-            Vec::new()
-        } else {
-            self.take_lighting_events()
-        };
-        let trigger_effects = if outcome_waiting {
-            Vec::new()
-        } else {
-            std::mem::take(&mut *self.trigger_effects)
-        };
-        // Preserve the established terminal-frame gate: these are committed
-        // light-vector facts and the next admitted frame clears the producer
-        // buffer before combat runs.
-        let combat_lights = if tick.frame_committed {
-            self.combat_light_requests.take()
-        } else {
-            Vec::new()
-        };
-        // Shake writes happen synchronously at the detonation prologue, before
-        // a possible later frame wait. They are already-observed process
-        // presentation effects, so hand them off even when Logic suspends.
-        let screen_shake_updates = self.screen_shake_updates.take();
-        let lifecycle_outputs = if outcome_waiting {
-            Vec::new()
-        } else {
-            self.lifecycle_outputs.take()
-        };
-        let multiplayer_checksum = if outcome_waiting {
-            None
-        } else {
-            self.frame_sync_checksum.take()
-        };
-        let overlay_updates = if outcome_waiting {
-            Vec::new()
-        } else {
-            std::mem::take(&mut *self.frame_overlay_updates)
-        };
-        let overlay_removals = if outcome_waiting {
-            Vec::new()
-        } else {
-            std::mem::take(&mut *self.frame_overlay_removals)
-        };
-        let fire_events = if outcome_waiting {
-            Vec::new()
-        } else {
-            self.fire_events.take()
-        };
-        let sound_events = self.sound_events.take();
-        let sound_events_delivered = effects.delivered_sound_events();
-        assert!(sound_events_delivered <= sound_events.len());
-        SimFrameOutput {
-            network_waiting,
-            outcome_waiting,
-            network_failure,
-            admitted_commands,
-            tick,
-            trigger_effects,
-            lifecycle_outputs,
-            overlay_updates,
-            overlay_removals,
-            sound_events,
-            sound_events_delivered,
-            fire_events,
-            combat_lights,
-            screen_shake_updates,
-            lighting_events,
-            multiplayer_checksum,
-        }
+fn collect_frame_output(
+    frame_channel: &mut FrameChannel<crate::sim::world::LifecycleOutput>,
+    frame_overlay_updates: &mut Vec<OverlayEntry>,
+    frame_overlay_removals: &mut Vec<(u16, u16)>,
+    trigger_effects_owner: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    fire_events_owner: &mut FrameChannel<SimFireEvent>,
+    combat_light_requests: &mut FrameChannel<CombatLightRequest>,
+    screen_shake_updates_owner: &mut FrameChannel<ScreenShakeUpdate>,
+    frame_sync_checksum_slot: &mut Option<crate::sim::world::FrameSyncChecksum>,
+    frame: MasterFrameOutput,
+    effects: &mut FrameEffects<'_>,
+) -> SimFrameOutput {
+    let MasterFrameOutput {
+        tick,
+        admitted_commands,
+        network_failure,
+        network_waiting,
+        outcome_waiting,
+        trigger_movie_waiting,
+    } = frame;
+    let logic_waiting = outcome_waiting || trigger_movie_waiting;
+    let lighting_events = if logic_waiting {
+        Vec::new()
+    } else {
+        lighting_sources.take_pending()
+    };
+    let trigger_effects = if outcome_waiting {
+        Vec::new()
+    } else {
+        trigger_effects_owner.take()
+    };
+    // Preserve the established terminal-frame gate: these are committed
+    // light-vector facts and the next admitted frame clears the producer
+    // buffer before combat runs.
+    let combat_lights = if tick.frame_committed {
+        combat_light_requests.take()
+    } else {
+        Vec::new()
+    };
+    // Shake writes happen synchronously at the detonation prologue, before
+    // a possible later frame wait. They are already-observed process
+    // presentation effects, so hand them off even when Logic suspends.
+    let screen_shake_updates = screen_shake_updates_owner.take();
+    let lifecycle_outputs = if logic_waiting {
+        Vec::new()
+    } else {
+        frame_channel.take()
+    };
+    let multiplayer_checksum = if logic_waiting {
+        None
+    } else {
+        frame_sync_checksum_slot.take()
+    };
+    let overlay_updates = if logic_waiting {
+        Vec::new()
+    } else {
+        std::mem::take(&mut *frame_overlay_updates)
+    };
+    let overlay_removals = if logic_waiting {
+        Vec::new()
+    } else {
+        std::mem::take(&mut *frame_overlay_removals)
+    };
+    let fire_events = if logic_waiting {
+        Vec::new()
+    } else {
+        fire_events_owner.take()
+    };
+    let sound_events = sounds.take();
+    let sound_events_delivered = effects.delivered_sound_events();
+    assert!(sound_events_delivered <= sound_events.len());
+    SimFrameOutput {
+        network_waiting,
+        outcome_waiting,
+        trigger_movie_waiting,
+        network_failure,
+        admitted_commands,
+        tick,
+        trigger_effects,
+        lifecycle_outputs,
+        overlay_updates,
+        overlay_removals,
+        sound_events,
+        sound_events_delivered,
+        fire_events,
+        combat_lights,
+        screen_shake_updates,
+        lighting_events,
+        multiplayer_checksum,
     }
+}
 
+impl Simulation {
     fn complete_or_suspend_frame(
         &mut self,
         mut frame: FrameCompletion,
@@ -1247,6 +1985,10 @@ impl Simulation {
         frame_clock: Option<crate::sim::frame_profile::FrameClock>,
     ) -> MasterFrameOutput {
         let tick_ms = inputs.tick_ms;
+        frame.bridge_state_changed |= self
+            .trigger_effects
+            .iter()
+            .any(|effect| matches!(effect, TriggerEffect::BridgeStateChanged));
         // An owner change outside the object pass (a MindControl shot)
         // reaches the tick's report too.
         frame.ownership_changed |= std::mem::take(&mut *self.ownership_changed_since_output);
@@ -1264,6 +2006,7 @@ impl Simulation {
                 ownership_changed: frame.ownership_changed,
                 bridge_state_changed: frame.bridge_state_changed,
             };
+            let trigger_movie_waiting = matches!(result, FrameTailResult::TriggerMovie(_));
             let (network_failure, network_waiting, outcome_waiting) = match result {
                 FrameTailResult::Checksum(failure) => {
                     *self.frame_continuation =
@@ -1302,6 +2045,17 @@ impl Simulation {
                         }));
                     (None, false, true)
                 }
+                FrameTailResult::TriggerMovie(resume) => {
+                    *self.frame_continuation = Some(FrameContinuation::TriggerMovie(
+                        super::TriggerMovieContinuation {
+                            resume,
+                            tick_ms,
+                            tube_turns: std::mem::take(&mut inputs.tube_turns),
+                            frame,
+                        },
+                    ));
+                    (None, false, false)
+                }
                 FrameTailResult::Complete(_) => unreachable!(),
             };
             return MasterFrameOutput {
@@ -1310,6 +2064,7 @@ impl Simulation {
                 network_failure,
                 network_waiting,
                 outcome_waiting,
+                trigger_movie_waiting,
             };
         };
         self.finish_master_frame(frame, frame_committed, inputs, frame_clock)
@@ -1333,7 +2088,7 @@ impl Simulation {
             execute_tick: _,
             executed_commands,
             mut spawned_entities,
-            destroyed_structure,
+            mut destroyed_structure,
             mut ownership_changed,
             mut bridge_state_changed,
         } = frame;
@@ -1349,20 +2104,50 @@ impl Simulation {
             .trigger_effects
             .iter()
             .any(|effect| matches!(effect, TriggerEffect::BridgeStateChanged));
-        let ice_zones_stale = std::mem::take(&mut *self.ice_zones_stale);
-        *self.frame_overlay_updates = self.finalize_frame_overlays_and_navigation(
+        // What the frame's owners asked of navigation, also reported in the
+        // tick's result.
+        let navigation = self.navigation_requests.take();
+        bridge_state_changed |= navigation.bridges;
+        destroyed_structure |= navigation.structures;
+        *self.frame_overlay_updates = finalize_frame_overlays_and_navigation(
+            self.playfield_bounds(),
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.frame_overlay_removals,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
             rules,
             overlay_registry,
-            bridge_state_changed || ice_zones_stale,
+            bridge_state_changed || navigation.land,
             destroyed_structure || spawned_entities,
         );
         profile_phase!(OVERLAYS);
         #[cfg(debug_assertions)]
-        self.debug_assert_logic_membership_consistent();
+        debug_assert_logic_membership_consistent(
+            &self.substrate.logic,
+            &self.substrate.entities,
+            &self.substrate.anims,
+            &self.substrate.voxel_anims,
+            &self.substrate.spotlights,
+            &self.substrate.particle_systems,
+            &self.terrain_objects,
+            &self.projectiles,
+            &self.waves,
+            self.map.smudge_grid.as_ref(),
+        );
         #[cfg(debug_assertions)]
-        self.debug_assert_lifecycle_consistent();
+        debug_assert_lifecycle_consistent(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.substrate.pending_delete,
+            self.map.resolved_terrain.as_ref(),
+        );
         #[cfg(debug_assertions)]
-        self.debug_assert_factory_invariants();
+        debug_assert_factory_invariants(&self.production, self.session.tick());
         profile_phase!(DEBUG_ASSERTS);
 
         // Living sprite animation state belongs to the committed simulation
@@ -1373,7 +2158,8 @@ impl Simulation {
         if frame_committed {
             let game_options = *self.session.game_options();
             let binary_frame = self.session.binary_frame();
-            let (entities, interner) = self.entities_mut_and_interner();
+            let (entities, interner) =
+                entities_mut_and_interner(&mut self.substrate.entities, &self.interner);
             animation::tick_non_dying_animations(
                 entities,
                 rules.animation_sequences(),
@@ -1384,19 +2170,35 @@ impl Simulation {
             );
         }
         #[cfg(any(test, feature = "test-support"))]
-        building_anim::finalize(self);
+        building_anim::finalize(&mut self.bale_events, &mut self.bunker_wall_events);
         profile_phase!(ANIMS);
         #[cfg(debug_assertions)]
-        self.debug_assert_logic_membership_consistent();
+        debug_assert_logic_membership_consistent(
+            &self.substrate.logic,
+            &self.substrate.entities,
+            &self.substrate.anims,
+            &self.substrate.voxel_anims,
+            &self.substrate.spotlights,
+            &self.substrate.particle_systems,
+            &self.terrain_objects,
+            &self.projectiles,
+            &self.waves,
+            self.map.smudge_grid.as_ref(),
+        );
         #[cfg(debug_assertions)]
-        self.debug_assert_lifecycle_consistent();
+        debug_assert_lifecycle_consistent(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.substrate.pending_delete,
+            self.map.resolved_terrain.as_ref(),
+        );
         profile_phase!(DEBUG_ASSERTS);
         // Native GameExit mode-0 victory/defeat branches skip both
         // ScoreDialog__FillEntries `0x5C9700` and `ScoreDialog__Run `0x5C9720`.
         // Keep their survivor bonus and Scenario RNG draws out of campaigns;
         // Campaign's standalone result dialog reads its own House statistics.
         let terminal_score_finalized = !self.session.uses_campaign_world()
-            && self.natural_outcome_exit_ready()
+            && natural_outcome_exit_ready(&self.session)
             && Self::finalize_terminal_score_snapshot(
                 &self.session,
                 &mut self.scenario_rng,
@@ -1413,8 +2215,10 @@ impl Simulation {
         .then(|| self.state_hash());
         profile_phase!(HASH);
         if let Some(clock) = frame_clock {
+            let particles = clock.particles();
             let (phases, total) = clock.finish();
-            self.frame_profile.record(phases, total);
+            self.frame_profile
+                .record_with_particles(phases, total, particles);
         }
         // Resuming a suspended frame can transfer ownership in its remaining tail.
         ownership_changed |= std::mem::take(&mut *self.ownership_changed_since_output);
@@ -1422,6 +2226,7 @@ impl Simulation {
             network_failure: None,
             network_waiting: false,
             outcome_waiting: false,
+            trigger_movie_waiting: false,
             admitted_commands: commands,
             tick: TickResult {
                 tick: self.session.tick(),

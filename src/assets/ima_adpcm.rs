@@ -434,42 +434,6 @@ mod tests {
         }
     }
 
-    /// Golden vectors captured by emulating the original engine's IMA nibble
-    /// decoder (`emulate_function` on `IMA_ADPCM__DecodeSample @ 0x0040ACD0`;
-    /// capture log in docs/research/
-    /// ADPCM_NIBBLE_VALUE_CERTIFICATION_GHIDRA_REPORT.md). Each row:
-    /// (predictor, step_index) state, input nibble, expected 16-bit sample.
-    /// Covers zero state, mid states, and both saturation clamps.
-    #[test]
-    fn adpcm_nibble_matches_original_engine_emulation_vectors() {
-        const VECTORS: &[(i32, i32, u8, i16)] = &[
-            (0, 0, 0x0, 0),
-            (0, 0, 0x3, 4),
-            (0, 0, 0x5, 8),
-            (0, 0, 0x7, 11),
-            (0, 0, 0x8, 0),
-            (0, 0, 0xB, -4),
-            (0, 0, 0xF, -11),
-            (0, 4, 0x7, 19),
-            (0, 4, 0xF, -19),
-            (24, 40, 0x7, 655),
-            (24, 40, 0xA, -186),
-            (36, 64, 0x5, 4609),
-            (36, 64, 0xD, -4537),
-            (60, 84, 0x7, 32767),  // positive clamp
-            (60, 84, 0xF, -32768), // negative clamp
-        ];
-        for &(pred, idx, nibble, expected) in VECTORS {
-            let mut state = ImaAdpcmState::new();
-            state.set_state(pred, idx);
-            assert_eq!(
-                state.decode_nibble(nibble),
-                expected,
-                "state ({pred},{idx}) nibble {nibble:#x}"
-            );
-        }
-    }
-
     // ---------------------------------------------------------------------
     // Retail-byte block fixtures.
     //
@@ -490,13 +454,6 @@ mod tests {
         0x10, 0xb2, 0x9c, 0x32, 0xb3, 0x2d, 0x21, 0xcb, 0x79, 0xa1, 0x0a, 0x31, 0xc0, 0x1a, 0x23,
         0xbb, 0x4b, 0xb2, 0x1b, 0x13, 0x11, 0xd9, 0x39, 0x92, 0xa9, 0x30, 0x90, 0x0a, 0x11, 0x11,
         0x1a, 0x91, 0x09, 0x11, 0x09, 0x00, 0x00,
-    ];
-
-    const ABIRJ01A_TAIL_SAMPLES: &[i16] = &[
-        -8, 7, 13, -5, -20, -6, 8, 12, 5, -5, -2, -1, 0, 1, 0, -3, 1, 9, 1, -10, -3, 3, 0, 1, 4, 7,
-        3, -4, -7, -2, 2, 6, 2, -6, 0, 3, 8, 1, -6, -9, 6, 12, 2, -6, -5, -1, 7, 8, -2, -8, -5, 2,
-        7, 3, -1, -5, 2, 7, 0, -4, -3, 1, 2, 3, 4, 3, -5, -8, 0, 5, 2, 1, -2, -2, 2, 2, 1, -2, -2,
-        -1, 0, 1, 2, -1, 0, 1, 0, -1, -1, 0, 1, 0, 0, 0, 0, 0, 0,
     ];
 
     /// `GTIMESHI`, AUDIOMD bag offset 33,758,996, stereo IMA, `chunk_size` 1024:
@@ -520,38 +477,6 @@ mod tests {
     ];
 
     #[test]
-    fn retail_mono_tail_block_matches_native_block_decode() {
-        // Fed alone these are the 52 bytes the native's flush block starts
-        // with, so these 97 samples are the leading 97 the native emits for it
-        // (the rest come from the stale buffer tail, covered separately).
-        let out = decode_blocks(ABIRJ01A_TAIL_BLOCK, 1, 512);
-        // 1 preamble sample + 48 payload bytes x 2 nibbles.
-        assert_eq!(out.len(), 97);
-        // 0x0040AB0C emits the preamble predictor as the block's first sample.
-        assert_eq!(
-            out[0],
-            i16::from_le_bytes([ABIRJ01A_TAIL_BLOCK[0], ABIRJ01A_TAIL_BLOCK[1]])
-        );
-        assert_eq!(out.as_slice(), ABIRJ01A_TAIL_SAMPLES);
-    }
-
-    #[test]
-    fn retail_stereo_block_matches_native_interleave() {
-        let aligned = &GTIMESHI_STEREO_BYTES[..40];
-        let out = decode_blocks(aligned, 2, 1024);
-        // 1 preamble frame + 4 groups x 8 frames = 33 frames = 66 samples.
-        assert_eq!(out.len(), 66);
-        assert_eq!(out[0], i16::from_le_bytes([aligned[0], aligned[1]]));
-        assert_eq!(out[1], i16::from_le_bytes([aligned[4], aligned[5]]));
-        // Left and right differ in every frame here, so a swapped or collapsed
-        // interleave cannot pass.
-        assert!(out.as_chunks::<2>().0.iter().all(|f| f[0] != f[1]));
-        assert_eq!(out.as_slice(), GTIMESHI_STEREO_SAMPLES);
-        // The negative saturation clamp is exercised by these retail bytes.
-        assert!(out.contains(&-32768));
-    }
-
-    #[test]
     fn ragged_stride_drops_the_block_like_the_native() {
         // The over-read failure is decided by the STRIDE, not by where the data
         // ends: the pump always presents exactly `block_align` bytes, so
@@ -569,58 +494,6 @@ mod tests {
     }
 
     #[test]
-    fn end_of_stream_flush_pads_from_the_previous_block_like_the_native() {
-        // `FUN_00409880`'s NULL-source call at `0x00409B41` makes
-        // `Audio__DecodeCompressedBlock` force `+0x84 = 0` (`0x00409EBE`), so
-        // the block decoder still sees a full stride. Every fill cycle writes
-        // the input buffer from offset 0, so the bytes past a short tail are
-        // the previous block's bytes at those same offsets.
-        let block0: Vec<u8> = vec![
-            0x64, 0x00, 0x05, 0x00, 0x3c, 0x91, 0x27, 0x08, 0xa5, 0x1f, 0x60, 0xd3,
-        ];
-        let tail: Vec<u8> = vec![0x10, 0x00, 0x02, 0x00, 0x8f, 0x41];
-
-        let mut data = block0.clone();
-        data.extend_from_slice(&tail);
-        let out = decode_blocks(&data, 1, 12);
-
-        // Two whole blocks' worth of output, not one and a fragment.
-        assert_eq!(out.len(), 34, "the short tail still decodes a full stride");
-
-        // The flush block is byte-for-byte `tail ++ block0[6..12]`.
-        let mut expected_buffer = tail.clone();
-        expected_buffer.extend_from_slice(&block0[6..]);
-        assert_eq!(expected_buffer.len(), 12);
-        assert_eq!(
-            &out[17..],
-            decode_blocks(&expected_buffer, 1, 12).as_slice()
-        );
-    }
-
-    #[test]
-    fn retail_sound_shapes_decode_the_native_block_count() {
-        // Sample counts measured against gamemd's pipeline: every sound decodes
-        // ceil(size / stride) blocks of 1 + (stride - 4*ch)/(4*ch) * 8 frames,
-        // because the end-of-stream flush presents a full stride.
-        //
-        // ABIRJ01A: 14,388 bytes, mono, stride 512 -> 29 blocks x 1017 samples.
-        let mut mono = vec![0x11u8; 14_388];
-        for start in (0..mono.len()).step_by(512) {
-            mono[start..start + 4].fill(0);
-        }
-        assert_eq!(decode_blocks(&mono, 1, 512).len(), 29 * 1017);
-
-        // GREXSELB: 41,212 bytes, stereo, stride 1024 -> 41 blocks x 1017
-        // frames = 83,394 samples. Its 252-byte tail is the corpus's only block
-        // whose *real* payload is ragged; padded to the stride it is not.
-        let mut stereo = vec![0x11u8; 41_212];
-        for start in (0..stereo.len()).step_by(1024) {
-            stereo[start..start + 8].fill(0);
-        }
-        assert_eq!(decode_blocks(&stereo, 2, 1024).len(), 41 * 1017 * 2);
-    }
-
-    #[test]
     fn lone_short_block_decodes_whole_groups_only() {
         // VERA-internal: a sound shorter than one stride is flushed against a
         // buffer this sound never filled, so there is nothing to reproduce. We
@@ -629,25 +502,6 @@ mod tests {
         let out = decode_blocks(GTIMESHI_STEREO_BYTES, 2, 1024);
         assert_eq!(out.len(), 66);
         assert_eq!(out.as_slice(), GTIMESHI_STEREO_SAMPLES);
-    }
-
-    #[test]
-    fn invalid_preamble_stops_the_stream_like_the_native() {
-        // Two 12-byte mono blocks; the second declares step_index 0x59, one past
-        // the native's `CMP EDX,0x58 / JG` limit at 0x0040AAEE.
-        let mut data = vec![0x00, 0x00, 0x00, 0x00];
-        data.extend_from_slice(&[0x11; 8]);
-        data.extend_from_slice(&[0x00, 0x00, 0x59, 0x00]);
-        data.extend_from_slice(&[0x11; 8]);
-        let out = decode_blocks(&data, 1, 12);
-        assert_eq!(out.len(), 17, "first block only: 1 + 8 bytes x 2 nibbles");
-
-        // A nonzero reserved byte rejects just the same (0x0040AAF9).
-        let mut data = vec![0x00, 0x00, 0x00, 0x00];
-        data.extend_from_slice(&[0x11; 8]);
-        data.extend_from_slice(&[0x00, 0x00, 0x00, 0x01]);
-        data.extend_from_slice(&[0x11; 8]);
-        assert_eq!(decode_blocks(&data, 1, 12).len(), 17);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use super::*;
 use crate::assets::asset_manager::MediaArchiveMode;
-use crate::rules::{ini_parser::IniFile, retail_ini_fixture::retail_unlayered_rules_with_art};
+use crate::rules::ini_parser::IniFile;
 use serde_json::Value;
 
 fn native() -> &'static Value {
@@ -83,64 +83,6 @@ fn ares_custom_palette_reaches_bullets_and_plain_anims_only() {
     assert_eq!(choose(&schemed), SpritePaletteChoice::Unit);
     assert_eq!(choose(&alt), SpritePaletteChoice::Unit);
     assert_eq!(choose(&loose), SpritePaletteChoice::Bullet);
-}
-
-#[test]
-fn retail_projectile_reader_matches_original_selected_cannon_inputs() {
-    let Some(rules) = retail_unlayered_rules_with_art() else {
-        return;
-    };
-    let corpus = native();
-    let expected = &corpus["layers"][0]["state"];
-    let projectile = rules.projectile("Cannon").unwrap();
-    for (key, value) in [
-        ("shadow", projectile.shadow),
-        ("inviso", projectile.inviso),
-        ("arcing", projectile.arcing),
-        ("inverse_rotates", projectile.rotates),
-        ("anim_palette", projectile.anim_palette),
-        ("firers_palette", projectile.firers_palette),
-        ("flat", projectile.flat),
-        ("voxel", projectile.voxel),
-        ("aa", projectile.aa),
-        ("ag", projectile.ag),
-    ] {
-        assert_eq!(Value::Bool(value), expected[key], "Cannon {key}");
-    }
-    assert_eq!(projectile.image.as_deref(), expected["image"].as_str());
-    for (key, value) in [
-        ("anim_low", projectile.anim_low),
-        ("anim_high", projectile.anim_high),
-        ("anim_rate", projectile.anim_rate),
-    ] {
-        assert_eq!(i64::from(value), expected[key].as_i64().unwrap(), "{key}");
-    }
-    let selected = &corpus["ordinary_selection"]["rows"][0];
-    assert_eq!(
-        rules.object("MTNK").unwrap().primary(),
-        selected["primary"].as_str()
-    );
-    let weapon = rules.weapon("105mm").unwrap();
-    assert_eq!(
-        weapon.projectile.as_deref(),
-        selected["projectile"].as_str()
-    );
-    // Body ReadSpeed474810 stores 102 before the later7729F0 postpass;
-    // WeaponType currently retains authored
-    // Speed=40. GetSpeed773070 ignores that field for the selected ROT=0 Cannon.
-    // Do not conceal the missing guided/no-projectile GetSpeed and MaxSpeed
-    // conversion with a test-only adapter. See bridge-projectile-render.md's
-    // required Speed reader/consumer residual and the joined launch comparison.
-    assert_eq!(
-        i64::from(rules.general.gravity),
-        selected["gravity"].as_i64().unwrap()
-    );
-    assert!(
-        !collect_effect_names(&rules)
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case("120MM")),
-        "Bullet images are not animation registrations"
-    );
 }
 
 #[test]

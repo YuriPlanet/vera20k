@@ -8,15 +8,19 @@
 //! The app owns diagnostic samples and log delivery; gameplay state is read-only.
 
 use crate::app::BUILD_STAMP;
+use crate::app::diagnostics::debug_overlays::{DebugOverlay, DebugOverlays};
+use crate::app::diagnostics::state::RenderTimingMeter;
 use crate::app::match_runtime::sim_host::SimWrite;
+use crate::app::presentation::render::RenderPhases;
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::SpeedType;
 use crate::sim::movement::motion_query;
 use crate::sim::telemetry::{
-    DebugPanel, EntityDesc, LandRow, MinerDebug, PathStep, ProcessStats, SelectedDebug,
-    SessionContext, TELEMETRY_MAX_NAME_BYTES, TelemetrySnapshot,
+    DebugPanel, EntityDesc, LandRow, MinerDebug, PathStep, ProcessStats, RenderTimingReport,
+    SelectedDebug, SessionContext, TELEMETRY_MAX_NAME_BYTES, TelemetrySnapshot, TerrainGrid,
 };
 use crate::sim::world::Simulation;
+use crate::util::time::Instant;
 
 // Per-snapshot work and payload limits for the app-only detail pane.
 const MAX_SELECTED: usize = 32;
@@ -25,6 +29,146 @@ const MAX_PATH_PREVIEW: usize = 8;
 const MAX_DETAIL_BYTES: usize = 256;
 const PUBLISH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// What the dashboard feed keeps between publishes: the publish cadence, the
+/// open observation window's render phases and the last report with samples,
+/// and the one-shot backfill's attach generation and elevation grid.
+pub(crate) struct TelemetryPublisher {
+    /// In-game render phase spans since the observation window opened.
+    render_window: RenderTimingMeter,
+    /// The last render breakdown with samples. A hidden window stops rendering,
+    /// and report samples close the live window, so the dashboard keeps the
+    /// last measured one instead of showing an empty report.
+    last_render_report: Option<RenderTimingReport>,
+    /// When the last snapshot went out: at most one per `PUBLISH_INTERVAL`.
+    last_publish: Option<Instant>,
+    /// The server attach count the last publish answered; a change means a new
+    /// client still needs the whole-match history.
+    history_generation: u64,
+    /// The encoded elevation grid for the loaded map, cached because the grid
+    /// is static per map (a 500x500 map is 250k cells) but must go out to each
+    /// client that attaches. Dropped on world replacement.
+    terrain: Option<TerrainGrid>,
+    /// Set when a world replacement invalidates the cached terrain, so the next
+    /// publish resends it even while the same client stays attached.
+    terrain_dirty: bool,
+}
+
+impl Default for TelemetryPublisher {
+    fn default() -> Self {
+        Self {
+            render_window: RenderTimingMeter::default(),
+            last_render_report: None,
+            last_publish: None,
+            history_generation: 0,
+            terrain: None,
+            terrain_dirty: true,
+        }
+    }
+}
+
+/// The one-shot backfill a publish owes its clients.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Backfill {
+    /// A client attached since the last publish: the whole-match timeline, so
+    /// the time before it is not a hole, and the elevation grid.
+    HistoryAndTerrain,
+    /// The world was replaced under an attached client: the elevation grid.
+    Terrain,
+}
+
+impl TelemetryPublisher {
+    /// Fold one finished in-game render into the open window.
+    pub(crate) fn record_render(&mut self, phases: RenderPhases) {
+        self.render_window.record(phases);
+    }
+
+    /// A report point closes the window: its render breakdown, kept as the
+    /// last measured one when it has samples.
+    pub(crate) fn close_report_window(&mut self) -> Option<RenderTimingReport> {
+        let report = self.render_window.report();
+        if let Some(report) = report {
+            self.last_render_report = Some(report);
+        }
+        self.render_window = RenderTimingMeter::default();
+        report
+    }
+
+    /// The render breakdown a snapshot shows: the open window's mean per
+    /// observed frame, accumulated only while a client is watching. A report
+    /// point closes the window, so the brief span between that reset and the
+    /// next frame has nothing to report: then `closed`, the breakdown of the
+    /// window the latest point closed. A hidden window renders nothing, so
+    /// both can be empty; the last measured breakdown still stands.
+    fn render_report(&self, closed: Option<RenderTimingReport>) -> Option<RenderTimingReport> {
+        let mut render = self.render_window.report();
+        if render.as_ref().is_none_or(|report| report.frames == 0) {
+            render = closed;
+        }
+        if render.is_none() {
+            render = self.last_render_report;
+        }
+        render
+    }
+
+    /// The attach/detach boundary: the render window restarts and the next
+    /// publish is due at once.
+    fn restart_live_window(&mut self) {
+        self.render_window = RenderTimingMeter::default();
+        self.last_publish = None;
+    }
+
+    /// A replaced world: the last render breakdown and the attach generation
+    /// answered are the old world's. It has a new elevation grid: drop the
+    /// cache and force the next publish to resend it, even if the same client
+    /// stays attached.
+    fn start_new_world(&mut self) {
+        self.last_render_report = None;
+        self.history_generation = 0;
+        self.terrain = None;
+        self.terrain_dirty = true;
+    }
+
+    /// Whether a publish is due at `now`, at most one per `PUBLISH_INTERVAL`;
+    /// a due publish counts as made.
+    fn publish_due(&mut self, now: Instant) -> bool {
+        if self
+            .last_publish
+            .is_some_and(|last| now.duration_since(last) < PUBLISH_INTERVAL)
+        {
+            return false;
+        }
+        self.last_publish = Some(now);
+        true
+    }
+
+    /// The backfill this publish owes, given the server's attach generation
+    /// (`None` without a server). A client that attached since the last
+    /// publish receives the whole-match timeline once. The elevation grid
+    /// rides the same backfill; a map load sets the dirty flag so an
+    /// already-attached client also receives a grid that changed under it.
+    fn take_backfill(&mut self, attached: Option<u64>) -> Option<Backfill> {
+        let attached = attached?;
+        let backfill = if attached != self.history_generation {
+            self.history_generation = attached;
+            Backfill::HistoryAndTerrain
+        } else if self.terrain_dirty {
+            Backfill::Terrain
+        } else {
+            return None;
+        };
+        self.terrain_dirty = false;
+        Some(backfill)
+    }
+
+    /// The loaded map's elevation grid, built by `build` once per world.
+    fn terrain_grid(&mut self, build: impl FnOnce() -> Option<TerrainGrid>) -> Option<TerrainGrid> {
+        if self.terrain.is_none() {
+            self.terrain = build();
+        }
+        self.terrain.clone()
+    }
+}
+
 /// World replacement starts a new observation window without touching the world.
 pub(crate) fn reset_observation(
     diag: &mut crate::app::diagnostics::state::DiagnosticsState,
@@ -32,27 +176,21 @@ pub(crate) fn reset_observation(
 ) {
     #[cfg(feature = "debug-tools")]
     crate::app::debug_tools::reset_session(diag, &mut match_state.sim_runtime);
-    reset_live_window(diag, match_state);
+    reset_live_window(&mut diag.telemetry_publisher, match_state);
     match_state.telemetry_history.clear();
     match_state.report_history.clear();
-    diag.render_report_cache = None;
-    diag.telemetry_history_generation = 0;
-    // A replaced world has a new elevation grid: drop the cache and force the
-    // next publish to resend it, even if the same client stays attached.
-    diag.telemetry_terrain = None;
-    diag.telemetry_terrain_dirty = true;
+    diag.telemetry_publisher.start_new_world();
 }
 
 /// The attach/detach boundary: the live window restarts, but the whole-match
 /// history must survive it — that is exactly the time a late client needs.
 fn reset_live_window(
-    diag: &mut crate::app::diagnostics::state::DiagnosticsState,
+    publisher: &mut TelemetryPublisher,
     match_state: &mut crate::app::match_runtime::state::MatchState,
 ) {
     match_state.telemetry_timing.clear();
     match_state.telemetry_tick_rate.clear();
-    diag.render_timing = Default::default();
-    diag.telemetry_last_publish = None;
+    publisher.restart_live_window();
 }
 
 pub(crate) fn synchronize_observer(
@@ -61,7 +199,7 @@ pub(crate) fn synchronize_observer(
 ) {
     // The observer writes the live world. A tick still on the simulation
     // thread leaves it to the pass that finds the tick back, so the draw
-    // never waits for it (docs/sim-thread.md).
+    // never waits for it (docs/en/sim-thread.md).
     if match_state.sim_runtime.is_lent() {
         return;
     }
@@ -71,7 +209,7 @@ pub(crate) fn synchronize_observer(
         .write_sim(SimWrite::Debug)
         .map(|rt| &mut rt.simulation);
     if diag.telemetry_observer.synchronize(simulation, active) {
-        reset_live_window(diag, match_state);
+        reset_live_window(&mut diag.telemetry_publisher, match_state);
     }
 }
 
@@ -88,8 +226,8 @@ pub fn capture_snapshot(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     diag: &mut crate::app::diagnostics::state::DiagnosticsState,
-    frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Option<TelemetrySnapshot> {
     let runtime = match_state.sim_runtime.runtime()?;
     let mut snapshot = runtime.simulation.telemetry_snapshot();
@@ -98,7 +236,7 @@ pub fn capture_snapshot(
         snapshot.debug_tools.session = snapshot
             .debug_tools
             .enabled
-            .then_some(diag.debug_session_epoch)
+            .then_some(diag.debug_session.epoch())
             .filter(|epoch| *epoch != 0);
     }
     // House colours: the same `[Colors]` scheme map the renderer tints units
@@ -160,9 +298,9 @@ pub fn capture_snapshot(
         build_stamp: BUILD_STAMP.to_owned(),
     });
     snapshot.debug = Some(capture_debug(
-        diag,
-        frontend,
+        &diag.overlays,
         match_state,
+        rules,
         &runtime.simulation,
     ));
     snapshot.process = Some(capture_process(
@@ -182,16 +320,9 @@ pub fn capture_snapshot(
     snapshot.profile = profile;
     // Render phases are process wall time, so they come from the app's meter
     // rather than the simulation's profile.
-    let mut render = diag.render_timing.report();
-    if render.as_ref().is_none_or(|report| report.frames == 0) {
-        render = closed.as_ref().and_then(|point| point.render);
-    }
-    if render.is_none() {
-        // A hidden window renders nothing, so the live meter and the latest
-        // sample can both be empty; the last measured breakdown still stands.
-        render = diag.render_report_cache;
-    }
-    snapshot.render = render;
+    snapshot.render = diag
+        .telemetry_publisher
+        .render_report(closed.as_ref().and_then(|point| point.render));
     // The newest report-grade sample rides every publish; the whole ring goes
     // out once, with the history backfill.
     snapshot.report_point = match_state.report_history.latest();
@@ -288,49 +419,41 @@ pub fn publish_if_due(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     diag: &mut crate::app::diagnostics::state::DiagnosticsState,
-    frontend: &crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
 ) {
     synchronize_observer(diag, match_state);
     if !diag.telemetry_observer.active() {
         return;
     }
-    let now = crate::util::time::Instant::now();
-    if diag
-        .telemetry_last_publish
-        .is_some_and(|last| now.duration_since(last) < PUBLISH_INTERVAL)
-    {
+    if !diag.telemetry_publisher.publish_due(Instant::now()) {
         return;
     }
-    diag.telemetry_last_publish = Some(now);
-    let Some(mut snapshot) = capture_snapshot(platform, renderer, diag, frontend, match_state)
-    else {
+    let Some(mut snapshot) = capture_snapshot(
+        platform,
+        renderer,
+        diag,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    ) else {
         return;
     };
-    // A client that attached since the last publish receives the whole-match
-    // timeline once, so the time before it is not a hole. The elevation grid
-    // rides the same one-shot backfill; a map load sets the dirty flag so an
-    // already-attached client also receives a grid that changed under it.
     let attached = diag
         .telemetry_server
         .as_ref()
         .map(crate::app::telemetry_server::TelemetryServer::attach_generation);
-    let attached_changed =
-        attached.is_some_and(|attached| attached != diag.telemetry_history_generation);
-    if (attached_changed || diag.telemetry_terrain_dirty) && attached.is_some() {
-        if attached_changed {
-            diag.telemetry_history_generation = attached.unwrap_or_default();
+    if let Some(backfill) = diag.telemetry_publisher.take_backfill(attached) {
+        if backfill == Backfill::HistoryAndTerrain {
             snapshot.history = Some(match_state.telemetry_history.samples());
             snapshot.report_points = Some(match_state.report_history.points());
         }
-        if diag.telemetry_terrain.is_none() {
-            diag.telemetry_terrain = match_state
+        snapshot.terrain = diag.telemetry_publisher.terrain_grid(|| {
+            match_state
                 .sim_runtime
                 .runtime()
-                .and_then(|runtime| build_terrain_grid(&runtime.simulation));
-        }
-        snapshot.terrain = diag.telemetry_terrain.clone();
-        diag.telemetry_terrain_dirty = false;
+                .and_then(|runtime| build_terrain_grid(&runtime.simulation))
+        });
     }
     match serde_json::to_string(&snapshot) {
         Ok(json) => {
@@ -407,9 +530,9 @@ fn encode_terrain_grid(
 
 /// The egui Terrain Debug panel's data, read from live cursor and selection.
 fn capture_debug(
-    diag: &crate::app::diagnostics::state::DiagnosticsState,
-    frontend: &crate::app::frontend::state::FrontendState,
+    overlays: &DebugOverlays,
     match_state: &crate::app::match_runtime::state::MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     sim: &Simulation,
 ) -> DebugPanel {
     let (cursor_rx, cursor_ry) = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
@@ -419,7 +542,7 @@ fn capture_debug(
     );
     let path_grid = sim.path_grid();
     let active_speed_type = crate::app::diagnostics::debug_overlays::resolve_debug_speed_type(
-        diag,
+        overlays,
         &match_state.sim_runtime,
     );
 
@@ -469,10 +592,10 @@ fn capture_debug(
                 TELEMETRY_MAX_NAME_BYTES,
             ),
             hp: entity.health.current(),
-            max_hp: entity_max_hp(frontend, match_state, sim, entity),
+            max_hp: entity_max_hp(rules, sim, entity),
         });
     }
-    if let Some(rules) = crate::app::state::active_rules(frontend, match_state) {
+    if let Some(rules) = rules {
         for entity in sim.entities().values() {
             if entity.category() != EntityCategory::Structure {
                 continue;
@@ -526,11 +649,11 @@ fn capture_debug(
         footprint,
         selected: capture_selection(sim),
         overlays: crate::sim::telemetry::OverlayFlags {
-            terrain_costs: diag.debug_show_pathgrid,
-            heightmap: diag.debug_show_heightmap,
-            cell_grid: diag.debug_show_cell_grid,
+            terrain_costs: overlays.shows(DebugOverlay::TerrainCosts),
+            heightmap: overlays.shows(DebugOverlay::Heightmap),
+            cell_grid: overlays.shows(DebugOverlay::CellGrid),
             fog: !match_state.sandbox_full_visibility,
-            foot_path: diag.debug_show_foot_path,
+            foot_path: overlays.shows(DebugOverlay::FootPath),
             paused: match_state.paused(),
             #[cfg(feature = "debug-tools")]
             unit_inspector: sim.debug_event_logging(),
@@ -635,12 +758,11 @@ mod tests {
 
 /// Strength from the entity's object type, or 0 when the rules are not bound.
 fn entity_max_hp(
-    frontend: &crate::app::frontend::state::FrontendState,
-    match_state: &crate::app::match_runtime::state::MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     sim: &Simulation,
     entity: &crate::sim::game_entity::GameEntity,
 ) -> i32 {
-    crate::app::state::active_rules(frontend, match_state)
+    rules
         .and_then(|rules| sim.interner().object_type(entity.type_ref(), rules))
         .map_or(0, |obj| obj.strength)
 }
@@ -677,7 +799,7 @@ fn capture_selected(
         (0, false, None, Vec::new())
     };
 
-    let miner = entity.miner.as_ref().map(|miner| MinerDebug {
+    let miner = entity.miner().map(|miner| MinerDebug {
         kind: format!("{:?}", miner.kind()),
         state: format!(
             "{:?}",

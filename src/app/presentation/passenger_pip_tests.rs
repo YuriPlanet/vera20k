@@ -276,7 +276,7 @@ fn a_slave_shows_the_load_it_carries() {
     sim.intern_rule_type_ids(rules);
     sim.resolve_type_handles(rules);
     let slave = sim.spawn_object("SLAV", OWNER, 16, 16, 64, rules).unwrap();
-    assert!(sim.entities().get(slave).unwrap().miner.is_none());
+    assert!(sim.entities().get(slave).unwrap().miner().is_none());
     assert!(sim.apply_command(
         OWNER,
         &Command::Select {

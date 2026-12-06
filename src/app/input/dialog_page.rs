@@ -7,17 +7,21 @@
 
 use vera20k_gui::{Gui, InputEvent, MouseButton, NodeId, NodeKind, NodeSpec};
 
-use crate::app::App;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::UiSounds;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
@@ -40,7 +44,7 @@ pub(crate) fn shell_event(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     down: Option<bool>,
 ) -> InputEvent {
     let (x, y) = crate::app::frontend::skirmish_shell_render::in_game_shell_cursor(
@@ -48,7 +52,7 @@ pub(crate) fn shell_event(
         renderer,
         screen,
         match_state,
-        persistence,
+        settings,
     );
     event_at(x, y, down)
 }
@@ -145,17 +149,16 @@ impl InGameDialog {
     }
 
     /// One pointer message at the shell cursor (`down`: `None` moves),
-    /// [`route`]d on the dialog's controller, its cues played; returns the
-    /// rest.
+    /// [`route`]d on the dialog's controller, its cues' sounds put in
+    /// `sounds`; returns the rest.
     pub(crate) fn route(
         &self,
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &mut MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
-        persistence: &PersistenceState,
+        sounds: &mut UiSounds,
+        settings: &RetailOptionsProfile,
         down: Option<bool>,
         nodes: impl FnOnce() -> NodeSpec,
         rect_of: impl Fn(u16) -> Option<RectPx>,
@@ -166,7 +169,7 @@ impl InGameDialog {
             renderer,
             &frontend.screen,
             match_state,
-            persistence,
+            settings,
             down,
         );
         let Some(ui) = (self.ui_mut)(&mut match_state.match_presentation) else {
@@ -176,7 +179,7 @@ impl InGameDialog {
         if self.own_checkbox_sound {
             events.retain(|event| *event != PageEvent::Cue(page::PageCue::Checkbox));
         }
-        play_cues(frontend, match_state, process_assets, sfx_player, events)
+        take_cues(sounds, events)
     }
 }
 
@@ -197,7 +200,8 @@ pub(crate) fn layout<L>(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    settings: &RetailOptionsProfile,
     layout: impl FnOnce(i32, i32, crate::ui::shell::in_game_shell::InGameShellLayout, [i32; 2]) -> L,
 ) -> Option<L> {
     Some(
@@ -206,7 +210,8 @@ pub(crate) fn layout<L>(
             renderer,
             frontend,
             match_state,
-            persistence,
+            rules,
+            settings,
         )?
         .place(layout),
     )
@@ -216,13 +221,22 @@ pub(crate) fn layout<L>(
 /// dialog `menu` shows, if it is one of these.
 pub(crate) fn in_game_pointer(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &mut Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &mut ProcessAssets,
+    strings: &mut Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     menu: crate::ui::pause_menu::InGameMenuState,
     down: Option<bool>,
 ) {
@@ -230,86 +244,129 @@ pub(crate) fn in_game_pointer(
     match menu {
         InGameMenuState::Menu => super::pause_menu::pointer(
             platform,
+            config,
             renderer,
             diag,
+            shell_art,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             audio,
             persistence,
+            settings,
             down,
         ),
         InGameMenuState::AbortConfirm => super::abort::pointer(
             platform,
+            config,
             renderer,
             diag,
+            shell_art,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             audio,
             persistence,
+            settings,
             down,
         ),
         InGameMenuState::Surrender => super::surrender::pointer(
             platform,
+            config,
             renderer,
             diag,
+            shell_art,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             audio,
             persistence,
+            settings,
             down,
         ),
         InGameMenuState::Sound => super::sound::pointer(
             platform,
+            config,
             renderer,
+            shell_art,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             audio,
             persistence,
+            settings,
             down,
         ),
         InGameMenuState::Diplomacy => super::diplomacy::pointer(
             platform,
+            config,
             renderer,
+            shell_art,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             audio,
             persistence,
+            settings,
             down,
         ),
         InGameMenuState::MissionBriefing => super::restate::pointer(
             platform,
+            config,
             renderer,
+            shell_art,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             audio,
             persistence,
+            settings,
             down,
         ),
         _ => {}
     }
 }
 
-/// Plays the cues among `events` (an enabled button's GUIMainButtonSound at
-/// mouse down, `0x0061374B`) and returns the rest.
-pub(crate) fn play_cues(
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    events: Vec<PageEvent>,
-) -> Vec<PageEvent> {
+/// Moves the sounds of the cues among `events` (an enabled button's
+/// GUIMainButtonSound at mouse down, `0x0061374B`) into `sounds` and returns
+/// the rest.
+pub(crate) fn take_cues(sounds: &mut UiSounds, events: Vec<PageEvent>) -> Vec<PageEvent> {
     let mut rest = Vec::with_capacity(events.len());
     for event in events {
         match event {
-            PageEvent::Cue(cue) => {
-                App::play_page_cue(frontend, match_state, process_assets, sfx_player, cue)
-            }
+            PageEvent::Cue(cue) => sounds.push(cue.into()),
             event => rest.push(event),
         }
     }

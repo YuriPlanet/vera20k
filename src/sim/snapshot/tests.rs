@@ -7,7 +7,7 @@ use crate::rules::locomotor_type::MovementZone;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
-use crate::sim::world::{RevealOutcome, Simulation};
+use crate::sim::world::Simulation;
 use std::collections::BTreeSet;
 
 /// Helper: advance a sim by one tick with empty inputs.
@@ -24,6 +24,55 @@ fn flat_terrain(width: u16, height: u16) -> ResolvedTerrainGrid {
 }
 
 mod gsi_17_04_tests;
+mod manager_store_tests;
+
+/// One entity carrying a record in each of the six manager stores. Test
+/// fixtures insert it directly, then adopt the caches the entity owner would
+/// have imported during construction.
+#[cfg(test)]
+pub(crate) fn manager_state_fixture() -> (Simulation, u64) {
+    use crate::sim::bomb::Bomb;
+    use crate::sim::capture_manager::CaptureManagerState;
+    use crate::sim::cloak_disguise::CloakRuntime;
+    use crate::sim::game_entity::GameEntity;
+    use crate::sim::miner::{Miner, MinerConfig, MinerKind};
+    use crate::sim::slave_manager::SlaveManager;
+    use crate::sim::spawn_manager::SpawnManagerState;
+
+    let mut sim = Simulation::new();
+    let house = sim.intern("Americans");
+    let slave_type = sim.intern("SLAV");
+    let spawn_type = sim.intern("HORNET");
+    let id = sim.substrate.allocate_stable_id();
+    let mut entity = GameEntity::test_default(id, "SMIN", "Americans", 4, 5);
+    entity.install_miner(Box::new(Miner::new(
+        MinerKind::War,
+        &MinerConfig::default(),
+        40,
+    )));
+    entity.install_capture_manager(Box::new(CaptureManagerState::with_victims_for_test(
+        3,
+        false,
+        &[],
+    )));
+    entity.install_spawn_manager(Box::new(SpawnManagerState::for_test(
+        spawn_type,
+        Vec::new(),
+    )));
+    entity.install_slave_manager(Box::new(SlaveManager::new(
+        slave_type,
+        [None, None],
+        500,
+        25,
+        7,
+    )));
+    entity.install_cloak(Some(Box::new(CloakRuntime::new(0))));
+    sim.substrate.entities.insert(entity);
+    sim.bombs
+        .insert_for_test(id, Bomb::for_test(Some(id), house, 5, 50));
+    super::adopt_manager_caches_for_test(&mut sim);
+    (sim, id)
+}
 
 fn assert_zone_grids_equivalent(a: &ZoneGrid, b: &ZoneGrid) {
     assert_eq!(a.width(), b.width());

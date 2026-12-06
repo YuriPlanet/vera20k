@@ -104,6 +104,7 @@
 
 use crate::rules::object_type::ObjectType;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 
 /// Retail doubles the Area Guard radius before clamping it.
@@ -295,14 +296,15 @@ pub(crate) fn scan_mission_for(entity: &GameEntity) -> ScanMission {
 /// comparison is distance < range * 1.5) and the Foot Area Guard's leash
 /// (`0x004D6E4B`).
 pub(crate) fn object_threat_range(
-    sim: &crate::sim::world::Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
     id: u64,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> i32 {
-    let Some(actor) = sim.substrate.entities.get(id) else {
+    let Some(actor) = entities.get(id) else {
         return 0;
     };
-    let Some(object) = sim.object_type(actor.type_ref(), rules) else {
+    let Some(object) = interner.object_type(actor.type_ref(), rules) else {
         return 0;
     };
     let ranges = if object.guard_range.is_none_or(|range| range.to_bits() == 0) {
@@ -311,9 +313,9 @@ pub(crate) fn object_threat_range(
                 actor,
                 object,
                 index as i32,
-                &sim.substrate.entities,
+                entities,
                 rules,
-                &sim.interner,
+                interner,
             )
         })
     } else {

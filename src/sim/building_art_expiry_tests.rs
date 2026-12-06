@@ -210,16 +210,38 @@ fn scene(golden: &Value, row: &Value) -> (Simulation, RuleSet, u64, u64) {
     }
     sim.substrate.entities.insert(entity);
     let slot = integer(&case["slot"]) as u8;
-    let expired = sim
-        .set_building_anim_slot(
-            id,
-            slot,
-            case["health"].as_i64().unwrap_or(1200) <= 600,
-            false,
-            0,
-            &rules,
-        )
-        .unwrap();
+    let expired = set_building_anim_slot(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        id,
+        slot,
+        case["health"].as_i64().unwrap_or(1200) <= 600,
+        false,
+        0,
+        &rules,
+    )
+    .unwrap();
     assert!(!sim.anim(expired).unwrap().completed());
     sim.substrate
         .anims
@@ -334,6 +356,7 @@ fn assert_boundary(sim: &Simulation, id: u64, native: &Value, name: &str) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_64_slot_expiry_controls_and_actual_sprite_frame_histories() {
     let golden = corpus();
     let rows = golden["rows"].as_array().unwrap();
@@ -404,9 +427,47 @@ fn original_64_slot_expiry_controls_and_actual_sprite_frame_histories() {
                 );
             }
         } else if case["scalar_clear"] == true {
-            sim.clear_building_anim_slot(id, integer(&case["slot"]) as u8);
+            clear_building_anim_slot(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.fog,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                sim.map.smudge_grid.as_ref(),
+                &mut sim.alpha_shapes,
+                id,
+                integer(&case["slot"]) as u8,
+            );
         } else {
-            sim.building_anim_pointer_expired(expired, &rules);
+            building_anim_pointer_expired(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                expired,
+                &rules,
+            );
         }
         assert_boundary(&sim, id, &row["after"], name);
         let after = sim.entities().get(id).unwrap();
@@ -443,7 +504,18 @@ fn original_stock_idle_body_publishes_ready_without_waiting_for_slot_completion(
             .find(|r| r["input"]["building"] == row["building"])
             .unwrap();
         let (mut sim, rules, id, _) = scene(&golden, fixture);
-        sim.clear_all_building_anim_slots(id);
+        clear_all_building_anim_slots(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            sim.map.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            id,
+        );
         let entity = sim.substrate.entities.get_mut(id).unwrap();
         entity.begin_building_body(
             crate::sim::building_construction::BuildingBodyMode::Idle,
@@ -491,7 +563,33 @@ fn snapshot_restores_completed_retraction_and_independent_building_marker() {
             restored.anim(expired).unwrap().is_building_anim(),
             sim.anim(expired).unwrap().is_building_anim()
         );
-        restored.building_anim_pointer_expired(expired, &rules);
+        building_anim_pointer_expired(
+            restored.object_placement_scope_depth(),
+            &mut restored.substrate,
+            &mut restored.interner,
+            &restored.building_upgrade_art_names,
+            &mut restored.terrain_objects,
+            &restored.ore_growth_config,
+            &mut restored.ore_growth_state,
+            &restored.session,
+            &mut restored.scenario_rng,
+            &mut restored.native_unique_ids,
+            &mut restored.fog,
+            &mut restored.lifecycle_test_events,
+            &mut restored.sound_events,
+            &mut restored.projectiles,
+            &mut restored.waves,
+            &mut restored.expiry_listeners,
+            &mut restored.map.resolved_terrain,
+            &restored.map.shared_cell_dummy,
+            &mut restored.map.overlay_grid,
+            &mut restored.map.smudge_grid,
+            &mut restored.dirty_cells,
+            &restored.power_states,
+            &mut restored.alpha_shapes,
+            expired,
+            &rules,
+        );
         assert_boundary(&restored, id, &row["after"], name);
     }
 }

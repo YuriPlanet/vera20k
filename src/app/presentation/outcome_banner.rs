@@ -13,11 +13,10 @@
 
 use crate::app::match_runtime::scenario_exit::ScenarioExitCascade;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::assets::{asset_manager::AssetManager, pal_file::Palette, shp_file::ShpFile};
 use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
 use crate::render::gpu::GpuContext;
@@ -110,7 +109,7 @@ impl OutcomeBannerArt {
         image: &str,
         palette: Option<&str>,
     ) -> Option<Self> {
-        let texture_limit = gpu.device.limits().max_texture_dimension_2d;
+        let texture_limit = gpu.device().limits().max_texture_dimension_2d;
         let (shp, atlas_width, atlas_height) =
             ui_art_candidates(assets, image).find_map(|asset| {
                 let shp = if assets.mod_selected() {
@@ -320,7 +319,7 @@ pub(crate) fn active_art<'a>(
     match_state: &'a MatchState,
     options_profile: &RetailOptionsProfile,
 ) -> Option<&'a OutcomeBannerArt> {
-    if !options_profile.custom_end_game_banner {
+    if !options_profile.custom_end_game_banner() {
         return None;
     }
     // A match, not a mission: the campaign's own `SCENARIO WON`/`LOST`
@@ -454,8 +453,8 @@ pub(crate) fn instances(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
     outcome_kind: HouseOutcomeKind,
     huds: &mut BannerHuds,
 ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
@@ -464,8 +463,8 @@ pub(crate) fn instances(
         renderer,
         screen,
         match_state,
-        process_assets,
-        persistence,
+        strings,
+        settings,
         outcome_kind,
     );
     huds.picture.begin();
@@ -516,8 +515,8 @@ fn banner_quad(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
     outcome_kind: HouseOutcomeKind,
 ) -> BannerQuad {
     let campaign = !match_state
@@ -534,7 +533,7 @@ fn banner_quad(
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
         FieldPart::Banner,
     );
     let view = [width, height];
@@ -543,11 +542,10 @@ fn banner_quad(
         renderer,
         screen,
         match_state,
-        persistence,
+        settings,
         FieldPart::Banner,
     );
-    if let Some(quad) = active_art(match_state, &persistence.options_profile)
-        .and_then(|art| art.fit_quad(view, camera))
+    if let Some(quad) = active_art(match_state, settings).and_then(|art| art.fit_quad(view, camera))
     {
         return BannerQuad::Picture(quad, camera);
     }
@@ -560,7 +558,7 @@ fn banner_quad(
     {
         return BannerQuad::Picture(quad, camera);
     }
-    let text = process_assets.csf_text(label);
+    let text = strings.text(label);
     let font = &renderer.bit_font;
     let origin = centered_origin(
         view,

@@ -1,4 +1,6 @@
-//! Host file access. Web imports user-selected files into memory before startup.
+//! Host file access. Web imports user-selected files into memory before startup,
+//! or mounts files the page keeps (the retail game files in its origin private
+//! file system) to read them a range at a time ([`ExternalFile`]).
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub use std::fs::*;
 
@@ -17,6 +19,61 @@ pub fn exists(path: impl AsRef<std::path::Path>) -> bool {
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub fn try_exists(path: impl AsRef<std::path::Path>) -> std::io::Result<bool> {
     path.as_ref().try_exists()
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) fn is_link(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // FILE_ATTRIBUTE_REPARSE_POINT also rejects junctions.
+        metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    metadata.file_type().is_symlink()
+}
+
+/// Open a regular file from its directory entry and recheck the opened handle.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) fn regular_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::{fs::OpenOptions, io};
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is not a regular file", path.display()),
+        )
+    };
+    let metadata = std::fs::symlink_metadata(path)?;
+    if !metadata.is_file() || is_link(&metadata) {
+        return Err(invalid());
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    // Horizon's libc (the newlib port) defines no `O_NOFOLLOW`, and libnx's
+    // fsdev exposes no symlinks (FAT on the SD card, NAND and the romfs mounts
+    // all report none), so the handle is rechecked below instead.
+    #[cfg(all(unix, not(target_os = "horizon")))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(target_os = "horizon")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT leaves the final link unopened.
+        options.custom_flags(0x0020_0000);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || is_link(&metadata) {
+        return Err(invalid());
+    }
+    Ok(file)
 }
 
 /// Writes `bytes` to a new hidden file in `dir`, syncs it, and hands its path
@@ -109,11 +166,14 @@ pub fn persist_noclobber(
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 pub use memory::*;
 
+// Visible to the crate so the host tests of the MIX reader reach external
+// files; on the host only those tests call it.
 #[cfg(any(
     all(test, feature = "wasm"),
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
-mod memory {
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) mod memory {
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     use crate::util::time::SystemTime;
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -135,8 +195,226 @@ mod memory {
     }
     #[derive(Clone)]
     struct Entry {
-        bytes: Arc<[u8]>,
+        contents: Contents,
         modified_ms: u64,
+    }
+    #[derive(Clone)]
+    enum Contents {
+        Bytes(Arc<[u8]>),
+        External(ExternalFile),
+    }
+    impl Contents {
+        fn len(&self) -> u64 {
+            match self {
+                Self::Bytes(bytes) => bytes.len() as u64,
+                Self::External(file) => file.len,
+            }
+        }
+        /// The bytes in storage of their own: an imported file's, or an
+        /// external file read whole.
+        fn into_shared(self) -> io::Result<Arc<[u8]>> {
+            match self {
+                Self::Bytes(bytes) => Ok(bytes),
+                Self::External(file) => file.read_shared(0, external_len(file)?),
+            }
+        }
+        /// The bytes copied out, an external file's read straight into them.
+        fn into_vec(self) -> io::Result<Vec<u8>> {
+            match self {
+                Self::Bytes(bytes) => Ok(bytes.to_vec()),
+                Self::External(file) => file.read_vec(0, external_len(file)?),
+            }
+        }
+    }
+
+    /// Reads `into.len()` bytes at an offset of the external file with this
+    /// id, all of them or an error.
+    pub type ExternalReader = fn(u32, u64, &mut [u8]) -> io::Result<()>;
+    /// Installed once, by the browser app before it mounts a file (and by the
+    /// host tests with their fake).
+    static EXTERNAL_READER: OnceLock<ExternalReader> = OnceLock::new();
+    pub fn set_external_reader(read: ExternalReader) {
+        let _ = EXTERNAL_READER.set(read);
+    }
+
+    /// A file the page keeps outside wasm memory, read a range at a time when
+    /// asked for: the retail archives are several hundred MB, more than a
+    /// phone's tab may hold beside the game, and a game reads a small part of
+    /// them, as the desktop's memory maps do.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct ExternalFile {
+        id: u32,
+        len: u64,
+    }
+    impl ExternalFile {
+        /// File `id` of the reader, `len` bytes long.
+        pub fn new(id: u32, len: u64) -> Self {
+            Self { id, len }
+        }
+        pub fn len(&self) -> u64 {
+            self.len
+        }
+        /// Fill `into` from `offset`. A range past the end is an error, as
+        /// the reader's file would end early.
+        pub fn read_at(&self, offset: u64, into: &mut [u8]) -> io::Result<()> {
+            offset
+                .checked_add(into.len() as u64)
+                .filter(|&end| end <= self.len)
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "read past the end of the file",
+                    )
+                })?;
+            if into.is_empty() {
+                return Ok(());
+            }
+            let read = EXTERNAL_READER
+                .get()
+                .ok_or_else(|| io::Error::other("no reader for external files"))?;
+            read(self.id, offset, into)
+        }
+        /// `len` bytes from `offset`.
+        pub fn read_vec(&self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+            let mut bytes = vec![0; len];
+            self.read_at(offset, &mut bytes)?;
+            Ok(bytes)
+        }
+        /// `len` bytes from `offset` in storage of their own, so a caller may
+        /// keep them without the rest of the file.
+        pub fn read_shared(&self, offset: u64, len: usize) -> io::Result<Arc<[u8]>> {
+            if !room_for_shared(len) {
+                return Err(io::Error::new(
+                    io::ErrorKind::OutOfMemory,
+                    "no memory for the file",
+                ));
+            }
+            // SAFETY: zeroed bytes are initialized `u8`s.
+            let mut bytes = unsafe { Arc::<[u8]>::new_zeroed_slice(len).assume_init() };
+            let into = Arc::get_mut(&mut bytes)
+                .ok_or_else(|| io::Error::other("a new allocation is shared"))?;
+            self.read_at(offset, into)?;
+            Ok(bytes)
+        }
+    }
+
+    /// Room beside a share's bytes for what `Arc<[u8]>` allocates with them:
+    /// its two counters and the allocator's rounding.
+    const ARC_SLACK: usize = 64;
+
+    /// Whether wasm memory can grow to hold an `Arc<[u8]>` of `len` bytes,
+    /// asked before one is made. Stable Rust has no fallible `Arc` slice,
+    /// and an infallible one that cannot grow memory aborts the page. So
+    /// this reserves the slice through the fallible `Vec` call and frees it:
+    /// wasm memory never shrinks, so a slice made next reuses that space
+    /// unless a worker thread of a threads build takes it in between. It asks
+    /// for the slice with its `Arc` counters, so a length within that of the
+    /// address space is refused here and not by a panic in the slice's
+    /// layout.
+    pub fn room_for_shared(len: usize) -> bool {
+        len.checked_add(ARC_SLACK)
+            .is_some_and(|bytes| Vec::<u8>::new().try_reserve_exact(bytes).is_ok())
+    }
+
+    /// The host tests' stand-in for the page's reader: files held here, by id.
+    #[cfg(all(test, any(tests_util, tests_assets)))]
+    pub(crate) mod fake {
+        use super::{ExternalFile, io, set_external_reader};
+        use std::sync::{Mutex, PoisonError};
+        struct Fake {
+            bytes: Vec<u8>,
+            read: usize,
+            broken: bool,
+        }
+        static FAKES: Mutex<Vec<Fake>> = Mutex::new(Vec::new());
+        fn read(id: u32, offset: u64, into: &mut [u8]) -> io::Result<()> {
+            let mut fakes = FAKES.lock().unwrap_or_else(PoisonError::into_inner);
+            let fake = fakes
+                .get_mut(id as usize)
+                .ok_or_else(|| io::Error::other("no such fake"))?;
+            if fake.broken {
+                return Err(io::Error::other("the fake is broken"));
+            }
+            let start = offset as usize;
+            let bytes = fake
+                .bytes
+                .get(start..start + into.len())
+                .ok_or_else(|| io::Error::other("read past the fake"))?;
+            into.copy_from_slice(bytes);
+            fake.read += into.len();
+            Ok(())
+        }
+        /// A new external file holding `bytes`.
+        pub(crate) fn file(bytes: Vec<u8>) -> ExternalFile {
+            set_external_reader(read);
+            let mut fakes = FAKES.lock().unwrap_or_else(PoisonError::into_inner);
+            let len = bytes.len() as u64;
+            fakes.push(Fake {
+                bytes,
+                read: 0,
+                broken: false,
+            });
+            ExternalFile::new(fakes.len() as u32 - 1, len)
+        }
+        /// How many bytes were read of `file` so far.
+        pub(crate) fn bytes_read(file: ExternalFile) -> usize {
+            FAKES.lock().unwrap_or_else(PoisonError::into_inner)[file.id as usize].read
+        }
+        /// Every later read of `file` fails.
+        pub(crate) fn break_file(file: ExternalFile) {
+            FAKES.lock().unwrap_or_else(PoisonError::into_inner)[file.id as usize].broken = true;
+        }
+    }
+
+    /// Mount `files` at their paths, in place of every external file mounted
+    /// before (whose reader went with them). Like an import, nothing reaches
+    /// persistence.
+    pub fn mount_external(mounted: impl IntoIterator<Item = (PathBuf, ExternalFile)>) {
+        forget_external();
+        let mut store = files();
+        for (path, file) in mounted {
+            store.insert(
+                key(&path),
+                Entry {
+                    contents: Contents::External(file),
+                    modified_ms: 0,
+                },
+            );
+        }
+    }
+    /// Drop every external file.
+    pub fn forget_external() {
+        files().retain(|_, entry| !matches!(entry.contents, Contents::External(_)));
+    }
+    /// The external file at `path`, for a reader that takes only the ranges
+    /// it needs (`MixArchive::load`).
+    pub fn external_file(path: impl AsRef<Path>) -> Option<ExternalFile> {
+        match files().get(&key(path.as_ref()))?.contents {
+            Contents::External(file) => Some(file),
+            Contents::Bytes(_) => None,
+        }
+    }
+    /// The file's contents, out of the lock: reading an external file takes
+    /// a while, and another thread may want the store meanwhile.
+    fn contents(path: &Path) -> io::Result<Contents> {
+        files()
+            .get(&key(path))
+            .map(|entry| entry.contents.clone())
+            .ok_or_else(missing)
+    }
+    /// `len` bytes of the file from `offset`, fewer where it ends first: a
+    /// header without the whole file.
+    pub fn read_range(path: impl AsRef<Path>, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+        let contents = contents(path.as_ref())?;
+        let available = contents.len().saturating_sub(offset);
+        let len = len.min(usize::try_from(available).unwrap_or(usize::MAX));
+        match contents {
+            Contents::Bytes(bytes) => {
+                let start = offset.min(bytes.len() as u64) as usize;
+                Ok(bytes[start..start + len].to_vec())
+            }
+            Contents::External(file) => file.read_vec(offset, len),
+        }
     }
     /// The browser build's stand-in for the disk that `std::fs` reaches
     /// process-wide: callers use these free functions as they would `std::fs`
@@ -207,7 +485,7 @@ mod memory {
         files().insert(
             key(path.as_ref()),
             Entry {
-                bytes: bytes.into(),
+                contents: Contents::Bytes(bytes.into()),
                 modified_ms,
             },
         );
@@ -218,7 +496,7 @@ mod memory {
         files().insert(
             key(path.as_ref()),
             Entry {
-                bytes,
+                contents: Contents::Bytes(bytes),
                 modified_ms: 0,
             },
         );
@@ -234,14 +512,39 @@ mod memory {
         directories().retain(|dir| !dir.starts_with(&path) || dir == Path::new("/"));
         before - files.len()
     }
+    /// An imported file's own bytes; an external file read whole, which
+    /// suits a loose INI or sound and never an archive (`read_range`,
+    /// `external_file`).
     pub fn read_shared(path: impl AsRef<Path>) -> io::Result<Arc<[u8]>> {
-        files()
-            .get(&key(path.as_ref()))
-            .map(|entry| entry.bytes.clone())
-            .ok_or_else(missing)
+        contents(path.as_ref())?.into_shared()
     }
     pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
-        Ok(read_shared(path)?.to_vec())
+        contents(path.as_ref())?.into_vec()
+    }
+    /// [`read_shared`] once `admit` takes the file's length, which it sees
+    /// before anything is read: an external file is read whole, so a caller
+    /// with a limit refuses a large one first.
+    pub fn read_shared_admitted<E: From<io::Error>>(
+        path: impl AsRef<Path>,
+        admit: impl FnOnce(u64) -> Result<(), E>,
+    ) -> Result<Arc<[u8]>, E> {
+        let contents = contents(path.as_ref())?;
+        admit(contents.len())?;
+        Ok(contents.into_shared()?)
+    }
+    /// [`read`] once `admit` takes the file's length, as
+    /// [`read_shared_admitted`] reads.
+    pub fn read_admitted<E: From<io::Error>>(
+        path: impl AsRef<Path>,
+        admit: impl FnOnce(u64) -> Result<(), E>,
+    ) -> Result<Vec<u8>, E> {
+        let contents = contents(path.as_ref())?;
+        admit(contents.len())?;
+        Ok(contents.into_vec()?)
+    }
+    fn external_len(file: ExternalFile) -> io::Result<usize> {
+        usize::try_from(file.len)
+            .map_err(|_| io::Error::new(io::ErrorKind::OutOfMemory, "file exceeds memory"))
     }
     pub fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
         String::from_utf8(read(path)?).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
@@ -278,7 +581,7 @@ mod memory {
             files.insert(
                 path.clone(),
                 Entry {
-                    bytes: bytes.into(),
+                    contents: Contents::Bytes(bytes.into()),
                     modified_ms,
                 },
             );
@@ -331,11 +634,11 @@ mod memory {
     pub fn metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
         let path = key(path.as_ref());
         let files = files();
-        if let Some(bytes) = files.get(&path) {
+        if let Some(entry) = files.get(&path) {
             return Ok(Metadata {
                 file: true,
-                len: bytes.bytes.len() as u64,
-                modified_ms: bytes.modified_ms,
+                len: entry.contents.len(),
+                modified_ms: entry.modified_ms,
             });
         }
         if directories().contains(&path) || files.keys().any(|p| p.starts_with(&path)) {
@@ -471,6 +774,64 @@ mod tests {
             std::io::ErrorKind::InvalidData
         );
     }
+    #[test]
+    fn external_files_list_like_imports_and_read_in_ranges() {
+        let root = "/web-fs-external-test";
+        let archive: Vec<u8> = (0..4096).map(|i| (i % 251) as u8).collect();
+        let file = memory::fake::file(archive.clone());
+        let sound = memory::fake::file(vec![7, 8, 9]);
+        memory::import_file(format!("{root}/kept.ini"), vec![1]);
+        memory::mount_external([
+            (format!("{root}/RA2MD.MIX").into(), file),
+            (format!("{root}/Taunts/TAUAM01.WAV").into(), sound),
+        ]);
+        let entries: Vec<_> = memory::read_dir(root)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, ["RA2MD.MIX", "Taunts", "kept.ini"]);
+        let metadata = memory::metadata(format!("{root}/RA2MD.MIX")).unwrap();
+        assert!(metadata.is_file());
+        assert_eq!(metadata.len(), archive.len() as u64);
+        assert_eq!(memory::fake::bytes_read(file), 0);
+        assert_eq!(
+            memory::external_file(format!("{root}/RA2MD.MIX")),
+            Some(file)
+        );
+        assert_eq!(memory::external_file(format!("{root}/kept.ini")), None);
+        assert_eq!(
+            memory::read_range(format!("{root}/RA2MD.MIX"), 3, 4).unwrap(),
+            archive[3..7]
+        );
+        // A range is cut where the file ends; past it there is nothing.
+        let end = archive.len() as u64;
+        assert_eq!(
+            memory::read_range(format!("{root}/RA2MD.MIX"), end - 2, 9).unwrap(),
+            archive[archive.len() - 2..]
+        );
+        assert!(
+            memory::read_range(format!("{root}/kept.ini"), 5, 1)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            memory::read(format!("{root}/Taunts/TAUAM01.WAV")).unwrap(),
+            [7, 8, 9]
+        );
+        assert_eq!(
+            &memory::read_shared(format!("{root}/Taunts/TAUAM01.WAV")).unwrap()[..],
+            [7, 8, 9]
+        );
+        // A read that fails is an error, not short bytes.
+        memory::fake::break_file(sound);
+        assert!(memory::read(format!("{root}/Taunts/TAUAM01.WAV")).is_err());
+        // A new mount replaces the external files and keeps the imported ones.
+        memory::mount_external([]);
+        assert!(!memory::exists(format!("{root}/RA2MD.MIX")));
+        assert!(!memory::exists(format!("{root}/Taunts")));
+        assert!(memory::is_file(format!("{root}/kept.ini")));
+    }
+
     #[test]
     fn new_save_collision_preserves_bytes_and_restored_modification_time() {
         let path = "/web-save-regression/slot.sav";

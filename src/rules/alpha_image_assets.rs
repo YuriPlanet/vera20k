@@ -109,7 +109,7 @@ impl AlphaImage {
         })
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`): frame 0 of a
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): frame 0 of a
     /// declared picture as an AlphaImage. Each game pixel (`PictureSize=`,
     /// else the picture's own size; the picture a whole multiple of it) is
     /// the mean grey level of its picture pixels at least half covered, used
@@ -238,13 +238,20 @@ impl AlphaImageCatalog {
         let images = names
             .into_iter()
             .filter_map(|name| {
-                // VERA-only (docs/picture-model-art.md): an AlphaImage whose
+                // VERA-only (docs/en/picture-model-art.md): an AlphaImage whose
                 // art section declares `Picture=` is read from the picture;
                 // its SHP is never opened.
                 if let Some((section, decl)) = rules.art().resolve_declared_picture(&name, "") {
+                    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
                     let found = rules
                         .art()
                         .find_picture(section, decl, "", |file| assets.get_ref(file));
+                    // The browser build's: read for its image alone, not
+                    // kept by its archive in wasm memory, which never shrinks.
+                    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                    let found = rules
+                        .art()
+                        .find_picture(section, decl, "", |file| assets.get_shared(file));
                     let image = found
                         .as_ref()
                         .and_then(|(_, bytes)| {
@@ -307,7 +314,7 @@ impl AlphaImageCatalog {
         self.folder_files.get(name).map(String::as_str)
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`): what the
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): what the
     /// simulation takes from declared AlphaImage pictures, for the config
     /// hash: whether each loaded (Ares particle systems read it,
     /// `AresParticleSystemExt::for_system`) and its canvas (the glow's
@@ -390,7 +397,7 @@ mod tests {
         assert!(catalog.get("NONE").is_none());
     }
 
-    /// VERA-only (docs/picture-model-art.md): an AlphaImage whose art
+    /// VERA-only (docs/en/picture-model-art.md): an AlphaImage whose art
     /// declares `Picture=` is read from the picture, shrunk from 2x: grey
     /// levels as SHP bytes, cropped to the drawn pixels, a hole inside the
     /// crop neutral (127); its SHP is never opened. The config hash takes it.

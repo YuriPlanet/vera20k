@@ -12,6 +12,7 @@ use crate::sim::world::Simulation;
 /// (`0x0043D6DB..0x0043D712`) and hides the slot anims once the build-up runs
 /// backwards in BState 0 (`0x0043D2C1..0x0043D306`), not before.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_sale_hides_slot_anims_in_its_build_down_and_drops_the_zshape_move() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
@@ -181,6 +182,98 @@ fn retail_gate_make_body_uses_native_gate_and_selling_reflections() {
         gate_piece(&runtime, &atlas, gate, &house_colors, BuildupOrSpecial).0,
         u16::try_from(sale_stage).unwrap(),
         "the Selling reflection follows and cancels the gate reflection"
+    );
+}
+
+/// GetCurrentFrame's FirestormWall test, which Ares hooks (`0x43EFB3`,
+/// GetImageFrameIndex `10011DB0`), comes before its BState-0 sale
+/// reflection: an `IsTrench` building sold with a Buildup holds the
+/// Buildup's frame 0 instead of running it backwards.
+#[test]
+fn an_ares_trench_sale_holds_its_buildup_at_frame_zero() {
+    use crate::map::houses::HouseColorMap;
+    use crate::render::sprite_atlas::{
+        ShpPaletteContext, ShpSpriteEntry, ShpSpriteKey, SpriteAtlas,
+    };
+    use crate::render::tactical_draw_plan::BuildingPieceKind::BuildupOrSpecial;
+    use crate::rules::ini_parser::IniFile;
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let art = IniFile::from_str("[TRENCH]\nFoundation=1x1\n");
+    let mut rules = crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test(
+        &crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n[BuildingTypes]\n0=TRENCH\n\
+             [TRENCH]\nStrength=300\nIsTrench=Sand\n",
+        ),
+        &art,
+    )
+    .expect("trench rules");
+    rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+    rules.set_buildup_control_for_test("TRENCH", [0, 8, 2]);
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x10011DB0);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let trench = sim
+        .spawn_object("TRENCH", "Americans", 10, 10, 0, &rules)
+        .expect("trench placement");
+    let keys = (0..8u16)
+        .map(|frame| {
+            (
+                ShpSpriteKey {
+                    palette_context: ShpPaletteContext::Legacy,
+                    type_id: "TRENCH_MAKE".into(),
+                    facing: 0,
+                    frame,
+                    house_color: crate::rules::house_colors::NO_REMAP,
+                },
+                ShpSpriteEntry {
+                    uv_origin: [f32::from(frame), 0.0],
+                    uv_size: [1.0, 1.0],
+                    pixel_size: [8.0, 8.0],
+                    offset_x: 0.0,
+                    offset_y: 0.0,
+                    canvas_rect: [0.0, 0.0, 8.0, 8.0],
+                    extended: false,
+                    page: u8::try_from(frame).unwrap(),
+                    source_palette: 1,
+                },
+            )
+        })
+        .collect();
+    let mut atlas = SpriteAtlas::from_test_entries(keys);
+    atlas.make_frame_counts.insert("TRENCH_MAKE".to_owned(), 8);
+    let mut runtime = SimRuntime::from_simulation(sim);
+    runtime.resources_mut().rules = rules.clone();
+    let colors =
+        HouseColorMap::from([("Americans".to_owned(), crate::rules::house_colors::NO_REMAP)]);
+
+    let owner = runtime.simulation.entities().get(trench).unwrap().owner();
+    let order = CommandEnvelope::new(
+        owner,
+        runtime.simulation.session().tick() + 1,
+        Command::SellBuilding { entity_id: trench },
+    );
+    runtime
+        .simulation
+        .advance_tick(&[order], Some(&rules), None, None, 67);
+    let mut frames = Vec::new();
+    for _ in 0..60 {
+        let Some(entity) = runtime.simulation.entities().get(trench) else {
+            break;
+        };
+        if entity.building_down() && entity.in_construction_bstate() {
+            let frame = gate_piece(&runtime, &atlas, trench, &colors, BuildupOrSpecial).0;
+            if frames.last() != Some(&frame) {
+                frames.push(frame);
+            }
+        }
+        runtime
+            .simulation
+            .advance_tick(&[], Some(&rules), None, None, 67);
+    }
+    assert_eq!(
+        frames,
+        [0],
+        "the whole build-down draws the Buildup's frame 0"
     );
 }
 

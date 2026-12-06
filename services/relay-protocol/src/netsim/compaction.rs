@@ -204,6 +204,11 @@ fn record_of(canonical: &[u8]) -> Record {
             frame,
             sample_frame: u32_at(13),
         },
+        13 => Record::Speed {
+            frame,
+            frames_per_second: u16::from_le_bytes([canonical[13], canonical[14]]),
+            source: canonical[15],
+        },
         kind => panic!("canonical kind {kind}"),
     }
 }

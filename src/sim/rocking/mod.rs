@@ -163,10 +163,6 @@ impl RockingState {
         self.angle_forwards = NativeF32Bits::from_bits(forwards.to_bits());
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_vel_sideways_for_test(&mut self, value: SimFixed) {
-        self.vel_sideways = fixed_word(value);
-    }
-    #[cfg(any(test, feature = "test-support"))]
     pub fn is_neutral(&self) -> bool {
         self.angles_native()
             .iter()

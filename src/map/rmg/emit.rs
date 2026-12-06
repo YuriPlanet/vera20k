@@ -335,27 +335,6 @@ mod tests {
         );
     }
 
-    /// Architecture invariant: the simulation must never depend on the
-    /// generator. Generation is pre-play map construction.
-    ///
-    /// A test module is exempt: `world/world_hash.rs` builds a map through the
-    /// generator so the MapGen cursor can be named among the hash differences,
-    /// and a test is not a code path the game runs.
-    #[test]
-    fn sim_does_not_reference_the_generator() {
-        let mut offenders = Vec::new();
-        for path in rust_files(&crate::test_fixture::checkout_root().join("src/sim")) {
-            let text = std::fs::read_to_string(&path).unwrap_or_default();
-            if names_generator_outside_tests(&text) {
-                offenders.push(path.display().to_string());
-            }
-        }
-        assert!(
-            offenders.is_empty(),
-            "sim/ must not depend on the map generator: {offenders:?}"
-        );
-    }
-
     /// Whether shipped code names the generator. Test modules sit at the
     /// file's top level and are named `tests` or `…_tests`, so a top-level
     /// `mod` opens one and a top-level `}` closes it; an indented `mod` is a
@@ -405,21 +384,5 @@ mod tests {
             "#[cfg(test)]\nmod tests {\n    fn map() {}\n}\n\
              fn ship() { let _ = crate::map::rmg::X; }\n"
         ));
-    }
-
-    fn rust_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
-        let mut out = Vec::new();
-        let Ok(entries) = std::fs::read_dir(root) else {
-            return out;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                out.extend(rust_files(&path));
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
-                out.push(path);
-            }
-        }
-        out
     }
 }

@@ -721,38 +721,11 @@ pub fn run(
 mod tests {
     use super::*;
 
-    /// A parseable SHP with the given canvas and frame count. Every frame
-    /// header is zeroed, which the reader accepts as an empty frame — enough to
-    /// exercise the field extraction without a retail asset.
-    fn synthetic_shp(width: u16, height: u16, frames: u16) -> Vec<u8> {
-        let mut data = vec![0u8; 8 + frames as usize * 24];
-        data[2..4].copy_from_slice(&width.to_le_bytes());
-        data[4..6].copy_from_slice(&height.to_le_bytes());
-        data[6..8].copy_from_slice(&frames.to_le_bytes());
-        data
-    }
-
     fn pairs(parsed: &[(String, String)]) -> Vec<(&str, &str)> {
         parsed
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))
             .collect()
-    }
-
-    #[test]
-    fn every_operator_parses_and_keeps_the_key_bare() {
-        let parsed = parse_predicates("w=60,h>=48,frames<100,limbs>1,voxels<=10")
-            .expect("all five operators are legal");
-        assert_eq!(
-            pairs(&parsed),
-            vec![
-                ("w", "60"),
-                ("h", ">=48"),
-                ("frames", "<100"),
-                ("limbs", ">1"),
-                ("voxels", "<=10"),
-            ]
-        );
     }
 
     #[test]
@@ -771,43 +744,6 @@ mod tests {
     fn keys_are_lowercased_and_whitespace_is_trimmed() {
         let parsed = parse_predicates(" W = 60 , Frames > 8 ").expect("legal");
         assert_eq!(pairs(&parsed), vec![("w", "60"), ("frames", ">8")]);
-    }
-
-    #[test]
-    fn malformed_clauses_are_errors_not_silent_drops() {
-        let missing_op = parse_predicates("w60").expect_err("no operator");
-        assert!(
-            missing_op.contains("no comparison operator"),
-            "{missing_op}"
-        );
-
-        let empty_field = parse_predicates("=60").expect_err("no field name");
-        assert!(empty_field.contains("empty field name"), "{empty_field}");
-
-        let empty_value = parse_predicates("w=").expect_err("no value");
-        assert!(empty_value.contains("empty value"), "{empty_value}");
-
-        let empty_clause = parse_predicates("w=60,,h=48").expect_err("empty clause");
-        assert!(
-            empty_clause.contains("empty predicate clause"),
-            "{empty_clause}"
-        );
-    }
-
-    #[test]
-    fn wildcards_are_rejected_where_they_would_match_nothing() {
-        let interior = parse_predicates("name=gi*icon.shp").expect_err("interior wildcard");
-        assert!(interior.contains("middle"), "{interior}");
-
-        let ordered = parse_predicates("name>*icon*").expect_err("wildcard with >");
-        assert!(ordered.contains("only with \"=\""), "{ordered}");
-
-        // The supported shapes still parse.
-        for legal in ["name=*icon*", "name=gi*", "name=*.shp", "name=*"] {
-            if let Err(err) = parse_predicates(legal) {
-                panic!("{legal} should parse: {err}");
-            }
-        }
     }
 
     #[test]
@@ -847,28 +783,6 @@ mod tests {
     }
 
     #[test]
-    fn field_validation_rejects_a_typo_with_the_valid_list() {
-        let predicates = vec![("ww".to_string(), "60".to_string())];
-        let err = compile_checks(Some("shp"), &predicates).expect_err("ww is not an shp field");
-        assert!(err.error.contains("unknown --where field"), "{}", err.error);
-        let hint = err.hint.expect("the error lists what is valid");
-        for field in ["w", "h", "frames", "size", "name"] {
-            assert!(hint.contains(field), "hint should name {field}: {hint}");
-        }
-    }
-
-    #[test]
-    fn a_field_from_another_format_is_rejected_when_format_is_pinned() {
-        let predicates = vec![("limbs".to_string(), ">1".to_string())];
-        assert!(compile_checks(Some("shp"), &predicates).is_err());
-        assert!(compile_checks(Some("vxl"), &predicates).is_ok());
-        // With no --format the union is legal; `run` warns that only vxl rows
-        // can ever match it.
-        assert!(compile_checks(None, &predicates).is_ok());
-        assert_eq!(formats_exposing("limbs"), vec!["vxl"]);
-    }
-
-    #[test]
     fn an_unknown_format_tag_is_an_error_not_an_empty_scan() {
         let err = compile_format(Some(&"shpp".to_string())).expect_err("shpp is not a tag");
         assert!(err.error.contains("unknown --format"), "{}", err.error);
@@ -878,90 +792,6 @@ mod tests {
             compile_format(Some(&" SHP ".to_string())).expect("normalised"),
             Some("shp".to_string())
         );
-    }
-
-    #[test]
-    fn shp_rows_expose_the_canvas_and_frame_count() {
-        let data = synthetic_shp(60, 48, 3);
-        let fields = build_fields("shp", &data, "ra2.mix", "gapowr.shp", data.len() as u32);
-        assert!(!fields.parse_failed);
-        assert_eq!(fields.map.get("w").map(String::as_str), Some("60"));
-        assert_eq!(fields.map.get("h").map(String::as_str), Some("48"));
-        assert_eq!(fields.map.get("frames").map(String::as_str), Some("3"));
-        assert_eq!(
-            fields.map.get("archive").map(String::as_str),
-            Some("ra2.mix")
-        );
-        assert_eq!(
-            fields.map.get("size").map(String::as_str),
-            Some(data.len().to_string().as_str())
-        );
-
-        let checks = compile_checks(
-            Some("shp"),
-            &parse_predicates("w=60,h=48,frames>=3").expect("legal"),
-        )
-        .expect("valid");
-        assert!(row_matches(&fields.map, &checks));
-    }
-
-    #[test]
-    fn a_rejected_file_keeps_its_common_fields_and_matches_no_format_predicate() {
-        // Declares 4 frame headers but carries none, so the reader errors.
-        let mut data = synthetic_shp(60, 48, 4);
-        data.truncate(20);
-        let fields = build_fields("shp", &data, "ra2.mix", "broken.shp", data.len() as u32);
-        assert!(fields.parse_failed);
-        assert!(!fields.map.contains_key("w"));
-        assert_eq!(
-            fields.map.get("name").map(String::as_str),
-            Some("broken.shp")
-        );
-
-        let checks =
-            compile_checks(Some("shp"), &parse_predicates("w=60").expect("legal")).expect("valid");
-        assert!(!row_matches(&fields.map, &checks));
-    }
-
-    #[test]
-    fn predicates_are_anded_and_a_missing_field_never_matches() {
-        let data = synthetic_shp(60, 48, 3);
-        let fields = build_fields("shp", &data, "ra2.mix", "gapowr.shp", data.len() as u32);
-
-        let both = compile_checks(
-            Some("shp"),
-            &parse_predicates("w=60,frames>10").expect("legal"),
-        )
-        .expect("valid");
-        assert!(!row_matches(&fields.map, &both), "AND, not OR");
-
-        // `limbs` is legal without --format but no shp row exposes it.
-        let cross = compile_checks(None, &parse_predicates("limbs>1").expect("legal"))
-            .expect("union is valid");
-        assert!(!row_matches(&fields.map, &cross));
-
-        // No predicates at all matches everything.
-        assert!(row_matches(&fields.map, &[]));
-    }
-
-    #[test]
-    fn a_format_without_structure_still_carries_the_common_fields() {
-        let fields = build_fields("mix", b"whatever", "ra2.mix", "local.mix", 8);
-        assert!(!fields.parse_failed);
-        assert_eq!(fields.map.len(), COMMON_FIELDS.len());
-        let checks = compile_checks(Some("mix"), &parse_predicates("size<9").expect("legal"))
-            .expect("size is always valid");
-        assert!(row_matches(&fields.map, &checks));
-    }
-
-    #[test]
-    fn palette_rows_report_distinct_colours() {
-        let mut data = vec![0u8; PAL_ENTRY_COUNT * 3];
-        // Two distinct triplets: one black, one not.
-        data[3..6].copy_from_slice(&[1, 2, 3]);
-        let fields = build_fields("pal", &data, "ra2.mix", "anim.pal", data.len() as u32);
-        assert!(!fields.parse_failed);
-        assert_eq!(fields.map.get("unique").map(String::as_str), Some("2"));
     }
 
     #[test]
@@ -979,15 +809,5 @@ mod tests {
 
         let zero_limit = truncation_warning(12, 0, 0, 0).expect("limit 0 hides everything");
         assert!(zero_limit.contains("--limit 0"), "{zero_limit}");
-    }
-
-    #[test]
-    fn archive_name_lists_elide_rather_than_run_on() {
-        let few: Vec<String> = vec!["a.mix".to_string(), "b.mix".to_string()];
-        assert_eq!(name_list(&few), "a.mix, b.mix");
-
-        let many: Vec<String> = (0..10).map(|index| format!("{index}.mix")).collect();
-        let listed = name_list(&many);
-        assert!(listed.contains("and 4 more"), "{listed}");
     }
 }

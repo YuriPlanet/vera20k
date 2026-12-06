@@ -126,7 +126,7 @@ impl DebugObservation {
         Some(Self {
             mission: entity.mission.effective().raw(),
             handler: entity.mission.handler_state(),
-            miner: entity.miner.is_some(),
+            miner: entity.miner().is_some(),
             moving: crate::sim::movement::motion_query::is_moving(entity) == Some(true),
             blocked: entity.navigation.path_runtime().path_blocked(),
             destination: entity.navigation.nav_com(),

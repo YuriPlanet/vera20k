@@ -44,7 +44,7 @@ fn scene() -> Option<(RuleSet, Simulation, InternedId, u64)> {
     sim.fog.set_width_for_test(64);
     sim.fog.set_height_for_test(64);
     sim.set_input_delay_ticks(0);
-    *sim.overlay_grid = Some(OverlayGrid::new(64, 64));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
     for (kind, house, at) in [
         ("CAAIRP", "Americans", (30, 40)),
         ("GAPOWR", "Americans", (30, 36)),
@@ -136,6 +136,7 @@ fn move_to(sim: &mut Simulation, crusher: u64, at: (u16, u16)) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_vehicle_leaves_a_naturally_paradropped_falling_infantryman_alive() {
     let Some((rules, mut sim, crusher, victim, at)) = drop() else {
         return;
@@ -242,6 +243,7 @@ fn still_airborne(recent: [Option<bool>; 2]) -> bool {
 /// that entry reachable — and the diagnostics record `fallback=true`, so the
 /// two routes stay distinguishable.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_vehicle_driving_through_the_cell_leaves_the_falling_infantryman_alive() {
     let Some((rules, mut sim, _idle, victim, at)) = drop() else {
         return;
@@ -324,6 +326,7 @@ fn a_vehicle_driving_through_the_cell_leaves_the_falling_infantryman_alive() {
 /// arrival loop's `+0x8D` skip (`0x741811..0x741819`), so the chase must not
 /// remove him while he falls.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_computer_crusher_chasing_the_falling_target_leaves_him_alive_while_he_falls() {
     let Some((rules, mut sim, crusher, victim, _at)) = drop() else {
         return;
@@ -385,6 +388,7 @@ fn a_computer_crusher_chasing_the_falling_target_leaves_him_alive_while_he_falls
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn the_same_vehicle_crushes_a_naturally_landed_paratrooper() {
     let Some((rules, mut sim, crusher, victim, at)) = drop() else {
         return;

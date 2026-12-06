@@ -8,6 +8,7 @@ use super::tests::{
     spawn_event_ingress_unit,
 };
 use super::*;
+use crate::sim::house_diplomacy::make_ally;
 
 /// A building, an `Insignificant=` one, and a Temporal firer.
 const RULES: &str = "[BuildingTypes]\n1=TAGHQ\n2=TAGPOST\n\
@@ -228,7 +229,7 @@ fn a_temporal_warp_start_on_a_building_raises_event6_on_its_house_tags() {
 /// the authored6+8 join House attachment, and action38 breaks the alliance.
 fn warning_precedes_house_tag_alliance_change(temporal: bool) {
     use crate::sim::intern::InternedId;
-    use crate::sim::world::{SimSoundEvent, SoundBoundary};
+    use crate::sim::world::{ClientWorld, SimSoundEvent, SoundBoundary};
     use std::cell::{Cell, RefCell};
 
     struct Listener {
@@ -240,7 +241,7 @@ fn warning_precedes_house_tag_alliance_change(temporal: bool) {
     impl SoundBoundary for Listener {
         fn consume(
             &mut self,
-            sim: &Simulation,
+            sim: ClientWorld<'_>,
             _: &crate::rules::ruleset::RuleSet,
             events: &[SimSoundEvent],
         ) {
@@ -250,9 +251,9 @@ fn warning_precedes_house_tag_alliance_change(temporal: bool) {
                     self.warnings
                         .borrow_mut()
                         .push(crate::map::houses::is_allied_with(
-                            sim.house_alliances.as_map(),
-                            sim.interner.resolve(self.victim),
-                            sim.interner.resolve(self.player),
+                            sim.house_alliances().as_map(),
+                            sim.interner().resolve(self.victim),
+                            sim.interner().resolve(self.player),
                         ));
                 }
             }
@@ -272,7 +273,25 @@ fn warning_precedes_house_tag_alliance_change(temporal: bool) {
         .get_mut(&houses[1])
         .unwrap()
         .set_is_human_for_test(true);
-    sim.make_ally(
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         houses[0],
         houses[1],
         &rules,
@@ -280,6 +299,7 @@ fn warning_precedes_house_tag_alliance_change(temporal: bool) {
         &mut FrameEffects::default(),
         false,
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     let hq = spawn(&mut sim, &rules, "TAGHQ", houses[0], (15, 15));
     let source = spawn(&mut sim, &rules, "TAGCLEG", houses[2], (15, 18));
     install_event_ingress_map(
@@ -308,7 +328,7 @@ fn warning_precedes_house_tag_alliance_change(temporal: bool) {
     ));
     // Include the frame-end consumer: queueing before the Tag while delivering
     // after it would still expose the callback's changed state to the client.
-    effects.flush_sound(&sim, &rules);
+    effects.flush_sound(|| sim.client_world(), &rules);
     assert_eq!(*listener.warnings.borrow(), [true]);
 }
 

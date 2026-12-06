@@ -11,9 +11,10 @@
 //!   (HELLO, WANT_RIDE 0x24, HOLD_STILL 7), whose answers stop it, put it to
 //!   Sleep and tether it (Unit `0x0073745C`, `0x0073750A`); states 1 and 2
 //!   fly over it; state 3 lands, takes the Unit below aboard
-//!   ([`Simulation::carryall_pick_up`]) or, loaded, sets its cargo down.
+//!   ([`carryall_board_unit`], between the world host's Limbo calls) or,
+//!   loaded, sets its cargo down.
 //! - While carried, the cargo follows the Carryall's turret facing and its
-//!   Location every AI frame ([`Simulation::carryall_carry_cargo`]).
+//!   Location every AI frame ([`carryall_carry_cargo`]).
 //! - The drop, `Carryall_Unload @ 0x00416AF0` ([`Simulation::carryall_unload`]),
 //!   from Mission_Move state 3, Mission_Unload state 3 (`0x004154E7`) and
 //!   Mission_Enter's dock arm (`0x0041A059..0x0041A124`).
@@ -37,10 +38,41 @@
 //! Ares 3.0 gates both Tote rungs with `Carryall.Allowed`/`Carryall.SizeLimit`
 //! ([`Simulation::ares_carryall_can_lift`]).
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
-use crate::sim::passenger::{DepartureFailure, DepartureRoute, depart_cargo_head};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::modifiers::set_body_rot;
+use crate::sim::find_nearby_cell::techno_nearby_location;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::passenger::{
+    DepartureFailure, DepartureRoute, depart_cargo_head, release_unloading_passenger,
+};
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::production::production_spawn::is_weapons_factory;
 use crate::sim::radio::{RadioMessage, RadioResponse};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::team_add_member;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::DamageNote;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::control_projection;
+use crate::sim::world::entity_object_type;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::refresh_object_sight;
+use crate::sim::world::refresh_object_sight_border;
+use crate::sim::world::unlimbo_class_entry;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation, UninitContext};
 
 /// `FootClass+0x424` IsOnCarryall: the cargo a Carryall took aboard
@@ -239,246 +271,290 @@ pub(crate) fn move_visit(state: u8, host: &mut impl CarryallMoveHost) -> (u8, i3
     }
 }
 
+/// Whether `aircraft` is a `Carryall=` AircraftType (`+0xDFC`).
+pub(crate) fn is_carryall(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    aircraft: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities.get(aircraft).is_some_and(|entity| {
+        entity.category() == crate::map::entities::EntityCategory::Aircraft
+            && entity_object_type(interner, entity, rules).is_some_and(|object| object.carryall)
+    })
+}
+
+/// The Tote rung of `AircraftClass::What_Action_OnObject @ 0x00417CC0`
+/// for `aircraft` over `target`, asked with the base action Select (7)
+/// or 0 (`0x00417D06..0x00417D75`): a human player's (`0x0050B6F0`)
+/// `Carryall=` type whose owner is allied with the target
+/// (`0x004F9A90`) and the target's house with it, its hold empty
+/// (`+0x118`), over a Unit (What_Am_I 1). `None` leaves the base action
+/// to the rows after it.
+///
+/// Tote then becomes 0 ([`CarryallTote::Nothing`],
+/// `0x00417E7D..0x00417EF3`) for a Unit whose cell (vt+0x1B8, a real
+/// one) has a `WeaponsFactory=` first Building (`+0x16BD`): one still
+/// leaving its factory.
+///
+/// Ares 3.0 AircraftClass_GetActionOnObject_CanTote (10048A60, hook
+/// 0x417D75) keeps the base action when CarryallCanLift refuses
+/// ([`ares_carryall_can_lift`]), past the base action's cell rung
+/// (0x417DF6, [`CarryallTote::Kept`]).
+pub fn carryall_tote_action(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    aircraft: u64,
+    target: u64,
+    rules: &RuleSet,
+) -> Option<CarryallTote> {
+    let carrier = entities.get(aircraft)?;
+    let unit = entities.get(target)?;
+    if !is_carryall(entities, interner, aircraft, rules)
+        || !control_projection(session, houses).can_order(carrier.owner())
+        || !mutually_allied(interner, alliances, carrier.owner(), unit.owner())
+        || carrier.passenger_role().passenger_count() != 0
+        || unit.category() != crate::map::entities::EntityCategory::Unit
+    {
+        return None;
+    }
+    if rules.ares_form() && !ares_carryall_can_lift(entities, interner, aircraft, target, rules) {
+        return Some(CarryallTote::Kept);
+    }
+    let factory = occupancy
+        .first_building_on_layer(
+            unit.position.rx(),
+            unit.position.ry(),
+            crate::sim::movement::locomotor::MovementLayer::Ground,
+        )
+        .is_some_and(|building| is_weapons_factory(entities, interner, building, rules));
+    Some(if factory {
+        CarryallTote::Nothing
+    } else {
+        CarryallTote::Tote
+    })
+}
+
+/// Ares 3.0 `TechnoTypeExt::ExtData::CarryallCanLift @ 1003D9E0`, of
+/// `aircraft`'s type for the Unit `target`: no parasite eating it
+/// (`+0x694`); its type's `Carryall.Allowed` (+0x2F8) when set, else
+/// neither `Organic=` (`+0xD97`) nor `NonVehicle=` (`+0xE1B`); and with
+/// the Carryall's `Carryall.SizeLimit` (+0x2FC) set and not negative, the
+/// target's `Size=` (`+0x380`, a double) not above it.
+pub(crate) fn ares_carryall_can_lift(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    aircraft: u64,
+    target: u64,
+    rules: &RuleSet,
+) -> bool {
+    let (Some(carrier), Some(unit)) = (entities.get(aircraft), entities.get(target)) else {
+        return false;
+    };
+    let (Some(carrier_type), Some(unit_type)) = (
+        entity_object_type(interner, carrier, rules),
+        entity_object_type(interner, unit, rules),
+    ) else {
+        return false;
+    };
+    if unit.parasite.eater().is_some() {
+        return false;
+    }
+    let liftable = unit_type
+        .techno_combat()
+        .carryall_allowed()
+        .unwrap_or(!unit_type.organic && !unit_type.non_vehicle);
+    if !liftable {
+        return false;
+    }
+    match carrier_type.techno_combat().carryall_size_limit() {
+        Some(limit) if limit >= 0 => f64::from(limit) >= unit_type.size,
+        _ => true,
+    }
+}
+
+/// Both `HouseClass::Is_Ally_ByObject @ 0x004F9A90` tests a tote makes:
+/// `a` allied with `b` and `b` with `a`.
+fn mutually_allied(
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    a: crate::sim::intern::InternedId,
+    b: crate::sim::intern::InternedId,
+) -> bool {
+    let allied = |x, y| {
+        crate::sim::combat::combat_weapon::is_ally_by_object(Some(alliances), interner, x, y)
+    };
+    allied(a, b) && allied(b, a)
+}
+
 impl Simulation {
-    /// Whether `aircraft` is a `Carryall=` AircraftType (`+0xDFC`).
-    pub(crate) fn is_carryall(&self, aircraft: u64, rules: &RuleSet) -> bool {
-        self.substrate.entities.get(aircraft).is_some_and(|entity| {
-            entity.category() == crate::map::entities::EntityCategory::Aircraft
-                && self
-                    .entity_object_type(entity, rules)
-                    .is_some_and(|object| object.carryall)
-        })
-    }
-
-    /// The Tote rung of `AircraftClass::What_Action_OnObject @ 0x00417CC0`
-    /// for `aircraft` over `target`, asked with the base action Select (7)
-    /// or 0 (`0x00417D06..0x00417D75`): a human player's (`0x0050B6F0`)
-    /// `Carryall=` type whose owner is allied with the target
-    /// (`0x004F9A90`) and the target's house with it, its hold empty
-    /// (`+0x118`), over a Unit (What_Am_I 1). `None` leaves the base action
-    /// to the rows after it.
-    ///
-    /// Tote then becomes 0 ([`CarryallTote::Nothing`],
-    /// `0x00417E7D..0x00417EF3`) for a Unit whose cell (vt+0x1B8, a real
-    /// one) has a `WeaponsFactory=` first Building (`+0x16BD`): one still
-    /// leaving its factory.
-    ///
-    /// Ares 3.0 AircraftClass_GetActionOnObject_CanTote (10048A60, hook
-    /// 0x417D75) keeps the base action when CarryallCanLift refuses
-    /// ([`Self::ares_carryall_can_lift`]), past the base action's cell rung
-    /// (0x417DF6, [`CarryallTote::Kept`]).
-    pub fn carryall_tote_action(
-        &self,
-        aircraft: u64,
-        target: u64,
-        rules: &RuleSet,
-    ) -> Option<CarryallTote> {
-        let carrier = self.substrate.entities.get(aircraft)?;
-        let unit = self.substrate.entities.get(target)?;
-        if !self.is_carryall(aircraft, rules)
-            || !self.control_projection().can_order(carrier.owner())
-            || !self.mutually_allied(carrier.owner(), unit.owner())
-            || carrier.passenger_role().passenger_count() != 0
-            || unit.category() != crate::map::entities::EntityCategory::Unit
-        {
-            return None;
-        }
-        if rules.ares_form() && !self.ares_carryall_can_lift(aircraft, target, rules) {
-            return Some(CarryallTote::Kept);
-        }
-        let factory = self
-            .substrate
-            .occupancy
-            .first_building_on_layer(
-                unit.position.rx(),
-                unit.position.ry(),
-                crate::sim::movement::locomotor::MovementLayer::Ground,
-            )
-            .is_some_and(|building| self.is_weapons_factory(building, rules));
-        Some(if factory {
-            CarryallTote::Nothing
-        } else {
-            CarryallTote::Tote
-        })
-    }
-
-    /// Ares 3.0 `TechnoTypeExt::ExtData::CarryallCanLift @ 1003D9E0`, of
-    /// `aircraft`'s type for the Unit `target`: no parasite eating it
-    /// (`+0x694`); its type's `Carryall.Allowed` (+0x2F8) when set, else
-    /// neither `Organic=` (`+0xD97`) nor `NonVehicle=` (`+0xE1B`); and with
-    /// the Carryall's `Carryall.SizeLimit` (+0x2FC) set and not negative, the
-    /// target's `Size=` (`+0x380`, a double) not above it.
-    pub(crate) fn ares_carryall_can_lift(
-        &self,
-        aircraft: u64,
-        target: u64,
-        rules: &RuleSet,
-    ) -> bool {
-        let (Some(carrier), Some(unit)) = (
-            self.substrate.entities.get(aircraft),
-            self.substrate.entities.get(target),
-        ) else {
-            return false;
-        };
-        let (Some(carrier_type), Some(unit_type)) = (
-            self.entity_object_type(carrier, rules),
-            self.entity_object_type(unit, rules),
-        ) else {
-            return false;
-        };
-        if unit.parasite.eater().is_some() {
-            return false;
-        }
-        let liftable = unit_type
-            .techno_combat()
-            .carryall_allowed()
-            .unwrap_or(!unit_type.organic && !unit_type.non_vehicle);
-        if !liftable {
-            return false;
-        }
-        match carrier_type.techno_combat().carryall_size_limit() {
-            Some(limit) if limit >= 0 => f64::from(limit) >= unit_type.size,
-            _ => true,
-        }
-    }
-
-    /// Both `HouseClass::Is_Ally_ByObject @ 0x004F9A90` tests a tote makes:
-    /// `a` allied with `b` and `b` with `a`.
-    fn mutually_allied(
-        &self,
-        a: crate::sim::intern::InternedId,
-        b: crate::sim::intern::InternedId,
-    ) -> bool {
-        let allied = |x, y| {
-            crate::sim::combat::combat_weapon::is_ally_by_object(
-                Some(&self.house_alliances),
-                &self.interner,
-                x,
-                y,
-            )
-        };
-        allied(a, b) && allied(b, a)
-    }
-
     /// The cargo `AircraftClass::Draw_It @ 0x004144B0` draws before its own
     /// shadow and body (`0x0041461D..0x00414653`): a `Carryall=` aircraft's
     /// first passenger (`+0x118`).
     pub fn carryall_drawn_cargo(&self, aircraft: u64, rules: &RuleSet) -> Option<u64> {
-        if !self.is_carryall(aircraft, rules) {
-            return None;
-        }
-        let hold = self
-            .substrate
-            .entities
-            .get(aircraft)?
-            .passenger_role()
-            .cargo()?;
-        hold.passengers().first().copied()
+        carryall_drawn_cargo(&self.substrate.entities, &self.interner, aircraft, rules)
     }
+}
 
-    /// Mission_Move_Carryall's tote rung ([`CarryallMoveHost::tote_target`]).
-    pub(crate) fn carryall_tote_target(&self, aircraft: u64, rules: &RuleSet) -> Option<u64> {
-        let carrier = self.substrate.entities.get(aircraft)?;
-        let Some(NavTargetRef::Object { id }) = carrier.navigation.nav_com() else {
-            return None;
-        };
-        let target = crate::sim::radio::as_techno(self, id)?;
-        let unit = self.substrate.entities.get(target)?;
-        if carrier.passenger_role().passenger_count() != 0
-            || !self.mutually_allied(carrier.owner(), unit.owner())
-            || unit.category() != crate::map::entities::EntityCategory::Unit
-        {
-            return None;
-        }
-        // Ares 3.0 AircraftClass_Mi_MoveCarryall_CanTote (10048B00, hook
-        // 0x416E37): a Unit it cannot lift is flown to without the radio
-        // exchange (0x416EC9).
-        if rules.ares_form() && !self.ares_carryall_can_lift(aircraft, target, rules) {
-            return None;
-        }
-        Some(target)
+/// The cargo `AircraftClass::Draw_It @ 0x004144B0` draws before its own
+/// shadow and body (`0x0041461D..0x00414653`): a `Carryall=` aircraft's
+/// first passenger (`+0x118`).
+pub fn carryall_drawn_cargo(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    aircraft: u64,
+    rules: &RuleSet,
+) -> Option<u64> {
+    if !is_carryall(entities, interner, aircraft, rules) {
+        return None;
     }
+    let hold = entities.get(aircraft)?.passenger_role().cargo()?;
+    hold.passengers().first().copied()
+}
 
-    /// State 3's pickup (`0x00417275..0x004172A6`): the Unit's Limbo
-    /// (vt+0xD4, which BREAKs its contacts), OnBridge (`+0x8C`) cleared,
-    /// IsOnCarryall (`+0x424`) set and `CargoClass::AddPassenger @
-    /// 0x004733A0` into the Carryall's hold, which writes neither Transporter
-    /// (`+0x11C`) nor `+0x82`.
-    pub(crate) fn carryall_pick_up(
-        &mut self,
-        aircraft: u64,
-        unit: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let mut context = UninitContext::new(rules).with_effects(effects);
-        let _ = self.techno_limbo_with_context(unit, context.reborrow());
-        let Some(type_ref) = self.substrate.entities.get_mut(unit).map(|cargo| {
-            cargo.on_bridge.store(false);
-            cargo.seldom.on_carryall.set(true);
-            cargo.type_ref()
-        }) else {
-            return;
-        };
-        let size = self
-            .object_type(type_ref, rules)
-            .map_or(1.0, |object| object.size);
-        let _ = self.add_cargo_members(aircraft, &[(unit, size)], context);
+/// Mission_Move_Carryall's tote rung ([`CarryallMoveHost::tote_target`]).
+pub(crate) fn carryall_tote_target(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    aircraft: u64,
+    rules: &RuleSet,
+) -> Option<u64> {
+    let carrier = entities.get(aircraft)?;
+    let Some(NavTargetRef::Object { id }) = carrier.navigation.nav_com() else {
+        return None;
+    };
+    let target = crate::sim::radio::as_techno(entities, id)?;
+    let unit = entities.get(target)?;
+    if carrier.passenger_role().passenger_count() != 0
+        || !mutually_allied(interner, alliances, carrier.owner(), unit.owner())
+        || unit.category() != crate::map::entities::EntityCategory::Unit
+    {
+        return None;
     }
-
-    /// `AircraftClass::AI`'s Carryall block (`0x00415136..0x00415184`), after
-    /// the damage smoke: a `Carryall=` aircraft's first passenger takes the
-    /// aircraft's turret facing (SecondaryFacing `+0x3A0`, the whole
-    /// FacingClass, its rate included) as its body facing (`+0x388`) and its
-    /// turret facing, then the aircraft's Location (SetLocation vt+0x1B4).
-    ///
-    /// A cargo without a turret facing in VERA ([`GameEntity::barrel_facing`])
-    /// takes only the body copy; nothing reads its `+0x3A0`.
-    ///
-    /// [`GameEntity::barrel_facing`]: crate::sim::game_entity::GameEntity::barrel_facing
-    pub(crate) fn carryall_carry_cargo(
-        &mut self,
-        aircraft: u64,
-        rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        // `0x00414DAA`: an aircraft its own FootClass::AI removed never gets
-        // here.
-        if !self.is_carryall(aircraft, rules) {
-            return;
-        }
-        let Some(carrier) = self
-            .substrate
-            .entities
-            .get(aircraft)
-            .filter(|carrier| carrier.lifecycle.object_alive())
-        else {
-            return;
-        };
-        let Some(&cargo) = carrier
-            .passenger_role()
-            .cargo()
-            .and_then(|hold| hold.passengers().first())
-        else {
-            return;
-        };
-        let facing = carrier.barrel_facing;
-        let location = crate::sim::movement::ground_pose::object_location(
-            carrier,
-            self.resolved_terrain.as_ref(),
-        );
-        if let Some(facing) = facing
-            && let Some(cargo) = self.substrate.entities.get_mut(cargo)
-        {
-            cargo.body_facing = facing;
-            if cargo.barrel_facing.is_some() {
-                cargo.barrel_facing = Some(facing);
-            }
-        }
-        self.foot_set_location_marked(cargo, location, rules, registry, effects);
+    // Ares 3.0 AircraftClass_Mi_MoveCarryall_CanTote (10048B00, hook
+    // 0x416E37): a Unit it cannot lift is flown to without the radio
+    // exchange (0x416EC9).
+    if rules.ares_form() && !ares_carryall_can_lift(entities, interner, aircraft, target, rules) {
+        return None;
     }
+    Some(target)
+}
 
+/// State 3's pickup (`0x00417275..0x004172A6`) between the Unit's Limbo
+/// (vt+0xD4, which BREAKs its contacts) and `CargoClass::AddPassenger @
+/// 0x004733A0` into the Carryall's hold: OnBridge (`+0x8C`) cleared and
+/// IsOnCarryall (`+0x424`) set. Answers the Unit's Size for AddPassenger;
+/// `None`, writing nothing, for a Unit no longer in the store. The world
+/// caller (the Mission_Move host's `pick_up`) makes the Limbo before this,
+/// then AddPassenger's own Limbo of the Unit and [`add_cargo_members`], which
+/// writes neither Transporter (`+0x11C`) nor `+0x82`.
+///
+/// [`add_cargo_members`]: crate::sim::passenger::add_cargo_members
+#[must_use = "techno_limbo_with_context the Unit again, then add_cargo_members it"]
+pub(crate) fn carryall_board_unit(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    unit: u64,
+    rules: &RuleSet,
+) -> Option<f64> {
+    let cargo = entities.get_mut(unit)?;
+    cargo.on_bridge.store(false);
+    cargo.seldom.on_carryall.set(true);
+    let size = interner
+        .object_type(cargo.type_ref(), rules)
+        .map_or(1.0, |object| object.size);
+    Some(size)
+}
+
+/// `AircraftClass::AI`'s Carryall block (`0x00415136..0x00415184`), after
+/// the damage smoke: a `Carryall=` aircraft's first passenger takes the
+/// aircraft's turret facing (SecondaryFacing `+0x3A0`, the whole
+/// FacingClass, its rate included) as its body facing (`+0x388`) and its
+/// turret facing, then the aircraft's Location (SetLocation vt+0x1B4).
+///
+/// A cargo without a turret facing in VERA ([`GameEntity::barrel_facing`])
+/// takes only the body copy; nothing reads its `+0x3A0`.
+///
+/// [`GameEntity::barrel_facing`]: crate::sim::game_entity::GameEntity::barrel_facing
+pub(crate) fn carryall_carry_cargo(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    aircraft: u64,
+    rules: &RuleSet,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) {
+    // `0x00414DAA`: an aircraft its own FootClass::AI removed never gets
+    // here.
+    if !is_carryall(&substrate.entities, interner, aircraft, rules) {
+        return;
+    }
+    let Some(carrier) = substrate
+        .entities
+        .get(aircraft)
+        .filter(|carrier| carrier.lifecycle.object_alive())
+    else {
+        return;
+    };
+    let Some(&cargo) = carrier
+        .passenger_role()
+        .cargo()
+        .and_then(|hold| hold.passengers().first())
+    else {
+        return;
+    };
+    let facing = carrier.barrel_facing;
+    let location =
+        crate::sim::movement::ground_pose::object_location(carrier, resolved_terrain.as_ref());
+    if let Some(facing) = facing
+        && let Some(cargo) = substrate.entities.get_mut(cargo)
+    {
+        cargo.body_facing = facing;
+        if cargo.barrel_facing.is_some() {
+            cargo.barrel_facing = Some(facing);
+        }
+    }
+    foot_set_location_marked(
+        playfield_bounds,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        session,
+        fog,
+        lifecycle_test_events,
+        houses,
+        zone_grid_slot,
+        path_grid_slot,
+        structure_navigation_cells,
+        resolved_terrain,
+        overlay_grid,
+        power_states,
+        triggers,
+        cargo,
+        location,
+        rules,
+        registry,
+    );
+}
+
+impl Simulation {
     /// `AircraftClass::Carryall_Unload @ 0x00416AF0` (the database calls it
     /// Carryall_Pickup): the hold's head comes off (`CargoClass::
     /// RemoveFirstPassenger @ 0x00473430`) and is put down under the
@@ -505,7 +581,7 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let terrain = self.resolved_terrain.as_ref();
+        let terrain = self.map.resolved_terrain.as_ref();
         let Some(carrier) = self.substrate.entities.get(aircraft) else {
             return;
         };
@@ -552,7 +628,7 @@ impl Simulation {
                     .substrate
                     .entities
                     .get(cargo)
-                    .and_then(|entity| sim.entity_object_type(entity, rules).cloned())
+                    .and_then(|entity| entity_object_type(&sim.interner, entity, rules).cloned())
                     .ok_or(DepartureFailure::MissingPassenger)?;
                 if let Some(entity) = sim.substrate.entities.get_mut(cargo) {
                     entity.on_bridge.store(bridge);
@@ -562,7 +638,25 @@ impl Simulation {
                         ),
                     );
                 }
-                let Some((position, placement)) = sim.unlimbo_class_entry(
+                let Some((position, placement)) = unlimbo_class_entry(
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &mut sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
                     cargo,
                     requested,
                     PlacementEvidence::EvaluateMark,
@@ -570,22 +664,33 @@ impl Simulation {
                 ) else {
                     return Err(DepartureFailure::Placement);
                 };
-                crate::sim::passenger::reveal_unloaded_passenger(
-                    sim,
-                    rules,
+                // Tests make this release and Reveal through `reveal_unloaded_passenger`.
+                let request = release_unloading_passenger(
+                    &mut sim.substrate.entities,
                     aircraft,
                     cargo,
                     position,
                     placement,
-                    Some(facing),
-                    effects,
-                )?;
+                );
+                let outcome = sim.try_reveal_entity_with_context(
+                    cargo,
+                    request,
+                    UninitContext::new(rules)
+                        .with_effects(effects)
+                        .with_unlimbo_facing(Some(facing)),
+                );
+                DepartureFailure::from_ground_reveal(outcome)?;
                 // 10048920's success arm: the rates the AI copy brought from
                 // the Carryall go back to the cargo type's `ROT=` and
                 // `TurretROT=` (else `ROT=`), the body's through a module
                 // `ROTMultiplier`.
                 if ares {
-                    sim.set_body_rot(cargo, object.turret_rot);
+                    set_body_rot(
+                        &mut sim.substrate.entities,
+                        &mut sim.ext_modules,
+                        cargo,
+                        object.turret_rot,
+                    );
                     if let Some(turret) = sim
                         .substrate
                         .entities
@@ -605,14 +710,43 @@ impl Simulation {
             // hook 0x416C4D) destroys a cargo the ground refused, and the
             // Carryall, each with `C4Warhead=` for its Health.
             if ares {
-                self.ares_destroy_refused_carryall(aircraft, rules, registry, effects);
+                ares_destroy_refused_carryall(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &mut self.interner,
+                    aircraft,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
             }
             return;
         };
         if let Some(entity) = self.substrate.entities.get_mut(cargo) {
             entity.seldom.on_carryall.set(false);
         }
-        self.refresh_object_sight(cargo, rules, 0, effects);
+        refresh_object_sight(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.discovery_follow_ups,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.houses,
+            &self.reveal_viewers,
+            &self.map.path_grid,
+            self.map.resolved_terrain.as_ref(),
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            cargo,
+            rules,
+            0,
+            effects,
+        );
         // Ares 3.0 AircraftClass_Carryall_Unload_UpdateCargo (10048A10, hook
         // 0x416C94): the cargo's UpdatePosition(2) (vt+0x18C, its arrival
         // Per_Cell_Process), then a Deactivated one powers its locomotor off.
@@ -634,8 +768,33 @@ impl Simulation {
                 locomotor.power_off();
             }
         }
-        self.refresh_object_sight_border(cargo, UninitContext::new(rules).with_effects(effects));
-        let nearby = self.techno_nearby_location(aircraft, None, rules);
+        refresh_object_sight_border(
+            &self.substrate.entities,
+            &self.session,
+            &mut self.fog,
+            &self.houses,
+            &self.reveal_viewers,
+            &self.map.resolved_terrain,
+            cargo,
+            UninitContext::new(rules).with_effects(effects),
+        );
+        let nearby = techno_nearby_location(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            self.map.zone_grid.as_ref(),
+            self.map.path_grid.as_deref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            aircraft,
+            None,
+            rules,
+        );
         if self
             .substrate
             .entities
@@ -643,19 +802,33 @@ impl Simulation {
             .and_then(|entity| entity.seldom.radio_contacts.slot(0))
             == Some(cargo)
         {
-            crate::sim::radio::transmit_to_contact(
-                self,
+            crate::sim::radio::transmit_object_message_to_contact(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.map.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
                 aircraft,
                 RadioMessage::Untether,
                 rules,
-                effects,
             );
-            crate::sim::radio::transmit_to_contact(
-                self,
+            crate::sim::radio::transmit_object_message_to_contact(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.map.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
                 aircraft,
                 RadioMessage::Break,
                 rules,
-                effects,
             );
         }
         // Ares 3.0 AircraftClass_Carryall_Unload_Guard (100489D0, hook
@@ -673,7 +846,32 @@ impl Simulation {
                 &crate::sim::mission::authority::LiveReadyInputProvider { rules },
             );
             if let Some(team) = self.team_script_vm.team_of(cargo) {
-                self.team_add_member(team, cargo, false, rules, effects);
+                team_add_member(
+                    self.playfield_bounds(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.type_tech_levels,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.object_placement_scope,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.team_script_vm,
+                    &self.houses,
+                    &self.map,
+                    &self.ares_firestorm,
+                    &mut self.trigger_runtime,
+                    team,
+                    cargo,
+                    false,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
             }
         }
         let destination = nearby
@@ -681,51 +879,43 @@ impl Simulation {
             .map(|(rx, ry)| NavTargetRef::cell(rx as u16, ry as u16));
         self.assign_aircraft_destination(aircraft, destination, rules, effects);
     }
+}
 
-    /// The refusal arm of Ares 3.0 `AircraftClass_Carryall_Unload_DestroyCargo
-    /// @ 100488C0` (hook 0x416C4D): `ReceiveDamage(Health, 0, C4Warhead=,
-    /// NULL, 1, 1, NULL)` on the cargo and then on the Carryall.
-    ///
-    /// RESIDUAL: VERA damages the Carryall alone and lets its death kill the
-    /// cargo, which the departure put back in the hold (KillPassengers), so
-    /// the cargo dies without its own receiver: no kill credit to nobody, no
-    /// death animation or survivors. The damage receiver is not established
-    /// for a Limbo victim. Trigger: an Ares Carryall dropping its cargo where
-    /// the cargo cannot stand (a deep-water cell, a building).
-    fn ares_destroy_refused_carryall(
-        &mut self,
-        aircraft: u64,
-        rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(health) = self
-            .substrate
-            .entities
-            .get(aircraft)
-            .map(|entity| entity.health.current())
-        else {
-            return;
-        };
-        let warhead = self.interner.intern(&rules.bridge_warheads.c4_name);
-        self.commit_direct_damage_receiver(
-            rules,
-            registry,
-            crate::sim::combat::EntityDamageEvent::direct_receiver(
-                aircraft,
-                health,
-                0,
-                crate::sim::combat::RAD_NO_ATTACKER,
-                None,
-                warhead,
-                crate::sim::combat::ReceiverCallFlags {
-                    ignore_defenses: true,
-                    arg6: true,
-                },
-            ),
-            effects,
-        );
-    }
+/// The refusal arm of Ares 3.0 `AircraftClass_Carryall_Unload_DestroyCargo
+/// @ 100488C0` (hook 0x416C4D): `ReceiveDamage(Health, 0, C4Warhead=,
+/// NULL, 1, 1, NULL)` on the cargo and then on the Carryall.
+///
+/// RESIDUAL: VERA damages the Carryall alone and lets its death kill the
+/// cargo, which the departure put back in the hold (KillPassengers), so
+/// the cargo dies without its own receiver: no kill credit to nobody, no
+/// death animation or survivors. The damage receiver is not established
+/// for a Limbo victim. Trigger: an Ares Carryall dropping its cargo where
+/// the cargo cannot stand (a deep-water cell, a building).
+fn ares_destroy_refused_carryall(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    aircraft: u64,
+    rules: &RuleSet,
+) {
+    let Some(health) = entities.get(aircraft).map(|entity| entity.health.current()) else {
+        return;
+    };
+    let warhead = interner.intern(&rules.bridge_warheads.c4_name);
+    call_follow_ups.damage(DamageNote::Object(
+        crate::sim::combat::EntityDamageEvent::direct_receiver(
+            aircraft,
+            health,
+            0,
+            crate::sim::combat::RAD_NO_ATTACKER,
+            None,
+            warhead,
+            crate::sim::combat::ReceiverCallFlags {
+                ignore_defenses: true,
+                arg6: true,
+            },
+        ),
+    ));
 }
 
 #[cfg(all(test, tests_sim_a_b))]

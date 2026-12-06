@@ -65,11 +65,28 @@ use crate::sim::combat::{
     EntityDamageEvent, KillCallback, KillSource, ReceiverCallFlags, TerrainDamageEvent,
 };
 use crate::sim::components::{DriveCoord, NavTargetRef};
-use crate::sim::lifecycle_request::{LifecycleRequest, UninitReason};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::mission::retask::reset_orders_to_guard;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::assign_null_destination;
+use crate::sim::movement::force_track;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::movement::locomotor_owner::end_admitted_piggyback;
+use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
+use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::production::unit_in_contact_war_factory;
+use crate::sim::team_script_vm::leave_team;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::begin_living_ship_sinking;
+use crate::sim::world::cell_objects;
+use crate::sim::world::next_cell_object;
+use crate::sim::world::object_deselect;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 /// Magnetron shot admission compares signed Bullet strength to the current
@@ -93,14 +110,6 @@ pub(crate) enum LocomotorShotTarget {
     Object(u64),
     Cell,
     None,
-}
-
-/// What a dropped object's impact found below it ([`Simulation::dropped_impact`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct DroppedImpact {
-    /// It came down on a Unit or a Building, which crashes it.
-    pub(crate) crash: bool,
-    pub(crate) bridge_state_changed: bool,
 }
 
 /// The Magnetron lift on both ends. On the held Foot: the swap latch
@@ -127,6 +136,19 @@ pub struct LocomotorLift {
     target: Option<u64>,
     #[serde(default)]
     source: Option<u64>,
+}
+
+const DEFAULT_LOCOMOTOR_LIFT: LocomotorLift = LocomotorLift {
+    swap_active: false,
+    may_end: false,
+    target: None,
+    source: None,
+};
+
+impl crate::util::sparse::SparseDefault for LocomotorLift {
+    fn sparse_default() -> &'static Self {
+        &DEFAULT_LOCOMOTOR_LIFT
+    }
 }
 
 impl LocomotorLift {
@@ -322,7 +344,15 @@ impl Simulation {
         {
             return;
         }
-        let in_factory = object.is_some_and(|id| self.unit_in_contact_war_factory(id, rules));
+        let in_factory = object.is_some_and(|id| {
+            unit_in_contact_war_factory(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
+                id,
+                rules,
+            )
+        });
         if firer.lift.target().is_some() {
             self.release_locomotor(owner, false, rules, registry, effects);
         }
@@ -336,7 +366,7 @@ impl Simulation {
         let admitted = victim.category().is_foot()
             && crate::sim::world::entity_layer(
                 victim,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 Some((rules, &self.interner)),
             ) == crate::sim::world::display_layers::DisplayLayer::GROUND
             && !crate::sim::superweapon::invulnerability::is_invulnerable(
@@ -442,15 +472,57 @@ impl Simulation {
                 .is_some_and(|locomotor| locomotor.is_overridden())
         {
             if crate::sim::movement::locomotor_owner::piggyback_end_admitted(entity) {
-                self.end_admitted_piggyback(target, rules);
+                end_admitted_piggyback(
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    target,
+                    rules,
+                );
             } else {
-                if let Err(cause) = self.locomotor_stop_moving(target, rules, registry, effects) {
+                let answer = locomotor_stop_moving(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    target,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
+                if let Err(cause) = answer {
                     log::debug!("lifted gatherer {target} Stop_Moving: {cause}");
                 }
                 let _ = self
                     .substrate
                     .mission_assign_exact(target, MissionId::NONE, now);
-                let _ = self.mission_queue_exact(
+                let _ = mission_queue_exact(
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
                     target,
                     MissionId::from_known(MissionType::Stop),
                     0,
@@ -460,34 +532,70 @@ impl Simulation {
             }
             return;
         }
-        self.locomotor_mark_all_occupation_bits(target, false, rules.ares_form());
-        let _ = self.force_track(
+        locomotor_mark_all_occupation_bits(
+            &mut self.substrate,
+            &mut self.lifecycle_test_events,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            target,
+            false,
+            rules.ares_form(),
+        );
+        let _ = force_track(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             target,
             -1,
             DriveCoord { x: 0, y: 0, z: 0 },
             rules,
             registry,
-            effects,
         );
+        self.apply_call_follow_ups(rules, effects);
         if let Some(entity) = self.substrate.entities.get(target) {
             let coords = crate::sim::movement::ground_pose::object_get_coords(
                 entity,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
             );
             Self::object_raw_receiver_at(
                 &mut self.substrate,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 target,
                 coords,
                 false,
                 rules.ares_form(),
             );
         }
-        if let Some(entity) = self.substrate.entities.get_mut(target) {
-            entity.foot_occupation_enabled.resume();
-        }
-        self.reset_orders_to_guard(target, rules, effects);
+        self.substrate.entities.resume_foot_occupation(target);
+        reset_orders_to_guard(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            target,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         if matches!(
             kind,
             LocomotorKind::Fly | LocomotorKind::Rocket | LocomotorKind::Hover
@@ -510,12 +618,17 @@ impl Simulation {
         {
             self.release_locomotor(target, true, rules, registry, effects);
         }
-        // Phobos applies the warhead's Jumpjet overrides while the new
-        // Jumpjet locomotor links (`Link_To_Object @ 0x54AD30`, hook
-        // `0x54AD41`); another installed kind never
-        // reads them.
+        // NPATCH (NPExt item 19, #2956): a lifted object is not
+        // self-propelled, so it flies on its ordinary `Speed=` rather than the
+        // Jumpjet block's much higher `JumpjetSpeed=`. Native copies the
+        // victim's type block at `0x54AD5C`; VERA now substitutes the type's
+        // ground/air `Speed` when NPatch plays. Phobos's warhead override still
+        // applies afterwards, so an explicit `JumpjetSpeed=` override wins.
         let jumpjet_params = (kind == LocomotorKind::Jumpjet).then(|| {
             let mut params = object.jumpjet_params.clone();
+            if rules.npatch_fixes() {
+                params.speed = crate::util::fixed_math::SimFixed::saturating_from_num(object.speed);
+            }
             jumpjet_override.apply_to(&mut params);
             params
         });
@@ -545,8 +658,23 @@ impl Simulation {
             log::debug!("lifted {target} destination: {error:?}");
         }
         // The target's Deselect (vt+0x150, `0x00710334`).
-        self.object_deselect(target);
-        self.leave_team(target, false, rules, effects);
+        object_deselect(
+            &mut self.substrate.entities,
+            &mut self.lifecycle_outputs,
+            target,
+        );
+        leave_team(
+            self.object_placement_scope_depth(),
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.session,
+            &mut self.team_script_vm,
+            &self.houses,
+            &mut self.trigger_runtime,
+            target,
+            false,
+        );
+        self.apply_call_follow_ups(rules, effects);
         let Some(entity) = self.substrate.entities.get_mut(target) else {
             return;
         };
@@ -558,9 +686,28 @@ impl Simulation {
                 .is_some_and(|contact| contact.category() == EntityCategory::Structure)
         });
         if building_contact {
-            crate::sim::radio::broadcast_break(self, target, rules, effects);
+            crate::sim::radio::broadcast_object_message(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.map.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
+                target,
+                crate::sim::radio::RadioMessage::Break,
+                rules,
+            );
         }
-        let _ = self.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             target,
             MissionId::from_known(MissionType::Guard),
             1,
@@ -573,7 +720,13 @@ impl Simulation {
                 .is_some_and(|house| !house.is_human() && !gatherer && !house.multiplay_passive())
         });
         if hunts {
-            let _ = self.mission_queue_exact(
+            let _ = mission_queue_exact(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
                 target,
                 MissionId::from_known(MissionType::Hunt),
                 0,
@@ -606,12 +759,16 @@ impl Simulation {
     /// (`0x0044250C`) also let go of what a building holds. Trigger: a
     /// building firing an `IsLocomotor=` weapon, which no stock building
     /// has. Effect: such a building would keep its victim past both points.
+    ///
+    /// Nothing reads `_registry` any more: a null destination queues no
+    /// navigation order. It stays while the lifecycle callers still hand it
+    /// over.
     pub(crate) fn release_locomotor(
         &mut self,
         firer: u64,
         clear_target: bool,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
+        _registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
         let Some(firer_entity) = self.substrate.entities.get(firer) else {
@@ -621,7 +778,7 @@ impl Simulation {
             return;
         };
         let firer_house = firer_entity.owner();
-        let terrain = self.resolved_terrain.as_ref();
+        let terrain = self.map.resolved_terrain.as_ref();
         let held_height = self.substrate.entities.get(held).and_then(|entity| {
             entity
                 .category()
@@ -642,14 +799,95 @@ impl Simulation {
                     entity.seldom.drop_credit.warped_by_house = Some(firer_house);
                 }
                 self.stun(held, UninitContext::new(rules).with_effects(effects));
-                self.assign_null_destination(held, rules, registry, effects);
+                assign_null_destination(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.ares_tunnels,
+                    &self.trigger_runtime,
+                    held,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
             }
             Some(_) => {
-                self.assign_null_destination(held, rules, registry, effects);
+                assign_null_destination(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.ares_tunnels,
+                    &self.trigger_runtime,
+                    held,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
                 if let Some(entity) = self.substrate.entities.get_mut(held) {
                     entity.lift.may_end = true;
                 }
-                self.assign_null_destination(held, rules, registry, effects);
+                assign_null_destination(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.ares_tunnels,
+                    &self.trigger_runtime,
+                    held,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
             }
             None => {}
         }
@@ -797,31 +1035,48 @@ impl Simulation {
     /// heads the list after State 5's relocation (AddContent prepends), so
     /// the walk meets it only after a fall that began outside the map, and
     /// a tree never shares a cell with infantry.
+    ///
+    /// Returns whether it came down on a Unit or a Building, which crashes
+    /// it. A bridge a hit changes reaches the frame's end through the damage
+    /// commit's navigation request.
     pub(crate) fn dropped_impact(
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> DroppedImpact {
+    ) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
-            return DroppedImpact::default();
+            return false;
         };
         let coords = crate::sim::movement::ground_pose::object_get_coords(
             entity,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         // A cell off the map is the dummy cell, which lists nothing.
         let (Ok(rx), Ok(ry)) = (u16::try_from(coords.x / 256), u16::try_from(coords.y / 256))
         else {
-            return DroppedImpact::default();
+            return false;
         };
-        let mut first = self.cell_objects((rx, ry), MovementLayer::Ground).next();
+        let mut first = cell_objects(
+            &self.substrate.occupancy,
+            &self.terrain_objects,
+            (rx, ry),
+            MovementLayer::Ground,
+        )
+        .next();
         if first == Some(CellObjectMember::Entity(id)) {
-            first = self.next_cell_object(CellObjectMember::Entity(id));
+            first = next_cell_object(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                self.map.resolved_terrain.as_ref(),
+                CellObjectMember::Entity(id),
+            );
         }
         let Some(first) = first else {
-            return DroppedImpact::default();
+            return false;
         };
         let category = match first {
             CellObjectMember::Entity(other) => self
@@ -832,19 +1087,24 @@ impl Simulation {
             CellObjectMember::Terrain(_) => None,
         };
         match category {
-            Some(EntityCategory::Unit | EntityCategory::Structure) => DroppedImpact {
-                crash: true,
-                bridge_state_changed: false,
-            },
+            Some(EntityCategory::Unit | EntityCategory::Structure) => true,
             Some(EntityCategory::Infantry) => {
                 self.dropped_crush(id, first, rules, effects);
-                DroppedImpact::default()
+                false
             }
-            _ => DroppedImpact {
-                crash: false,
-                bridge_state_changed: self
-                    .dropped_crush_damage(id, first, rules, registry, effects),
-            },
+            _ => {
+                dropped_crush_damage(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    id,
+                    first,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
+                false
+            }
         }
     }
 
@@ -865,14 +1125,22 @@ impl Simulation {
             if victim == id {
                 break;
             }
-            cursor = self.next_cell_object(member);
+            cursor = next_cell_object(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                self.map.resolved_terrain.as_ref(),
+                member,
+            );
             let Some(owner) = self.substrate.entities.get(id) else {
                 return;
             };
             // `0x0054CCDE..0x0054CD14`: at the crashing jumpjet's Location.
             let location = crate::sim::movement::ground_pose::object_location(
                 owner,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
             );
             if let Some(entity) = self.substrate.entities.get(victim) {
                 crate::sim::movement::bump_crush::emit_crush_kill_sounds_at(
@@ -884,7 +1152,7 @@ impl Simulation {
                 );
             }
             // Wasm module `Crushed` on the victim, before its kill.
-            self.raise_module_crushed(rules, effects, victim, id);
+            self.raise_module_event(rules, effects, ModuleEvent::crushed(victim, id));
             let mut context = UninitContext::new(rules).with_effects(effects);
             if !self.record_manipulated_kill(victim, id, context.reborrow()) {
                 self.record_the_kill(
@@ -894,82 +1162,73 @@ impl Simulation {
                     context,
                 );
             }
-            self.apply_lifecycle_request(
-                LifecycleRequest::Uninit {
-                    stable_id: victim,
-                    reason: UninitReason::Crush,
-                },
-                rules,
-                effects,
-            );
+            self.uninit_with_context(victim, UninitContext::new(rules).with_effects(effects));
         }
     }
+}
 
-    /// The `vt+0x16C` arm of [`Self::dropped_impact`]. Returns whether it
-    /// changed a bridge. `JumpjetLocomotionClass::State5_Crash` (`0x0054CA90`)
-    /// passes the target's own Health (`+0x6C`, `0x0054CDB5`) as the damage.
-    fn dropped_crush_damage(
-        &mut self,
-        id: u64,
-        target: CellObjectMember,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(owner) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let (attacker, house) = match owner.seldom.drop_credit.manipulated_by() {
-            Some(magnetron) => (magnetron, None),
-            None => (id, owner.seldom.drop_credit.warped_by_house()),
-        };
-        let warhead = self.interner.intern(&rules.bridge_warheads.crush_name);
-        let receiver = match target {
-            CellObjectMember::Entity(other) => {
-                let Some(health) = self
-                    .substrate
-                    .entities
-                    .get(other)
-                    .map(|entity| entity.health.current())
-                else {
-                    return false;
-                };
-                AreaDamageReceiver::Entity(EntityDamageEvent::direct_receiver(
-                    other,
-                    health,
-                    0,
-                    attacker,
-                    house,
-                    warhead,
-                    ReceiverCallFlags {
-                        ignore_defenses: true,
-                        arg6: false,
-                    },
-                ))
-            }
-            CellObjectMember::Terrain(tree) => {
-                let Some(tree) = self.terrain_objects.objects().get(&tree) else {
-                    return false;
-                };
-                AreaDamageReceiver::Terrain(TerrainDamageEvent {
-                    damage_writeback: None,
-                    stable_id: tree.stable_id(),
-                    rx: tree.cell().0,
-                    ry: tree.cell().1,
-                    damage: tree.health(),
-                    distance_leptons: 0,
-                    warhead_ref: warhead,
-                    near_center_ic_isolation_eligible: false,
-                })
-            }
-        };
-        self.commit_noncombat_aoe_receivers(rules, registry, &[receiver], effects)
-            .bridge_state_changed
-    }
+/// The `vt+0x16C` arm of [`Simulation::dropped_impact`], its last act, left
+/// for the world caller ([`crate::sim::world::DamageNote::Receiver`]).
+/// `JumpjetLocomotionClass::State5_Crash` (`0x0054CA90`) passes the
+/// target's own Health (`+0x6C`, `0x0054CDB5`) as the damage.
+fn dropped_crush_damage(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    id: u64,
+    target: CellObjectMember,
+    rules: &RuleSet,
+) {
+    let Some(owner) = entities.get(id) else {
+        return;
+    };
+    let (attacker, house) = match owner.seldom.drop_credit.manipulated_by() {
+        Some(magnetron) => (magnetron, None),
+        None => (id, owner.seldom.drop_credit.warped_by_house()),
+    };
+    let warhead = interner.intern(&rules.bridge_warheads.crush_name);
+    let receiver = match target {
+        CellObjectMember::Entity(other) => {
+            let Some(health) = entities.get(other).map(|entity| entity.health.current()) else {
+                return;
+            };
+            AreaDamageReceiver::Entity(EntityDamageEvent::direct_receiver(
+                other,
+                health,
+                0,
+                attacker,
+                house,
+                warhead,
+                ReceiverCallFlags {
+                    ignore_defenses: true,
+                    arg6: false,
+                },
+            ))
+        }
+        CellObjectMember::Terrain(tree) => {
+            let Some(tree) = terrain_objects.objects().get(&tree) else {
+                return;
+            };
+            AreaDamageReceiver::Terrain(TerrainDamageEvent {
+                damage_writeback: None,
+                stable_id: tree.stable_id(),
+                rx: tree.cell().0,
+                ry: tree.cell().1,
+                damage: tree.health(),
+                distance_leptons: 0,
+                warhead_ref: warhead,
+                near_center_ic_isolation_eligible: false,
+            })
+        }
+    };
+    call_follow_ups.damage(crate::sim::world::DamageNote::Receiver(receiver));
+}
 
+impl Simulation {
     /// Jumpjet State 5's sink for a dropped object its own landing test
     /// refused over water (`0x0054CEB4..0x0054CF37`): `+0x3CD` and the Stun
-    /// ([`Self::begin_living_ship_sinking`]), its slaves freed to the dropping
+    /// ([`begin_living_ship_sinking`]), its slaves freed to the dropping
     /// Magnetron with no house (`FreeSlaves(+0x428, 0)`, `0x0054CEDF`) and
     /// its SlaveManager deleted, and its death booked
     /// ([`Self::record_manipulated_kill`]).
@@ -980,12 +1239,18 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        self.begin_living_ship_sinking(
+        begin_living_ship_sinking(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &mut self.interner,
+            &self.session,
+            &mut self.sound_events,
+            &self.houses,
             id,
             crate::sim::world::LivingSinkTrigger::PostWarpValidation,
             rules,
-            effects,
         );
+        self.apply_call_follow_ups(rules, effects);
         let killer = self
             .substrate
             .entities

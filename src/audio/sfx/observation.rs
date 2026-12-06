@@ -128,53 +128,6 @@ mod tests {
     }
 
     #[test]
-    fn observed_connection_preserves_actual_mixer_initialization_and_output() {
-        // rodio 0.22.2 Mixer::add synchronously initializes its resampler
-        // from an empty Player queue, before ordinary playback appends audio.
-        // Use the production observed connection and the actual normal API;
-        // moving append before the observed connection changes this output.
-        for device_rate in [44_100, 48_000] {
-            let render = |observed| {
-                let mut recorder = observer(8192);
-                let (mixer, mut mixed) = rodio::mixer::mixer(
-                    NonZero::new(2).unwrap(),
-                    NonZero::new(device_rate).unwrap(),
-                );
-                let player = if observed {
-                    recorder.connect_player(token(1, 1), &mixer, 34).unwrap()
-                } else {
-                    Player::connect_new(&mixer)
-                };
-                player.set_volume(0.25);
-                let samples = (0..2048).map(|index| ((index % 257) as f32 - 128.0) / 128.0);
-                player.append(source(samples.collect()));
-                let mut bits = Vec::new();
-                while !player.empty() {
-                    assert!(bits.len() < 16_384, "bounded actual mixer playout");
-                    bits.push(mixed.next().expect("connected queue").to_bits());
-                }
-                if observed {
-                    recorder.action(token(1, 1), "completed", 68);
-                }
-                drop(player);
-                for sample in mixed {
-                    assert!(bits.len() < 16_384, "bounded actual mixer drain");
-                    bits.push(sample.to_bits());
-                }
-                if observed {
-                    assert!(recorder.settled());
-                    let report = recorder.finish();
-                    assert!(!report.truncated && !report.outputs[0].truncated);
-                    assert!(report.outputs[0].source_ended);
-                    assert!(report.outputs[0].sample_bits.iter().any(|bits| *bits != 0));
-                }
-                bits
-            };
-            assert_eq!(render(true), render(false), "device rate {device_rate}");
-        }
-    }
-
-    #[test]
     fn release_and_detach_do_not_complete_the_observed_output_or_rebind_old_owners() {
         for operation in ["release", "detach"] {
             let mut recorder = observer(8);

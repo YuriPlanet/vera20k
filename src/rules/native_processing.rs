@@ -16,12 +16,9 @@ use crate::rules::object_image::ImageTheater;
 #[cfg(test)]
 use crate::rules::object_type::ObjectCategory;
 #[cfg(test)]
-use crate::rules::prerequisite::Prerequisite;
-#[cfg(test)]
-use crate::rules::prerequisite::PrerequisiteGroup;
-#[cfg(test)]
 use crate::rules::projectile_type::ProjectileArtState;
 use crate::rules::ruleset::RuleSet;
+use crate::util::phobos_launch::PhobosSetting;
 #[cfg(test)]
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -38,11 +35,10 @@ mod pass_references;
 mod pass_techno;
 mod processed_layers;
 mod processed_type;
+mod ra2_base_defense;
 mod registry_state;
 mod type_projections;
 
-#[cfg(test)]
-use ares_house_state::AresCountryState;
 use ares_house_state::{
     AresSideState, SideRegisteredTypes, default_curtain_modifiers, read_ares_type_ref,
     read_valueable_int_vector, read_valueable_type, read_valueable_type_vector,
@@ -305,6 +301,36 @@ pub struct RulesLayerStack {
     /// VERA: the player's Kratos setting (`AssetManager::kratos_setting`);
     /// Auto lets the game's data decide (`rules::kratos_switch`).
     kratos_setting: crate::util::kratos_launch::KratosSetting,
+    /// VERA: the player's NPatch setting (`AssetManager::npatch_setting`);
+    /// Auto lets the game's data decide (`rules::npatch_switch`).
+    npatch_setting: crate::util::npatch_launch::NpatchSetting,
+    /// VERA: the player's Phobos setting (`AssetManager::phobos_setting`);
+    /// Auto lets the game's data decide (`rules::phobos_switch`).
+    phobos_setting: crate::util::phobos_launch::PhobosSetting,
+}
+
+/// Whether the Phobos image swap may act while these Rules layers are read.
+///
+/// `layers` must run from the last layer to the first, since a later
+/// `[General] Phobos=` replaces an earlier one. The launch setting is the
+/// outer answer. Under Auto, an absent master switch leaves the `ArtImageSwap`
+/// key itself to decide; a master switch that says `no` keeps the swap off.
+pub(crate) fn phobos_art_image_swap_from_layers<'a>(
+    setting: PhobosSetting,
+    mut layers: impl Iterator<Item = &'a IniFile>,
+) -> bool {
+    match setting {
+        PhobosSetting::On => true,
+        PhobosSetting::Off => false,
+        PhobosSetting::Auto => {
+            let master = layers.find_map(|layer| {
+                layer
+                    .section("General")
+                    .and_then(|section| section.read_bool_value("Phobos"))
+            });
+            master != Some(false)
+        }
+    }
 }
 
 impl RulesLayerStack {
@@ -321,6 +347,8 @@ impl RulesLayerStack {
             ships_ares: crate::rules::ares_switch::ares_way(),
             ares_keys_off: false,
             kratos_setting: crate::util::kratos_launch::KratosSetting::Auto,
+            npatch_setting: crate::util::npatch_launch::NpatchSetting::Auto,
+            phobos_setting: crate::util::phobos_launch::PhobosSetting::Auto,
         }
     }
 
@@ -353,6 +381,62 @@ impl RulesLayerStack {
     ) -> Self {
         self.kratos_setting = setting;
         self
+    }
+
+    /// VERA: the stack of a launch whose player chose an NPatch setting
+    /// (`util::npatch_launch::NpatchSetting`). The game's owner sets it from
+    /// the launch (`NativeRulesProcessOwner::startup_layers`); a stack built
+    /// without saying reads as Auto.
+    pub fn with_npatch_setting(
+        mut self,
+        setting: crate::util::npatch_launch::NpatchSetting,
+    ) -> Self {
+        self.npatch_setting = setting;
+        self
+    }
+
+    /// VERA: the stack of a launch whose player chose a Phobos setting
+    /// (`util::phobos_launch::PhobosSetting`). The game's owner sets it from
+    /// the launch (`NativeRulesProcessOwner::startup_layers`); a stack built
+    /// without saying reads as Auto.
+    pub fn with_phobos_setting(
+        mut self,
+        setting: crate::util::phobos_launch::PhobosSetting,
+    ) -> Self {
+        self.phobos_setting = setting;
+        self
+    }
+
+    fn npatch_fixes(&self) -> bool {
+        crate::rules::npatch_switch::NPatchInputs::fixes_from_layers(
+            self.npatch_setting,
+            self.layers.iter().map(|layer| &layer.ini),
+        )
+    }
+
+    /// Whether the Phobos image swap may act in this stack. The answer is
+    /// needed before the first pass because the swap changes the image a
+    /// later pass's ART reads and the load request it records. The launch
+    /// setting is the outer answer; under Auto, the final `[General] Phobos=`
+    /// master switch decides, and an absent one leaves the key itself to turn
+    /// Phobos on (the image swap is only read when its own key is on).
+    fn phobos_art_image_swap(&self) -> bool {
+        phobos_art_image_swap_from_layers(
+            self.phobos_setting,
+            self.layers.iter().rev().map(|layer| &layer.ini),
+        )
+    }
+
+    /// Whether NPatch's extra-Side layer is active. Shared SideExt fields are
+    /// then read from the same Ares per-Side sections even when Ares is off;
+    /// NPatch's own keys only supply the gates, wall overlays and Country
+    /// bound Ares does not have.
+    fn npatch_side_extensions(&self) -> bool {
+        use crate::rules::npatch_side_features::NpatchSideFeatures;
+        NpatchSideFeatures::applies(
+            self.npatch_setting,
+            self.layers.iter().map(|layer| &layer.ini),
+        )
     }
 
     pub fn push(&mut self, kind: RulesLayerKind, ini: IniFile) {
@@ -543,7 +627,12 @@ impl RulesLayerStack {
                 ),
             };
         let _ares_way = crate::rules::ares_switch::read_ares_way(registry_state.reads_ares_way);
-        let mut processor = RulesPassProcessor::with_registry_state(registry_state);
+        let mut processor = RulesPassProcessor::with_registry_and_image_swap(
+            registry_state,
+            self.phobos_art_image_swap(),
+        );
+        processor.npatch_fixes = self.npatch_fixes();
+        processor.npatch_side_extensions = self.npatch_side_extensions();
         processor.image_theater = theater;
         let mut after_map_result = None;
         for (index, (kind, ini)) in self.iter_passes().enumerate() {
@@ -672,9 +761,21 @@ impl RulesLayerStack {
             &processor.ares_reads,
             self.kratos_setting,
         );
-        let npatch_inputs =
-            crate::rules::npatch_switch::NPatchInputs::from_passes(&processor.ares_reads);
+        let mut npatch_inputs = crate::rules::npatch_switch::NPatchInputs::from_passes(
+            &processor.ares_reads,
+            self.npatch_setting,
+        );
+        let phobos_inputs = crate::rules::phobos_switch::PhobosInputs::from_passes(
+            &processor.ares_reads,
+            self.phobos_setting,
+        );
         let (ini, native_type_construction_trace) = processor.finish();
+        npatch_inputs.record_superweapon_actions(
+            &ini,
+            native_type_construction_trace
+                .registry_state()
+                .reads_ares_way(),
+        );
         ProcessedRulesLayers {
             ini,
             content_hash,
@@ -682,6 +783,7 @@ impl RulesLayerStack {
             ares_inputs,
             kratos_inputs,
             npatch_inputs,
+            phobos_inputs,
         }
     }
 
@@ -860,9 +962,13 @@ pub(crate) fn process_native_campaign_rules_prepass(
     fixed_art: &IniFile,
     fixed_eva: &EvaRegistry,
     fixed_sounds: &SoundRegistry,
+    npatch_fixes: bool,
+    phobos_art_image_swap: bool,
 ) -> Result<NativeTypeConstructionTrace, NativeRulesProcessingFailure> {
     let _ares_way = crate::rules::ares_switch::read_ares_way(registry_state.reads_ares_way);
-    let mut processor = RulesPassProcessor::with_registry_state(registry_state);
+    let mut processor =
+        RulesPassProcessor::with_registry_and_image_swap(registry_state, phobos_art_image_swap);
+    processor.npatch_fixes = npatch_fixes;
     if let Some(ini) = scenario_named_ini
         && let Err(error) = processor.apply_pass(ini, fixed_art, fixed_eva, false, fixed_sounds)
     {
@@ -1035,6 +1141,12 @@ pub struct ProcessedRulesLayers {
     /// saved before the switch existed reads as no NPatch key.
     #[serde(default)]
     npatch_inputs: crate::rules::npatch_switch::NPatchInputs,
+    /// What the passes give the per-game Phobos switch (its pass reads, the
+    /// image swap among them, and the launch's setting); saved with the rules
+    /// for the same reason. A rules set saved before the switch existed reads
+    /// as no Phobos key under the setting Auto.
+    #[serde(default)]
+    phobos_inputs: crate::rules::phobos_switch::PhobosInputs,
 }
 
 #[cfg(all(test, tests_rules_a_n))]

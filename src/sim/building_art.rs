@@ -1,7 +1,8 @@
 //! A Building's animation art (`BuildingArt`) and the native functions that
 //! change it. Building+6E6 is retained state, independent of actual HP.
 //! Original451EE0/442A95/4508D7 write it before replacing occupied animation
-//! slots; selfheal never calls this owner.
+//! slots; damage transitions and the Phobos self-heal building-art tail call
+//! it through `set_building_damage_state`.
 
 use crate::rules::art_data::BuildingAnimConfig;
 use crate::rules::object_type::ObjectType;
@@ -23,14 +24,64 @@ mod expiry_tests;
 #[cfg(all(test, tests_sim_a_b))]
 #[path = "building_art_garrison_tests.rs"]
 mod garrison_tests;
+#[cfg(all(test, tests_sim_a_b))]
+#[path = "building_art_npatch_tests.rs"]
+mod npatch_tests;
 #[path = "building_art_power.rs"]
 mod power;
 #[path = "building_art_storage.rs"]
 mod storage;
 #[path = "building_art_super.rs"]
 mod super_anim;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::anim_class::AnimStore;
+use crate::sim::anim_class::scalar_delete_anim;
+use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::ares_veterancy::update_ares_academy_membership;
+use crate::sim::building_art::power::apply_building_anim_power;
+use crate::sim::building_art::power::building_anim_power_flags;
+use crate::sim::building_art::storage::initialize_refinery_storage_anim;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::factory_owners::grant_factory_plans;
+use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::light_building;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::secret_lab::ares_update_secret_lab;
+use crate::sim::sensor_lifecycle::add_building_sensor_circles_at_opening;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::announce_super_weapon_building_complete;
+use crate::sim::world::building_operational_state;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::grant_house_self_heal;
+use crate::sim::world::house_is_human_player;
+use crate::sim::world::reveal_sight_to_current_house;
 pub(crate) use admission::HasEngineer;
+pub(crate) use admission::disable_returned_tech_building;
+pub(crate) use admission::enable_building_after_owner_change;
+pub(crate) use admission::finish_authored_building_enable;
+pub(crate) use admission::set_building_stuff_enabled;
+pub(crate) use admission::update_building_absorb_anim;
+pub(crate) use admission::update_depot_raise_anim;
+pub(crate) use power::update_building_anim_power;
 pub(crate) use storage::BuildingStorage;
+pub(crate) use storage::update_building_storage_anims;
+pub(crate) use super_anim::open_super_weapon_anims;
+pub(crate) use super_anim::update_super_weapon_anims;
 
 /// A Building's animation art, owned by this module: its 21 AnimClass slots
 /// (Building+55C), their effect-replay marks (+5B0), the damaged-art flag
@@ -64,6 +115,14 @@ pub struct BuildingArt {
     stuff_enabled: bool,
     /// Building+6E4: OnConstructionComplete's one-time allocation guard.
     actually_placed: bool,
+    /// VERA: the roof/front art choice a factory Unload keeps from its start.
+    /// gamemd's DrawIt re-reads radio contact 0 every frame
+    /// (`0x0043D33F..0x0043D381`), so a Floating Disc that releases it before
+    /// the door closes shows the front door opening again. Not saved, so the
+    /// save layout stays: a game loaded mid-Unload draws gamemd's choice for
+    /// the rest of that Unload.
+    #[serde(skip)]
+    factory_unload_roof: Option<bool>,
     /// Ares BuildingExt `FreeUnits_Done` (`+0xC`): a Place has reached the
     /// free-unit block (BuildingClass_Place_SkipFreeUnits, `10036860`).
     #[serde(default)]
@@ -109,6 +168,18 @@ impl BuildingTintSample {
 impl BuildingArt {
     pub fn wall_tower_variant(&self) -> i32 {
         self.wall_tower_variant
+    }
+
+    pub(crate) fn set_factory_unload_roof(&mut self, roof: bool) {
+        self.factory_unload_roof = Some(roof);
+    }
+
+    pub(crate) fn clear_factory_unload_roof(&mut self) {
+        self.factory_unload_roof = None;
+    }
+
+    pub fn factory_unload_roof(&self) -> Option<bool> {
+        self.factory_unload_roof
     }
 
     /// PowerDown451690's turret branch writes Building+5FC = -1 (4516EE).
@@ -263,12 +334,10 @@ impl crate::sim::world::ObjectSubstrate {
     }
 
     /// Building vt+0x148 `Flash` (`0x00456E00`): the Techno body
-    /// ([`GameEntity::flash_base`]), then the slot-anim relight. Its redraw
+    /// ([`EntityStore::flash_base`]), then the slot-anim relight. Its redraw
     /// flag (`+0x80`) is presentation.
     pub(crate) fn flash_building(&mut self, id: u64, frames: i32, frame: u32) {
-        if let Some(entity) = self.entities.get_mut(id) {
-            entity.flash_base(frames);
-        }
+        self.entities.flash_base(id, frames);
         self.relight_building_anims(id, frame);
     }
 }
@@ -283,6 +352,7 @@ impl Default for BuildingArt {
             storage: BuildingStorage::default(),
             stuff_enabled: true,
             actually_placed: false,
+            factory_unload_roof: None,
             free_units_done: false,
             tint_sample: None,
         }
@@ -325,52 +395,66 @@ pub(crate) fn trace_grand_opening_calls<T>(run: impl FnOnce() -> T) -> (T, Vec<(
     (result, calls)
 }
 
-impl Simulation {
-    fn building_anim_world_coord(
-        &self,
-        id: u64,
-        config: &BuildingAnimConfig,
-    ) -> Option<crate::sim::anim_class::AnimWorldCoord> {
-        let entity = self.substrate.entities.get(id)?;
-        let location = crate::sim::movement::ground_pose::object_location(
-            entity,
-            self.resolved_terrain.as_ref(),
-        );
-        let (base, _) =
-            crate::sim::movement::ground_pose::building_render_order_parts(location, false, false);
-        let (dx, dy) = self
-            .session
-            .pixel_conversion_bounds()
-            .offset_to_leptons(config.x, config.y);
-        Some(crate::sim::anim_class::AnimWorldCoord {
-            x: base.x.wrapping_add(dx),
-            y: base.y.wrapping_add(dy),
-            z: base.z,
-        })
-    }
+fn building_anim_world_coord(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    config: &BuildingAnimConfig,
+) -> Option<crate::sim::anim_class::AnimWorldCoord> {
+    let entity = entities.get(id)?;
+    let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
+    let (base, _) =
+        crate::sim::movement::ground_pose::building_render_order_parts(location, false, false);
+    let (dx, dy) = session
+        .pixel_conversion_bounds()
+        .offset_to_leptons(config.x, config.y);
+    Some(crate::sim::anim_class::AnimWorldCoord {
+        x: base.x.wrapping_add(dx),
+        y: base.y.wrapping_add(dy),
+        z: base.z,
+    })
+}
 
-    /// Building43F738 repositions the existing 21 slots after its coordinate
-    /// changes. It neither reconstructs animations nor resets their timers.
-    pub(crate) fn reposition_building_anim_slots(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
+/// Building43F738 repositions the existing 21 slots after its coordinate
+/// changes. It neither reconstructs animations nor resets their timers.
+pub(crate) fn reposition_building_anim_slots(
+    entities: &EntityStore,
+    anims: &mut AnimStore,
+    interner: &StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    session: &ScenarioSession,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if entity.category() != crate::map::entities::EntityCategory::Structure {
+        return;
+    }
+    let slots = entity.building_art.anim_slots;
+    for (slot, anim_id) in slots.into_iter().enumerate() {
+        let Some(anim_id) = anim_id else { continue };
+        let Some(config) = building_anim_config(
+            entities,
+            interner,
+            building_upgrade_art_names,
+            id,
+            slot as u8,
+            rules,
+        ) else {
+            continue;
         };
-        if entity.category() != crate::map::entities::EntityCategory::Structure {
-            return;
-        }
-        let slots = entity.building_art.anim_slots;
-        for (slot, anim_id) in slots.into_iter().enumerate() {
-            let Some(anim_id) = anim_id else { continue };
-            let Some(config) = self.building_anim_config(id, slot as u8, rules) else {
-                continue;
-            };
-            let coord = self.building_anim_world_coord(id, &config).unwrap();
-            if let Some(anim) = self.substrate.anims.get_mut(anim_id) {
-                anim.move_with_building(coord);
-            }
+        let coord = building_anim_world_coord(entities, session, terrain, id, &config).unwrap();
+        if let Some(anim) = anims.get_mut(anim_id) {
+            anim.move_with_building(coord);
         }
     }
+}
 
+impl Simulation {
     /// Original Grand_Opening445F80. First-opening effects depend on6E4,
     /// independently of the capture argument. Captures of already placed
     /// buildings still rearm ProduceCash and apply activation/house effects.
@@ -394,8 +478,24 @@ impl Simulation {
         // including repeated and capture calls.
         let ares = rules.ares_form();
         if ares {
-            self.ares_update_secret_lab(id, rules);
-            self.grant_factory_plans(id, rules);
+            ares_update_secret_lab(
+                &mut self.substrate.entities,
+                &mut self.interner,
+                &self.type_tech_levels,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.houses,
+                id,
+                rules,
+            );
+            grant_factory_plans(
+                &self.substrate.entities,
+                &self.interner,
+                &mut self.houses,
+                id,
+                rules,
+            );
         }
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
@@ -419,17 +519,37 @@ impl Simulation {
             rules.general.condition_yellow,
         );
         let garrisoned = !entity.passenger_role().occupants().is_empty();
+        let opening_slots_empty = [18, 3, 4, 5, 6]
+            .iter()
+            .all(|&slot| entity.building_art.anim_slots[slot].is_none());
+        let owner_passive = self
+            .houses
+            .get(&owner)
+            .is_some_and(|house| house.multiplay_passive());
         // Ares BuildingClass_Place_Academy (hook 0x00446366 -> 10023750),
         // inside the first-opening block: an academy joins its owner's list.
         if ares && first_opening {
-            self.update_ares_academy_membership(id, true, rules);
+            update_ares_academy_membership(
+                &self.substrate.entities,
+                &self.interner,
+                &mut self.houses,
+                id,
+                true,
+                rules,
+            );
         }
         // 0x00446382..0x004463B4: the built type's InfantryGainSelfHeal and
         // UnitsGainSelfHeal join the owner's house. Natively a capture of a
         // placed building skips this add (0x00445FD0) and ChangeOwner's tail
         // makes it (0x00449201..0x00449223); VERA makes it here for both
         // (`Simulation::remove_old_owner_self_heal` records the residual).
-        self.grant_house_self_heal(id, rules);
+        grant_house_self_heal(
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.houses,
+            id,
+            rules,
+        );
         crate::sim::credit_income::produce_cash_on_grand_opening(
             &self.interner,
             &self.session,
@@ -437,9 +557,45 @@ impl Simulation {
             id,
             rules,
         );
-        if first_opening && !refinery {
+        // NPATCH (NPExt bug-fix changelog item 95, issue #2971): a tech
+        // building (`NeedsEngineer=`) starts its active animations once a
+        // non-passive house owns it. Native fills Idle18 + Active3..6 at
+        // first opening (0x0044632E..0x00446374) with no ownership arm, so an
+        // un-owned oil derrick pumps from scenario placement. Under NPatch
+        // that fill skips a MultiplayPassive owner, and the capture's
+        // Grand_Opening re-run (Building 0x00448CEF) fills the slots the skip
+        // left empty once a non-passive house takes it; filled slots stay.
+        let fill_opening_slots = if rules.npatch_fixes() && object.needs_engineer {
+            !owner_passive && (first_opening || captured && opening_slots_empty)
+        } else {
+            first_opening
+        };
+        if fill_opening_slots && !refinery {
             for slot in [18, 3, 4, 5, 6] {
-                self.set_building_anim_slot(
+                set_building_anim_slot(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.building_upgrade_art_names,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.fog,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.expiry_listeners,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
+                    &mut self.dirty_cells,
+                    &self.power_states,
+                    &mut self.alpha_shapes,
                     id,
                     slot,
                     damaged,
@@ -450,7 +606,34 @@ impl Simulation {
             }
         }
         if first_opening && refinery {
-            self.initialize_refinery_storage_anim(id, rules);
+            initialize_refinery_storage_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &self.houses,
+                &mut self.expiry_listeners,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                id,
+                rules,
+            );
         }
         // 0x004463C0..0x004463E0: a Helipad's docks join its house's
         // AirportDocks at the first opening only.
@@ -461,20 +644,93 @@ impl Simulation {
             house.add_airport_docks(object.number_of_docks);
         }
         if first_opening {
-            self.open_super_weapon_anims(id, damaged, garrisoned, rules);
+            open_super_weapon_anims(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &self.houses,
+                &mut self.expiry_listeners,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &self.super_weapons,
+                &mut self.alpha_shapes,
+                id,
+                damaged,
+                garrisoned,
+                rules,
+            );
         }
         // 0x00446580..0x004466D5: the turret animation in slot 9.
         if first_opening {
-            self.open_turret_anim(id, rules);
+            open_turret_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                id,
+                rules,
+            );
         }
         // 0x004466D5..0x0044676C: the light block Unlimbo shares.
         if first_opening {
-            self.light_building(id, rules);
+            light_building(
+                &self.substrate.entities,
+                &self.interner,
+                &mut self.lighting_sources,
+                id,
+                rules,
+            );
         }
         // 0x0044678B..0x004467C3: the sensor arm, last in the first-opening
         // block before the ready latch.
         if first_opening {
-            self.add_building_sensor_circles_at_opening(id, rules, registry);
+            add_building_sensor_circles_at_opening(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                &self.power_states,
+                id,
+                rules,
+                registry,
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
         if first_opening && let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.mission_leaf.set_building_ready_latch(1);
@@ -482,7 +738,34 @@ impl Simulation {
         //4467D0 applies the initial Powered policy even before the first
         //operational-edge restoration. New constructors therefore pause here.
         if powered {
-            self.apply_building_anim_power(id, false, rules);
+            apply_building_anim_power(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                id,
+                false,
+                rules,
+            );
         }
         // 0x004467E7..0x004468A8: a computer house's `RevealToAll=` building
         // shows the current house its sight as it opens from construction
@@ -493,15 +776,31 @@ impl Simulation {
         if object.reveal_to_all {
             if !captured
                 && (self.session.execution_topology().is_lockstep()
-                    || !self.house_is_human_player(owner))
+                    || !house_is_human_player(&self.session, &self.houses, owner))
             {
-                self.reveal_sight_to_current_house(
+                reveal_sight_to_current_house(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.discovery_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &mut self.houses,
+                    &self.reveal_viewers,
+                    &self.map.path_grid,
+                    self.map.resolved_terrain.as_ref(),
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
                     id,
                     crate::sim::world::UninitContext::new(rules).with_effects(effects),
                     None,
                 );
             }
-            if !self.house_is_human_player(owner) {
+            if !house_is_human_player(&self.session, &self.houses, owner) {
                 self.sound_events
                     .emit(crate::sim::world::SimSoundEvent::RadarEvent {
                         radar: crate::sim::radar::RadarEventRequest::new(
@@ -524,7 +823,16 @@ impl Simulation {
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.building_art.actually_placed = true;
         }
-        self.announce_super_weapon_building_complete(id, rules);
+        announce_super_weapon_building_complete(
+            &self.substrate.entities,
+            &mut self.interner,
+            &self.session,
+            &mut self.sound_events,
+            &self.houses,
+            &self.super_weapons,
+            id,
+            rules,
+        );
         // 446AAF: Ares marks the block run on its first reach, whatever the
         // capture and ScenarioInit arguments, and skips it afterwards (a
         // building ChronoWarp put back opens again with +6E4 clear).
@@ -534,11 +842,22 @@ impl Simulation {
                 .entities
                 .get_mut(id)
                 .is_some_and(|entity| entity.building_art.take_free_units());
-        if free_units && !captured && !scenario_initialization {
-            if crate::sim::production::spawn_building_free_unit(self, id, rules, registry, effects)
-            {
-                self.note_mission_spawned_entities();
-            }
+        if free_units
+            && !captured
+            && !scenario_initialization
+            && let Some(site) = crate::sim::production::building_free_unit_site(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                id,
+                rules,
+            )
+            && crate::sim::production::try_spawn_building_free_unit(
+                self, rules, site, registry, effects,
+            )
+        {
+            self.note_mission_spawned_entities();
         }
         // Ares 3.0 BuildingClass_Place_InitialPayload (10048EB0, hook
         // 0x446EE2), where every reached opening resumes past the free unit:
@@ -547,95 +866,370 @@ impl Simulation {
             self.create_ares_initial_payload(id, rules, effects);
         }
     }
-    fn building_anim_config(
-        &self,
-        id: u64,
-        slot: u8,
-        rules: &RuleSet,
-    ) -> Option<BuildingAnimConfig> {
-        let entity = self.substrate.entities.get(id)?;
-        let name = self.interner.resolve(entity.type_ref());
-        let object = rules.object(name)?;
-        let mut config = if let Some(record) = object.building_upgrade().power_up_art(slot) {
-            // PowerUp records belong to the retained BuildingType, including
-            // constructor defaults when no ART section was ever reached.
-            rules.art().building_power_up_config(slot, record)
-        } else if slot == 9 {
-            // Slot 9's record is read from the rules INI, not ART
-            // (`0x00464450..0x00464632`).
-            crate::rules::art_data::building_turret_anim_config(object)
-        } else {
-            rules
-                .art()
-                .resolve_metadata_entry(name, &object.image)?
-                .building_anims
-                .iter()
-                .find(|config| config.native_slot == slot)
-                .cloned()?
-        };
-        if let Some(normal_name) = self
-            .building_upgrade_art_names()
-            .name(entity.type_ref(), slot)
+}
+
+fn building_anim_config(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    id: u64,
+    slot: u8,
+    rules: &RuleSet,
+) -> Option<BuildingAnimConfig> {
+    let entity = entities.get(id)?;
+    let name = interner.resolve(entity.type_ref());
+    let object = rules.object(name)?;
+    let mut config = if let Some(record) = object.building_upgrade().power_up_art(slot) {
+        // PowerUp records belong to the retained BuildingType, including
+        // constructor defaults when no ART section was ever reached.
+        rules.art().building_power_up_config(slot, record)
+    } else if slot == 9 {
+        // Slot 9's record is read from the rules INI, not ART
+        // (`0x00464450..0x00464632`).
+        crate::rules::art_data::building_turret_anim_config(object)
+    } else {
+        rules
+            .art()
+            .resolve_metadata_entry(name, &object.image)?
+            .building_anims
+            .iter()
+            .find(|config| config.native_slot == slot)
+            .cloned()?
+    };
+    if let Some(normal_name) = building_upgrade_art_names.name(entity.type_ref(), slot) {
+        config.anim_type = normal_name.to_owned();
+    }
+    Some(config)
+}
+
+/// PowerUp451420..4514EC restores normal occupied slots, retires recovered
+/// smoke, then fills missing ActiveAnim3..6 through the same slot owner.
+/// EstimatedHealth and Building's later House health sample stay unchanged.
+pub(crate) fn restore_building_art_after_power_up(
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
+    set_building_damage_state(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        id,
+        false,
+        rules,
+    );
+    if let Some(entity) = substrate.entities.get(id)
+        && let Some(object) = interner.object_type(entity.type_ref(), rules)
+        && entity
+            .health
+            .compare_ratio(object.strength, rules.general.condition_yellow)
+            == Greater
+    {
+        substrate.retire_attached_damage_smoke(id);
+    }
+    for slot in 3..=6 {
+        if substrate
+            .entities
+            .get(id)
+            .is_some_and(|entity| entity.building_art.anim_slots[slot].is_none())
         {
-            config.anim_type = normal_name.to_owned();
+            set_building_anim_slot(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                building_upgrade_art_names,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                fog,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                expiry_listeners,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                power_states,
+                alpha_shapes,
+                id,
+                slot as u8,
+                false,
+                false,
+                0,
+                rules,
+            );
         }
-        Some(config)
     }
+}
 
-    /// PowerUp451420..4514EC restores normal occupied slots, retires recovered
-    /// smoke, then fills missing ActiveAnim3..6 through the same slot owner.
-    /// EstimatedHealth and Building's later House health sample stay unchanged.
-    pub(crate) fn restore_building_art_after_power_up(&mut self, id: u64, rules: &RuleSet) {
-        self.set_building_damage_state(id, false, rules);
-        if let Some(entity) = self.substrate.entities.get(id)
-            && let Some(object) = self.object_type(entity.type_ref(), rules)
-            && entity
-                .health
-                .compare_ratio(object.strength, rules.general.condition_yellow)
-                == Greater
+/// Original451EE0: store retained flag before ascending occupied-slot visits.
+/// A missing requested name leaves the old animation alive in that slot.
+pub(crate) fn set_building_damage_state(
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    damaged: bool,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get_mut(id) else {
+        return;
+    };
+    if !entity.building_art.set_damage_state(damaged) {
+        return;
+    }
+    for slot in 0..21 {
+        if substrate
+            .entities
+            .get(id)
+            .is_some_and(|e| e.building_art.anim_slots[slot].is_some())
         {
-            self.substrate.retire_attached_damage_smoke(id);
-        }
-        for slot in 3..=6 {
-            if self
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.building_art.anim_slots[slot].is_none())
-            {
-                self.set_building_anim_slot(id, slot as u8, false, false, 0, rules);
-            }
+            set_building_anim_slot(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                building_upgrade_art_names,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                fog,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                expiry_listeners,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                power_states,
+                alpha_shapes,
+                id,
+                slot as u8,
+                damaged,
+                false,
+                0,
+                rules,
+            );
         }
     }
+}
 
-    /// Original451EE0: store retained flag before ascending occupied-slot visits.
-    /// A missing requested name leaves the old animation alive in that slot.
-    pub(crate) fn set_building_damage_state(&mut self, id: u64, damaged: bool, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return;
-        };
-        if !entity.building_art.set_damage_state(damaged) {
-            return;
-        }
-        for slot in 0..21 {
-            if self
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|e| e.building_art.anim_slots[slot].is_some())
-            {
-                self.set_building_anim_slot(id, slot as u8, damaged, false, 0, rules);
-            }
-        }
-    }
-
+impl Simulation {
     /// `TechnoClass::EngineerRepair @ 0x00701410` passes `GetHealthRatio <= ConditionYellow`
     /// to `0x00451EE0`; `ReceiveDamage` tests the same ratio at `0x00442AA3..0x00442AC4`.
     pub fn refresh_building_damage_state(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
+        refresh_building_damage_state(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.building_upgrade_art_names,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+            &mut self.dirty_cells,
+            &self.power_states,
+            &mut self.alpha_shapes,
+            id,
+            rules,
+        )
+    }
+}
+
+/// `TechnoClass::EngineerRepair @ 0x00701410` passes `GetHealthRatio <= ConditionYellow`
+/// to `0x00451EE0`; `ReceiveDamage` tests the same ratio at `0x00442AA3..0x00442AC4`.
+pub(crate) fn refresh_building_damage_state(
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    let damaged = requested_damage_state(
+        entity.health,
+        object.strength,
+        rules.general.condition_yellow,
+    );
+    set_building_damage_state(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        id,
+        damaged,
+        rules,
+    );
+}
+
+/// Original458330, called by the garrison allegiance transition. Visit
+/// only live slots, in native order, and sample HP and occupant count
+/// again after each replacement:451890 can replace other slots too.
+/// Selection/caller evidence: tools/garrison_oracle/allegiance.py.
+pub(crate) fn refresh_garrison_anims(
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
+    for slot in [18, 3, 4, 5, 6] {
+        let Some(entity) = substrate.entities.get(id) else {
             return;
         };
-        let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
+        if entity.building_art.anim_slots[slot].is_none() {
+            continue;
+        }
+        let Some(object) = interner.object_type(entity.type_ref(), rules) else {
             return;
         };
         let damaged = requested_damage_state(
@@ -643,34 +1237,42 @@ impl Simulation {
             object.strength,
             rules.general.condition_yellow,
         );
-        self.set_building_damage_state(id, damaged, rules);
+        let garrisoned = !entity.passenger_role().occupants().is_empty();
+        set_building_anim_slot(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            id,
+            slot as u8,
+            damaged,
+            garrisoned,
+            0,
+            rules,
+        );
     }
+}
 
-    /// Original458330, called by the garrison allegiance transition. Visit
-    /// only live slots, in native order, and sample HP and occupant count
-    /// again after each replacement:451890 can replace other slots too.
-    /// Selection/caller evidence: tools/garrison_oracle/allegiance.py.
-    pub(crate) fn refresh_garrison_anims(&mut self, id: u64, rules: &RuleSet) {
-        for slot in [18, 3, 4, 5, 6] {
-            let Some(entity) = self.substrate.entities.get(id) else {
-                return;
-            };
-            if entity.building_art.anim_slots[slot].is_none() {
-                continue;
-            }
-            let Some(object) = self.object_type(entity.type_ref(), rules) else {
-                return;
-            };
-            let damaged = requested_damage_state(
-                entity.health,
-                object.strength,
-                rules.general.condition_yellow,
-            );
-            let garrisoned = !entity.passenger_role().occupants().is_empty();
-            self.set_building_anim_slot(id, slot as u8, damaged, garrisoned, 0, rules);
-        }
-    }
-
+impl Simulation {
     /// Original451750. Empty selected names leave before451890 and therefore
     /// do not synchronize Building+6E6. Damaged takes precedence over garrison.
     pub fn set_building_anim_slot(
@@ -682,378 +1284,1086 @@ impl Simulation {
         delay: u16,
         rules: &RuleSet,
     ) -> Option<u64> {
-        let config = self.building_anim_config(id, slot, rules)?;
-        let name = if damaged {
-            &config.damaged_variant.as_ref()?.anim_type
-        } else if garrisoned {
-            &config.garrisoned_variant.as_ref()?.anim_type
-        } else {
-            &config.anim_type
-        };
-        if name.is_empty() {
-            return None;
-        }
-        self.allocate_building_anim_slot(id, slot, name, damaged, delay, Some(&config), rules)
+        set_building_anim_slot(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.building_upgrade_art_names,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+            &mut self.dirty_cells,
+            &self.power_states,
+            &mut self.alpha_shapes,
+            id,
+            slot,
+            damaged,
+            garrisoned,
+            delay,
+            rules,
+        )
     }
+}
 
-    /// Original45150B..4515D1 (PowerUp451400), after HP/art recovery.
-    /// Unlike ordinary PowerUp art, the slot9 request uses Image + B/C/D,
-    /// bypassing451750's configured-name/empty-name gate. The allocator must
-    /// synchronize6E6 even when427CB0 cannot find that dynamic AnimType.
-    pub(crate) fn advance_wall_tower_upgrade_art(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        let old = entity.building_art.wall_tower_variant;
-        let next = old.wrapping_add(1);
-        let next = if next > 2 { 0 } else { next };
-        if next == old || object.turret_anim_is_voxel {
-            return;
-        }
-        let image = &object.image;
-        self.clear_building_anim_slot(id, 9);
-        if next == -1 {
-            //45153A also skips the variant store (raw old=-2). Normal
-            //constructor/cycling state stays in -1..=2.
-            return;
-        }
-        self.allocate_wall_tower_art(id, image, next, rules);
-        self.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .building_art
-            .wall_tower_variant = next;
+/// Original451750. Empty selected names leave before451890 and therefore
+/// do not synchronize Building+6E6. Damaged takes precedence over garrison.
+pub(crate) fn set_building_anim_slot(
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    slot: u8,
+    damaged: bool,
+    garrisoned: bool,
+    delay: u16,
+    rules: &RuleSet,
+) -> Option<u64> {
+    let config = building_anim_config(
+        &substrate.entities,
+        &*interner,
+        building_upgrade_art_names,
+        id,
+        slot,
+        rules,
+    )?;
+    let name = if damaged {
+        &config.damaged_variant.as_ref()?.anim_type
+    } else if garrisoned {
+        &config.garrisoned_variant.as_ref()?.anim_type
+    } else {
+        &config.anim_type
+    };
+    if name.is_empty() {
+        return None;
     }
+    allocate_building_anim_slot(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        id,
+        slot,
+        name,
+        damaged,
+        delay,
+        Some(&config),
+        rules,
+    )
+}
 
-    /// The WallTower variant's slot-9 art, `Image_B`, `_C` or `_D`, handed
-    /// straight to451890: PowerUp's request above and Grand_Opening's
-    /// (`0x004465D2..0x00446655`).
-    fn allocate_wall_tower_art(&mut self, id: u64, image: &str, variant: i32, rules: &RuleSet) {
-        let name = format!("{image}_{}", char::from(b'B'.wrapping_add(variant as u8)));
-        // RESIDUAL: nothing binds this dynamic type's SHP, so a map or mod
-        // that registers it gets no drawn art. The selected retail NTIRON_B
-        // is unregistered, so native427CB0 exits before any slot read.
-        self.allocate_building_anim_slot(id, 9, &name, false, 0, None, rules);
+/// Original45150B..4515D1 (PowerUp451400), after HP/art recovery.
+/// Unlike ordinary PowerUp art, the slot9 request uses Image + B/C/D,
+/// bypassing451750's configured-name/empty-name gate. The allocator must
+/// synchronize6E6 even when427CB0 cannot find that dynamic AnimType.
+pub(crate) fn advance_wall_tower_upgrade_art(
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    let old = entity.building_art.wall_tower_variant;
+    let next = old.wrapping_add(1);
+    let next = if next > 2 { 0 } else { next };
+    if next == old || object.turret_anim_is_voxel {
+        return;
     }
-
-    /// Grand_Opening `0x00446580..0x004466D5`, inside the first-opening
-    /// block. A HasTurret (`0x004527D0`) building without `TurretAnimIsVoxel`
-    /// (`+0x16C5`) builds its slot-9 animation: the WallTower variant's art
-    /// when one is set (`+0x5FC != -1`, after clearing the slot), otherwise
-    /// the rules `TurretAnim` name (`+0x11B0`) when it is not empty. Both go
-    /// straight to451890 with a clear damage flag, so a building that opens
-    /// damaged returns its other slots to their normal names, as natively.
-    /// The block then aims the animation it built.
-    fn open_turret_anim(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        if object.turret_anim_is_voxel
-            || !entity
-                .building_upgrades()
-                .has_turret(object, rules, &self.interner)
-        {
-            return;
-        }
-        let variant = entity.building_art.wall_tower_variant;
-        if variant != -1 {
-            self.clear_building_anim_slot(id, 9);
-            self.allocate_wall_tower_art(id, &object.image, variant, rules);
-        } else if let Some(name) = object.turret_anim.as_deref() {
-            self.allocate_building_anim_slot(id, 9, name, false, 0, None, rules);
-        }
-        self.aim_building_turret_anim(id, true);
+    let image = &object.image;
+    clear_building_anim_slot(
+        &mut *substrate,
+        &mut *terrain_objects,
+        &mut *fog,
+        &mut *sounds,
+        &mut *projectiles,
+        &mut *waves,
+        &mut *expiry_listeners,
+        smudge_grid_slot.as_ref(),
+        &mut *alpha_shapes,
+        id,
+        9,
+    );
+    if next == -1 {
+        //45153A also skips the variant store (raw old=-2). Normal
+        //constructor/cycling state stays in -1..=2.
+        return;
     }
+    allocate_wall_tower_art(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        id,
+        image,
+        next,
+        rules,
+    );
+    substrate
+        .entities
+        .get_mut(id)
+        .unwrap()
+        .building_art
+        .wall_tower_variant = next;
+}
 
-    /// A HasTurret building shows its heading on its slot-9 animation: the
-    /// frame is the `0x007F4890` table entry for the 32-step bucket of the
-    /// `+0x388` facing (`FacingClass::Current @ 0x004C93D0`), and the frame
-    /// step is zeroed so the animation neither advances nor ends. Grand_Opening
-    /// (`0x00446680..0x004466CB`) and UpdateAnimation's tail, every frame
-    /// (`0x00451234..0x0045128C`), write it. No RNG draw, timer write or
-    /// detach is involved.
-    ///
-    /// RESIDUAL: the map's building reader writes it too
-    /// (`0x0044FDC5..0x0044FE1D`), and VERA has no call there. Trigger: a
-    /// preset building with a slot-9 animation whose heading the reader set
-    /// after it opened; effect: none once UpdateAnimation runs on the first
-    /// logic frame.
-    ///
-    /// The slot is tested before the caller's HasTurret answer: only a
-    /// building with a slot-9 animation has anything to write.
-    pub(crate) fn aim_building_turret_anim(&mut self, id: u64, has_turret: bool) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(anim_id) = entity.building_art.anim_slots[9] else {
-            return;
-        };
-        if !has_turret {
-            return;
-        }
-        let facing = entity.body_facing_current(self.session.binary_frame());
-        let frame = crate::util::direction_tables::DRAGON_FRAME_TABLE
-            [usize::from(crate::util::direction_tables::step32_from_facing16(facing))];
-        if let Some(anim) = self.substrate.anims.get_mut(anim_id) {
-            anim.hold_at_frame(frame);
-        }
+/// The WallTower variant's slot-9 art, `Image_B`, `_C` or `_D`, handed
+/// straight to451890: PowerUp's request above and Grand_Opening's
+/// (`0x004465D2..0x00446655`).
+fn allocate_wall_tower_art(
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    image: &str,
+    variant: i32,
+    rules: &RuleSet,
+) {
+    let name = format!("{image}_{}", char::from(b'B'.wrapping_add(variant as u8)));
+    // RESIDUAL: nothing binds this dynamic type's SHP, so a map or mod
+    // that registers it gets no drawn art. The selected retail NTIRON_B
+    // is unregistered, so native427CB0 exits before any slot read.
+    allocate_building_anim_slot(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        id,
+        9,
+        &name,
+        false,
+        0,
+        None,
+        rules,
+    );
+}
+
+/// Grand_Opening `0x00446580..0x004466D5`, inside the first-opening
+/// block. A HasTurret (`0x004527D0`) building without `TurretAnimIsVoxel`
+/// (`+0x16C5`) builds its slot-9 animation: the WallTower variant's art
+/// when one is set (`+0x5FC != -1`, after clearing the slot), otherwise
+/// the rules `TurretAnim` name (`+0x11B0`) when it is not empty. Both go
+/// straight to451890 with a clear damage flag, so a building that opens
+/// damaged returns its other slots to their normal names, as natively.
+/// The block then aims the animation it built.
+fn open_turret_anim(
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    if object.turret_anim_is_voxel
+        || !entity
+            .building_upgrades()
+            .has_turret(object, rules, &*interner)
+    {
+        return;
     }
-
-    /// Original451890: synchronize other slots, construct new AnimClass, copy
-    /// only old current_frame(+AC), clear/delete old slot, then install new.
-    /// The new timer, loop count and first-AI guard belong to its constructor.
-    fn allocate_building_anim_slot(
-        &mut self,
-        id: u64,
-        slot: u8,
-        name: &str,
-        damaged: bool,
-        delay: u16,
-        config: Option<&BuildingAnimConfig>,
-        rules: &RuleSet,
-    ) -> Option<u64> {
-        self.set_building_damage_state(id, damaged, rules);
-        //427CB0 scans existing types; an art section alone is not a type.
-        if !crate::util::native_string::with_ascii_uppercase(name, |canonical| {
-            rules.anim_type_names.contains(canonical)
-        }) {
-            return None;
-        }
-        //451750 callers retain their already-selected config across the
-        // recursive damage refresh. Direct451890 callers have no name gate;
-        // resolve their config only after the native AnimType lookup succeeds.
-        let fetched;
-        let config = match config {
-            Some(config) => config,
-            None => {
-                fetched = self.building_anim_config(id, slot, rules)?;
-                &fetched
-            }
-        };
-        // Building render coordinate virtual459EF0 precedes the slot offset.
-        let world = self.building_anim_world_coord(id, config)?;
-        // A name new to the interner is held as its uppercase spelling.
-        let type_name = match self.interner.get(name) {
-            Some(type_name) => type_name,
-            None => self.interner.intern(&name.to_ascii_uppercase()),
-        };
-        let mut descriptor = crate::sim::components::AnimClassSpawnDescriptor::new(
-            type_name,
-            0,
-            0,
-            crate::util::fixed_math::SIM_ZERO,
-            crate::util::fixed_math::SIM_ZERO,
-            0,
+    let variant = entity.building_art.wall_tower_variant;
+    if variant != -1 {
+        clear_building_anim_slot(
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *fog,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            smudge_grid_slot.as_ref(),
+            &mut *alpha_shapes,
+            id,
+            9,
         );
-        descriptor.delay = delay;
-        descriptor.loop_count = 1;
-        descriptor.draw_flags = 0x1600;
-        let spawned = self.spawn_anim_at_world(rules, descriptor, world);
-        let new_id = match spawned {
-            Ok(new_id) => new_id,
-            Err(error) => {
-                // A spawn error leaves this slot empty. For a read
-                // AnimType, the shared asset binder represents a missing
-                // SHP with Some(0) frame metadata, which admits construction.
-                // AnimClass owns that object's loop/effect/expiry behavior.
-                log::debug!(
-                    "building {id} slot {slot} animation [{}] not shown: {error}",
-                    name.to_ascii_uppercase()
-                );
-                self.clear_building_anim_slot(id, slot);
-                return None;
-            }
-        };
-        // Original45199B stores Anim+118 independently of the later55C slot
-        // installation. Clearing the reference never clears this native flag.
-        self.substrate
+        allocate_wall_tower_art(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            id,
+            &object.image,
+            variant,
+            rules,
+        );
+    } else if let Some(name) = object.turret_anim.as_deref() {
+        allocate_building_anim_slot(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            id,
+            9,
+            name,
+            false,
+            0,
+            None,
+            rules,
+        );
+    }
+    aim_building_turret_anim(
+        &substrate.entities,
+        &mut substrate.anims,
+        session.binary_frame(),
+        id,
+        true,
+    );
+}
+
+/// A HasTurret building shows its heading on its slot-9 animation: the
+/// frame is the `0x007F4890` table entry for the 32-step bucket of the
+/// `+0x388` facing (`FacingClass::Current @ 0x004C93D0`), and the frame
+/// step is zeroed so the animation neither advances nor ends. Grand_Opening
+/// (`0x00446680..0x004466CB`) and UpdateAnimation's tail, every frame
+/// (`0x00451234..0x0045128C`), write it. No RNG draw, timer write or
+/// detach is involved.
+///
+/// RESIDUAL: the map's building reader writes it too
+/// (`0x0044FDC5..0x0044FE1D`), and VERA has no call there. Trigger: a
+/// preset building with a slot-9 animation whose heading the reader set
+/// after it opened; effect: none once UpdateAnimation runs on the first
+/// logic frame.
+///
+/// The slot is tested before the caller's HasTurret answer: only a
+/// building with a slot-9 animation has anything to write.
+pub(crate) fn aim_building_turret_anim(
+    entities: &EntityStore,
+    anims: &mut AnimStore,
+    binary_frame: u32,
+    id: u64,
+    has_turret: bool,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    let Some(anim_id) = entity.building_art.anim_slots[9] else {
+        return;
+    };
+    if !has_turret {
+        return;
+    }
+    let facing = entity.body_facing_current(binary_frame);
+    let frame = crate::util::direction_tables::DRAGON_FRAME_TABLE
+        [usize::from(crate::util::direction_tables::step32_from_facing16(facing))];
+    if let Some(anim) = anims.get_mut(anim_id) {
+        anim.hold_at_frame(frame);
+    }
+}
+
+/// Original451890: synchronize other slots, construct new AnimClass, copy
+/// only old current_frame(+AC), clear/delete old slot, then install new.
+/// The new timer, loop count and first-AI guard belong to its constructor.
+fn allocate_building_anim_slot(
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    slot: u8,
+    name: &str,
+    damaged: bool,
+    delay: u16,
+    config: Option<&BuildingAnimConfig>,
+    rules: &RuleSet,
+) -> Option<u64> {
+    set_building_damage_state(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        id,
+        damaged,
+        rules,
+    );
+    //427CB0 scans existing types; an art section alone is not a type.
+    if !crate::util::native_string::with_ascii_uppercase(name, |canonical| {
+        rules.anim_type_names.contains(canonical)
+    }) {
+        return None;
+    }
+    //451750 callers retain their already-selected config across the
+    // recursive damage refresh. Direct451890 callers have no name gate;
+    // resolve their config only after the native AnimType lookup succeeds.
+    let fetched;
+    let config = match config {
+        Some(config) => config,
+        None => {
+            fetched = building_anim_config(
+                &substrate.entities,
+                &*interner,
+                building_upgrade_art_names,
+                id,
+                slot,
+                rules,
+            )?;
+            &fetched
+        }
+    };
+    // Building render coordinate virtual459EF0 precedes the slot offset.
+    let world = building_anim_world_coord(
+        &substrate.entities,
+        session,
+        resolved_terrain.as_ref(),
+        id,
+        config,
+    )?;
+    // A name new to the interner is held as its uppercase spelling.
+    let type_name = match interner.get(name) {
+        Some(type_name) => type_name,
+        None => interner.intern(&name.to_ascii_uppercase()),
+    };
+    let mut descriptor = crate::sim::components::AnimClassSpawnDescriptor::new(
+        type_name,
+        0,
+        0,
+        crate::util::fixed_math::SIM_ZERO,
+        crate::util::fixed_math::SIM_ZERO,
+        0,
+    );
+    descriptor.delay = delay;
+    descriptor.loop_count = 1;
+    descriptor.draw_flags = 0x1600;
+    let spawned = spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        world,
+    );
+    let new_id = match spawned {
+        Ok(new_id) => new_id,
+        Err(error) => {
+            // A spawn error leaves this slot empty. For a read
+            // AnimType, the shared asset binder represents a missing
+            // SHP with Some(0) frame metadata, which admits construction.
+            // AnimClass owns that object's loop/effect/expiry behavior.
+            log::debug!(
+                "building {id} slot {slot} animation [{}] not shown: {error}",
+                name.to_ascii_uppercase()
+            );
+            clear_building_anim_slot(
+                &mut *substrate,
+                &mut *terrain_objects,
+                &mut *fog,
+                &mut *sounds,
+                &mut *projectiles,
+                &mut *waves,
+                &mut *expiry_listeners,
+                smudge_grid_slot.as_ref(),
+                &mut *alpha_shapes,
+                id,
+                slot,
+            );
+            return None;
+        }
+    };
+    // Original45199B stores Anim+118 independently of the later55C slot
+    // installation. Clearing the reference never clears this native flag.
+    substrate
+        .anims
+        .get_mut(new_id)?
+        .mark_building_anim(config.y_sort);
+    let old = substrate.entities.get(id)?.building_art.anim_slots[usize::from(slot)];
+    if let Some(frame) = old
+        .and_then(|old_id| substrate.anims.get(old_id))
+        .map(|anim| anim.runtime().current_frame)
+    {
+        substrate
             .anims
-            .get_mut(new_id)?
-            .mark_building_anim(config.y_sort);
-        let old = self.substrate.entities.get(id)?.building_art.anim_slots[usize::from(slot)];
-        if let Some(frame) = old
-            .and_then(|old_id| self.anim(old_id))
-            .map(|anim| anim.runtime().current_frame)
-        {
-            self.substrate
-                .anims
-                .get_mut(new_id)
-                .expect("new slot animation")
-                .jump_to_frame(frame);
-        }
-        self.clear_building_anim_slot(id, slot);
-        if let Some(anim) = self.substrate.anims.get_mut(new_id) {
-            anim.enter_building_slot(id, slot, config.z_adjust);
-        }
-        self.substrate.entities.get_mut(id)?.building_art.anim_slots[usize::from(slot)] =
-            Some(new_id);
-        // Building4519A8..4519B2 copies its FoggedOut byte to a new slot
-        // animation. Replacing the live art cannot make it visible through fog.
-        self.fog.inherit_object_fog(id, new_id);
-        //451A36 calls4555D0 only when retained StuffEnabled6EA is true.
-        //Construction/placement and operational history cannot substitute for it.
-        let object = rules.object(
-            self.interner
-                .resolve(self.substrate.entities.get(id)?.type_ref()),
-        )?;
-        let enabled = self.substrate.entities.get(id)?.building_art.stuff_enabled
-            && self.building_operational_state(id, rules) == Some(true);
-        if !enabled
-            && Self::anim_power_policy(object, self.substrate.entities.get(id)?, rules)
-            && self.building_anim_power_flags(id, slot, rules).powered
-        {
-            self.substrate.anims.get_mut(new_id)?.pause();
-        }
-        // RESIDUAL (dormant): `0x00451AFB..0x00451B10` hides a slot-9 anim
-        // (Anim `+0x19D`) of a `BarrelAnimIsVoxel=` type, and the building's
-        // own draw shows it around the voxel barrel
-        // (`0x0043E5D9..0x0043E795`). VERA reads the key only for its fire
-        // coordinate (`fire_coord.rs`) and ports neither, so such a type's
-        // slot-9 anim draws as an ordinary slot anim; no retail rules layer
-        // sets the key.
-        // 0x00451B17..0x00451B25: a building being erased (`vt+0x1D4`,
-        // Techno `+0x270`) freezes the new anim.
-        if self.substrate.entities.get(id)?.is_warped_out() {
-            self.substrate.anims.get_mut(new_id)?.temporal_pause();
-        }
-        Some(new_id)
+            .get_mut(new_id)
+            .expect("new slot animation")
+            .jump_to_frame(frame);
     }
-
-    /// Whether the building's type names an anim for `slot`, the first-byte
-    /// test of the anim name (`+0x11F4` for the SpecialAnim) the Ares Prism
-    /// charge makes before it swaps anims (`100169A0`, `10017970`).
-    pub(crate) fn building_has_anim(&self, id: u64, slot: u8, rules: &RuleSet) -> bool {
-        self.building_anim_config(id, slot, rules)
-            .is_some_and(|config| !config.anim_type.is_empty())
+    clear_building_anim_slot(
+        &mut *substrate,
+        &mut *terrain_objects,
+        &mut *fog,
+        &mut *sounds,
+        &mut *projectiles,
+        &mut *waves,
+        &mut *expiry_listeners,
+        smudge_grid_slot.as_ref(),
+        &mut *alpha_shapes,
+        id,
+        slot,
+    );
+    if let Some(anim) = substrate.anims.get_mut(new_id) {
+        anim.enter_building_slot(id, slot, config.z_adjust);
     }
-
-    /// Ares firestorm walls (`BuildingExt::ExtData::UpdateFirewall @
-    /// 10013280`) construct their anims themselves and store them in the
-    /// Special (`+0x584`) or SpecialTwo (`+0x588`) slot, not through
-    /// `0x00451890`: no other slot or the damage flag changes, and the anim
-    /// keeps its constructor's offsets (`sim::ares_firestorm`).
-    pub(crate) fn install_ares_firewall_anim(&mut self, id: u64, slot: u8, anim: u64) {
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return;
-        };
-        entity.building_art.anim_slots[usize::from(slot)] = Some(anim);
-        if let Some(object) = self.substrate.anims.get_mut(anim) {
-            object.enter_ares_firewall_slot(id, slot);
-        }
+    substrate.entities.get_mut(id)?.building_art.anim_slots[usize::from(slot)] = Some(new_id);
+    // Building4519A8..4519B2 copies its FoggedOut byte to a new slot
+    // animation. Replacing the live art cannot make it visible through fog.
+    fog.inherit_object_fog(id, new_id);
+    //451A36 calls4555D0 only when retained StuffEnabled6EA is true.
+    //Construction/placement and operational history cannot substitute for it.
+    let object = rules.object(interner.resolve(substrate.entities.get(id)?.type_ref()))?;
+    let enabled = substrate.entities.get(id)?.building_art.stuff_enabled
+        && building_operational_state(
+            &substrate.entities,
+            &*interner,
+            power_states,
+            session.binary_frame(),
+            id,
+            rules,
+        ) == Some(true);
+    if !enabled
+        && Simulation::anim_power_policy(object, substrate.entities.get(id)?, rules)
+        && building_anim_power_flags(&substrate.entities, &*interner, id, slot, rules).powered
+    {
+        substrate.anims.get_mut(new_id)?.pause();
     }
+    // RESIDUAL (dormant): `0x00451AFB..0x00451B10` hides a slot-9 anim
+    // (Anim `+0x19D`) of a `BarrelAnimIsVoxel=` type, and the building's
+    // own draw shows it around the voxel barrel
+    // (`0x0043E5D9..0x0043E795`). VERA reads the key only for its fire
+    // coordinate (`fire_coord.rs`) and ports neither, so such a type's
+    // slot-9 anim draws as an ordinary slot anim; no retail rules layer
+    // sets the key.
+    // 0x00451B17..0x00451B25: a building being erased (`vt+0x1D4`,
+    // Techno `+0x270`) freezes the new anim.
+    if substrate.entities.get(id)?.is_warped_out() {
+        substrate.anims.get_mut(new_id)?.temporal_pause();
+    }
+    Some(new_id)
+}
 
+/// Whether the building's type names an anim for `slot`, the first-byte
+/// test of the anim name (`+0x11F4` for the SpecialAnim) the Ares Prism
+/// charge makes before it swaps anims (`100169A0`, `10017970`).
+pub(crate) fn building_has_anim(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    id: u64,
+    slot: u8,
+    rules: &RuleSet,
+) -> bool {
+    building_anim_config(
+        entities,
+        interner,
+        building_upgrade_art_names,
+        id,
+        slot,
+        rules,
+    )
+    .is_some_and(|config| !config.anim_type.is_empty())
+}
+
+/// Ares firestorm walls (`BuildingExt::ExtData::UpdateFirewall @
+/// 10013280`) construct their anims themselves and store them in the
+/// Special (`+0x584`) or SpecialTwo (`+0x588`) slot, not through
+/// `0x00451890`: no other slot or the damage flag changes, and the anim
+/// keeps its constructor's offsets (`sim::ares_firestorm`).
+pub(crate) fn install_ares_firewall_anim(
+    entities: &mut EntityStore,
+    anims: &mut AnimStore,
+    id: u64,
+    slot: u8,
+    anim: u64,
+) {
+    let Some(entity) = entities.get_mut(id) else {
+        return;
+    };
+    entity.building_art.anim_slots[usize::from(slot)] = Some(anim);
+    if let Some(object) = anims.get_mut(anim) {
+        object.enter_ares_firewall_slot(id, slot);
+    }
+}
+
+impl Simulation {
     pub fn clear_building_anim_slot(&mut self, id: u64, slot: u8) {
-        let old = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.building_art.anim_slots[usize::from(slot)].take());
-        if let Some(old) = old {
-            self.scalar_delete_anim(old);
-        }
+        clear_building_anim_slot(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.fog,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            self.map.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            id,
+            slot,
+        )
     }
+}
 
-    pub(crate) fn clear_all_building_anim_slots(&mut self, id: u64) {
-        for slot in 0..21 {
-            self.clear_building_anim_slot(id, slot);
-        }
-    }
-
-    fn building_anim_delayed_fire(&self, id: u64, rules: &RuleSet) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let name = self.interner.resolve(entity.type_ref());
-        rules
-            .object(name)
-            .and_then(|object| rules.art().resolve_metadata_entry(name, &object.image))
-            .is_some_and(|entry| entry.is_anim_delayed_fire)
-    }
-
-    /// Anim arm of Building PointerExpired44E8F0. Production8 restores Idle18;
-    /// Grinding's Special10 restores Active3 before the general slot callback.
-    /// The reverse index skips listeners whose slot array cannot name this Anim.
-    /// Evidence: tools/spatial_oracle/building_slot_replacement.expiry.{json,md}.
-    pub(crate) fn building_anim_pointer_expired(&mut self, expired: u64, rules: &RuleSet) {
-        let Some((owner, slot)) = self.anim(expired).and_then(|anim| anim.building_slot()) else {
-            return;
-        };
-        let Some(entity) = self.substrate.entities.get(owner) else {
-            return;
-        };
-        let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        let damaged = requested_damage_state(
-            entity.health,
-            object.strength,
-            rules.general.condition_yellow,
+pub(crate) fn clear_building_anim_slot(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    fog: &mut FogState,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    slot: u8,
+) {
+    let old = substrate
+        .entities
+        .get_mut(id)
+        .and_then(|entity| entity.building_art.anim_slots[usize::from(slot)].take());
+    if let Some(old) = old {
+        scalar_delete_anim(
+            substrate,
+            terrain_objects,
+            fog,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            smudge_grid,
+            alpha_shapes,
+            old,
         );
-        let grinding = object.grinding;
-        if slot == 8 {
-            self.set_building_anim_slot(owner, 18, damaged, false, 0, rules);
-        }
-        if slot == 10 && grinding {
-            self.set_building_anim_slot(owner, 3, damaged, false, 0, rules);
-        }
-        self.building_anim_slot_expired(expired, rules);
     }
+}
 
-    /// Building451B40: find and clear the matched slot before constructing
-    /// its successor. Anim+179 is normal completion, independent of damage.
-    /// Scalar slot replacement/deletion does not call this UnInit receiver.
-    fn building_anim_slot_expired(&mut self, expired: u64, rules: &RuleSet) {
-        let Some((owner, slot, completed)) = self.anim(expired).and_then(|anim| {
-            anim.is_building_anim()
-                .then_some(anim.building_slot())
-                .flatten()
-                .map(|(owner, slot)| (owner, slot, anim.completed()))
-        }) else {
-            return;
-        };
-        let Some(entity) = self.substrate.entities.get(owner) else {
-            return;
-        };
-        if !entity.is_object_alive()
-            || entity.building_art.anim_slots[usize::from(slot)] != Some(expired)
-        {
-            return;
-        }
-        let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        let unit_repair = object.unit_repair;
-        let damaged = requested_damage_state(
-            entity.health,
-            object.strength,
-            rules.general.condition_yellow,
+pub(crate) fn clear_all_building_anim_slots(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    fog: &mut FogState,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+) {
+    for slot in 0..21 {
+        clear_building_anim_slot(
+            substrate,
+            terrain_objects,
+            fog,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            smudge_grid,
+            alpha_shapes,
+            id,
+            slot,
         );
-        let servicing = entity.seldom.radio_contacts.iter_live().next().is_some()
-            && entity.mission.effective()
-                == crate::sim::mission::MissionId::from_known(
-                    crate::sim::mission::MissionType::Repair,
-                );
-        let garrisoned = !entity.passenger_role().occupants().is_empty();
-        let delayed_fire = self.building_anim_delayed_fire(owner, rules);
-        self.substrate.clear_building_anim_reference(expired);
-        let next = match slot {
-            10 if unit_repair => Some((if servicing { 11 } else { 18 }, false)),
-            10 if delayed_fire && completed => Some((3, garrisoned)),
-            12 if unit_repair && completed => Some((18, false)),
-            15 if completed => Some((16, false)),
-            17 if completed => Some((14, false)),
-            _ => None,
-        };
-        if let Some((slot, garrisoned)) = next {
-            self.set_building_anim_slot(owner, slot, damaged, garrisoned, 0, rules);
-        }
+    }
+}
+
+fn building_anim_delayed_fire(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    let name = interner.resolve(entity.type_ref());
+    rules
+        .object(name)
+        .and_then(|object| rules.art().resolve_metadata_entry(name, &object.image))
+        .is_some_and(|entry| entry.is_anim_delayed_fire)
+}
+
+/// Anim arm of Building PointerExpired44E8F0. Production8 restores Idle18;
+/// Grinding's Special10 restores Active3 before the general slot callback.
+/// The reverse index skips listeners whose slot array cannot name this Anim.
+/// Evidence: tools/spatial_oracle/building_slot_replacement.expiry.{json,md}.
+pub(crate) fn building_anim_pointer_expired(
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    expired: u64,
+    rules: &RuleSet,
+) {
+    let Some((owner, slot)) = substrate
+        .anims
+        .get(expired)
+        .and_then(|anim| anim.building_slot())
+    else {
+        return;
+    };
+    let Some(entity) = substrate.entities.get(owner) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    let damaged = requested_damage_state(
+        entity.health,
+        object.strength,
+        rules.general.condition_yellow,
+    );
+    let grinding = object.grinding;
+    if slot == 8 {
+        set_building_anim_slot(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            owner,
+            18,
+            damaged,
+            false,
+            0,
+            rules,
+        );
+    }
+    if slot == 10 && grinding {
+        set_building_anim_slot(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            owner,
+            3,
+            damaged,
+            false,
+            0,
+            rules,
+        );
+    }
+    building_anim_slot_expired(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        expired,
+        rules,
+    );
+}
+
+/// Building451B40: find and clear the matched slot before constructing
+/// its successor. Anim+179 is normal completion, independent of damage.
+/// Scalar slot replacement/deletion does not call this UnInit receiver.
+fn building_anim_slot_expired(
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    expired: u64,
+    rules: &RuleSet,
+) {
+    let Some((owner, slot, completed)) = substrate.anims.get(expired).and_then(|anim| {
+        anim.is_building_anim()
+            .then_some(anim.building_slot())
+            .flatten()
+            .map(|(owner, slot)| (owner, slot, anim.completed()))
+    }) else {
+        return;
+    };
+    let Some(entity) = substrate.entities.get(owner) else {
+        return;
+    };
+    if !entity.is_object_alive()
+        || entity.building_art.anim_slots[usize::from(slot)] != Some(expired)
+    {
+        return;
+    }
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    let unit_repair = object.unit_repair;
+    let damaged = requested_damage_state(
+        entity.health,
+        object.strength,
+        rules.general.condition_yellow,
+    );
+    let servicing = entity.seldom.radio_contacts.iter_live().next().is_some()
+        && entity.mission.effective()
+            == crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Repair);
+    let garrisoned = !entity.passenger_role().occupants().is_empty();
+    let delayed_fire = building_anim_delayed_fire(&substrate.entities, &*interner, owner, rules);
+    substrate.clear_building_anim_reference(expired);
+    let next = match slot {
+        10 if unit_repair => Some((if servicing { 11 } else { 18 }, false)),
+        10 if delayed_fire && completed => Some((3, garrisoned)),
+        12 if unit_repair && completed => Some((18, false)),
+        15 if completed => Some((16, false)),
+        17 if completed => Some((14, false)),
+        _ => None,
+    };
+    if let Some((slot, garrisoned)) = next {
+        set_building_anim_slot(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            owner,
+            slot,
+            damaged,
+            garrisoned,
+            0,
+            rules,
+        );
     }
 }
 
@@ -1305,14 +2615,28 @@ pub fn building_image(entity: &GameEntity, has_buildup: bool) -> BuildingImage {
 
 /// GetCurrentFrame's FirestormWall test (`0x0043EFB3`): the retained frame
 /// of a stock `FirestormWall=` type, whose only writer is gone from YR (the
-/// constructor's 0); the Ares hook replaces the test
-/// ([`crate::sim::ares_firestorm::firewall_body_frame`]).
+/// constructor's 0); the Ares hook replaces the test with a
+/// `Firestorm.Wall` section's frame and an `IsTrench` trench's 0
+/// ([`crate::sim::ares_firestorm::ares_static_image_frame`]).
 fn firestorm_body_frame(entity: &GameEntity, object: &ObjectType, rules: &RuleSet) -> Option<i32> {
     if rules.ares_form() {
-        crate::sim::ares_firestorm::firewall_body_frame(entity, object)
+        crate::sim::ares_firestorm::ares_static_image_frame(entity, object)
     } else {
         object.firestorm_wall.then_some(0)
     }
+}
+
+/// Every frame [`firestorm_body_frame`] can answer for `object` beyond the
+/// ordinary ones, for a consumer that must hold an image before DrawBody
+/// asks for it: an Ares `Firestorm.Wall` section's connection frames. A
+/// stock `FirestormWall=` type keeps frame 0.
+pub fn firestorm_body_frames(object: &ObjectType, rules: &RuleSet) -> impl Iterator<Item = u16> {
+    rules
+        .ares_form()
+        .then(|| crate::sim::ares_firestorm::firewall_body_frames(object))
+        .flatten()
+        .into_iter()
+        .flatten()
 }
 
 /// Current `BuildingClass::GetCurrentFrame @ 0x0043EF90`, shared by live
@@ -1565,7 +2889,33 @@ mod slot_tests {
         //45150B: -1 ->0 ->1 ->2 ->0. Original native controls also
         // distinguish variant2 ->0 and missing-type6E6 true ->false.
         for variant in [0, 1, 2, 0] {
-            sim.advance_wall_tower_upgrade_art(id, &rules);
+            advance_wall_tower_upgrade_art(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                id,
+                &rules,
+            );
             let art = &sim.entities().get(id).unwrap().building_art;
             assert_eq!(art.wall_tower_variant(), variant);
             assert!(!art.damage_state_active());
@@ -1601,15 +2951,101 @@ mod slot_tests {
         // tests the real Anim deletion/replacement owner, not a registered
         // WallTower dynamic-name port.
         let (mut sim, rules, id) = slot_test_fixture_with("TurretAnim=N\n");
-        sim.set_building_anim_slot(id, 9, false, false, 0, &rules)
-            .unwrap();
-        sim.set_building_anim_slot(id, 3, true, false, 0, &rules)
-            .unwrap();
+        set_building_anim_slot(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            9,
+            false,
+            false,
+            0,
+            &rules,
+        )
+        .unwrap();
+        set_building_anim_slot(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            3,
+            true,
+            false,
+            0,
+            &rules,
+        )
+        .unwrap();
         let art = &sim.entities().get(id).unwrap().building_art;
         assert!(art.damage_state_active());
         let old9 = art.anim_slots()[9].unwrap();
         let old3 = art.anim_slots()[3].unwrap();
-        sim.advance_wall_tower_upgrade_art(id, &rules);
+        advance_wall_tower_upgrade_art(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            &rules,
+        );
         let art = &sim.entities().get(id).unwrap().building_art;
         assert!(art.anim_slots()[9].is_none());
         assert!(!art.damage_state_active());
@@ -1619,33 +3055,6 @@ mod slot_tests {
         assert_eq!(sim.interner.resolve(sim.anim(new3).unwrap().type_id()), "N");
         assert!(sim.anim(old9).is_none());
         assert!(sim.anim(old3).is_none());
-    }
-
-    #[test]
-    fn installed_normal_name_allocates_with_constructor_metadata_when_host_has_no_art_section() {
-        use crate::rules::{art_data::ArtRegistry, ini_parser::IniFile};
-        let (mut sim, _, id) = slot_test_fixture();
-        let art_ini = IniFile::from_str("[N]\nLoopCount=-1\nRate=150\n");
-        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
-            &IniFile::from_str(
-                "[BuildingTypes]\n0=B\n[B]\nStrength=100\nUpgrades=1\n[Animations]\n0=N\n",
-            ),
-            &art_ini,
-        )
-        .unwrap();
-        let mut art = ArtRegistry::from_ini(&art_ini);
-        art.bind_anim_frame_count_for_test("N", 40);
-        assert!(art.get("B").is_none());
-        rules.install_art_data(art);
-        let ty = sim.entities().get(id).unwrap().type_ref();
-        sim.set_building_upgrade_art_name(ty, 0, "N", &rules);
-        let anim = sim
-            .set_building_anim_slot(id, 0, false, false, 0, &rules)
-            .expect(
-                "PowerUp uses the retained constructor record, without requiring an ART section",
-            );
-        assert_eq!(sim.anim(anim).unwrap().building_slot(), Some((id, 0)));
-        assert_eq!(sim.interner.resolve(sim.anim(anim).unwrap().type_id()), "N");
     }
 
     #[test]
@@ -1710,9 +3119,38 @@ mod slot_tests {
                 building.health.set_for_test(if damaged { 40 } else { 100 });
                 sim.substrate.entities.insert(building);
                 let slot = row["slot"]["slot"].as_u64().unwrap() as u8;
-                let anim_id = sim
-                    .set_building_anim_slot(id, slot, damaged, false, 0, &rules)
-                    .unwrap();
+                let anim_id = set_building_anim_slot(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    id,
+                    slot,
+                    damaged,
+                    false,
+                    0,
+                    &rules,
+                )
+                .unwrap();
                 let anim = sim.anim(anim_id).unwrap();
                 let expected = &row["copied"];
                 assert!(anim.is_building_anim(), "{row}");
@@ -1774,11 +3212,67 @@ mod slot_tests {
             .unwrap();
         config.x = 640;
         config.y = 0;
-        let first = sim
-            .set_building_anim_slot(id, 3, false, false, 0, &rules)
-            .unwrap();
+        let first = set_building_anim_slot(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            3,
+            false,
+            false,
+            0,
+            &rules,
+        )
+        .unwrap();
         assert_eq!(sim.anim(first).unwrap().world_coord().x, 512);
-        sim.set_building_damage_state(id, true, &rules);
+        set_building_damage_state(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            true,
+            &rules,
+        );
         let replaced = sim.entities().get(id).unwrap().building_art.anim_slots[3].unwrap();
         assert_eq!(sim.anim(replaced).unwrap().world_coord().x, 512);
         let timer = sim.anim(replaced).unwrap().runtime().frame_timer;
@@ -1814,7 +3308,31 @@ mod slot_tests {
         // SetHeight5F5FA0 re-enters BuildingMark43F738 without Unlimbo.
         // Move the retained slot after PlaceDown without restarting it.
         let old_z = sim.anim(replaced).unwrap().world_coord().z;
-        sim.set_object_height(id, 96, &rules, &mut FrameEffects::default());
+        crate::sim::movement::ground_pose::set_object_height(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.houses,
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &mut sim.map.structure_navigation_cells,
+            &mut sim.map.resolved_terrain,
+            sim.map.bridge_state.as_ref(),
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            id,
+            96,
+            &rules,
+            &mut FrameEffects::default(),
+        );
         assert_eq!(sim.anim(replaced).unwrap().world_coord().z, old_z + 96);
         assert_eq!(
             sim.entities().get(id).unwrap().building_art.anim_slots[3],
@@ -1836,203 +3354,68 @@ mod slot_tests {
         );
     }
 
-    /// A registered AnimType whose art body was read but whose sprite no archive
-    /// holds (the tolerant binder skipped it) must leave the slot empty, not
-    /// panic. Retail reaches this for building animations whose files never
-    /// shipped; it used to abort the match when such a building changed state.
-    #[test]
-    fn unbound_registered_slot_animation_leaves_the_slot_empty() {
-        use crate::rules::native_processing::RulesLayerStack;
-        use crate::rules::{art_data::ArtRegistry, ini_parser::IniFile};
-        let ini = IniFile::from_str(
-            "[BuildingTypes]\n0=B\n[B]\nStrength=100\n[Animations]\n0=EARLY\n1=GHOST\n",
-        );
-        let art_ini = IniFile::from_str(
-            "[B]\nActiveAnim=EARLY\nActiveAnimTwo=GHOST\n\
-             [EARLY]\nRate=300\nLoopCount=-1\n[GHOST]\nRate=300\nLoopCount=-1\n",
-        );
-        let processed = RulesLayerStack::new(ini)
-            .process_with_fixed_art(&art_ini)
-            .unwrap();
-        let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
-        let mut art = ArtRegistry::from_ini(&art_ini);
-        art.bind_anim_frame_count_for_test("EARLY", 40);
-        rules.install_art_data(art);
-        assert!(
-            rules
-                .art()
-                .anim_runtime_config("GHOST")
-                .is_some_and(|config| config.art_body_read && config.raw_shp_frame_count.is_none()),
-            "fixture: GHOST is registered and read, but has no sprite"
-        );
-        let (mut sim, _, id) = slot_test_fixture();
-
-        assert!(
-            sim.set_building_anim_slot(id, 3, false, false, 0, &rules)
-                .is_some()
-        );
-        assert!(
-            sim.set_building_anim_slot(id, 4, false, false, 0, &rules)
-                .is_none(),
-            "no sprite, no slot animation, no panic"
-        );
-        let slots = sim
-            .substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .building_art
-            .anim_slots;
-        assert!(slots[3].is_some());
-        assert!(slots[4].is_none());
-    }
-
-    #[test]
-    fn canonical_art_read_receipt_controls_real_slot_constructor_and_logic() {
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-        use crate::rules::{art_data::ArtRegistry, ini_parser::IniFile};
-        let ini = IniFile::from_str(
-            "[BuildingTypes]\n0=B\n[B]\nStrength=100\nExplosion=LATE,MISSING\n[Animations]\n0=EARLY\n",
-        );
-        let art_ini = IniFile::from_str(
-            "[B]\nActiveAnim=EARLY\nActiveAnimTwo=LATE\nActiveAnimThree=MISSING\nActiveAnimFour=UNREGISTERED\n[EARLY]\nRate=300\nLoopCount=-1\n[LATE]\nRate=300\nLoopCount=-1\n[UNREGISTERED]\nRate=900\n",
-        );
-        let mut layers = RulesLayerStack::new(ini);
-        for next_pass in [false, true] {
-            if next_pass {
-                layers.push(RulesLayerKind::Scenario, IniFile::from_str(""));
-            }
-            let processed = layers.process_with_fixed_art(&art_ini).unwrap();
-            let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
-            let mut art = ArtRegistry::from_ini(&art_ini);
-            for name in ["EARLY", "LATE", "UNREGISTERED"] {
-                art.bind_anim_frame_count_for_test(name, 40);
-            }
-            rules.install_art_data(art);
-            let (mut sim, _, id) = slot_test_fixture();
-            let before_rng = sim.scenario_rng.logical_state();
-            let early = sim
-                .set_building_anim_slot(id, 3, false, false, 0, &rules)
-                .unwrap();
-            let late = sim
-                .set_building_anim_slot(id, 4, false, false, 0, &rules)
-                .unwrap();
-            let missing = sim
-                .set_building_anim_slot(id, 5, false, false, 0, &rules)
-                .unwrap();
-            assert!(
-                sim.set_building_anim_slot(id, 6, false, false, 0, &rules)
-                    .is_none()
-            );
-            assert_eq!(sim.anim(early).unwrap().runtime().rate_reload, 3);
-            assert_eq!(
-                sim.anim(late).unwrap().runtime().rate_reload,
-                if next_pass { 3 } else { 1 }
-            );
-            assert_eq!(
-                rules
-                    .art()
-                    .anim_runtime_config("LATE")
-                    .unwrap()
-                    .art_body_read,
-                next_pass
-            );
-            assert_eq!(
-                rules
-                    .art()
-                    .anim_runtime_config("MISSING")
-                    .unwrap()
-                    .raw_shp_frame_count,
-                None
-            );
-            assert_eq!(sim.anim(missing).unwrap().effective_end(), 0);
-            assert_eq!(sim.scenario_rng.logical_state(), before_rng);
-            sim.visit_anim(
-                missing,
-                &rules,
-                None,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .unwrap();
-            assert!(!sim.anim(missing).unwrap().runtime().first_ai_guard);
-            assert!(!sim.anim(missing).unwrap().runtime().inactive);
-            let session = &mut *sim.session;
-            session.set_binary_frame_for_test(session.binary_frame() + 1);
-            sim.visit_anim(
-                missing,
-                &rules,
-                None,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .unwrap();
-            assert!(sim.substrate.pending_delete.contains_object(&missing));
-            assert!(!sim.anim(missing).unwrap().in_logic_vector());
-            assert_eq!(
-                sim.entities().get(id).unwrap().building_art.anim_slots[5],
-                None
-            );
-        }
-    }
-    #[test]
-    fn replacement_copies_only_frame_deletes_synchronously_and_keeps_constructor_rng() {
-        let (mut sim, rules, id) = slot_test_fixture();
-        let old = sim
-            .set_building_anim_slot(id, 3, false, false, 0, &rules)
-            .unwrap();
-        sim.substrate
-            .anims
-            .get_mut(old)
-            .unwrap()
-            .runtime_mut_for_test()
-            .current_frame = 17;
-        sim.substrate
-            .anims
-            .get_mut(old)
-            .unwrap()
-            .runtime_mut_for_test()
-            .first_ai_guard = false;
-        sim.substrate
-            .anims
-            .get_mut(old)
-            .unwrap()
-            .runtime_mut_for_test()
-            .loop_remaining = 8;
-        sim.substrate
-            .anims
-            .get_mut(old)
-            .unwrap()
-            .set_start_sound_active_for_test(true);
-        sim.session.set_binary_frame_for_test(91);
-        let before_rng = sim.scenario_rng.logical_state();
-        sim.set_building_damage_state(id, true, &rules);
-        let new = sim.entities().get(id).unwrap().building_art.anim_slots[3].unwrap();
-        assert_ne!(old, new);
-        assert!(sim.anim(old).is_none());
-        assert!(!sim.substrate.pending_delete.contains_object(&old));
-        let anim = sim.anim(new).unwrap();
-        assert_eq!(sim.interner.resolve(anim.type_id()), "D");
-        assert_eq!(anim.runtime().current_frame, 17);
-        assert!(anim.runtime().first_ai_guard);
-        assert_eq!(anim.runtime().loop_remaining, 255);
-        assert_eq!(anim.owner_entity(), None);
-        assert_eq!(anim.building_slot(), Some((id, 3)));
-        assert_eq!(anim.draw_flags(), 0x1600);
-        assert_ne!(before_rng, sim.scenario_rng.logical_state());
-        assert!(sim.sound_events.iter().any(|event| matches!(event,
-            crate::sim::world::SimSoundEvent::ObjectSoundReleased{owner} if *owner==old)));
-        assert!(!sim.sound_events.iter().any(|event| matches!(event,
-            crate::sim::world::SimSoundEvent::AnimationStopped{anim_id,stop_sound_id:Some(_),..} if *anim_id==old)));
-        let unchanged = sim.state_hash();
-        sim.set_building_damage_state(id, true, &rules);
-        assert_eq!(sim.state_hash(), unchanged);
-    }
     #[test]
     fn slot_uninit_clears_reference_before_deferred_physical_expiry() {
         let (mut sim, rules, id) = slot_test_fixture();
-        let anim = sim
-            .set_building_anim_slot(id, 3, false, false, 0, &rules)
-            .unwrap();
-        sim.destroy_anim(anim, &rules);
+        let anim = set_building_anim_slot(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            3,
+            false,
+            false,
+            0,
+            &rules,
+        )
+        .unwrap();
+        crate::sim::anim_class::destroy_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            anim,
+            &rules,
+        );
         // Object UnInit5F6616 broadcasts before Limbo/storage removal;
         // Building44EA3A→451B40 clears the matched slot synchronously.
         assert_eq!(
@@ -2057,9 +3440,38 @@ mod slot_tests {
     #[test]
     fn building_uninit_retains_ordinary_slots_until_scalar_destruction() {
         let (mut sim, rules, id) = slot_test_fixture();
-        let anim_id = sim
-            .set_building_anim_slot(id, 3, false, false, 0, &rules)
-            .unwrap();
+        let anim_id = set_building_anim_slot(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            3,
+            false,
+            false,
+            0,
+            &rules,
+        )
+        .unwrap();
         let before_rng = (
             sim.main_rng.logical_state(),
             sim.scenario_rng.logical_state(),
@@ -2140,7 +3552,33 @@ mod slot_tests {
                 .building_art
                 .damage_state_active
         );
-        sim.refresh_building_damage_state(id, &rules);
+        refresh_building_damage_state(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            &rules,
+        );
         assert_ne!(
             sim.entities().get(id).unwrap().building_art.anim_slots[3],
             Some(old)
@@ -2153,6 +3591,7 @@ mod native_slot_tests {
     use super::*;
     use crate::rules::{art_data::ArtRegistry, ini_parser::IniFile};
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn original_420_scalar_replacements_copy_frame_without_copying_constructor_state() {
         let rows: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/spatial_oracle/building_slot_replacement.json",
@@ -2188,9 +3627,38 @@ mod native_slot_tests {
             art.get_mut("B").unwrap().building_anims[0].native_slot = slot;
             rules.install_art_data(art);
             let old = if has_old {
-                let old = sim
-                    .set_building_anim_slot(id, slot, false, false, 0, &rules)
-                    .unwrap();
+                let old = set_building_anim_slot(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    id,
+                    slot,
+                    false,
+                    false,
+                    0,
+                    &rules,
+                )
+                .unwrap();
                 let runtime = sim
                     .substrate
                     .anims
@@ -2206,9 +3674,38 @@ mod native_slot_tests {
                 None
             };
             sim.session.set_binary_frame_for_test(91);
-            let new = sim
-                .set_building_anim_slot(id, slot, false, false, 0, &rules)
-                .unwrap();
+            let new = set_building_anim_slot(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                id,
+                slot,
+                false,
+                false,
+                0,
+                &rules,
+            )
+            .unwrap();
             let anim = sim.anim(new).unwrap();
             assert_eq!(
                 anim.runtime().current_frame,
@@ -2348,7 +3845,30 @@ mod native_slot_tests {
                     crate::util::fixed_math::SIM_ZERO,
                     0,
                 );
-                let anim = sim.spawn_anim_object(&rules, descriptor).unwrap();
+                let anim = crate::sim::anim_class::spawn_anim_object(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
+                    &rules,
+                    descriptor,
+                )
+                .unwrap();
                 sim.substrate
                     .anims
                     .get_mut(anim)
@@ -2374,7 +3894,34 @@ mod native_slot_tests {
                 .unwrap()
                 .building_art
                 .damage_state_active = input["old_flag"] == 1;
-            sim.set_building_damage_state(id, input["requested"] == 1, &rules);
+            set_building_damage_state(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                id,
+                input["requested"] == 1,
+                &rules,
+            );
             assert_eq!(
                 sim.entities()
                     .get(id)

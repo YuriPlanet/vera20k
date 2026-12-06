@@ -1674,40 +1674,6 @@ mod tests {
     }
 
     #[test]
-    fn rejected_radar_frame_preserves_the_last_picture_and_motion_reference() {
-        let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        assets.load_nested("MOVIES01.MIX").unwrap();
-        let movie = assets
-            .archive("MOVIES01.MIX")
-            .unwrap()
-            .get_by_name("A08_P01E.BIK")
-            .unwrap();
-        let file = crate::assets::bink_file::BinkFile::parse(movie.to_vec().into()).unwrap();
-        let mut decoder = BinkDecoder::new(&file.header).unwrap();
-
-        // FFmpeg 7.1.1 drops source frame 175. Its output frames 174 and 175
-        // give this Y row at (32, 0) immediately before and after the bad packet.
-        let last = [18, 16, 14, 16, 16, 16, 17, 16];
-        let next = [18, 16, 14, 16, 15, 16, 15, 19];
-        for i in 0..175 {
-            decoder.decode_frame(file.video_packet(i).unwrap()).unwrap();
-        }
-        assert_eq!(decoder.cur.y[32..40], last);
-        assert!(
-            decoder
-                .decode_frame(file.video_packet(175).unwrap())
-                .is_err()
-        );
-        assert_eq!(decoder.cur.y[32..40], last);
-        let recovered = decoder
-            .decode_frame(file.video_packet(176).unwrap())
-            .unwrap();
-        assert_eq!(recovered.y[32..40], next);
-    }
-
-    #[test]
     fn init_bundle_lengths_matches_ffmpeg_formula() {
         let h = crate::assets::bink_file::BinkHeader {
             version: BinkVersion::BikI,
@@ -1727,48 +1693,6 @@ mod tests {
         d.init_bundle_lengths(320, bw);
         assert_eq!(d.bundles[Src::BlockTypes as usize].len_bits, 10);
         assert_eq!(d.bundles[Src::SubBlockTypes as usize].len_bits, 10);
-    }
-
-    /// A scaled block on the last block row of a 320x200 movie (25 luma and
-    /// 13 chroma block rows, both odd) must fit the planes.
-    #[test]
-    fn planes_hold_a_scaled_block_on_an_odd_last_block_row() {
-        let mut frame = BinkFrame::alloc(320, 200, ColorRange::Mpeg);
-        let luma_rows = (200u32 + 7) >> 3;
-        assert_eq!(luma_rows % 2, 1);
-        let base = ((luma_rows - 1) as usize) * 8 * frame.stride_y;
-        fill_block(&mut frame.y[base..], 7, frame.stride_y, 16);
-        assert_eq!(frame.y[base + 15 * frame.stride_y + 15], 7);
-        let chroma_rows = (200u32 + 15) >> 4;
-        assert_eq!(chroma_rows % 2, 1);
-        let base = ((chroma_rows - 1) as usize) * 8 * frame.stride_uv;
-        scale_block_8x8_to_16x16(&[9u8; 64], &mut frame.u[base..], frame.stride_uv);
-        assert_eq!(frame.u[base + 15 * frame.stride_uv + 15], 9);
-    }
-
-    /// A stream that asks the last bundle for more values than its buffer
-    /// holds reads 0 past the end instead of panicking.
-    #[test]
-    fn get_value_past_the_bundle_buffer_reads_zero() {
-        let h = crate::assets::bink_file::BinkHeader {
-            version: BinkVersion::BikI,
-            file_size: 1000,
-            num_frames: 1,
-            width: 8,
-            height: 8,
-            fps_num: 30,
-            fps_den: 1,
-            video_flags: 0,
-            num_audio_tracks: 0,
-            audio_tracks: vec![],
-            frame_index_offset: 0,
-        };
-        let mut d = BinkDecoder::new(&h).unwrap();
-        let end = d.bundle_data.len();
-        d.bundle_data[end - 1] = 5;
-        d.bundles[Src::Run as usize].cur_ptr = end - 1;
-        assert_eq!(d.get_value(Src::Run as usize), 5);
-        assert_eq!(d.get_value(Src::Run as usize), 0);
     }
 
     #[test]

@@ -8,7 +8,7 @@
 //! Only the order of GPU work has to stay the same. wgpu applies a
 //! `Queue::write_*` at the next `submit`, ahead of that submission's command
 //! buffers, so a write made for the next frame must not overtake the frame
-//! still on its way (<https://docs.rs/wgpu/30.0.1/wgpu/struct.Queue.html#method.write_buffer>).
+//! still on its way (<https://docs.rs/wgpu/31.0.1/wgpu/struct.Queue.html#method.write_buffer>).
 //! [`HandoffQueue`] makes every use of the GPU context's queue wait for that
 //! frame first, and the context's surface calls do the same.
 //!
@@ -271,17 +271,26 @@ fn run_job(job: Job) {
 }
 
 /// The submission of a frame handed over; asking for it waits for that frame.
+/// A completed hand-off can have no index (WebGPU, or a rejected submission).
 pub(crate) struct FrameSubmission {
-    index: Arc<OnceLock<wgpu::SubmissionIndex>>,
+    index: Arc<OnceLock<Option<wgpu::SubmissionIndex>>>,
     handoff: HandoffWaiter,
 }
 
 impl FrameSubmission {
-    pub(crate) fn new(index: Arc<OnceLock<wgpu::SubmissionIndex>>, handoff: HandoffWaiter) -> Self {
+    pub(crate) fn new(
+        index: Arc<OnceLock<Option<wgpu::SubmissionIndex>>>,
+        handoff: HandoffWaiter,
+    ) -> Self {
         Self { index, handoff }
     }
 
-    pub(crate) fn index(&self) -> wgpu::SubmissionIndex {
+/// The submission this hand-off recorded. Asks for the frame; the wait
+    /// returns once the handed-off `Queue::submit` has finished, without
+    /// waiting for swapchain `present` (Horizon lets the next tick run beside
+    /// the frame's wait for the compositor). A completed hand-off can have no
+    /// index (WebGPU, or a rejected submission).
+    pub(crate) fn index(&self) -> Option<wgpu::SubmissionIndex> {
         self.handoff.wait_submit();
         self.index
             .get()
@@ -295,6 +304,18 @@ mod tests {
     use std::sync::mpsc;
 
     use super::*;
+
+    #[test]
+    fn a_completed_handoff_can_have_no_submission_index() {
+        let handoff = FrameHandoff::new();
+        let index = Arc::new(OnceLock::new());
+        let submitted = Arc::clone(&index);
+        handoff.send(move || {
+            submitted.set(None).unwrap();
+        });
+        let frame = FrameSubmission::new(index, handoff.waiter());
+        assert!(frame.index().is_none());
+    }
 
     #[test]
     fn a_wait_returns_only_after_the_frame_on_its_way() {
@@ -425,13 +446,13 @@ mod tests {
         let frame_queue = queue.clone();
         handoff.send(move || {
             held.recv().unwrap();
-            frame_queue.submit([encoder.finish()]);
+            let _ = frame_queue.submit([encoder.finish()]);
         });
         let writer = {
             let source = source.clone();
             std::thread::spawn(move || {
                 ordered.write_buffer(&source, 0, &[2, 2, 2, 2]);
-                ordered.submit([]);
+                let _ = ordered.submit([]);
             })
         };
         std::thread::sleep(std::time::Duration::from_millis(30));

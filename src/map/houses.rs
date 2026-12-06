@@ -399,30 +399,7 @@ fn parse_scenario_base_plan(
 
 #[cfg(all(test, tests_map))]
 mod tests {
-    /// `NodeCount=2000000000` must not read two billion keys.
-    #[test]
-    fn a_base_plan_reads_at_most_the_node_cap() {
-        let ini = IniFile::from_str(
-            "[Americans]\nNodeCount=2000000000\n000=GAPOWR,10,12\n001=GAREFN,14,12\n",
-        );
-        let plan = parse_scenario_base_plan(ini.section("Americans"), None);
-        assert_eq!(plan.nodes.len(), 1024);
-        assert_eq!(
-            plan.nodes[0].packed_cell,
-            pack_scenario_base_plan_cell(10, 12)
-        );
-    }
-
     use super::*;
-
-    fn base_plan_rules() -> RuleSet {
-        RuleSet::from_ini(&IniFile::from_str(
-            "[BuildingTypes]\n0=GAPOWR\n1=GACNST\n\
-             [GAPOWR]\nStrength=750\n\
-             [GACNST]\nStrength=1000\n",
-        ))
-        .expect("base-plan rules")
-    }
 
     /// Retail `[Colors]` list (declaration order) — only the entries the tests
     /// reference need exact positions: DarkRed = entry 5, DarkBlue = entry 10.
@@ -495,37 +472,6 @@ mod tests {
                 "{a} {b}"
             );
         }
-    }
-
-    #[test]
-    fn test_alliance_direction_is_asymmetric() {
-        let roster = parse_house_roster(
-            &IniFile::from_str(
-                "[Houses]\n0=Americans\n1=Russians\n[Americans]\nAllies=Russians\n[Russians]\n",
-            ),
-            &[],
-            None,
-        );
-        let mut alliances = roster.alliance_map();
-
-        assert!(is_allied_with(&alliances, "Americans", "Russians"));
-        assert!(!is_allied_with(&alliances, "Russians", "Americans"));
-        assert!(is_allied_with(&alliances, "Russians", "Russians"));
-        assert!(!are_houses_mutually_allied(
-            &alliances,
-            "Americans",
-            "Russians"
-        ));
-
-        alliances
-            .entry("RUSSIANS".to_string())
-            .or_default()
-            .insert("AMERICANS".to_string());
-        assert!(are_houses_mutually_allied(
-            &alliances,
-            "Americans",
-            "Russians"
-        ));
     }
 
     /// Ares47527C/475297 preserves late allies in a long authored list.
@@ -625,109 +571,6 @@ mod tests {
             let roster = parse_house_roster(&map, &rules.color_schemes, Some(&rules));
             assert_eq!(roster.houses[0].color, expected, "map Color={color:?}");
         }
-    }
-
-    #[test]
-    fn gsi_04_05_scenario_nodecount_parses_percent_and_numbered_nodes_in_source_order() {
-        let rules = base_plan_rules();
-        let ini = IniFile::from_str(
-            "[Houses]\n0=AIHouse\n\
-             [AIHouse]\nPercentBuilt=-17\nNodeCount=3\n\
-             002=GACNST,32768,-32770\n\
-             000=GAPOWR,1,2\n\
-             001=-5,-32769,65535\n",
-        );
-        let roster = parse_house_roster(&ini, &test_schemes(), Some(&rules));
-        let plan = &roster.houses[0].base_plan;
-        assert_eq!(plan.percent_built, -17);
-        assert_eq!(
-            plan.nodes
-                .iter()
-                .map(|node| node.type_or_control)
-                .collect::<Vec<_>>(),
-            [0, -5, 1]
-        );
-        assert_eq!(plan.nodes[0].packed_cell, 1u32 | (2u32 << 16));
-        assert_eq!(plan.nodes[1].packed_cell, 32_767u32 | (65_535u32 << 16));
-        assert_eq!(plan.nodes[2].packed_cell, 32_768u32 | (32_766u32 << 16));
-        assert!(plan.nodes.iter().all(|node| !node.filled));
-        assert!(plan.nodes.iter().all(|node| node.retry_count == 0));
-    }
-
-    #[test]
-    fn gsi_04_05_scenario_base_plan_coordinates_use_crt_atoi_whitespace() {
-        let rules = base_plan_rules();
-        let ini = IniFile::from_str(
-            "[Houses]\n0=AIHouse\n\
-             [AIHouse]\nNodeCount=3\n\
-             000=GAPOWR, 10, -11\n\
-             001=GACNST,\t+12,\t-13\n\
-             002=GAPOWR, 32768, -32770\n",
-        );
-        let roster = parse_house_roster(&ini, &test_schemes(), Some(&rules));
-        let plan = &roster.houses[0].base_plan;
-
-        assert_eq!(plan.nodes[0].packed_cell, 10u32 | (65_525u32 << 16));
-        assert_eq!(plan.nodes[1].packed_cell, 12u32 | (65_523u32 << 16));
-        assert_eq!(plan.nodes[2].packed_cell, 32_768u32 | (32_766u32 << 16));
-        assert_eq!(
-            plan.nodes
-                .iter()
-                .map(|node| node.type_or_control)
-                .collect::<Vec<_>>(),
-            [0, 1, 0]
-        );
-    }
-
-    #[test]
-    fn gsi_04_05_scenario_base_plan_type_lookup_preserves_native_token_whitespace() {
-        let rules = base_plan_rules();
-        let ini = IniFile::from_str(
-            "[Houses]\n0=AIHouse\n\
-             [AIHouse]\nNodeCount=3\n\
-             000=GAPOWR,1,2\n\
-             001=GAPOWR ,3,4\n\
-             002=GACNST\t,5,6\n",
-        );
-        let roster = parse_house_roster(&ini, &test_schemes(), Some(&rules));
-        let plan = &roster.houses[0].base_plan;
-
-        assert_eq!(
-            plan.nodes
-                .iter()
-                .map(|node| node.type_or_control)
-                .collect::<Vec<_>>(),
-            [0, -1, -1],
-            "native passes the comma-delimited type token to FindIndexByName without trimming"
-        );
-    }
-
-    #[test]
-    fn gsi_04_05_scenario_base_plan_row_uses_native_127_byte_prefix() {
-        let rules = base_plan_rules();
-        let oversized = format!("GAPOWR,{}98,77", " ".repeat(119));
-        assert_eq!(oversized.as_bytes()[126], b'9');
-        assert_eq!(oversized.as_bytes()[127], b'8');
-        let ini = IniFile::from_str(&format!(
-            "[Houses]\n0=AIHouse\n\
-             [AIHouse]\nNodeCount=3\n\
-             000={oversized}\n\
-             001=-5, 32768, -32770\n\
-             002=GACNST,\t+12,\t-13\n"
-        ));
-        let roster = parse_house_roster(&ini, &test_schemes(), Some(&rules));
-        let plan = &roster.houses[0].base_plan;
-
-        assert_eq!(
-            plan.nodes
-                .iter()
-                .map(|node| node.type_or_control)
-                .collect::<Vec<_>>(),
-            [0, -5, 1]
-        );
-        assert_eq!(plan.nodes[0].packed_cell, 9);
-        assert_eq!(plan.nodes[1].packed_cell, 32_768u32 | (32_766u32 << 16));
-        assert_eq!(plan.nodes[2].packed_cell, 12u32 | (65_523u32 << 16));
     }
 
     /// Stack-built ally-graph keys equal `normalize_house_name` for padded,

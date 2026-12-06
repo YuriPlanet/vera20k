@@ -20,6 +20,8 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::command::{
     ABSTRACT_OBJECT_TARGET_KIND, CELL_TARGET_KIND, Command, CommandEnvelope, CommandSender,
     MEGAMISSION_ACTION_OFFSET, MEGAMISSION_DESTINATION_KIND_OFFSET,
@@ -27,10 +29,40 @@ use crate::sim::command::{
     MEGAMISSION_SECONDARY_VALUE_OFFSET, MEGAMISSION_SOURCE_KIND_OFFSET,
     MEGAMISSION_SOURCE_VALUE_OFFSET, MegaMissionRecord,
 };
+use crate::sim::command_queue::DoList;
+use crate::sim::command_queue::LocalCommandStage;
+use crate::sim::command_queue::NativeCommandOccupancy;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::movement::group_destination;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::production::ProductionState;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::jumpjet_cruise::airborne_jumpjet_bound_for;
+use crate::sim::world::network_commands::network_timing_host_house;
+use crate::sim::world::object_entry::mover_can_enter;
+use crate::sim::world::world_commands::command_actor_outside_scope;
+use crate::sim::world::world_commands::decode_native_command_record;
+use crate::sim::world::world_commands::encode_archive_record;
+use crate::sim::world::world_commands::encode_options_record;
+use crate::sim::world::world_commands::house_command_record;
+use crate::sim::world::world_commands::local_grant_source;
+use crate::sim::world::world_commands::resolve_command_grant_source;
+use crate::sim::world::world_commands::superweapon_command_from_record;
+use crate::sim::world::world_orders::control_projection;
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS;
 
 impl Simulation {
@@ -48,28 +80,115 @@ impl Simulation {
     /// Queue_Options647040 checks the current House's result/death flags and
     /// appends OPTIONS. Full admission returns false without opening a menu.
     pub fn queue_options_request(&mut self) -> bool {
-        let Some(owner) = self.control_projection().local_command_house() else {
-            return false;
-        };
-        let Some(house) = self.houses.get(&owner) else {
-            return false;
-        };
-        if house.has_won() || house.has_lost() || house.is_to_die() {
-            return false;
-        }
-        let Some(record) = self.encode_options_record(owner) else {
-            return false;
-        };
-        self.issue_local_command(CommandEnvelope::synchronized(record, self.session.tick()))
+        queue_options_request(
+            &self.substrate.entities,
+            &self.session,
+            &self.houses,
+            &mut self.pending_commands,
+            &mut self.local_commands,
+            &self.dispatch_reserved_slots,
+            &mut self.frame_command_admissions,
+            *self.replaying_recorded_commands,
+        )
     }
+}
 
+/// Queue_Options647040 checks the current House's result/death flags and
+/// appends OPTIONS. Full admission returns false without opening a menu.
+pub fn queue_options_request(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    pending_commands: &mut DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &mut LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    dispatch_reserved_slots: &NativeCommandOccupancy,
+    frame_command_admissions: &mut Vec<CommandEnvelope>,
+    replaying_recorded_commands: bool,
+) -> bool {
+    let Some(owner) = control_projection(session, houses).local_command_house() else {
+        return false;
+    };
+    let Some(house) = houses.get(&owner) else {
+        return false;
+    };
+    if house.has_won() || house.has_lost() || house.is_to_die() {
+        return false;
+    }
+    let Some(record) = encode_options_record(session, houses, owner) else {
+        return false;
+    };
+    issue_local_command(
+        entities,
+        session,
+        houses,
+        pending_commands,
+        local_commands,
+        dispatch_reserved_slots,
+        frame_command_admissions,
+        replaying_recorded_commands,
+        CommandEnvelope::synchronized(record, session.tick()),
+    )
+}
+
+impl Simulation {
     /// Submit a freshly produced local command. Native events share the local
     /// command bound; local selection/Options use their ingress.
     /// The result describes queue admission, not whether input was handled.
     pub fn issue_local_command(&mut self, command: CommandEnvelope) -> bool {
-        self.issue_local_commands([command])
+        issue_local_command(
+            &self.substrate.entities,
+            &self.session,
+            &self.houses,
+            &mut self.pending_commands,
+            &mut self.local_commands,
+            &self.dispatch_reserved_slots,
+            &mut self.frame_command_admissions,
+            *self.replaying_recorded_commands,
+            command,
+        )
     }
+}
 
+/// Submit a freshly produced local command. Native events share the local
+/// command bound; local selection/Options use their ingress.
+/// The result describes queue admission, not whether input was handled.
+pub fn issue_local_command(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    pending_commands: &mut DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &mut LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    dispatch_reserved_slots: &NativeCommandOccupancy,
+    frame_command_admissions: &mut Vec<CommandEnvelope>,
+    replaying_recorded_commands: bool,
+    command: CommandEnvelope,
+) -> bool {
+    issue_local_commands(
+        entities,
+        session,
+        houses,
+        pending_commands,
+        local_commands,
+        dispatch_reserved_slots,
+        frame_command_admissions,
+        replaying_recorded_commands,
+        [command],
+    )
+}
+
+impl Simulation {
     /// An input batch is accepted whole or left for the UI to retry.
     /// The existing local FIFO remains its only owner; it is never spread over
     /// arbitrary execution frames merely to fit a packet or native stage.
@@ -77,300 +196,539 @@ impl Simulation {
         &mut self,
         commands: impl IntoIterator<Item = CommandEnvelope>,
     ) -> bool {
-        if *self.replaying_recorded_commands {
-            return false;
-        }
-        let network = self.session.execution_topology().is_lockstep();
-        let mut prepared = Vec::new();
-        let mut valid = true;
-        for command in commands {
-            valid &= self.prepare_local_command(command, &mut prepared);
-        }
-        let native = prepared
-            .iter()
-            .filter(|(entry, ingress)| {
-                !*ingress
-                    && crate::sim::command_queue::LocalCommandEvent::consumes_native_outlist_slot(
-                        entry,
-                    )
-            })
-            .count();
-        let control = prepared.iter().all(|(entry, ingress)| {
-            *ingress
-                || entry.record().is_some_and(|record| {
-                    matches!(
-                        record.opcode(),
-                        crate::sim::command::TIMING_OPCODE
-                            | crate::sim::command::PROCESS_TIME_OPCODE
-                            | crate::sim::command::EXIT_OPCODE
-                            | crate::sim::command::REMOVE_PLAYER_OPCODE
-                    )
-                })
-        });
-        let limit = if network {
-            let source = self.local_command_source().or_else(|| {
-                prepared
-                    .iter()
-                    .find_map(|(entry, _)| entry.record().map(|record| record.house_id()))
-            });
-            source.map_or(0, |house| self.local_command_slots_for(house, control))
-        } else {
-            self.available_local_command_slots()
-        };
-        if !valid || native > limit {
-            return false;
-        }
-        for (entry, ingress) in prepared {
-            valid &= if ingress {
-                self.admit_queued_command(entry, false, DoListInsertion::Back)
-            } else {
-                self.local_commands.try_push_bounded(
-                    entry,
-                    if network {
-                        crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY
-                    } else {
-                        crate::sim::command_queue::SINGLE_PLAYER_COMMAND_CAPACITY
-                    },
+        issue_local_commands(
+            &self.substrate.entities,
+            &self.session,
+            &self.houses,
+            &mut self.pending_commands,
+            &mut self.local_commands,
+            &self.dispatch_reserved_slots,
+            &mut self.frame_command_admissions,
+            *self.replaying_recorded_commands,
+            commands,
+        )
+    }
+}
+
+/// An input batch is accepted whole or left for the UI to retry.
+/// The existing local FIFO remains its only owner; it is never spread over
+/// arbitrary execution frames merely to fit a packet or native stage.
+pub fn issue_local_commands(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    pending_commands: &mut DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &mut LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    dispatch_reserved_slots: &NativeCommandOccupancy,
+    frame_command_admissions: &mut Vec<CommandEnvelope>,
+    replaying_recorded_commands: bool,
+    commands: impl IntoIterator<Item = CommandEnvelope>,
+) -> bool {
+    if replaying_recorded_commands {
+        return false;
+    }
+    let network = session.execution_topology().is_lockstep();
+    let mut prepared = Vec::new();
+    let mut valid = true;
+    for command in commands {
+        valid &= prepare_local_command(entities, session, houses, command, &mut prepared);
+    }
+    let native = prepared
+        .iter()
+        .filter(|(entry, ingress)| {
+            !*ingress
+                && crate::sim::command_queue::LocalCommandEvent::consumes_native_outlist_slot(entry)
+        })
+        .count();
+    let control = prepared.iter().all(|(entry, ingress)| {
+        *ingress
+            || entry.record().is_some_and(|record| {
+                matches!(
+                    record.opcode(),
+                    crate::sim::command::TIMING_OPCODE
+                        | crate::sim::command::PROCESS_TIME_OPCODE
+                        | crate::sim::command::EXIT_OPCODE
+                        | crate::sim::command::REMOVE_PLAYER_OPCODE
                 )
-            };
-        }
-        valid
+            })
+    });
+    let limit = if network {
+        let source = local_command_source(session, houses, &*local_commands).or_else(|| {
+            prepared
+                .iter()
+                .find_map(|(entry, _)| entry.record().map(|record| record.house_id()))
+        });
+        source.map_or(0, |house| {
+            local_command_slots_for(
+                &*pending_commands,
+                &*local_commands,
+                dispatch_reserved_slots,
+                house,
+                control,
+            )
+        })
+    } else {
+        available_local_command_slots(
+            session,
+            houses,
+            &*pending_commands,
+            &*local_commands,
+            dispatch_reserved_slots,
+        )
+    };
+    if !valid || native > limit {
+        return false;
     }
-
-    fn prepare_local_command(
-        &self,
-        command: CommandEnvelope,
-        prepared: &mut Vec<(QueuedCommand, bool)>,
-    ) -> bool {
-        if self.session.has_custom_control_grants()
-            && let Command::PlanningRecord { record } | Command::SynchronizedRecord { record } =
-                &command.payload
-            && (self.local_grant_source().map(|(source, _)| source) != Some(record.house_id())
-                || super::planning::planning_dispatch_record(record))
-        {
-            return false;
-        }
-        if Self::command_uses_frame_ingress(
-            &command.payload,
-            self.session.execution_topology().is_lockstep(),
-        ) {
-            prepared.push((QueuedCommand::from_envelope(command), true));
-            return true;
-        }
-        if let Command::SetRally {
-            rx,
-            ry,
-            producer_ids,
-        } = &command.payload
-        {
-            let mut valid = true;
-            for &producer in producer_ids {
-                if let Some(record) = self.encode_archive_record(
-                    producer,
-                    crate::sim::command::MegaMissionTarget::Cell {
-                        x: *rx as i16,
-                        y: *ry as i16,
-                    },
-                ) {
-                    prepared.push((
-                        QueuedCommand::from_envelope(CommandEnvelope::synchronized(
-                            record,
-                            command.execute_tick,
-                        )),
-                        false,
-                    ));
-                } else {
-                    valid = false;
-                }
-            }
-            return valid;
-        }
-        if let Command::ArchiveObject {
-            entity_id,
-            target_id,
-        } = &command.payload
-        {
-            let Some(target_id) = i32::try_from(*target_id).ok() else {
-                return false;
-            };
-            let Some(record) = self.encode_archive_record(
-                *entity_id,
-                crate::sim::command::MegaMissionTarget::Object { id: target_id },
-            ) else {
-                return false;
-            };
-            prepared.push((
-                QueuedCommand::from_envelope(CommandEnvelope::synchronized(
-                    record,
-                    command.execute_tick,
-                )),
+    for (entry, ingress) in prepared {
+        valid &= if ingress {
+            admit_queued_command(
+                session,
+                pending_commands,
+                &*local_commands,
+                dispatch_reserved_slots,
+                frame_command_admissions,
+                entry,
                 false,
-            ));
-            return true;
-        }
-        prepared.push((QueuedCommand::from_envelope(command), false));
-        true
+                DoListInsertion::Back,
+            )
+        } else {
+            local_commands.try_push_bounded(
+                entry,
+                if network {
+                    crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY
+                } else {
+                    crate::sim::command_queue::SINGLE_PLAYER_COMMAND_CAPACITY
+                },
+            )
+        };
     }
+    valid
+}
 
+fn prepare_local_command(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    command: CommandEnvelope,
+    prepared: &mut Vec<(QueuedCommand, bool)>,
+) -> bool {
+    if session.has_custom_control_grants()
+        && let Command::PlanningRecord { record } | Command::SynchronizedRecord { record } =
+            &command.payload
+        && (local_grant_source(session, houses).map(|(source, _)| source)
+            != Some(record.house_id())
+            || super::planning::planning_dispatch_record(record))
+    {
+        return false;
+    }
+    if crate::sim::world::Simulation::command_uses_frame_ingress(
+        &command.payload,
+        session.execution_topology().is_lockstep(),
+    ) {
+        prepared.push((QueuedCommand::from_envelope(command), true));
+        return true;
+    }
+    if let Command::SetRally {
+        rx,
+        ry,
+        producer_ids,
+    } = &command.payload
+    {
+        let mut valid = true;
+        for &producer in producer_ids {
+            if let Some(record) = encode_archive_record(
+                entities,
+                session,
+                houses,
+                producer,
+                crate::sim::command::MegaMissionTarget::Cell {
+                    x: *rx as i16,
+                    y: *ry as i16,
+                },
+            ) {
+                prepared.push((
+                    QueuedCommand::from_envelope(CommandEnvelope::synchronized(
+                        record,
+                        command.execute_tick,
+                    )),
+                    false,
+                ));
+            } else {
+                valid = false;
+            }
+        }
+        return valid;
+    }
+    if let Command::ArchiveObject {
+        entity_id,
+        target_id,
+    } = &command.payload
+    {
+        let Some(target_id) = i32::try_from(*target_id).ok() else {
+            return false;
+        };
+        let Some(record) = encode_archive_record(
+            entities,
+            session,
+            houses,
+            *entity_id,
+            crate::sim::command::MegaMissionTarget::Object { id: target_id },
+        ) else {
+            return false;
+        };
+        prepared.push((
+            QueuedCommand::from_envelope(CommandEnvelope::synchronized(
+                record,
+                command.execute_tick,
+            )),
+            false,
+        ));
+        return true;
+    }
+    prepared.push((QueuedCommand::from_envelope(command), false));
+    true
+}
+
+impl Simulation {
     /// Derived input backlog for the normal UI and capture diagnostics.
     pub fn pending_local_command_count(&self) -> usize {
         self.local_commands.native_len()
     }
 
     pub fn available_local_command_slots(&self) -> usize {
-        self.local_command_slots(false)
+        available_local_command_slots(
+            &self.session,
+            &self.houses,
+            &self.pending_commands,
+            &self.local_commands,
+            &self.dispatch_reserved_slots,
+        )
     }
+}
 
-    fn local_command_slots(&self, include_control_reserve: bool) -> usize {
-        if !self.session.execution_topology().is_lockstep() {
-            return crate::sim::command_queue::SINGLE_PLAYER_COMMAND_CAPACITY
-                .saturating_sub(self.local_commands.native_len())
-                .saturating_sub(self.pending_commands.native_len())
-                .saturating_sub(self.dispatch_reserved_slots.total);
-        }
-        let Some(house) = self.local_command_source() else {
-            return 0;
-        };
-        self.local_command_slots_for(house, include_control_reserve)
+pub fn available_local_command_slots(
+    session: &ScenarioSession,
+    houses: &Houses,
+    pending_commands: &DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    dispatch_reserved_slots: &NativeCommandOccupancy,
+) -> usize {
+    local_command_slots(
+        session,
+        houses,
+        pending_commands,
+        local_commands,
+        dispatch_reserved_slots,
+        false,
+    )
+}
+
+fn local_command_slots(
+    session: &ScenarioSession,
+    houses: &Houses,
+    pending_commands: &DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    dispatch_reserved_slots: &NativeCommandOccupancy,
+    include_control_reserve: bool,
+) -> usize {
+    if !session.execution_topology().is_lockstep() {
+        return crate::sim::command_queue::SINGLE_PLAYER_COMMAND_CAPACITY
+            .saturating_sub(local_commands.native_len())
+            .saturating_sub(pending_commands.native_len())
+            .saturating_sub(dispatch_reserved_slots.total);
     }
+    let Some(house) = local_command_source(session, houses, local_commands) else {
+        return 0;
+    };
+    local_command_slots_for(
+        pending_commands,
+        local_commands,
+        dispatch_reserved_slots,
+        house,
+        include_control_reserve,
+    )
+}
 
-    fn local_command_slots_for(&self, house: i8, include_control_reserve: bool) -> usize {
-        let reserved = if include_control_reserve {
-            0
-        } else {
-            crate::sim::command_queue::NETWORK_CONTROL_RESERVE
-        };
-        crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY
-            .saturating_sub(reserved)
-            .saturating_sub(self.local_commands.native_len())
-            .saturating_sub(self.pending_commands.native_house_len(house))
-            .saturating_sub(self.dispatch_reserved_slots.for_house(house))
+fn local_command_slots_for(
+    pending_commands: &DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    dispatch_reserved_slots: &NativeCommandOccupancy,
+    house: i8,
+    include_control_reserve: bool,
+) -> usize {
+    let reserved = if include_control_reserve {
+        0
+    } else {
+        crate::sim::command_queue::NETWORK_CONTROL_RESERVE
+    };
+    crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY
+        .saturating_sub(reserved)
+        .saturating_sub(local_commands.native_len())
+        .saturating_sub(pending_commands.native_house_len(house))
+        .saturating_sub(dispatch_reserved_slots.for_house(house))
+}
+
+/// This process's command sender: its current House's index, or its own
+/// network source while players share Houses.
+pub(super) fn local_command_source(
+    session: &ScenarioSession,
+    houses: &Houses,
+    local_commands: &LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+) -> Option<i8> {
+    if session.has_custom_control_grants() {
+        return local_grant_source(session, houses).map(|(source, _)| source);
     }
-
-    /// This process's command sender: its current House's index, or its own
-    /// network source while players share Houses.
-    pub(super) fn local_command_source(&self) -> Option<i8> {
-        if self.session.has_custom_control_grants() {
-            return self.local_grant_source().map(|(source, _)| source);
-        }
-        self.local_view_command_source().or_else(|| {
-            self.local_commands
-                .iter()
-                .find_map(|entry| entry.record().map(|record| record.house_id()))
-        })
-    }
-
-    pub(super) fn local_admitted_command_source(&self) -> Option<i8> {
-        if self.session.watcher() {
-            return None;
-        }
-        if self.session.shares_houses() {
-            return self.session.local_shared_house_source();
-        }
-        self.local_view_command_source()
-    }
-
-    fn local_view_command_source(&self) -> Option<i8> {
-        let view = self.session.local_view_identity();
-        if let Some(source) = view.shared_house_source {
-            return Some(source);
-        }
-        view.current_house
-            .and_then(|owner| {
-                self.houses
-                    .order()
-                    .iter()
-                    .position(|candidate| *candidate == owner)
-            })
-            .and_then(|index| i8::try_from(index).ok())
-    }
-
-    fn queued_command_entries(&self) -> impl Iterator<Item = &QueuedCommand> + '_ {
-        self.pending_commands
+    local_view_command_source(session, houses).or_else(|| {
+        local_commands
             .iter()
-            .chain(self.local_commands.iter())
-            .filter(|entry| !entry.is_processed())
-    }
+            .find_map(|entry| entry.record().map(|record| record.house_id()))
+    })
+}
 
-    fn queued_commands(&self) -> impl Iterator<Item = CommandEnvelope> + '_ {
-        self.queued_command_entries()
-            .map(|entry| entry.diagnostic_envelope(self))
+pub(super) fn local_admitted_command_source(
+    session: &ScenarioSession,
+    houses: &Houses,
+) -> Option<i8> {
+    if session.watcher() {
+        return None;
     }
-
-    /// Add_Event_To_DoList clears the processed bit only on fresh admission.
-    /// The dispatcher reserves its moved FIFO's slots until retirement.
-    pub(super) fn admit_queued_command(
-        &mut self,
-        mut command: QueuedCommand,
-        record: bool,
-        insertion: DoListInsertion,
-    ) -> bool {
-        command.clear_processed();
-        let receipt = record.then(|| command.replay_envelope());
-        let accepted = self.pending_commands.admit_bounded(
-            command,
-            *self.dispatch_reserved_slots,
-            if self.session.execution_topology().is_lockstep() {
-                crate::sim::command_queue::NETWORK_COMMAND_CAPACITY
-            } else {
-                // Room stays for the queued input, so its transfer is never refused.
-                crate::sim::command_queue::SINGLE_PLAYER_DOLIST_CAPACITY
-                    .saturating_sub(self.local_commands.native_len())
-            },
-            if self.session.execution_topology().is_lockstep() {
-                crate::sim::command_queue::NETWORK_SOURCE_DOLIST_CAPACITY
-            } else {
-                usize::MAX
-            },
-            insertion,
-        );
-        if accepted && let Some(receipt) = receipt {
-            self.frame_command_admissions.push(receipt);
-        }
-        accepted
+    if session.shares_houses() {
+        return session.local_shared_house_source();
     }
+    local_view_command_source(session, houses)
+}
 
+fn local_view_command_source(session: &ScenarioSession, houses: &Houses) -> Option<i8> {
+    let view = session.local_view_identity();
+    if let Some(source) = view.shared_house_source {
+        return Some(source);
+    }
+    view.current_house
+        .and_then(|owner| {
+            houses
+                .order()
+                .iter()
+                .position(|candidate| *candidate == owner)
+        })
+        .and_then(|index| i8::try_from(index).ok())
+}
+
+fn queued_command_entries<'w>(
+    pending_commands: &'w DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &'w LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+) -> impl Iterator<Item = &'w QueuedCommand> + 'w {
+    pending_commands
+        .iter()
+        .chain(local_commands.iter())
+        .filter(|entry| !entry.is_processed())
+}
+
+fn queued_commands<'w>(
+    entities: &'w EntityStore,
+    session: &'w ScenarioSession,
+    houses: &'w Houses,
+    pending_commands: &'w DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &'w LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+) -> impl Iterator<Item = CommandEnvelope> + 'w {
+    queued_command_entries(pending_commands, local_commands)
+        .map(|entry| entry.diagnostic_envelope(entities, session, houses))
+}
+
+/// Add_Event_To_DoList clears the processed bit only on fresh admission.
+/// The dispatcher reserves its moved FIFO's slots until retirement.
+pub(super) fn admit_queued_command(
+    session: &ScenarioSession,
+    pending_commands: &mut DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    dispatch_reserved_slots: &NativeCommandOccupancy,
+    frame_command_admissions: &mut Vec<CommandEnvelope>,
+    mut command: QueuedCommand,
+    record: bool,
+    insertion: DoListInsertion,
+) -> bool {
+    command.clear_processed();
+    let receipt = record.then(|| command.replay_envelope());
+    let accepted = pending_commands.admit_bounded(
+        command,
+        *dispatch_reserved_slots,
+        if session.execution_topology().is_lockstep() {
+            crate::sim::command_queue::NETWORK_COMMAND_CAPACITY
+        } else {
+            // Room stays for the queued input, so its transfer is never refused.
+            crate::sim::command_queue::SINGLE_PLAYER_DOLIST_CAPACITY
+                .saturating_sub(local_commands.native_len())
+        },
+        if session.execution_topology().is_lockstep() {
+            crate::sim::command_queue::NETWORK_SOURCE_DOLIST_CAPACITY
+        } else {
+            usize::MAX
+        },
+        insertion,
+    );
+    if accepted && let Some(receipt) = receipt {
+        frame_command_admissions.push(receipt);
+    }
+    accepted
+}
+
+impl Simulation {
     /// Admit received bytes without decoding their actor, House or frame.
     /// Execute_DoList64C380 owns those checks at its post-Logic boundary.
     pub fn admit_native_command_record(
         &mut self,
         record: crate::sim::command::CommandRecord,
     ) -> bool {
-        self.admit_queued_command(
-            QueuedCommand::Native {
-                record,
-                diagnostic_issue_tick: self.session.tick(),
-            },
-            true,
-            DoListInsertion::Back,
+        admit_native_command_record(
+            &self.session,
+            &mut self.pending_commands,
+            &self.local_commands,
+            &self.dispatch_reserved_slots,
+            &mut self.frame_command_admissions,
+            record,
         )
     }
+}
 
+/// Admit received bytes without decoding their actor, House or frame.
+/// Execute_DoList64C380 owns those checks at its post-Logic boundary.
+pub fn admit_native_command_record(
+    session: &ScenarioSession,
+    pending_commands: &mut DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    dispatch_reserved_slots: &NativeCommandOccupancy,
+    frame_command_admissions: &mut Vec<CommandEnvelope>,
+    record: crate::sim::command::CommandRecord,
+) -> bool {
+    admit_queued_command(
+        session,
+        pending_commands,
+        local_commands,
+        dispatch_reserved_slots,
+        frame_command_admissions,
+        QueuedCommand::Native {
+            record,
+            diagnostic_issue_tick: session.tick(),
+        },
+        true,
+        DoListInsertion::Back,
+    )
+}
+
+impl Simulation {
     /// Offline transfer retains each native frame and all FIFO positions.
     /// Physical network send selection and retiming still belong to transport.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn transfer_local_commands(&mut self) {
-        let count = self.local_commands.len();
-        let entries: Vec<_> = self.local_commands.take_prefix(count).collect();
-        for command in entries {
-            if *self.replaying_recorded_commands {
-                // The recorded accepted stream owns due input. A snapshot
-                // may also retain future input not present in this batch.
-                let future = command.record().map_or_else(
-                    || {
-                        command.semantic().is_some_and(|entry| {
-                            entry.execute_tick > self.session.tick().saturating_add(1)
-                        })
-                    },
-                    |record| record.frame_stamp() > self.session.binary_frame() as i32,
-                );
-                if !future {
-                    continue;
-                }
-            }
-            self.admit_queued_command(command, true, DoListInsertion::Back);
-        }
+        transfer_local_commands(
+            &self.session,
+            &mut self.pending_commands,
+            &mut self.local_commands,
+            &self.dispatch_reserved_slots,
+            &mut self.frame_command_admissions,
+            *self.replaying_recorded_commands,
+        )
     }
+}
 
+/// Offline transfer retains each native frame and all FIFO positions.
+/// Physical network send selection and retiming still belong to transport.
+pub(crate) fn transfer_local_commands(
+    session: &ScenarioSession,
+    pending_commands: &mut DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &mut LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    dispatch_reserved_slots: &NativeCommandOccupancy,
+    frame_command_admissions: &mut Vec<CommandEnvelope>,
+    replaying_recorded_commands: bool,
+) {
+    let count = local_commands.len();
+    let entries: Vec<_> = local_commands.take_prefix(count).collect();
+    for command in entries {
+        if replaying_recorded_commands {
+            // The recorded accepted stream owns due input. A snapshot
+            // may also retain future input not present in this batch.
+            let future = command.record().map_or_else(
+                || {
+                    command
+                        .semantic()
+                        .is_some_and(|entry| entry.execute_tick > session.tick().saturating_add(1))
+                },
+                |record| record.frame_stamp() > session.binary_frame() as i32,
+            );
+            if !future {
+                continue;
+            }
+        }
+        admit_queued_command(
+            session,
+            pending_commands,
+            &*local_commands,
+            dispatch_reserved_slots,
+            frame_command_admissions,
+            command,
+            true,
+            DoListInsertion::Back,
+        );
+    }
+}
+
+impl Simulation {
     /// Queue one already-admitted synchronized/deferred command, or a local
     /// frame-ingress action, for future execution. Fresh local events must use
     /// [`Self::issue_local_command`] so they retain their OutList occupancy.
@@ -379,121 +737,314 @@ impl Simulation {
     /// tick, and insertion position exactly. It does not sort, retime, normalize,
     /// intern, deduplicate, or apply the negotiated input delay.
     pub fn queue_command(&mut self, command: CommandEnvelope) {
-        if *self.replaying_recorded_commands {
-            return;
-        }
-        let record = !Self::command_uses_frame_ingress(
-            &command.payload,
-            self.session.execution_topology().is_lockstep(),
-        );
-        self.admit_queued_command(
-            QueuedCommand::from_envelope(command),
-            record,
-            DoListInsertion::Back,
-        );
+        queue_command(
+            &self.session,
+            &mut self.pending_commands,
+            &self.local_commands,
+            &self.dispatch_reserved_slots,
+            &mut self.frame_command_admissions,
+            *self.replaying_recorded_commands,
+            command,
+        )
     }
+}
 
+/// Queue one already-admitted synchronized/deferred command, or a local
+/// frame-ingress action, for future execution. Fresh local events must use
+/// [`Self::issue_local_command`] so they retain their OutList occupancy.
+///
+/// This is an append-only ingress: it preserves the command owner, execution
+/// tick, and insertion position exactly. It does not sort, retime, normalize,
+/// intern, deduplicate, or apply the negotiated input delay.
+pub fn queue_command(
+    session: &ScenarioSession,
+    pending_commands: &mut DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    dispatch_reserved_slots: &NativeCommandOccupancy,
+    frame_command_admissions: &mut Vec<CommandEnvelope>,
+    replaying_recorded_commands: bool,
+    command: CommandEnvelope,
+) {
+    if replaying_recorded_commands {
+        return;
+    }
+    let record = !crate::sim::world::Simulation::command_uses_frame_ingress(
+        &command.payload,
+        session.execution_topology().is_lockstep(),
+    );
+    admit_queued_command(
+        session,
+        pending_commands,
+        local_commands,
+        dispatch_reserved_slots,
+        frame_command_admissions,
+        QueuedCommand::from_envelope(command),
+        record,
+        DoListInsertion::Back,
+    );
+}
+
+impl Simulation {
     /// Already-ordered arrivals share one admitted FIFO, including commands
     /// whose native codec has not yet been ported.
     pub fn queue_commands(&mut self, commands: impl IntoIterator<Item = CommandEnvelope>) {
-        for command in commands {
-            self.queue_command(command);
-        }
+        queue_commands(
+            &self.session,
+            &mut self.pending_commands,
+            &self.local_commands,
+            &self.dispatch_reserved_slots,
+            &mut self.frame_command_admissions,
+            *self.replaying_recorded_commands,
+            commands,
+        )
     }
+}
 
+/// Already-ordered arrivals share one admitted FIFO, including commands
+/// whose native codec has not yet been ported.
+pub fn queue_commands(
+    session: &ScenarioSession,
+    pending_commands: &mut DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    dispatch_reserved_slots: &NativeCommandOccupancy,
+    frame_command_admissions: &mut Vec<CommandEnvelope>,
+    replaying_recorded_commands: bool,
+    commands: impl IntoIterator<Item = CommandEnvelope>,
+) {
+    for command in commands {
+        queue_command(
+            session,
+            pending_commands,
+            local_commands,
+            dispatch_reserved_slots,
+            frame_command_admissions,
+            replaying_recorded_commands,
+            command,
+        );
+    }
+}
+
+impl Simulation {
     /// Defensive queue snapshot for sealed input diagnostics and tests.
     /// Insertion order, stamps and payloads are copied without admitting,
     /// draining or exposing writable queue state. Ordinary rendering does not
     /// call this diagnostic boundary.
     pub fn pending_command_snapshot(&self) -> Vec<CommandEnvelope> {
-        self.queued_commands().collect()
+        pending_command_snapshot(
+            &self.substrate.entities,
+            &self.session,
+            &self.houses,
+            &self.pending_commands,
+            &self.local_commands,
+        )
     }
+}
 
+/// Defensive queue snapshot for sealed input diagnostics and tests.
+/// Insertion order, stamps and payloads are copied without admitting,
+/// draining or exposing writable queue state. Ordinary rendering does not
+/// call this diagnostic boundary.
+pub fn pending_command_snapshot(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    pending_commands: &DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+) -> Vec<CommandEnvelope> {
+    queued_commands(entities, session, houses, pending_commands, local_commands).collect()
+}
+
+impl Simulation {
     /// Whether provisional local selection still has authoritative queued
     /// work. Derive this from the existing queue; selected-bit equality cannot
     /// distinguish an unconsumed snapshot from later lifecycle deselection.
     pub fn has_pending_selection_commands(&self) -> bool {
-        self.queued_commands()
-            .any(|command| matches!(command.payload, Command::Select { .. }))
+        has_pending_selection_commands(
+            &self.substrate.entities,
+            &self.session,
+            &self.houses,
+            &self.pending_commands,
+            &self.local_commands,
+        )
     }
+}
 
-    // Rules-indexed records stay raw in the queues. Resolve their command
-    // view through the same owner as execution before projecting paid input.
-    fn queued_commands_with_rules<'a>(
-        &'a self,
-        rules: &'a RuleSet,
-    ) -> impl Iterator<Item = CommandEnvelope> + 'a {
-        self.queued_commands().map(move |mut command| {
+/// Whether provisional local selection still has authoritative queued
+/// work. Derive this from the existing queue; selected-bit equality cannot
+/// distinguish an unconsumed snapshot from later lifecycle deselection.
+pub fn has_pending_selection_commands(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    pending_commands: &DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+) -> bool {
+    queued_commands(entities, session, houses, pending_commands, local_commands)
+        .any(|command| matches!(command.payload, Command::Select { .. }))
+}
+
+// Rules-indexed records stay raw in the queues. Resolve their command
+// view through the same owner as execution before projecting paid input.
+fn queued_commands_with_rules<'a>(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    entities: &'a EntityStore,
+    interner: &'a StringInterner,
+    session: &'a ScenarioSession,
+    houses: &'a Houses,
+    terrain: Option<&'a ResolvedTerrainGrid>,
+    pending_commands: &'a DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &'a LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    rules: &'a RuleSet,
+) -> impl Iterator<Item = CommandEnvelope> + 'a {
+    queued_commands(entities, session, houses, pending_commands, local_commands).map(
+        move |mut command| {
             if let Command::SynchronizedRecord { record } = &command.payload
-                && let Some((owner, payload)) = self.superweapon_command_from_record(record, rules)
+                && let Some((owner, payload)) = superweapon_command_from_record(
+                    playfield_bounds,
+                    playfield_size_height,
+                    interner,
+                    session,
+                    houses,
+                    terrain,
+                    record,
+                    rules,
+                )
             {
                 command.owner = owner;
                 command.payload = payload;
             }
             command
-        })
-    }
+        },
+    )
+}
 
+impl Simulation {
     /// Read-only keyboard-slot projection of each object's control group
     /// (Techno+214, or a network game's local slot) and the accepted local
     /// assignment queue. It preserves immediate assign/recall input before the
     /// next ingress without retaining a second membership list.
     /// Native731060 stores parameter-1; digit0 registers parameter10.
     pub fn projected_control_groups(&self) -> [Vec<u64>; 10] {
-        self.project_control_groups(
-            self.substrate
-                .entities
-                .iter_sorted()
-                .map(|(_, entity)| entity),
+        projected_control_groups(
+            &self.substrate.entities,
+            &self.session,
+            &self.houses,
+            &self.pending_commands,
+            &self.local_commands,
         )
     }
+}
 
-    /// [`Self::projected_control_groups`] of the stored objects among `ids`
-    /// alone, for a reader that only ever asks about those: each object's
-    /// group follows from its own state and the queue, not from the others.
-    pub fn projected_control_groups_of(
-        &self,
-        ids: impl IntoIterator<Item = u64>,
-    ) -> [Vec<u64>; 10] {
-        self.project_control_groups(
-            ids.into_iter()
-                .filter_map(|id| self.substrate.entities.get(id)),
-        )
-    }
+/// Read-only keyboard-slot projection of each object's control group
+/// (Techno+214, or a network game's local slot) and the accepted local
+/// assignment queue. It preserves immediate assign/recall input before the
+/// next ingress without retaining a second membership list.
+/// Native731060 stores parameter-1; digit0 registers parameter10.
+pub fn projected_control_groups(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    pending_commands: &DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+) -> [Vec<u64>; 10] {
+    project_control_groups(
+        entities,
+        session,
+        houses,
+        pending_commands,
+        local_commands,
+        entities.iter_sorted().map(|(_, entity)| entity),
+    )
+}
 
-    fn project_control_groups<'a>(
-        &'a self,
-        entities: impl Iterator<Item = &'a crate::sim::game_entity::GameEntity>,
-    ) -> [Vec<u64>; 10] {
-        // The queued assignments, in queue order; usually none. Each object's
-        // group follows from its own stored group and these alone.
-        let assignments: Vec<(i32, std::collections::HashSet<u64>)> = self
-            .queued_commands()
-            .filter_map(|command| match command.payload {
-                Command::AssignControlGroup { group, entity_ids } => {
-                    Some((group, entity_ids.into_iter().collect()))
-                }
-                _ => None,
-            })
-            .collect();
-        let control = (!assignments.is_empty()).then(|| self.control_projection());
-        let mut slots = std::array::from_fn(|_| Vec::new());
-        for entity in entities {
-            let current = entity.control_group();
-            let group = control.as_ref().map_or(current, |control| {
-                assignments
-                    .iter()
-                    .fold(current, |current, (group, selected)| {
-                        Self::assigned_control_group(control, entity, current, *group, selected)
-                    })
-            });
-            if (0..10).contains(&group) {
-                slots[((group + 1) % 10) as usize].push(entity.stable_id());
-            }
+fn project_control_groups<'a>(
+    entity_store: &'a EntityStore,
+    session: &'a ScenarioSession,
+    houses: &'a Houses,
+    pending_commands: &'a DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &'a LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    entities: impl Iterator<Item = &'a crate::sim::game_entity::GameEntity>,
+) -> [Vec<u64>; 10] {
+    // The queued assignments, in queue order; usually none. Each object's
+    // group follows from its own stored group and these alone.
+    let assignments: Vec<(i32, std::collections::HashSet<u64>)> = queued_commands(
+        entity_store,
+        session,
+        houses,
+        pending_commands,
+        local_commands,
+    )
+    .filter_map(|command| match command.payload {
+        Command::AssignControlGroup { group, entity_ids } => {
+            Some((group, entity_ids.into_iter().collect()))
         }
-        slots
+        _ => None,
+    })
+    .collect();
+    let control = (!assignments.is_empty()).then(|| control_projection(session, houses));
+    let mut slots = std::array::from_fn(|_| Vec::new());
+    for entity in entities {
+        let current = entity.control_group();
+        let group = control.as_ref().map_or(current, |control| {
+            assignments
+                .iter()
+                .fold(current, |current, (group, selected)| {
+                    crate::sim::world::Simulation::assigned_control_group(
+                        control, entity, current, *group, selected,
+                    )
+                })
+        });
+        if (0..10).contains(&group) {
+            slots[((group + 1) % 10) as usize].push(entity.stable_id());
+        }
     }
+    slots
+}
 
+impl Simulation {
     /// Read-only input projection; accepted commands remain the sole authority.
     pub fn pending_paid_super_weapon_sequence(
         &self,
@@ -501,18 +1052,68 @@ impl Simulation {
         source: InternedId,
         rules: &RuleSet,
     ) -> Option<u64> {
-        self.queued_commands_with_rules(rules)
-            .filter_map(|command| match &command.payload {
-                Command::BeginPaidSuperWeapon { selection, .. }
-                    if command.owner == owner && selection.source == source =>
-                {
-                    Some(selection.sequence)
-                }
-                _ => None,
-            })
-            .max()
+        pending_paid_super_weapon_sequence(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &self.pending_commands,
+            &self.local_commands,
+            owner,
+            source,
+            rules,
+        )
     }
+}
 
+/// Read-only input projection; accepted commands remain the sole authority.
+pub fn pending_paid_super_weapon_sequence(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    pending_commands: &DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    owner: InternedId,
+    source: InternedId,
+    rules: &RuleSet,
+) -> Option<u64> {
+    queued_commands_with_rules(
+        playfield_bounds,
+        playfield_size_height,
+        entities,
+        interner,
+        session,
+        houses,
+        terrain,
+        pending_commands,
+        local_commands,
+        rules,
+    )
+    .filter_map(|command| match &command.payload {
+        Command::BeginPaidSuperWeapon { selection, .. }
+            if command.owner == owner && selection.source == source =>
+        {
+            Some(selection.sequence)
+        }
+        _ => None,
+    })
+    .max()
+}
+
+impl Simulation {
     /// Provisional input projection of the existing queue, not a second
     /// lifecycle. In particular, cancel-before-source-exec and save-before-exec
     /// need no unsaved client nonce/latch. Admission is still execution-owned.
@@ -521,72 +1122,150 @@ impl Simulation {
         owner: InternedId,
         rules: &RuleSet,
     ) -> Option<(crate::sim::superweapon::PaidSuperWeaponSelection, bool)> {
-        let mut selected = self
-            .paid_super_weapon_selection(owner)
-            .map(|ticket| (ticket, false));
-        for command in self
-            .queued_commands_with_rules(rules)
-            .filter(|command| command.owner == owner)
-        {
-            match command.payload {
-                Command::BeginPaidSuperWeapon { selection, .. } => {
-                    selected = Some((selection, true))
-                }
-                Command::CancelPaidSuperWeapon { selection }
-                | Command::CompletePaidSuperWeapon { selection, .. }
-                    if selected.is_some_and(|(ticket, _)| ticket == selection) =>
-                {
-                    selected = None
-                }
-                _ => {}
-            }
-        }
-        selected
+        projected_paid_super_weapon_selection(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &self.super_weapons,
+            &self.pending_commands,
+            &self.local_commands,
+            owner,
+            rules,
+        )
     }
+}
 
+/// Provisional input projection of the existing queue, not a second
+/// lifecycle. In particular, cancel-before-source-exec and save-before-exec
+/// need no unsaved client nonce/latch. Admission is still execution-owned.
+pub fn projected_paid_super_weapon_selection(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    pending_commands: &DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    owner: InternedId,
+    rules: &RuleSet,
+) -> Option<(crate::sim::superweapon::PaidSuperWeaponSelection, bool)> {
+    let mut selected = super_weapons
+        .paid_selection(owner)
+        .map(|ticket| (ticket, false));
+    for command in queued_commands_with_rules(
+        playfield_bounds,
+        playfield_size_height,
+        entities,
+        interner,
+        session,
+        houses,
+        terrain,
+        pending_commands,
+        local_commands,
+        rules,
+    )
+    .filter(|command| command.owner == owner)
+    {
+        match command.payload {
+            Command::BeginPaidSuperWeapon { selection, .. } => selected = Some((selection, true)),
+            Command::CancelPaidSuperWeapon { selection }
+            | Command::CompletePaidSuperWeapon { selection, .. }
+                if selected.is_some_and(|(ticket, _)| ticket == selection) =>
+            {
+                selected = None
+            }
+            _ => {}
+        }
+    }
+    selected
+}
+
+impl Simulation {
     /// Speed after the next ordinary frame's local Options ingress and then
     /// its admitted live-speed events, in canonical house/insertion order.
     ///
     /// This read-only projection lets fresh-map and snapshot replacement sync
     /// client UI without consuming or applying a pending authoritative command.
     pub fn projected_in_game_options_speed(&self) -> Option<u8> {
-        let mut projected = u8::try_from(self.session.game_options().game_speed)
-            .ok()
-            .filter(|speed| crate::sim::game_options::is_selectable_game_speed(*speed));
-        let execute_tick = self.session.tick().saturating_add(1);
-        let queued: Vec<_> = self
-            .queued_command_entries()
-            .filter_map(|entry| entry.projected_envelope(self))
-            .collect();
-        let house_order = self.due_command_house_order(queued.iter(), execute_tick);
-        // Match execution phases: all local Options ingress first, then all
-        // eligible EventClass tails. Interleaving them by House can predict
-        // a different speed from the one the frame actually commits.
-        for at_tail in [false, true] {
-            for &owner in &house_order {
-                let Some(house) = self.houses.get(&owner) else {
-                    continue;
+        projected_in_game_options_speed(
+            &self.substrate.entities,
+            &self.session,
+            &self.houses,
+            &self.pending_commands,
+            &self.local_commands,
+        )
+    }
+}
+
+/// Speed after the next ordinary frame's local Options ingress and then
+/// its admitted live-speed events, in canonical house/insertion order.
+///
+/// This read-only projection lets fresh-map and snapshot replacement sync
+/// client UI without consuming or applying a pending authoritative command.
+pub fn projected_in_game_options_speed(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    pending_commands: &DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+) -> Option<u8> {
+    let mut projected = u8::try_from(session.game_options().game_speed)
+        .ok()
+        .filter(|speed| crate::sim::game_options::is_selectable_game_speed(*speed));
+    let execute_tick = session.tick().saturating_add(1);
+    let queued: Vec<_> = queued_command_entries(pending_commands, local_commands)
+        .filter_map(|entry| entry.projected_envelope(entities, session, houses))
+        .collect();
+    let house_order = due_command_house_order(session, houses, queued.iter(), execute_tick);
+    // Match execution phases: all local Options ingress first, then all
+    // eligible EventClass tails. Interleaving them by House can predict
+    // a different speed from the one the frame actually commits.
+    for at_tail in [false, true] {
+        for &owner in &house_order {
+            let Some(house) = houses.get(&owner) else {
+                continue;
+            };
+            if at_tail && !house.event_dispatch_eligible() {
+                continue;
+            }
+            for command in queued
+                .iter()
+                .filter(|command| command.execute_tick <= execute_tick && command.owner == owner)
+            {
+                let speed = match (at_tail, &command.payload) {
+                    (false, Command::SetGameSpeed { speed })
+                    | (true, Command::LiveGameSpeed { speed }) => speed,
+                    _ => continue,
                 };
-                if at_tail && !house.event_dispatch_eligible() {
-                    continue;
-                }
-                for command in queued.iter().filter(|command| {
-                    command.execute_tick <= execute_tick && command.owner == owner
-                }) {
-                    let speed = match (at_tail, &command.payload) {
-                        (false, Command::SetGameSpeed { speed })
-                        | (true, Command::LiveGameSpeed { speed }) => speed,
-                        _ => continue,
-                    };
-                    if crate::sim::game_options::is_selectable_game_speed(*speed) {
-                        projected = Some(*speed);
-                    }
+                if crate::sim::game_options::is_selectable_game_speed(*speed) {
+                    projected = Some(*speed);
                 }
             }
         }
-        projected
     }
+    projected
+}
 
+impl Simulation {
     /// Whether an executed EXIT command's terminal edge waits to be taken.
     pub fn executed_exit_owner_pending(&self) -> bool {
         self.executed_exit_owner.is_some()
@@ -600,57 +1279,128 @@ impl Simulation {
     /// Whether [`Self::take_departed_senders`] would hand any over, read
     /// without taking the world for writing.
     pub fn has_departed_senders(&self) -> bool {
-        !self.departed_senders.is_empty()
+        has_departed_senders(&self.departed_senders)
     }
+}
 
+/// Whether [`Self::take_departed_senders`] would hand any over, read
+/// without taking the world for writing.
+pub fn has_departed_senders(departed_senders: &Vec<i8>) -> bool {
+    !departed_senders.is_empty()
+}
+
+impl Simulation {
     /// Drain the remote EXIT senders the executor recorded.
     pub fn take_departed_senders(&mut self) -> Vec<i8> {
-        std::mem::take(&mut *self.departed_senders)
+        take_departed_senders(&mut self.departed_senders)
     }
+}
 
+/// Drain the remote EXIT senders the executor recorded.
+pub fn take_departed_senders(departed_senders: &mut Vec<i8>) -> Vec<i8> {
+    std::mem::take(&mut *departed_senders)
+}
+
+impl Simulation {
     /// Only local frame-ingress actions leave the FIFO before Logic. Native
     /// and semantic tail events stay in place until the canonical DoList scan.
     pub fn take_due_commands(&mut self) -> Vec<CommandEnvelope> {
-        let execute_tick = self.session.tick().saturating_add(1);
-        let is_network = self.session.execution_topology().is_lockstep();
-        self.pending_commands
-            .take_where(|entry| {
-                entry.semantic().is_some_and(|command| {
-                    Self::command_uses_frame_ingress(&command.payload, is_network)
-                        && command.execute_tick <= execute_tick
-                })
-            })
-            .into_iter()
-            .filter_map(|entry| match entry {
-                QueuedCommand::Semantic { envelope, .. } => Some(envelope),
-                _ => None,
-            })
-            .collect()
+        take_due_commands(&self.session, &mut self.pending_commands)
     }
+}
 
+/// Only local frame-ingress actions leave the FIFO before Logic. Native
+/// and semantic tail events stay in place until the canonical DoList scan.
+pub fn take_due_commands(
+    session: &ScenarioSession,
+    pending_commands: &mut DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+) -> Vec<CommandEnvelope> {
+    let execute_tick = session.tick().saturating_add(1);
+    let is_network = session.execution_topology().is_lockstep();
+    pending_commands
+        .take_where(|entry| {
+            entry.semantic().is_some_and(|command| {
+                crate::sim::world::Simulation::command_uses_frame_ingress(
+                    &command.payload,
+                    is_network,
+                ) && command.execute_tick <= execute_tick
+            })
+        })
+        .into_iter()
+        .filter_map(|entry| match entry {
+            QueuedCommand::Semantic { envelope, .. } => Some(envelope),
+            _ => None,
+        })
+        .collect()
+}
+
+impl Simulation {
     /// Component fixtures can drain a transferred batch instead of running
     /// unrelated world AI. Production never uses this early extraction.
     #[cfg(any(test, feature = "test-support"))]
     pub fn take_frame_commands_for_test(&mut self) -> Vec<CommandEnvelope> {
-        self.transfer_local_commands();
-        let native_frame = self.session.binary_frame() as i32;
-        let tick = self.session.tick().saturating_add(1);
-        let entries = self.pending_commands.take_where(|entry| {
-            entry.record().map_or_else(
-                || {
-                    entry
-                        .semantic()
-                        .is_some_and(|command| command.execute_tick <= tick)
-                },
-                |record| record.frame_stamp() <= native_frame,
-            )
-        });
-        entries
-            .into_iter()
-            .map(|entry| entry.diagnostic_envelope(self))
-            .collect()
+        take_frame_commands_for_test(
+            &self.substrate.entities,
+            &self.session,
+            &self.houses,
+            &mut self.pending_commands,
+            &mut self.local_commands,
+            &self.dispatch_reserved_slots,
+            &mut self.frame_command_admissions,
+            *self.replaying_recorded_commands,
+        )
     }
+}
 
+/// Component fixtures can drain a transferred batch instead of running
+/// unrelated world AI. Production never uses this early extraction.
+#[cfg(any(test, feature = "test-support"))]
+pub fn take_frame_commands_for_test(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    pending_commands: &mut DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &mut LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    dispatch_reserved_slots: &NativeCommandOccupancy,
+    frame_command_admissions: &mut Vec<CommandEnvelope>,
+    replaying_recorded_commands: bool,
+) -> Vec<CommandEnvelope> {
+    transfer_local_commands(
+        session,
+        pending_commands,
+        local_commands,
+        dispatch_reserved_slots,
+        frame_command_admissions,
+        replaying_recorded_commands,
+    );
+    let native_frame = session.binary_frame() as i32;
+    let tick = session.tick().saturating_add(1);
+    let entries = pending_commands.take_where(|entry| {
+        entry.record().map_or_else(
+            || {
+                entry
+                    .semantic()
+                    .is_some_and(|command| command.execute_tick <= tick)
+            },
+            |record| record.frame_stamp() <= native_frame,
+        )
+    });
+    entries
+        .into_iter()
+        .map(|entry| entry.diagnostic_envelope(entities, session, houses))
+        .collect()
+}
+
+impl Simulation {
     /// Native replay/input imports join the same FIFO at the frame boundary.
     /// Only local frame-ingress actions have already executed before Logic.
     pub(super) fn admit_frame_commands(
@@ -667,7 +1417,12 @@ impl Simulation {
             ) {
                 self.frame_command_admissions.push(command.clone());
             } else {
-                self.admit_queued_command(
+                admit_queued_command(
+                    &self.session,
+                    &mut self.pending_commands,
+                    &self.local_commands,
+                    &self.dispatch_reserved_slots,
+                    &mut self.frame_command_admissions,
                     QueuedCommand::from_envelope(command.clone()),
                     true,
                     DoListInsertion::Back,
@@ -676,21 +1431,57 @@ impl Simulation {
         }
         Vec::new()
     }
+}
 
-    /// House-generated events use the same local/deferred owners. Playback
-    /// supplies these admissions, so their regenerated writes are suppressed.
-    /// Shared PlanMgr events regenerate in their own publication owner.
-    pub(super) fn issue_generated_frame_commands(&mut self, generated: Vec<CommandEnvelope>) {
-        let execute_tick = self.session.tick().saturating_add(1);
-        for command in generated {
-            if command.execute_tick <= execute_tick {
-                let _ = self.issue_local_command(command);
-            } else {
-                self.queue_command(command);
-            }
+/// House-generated events use the same local/deferred owners. Playback
+/// supplies these admissions, so their regenerated writes are suppressed.
+/// Shared PlanMgr events regenerate in their own publication owner.
+pub(super) fn issue_generated_frame_commands(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    pending_commands: &mut DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &mut LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    dispatch_reserved_slots: &NativeCommandOccupancy,
+    frame_command_admissions: &mut Vec<CommandEnvelope>,
+    replaying_recorded_commands: bool,
+    generated: Vec<CommandEnvelope>,
+) {
+    let execute_tick = session.tick().saturating_add(1);
+    for command in generated {
+        if command.execute_tick <= execute_tick {
+            let _ = issue_local_command(
+                entities,
+                session,
+                houses,
+                pending_commands,
+                local_commands,
+                dispatch_reserved_slots,
+                frame_command_admissions,
+                replaying_recorded_commands,
+                command,
+            );
+        } else {
+            queue_command(
+                session,
+                pending_commands,
+                &*local_commands,
+                dispatch_reserved_slots,
+                frame_command_admissions,
+                replaying_recorded_commands,
+                command,
+            );
         }
     }
+}
 
+impl Simulation {
     pub(crate) fn take_due_replay_commands(
         &mut self,
         commands: impl IntoIterator<Item = CommandEnvelope>,
@@ -742,7 +1533,15 @@ impl Simulation {
         // PLACE resolves the completed Factory head before dispatch and may
         // release it during settlement. Capture only this derived refresh
         // fact now; the production owner remains the placement authority.
-        let placed_building_owner = self.successful_non_wall_placement_owner(cmd, true, rules);
+        let placed_building_owner = successful_non_wall_placement_owner(
+            &self.interner,
+            &self.production,
+            &self.session,
+            &self.houses,
+            cmd,
+            true,
+            rules,
+        );
         let outcome = self.apply_command_with_overlays(
             sender,
             cmd.owner,
@@ -761,7 +1560,7 @@ impl Simulation {
             || applied && matches!(cmd.payload, Command::PlaceProducedMobile { .. })
             || applied
                 && matches!(&cmd.payload, Command::SynchronizedRecord { record }
-                if self.house_command_record(record).is_some_and(|(_, record)|
+                if house_command_record(&self.session, &self.houses, record).is_some_and(|(_, record)|
                     crate::sim::command::PlaceRecord::decode(&record).is_some()))
             || applied
                 && matches!(
@@ -779,45 +1578,50 @@ impl Simulation {
         self.raise_module_command_outcome(rules, frame_effects, cmd, outcome);
         (applied, spawned_entity)
     }
+}
 
-    pub(super) fn successful_non_wall_placement_owner(
-        &self,
-        command: &CommandEnvelope,
-        applied: bool,
-        rules: &RuleSet,
-    ) -> Option<InternedId> {
-        if let Command::SynchronizedRecord { record } = &command.payload {
-            let (owner, record) = self.house_command_record(record)?;
-            let event = crate::sim::command::PlaceRecord::decode(&record)?;
-            let category = crate::sim::production::ProductionSelection {
-                rtti: event.rtti,
-                type_index: event.type_index,
-                naval: event.naval != 0,
-            }
-            .category(rules)?;
-            let held = self
-                .production
-                .factories()
-                .view(owner, category)?
-                .complete_object()?;
-            return (applied
-                && self.object_type(held.type_id, rules).is_some_and(|object| {
+pub(super) fn successful_non_wall_placement_owner(
+    interner: &StringInterner,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    houses: &Houses,
+    command: &CommandEnvelope,
+    applied: bool,
+    rules: &RuleSet,
+) -> Option<InternedId> {
+    if let Command::SynchronizedRecord { record } = &command.payload {
+        let (owner, record) = house_command_record(session, houses, record)?;
+        let event = crate::sim::command::PlaceRecord::decode(&record)?;
+        let category = crate::sim::production::ProductionSelection {
+            rtti: event.rtti,
+            type_index: event.type_index,
+            naval: event.naval != 0,
+        }
+        .category(rules)?;
+        let held = production
+            .factories()
+            .view(owner, category)?
+            .complete_object()?;
+        return (applied
+            && interner
+                .object_type(held.type_id, rules)
+                .is_some_and(|object| {
                     object.category == crate::rules::object_type::ObjectCategory::Building
                         && !object.wall
                 }))
-            .then_some(owner);
-        }
-        let Command::PlaceReadyBuilding { type_id, .. } = command.payload else {
-            return None;
-        };
-        (applied
-            && self
-                .interner
-                .object_type(type_id, rules)
-                .is_some_and(|object| !object.wall))
-        .then_some(command.owner)
+        .then_some(owner);
     }
+    let Command::PlaceReadyBuilding { type_id, .. } = command.payload else {
+        return None;
+    };
+    (applied
+        && interner
+            .object_type(type_id, rules)
+            .is_some_and(|object| !object.wall))
+    .then_some(command.owner)
+}
 
+impl Simulation {
     /// The run key of `0x0064CDA0`'s caller: action, target and destination
     /// tokens (`0x0064CB0A..0x0064CB60`). `0x0064CDA0` returns at once unless
     /// the destination token is a Cell (`0x0064CDCA..0x0064CDDC`), so a Move
@@ -918,357 +1722,485 @@ impl Simulation {
             _ => None,
         }
     }
+}
 
-    /// What `0x0064CDA0` reads once for each member it probes, before the
-    /// candidates: the target's height (`0x0064D2AA..0x0064D2DF`), and the
-    /// target's zone for the member type's MovementZone (`+0x5B4`, GetZoneID
-    /// `0x0056D230` with bridge resolution on, `0x0064D407..0x0064D42C`).
-    fn group_member_target(
-        &self,
-        rules: &RuleSet,
-        terrain: &ResolvedTerrainGrid,
-        zones: &ZoneGrid,
-        clicked_target: (i16, i16),
-        entity_id: u64,
-    ) -> GroupMemberTarget {
-        let entity = self
-            .substrate
-            .entities
-            .get(entity_id)
-            .expect("a group member stays live while its run is staged");
-        let movement_zone = self
-            .interner
-            .object_type(entity.type_ref(), rules)
-            .map_or_else(Default::default, |object| object.movement_zone);
-        let cells = NativeCellQuery::canonical(terrain);
-        GroupMemberTarget {
-            entity_id,
-            movement_zone,
-            height: spread_height(terrain, cells.lookup(clicked_target)),
-            zone: zones.get_zone_id_native(
-                terrain,
-                (clicked_target.0 as u16, clicked_target.1 as u16),
-                movement_zone,
-                true,
-            ),
-        }
-    }
-
-    /// One candidate's gates for one member, as `0x0064CDA0` reads them:
-    /// - the candidate's cell (`0x0064D4D6`) and `IsCellInPlayfield(candidate,
-    ///   1)` (`0x0064D4E9`);
-    /// - its zone (`0x0056D230` with the cell's own bridge flag, `0x0064D51B`),
-    ///   compared with the target's as the native DWORD (`0x0064D537`);
-    /// - the member's own `Can_Enter_Cell` (`vt+0x1AC` at `0x0064D52F`) with
-    ///   no direction, the target's height and no source cell;
-    /// - the height band ([`within_spread_band`], `0x0064D53D..0x0064D592`).
-    ///
-    /// A `None` zone is an inactive-deck walk that native never finishes; it
-    /// compares equal only to another `None`. A member whose `Can_Enter_Cell`
-    /// VERA cannot read (a retired receiver, a missing type or overlay registry)
-    /// refuses the candidate with 7 and a warning; native has no such outcome.
-    fn group_destination_candidate_facts(
-        &self,
-        rules: &RuleSet,
-        terrain: &ResolvedTerrainGrid,
-        zones: &ZoneGrid,
-        target: &GroupMemberTarget,
-        candidate: (i16, i16),
-    ) -> group_destination::CandidateFacts {
-        let cells = NativeCellQuery::canonical(terrain);
-        let cell = cells.lookup(candidate);
-        if !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
-            (i32::from(candidate.0), i32::from(candidate.1)),
-            *self.playfield_bounds,
-            Some(terrain),
-        ) {
-            return group_destination::CandidateFacts::outside_playfield();
-        }
-        let id = target.entity_id;
-        let bridge = terrain.native_cell_flags(cell) & BRIDGE_FLAG_STRUCTURAL != 0;
-        let zone = zones.get_zone_id_native(
+/// What `0x0064CDA0` reads once for each member it probes, before the
+/// candidates: the target's height (`0x0064D2AA..0x0064D2DF`), and the
+/// target's zone for the member type's MovementZone (`+0x5B4`, GetZoneID
+/// `0x0056D230` with bridge resolution on, `0x0064D407..0x0064D42C`).
+fn group_member_target(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    terrain: &ResolvedTerrainGrid,
+    zones: &ZoneGrid,
+    clicked_target: (i16, i16),
+    entity_id: u64,
+) -> GroupMemberTarget {
+    let entity = entities
+        .get(entity_id)
+        .expect("a group member stays live while its run is staged");
+    let movement_zone = interner
+        .object_type(entity.type_ref(), rules)
+        .map_or_else(Default::default, |object| object.movement_zone);
+    let cells = NativeCellQuery::canonical(terrain);
+    GroupMemberTarget {
+        entity_id,
+        movement_zone,
+        height: spread_height(terrain, cells.lookup(clicked_target)),
+        zone: zones.get_zone_id_native(
             terrain,
-            (candidate.0 as u16, candidate.1 as u16),
-            target.movement_zone,
-            bridge,
-        );
-        let args = InfantryEntryArgs {
-            direction: -1,
-            height: target.height,
-            previous_cell: None,
-        };
-        let can_enter_code = self
-            .mover_can_enter(
-                id,
-                candidate,
-                args,
-                crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
-                rules,
-            )
-            .unwrap_or_else(|error| {
-                log::warn!("group destination entry for {id}: {error}");
-                7
-            });
-        group_destination::CandidateFacts {
-            in_playfield: true,
-            same_zone: zone == target.zone,
-            height_band_ok: within_spread_band(target.height, spread_height(terrain, cell)),
-            can_enter_code,
-        }
+            (clicked_target.0 as u16, clicked_target.1 as u16),
+            movement_zone,
+            true,
+        ),
     }
+}
 
-    /// Adjust consecutive same-target movement runs after their house's
-    /// non-megamission scan, immediately before staged command execution.
-    /// The group spread `0x0064CDA0` per run (`0x0064CB0A..0x0064CB60`): each Foot
-    /// member's coordinates (Location) and source cell.
-    ///
-    /// VERA-only: in a LAN or WOL game a member outside the sender's scope is
-    /// left out, and a run left with fewer than two orders keeps its clicked
-    /// cells, as if `sender` had not ordered that member. Retail's member loop
-    /// (`0x0064CE59..0x0064CEDF`) tests only Foot and tube (`+0x684`), never
-    /// the owner, and `Execute_DoList` spreads every run of two or more
-    /// (`0x0064CBA4..0x0064CBDB`). Fixtures that skip the rule pass `None`.
-    pub(super) fn adjust_staged_megamission_destinations(
-        &self,
-        commands: &mut [impl FormationCommand],
-        rules: &RuleSet,
-        sender: Option<CommandDispatchHouse>,
+/// One candidate's gates for one member, as `0x0064CDA0` reads them:
+/// - the candidate's cell (`0x0064D4D6`) and `IsCellInPlayfield(candidate,
+///   1)` (`0x0064D4E9`);
+/// - its zone (`0x0056D230` with the cell's own bridge flag, `0x0064D51B`),
+///   compared with the target's as the native DWORD (`0x0064D537`);
+/// - the member's own `Can_Enter_Cell` (`vt+0x1AC` at `0x0064D52F`) with
+///   no direction, the target's height and no source cell;
+/// - the height band ([`within_spread_band`], `0x0064D53D..0x0064D592`).
+///
+/// A `None` zone is an inactive-deck walk that native never finishes; it
+/// compares equal only to another `None`. A member whose `Can_Enter_Cell`
+/// VERA cannot read (a retired receiver, a missing type or overlay registry)
+/// refuses the candidate with 7 and a warning; native has no such outcome.
+fn group_destination_candidate_facts(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    rules: &RuleSet,
+    terrain: &ResolvedTerrainGrid,
+    zones: &ZoneGrid,
+    target: &GroupMemberTarget,
+    candidate: (i16, i16),
+) -> group_destination::CandidateFacts {
+    let cells = NativeCellQuery::canonical(terrain);
+    let cell = cells.lookup(candidate);
+    if !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+        (i32::from(candidate.0), i32::from(candidate.1)),
+        playfield_bounds,
+        Some(terrain),
     ) {
-        let (Some(terrain), Some(zones)) =
-            (self.resolved_terrain.as_ref(), self.zone_grid.as_ref())
-        else {
-            return;
-        };
-        let sender = sender
-            .filter(|_| self.session.execution_topology().is_lockstep())
-            .map(|house| {
-                (
-                    house.owner,
+        return group_destination::CandidateFacts::outside_playfield();
+    }
+    let id = target.entity_id;
+    let bridge = terrain.native_cell_flags(cell) & BRIDGE_FLAG_STRUCTURAL != 0;
+    let zone = zones.get_zone_id_native(
+        terrain,
+        (candidate.0 as u16, candidate.1 as u16),
+        target.movement_zone,
+        bridge,
+    );
+    let args = InfantryEntryArgs {
+        direction: -1,
+        height: target.height,
+        previous_cell: None,
+    };
+    let can_enter_code = mover_can_enter(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        candidate,
+        args,
+        crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
+        rules,
+    )
+    .unwrap_or_else(|error| {
+        log::warn!("group destination entry for {id}: {error}");
+        7
+    });
+    group_destination::CandidateFacts {
+        in_playfield: true,
+        same_zone: zone == target.zone,
+        height_band_ok: within_spread_band(target.height, spread_height(terrain, cell)),
+        can_enter_code,
+    }
+}
+
+/// Adjust consecutive same-target movement runs after their house's
+/// non-megamission scan, immediately before staged command execution.
+/// The group spread `0x0064CDA0` per run (`0x0064CB0A..0x0064CB60`): each Foot
+/// member's coordinates (Location) and source cell.
+///
+/// VERA-only: in a LAN or WOL game a member outside the sender's scope is
+/// left out, and a run left with fewer than two orders keeps its clicked
+/// cells, as if `sender` had not ordered that member. Retail's member loop
+/// (`0x0064CE59..0x0064CEDF`) tests only Foot and tube (`+0x684`), never
+/// the owner, and `Execute_DoList` spreads every run of two or more
+/// (`0x0064CBA4..0x0064CBDB`). Fixtures that skip the rule pass `None`.
+pub(super) fn adjust_staged_megamission_destinations(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    commands: &mut [impl FormationCommand],
+    rules: &RuleSet,
+    sender: Option<CommandDispatchHouse>,
+) {
+    let (Some(terrain), Some(zones)) = (resolved_terrain, zone_grid) else {
+        return;
+    };
+    let sender = sender
+        .filter(|_| session.execution_topology().is_lockstep())
+        .map(|house| {
+            (
+                house.owner,
+                house.house_id,
+                resolve_command_grant_source(
+                    interner,
+                    session,
+                    houses,
+                    house.owner.into(),
                     house.house_id,
-                    self.resolve_command_grant_source(house.owner.into(), house.house_id),
-                )
-            });
-        let mut run_start = 0;
-        while run_start < commands.len() {
-            let Some(key) = Self::formation_key(&commands[run_start]) else {
-                run_start += 1;
+                ),
+            )
+        });
+    let mut run_start = 0;
+    while run_start < commands.len() {
+        let Some(key) = crate::sim::world::Simulation::formation_key(&commands[run_start]) else {
+            run_start += 1;
+            continue;
+        };
+        let mut run_end = run_start + 1;
+        while run_end < commands.len()
+            && crate::sim::world::Simulation::formation_key(&commands[run_end]) == Some(key)
+        {
+            run_end += 1;
+        }
+        let mut orders = run_end - run_start;
+        if orders > 1 {
+            let clicked_target = (key.1 as i16, key.2 as i16);
+            //64CDE9 resolves the Cell;64CDF6 returns for the shared
+            // dummy before member collection or destination rewrites.
+            if NativeCellQuery::canonical(terrain).lookup(clicked_target)
+                == NativeCellIdentity::Dummy
+            {
+                run_start = run_end;
                 continue;
-            };
-            let mut run_end = run_start + 1;
-            while run_end < commands.len() && Self::formation_key(&commands[run_end]) == Some(key) {
-                run_end += 1;
             }
-            let mut orders = run_end - run_start;
-            if orders > 1 {
-                let clicked_target = (key.1 as i16, key.2 as i16);
-                //64CDE9 resolves the Cell;64CDF6 returns for the shared
-                // dummy before member collection or destination rewrites.
-                if NativeCellQuery::canonical(terrain).lookup(clicked_target)
-                    == NativeCellIdentity::Dummy
-                {
-                    run_start = run_end;
+            let mut members = Vec::new();
+            for (command_index, command) in commands[run_start..run_end].iter().enumerate() {
+                let Some(entity_id) = crate::sim::world::Simulation::formation_entity_id(command)
+                else {
+                    continue;
+                };
+                let Some(entity) = entities.get(entity_id) else {
+                    continue;
+                };
+                // The receiver refuses an attached slave in every game mode.
+                if entity.seldom.slave.owner().is_some() {
+                    orders -= 1;
                     continue;
                 }
-                let mut members = Vec::new();
-                for (command_index, command) in commands[run_start..run_end].iter().enumerate() {
-                    let Some(entity_id) = Self::formation_entity_id(command) else {
-                        continue;
-                    };
-                    let Some(entity) = self.substrate.entities.get(entity_id) else {
-                        continue;
-                    };
-                    // The receiver refuses an attached slave in every game mode.
-                    if entity.seldom.slave.owner().is_some() {
-                        orders -= 1;
-                        continue;
-                    }
-                    if sender.is_some_and(|(owner, source, granted_source)| {
-                        // A semantic PlanningRecord can have native payload
-                        // bytes without coming from the native queue.
-                        let granted_source = granted_source.filter(|_| {
-                            command.admitted_formation_record().is_some_and(|record| {
-                                record.house_id() == source
-                                    && MegaMissionRecord::decode_planned(record).is_some()
-                            })
-                        });
-                        let capability = if granted_source.is_some() {
-                            CommandCapability::Tactical
-                        } else {
-                            CommandCapability::PrimaryHouse
-                        };
-                        self.command_actor_outside_scope(
-                            owner.into(),
-                            granted_source,
-                            entity_id,
-                            capability,
-                        )
-                    }) {
-                        orders -= 1;
-                        continue;
-                    }
-                    if !matches!(
-                        entity.category(),
-                        EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-                    ) || entity.active_tube().is_some()
-                    {
-                        continue;
-                    }
-                    let location =
-                        crate::sim::movement::ground_pose::object_location(entity, Some(terrain));
-                    //64D27A reads the probe ray's origin through vt+0x4C. An
-                    // error names a state native has no outcome for (a Tube
-                    // member is filtered above, a Foot always has a
-                    // locomotor), where the Location is the Head_To fallback.
-                    let navigation = self
-                        .foot_navigation_coordinate(entity_id)
-                        .unwrap_or(location);
-                    members.push(group_destination::GroupDestinationMember {
-                        command_index,
-                        entity_id,
-                        coord: [location.x, location.y, location.z],
-                        source_cell: (entity.position.rx() as i16, entity.position.ry() as i16),
-                        navigation_cell: (
-                            crate::util::lepton::lepton_to_cell(navigation.x),
-                            crate::util::lepton::lepton_to_cell(navigation.y),
-                        ),
+                if sender.is_some_and(|(owner, source, granted_source)| {
+                    // A semantic PlanningRecord can have native payload
+                    // bytes without coming from the native queue.
+                    let granted_source = granted_source.filter(|_| {
+                        command.admitted_formation_record().is_some_and(|record| {
+                            record.house_id() == source
+                                && MegaMissionRecord::decode_planned(record).is_some()
+                        })
                     });
-                }
-                if orders < 2 {
-                    run_start = run_end;
+                    let capability = if granted_source.is_some() {
+                        CommandCapability::Tactical
+                    } else {
+                        CommandCapability::PrimaryHouse
+                    };
+                    command_actor_outside_scope(
+                        entities,
+                        interner,
+                        session,
+                        houses,
+                        owner.into(),
+                        granted_source,
+                        entity_id,
+                        capability,
+                    )
+                }) {
+                    orders -= 1;
                     continue;
                 }
-                let mut member_target: Option<GroupMemberTarget> = None;
-                let mut assignments = group_destination::distribute_group_destinations(
-                    clicked_target,
-                    &members,
-                    |member, candidate| {
-                        if member_target
-                            .as_ref()
-                            .is_none_or(|target| target.entity_id != member.entity_id)
-                        {
-                            member_target = Some(self.group_member_target(
-                                rules,
-                                terrain,
-                                zones,
-                                clicked_target,
-                                member.entity_id,
-                            ));
-                        }
-                        let target = member_target.as_ref().expect("read for this member");
-                        self.group_destination_candidate_facts(
-                            rules, terrain, zones, target, candidate,
-                        )
-                    },
-                );
-                self.keep_jumpjets_off_promised_cells(&members, &mut assignments, rules);
-                for assignment in assignments {
-                    let Some(command) = commands.get_mut(run_start + assignment.command_index)
-                    else {
-                        continue;
-                    };
-                    command.set_formation_destination(assignment.destination);
+                if !matches!(
+                    entity.category(),
+                    EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
+                ) || entity.active_tube().is_some()
+                {
+                    continue;
                 }
+                let location =
+                    crate::sim::movement::ground_pose::object_location(entity, Some(terrain));
+                //64D27A reads the probe ray's origin through vt+0x4C. An
+                // error names a state native has no outcome for (a Tube
+                // member is filtered above, a Foot always has a
+                // locomotor), where the Location is the Head_To fallback.
+                let navigation = foot_navigation_coordinate(entities, resolved_terrain, entity_id)
+                    .unwrap_or(location);
+                members.push(group_destination::GroupDestinationMember {
+                    command_index,
+                    entity_id,
+                    coord: [location.x, location.y, location.z],
+                    source_cell: (entity.position.rx() as i16, entity.position.ry() as i16),
+                    navigation_cell: (
+                        crate::util::lepton::lepton_to_cell(navigation.x),
+                        crate::util::lepton::lepton_to_cell(navigation.y),
+                    ),
+                });
             }
-            run_start = run_end;
+            if orders < 2 {
+                run_start = run_end;
+                continue;
+            }
+            let mut member_target: Option<GroupMemberTarget> = None;
+            let mut assignments = group_destination::distribute_group_destinations(
+                clicked_target,
+                &members,
+                |member, candidate| {
+                    if member_target
+                        .as_ref()
+                        .is_none_or(|target| target.entity_id != member.entity_id)
+                    {
+                        member_target = Some(group_member_target(
+                            entities,
+                            interner,
+                            rules,
+                            terrain,
+                            zones,
+                            clicked_target,
+                            member.entity_id,
+                        ));
+                    }
+                    let target = member_target.as_ref().expect("read for this member");
+                    group_destination_candidate_facts(
+                        playfield_bounds,
+                        object_placement_scope_depth,
+                        occupancy,
+                        raw_occupation,
+                        entities,
+                        interner,
+                        terrain_objects,
+                        session,
+                        debug_tools,
+                        fog,
+                        alliances,
+                        teams,
+                        houses,
+                        resolved_terrain,
+                        overlays,
+                        ares_firestorm,
+                        rules,
+                        terrain,
+                        zones,
+                        target,
+                        candidate,
+                    )
+                },
+            );
+            keep_jumpjets_off_promised_cells(
+                playfield_bounds,
+                object_placement_scope_depth,
+                occupancy,
+                raw_occupation,
+                entities,
+                interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                fog,
+                alliances,
+                teams,
+                houses,
+                resolved_terrain,
+                overlays,
+                ares_firestorm,
+                &members,
+                &mut assignments,
+                rules,
+            );
+            for assignment in assignments {
+                let Some(command) = commands.get_mut(run_start + assignment.command_index) else {
+                    continue;
+                };
+                command.set_formation_destination(assignment.destination);
+            }
         }
+        run_start = run_end;
     }
+}
 
-    /// VERA `[JumpjetControls] LandNearby=` (off by default, no native
-    /// counterpart), after the spread `0x0064CDA0` has run unchanged: a
-    /// Jumpjet member whose cell another airborne Jumpjet is bound for, or an
-    /// earlier Jumpjet of this run was given, takes the nearest cell within
-    /// the key's range that neither holds and that it may enter outright. With
-    /// no such cell it keeps the spread's.
-    fn keep_jumpjets_off_promised_cells(
-        &self,
-        members: &[group_destination::GroupDestinationMember],
-        assignments: &mut [group_destination::GroupDestinationAssignment],
-        rules: &RuleSet,
-    ) {
-        let range = rules.general.jumpjet_land_nearby;
-        if range <= 0 {
-            return;
+/// VERA `[JumpjetControls] LandNearby=` (off by default, no native
+/// counterpart), after the spread `0x0064CDA0` has run unchanged: a
+/// Jumpjet member whose cell another airborne Jumpjet is bound for, or an
+/// earlier Jumpjet of this run was given, takes the nearest cell within
+/// the key's range that neither holds and that it may enter outright. With
+/// no such cell it keeps the spread's.
+fn keep_jumpjets_off_promised_cells(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    members: &[group_destination::GroupDestinationMember],
+    assignments: &mut [group_destination::GroupDestinationAssignment],
+    rules: &RuleSet,
+) {
+    let range = rules.general.jumpjet_land_nearby;
+    if range <= 0 {
+        return;
+    }
+    let mut given = std::collections::BTreeSet::new();
+    for assignment in assignments {
+        let Some(id) = members
+            .iter()
+            .find(|member| member.command_index == assignment.command_index)
+            .map(|member| member.entity_id)
+        else {
+            continue;
+        };
+        let jumpjet = entities.get(id).is_some_and(|entity| {
+            entity.locomotor.as_ref().is_some_and(|locomotor| {
+                locomotor.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
+            })
+        });
+        if !jumpjet {
+            continue;
         }
-        let mut given = std::collections::BTreeSet::new();
-        for assignment in assignments {
-            let Some(id) = members
-                .iter()
-                .find(|member| member.command_index == assignment.command_index)
-                .map(|member| member.entity_id)
-            else {
-                continue;
-            };
-            let jumpjet = self.substrate.entities.get(id).is_some_and(|entity| {
-                entity.locomotor.as_ref().is_some_and(|locomotor| {
-                    locomotor.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
-                })
-            });
-            if !jumpjet {
-                continue;
-            }
-            let promised = |cell: (i16, i16), given: &std::collections::BTreeSet<(i16, i16)>| {
-                given.contains(&cell) || self.airborne_jumpjet_bound_for(cell, id).is_some()
-            };
-            let from = assignment.destination;
-            if promised(from, &given) {
-                let mut cells: Vec<(i32, i32, i32)> = Vec::new();
-                for dy in -range..=range {
-                    for dx in -range..=range {
-                        let distance = dx * dx + dy * dy;
-                        if distance != 0 && distance <= range * range {
-                            cells.push((distance, dy, dx));
-                        }
+        let promised = |cell: (i16, i16), given: &std::collections::BTreeSet<(i16, i16)>| {
+            given.contains(&cell) || airborne_jumpjet_bound_for(entities, cell, id).is_some()
+        };
+        let from = assignment.destination;
+        if promised(from, &given) {
+            let mut cells: Vec<(i32, i32, i32)> = Vec::new();
+            for dy in -range..=range {
+                for dx in -range..=range {
+                    let distance = dx * dx + dy * dy;
+                    if distance != 0 && distance <= range * range {
+                        cells.push((distance, dy, dx));
                     }
                 }
-                cells.sort_unstable();
-                let free = cells.into_iter().find_map(|(_, dy, dx)| {
-                    let x = i16::try_from(i32::from(from.0) + dx)
-                        .ok()
-                        .filter(|x| *x >= 0)?;
-                    let y = i16::try_from(i32::from(from.1) + dy)
-                        .ok()
-                        .filter(|y| *y >= 0)?;
-                    let clear = self
-                        .mover_can_enter(
-                            id,
-                            (x, y),
-                            InfantryEntryArgs::REPAIR,
-                            crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
-                            rules,
-                        )
-                        .is_ok_and(|code| code == 0);
-                    (clear && !promised((x, y), &given)).then_some((x, y))
-                });
-                if let Some(cell) = free {
-                    assignment.destination = cell;
-                }
             }
-            given.insert(assignment.destination);
-        }
-    }
-
-    /// Canonical receiver order for every due command in one master frame.
-    /// Registered HouseClass order wins; standalone-fixture owners are appended
-    /// in their first issue order, matching the established tail dispatcher.
-    fn due_command_house_order<'a>(
-        &self,
-        commands: impl IntoIterator<Item = &'a CommandEnvelope>,
-        execute_tick: u64,
-    ) -> Vec<InternedId> {
-        let mut house_order = self.houses.order().to_vec();
-        for command in commands.into_iter().filter(|command| {
-            Self::command_uses_frame_ingress(
-                &command.payload,
-                self.session.execution_topology().is_lockstep(),
-            ) && command.execute_tick <= execute_tick
-        }) {
-            if !house_order.contains(&command.owner) {
-                house_order.push(command.owner);
+            cells.sort_unstable();
+            let free = cells.into_iter().find_map(|(_, dy, dx)| {
+                let x = i16::try_from(i32::from(from.0) + dx)
+                    .ok()
+                    .filter(|x| *x >= 0)?;
+                let y = i16::try_from(i32::from(from.1) + dy)
+                    .ok()
+                    .filter(|y| *y >= 0)?;
+                let clear = mover_can_enter(
+                    playfield_bounds,
+                    object_placement_scope_depth,
+                    occupancy,
+                    raw_occupation,
+                    entities,
+                    interner,
+                    terrain_objects,
+                    session,
+                    debug_tools,
+                    fog,
+                    alliances,
+                    teams,
+                    houses,
+                    terrain,
+                    overlays,
+                    ares_firestorm,
+                    id,
+                    (x, y),
+                    InfantryEntryArgs::REPAIR,
+                    crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
+                    rules,
+                )
+                .is_ok_and(|code| code == 0);
+                (clear && !promised((x, y), &given)).then_some((x, y))
+            });
+            if let Some(cell) = free {
+                assignment.destination = cell;
             }
         }
-        house_order
+        given.insert(assignment.destination);
     }
+}
 
+/// Canonical receiver order for every due command in one master frame.
+/// Registered HouseClass order wins; standalone-fixture owners are appended
+/// in their first issue order, matching the established tail dispatcher.
+fn due_command_house_order<'a>(
+    session: &ScenarioSession,
+    houses: &Houses,
+    commands: impl IntoIterator<Item = &'a CommandEnvelope>,
+    execute_tick: u64,
+) -> Vec<InternedId> {
+    let mut house_order = houses.order().to_vec();
+    for command in commands.into_iter().filter(|command| {
+        crate::sim::world::Simulation::command_uses_frame_ingress(
+            &command.payload,
+            session.execution_topology().is_lockstep(),
+        ) && command.execute_tick <= execute_tick
+    }) {
+        if !house_order.contains(&command.owner) {
+            house_order.push(command.owner);
+        }
+    }
+    house_order
+}
+
+impl Simulation {
     /// Apply session/local-input transitions before triggers and live Logic.
     /// Offline Options stores GameSpeed before the next MainTick. Native
     /// MainTick55D8AB/55D8B4 -> Command Execute5367F0 -> P732280/Select5F4520
@@ -1286,7 +2218,9 @@ impl Simulation {
     ) -> usize {
         let mut executed_commands = 0usize;
         let is_network = self.session.execution_topology().is_lockstep();
-        for owner in self.due_command_house_order(commands.iter(), execute_tick) {
+        for owner in
+            due_command_house_order(&self.session, &self.houses, commands.iter(), execute_tick)
+        {
             for command in commands.iter().filter(|command| {
                 command.execute_tick <= execute_tick
                     && command.owner == owner
@@ -1337,22 +2271,41 @@ impl Simulation {
             .expect("component command dispatch must succeed")
     }
 
-    /// Wasm modules' house orders (RFC 0001 section 6g), after the frame's
-    /// player commands: each order is the player commands its house's player
-    /// would send, spread as a player's group order is and executed by the
-    /// same receiver. Returns whether one spawned an object.
-    pub(super) fn run_ext_module_orders(
+    /// VERA improvement: a computer house's own orders (VERA AI's commander,
+    /// `sim::vera_commander`), executed as the Wasm modules' house orders
+    /// are: each group is the player commands its house's player would send,
+    /// spread as a player's group order is and executed by the same receiver.
+    /// Returns whether one spawned an object.
+    pub(crate) fn apply_house_order_groups(
         &mut self,
+        groups: Vec<Vec<CommandEnvelope>>,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        if self.ext_modules.is_empty() {
-            return false;
-        }
         let mut spawned = false;
-        for mut order in crate::sim::ext_modules::take_due_orders(self, rules) {
-            self.adjust_staged_megamission_destinations(&mut order, rules, None);
-            // One order is one `Commanded` serial.
+        for mut order in groups {
+            adjust_staged_megamission_destinations(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.map.zone_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &mut order,
+                rules,
+                None,
+            );
             self.ext_modules.begin_command_group();
             for command in &order {
                 spawned |= self
@@ -1369,17 +2322,41 @@ impl Simulation {
         spawned
     }
 
-    /// How Execute_DoList scans this session's DoList.
-    pub(super) fn command_dispatch_mode(&self) -> CommandDispatchMode {
-        if self.session.execution_topology().command_queue_route()
-            == super::CommandQueueRoute::Multiplayer
-        {
-            CommandDispatchMode::Network
-        } else {
-            CommandDispatchMode::SinglePlayer
+    /// Wasm modules' house orders (RFC 0001 section 6g), after the frame's
+    /// player commands: each order is the player commands its house's player
+    /// would send, spread as a player's group order is and executed by the
+    /// same receiver. Returns whether one spawned an object.
+    pub(super) fn run_ext_module_orders(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        if self.ext_modules.is_empty() {
+            return false;
         }
+        let groups = crate::sim::ext_modules::take_due_orders(
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.houses,
+            &mut self.ext_modules,
+            self.session.binary_frame(),
+            self.session.tick(),
+            rules,
+        );
+        self.apply_house_order_groups(groups, rules, frame_effects)
     }
+}
 
+/// How Execute_DoList scans this session's DoList.
+pub(super) fn command_dispatch_mode(session: &ScenarioSession) -> CommandDispatchMode {
+    if session.execution_topology().command_queue_route() == super::CommandQueueRoute::Multiplayer {
+        CommandDispatchMode::Network
+    } else {
+        CommandDispatchMode::SinglePlayer
+    }
+}
+
+impl Simulation {
     pub(super) fn dispatch_owned_commands(
         &mut self,
         commands: &[CommandEnvelope],
@@ -1392,7 +2369,12 @@ impl Simulation {
             .iter()
             .filter(|command| !Self::command_uses_frame_ingress(&command.payload, is_network))
         {
-            self.admit_queued_command(
+            admit_queued_command(
+                &self.session,
+                &mut self.pending_commands,
+                &self.local_commands,
+                &self.dispatch_reserved_slots,
+                &mut self.frame_command_admissions,
                 QueuedCommand::from_envelope(command.clone()),
                 true,
                 DoListInsertion::Back,
@@ -1435,7 +2417,7 @@ impl Simulation {
             native_frame: self.session.binary_frame() as i32,
             execute_tick,
         };
-        let mode = self.command_dispatch_mode();
+        let mode = command_dispatch_mode(&self.session);
         let mut host = WorldCommandHost {
             sim: self,
             rules,
@@ -1589,8 +2571,28 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
     }
 
     fn adjust_megamissions(&mut self, house: CommandDispatchHouse, entries: &mut [QueuedCommand]) {
-        self.sim
-            .adjust_staged_megamission_destinations(entries, self.rules, Some(house));
+        adjust_staged_megamission_destinations(
+            self.sim.playfield_bounds(),
+            self.sim.object_placement_scope_depth(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.raw_cell_occupation,
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.debug_tools,
+            &self.sim.fog,
+            &self.sim.house_alliances,
+            &self.sim.team_script_vm,
+            &self.sim.houses,
+            self.sim.map.zone_grid.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
+            &self.sim.ares_firestorm,
+            entries,
+            self.rules,
+            Some(house),
+        );
     }
 
     fn execute(
@@ -1607,7 +2609,7 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
                 crate::sim::command::TIMING_OPCODE | crate::sim::command::PROCESS_TIME_OPCODE
             )
         {
-            let publisher = self.sim.network_timing_host_house();
+            let publisher = network_timing_host_house(&self.sim.session, &self.sim.houses);
             let applied = self
                 .sim
                 .session
@@ -1619,9 +2621,13 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
             return;
         }
         let command = match entry {
-            QueuedCommand::Native { record, .. } => self
-                .sim
-                .decode_native_command_record(record, self.execute_tick),
+            QueuedCommand::Native { record, .. } => decode_native_command_record(
+                &self.sim.substrate.entities,
+                &self.sim.session,
+                &self.sim.houses,
+                record,
+                self.execute_tick,
+            ),
             QueuedCommand::Semantic { envelope, .. } => Some(envelope.clone()),
         };
         if let Some(command) = command {

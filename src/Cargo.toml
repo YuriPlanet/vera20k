@@ -1,7 +1,8 @@
 [package]
 name = "vera20k-core"
-version = "0.4.3"
+version = "0.4.8"
 edition = "2024"
+license.workspace = true
 description = "VERA20k's GPU-free engine: assets, rules, map, simulation, lockstep and the headless scenario"
 publish = false
 # This manifest sits in `src/` so rustc names every file `src/...`, as it did
@@ -81,17 +82,17 @@ wasm-net = ["wasm", "dep:wasm-bindgen"]
 wasm-lan = ["wasm-net"]
 wasm-threads = ["wasm", "dep:rayon", "dep:wasm_sync"]
 # Ares and NPatch need no feature: they switch on from a game's data in every
-# build (`rules::ares_switch`, `rules::npatch_switch`).
-phobos = []
-# VERA20K's own first-party extension capability.
-verax = []
-# VERA20K's opt-in bug-fix extension adopting the NPExt changelog corrections;
-# builds without it keep every native path.
-npbug = []
+# build (`rules::ares_switch`, `rules::npatch_switch`), as does the ported part
+# of Phobos (`rules::phobos_switch`). `phobos` and `verax` are not features:
+# code still behind `cfg(feature = "phobos")` or `cfg(feature = "verax")` is
+# unported and no build compiles it (docs/en/phobos.md, docs/en/verax.md).
 # The client's Ctrl+Shift dev chord reaches simulation and utility hooks.
 dev-overlays = []
 # Read-only snapshots and opt-in frame timing for the browser dashboard.
 telemetry = []
+# The Switch client's frame-profile diagnostics (platform/switch/build.py
+# PROFILE_FEATURES); the client crate forwards it here.
+horizon-frame-profile = ["telemetry"]
 # Offline trainer state and diagnostic event hooks, absent from normal builds.
 debug-tools = ["telemetry"]
 # Test fixtures and helpers that client tests share; the client enables it
@@ -129,8 +130,8 @@ tests-util = []
 [dependencies]
 # Shared authenticated datagram codec used by the standalone relay.
 vera20k-relay-protocol = { path = "../services/relay-protocol" }
-# Wasm extension modules (docs/rfcs/0001-wasm-extension-modules.md).
-vera20k-wasm-ext = { path = "../wasm-ext" }
+# Wasm extension modules (docs/en/rfcs/0001-wasm-extension-modules.md).
+vera20k-wasm-ext = { path = "../crates/wasm-ext" }
 glam = { workspace = true }
 # Fixed-point arithmetic for simulation positions and other fixed-width mechanisms.
 # Native floating-point mechanisms document their numeric contract at their owner.
@@ -144,6 +145,11 @@ libm = "0.2.16"
 # --- Serialization ---
 serde = { workspace = true }
 serde_json = { workspace = true }
+# Optional compression of the save body behind its plaintext header, and gzip
+# of the previous run's log and old replay segments. Pure Rust (`zlib-rs`
+# backend is already in the lock through zip), so the browser build can read
+# compressed saves too.
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 
 # --- Binary parsing ---
 # RA2's binary asset formats (.mix, .shp, .vxl, .pal, .tmp, .hva) are parsed by
@@ -151,13 +157,13 @@ serde_json = { workspace = true }
 # memmap2 maps disk MIX archives instead of reading them into memory.
 
 # --- Picture art ---
-# VERA's experimental `Picture=` art (docs/picture-model-art.md) reads PNG and
+# VERA's experimental `Picture=` art (docs/en/picture-model-art.md) reads PNG and
 # APNG headers in the core crate: their frame counts reach the simulation as an
 # SHP header's do. `png` is already in the lock via `image`.
 png = "0.18"
 
 # --- Opus audio overrides ---
-# `<name>.opus` files that replace retail sounds and music (docs/opus-audio.md).
+# `<name>.opus` files that replace retail sounds and music (docs/en/opus-audio.md).
 # Pure Rust with Ogg demuxing built in, no dependencies; the choice is argued in
 # src/assets/opus_file.rs.
 opus-pure = "0.2.5"

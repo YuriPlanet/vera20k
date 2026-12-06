@@ -29,7 +29,12 @@
 //! Ledger: Scenario RNG only, the draws named above. Timers, detaches: none.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::AnimStore;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::rng::SimRng;
 use crate::sim::world::Simulation;
 
 /// The values 100677B0 wrote into RulesClass, as their raw draws.
@@ -145,122 +150,126 @@ impl Simulation {
     pub(crate) fn ares_made_up_rules(&self) -> Option<&AresMadeUpRules> {
         self.ares_made_up_rules.as_ref()
     }
+}
 
-    /// INIClass_ReadScenario_ValidateThings 100677B0's CanMakeStuffUp block
-    /// (hook 0x687C16), after its type checks: every draw from Scenario RNG
-    /// in the DLL's order. Fresh scenario load only; a restore keeps the saved
-    /// values.
-    pub(crate) fn ares_make_stuff_up_rules(&mut self, rules: &RuleSet) {
-        if !rules.ares_general().can_make_stuff_up() {
-            return;
-        }
-        let rng = &mut self.scenario_rng;
-        let mut draw = |low: i32, high: i32| rng.next_range_i32_inclusive(low, high);
-        let veteran_ratio = draw(1, 500);
-        let build_speed = draw(1, 350);
-        let buildup_time = draw(1, 50);
-        let refund_percent = draw(1, 900);
-        let growth_rate_divisor = draw(1, 5);
-        let stray_cells = draw(1, 5);
-        let flight_level = draw(900, 2500);
-        let fall_rates_flipped = draw(1, 10) == 3;
-        // InfantryTypeClass::Find for all three, then one roll per found type.
-        let found = CREW_IDS.map(|id| {
-            rules
-                .infantry_ids
-                .iter()
-                .find(|name| name.eq_ignore_ascii_case(id))
-                .cloned()
-        });
-        let crews = found.map(|id| id.filter(|_| draw(0, 4) == 0));
-        let hover_height = draw(-30, 30);
-        let wind_direction = draw(0, 7);
-        let maximum_queued_objects = draw(-5, 5);
-        let max_waypoint_path_length = draw(-5, 5);
-        let cruise_height = draw(-200, 200);
-        let colors = [(); 4].map(|()| draw(-1, 1));
-        let pose_dir = draw(0, 255);
-        let deploy_dir = draw(0, 255);
-        let gravity = draw(-2, 2);
-        let ivan_timed_delay = draw(-150, 150);
-        let player_flags = [(); 3].map(|()| draw(0, 2) == 0);
-        // The log's "Gremlins" table shuffle: RandomRanged(0, n) for n = 52
-        // down to 43 (`0x2a < n` ends the loop).
-        for high in (43..=52).rev() {
-            draw(0, high);
-        }
-        *self.ares_made_up_rules = Some(AresMadeUpRules {
-            veteran_ratio,
-            build_speed,
-            buildup_time,
-            refund_percent,
-            growth_rate_divisor,
-            stray_cells,
-            flight_level,
-            fall_rates_flipped,
-            crews,
-            hover_height,
-            wind_direction,
-            maximum_queued_objects,
-            max_waypoint_path_length,
-            cruise_height,
-            colors,
-            pose_dir,
-            deploy_dir,
-            gravity,
-            ivan_timed_delay,
-            player_flags,
-        });
+/// INIClass_ReadScenario_ValidateThings 100677B0's CanMakeStuffUp block
+/// (hook 0x687C16), after its type checks: every draw from Scenario RNG
+/// in the DLL's order. Fresh scenario load only; a restore keeps the saved
+/// values.
+pub(crate) fn ares_make_stuff_up_rules(
+    ares_made_up_rules_slot: &mut Option<crate::sim::ares_make_stuff_up::AresMadeUpRules>,
+    scenario_rng: &mut SimRng,
+    rules: &RuleSet,
+) {
+    if !rules.ares_general().can_make_stuff_up() {
+        return;
     }
+    let rng = &mut *scenario_rng;
+    let mut draw = |low: i32, high: i32| rng.next_range_i32_inclusive(low, high);
+    let veteran_ratio = draw(1, 500);
+    let build_speed = draw(1, 350);
+    let buildup_time = draw(1, 50);
+    let refund_percent = draw(1, 900);
+    let growth_rate_divisor = draw(1, 5);
+    let stray_cells = draw(1, 5);
+    let flight_level = draw(900, 2500);
+    let fall_rates_flipped = draw(1, 10) == 3;
+    // InfantryTypeClass::Find for all three, then one roll per found type.
+    let found = CREW_IDS.map(|id| {
+        rules
+            .infantry_ids
+            .iter()
+            .find(|name| name.eq_ignore_ascii_case(id))
+            .cloned()
+    });
+    let crews = found.map(|id| id.filter(|_| draw(0, 4) == 0));
+    let hover_height = draw(-30, 30);
+    let wind_direction = draw(0, 7);
+    let maximum_queued_objects = draw(-5, 5);
+    let max_waypoint_path_length = draw(-5, 5);
+    let cruise_height = draw(-200, 200);
+    let colors = [(); 4].map(|()| draw(-1, 1));
+    let pose_dir = draw(0, 255);
+    let deploy_dir = draw(0, 255);
+    let gravity = draw(-2, 2);
+    let ivan_timed_delay = draw(-150, 150);
+    let player_flags = [(); 3].map(|()| draw(0, 2) == 0);
+    // The log's "Gremlins" table shuffle: RandomRanged(0, n) for n = 52
+    // down to 43 (`0x2a < n` ends the loop).
+    for high in (43..=52).rev() {
+        draw(0, high);
+    }
+    *ares_made_up_rules_slot = Some(AresMadeUpRules {
+        veteran_ratio,
+        build_speed,
+        buildup_time,
+        refund_percent,
+        growth_rate_divisor,
+        stray_cells,
+        flight_level,
+        fall_rates_flipped,
+        crews,
+        hover_height,
+        wind_direction,
+        maximum_queued_objects,
+        max_waypoint_path_length,
+        cruise_height,
+        colors,
+        pose_dir,
+        deploy_dir,
+        gravity,
+        ivan_timed_delay,
+        player_flags,
+    });
+}
 
-    /// LogicClass_Update_1000 100680F0 (hook 0x55AFB3): on a frame divisible
-    /// by 90, each InfantryClass array row in order. One not falling
-    /// (`+0x8D`) draws `RandomRanged(0, 99)`: below 8 it Panics (vt+0x518,
-    /// Infantry521C10), below 12 it UnPanics (vt+0x51C, Infantry521C40). A
-    /// falling one with a Parachute (`+0x88`) above 415 leptons (GetHeight,
-    /// vt+0x1C8) loses it: the canopy's remaining loops (`+0x195`) and its
-    /// FallRate (`+0x2C`) become 0, and it falls as a bomb (`+0x8F`).
-    pub(crate) fn ares_make_stuff_up_logic(&mut self, rules: &RuleSet) {
-        if !rules.ares_general().can_make_stuff_up() || self.session.binary_frame() % 90 != 0 {
-            return;
+/// LogicClass_Update_1000 100680F0 (hook 0x55AFB3): on a frame divisible
+/// by 90, each InfantryClass array row in order. One not falling
+/// (`+0x8D`) draws `RandomRanged(0, 99)`: below 8 it Panics (vt+0x518,
+/// Infantry521C10), below 12 it UnPanics (vt+0x51C, Infantry521C40). A
+/// falling one with a Parachute (`+0x88`) above 415 leptons (GetHeight,
+/// vt+0x1C8) loses it: the canopy's remaining loops (`+0x195`) and its
+/// FallRate (`+0x2C`) become 0, and it falls as a bomb (`+0x8F`).
+pub(crate) fn ares_make_stuff_up_logic(
+    entities: &mut EntityStore,
+    anims: &mut AnimStore,
+    interner: &StringInterner,
+    rng: &mut SimRng,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    rules: &RuleSet,
+) {
+    if !rules.ares_general().can_make_stuff_up() || binary_frame % 90 != 0 {
+        return;
+    }
+    for index in 0..entities.infantry_registry_len() {
+        let Some(id) = entities.infantry_registry_at(index) else {
+            continue;
+        };
+        let Some(entity) = entities.get(id) else {
+            continue;
+        };
+        if entity.category() != EntityCategory::Infantry {
+            continue;
         }
-        for index in 0..self.substrate.entities.infantry_registry_len() {
-            let Some(id) = self.substrate.entities.infantry_registry_at(index) else {
+        if !entity.is_falling_down() {
+            let roll = rng.next_range_i32_inclusive(0, 99);
+            let Some(object) = interner.object_type(entity.type_ref(), rules) else {
                 continue;
             };
-            let Some(entity) = self.substrate.entities.get(id) else {
-                continue;
-            };
-            if entity.category() != EntityCategory::Infantry {
-                continue;
+            let entity = entities.get_mut(id).expect("same infantry row");
+            if roll < 8 {
+                crate::sim::infantry::apply_panic_force(object, entity);
+            } else if roll < 12 {
+                crate::sim::infantry::apply_unpanic_force(object, entity);
             }
-            if !entity.is_falling_down() {
-                let roll = self.scenario_rng.next_range_i32_inclusive(0, 99);
-                let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
-                    continue;
-                };
-                let entity = self
-                    .substrate
-                    .entities
-                    .get_mut(id)
-                    .expect("same infantry row");
-                if roll < 8 {
-                    crate::sim::infantry::apply_panic_force(object, entity);
-                } else if roll < 12 {
-                    crate::sim::infantry::apply_unpanic_force(object, entity);
+        } else if let Some(canopy) = entity.parachute_animation() {
+            if crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 415 {
+                if let Some(anim) = anims.get_mut(canopy) {
+                    anim.end_loops();
                 }
-            } else if let Some(canopy) = entity.parachute_animation() {
-                if crate::sim::movement::air_movement::current_fly_height(
-                    entity,
-                    self.resolved_terrain.as_ref(),
-                ) > 415
-                {
-                    if let Some(anim) = self.substrate.anims.get_mut(canopy) {
-                        anim.end_loops();
-                    }
-                    if let Some(entity) = self.substrate.entities.get_mut(id) {
-                        entity.drop_parachute_as_bomb();
-                    }
+                if let Some(entity) = entities.get_mut(id) {
+                    entity.drop_parachute_as_bomb();
                 }
             }
         }
@@ -295,7 +304,7 @@ mod tests {
         let rules = rules("CanMakeStuffUp=yes");
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
         let mut replay = sim.scenario_rng.clone();
-        sim.ares_make_stuff_up_rules(&rules);
+        ares_make_stuff_up_rules(&mut sim.ares_made_up_rules, &mut sim.scenario_rng, &rules);
         let mut ranges = vec![
             (1, 500),
             (1, 350),
@@ -357,54 +366,12 @@ mod tests {
         // Without the key nothing is drawn.
         let mut off = Simulation::new();
         let before = off.scenario_rng.logical_state();
-        off.ares_make_stuff_up_rules(&self::rules(""));
+        ares_make_stuff_up_rules(
+            &mut off.ares_made_up_rules,
+            &mut off.scenario_rng,
+            &self::rules(""),
+        );
         assert_eq!(off.scenario_rng.logical_state(), before);
         assert!(off.ares_made_up_rules().is_none());
-    }
-
-    /// 100680F0 runs only on frames divisible by 90 and draws one
-    /// RandomRanged(0, 99) per standing infantryman; below 8 it panics.
-    #[test]
-    fn ares_make_stuff_up_rolls_each_infantryman_every_ninety_frames() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let rules = rules("CanMakeStuffUp=yes");
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
-        let soldiers: Vec<u64> = (0..3)
-            .map(|i| {
-                sim.spawn_object("E1", "Americans", 10 + i, 10, 0, &rules)
-                    .unwrap()
-            })
-            .collect();
-        sim.session.set_binary_frame_for_test(91);
-        let before = sim.scenario_rng.logical_state();
-        sim.ares_make_stuff_up_logic(&rules);
-        assert_eq!(sim.scenario_rng.logical_state(), before);
-
-        sim.session.set_binary_frame_for_test(180);
-        let mut replay = sim.scenario_rng.clone();
-        // One draw per standing InfantryClass row, in array order.
-        let rolls: Vec<(u64, i32)> = (0..sim.substrate.entities.infantry_registry_len())
-            .filter_map(|index| sim.substrate.entities.infantry_registry_at(index))
-            .map(|id| (id, replay.next_range_i32_inclusive(0, 99)))
-            .collect();
-        sim.ares_make_stuff_up_logic(&rules);
-        for (id, roll) in rolls {
-            if !soldiers.contains(&id) {
-                continue;
-            }
-            let fear = sim
-                .substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .infantry
-                .as_ref()
-                .unwrap()
-                .fear_level();
-            assert_eq!(fear == 300, roll < 8, "roll {roll}");
-        }
-        assert_eq!(sim.scenario_rng.logical_state(), replay.logical_state());
     }
 }

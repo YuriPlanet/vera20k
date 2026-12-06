@@ -3,6 +3,8 @@ use crate::map::entities::EntityCategory;
 use crate::rules::{
     art_data::ArtRegistry, foundation::FOUNDATION_TABLE, ini_parser::IniFile, ruleset::RuleSet,
 };
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 use crate::sim::{
     components::NavTargetRef, game_entity::GameEntity, intern::test_interner,
     snapshot::GameSnapshot, world::Simulation,
@@ -267,11 +269,13 @@ fn building_navcom_reads_live_type_requester_and_radio_slots_after_restore() {
             }
         }
         *sim.interner = test_interner();
-        sim.set_next_stable_object_id_for_test(200);
+        set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 200);
         let before = super::super::nav_target_coordinate(
             NavTargetRef::object(2),
             requester.map(|_| 1),
-            &sim,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
             None,
             Some((&rules, &sim.interner)),
         )
@@ -285,7 +289,9 @@ fn building_navcom_reads_live_type_requester_and_radio_slots_after_restore() {
             let result = super::super::nav_target_coordinate(
                 NavTargetRef::Object { id: 2 },
                 requester.map(|_| 1),
-                &restored,
+                &restored.substrate.entities,
+                &restored.substrate.voxel_anims,
+                &restored.terrain_objects,
                 None,
                 Some((&rules, &restored.interner)),
             )
@@ -295,4 +301,37 @@ fn building_navcom_reads_live_type_requester_and_radio_slots_after_restore() {
         checked += 1;
     }
     assert_eq!(checked, 136, "representable live Foot-requester cases");
+}
+
+/// game.exe's Mission_Unload (`0x00449530`) sends a non-Drive product to
+/// its factory's Location Cell + (5, 1); gamemd's (`0x0044DF37`) + (4, 1).
+#[test]
+fn ra2_war_factory_exit_cell_matches_native_execution() {
+    let fixture: Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/ra2_ai_oracle/war_factory_exit.json",
+    ))
+    .unwrap();
+    let cases = fixture["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 3);
+    for case in cases {
+        let (x, y) = (
+            case["anchor"][0].as_i64().unwrap() as i32,
+            case["anchor"][1].as_i64().unwrap() as i32,
+        );
+        let location = DriveCoord {
+            x: x * 256 + 128,
+            y: y * 256 + 128,
+            z: 0,
+        };
+        let unload = (
+            case["unload"][0].as_u64().unwrap() as u16,
+            case["unload"][1].as_u64().unwrap() as u16,
+        );
+        assert_eq!(war_factory_exit_cell(location, true), unload, "{case}");
+        assert_eq!(
+            war_factory_exit_cell(location, false),
+            (unload.0 - 1, unload.1),
+            "{case}"
+        );
+    }
 }

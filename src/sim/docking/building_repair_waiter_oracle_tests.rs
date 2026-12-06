@@ -9,6 +9,8 @@ use super::*;
 use crate::sim::docking::building_dock::try_pending_entry;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
+use crate::sim::movement::set_unit_null_destination;
+use crate::sim::world::object_entry::foot_can_enter;
 
 fn waiter_corpus() -> &'static Value {
     crate::test_fixture::json("tools/spatial_oracle/building_repair.depot_waiters.json")
@@ -89,20 +91,34 @@ fn native_marked_foundation_entry_parking_and_retry_match_shared_owners() {
         }
         for entry in case["entry_cells"].as_array().unwrap() {
             let at = &entry["cell"];
-            let terrain = marked.sim.resolved_terrain.as_ref().unwrap();
-            let result = marked
-                .sim
-                .foot_can_enter(
-                    marked.tank,
-                    terrain.native_cell_identity((int(&at[0]) as i16, int(&at[1]) as i16)),
-                    InfantryEntryArgs {
-                        direction: int(&entry["args"][0]),
-                        height: int(&entry["args"][1]),
-                        previous_cell: None,
-                    },
-                    &marked.rules,
-                )
-                .unwrap();
+            let terrain = marked.sim.map.resolved_terrain.as_ref().unwrap();
+            let result = foot_can_enter(
+                marked.sim.playfield_bounds(),
+                marked.sim.object_placement_scope_depth(),
+                &marked.sim.substrate.occupancy,
+                &marked.sim.substrate.raw_cell_occupation,
+                &marked.sim.substrate.entities,
+                &marked.sim.interner,
+                &marked.sim.terrain_objects,
+                &marked.sim.session,
+                &marked.sim.debug_tools,
+                &marked.sim.fog,
+                &marked.sim.house_alliances,
+                &marked.sim.team_script_vm,
+                &marked.sim.houses,
+                marked.sim.map.resolved_terrain.as_ref(),
+                marked.sim.map.overlay_grid.as_ref(),
+                &marked.sim.ares_firestorm,
+                marked.tank,
+                terrain.native_cell_identity((int(&at[0]) as i16, int(&at[1]) as i16)),
+                InfantryEntryArgs {
+                    direction: int(&entry["args"][0]),
+                    height: int(&entry["args"][1]),
+                    previous_cell: None,
+                },
+                &marked.rules,
+            )
+            .unwrap();
             assert_eq!(
                 u64::from(result),
                 entry["result"].as_u64().unwrap(),
@@ -171,11 +187,29 @@ fn native_marked_foundation_entry_parking_and_retry_match_shared_owners() {
                 | "free_foundation_retry"
                 | "blocked_goal_foundation_retry" => {
                     try_pending_entry(
-                        &mut scene.sim,
+                        scene.sim.playfield_bounds(),
+                        scene.sim.playfield_size_height(),
+                        &mut scene.sim.substrate,
+                        &mut scene.sim.interner,
+                        &scene.sim.terrain_objects,
+                        &scene.sim.session,
+                        &scene.sim.debug_tools,
+                        &scene.sim.object_placement_scope,
+                        &mut scene.sim.scenario_rng,
+                        &scene.sim.fog,
+                        &scene.sim.house_alliances,
+                        &mut scene.sim.lifecycle_test_events,
+                        &mut scene.sim.sound_events,
+                        &scene.sim.team_script_vm,
+                        &scene.sim.houses,
+                        &scene.sim.map,
+                        &scene.sim.ares_firestorm,
+                        &scene.sim.ares_tunnels,
+                        &scene.sim.trigger_runtime,
                         &scene.rules,
                         scene.tank,
-                        &mut crate::sim::world::FrameEffects::default(),
                     );
+                    scene.sim.apply_call_follow_ups_for_test(&scene.rules);
                 }
                 "release_by_break" | "blocked_goal_release_by_break" => {
                     radio::transmit(
@@ -189,11 +223,32 @@ fn native_marked_foundation_entry_parking_and_retry_match_shared_owners() {
                     );
                 }
                 "null_destination_on_foundation" => {
-                    scene.sim.set_unit_null_destination(
+                    set_unit_null_destination(
+                        scene.sim.playfield_bounds(),
+                        scene.sim.playfield_size_height(),
+                        scene.sim.object_placement_scope_depth(),
+                        &mut scene.sim.substrate,
+                        &mut scene.sim.interner,
+                        &scene.sim.terrain_objects,
+                        &scene.sim.session,
+                        &scene.sim.debug_tools,
+                        &mut scene.sim.scenario_rng,
+                        &scene.sim.fog,
+                        &scene.sim.house_alliances,
+                        &mut scene.sim.lifecycle_test_events,
+                        &mut scene.sim.sound_events,
+                        &scene.sim.team_script_vm,
+                        &scene.sim.houses,
+                        scene.sim.map.zone_grid.as_ref(),
+                        &scene.sim.map.path_grid,
+                        &scene.sim.map.resolved_terrain,
+                        &scene.sim.map.shared_cell_dummy,
+                        scene.sim.map.overlay_grid.as_ref(),
+                        &scene.sim.ares_firestorm,
+                        &scene.sim.ares_tunnels,
+                        &scene.sim.trigger_runtime,
                         scene.tank,
                         &scene.rules,
-                        None,
-                        &mut crate::sim::world::FrameEffects::default(),
                     );
                 }
                 other => panic!("unrepresented original waiter control {other}"),
@@ -249,20 +304,34 @@ fn native_actual_ally_entry_near_stop_preserves_pending_until_foundation_refusal
             .nav_com()
             .is_none()
     );
-    let terrain = scene.sim.resolved_terrain.as_ref().unwrap();
-    let entry = scene
-        .sim
-        .foot_can_enter(
-            scene.tank,
-            terrain.native_cell_identity((8, 12)),
-            InfantryEntryArgs {
-                direction: 4,
-                height: 4,
-                previous_cell: None,
-            },
-            &scene.rules,
-        )
-        .unwrap();
+    let terrain = scene.sim.map.resolved_terrain.as_ref().unwrap();
+    let entry = foot_can_enter(
+        scene.sim.playfield_bounds(),
+        scene.sim.object_placement_scope_depth(),
+        &scene.sim.substrate.occupancy,
+        &scene.sim.substrate.raw_cell_occupation,
+        &scene.sim.substrate.entities,
+        &scene.sim.interner,
+        &scene.sim.terrain_objects,
+        &scene.sim.session,
+        &scene.sim.debug_tools,
+        &scene.sim.fog,
+        &scene.sim.house_alliances,
+        &scene.sim.team_script_vm,
+        &scene.sim.houses,
+        scene.sim.map.resolved_terrain.as_ref(),
+        scene.sim.map.overlay_grid.as_ref(),
+        &scene.sim.ares_firestorm,
+        scene.tank,
+        terrain.native_cell_identity((8, 12)),
+        InfantryEntryArgs {
+            direction: 4,
+            height: 4,
+            previous_cell: None,
+        },
+        &scene.rules,
+    )
+    .unwrap();
     assert_eq!(
         u64::from(entry),
         native["stationary_ally_entry"].as_u64().unwrap()
@@ -328,11 +397,29 @@ fn native_actual_ally_entry_near_stop_preserves_pending_until_foundation_refusal
         &mut crate::sim::world::FrameEffects::default(),
     );
     try_pending_entry(
-        &mut scene.sim,
+        scene.sim.playfield_bounds(),
+        scene.sim.playfield_size_height(),
+        &mut scene.sim.substrate,
+        &mut scene.sim.interner,
+        &scene.sim.terrain_objects,
+        &scene.sim.session,
+        &scene.sim.debug_tools,
+        &scene.sim.object_placement_scope,
+        &mut scene.sim.scenario_rng,
+        &scene.sim.fog,
+        &scene.sim.house_alliances,
+        &mut scene.sim.lifecycle_test_events,
+        &mut scene.sim.sound_events,
+        &scene.sim.team_script_vm,
+        &scene.sim.houses,
+        &scene.sim.map,
+        &scene.sim.ares_firestorm,
+        &scene.sim.ares_tunnels,
+        &scene.sim.trigger_runtime,
         &scene.rules,
         scene.tank,
-        &mut crate::sim::world::FrameEffects::default(),
     );
+    scene.sim.apply_call_follow_ups_for_test(&scene.rules);
     let refused = case["controls"]
         .as_array()
         .unwrap()

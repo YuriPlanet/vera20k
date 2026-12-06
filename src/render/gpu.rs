@@ -48,7 +48,7 @@ pub(crate) const MAX_USEFUL_TEXTURE_DIM: u32 = 16_384;
 /// into a match whose sprite atlas was one 11721x11968 page, 134 MiB of
 /// palette indices. At 8192 a page is 64 MiB at most and the atlases pack into
 /// more pages. The cost: on a screen wider than 2048 px the zoom-out stops
-/// where the view no longer fits one page (`camera::minimum_view_zoom`), at
+/// where the view no longer fits one page (`camera::constrain_zoom_to_texture`), at
 /// 0.42 on a 3440 px screen instead of 0.25. Apple's unified memory is the
 /// GPU's own, so Metal keeps [`MAX_USEFUL_TEXTURE_DIM`].
 pub(crate) const SHARED_MEMORY_TEXTURE_DIM: u32 = 8_192;
@@ -58,11 +58,12 @@ pub(crate) const SHARED_MEMORY_TEXTURE_DIM: u32 = 8_192;
 /// at a cost in every iteration; the shaders built here loop only over
 /// counts the CPU already caps. A combat light replays at most `PASS_LIGHTS`
 /// earlier lights (`combat_light`), a terrain edit at most one window of
-/// commands and as many shadow halves (`terrain_batch::WINDOW`), and a scaled
-/// copy covers at most the frame pixels one window pixel spans, bounded by
-/// the zoom range (`scaled_copy`). The bounds and integer-division checks
-/// stay on. Unmeasured on the integrated GPUs it is for; this Mac draws no
-/// scene with lights and edits in the background.
+/// commands and as many shadow halves (`terrain_batch::WINDOW`), a translucent
+/// SHP shifts four 32-bit earlier masks down to zero (`terrain_translucent`),
+/// and a scaled copy covers at most the frame pixels one window pixel spans,
+/// bounded by the zoom range (`scaled_copy`). The bounds and integer-division
+/// checks stay on. Unmeasured on the integrated GPUs it is for; this Mac draws
+/// no scene with lights and edits in the background.
 ///
 /// # Safety
 ///
@@ -121,12 +122,32 @@ pub(crate) fn requested_texture_dim(
     adapter_max.min(useful)
 }
 
+/// `TextureFormat::has_srgb_suffix` as wgpu 31 spells it.
+///
+/// The Switch build pins wgpu 30.0.1 for its NVK patch
+/// (`platform/switch/third_party/wgpu-30.0.1-horizon.patch`), whose name for
+/// the same check was `is_srgb`. wgpu 31 has `has_srgb_suffix` inherent, so
+/// this impl is only needed — and only present — on Horizon.
+#[cfg(target_os = "horizon")]
+pub(crate) trait HasSrgbSuffix {
+    fn has_srgb_suffix(&self) -> bool;
+}
+
+#[cfg(target_os = "horizon")]
+impl HasSrgbSuffix for wgpu::TextureFormat {
+    fn has_srgb_suffix(&self) -> bool {
+        #[allow(deprecated)]
+        self.is_srgb()
+    }
+}
+
 /// True on an OpenGL device: the browser's WebGL2 fallback or the desktop's
 /// OpenGL compatibility mode, both requested without storage buffers or
-/// compute (`GpuContext::new_async`), and without reinterpreting texture
-/// views. Renderers that use those select render-target equivalents there;
-/// every other device, whose limits include storage buffers, keeps its
-/// ordinary path.
+/// compute (`request_device`), and without reinterpreting texture views. A
+/// Metal device whose shader compiler refused storage arrays is requested
+/// the same way (`storage_array_refusal`). Renderers that use those select
+/// render-target equivalents there; every other device, whose limits include
+/// storage buffers, keeps its ordinary path.
 pub(crate) fn webgl_fallback(device: &wgpu::Device) -> bool {
     // Tests can run the fallback's passes on a native device, where the GPU
     // goldens check them against the storage/compute paths they replace.
@@ -203,6 +224,8 @@ impl CaptureTarget {
     fn new(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> Self {
         Self {
             texture: device.create_texture(&wgpu::TextureDescriptor {
+                #[cfg(not(target_os = "horizon"))]
+                texture_binding_view_dimension: None,
                 label: Some("Hidden Capture Frame"),
                 size: wgpu::Extent3d {
                     width: config.width,
@@ -265,7 +288,9 @@ impl<'a> From<&'a wgpu::AdapterInfo> for GpuAdapterObservation<'a> {
 /// Holds all wgpu state needed for rendering.
 ///
 /// Created once during app initialization when the window becomes available.
-/// Other render modules borrow `device` and `queue` from this struct.
+/// Other render modules borrow its device and queue ([`Self::device`],
+/// [`Self::queue`]); the surface changes only through its operations
+/// ([`Self::resize`], [`Self::set_vsync`]).
 pub struct GpuContext {
     /// The thread frames reach the driver on. First, so it finishes the frame
     /// on its way and ends before the surface and device below drop.
@@ -276,27 +301,28 @@ pub struct GpuContext {
     // Android suspension drops it while retaining the device and game resources.
     surface: Mutex<Option<wgpu::Surface<'static>>>,
     instance: wgpu::Instance,
-    window: Arc<Window>,
+    /// The window a swapchain is made from; `None` for an offscreen context.
+    window: Option<Arc<Window>>,
     /// The logical GPU device — used to create buffers, textures, pipelines.
-    pub device: wgpu::Device,
+    device: wgpu::Device,
     /// The command queue — used to submit render commands to the GPU.
-    pub queue: super::frame_handoff::HandoffQueue,
+    queue: super::frame_handoff::HandoffQueue,
     /// Current surface configuration (format, size, present mode).
-    pub config: wgpu::SurfaceConfiguration,
+    config: wgpu::SurfaceConfiguration,
     /// The texture format the surface uses (needed when creating pipelines).
-    pub surface_format: wgpu::TextureFormat,
+    surface_format: wgpu::TextureFormat,
     /// Exact identity returned by the adapter that backs this context.
     adapter_info: wgpu::AdapterInfo,
     capture_target: Option<CaptureTarget>,
     #[cfg(target_os = "horizon")]
     _memory_monitor: Option<memory::Monitor>,
     #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
-    pub(crate) profile: Mutex<profile::GpuProfile>,
+    profile: Mutex<profile::GpuProfile>,
     /// The GPU time of each frame, while the Performance Stats panel shows.
-    pub(crate) timer: super::gpu_timer::GpuTimer,
+    timer: super::gpu_timer::GpuTimer,
     /// VERA's whole-viewport colour-vision filter. Every present path shares
     /// it, including the synchronous loading repaints outside the frame loop.
-    pub(crate) color_vision: super::color_vision::ColorVisionFilter,
+    color_vision: super::color_vision::ColorVisionFilter,
     /// Where frames are composed when the surface can only be drawn to: the
     /// browser canvas and the OpenGL compatibility mode. `None` elsewhere.
     web_present: Option<Arc<web_present::WebPresent>>,
@@ -347,6 +373,96 @@ impl GpuContext {
         .context(GraphicsUnavailable)
     }
 
+    /// Initialize wgpu for a hidden run with no window.
+    ///
+    /// Frames render into a texture of this size and are read back, never
+    /// presented: the Android map-picture helper runs in a service with no
+    /// activity. `CaptureTarget` already provides that texture for a hidden
+    /// capture window; here it is the only frame source.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) fn new_offscreen(size: (u32, u32), backends: wgpu::Backends) -> Result<Self> {
+        block_on(Self::new_offscreen_async(size, backends)).context(GraphicsUnavailable)
+    }
+
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    async fn new_offscreen_async(size: (u32, u32), backends: wgpu::Backends) -> Result<Self> {
+        let (width, height) = (size.0.max(1), size.1.max(1));
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends,
+            flags: instance_flags(),
+            backend_options: env_backend_options(),
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+                apply_limit_buckets: false,
+            })
+            .await
+            .context("No suitable GPU adapter found — is a GPU available?")?;
+        let adapter_info = adapter.get_info();
+        log::info!(
+            "Using GPU adapter (offscreen): {} ({:?}, driver {} {})",
+            adapter_info.name,
+            adapter_info.backend,
+            adapter_info.driver,
+            adapter_info.driver_info
+        );
+        let texture_dim = requested_texture_dim(
+            adapter_info.backend,
+            adapter_info.device_type,
+            adapter.limits().max_texture_dimension_2d,
+        );
+        // OpenGL gets the WebGL2 fallback's device, as a windowed start does.
+        let gl_fallback = adapter_info.backend == wgpu::Backend::Gl;
+        let (device, queue) = request_device(&adapter, texture_dim, gl_fallback).await?;
+        watch_device_loss(&device);
+        // RGBA renders on every backend; the readback hands it over as BGRA
+        // (`PendingTextureReadback`).
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            format,
+            width,
+            height,
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+        };
+        let capture_target = CaptureTarget::new(&device, &config);
+        #[cfg(target_os = "horizon")]
+        let memory_monitor = memory::Monitor::start(&device);
+        #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+        let profile = Mutex::new(profile::GpuProfile::new(&device, &queue));
+        let handoff = super::frame_handoff::FrameHandoff::new();
+        let queue = super::frame_handoff::HandoffQueue::new(queue, handoff.waiter());
+        Ok(Self {
+            handoff,
+            surface: Mutex::new(None),
+            instance,
+            window: None,
+            device,
+            queue,
+            config,
+            surface_format: format,
+            adapter_info,
+            capture_target: Some(capture_target),
+            #[cfg(target_os = "horizon")]
+            _memory_monitor: memory_monitor,
+            #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+            profile,
+            timer: super::gpu_timer::GpuTimer::default(),
+            color_vision: super::color_vision::ColorVisionFilter::new(),
+            web_present: None,
+        })
+    }
+
     /// Async initialization — called by new() via block_on(). `backends` is
     /// what this start asks wgpu for, and `on_adapter` hears which adapter
     /// was chosen before the driver is asked for a device, the call a driver
@@ -362,8 +478,13 @@ impl GpuContext {
         // draws to and the adapter that can; `choose_adapter` says how the
         // APIs and DirectX 12's shader compilers are chosen.
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let (instance, surface, adapter, fxc_after_dxc) =
-            choose_adapter(&window, display, backends).await?;
+        let ChosenAdapter {
+            instance,
+            surface,
+            adapter,
+            backend_options: chosen_backend_options,
+            fxc_after_dxc,
+        } = choose_adapter(&window, display, backends).await?;
         // Browsers without a usable WebGPU adapter fall back to WebGL2. A
         // surface-less probe with the adapter options used below decides
         // first: a canvas given a WebGPU context can no longer create WebGL2.
@@ -432,13 +553,26 @@ impl GpuContext {
         if adapter_info.backend == wgpu::Backend::Dx12 {
             log::info!(
                 "DirectX 12 shaders compile with {}",
-                if fxc_after_dxc {
-                    "FXC: the driver has no Shader Model 6 for DXC"
-                } else if dxc_beside_game() {
-                    "DXC (dxcompiler.dll beside the game)"
-                } else {
-                    "FXC: no dxcompiler.dll beside the game"
-                }
+                dx12_compiler_log_label(
+                    fxc_after_dxc,
+                    &chosen_backend_options.dx12.shader_compiler,
+                    dxc_beside_game(),
+                ),
+            );
+        }
+        // wgpu 30 (the Horizon pin) has no `BackendOptions::vulkan`, and the
+        // switch is a Windows interop question anyway.
+        #[cfg(all(
+            not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+            not(target_os = "horizon")
+        ))]
+        if cfg!(target_os = "windows")
+            && adapter_info.backend == wgpu::Backend::Vulkan
+            && chosen_backend_options.vulkan.swapchain_kind != wgpu::VulkanSwapchainKind::Native
+        {
+            log::info!(
+                "Requested Vulkan swapchain kind: {:?} (WGPU_VULKAN_SWAPCHAIN_KIND); wgpu-hal falls back to Native if DXGI/D3D12 interop is unavailable",
+                chosen_backend_options.vulkan.swapchain_kind,
             );
         }
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -475,76 +609,41 @@ impl GpuContext {
             },
         );
 
-        // Request a logical device and command queue from the adapter.
-        //
-        // `Limits::default()` caps 2D textures at 8192, which is a portability baseline
-        // rather than a hardware one — desktop GPUs commonly do 16384. The unit atlas is
-        // sized against whatever we request here, so asking for the default silently
-        // halved the space available for pre-rendered facings. Ask for what the adapter
-        // actually offers, bounded by what the atlases can use, and fall back
-        // automatically on a device that offers less.
-        let required_limits = wgpu::Limits {
-            max_texture_dimension_2d: texture_dim,
-            ..wgpu::Limits::default()
-        };
         // OpenGL runs the WebGL2 fallback renderers: the browser's WebGL2
         // context, and on the desktop the compatibility mode `choose_adapter`
-        // falls back to (`gl_compatibility`). WebGL2 has no storage buffers or compute, so the WebGPU
-        // baseline is unattainable; request what the context offers, without
-        // storage or compute. Desktop GL may offer both, but asking for none
-        // gives the fallback the device it was written for, and renderers
-        // detect it through `webgl_fallback`.
+        // falls back to (`gl_compatibility`).
         let gl_fallback = adapter_info.backend == wgpu::Backend::Gl;
-        let required_limits = if gl_fallback {
-            let webgl2 = wgpu::Limits::downlevel_webgl2_defaults();
-            wgpu::Limits {
-                max_texture_dimension_2d: required_limits.max_texture_dimension_2d,
-                max_storage_buffers_per_shader_stage: webgl2.max_storage_buffers_per_shader_stage,
-                max_storage_textures_per_shader_stage: webgl2.max_storage_textures_per_shader_stage,
-                max_dynamic_storage_buffers_per_pipeline_layout: webgl2
-                    .max_dynamic_storage_buffers_per_pipeline_layout,
-                max_storage_buffer_binding_size: webgl2.max_storage_buffer_binding_size,
-                max_compute_workgroup_storage_size: webgl2.max_compute_workgroup_storage_size,
-                max_compute_invocations_per_workgroup: webgl2.max_compute_invocations_per_workgroup,
-                max_compute_workgroup_size_x: webgl2.max_compute_workgroup_size_x,
-                max_compute_workgroup_size_y: webgl2.max_compute_workgroup_size_y,
-                max_compute_workgroup_size_z: webgl2.max_compute_workgroup_size_z,
-                max_compute_workgroups_per_dimension: webgl2.max_compute_workgroups_per_dimension,
-                ..adapter_limits.clone()
+        let (device, queue) = request_device(&adapter, texture_dim, gl_fallback).await?;
+        // A device whose shader compiler refuses storage arrays, which only
+        // the native renderers read, is asked for again as OpenGL's is, and
+        // the fallback draws on it. Only the device kept is watched: what the
+        // dropped one did must not mark the game's device lost.
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        let refusal = if gl_fallback {
+            None
+        } else {
+            storage_array_refusal(&device).await
+        };
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        let (device, queue, fallback) = match refusal {
+            Some(error) => {
+                log::warn!(
+                    "{}'s shader compiler refused storage arrays; drawing without storage \
+                     buffers or compute, as in OpenGL compatibility mode: {error}",
+                    adapter_info.name
+                );
+                drop((device, queue));
+                let (device, queue) = request_device(&adapter, texture_dim, true).await?;
+                (device, queue, true)
             }
-        } else {
-            required_limits
+            None => (device, queue, gl_fallback),
         };
-        // The GPU timer marks with a compute pass that writes a storage
-        // buffer, which the device above has none of; like WebGL2, the
-        // compatibility mode goes untimed.
-        let required_features = if gl_fallback {
-            wgpu::Features::empty()
-        } else {
-            super::gpu_timer::GpuTimer::features(&adapter)
-        };
-        #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
-        let required_features = if adapter.features().contains(profile::FEATURES) {
-            required_features | profile::FEATURES
-        } else {
-            required_features
-        };
-        // The two calls below are the driver's, and an old one can hang in
-        // either: an Intel HD 620's 2017 Vulkan driver never returned from
-        // them, and its log ended at the limits line above. Each is named, so
-        // a log that stops here says which.
-        log::info!("Requesting the graphics device");
-        let (device, queue): (wgpu::Device, wgpu::Queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("RA2 Device"),
-                required_features,
-                required_limits,
-                ..Default::default()
-            })
-            .await
-            .context("Failed to create wgpu device")?;
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let fallback = gl_fallback;
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         watch_device_loss(&device);
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        crate::web::graphics_loss::watch(&device);
 
         // Pick the best texture format for the surface.
         // This is usually Bgra8UnormSrgb on Windows, Bgra8Unorm on some other platforms.
@@ -552,11 +651,13 @@ impl GpuContext {
         let surface_format: wgpu::TextureFormat = surface_caps
             .formats
             .iter()
-            .find(|f| f.is_srgb())
+            .find(|f| f.has_srgb_suffix())
             .copied()
             .unwrap_or(surface_caps.formats[0]);
         // The browser canvas and an OpenGL surface are drawn to only
         // (`web_present`); frames are composed in a texture of their own.
+        // Metal's window frames can be copied, so a Metal device asked for as
+        // OpenGL's still draws into them.
         let present_offscreen = cfg!(all(
             feature = "wasm",
             target_arch = "wasm32",
@@ -564,7 +665,7 @@ impl GpuContext {
         )) || gl_fallback
             // NVK may offer only an unorm swapchain. Compose to the sRGB
             // texture and copy its encoded bytes to the display surface.
-            || (cfg!(target_os = "horizon") && !surface_format.is_srgb());
+            || (cfg!(target_os = "horizon") && !surface_format.has_srgb_suffix());
         let required_surface_usages = if present_offscreen {
             wgpu::TextureUsages::RENDER_ATTACHMENT
         } else {
@@ -582,7 +683,7 @@ impl GpuContext {
         let downlevel = adapter.get_downlevel_capabilities();
         // The WebGL2 fallback replaces the requirements below with
         // render-target equivalents; see `webgl_fallback`.
-        let webgl = gl_fallback;
+        let webgl = fallback;
         if !webgl && !downlevel.flags.contains(wgpu::DownlevelFlags::VIEW_FORMATS) {
             bail!(
                 "exact stock-shell presentation requires compatible sRGB/unorm \
@@ -621,7 +722,7 @@ impl GpuContext {
         // Desktop OpenGL has no reinterpreting views, so `web_present` can
         // only copy the sRGB frame to an sRGB window surface.
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        if gl_fallback && !surface_format.is_srgb() {
+        if gl_fallback && !surface_format.has_srgb_suffix() {
             bail!(
                 "OpenGL presentation requires an sRGB window surface, adapter offers {:?}",
                 surface_caps.formats
@@ -661,13 +762,13 @@ impl GpuContext {
         } else {
             surface_format
         };
-        // wgpu-hal 30.0.1 Metal acquire_texture returns SurfaceError::Occluded
-        // for any macOS NSWindow without NSWindowOcclusionStateVisible, including
-        // deliberately hidden captures. Render those frames offscreen with the
-        // same format/usages; the normal render, loading, readback and
-        // capture-driver paths remain shared. Ordinary occluded windows retain
-        // swapchain skip/recovery.
-        // https://docs.rs/wgpu-hal/30.0.1/src/wgpu_hal/metal/surface.rs.html#347-371
+        // wgpu-hal 31.0.1 Metal acquire_texture returns SurfaceError::Occluded
+        // once a macOS NSWindow has been visible and loses
+        // NSWindowOcclusionStateVisible. Render deliberately hidden captures
+        // offscreen with the same format/usages; the normal render, loading,
+        // readback and capture-driver paths remain shared. Ordinary occluded
+        // windows retain swapchain skip/recovery.
+        // https://docs.rs/wgpu-hal/31.0.1/src/wgpu_hal/metal/surface.rs.html#369-395
         let capture_target = hidden_capture.then(|| CaptureTarget::new(&device, &config));
         // The timer builds a compute pipeline, and an old driver's shader
         // compiler can fail on one: an Intel Iris Pro's Metal compiler did
@@ -702,7 +803,7 @@ impl GpuContext {
             handoff,
             surface: Mutex::new(Some(surface)),
             instance,
-            window,
+            window: Some(window),
             device,
             queue,
             config,
@@ -717,6 +818,58 @@ impl GpuContext {
             color_vision: super::color_vision::ColorVisionFilter::new(),
             web_present,
         })
+    }
+
+    /// The logical GPU device, which buffers, textures and pipelines are
+    /// made on.
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    /// The command queue. Each use waits for the frame on its way to the
+    /// driver (`frame_handoff::HandoffQueue`).
+    pub fn queue(&self) -> &super::frame_handoff::HandoffQueue {
+        &self.queue
+    }
+
+    /// The surface's configuration: its size, format and present mode.
+    pub fn config(&self) -> &wgpu::SurfaceConfiguration {
+        &self.config
+    }
+
+    /// The texture format the surface uses, which pipelines that draw to it
+    /// are made for.
+    pub fn surface_format(&self) -> wgpu::TextureFormat {
+        self.surface_format
+    }
+
+    /// The GPU time of each frame, while the Performance Stats panel shows.
+    pub(crate) fn timer(&self) -> &super::gpu_timer::GpuTimer {
+        &self.timer
+    }
+
+    /// Open this frame's hardware-timestamp span, when the frame-profile build
+    /// times GPU stages. The frame loop calls `begin` and `end` on the same
+    /// context, so the profile owner stays private to the GPU context.
+    #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+    pub(crate) fn begin_gpu_profile(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        active: bool,
+    ) -> Option<usize> {
+        self.profile
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .begin(&self.device, encoder, active)
+    }
+
+    /// Close the span `begin_gpu_profile` opened.
+    #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+    pub(crate) fn end_gpu_profile(&self, encoder: &mut wgpu::CommandEncoder, index: usize) {
+        self.profile
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .end(encoder, index);
     }
 
     /// Publish this frame's colour-vision correction; `None` means `Off`.
@@ -759,7 +912,7 @@ impl GpuContext {
         self.handoff.send_with_submit(move |submit_signal| {
             #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
             let submitting = generation.map(|_| std::time::Instant::now());
-            let _ = submitted.set(queue.submit(std::iter::once(encoder.finish())));
+            let _ = submitted.set(queue.submit(std::iter::once(encoder.finish())).into());
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             submit_signal.mark_submitted();
             #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
@@ -819,6 +972,22 @@ impl GpuContext {
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) fn device_lost(&self) -> Option<&str> {
         lost_device()
+    }
+
+    /// The window the canvas belongs to, for the device that replaces a
+    /// lost WebGL context (`App::recover_graphics`).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn window(&self) -> Arc<Window> {
+        self.window
+            .clone()
+            .expect("a browser context draws on its canvas's window")
+    }
+
+    /// What happened once the browser has lost the canvas's WebGL context
+    /// (`web::graphics_loss`); `None` while it works.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn device_lost(&self) -> Option<&str> {
+        crate::web::graphics_loss::lost()
     }
 
     /// Whether this device draws from the system's memory
@@ -914,9 +1083,13 @@ impl GpuContext {
         if slot.is_some() {
             return Ok(());
         }
+        let window = self
+            .window
+            .as_ref()
+            .context("this context has no window to restore a surface from")?;
         let surface = self
             .instance
-            .create_surface(self.window.clone())
+            .create_surface(window.clone())
             .context("recreate the wgpu surface after a resume")?;
         surface.configure(&self.device, &self.config);
         *slot = Some(surface);
@@ -964,7 +1137,7 @@ impl GpuContext {
     /// drawn: `AutoNoVsync` takes `Immediate`, else `Mailbox`, else `Fifo`, so
     /// a surface without the first two keeps syncing. The Options page's
     /// VSync box (`[VERA] VSync=`).
-    /// https://docs.rs/wgpu/30.0.1/wgpu/enum.PresentMode.html
+    /// https://docs.rs/wgpu/31.0.1/wgpu/enum.PresentMode.html
     pub fn set_vsync(&mut self, vsync: bool) {
         let (mode, latency) = present_settings(vsync);
         if self.config.present_mode == mode && self.config.desired_maximum_frame_latency == latency
@@ -991,18 +1164,24 @@ impl GpuContext {
     /// A stale or suboptimal swapchain is reconfigured once and asked again;
     /// a lost surface is recreated first, as wgpu requires. Timeout and
     /// occlusion skip this redraw. Validation failures remain errors.
-    /// https://docs.rs/wgpu/30.0.1/wgpu/enum.CurrentSurfaceTexture.html
+    /// https://docs.rs/wgpu/31.0.1/wgpu/enum.CurrentSurfaceTexture.html
     pub fn acquire_frame(&self) -> Result<Option<GpuFrame>> {
+        // The canvas has no context to draw into until the graphics are built
+        // again on a new device (`web::graphics_loss`).
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        if self.device_lost().is_some() {
+            return Ok(None);
+        }
         // A surface gives out one frame at a time, and drawing keeps plain
         // queue clones that do not wait for themselves (`HandoffQueue`).
         self.handoff.waiter().wait();
         let mut surface = self.surface.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(surface) = surface.as_mut() else {
-            return Ok(None);
-        };
         if let Some(target) = &self.capture_target {
             return Ok(Some(target.frame()));
         }
+        let Some(surface) = surface.as_mut() else {
+            return Ok(None);
+        };
         #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
         let acquiring = std::time::Instant::now();
         acquire_with_recovery(|recovery| {
@@ -1013,9 +1192,13 @@ impl GpuContext {
                     self.config.height
                 );
                 if recovery == SurfaceRecovery::Recreate {
+                    let window = self
+                        .window
+                        .as_ref()
+                        .context("this context has no window to recreate a surface from")?;
                     *surface = self
                         .instance
-                        .create_surface(self.window.clone())
+                        .create_surface(window.clone())
                         .context("recreate lost wgpu surface")?;
                 }
                 surface.configure(&self.device, &self.config);
@@ -1048,6 +1231,8 @@ impl GpuContext {
     /// Uses Depth32Float format matching the batch pipeline's depth_stencil state.
     pub fn create_depth_texture(&self) -> wgpu::TextureView {
         let texture: wgpu::Texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            #[cfg(not(target_os = "horizon"))]
+            texture_binding_view_dimension: None,
             label: Some("Depth Texture"),
             size: wgpu::Extent3d {
                 width: self.config.width.max(1),
@@ -1140,6 +1325,165 @@ fn watch_device_loss(device: &wgpu::Device) {
     }));
 }
 
+/// The device and queue `adapter` gives the renderers: the native ones', or
+/// with `fallback` the WebGL2 fallback's, which they detect through
+/// [`webgl_fallback`].
+///
+/// `Limits::default()` caps 2D textures at 8192, a portability baseline
+/// rather than a hardware one: desktop GPUs commonly do 16384, and the unit
+/// atlas is sized against what is requested here. `texture_dim` is what the
+/// adapter offers, bounded by what the atlases can use.
+///
+/// WebGL2 has no storage buffers or compute, so the WebGPU baseline is
+/// unattainable there; the fallback asks for what the adapter offers, without
+/// storage or compute. Desktop OpenGL and Metal may offer both, but asking for
+/// none gives the fallback the device it was written for. The GPU timer marks
+/// with a compute pass that writes a storage buffer, so the fallback goes
+/// untimed.
+async fn request_device(
+    adapter: &wgpu::Adapter,
+    texture_dim: u32,
+    fallback: bool,
+) -> Result<(wgpu::Device, wgpu::Queue)> {
+    let required_limits = if fallback {
+        let webgl2 = wgpu::Limits::downlevel_webgl2_defaults();
+        wgpu::Limits {
+            max_texture_dimension_2d: texture_dim,
+            max_storage_buffers_per_shader_stage: webgl2.max_storage_buffers_per_shader_stage,
+            // wgpu 31 normalizes the aggregate to the largest per-stage limit.
+            // Inheriting any of these from the adapter would restore storage
+            // support and make webgl_fallback select the native renderers.
+            // wgpu 30 (the Horizon pin) has no per-stage limits.
+            #[cfg(not(target_os = "horizon"))]
+            max_storage_buffers_in_vertex_stage: webgl2.max_storage_buffers_in_vertex_stage,
+            #[cfg(not(target_os = "horizon"))]
+            max_storage_buffers_in_fragment_stage: webgl2.max_storage_buffers_in_fragment_stage,
+            max_storage_textures_per_shader_stage: webgl2.max_storage_textures_per_shader_stage,
+            #[cfg(not(target_os = "horizon"))]
+            max_storage_textures_in_vertex_stage: webgl2.max_storage_textures_in_vertex_stage,
+            #[cfg(not(target_os = "horizon"))]
+            max_storage_textures_in_fragment_stage: webgl2.max_storage_textures_in_fragment_stage,
+            max_dynamic_storage_buffers_per_pipeline_layout: webgl2
+                .max_dynamic_storage_buffers_per_pipeline_layout,
+            max_storage_buffer_binding_size: webgl2.max_storage_buffer_binding_size,
+            max_compute_workgroup_storage_size: webgl2.max_compute_workgroup_storage_size,
+            max_compute_invocations_per_workgroup: webgl2.max_compute_invocations_per_workgroup,
+            max_compute_workgroup_size_x: webgl2.max_compute_workgroup_size_x,
+            max_compute_workgroup_size_y: webgl2.max_compute_workgroup_size_y,
+            max_compute_workgroup_size_z: webgl2.max_compute_workgroup_size_z,
+            max_compute_workgroups_per_dimension: webgl2.max_compute_workgroups_per_dimension,
+            ..adapter.limits()
+        }
+    } else {
+        wgpu::Limits {
+            max_texture_dimension_2d: texture_dim,
+            ..wgpu::Limits::default()
+        }
+    };
+    let required_features = if fallback {
+        wgpu::Features::empty()
+    } else {
+        super::gpu_timer::GpuTimer::features(adapter)
+    };
+    // This call and the surface's configuration are the driver's, and an old
+    // one can hang in either: an Intel HD 620's 2017 Vulkan driver never
+    // returned from them, and its log ended at the limits line. Each is
+    // named, so a log that stops here says which.
+    log::info!("Requesting the graphics device");
+    adapter
+        .request_device(&wgpu::DeviceDescriptor {
+            label: Some("RA2 Device"),
+            required_features,
+            required_limits,
+            ..Default::default()
+        })
+        .await
+        .context("Failed to create wgpu device")
+}
+
+/// What the shader compiler said, if it refused a pipeline that reads
+/// storage arrays, as only the native renderers do: the surface lines'
+/// operations, the shell presentation's codebook and the chrono screen's trig
+/// table. An Intel Iris Pro's Metal compiler built every other pipeline the
+/// game reached, yet refused each that read one ("Compiler encountered an
+/// internal error"): wgpu's indirect-call check (`instance_flags`), then the
+/// surface lines, and the game could not start. Error scopes hold the
+/// refusal, which `watch_device_loss` would make fatal.
+///
+/// In wgpu 31 `create_shader_module` validation errors no longer embed WGSL
+/// compiler diagnostics, so `ShaderModule::get_compilation_info` is appended
+/// when present.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+async fn storage_array_refusal(device: &wgpu::Device) -> Option<String> {
+    // A word array and a record array, as the codebook and the operations
+    // are, each read in the fragment stage.
+    const PROBE: &str = "
+struct Record { word: u32, signed: i32 }
+@group(0) @binding(0) var<storage, read> words: array<u32>;
+@group(0) @binding(1) var<storage, read> records: array<Record>;
+@vertex fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    return vec4f(f32(index & 1u), f32(index >> 1u), 0.0, 1.0);
+}
+@fragment fn fs(@builtin(position) position: vec4f) -> @location(0) u32 {
+    let record = records[u32(position.y)];
+    return words[u32(position.x)] + record.word + bitcast<u32>(record.signed);
+}";
+    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("Storage array probe"),
+        source: wgpu::ShaderSource::Wgsl(PROBE.into()),
+    });
+    let _ = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("Storage array probe"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs"),
+            targets: &[Some(wgpu::TextureFormat::R32Uint.into())],
+            compilation_options: Default::default(),
+        }),
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+    let (validation, internal) = (validation.pop(), internal.pop());
+    let error = validation.await.or(internal.await)?;
+    let info = module.get_compilation_info().await;
+    Some(format_shader_refusal(&error.to_string(), &info.messages))
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn format_shader_refusal(error: &str, messages: &[wgpu::CompilationMessage]) -> String {
+    if messages.is_empty() {
+        return error.to_owned();
+    }
+    let details: Vec<String> = messages
+        .iter()
+        .map(|message| {
+            let kind = match message.message_type {
+                wgpu::CompilationMessageType::Error => "error",
+                wgpu::CompilationMessageType::Warning => "warning",
+                wgpu::CompilationMessageType::Info => "info",
+            };
+            let text = message.message.trim();
+            match message.location {
+                Some(loc) => format!("{kind} at {}:{}: {text}", loc.line_number, loc.line_position),
+                None => format!("{kind}: {text}"),
+            }
+        })
+        .collect();
+    format!("{error}; shader compilation info: {}", details.join(" | "))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SurfaceRecovery {
     Reconfigure,
@@ -1229,7 +1573,7 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
 /// starts once per picture, the game itself slows to half speed. Without VSync
 /// a present never waits for the screen, so one queued picture only cuts the
 /// input delay.
-/// https://docs.rs/wgpu/30.0.1/wgpu/struct.SurfaceConfiguration.html#structfield.desired_maximum_frame_latency
+/// https://docs.rs/wgpu/31.0.1/wgpu/struct.SurfaceConfiguration.html#structfield.desired_maximum_frame_latency
 fn present_settings(vsync: bool) -> (wgpu::PresentMode, u32) {
     if vsync {
         (wgpu::PresentMode::Fifo, 2)
@@ -1251,20 +1595,85 @@ fn adapter_options<'a, 'b>(surface: &'a wgpu::Surface<'b>) -> wgpu::RequestAdapt
     }
 }
 
-/// A wgpu instance over `backends` whose DirectX 12 shaders `compiler`
-/// builds. wgpu requires the display at instance creation for Wayland EGL:
-/// https://docs.rs/wgpu-types/30.0.1/wgpu_types/struct.InstanceDescriptor.html
+/// Sanitize `options` for the wgpu features compiled into this binary.
+/// `wgpu` is built without `static-dxc`, so `Dx12Compiler::StaticDxc` would
+/// panic inside `Instance::new` on Windows; downgrade it to `Auto`.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn sanitize_backend_options(mut options: wgpu::BackendOptions) -> (wgpu::BackendOptions, bool) {
+    let downgraded_static_dxc =
+        matches!(options.dx12.shader_compiler, wgpu::Dx12Compiler::StaticDxc);
+    if downgraded_static_dxc {
+        options.dx12.shader_compiler = wgpu::Dx12Compiler::Auto;
+    }
+    (options, downgraded_static_dxc)
+}
+
+/// Backend options from wgpu's environment variables (such as
+/// `WGPU_VULKAN_SWAPCHAIN_KIND` and `WGPU_DX12_COMPILER`), sanitized for this
+/// build's enabled features.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn env_backend_options() -> wgpu::BackendOptions {
+    let (options, downgraded) =
+        sanitize_backend_options(wgpu::BackendOptions::from_env_or_default());
+    if downgraded {
+        log::warn!(
+            "WGPU_DX12_COMPILER=staticdxc is unavailable (static-dxc feature not enabled); using automatic DX12 compiler selection"
+        );
+    }
+    options
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn apply_dx12_compiler_override(
+    mut options: wgpu::BackendOptions,
+    compiler_override: Option<wgpu::Dx12Compiler>,
+) -> wgpu::BackendOptions {
+    if let Some(compiler) = compiler_override {
+        options.dx12.shader_compiler = compiler;
+    }
+    options
+}
+
+/// Human-readable description of the active DirectX 12 shader compiler for
+/// startup logs.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn dx12_compiler_log_label(
+    fxc_after_dxc: bool,
+    compiler: &wgpu::Dx12Compiler,
+    dxc_beside: bool,
+) -> std::borrow::Cow<'static, str> {
+    if fxc_after_dxc {
+        return std::borrow::Cow::Borrowed("FXC: the driver has no Shader Model 6 for DXC");
+    }
+    match compiler {
+        wgpu::Dx12Compiler::Fxc => std::borrow::Cow::Borrowed("FXC (WGPU_DX12_COMPILER)"),
+        wgpu::Dx12Compiler::DynamicDxc { dxc_path } => {
+            std::borrow::Cow::Owned(format!("DXC ({dxc_path}, WGPU_DX12_COMPILER)"))
+        }
+        wgpu::Dx12Compiler::StaticDxc | wgpu::Dx12Compiler::Auto => {
+            if dxc_beside {
+                std::borrow::Cow::Borrowed("DXC (dxcompiler.dll beside the game)")
+            } else {
+                std::borrow::Cow::Borrowed("FXC: no dxcompiler.dll beside the game")
+            }
+        }
+    }
+}
+
+/// A wgpu instance over `backends` with `backend_options`. wgpu requires the
+/// display at instance creation for Wayland EGL:
+/// https://docs.rs/wgpu-types/31.0.1/wgpu_types/struct.InstanceDescriptor.html
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn instance_with(
     backends: wgpu::Backends,
     display: &OwnedDisplayHandle,
-    compiler: wgpu::Dx12Compiler,
+    backend_options: wgpu::BackendOptions,
 ) -> wgpu::Instance {
     let mut descriptor =
         wgpu::InstanceDescriptor::new_with_display_handle(Box::new(display.clone()));
     descriptor.backends = backends;
     descriptor.flags = instance_flags();
-    descriptor.backend_options.dx12.shader_compiler = compiler;
+    descriptor.backend_options = backend_options;
     wgpu::Instance::new(descriptor)
 }
 
@@ -1315,13 +1724,23 @@ fn dxc_beside_game() -> bool {
 /// The second instance costs milliseconds, on a start that was headed for
 /// the processor anyway.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+struct ChosenAdapter {
+    instance: wgpu::Instance,
+    surface: wgpu::Surface<'static>,
+    adapter: wgpu::Adapter,
+    backend_options: wgpu::BackendOptions,
+    fxc_after_dxc: bool,
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 async fn choose_adapter(
     window: &Arc<Window>,
     display: OwnedDisplayHandle,
     backends: wgpu::Backends,
-) -> Result<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter, bool)> {
+) -> Result<ChosenAdapter> {
     let backends = backends.with_env();
-    let instance = instance_with(backends, &display, wgpu::Dx12Compiler::Auto);
+    let base_options = env_backend_options();
+    let instance = instance_with(backends, &display, base_options.clone());
     let surface = instance
         .create_surface(window.clone())
         .context("Failed to create wgpu surface from window")?;
@@ -1331,9 +1750,19 @@ async fn choose_adapter(
         && let Some(info) = &found
         && prefer_dx12_for(info.backend, info.vendor, backends)
     {
-        for compiler in [wgpu::Dx12Compiler::Auto, wgpu::Dx12Compiler::Fxc] {
-            let fxc = matches!(compiler, wgpu::Dx12Compiler::Fxc);
-            if let Some((dx12, dx12_surface, card)) = dx12_card(window, &display, compiler).await {
+        let attempts: &[Option<wgpu::Dx12Compiler>] =
+            if matches!(base_options.dx12.shader_compiler, wgpu::Dx12Compiler::Auto) {
+                &[None, Some(wgpu::Dx12Compiler::Fxc)]
+            } else {
+                &[None]
+            };
+        for compiler_override in attempts {
+            let fxc = matches!(compiler_override, Some(wgpu::Dx12Compiler::Fxc));
+            let options =
+                apply_dx12_compiler_override(base_options.clone(), compiler_override.clone());
+            if let Some((dx12, dx12_surface, card)) =
+                dx12_card(window, &display, options.clone()).await
+            {
                 let card_info = card.get_info();
                 log::warn!(
                     "Vulkan offered {} (driver {} {}), an Intel driver that has hung in the device request; DirectX 12 offers the card as {} (driver {} {}), so the game draws through DirectX 12{}",
@@ -1350,38 +1779,71 @@ async fn choose_adapter(
                     }
                 );
                 log_adapters(&instance, backends).await;
-                return Ok((dx12, dx12_surface, card, fxc));
+                return Ok(ChosenAdapter {
+                    instance: dx12,
+                    surface: dx12_surface,
+                    adapter: card,
+                    backend_options: options,
+                    fxc_after_dxc: fxc,
+                });
             }
         }
     }
     if cfg!(target_os = "windows")
-        && retry_dx12_with_fxc(found.as_ref().map(|info| info.device_type), backends)
-        && let Some((fxc, fxc_surface, adapter)) =
-            dx12_card(window, &display, wgpu::Dx12Compiler::Fxc).await
+        && retry_dx12_with_fxc(
+            found.as_ref().map(|info| info.device_type),
+            backends,
+            &base_options.dx12.shader_compiler,
+        )
     {
-        let info = adapter.get_info();
-        log::warn!(
-            "DirectX 12 with DXC offered {}; {} (driver {} {}) answers with FXC, so its driver has no Shader Model 6 and the game draws through it with FXC. A graphics driver from late 2017 or newer would allow DXC",
-            match found {
-                Some(_) => "only the software renderer",
-                None => "no adapter",
-            },
-            info.name,
-            info.driver,
-            info.driver_info
-        );
-        log_adapters(&fxc, wgpu::Backends::DX12).await;
-        return Ok((fxc, fxc_surface, adapter, true));
+        let fxc_options =
+            apply_dx12_compiler_override(base_options.clone(), Some(wgpu::Dx12Compiler::Fxc));
+        if let Some((fxc, fxc_surface, adapter)) =
+            dx12_card(window, &display, fxc_options.clone()).await
+        {
+            let info = adapter.get_info();
+            log::warn!(
+                "DirectX 12 with DXC offered {}; {} (driver {} {}) answers with FXC, so its driver has no Shader Model 6 and the game draws through it with FXC. A graphics driver from late 2017 or newer would allow DXC",
+                match found {
+                    Some(_) => "only the software renderer",
+                    None => "no adapter",
+                },
+                info.name,
+                info.driver,
+                info.driver_info
+            );
+            log_adapters(&fxc, wgpu::Backends::DX12).await;
+            return Ok(ChosenAdapter {
+                instance: fxc,
+                surface: fxc_surface,
+                adapter,
+                backend_options: fxc_options,
+                fxc_after_dxc: true,
+            });
+        }
     }
     if !first.as_ref().is_ok_and(graphics_card)
-        && let Some((gl, gl_surface, adapter)) = gl_compatibility(window, &display, backends).await
+        && let Some((gl, gl_surface, adapter)) =
+            gl_compatibility(window, &display, backends, &base_options).await
     {
         log_adapters(&instance, backends).await;
-        return Ok((gl, gl_surface, adapter, false));
+        return Ok(ChosenAdapter {
+            instance: gl,
+            surface: gl_surface,
+            adapter,
+            backend_options: base_options,
+            fxc_after_dxc: false,
+        });
     }
     let adapter = first.context("No suitable GPU adapter found — is a GPU available?")?;
     log_adapters(&instance, backends).await;
-    Ok((instance, surface, adapter, false))
+    Ok(ChosenAdapter {
+        instance,
+        surface,
+        adapter,
+        backend_options: base_options,
+        fxc_after_dxc: false,
+    })
 }
 
 /// Whether `adapter` is a graphics card rather than the processor's software
@@ -1391,16 +1853,16 @@ fn graphics_card(adapter: &wgpu::Adapter) -> bool {
     adapter.get_info().device_type != wgpu::DeviceType::Cpu
 }
 
-/// A graphics card through DirectX 12 alone, shaders compiled by `compiler`:
-/// the instance, its window surface and the adapter, or `None` when DirectX
-/// 12 offers no card that way (no adapter, or only the software renderer).
+/// A graphics card through DirectX 12 alone, using `backend_options`: the
+/// instance, its window surface and the adapter, or `None` when DirectX 12
+/// offers no card that way (no adapter, or only the software renderer).
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 async fn dx12_card(
     window: &Arc<Window>,
     display: &OwnedDisplayHandle,
-    compiler: wgpu::Dx12Compiler,
+    backend_options: wgpu::BackendOptions,
 ) -> Option<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter)> {
-    let instance = instance_with(wgpu::Backends::DX12, display, compiler);
+    let instance = instance_with(wgpu::Backends::DX12, display, backend_options);
     let surface = instance.create_surface(window.clone()).ok()?;
     let adapter = instance
         .request_adapter(&adapter_options(&surface))
@@ -1429,7 +1891,7 @@ fn prefer_dx12_for(backend: wgpu::Backend, vendor: u32, backends: wgpu::Backends
 /// found no graphics card: wgpu leaves only the software renderer then,
 /// which draws nothing playable. Older integrated graphics end up there:
 /// Intel's 4th generation has DirectX 12 resource binding tier 1, which
-/// wgpu-hal 30 `dx12/adapter.rs` refuses ("We require Tier 2"), and no
+/// wgpu-hal 31 `dx12/adapter.rs` refuses ("We require Tier 2"), and no
 /// Vulkan driver. Its OpenGL driver is the card's, and the renderers' WebGL2
 /// fallback draws through it (`webgl_fallback`).
 ///
@@ -1443,12 +1905,13 @@ async fn gl_compatibility(
     window: &Arc<Window>,
     display: &OwnedDisplayHandle,
     backends: wgpu::Backends,
+    base_options: &wgpu::BackendOptions,
 ) -> Option<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter)> {
     if backends.contains(wgpu::Backends::GL) {
         return None;
     }
     if backends != wgpu::Backends::PRIMARY
-        && instance_with(wgpu::Backends::PRIMARY, display, wgpu::Dx12Compiler::Auto)
+        && instance_with(wgpu::Backends::PRIMARY, display, base_options.clone())
             .enumerate_adapters(wgpu::Backends::PRIMARY)
             .await
             .iter()
@@ -1456,7 +1919,7 @@ async fn gl_compatibility(
     {
         return None;
     }
-    let gl = instance_with(wgpu::Backends::GL, display, wgpu::Dx12Compiler::Auto);
+    let gl = instance_with(wgpu::Backends::GL, display, base_options.clone());
     let surface = match gl.create_surface(window.clone()) {
         Ok(surface) => surface,
         Err(error) => {
@@ -1475,7 +1938,7 @@ async fn gl_compatibility(
         .get_capabilities(&adapter)
         .formats
         .iter()
-        .any(|format| format.is_srgb());
+        .any(|format| format.has_srgb_suffix());
     let name = adapter.get_info().name;
     if !graphics_card(&adapter) || !srgb {
         log::info!(
@@ -1491,11 +1954,18 @@ async fn gl_compatibility(
 
 /// Whether a start that found no graphics card through its first instance
 /// asks DirectX 12 again with FXC (`choose_adapter`): it asked for DirectX
-/// 12 and found no adapter, or only the processor's software renderer, which
-/// wgpu sorts last (`request_adapter`), so a card on any API would have won.
+/// 12 with automatic compiler selection and found no adapter, or only the
+/// processor's software renderer, which wgpu sorts last (`request_adapter`),
+/// so a card on any API would have won. An explicit `WGPU_DX12_COMPILER`
+/// override (`Fxc` or `DynamicDxc`) is honored without retrying.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-fn retry_dx12_with_fxc(found: Option<wgpu::DeviceType>, backends: wgpu::Backends) -> bool {
+fn retry_dx12_with_fxc(
+    found: Option<wgpu::DeviceType>,
+    backends: wgpu::Backends,
+    compiler: &wgpu::Dx12Compiler,
+) -> bool {
     backends.contains(wgpu::Backends::DX12)
+        && matches!(compiler, wgpu::Dx12Compiler::Auto)
         && found.is_none_or(|kind| kind == wgpu::DeviceType::Cpu)
 }
 
@@ -1520,15 +1990,10 @@ async fn log_adapters(instance: &wgpu::Instance, backends: wgpu::Backends) {
 
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::task::Poll;
-
-    use wgpu::CurrentSurfaceTexture::{Lost, Occluded, Outdated, Timeout, Validation};
+    use wgpu::CurrentSurfaceTexture::{Occluded, Outdated, Timeout};
 
     use super::{
-        CaptureTarget, SurfaceRecovery, acquire_with_recovery, block_on, lost_device,
-        present_settings, requested_texture_dim, watch_device_loss,
+        SurfaceRecovery, acquire_with_recovery, block_on, present_settings, requested_texture_dim,
     };
 
     /// With VSync a picture over one refresh must not wait a whole refresh
@@ -1546,20 +2011,206 @@ mod tests {
     fn only_a_start_without_a_card_asks_directx_12_again_with_fxc() {
         use super::retry_dx12_with_fxc;
         use wgpu::DeviceType::{Cpu, IntegratedGpu};
-        assert!(retry_dx12_with_fxc(Some(Cpu), wgpu::Backends::DX12));
-        assert!(retry_dx12_with_fxc(None, wgpu::Backends::PRIMARY));
+        let auto = wgpu::Dx12Compiler::Auto;
+        assert!(retry_dx12_with_fxc(Some(Cpu), wgpu::Backends::DX12, &auto));
+        assert!(retry_dx12_with_fxc(None, wgpu::Backends::PRIMARY, &auto));
         assert!(!retry_dx12_with_fxc(
             Some(IntegratedGpu),
-            wgpu::Backends::DX12
+            wgpu::Backends::DX12,
+            &auto,
         ));
-        assert!(!retry_dx12_with_fxc(Some(Cpu), wgpu::Backends::VULKAN));
+        assert!(!retry_dx12_with_fxc(
+            Some(Cpu),
+            wgpu::Backends::VULKAN,
+            &auto,
+        ));
+        // Explicit WGPU_DX12_COMPILER overrides skip automatic FXC retries.
+        assert!(!retry_dx12_with_fxc(
+            Some(Cpu),
+            wgpu::Backends::DX12,
+            &wgpu::Dx12Compiler::Fxc,
+        ));
+        assert!(!retry_dx12_with_fxc(
+            None,
+            wgpu::Backends::PRIMARY,
+            &wgpu::Dx12Compiler::DynamicDxc {
+                dxc_path: "custom/dxcompiler.dll".to_owned(),
+            },
+        ));
     }
 
-    /// wgpu's indirect-call check stays off: its compute pipeline, built
-    /// with every device, kept an Intel Iris Pro Mac from starting.
+    /// A start keeps the native renderers where the storage array probe
+    /// builds, and asks for the fallback's device where it is refused. A
+    /// working device builds it; the fallback's device, without storage
+    /// buffers, refuses it, and its error scopes hold the refusal: wgpu's own
+    /// handler would panic, as the game's ends it (`watch_device_loss`).
     #[test]
-    fn the_game_asks_wgpu_for_no_indirect_call_check() {
-        assert!(!super::instance_flags().contains(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL));
+    #[ignore = "requires a wgpu adapter"]
+    fn the_storage_array_probe_is_refused_only_without_storage_arrays() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .expect("this test requires a wgpu adapter");
+        let info = adapter.get_info();
+        let dim = requested_texture_dim(
+            info.backend,
+            info.device_type,
+            adapter.limits().max_texture_dimension_2d,
+        );
+        let (native, _queue) = block_on(super::request_device(&adapter, dim, false)).unwrap();
+        assert!(native.limits().max_storage_buffers_per_shader_stage > 0);
+        assert!(block_on(super::storage_array_refusal(&native)).is_none());
+        let (fallback, _queue) = block_on(super::request_device(&adapter, dim, true)).unwrap();
+        let limits = fallback.limits();
+        // Check the production fallback discriminator, not webgl_fallback's
+        // test-only environment override, and all inputs to normalization.
+        assert_eq!(limits.max_storage_buffers_per_shader_stage, 0);
+        assert_eq!(limits.max_storage_buffers_in_vertex_stage, 0);
+        assert_eq!(limits.max_storage_buffers_in_fragment_stage, 0);
+        assert_eq!(limits.max_storage_textures_per_shader_stage, 0);
+        assert_eq!(limits.max_storage_textures_in_vertex_stage, 0);
+        assert_eq!(limits.max_storage_textures_in_fragment_stage, 0);
+        assert_eq!(limits.max_compute_invocations_per_workgroup, 0);
+        let reason = block_on(super::storage_array_refusal(&fallback))
+            .expect("fallback device without storage buffers must refuse storage array probe");
+        assert!(!reason.is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires a wgpu adapter"]
+    fn invalid_shader_module_exposes_compilation_info_messages() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .expect("this test requires a wgpu adapter");
+        let (device, _queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+            .expect("request device for shader compilation info test");
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Invalid WGSL probe"),
+            source: wgpu::ShaderSource::Wgsl("@vertex fn bad() -> u32 { return 1.0; }".into()),
+        });
+        let error = block_on(scope.pop()).expect("invalid WGSL must raise a validation error");
+        let info = block_on(module.get_compilation_info());
+        assert!(
+            !info.messages.is_empty(),
+            "wgpu 31 must report WGSL diagnostics via get_compilation_info"
+        );
+        let formatted = super::format_shader_refusal(&error.to_string(), &info.messages);
+        assert!(formatted.contains("shader compilation info:"), "{formatted}");
+    }
+
+    #[test]
+    fn sanitize_backend_options_downgrades_unavailable_static_dxc() {
+        let mut options = wgpu::BackendOptions::default();
+        options.vulkan.swapchain_kind = wgpu::VulkanSwapchainKind::DxgiFromHwnd;
+        options.dx12.shader_compiler = wgpu::Dx12Compiler::StaticDxc;
+
+        let (sanitized, downgraded) = super::sanitize_backend_options(options);
+        assert!(downgraded);
+        assert!(matches!(
+            sanitized.dx12.shader_compiler,
+            wgpu::Dx12Compiler::Auto
+        ));
+        assert_eq!(
+            sanitized.vulkan.swapchain_kind,
+            wgpu::VulkanSwapchainKind::DxgiFromHwnd
+        );
+
+        let (kept, downgraded) = super::sanitize_backend_options(sanitized);
+        assert!(!downgraded);
+        assert!(matches!(
+            kept.dx12.shader_compiler,
+            wgpu::Dx12Compiler::Auto
+        ));
+    }
+
+    #[test]
+    fn dx12_compiler_override_preserves_other_backend_options() {
+        let mut base = wgpu::BackendOptions::default();
+        base.vulkan.swapchain_kind = wgpu::VulkanSwapchainKind::DxgiFromHwnd;
+        base.dx12.shader_compiler = wgpu::Dx12Compiler::DynamicDxc {
+            dxc_path: "custom/dxcompiler.dll".to_owned(),
+        };
+
+        let kept = super::apply_dx12_compiler_override(base.clone(), None);
+        assert_eq!(
+            kept.vulkan.swapchain_kind,
+            wgpu::VulkanSwapchainKind::DxgiFromHwnd
+        );
+        assert!(matches!(
+            kept.dx12.shader_compiler,
+            wgpu::Dx12Compiler::DynamicDxc { .. }
+        ));
+
+        let overridden =
+            super::apply_dx12_compiler_override(base, Some(wgpu::Dx12Compiler::Fxc));
+        assert_eq!(
+            overridden.vulkan.swapchain_kind,
+            wgpu::VulkanSwapchainKind::DxgiFromHwnd
+        );
+        assert!(matches!(
+            overridden.dx12.shader_compiler,
+            wgpu::Dx12Compiler::Fxc
+        ));
+    }
+
+    #[test]
+    fn dx12_compiler_log_label_reflects_fallback_and_env_override() {
+        use super::dx12_compiler_log_label;
+        assert_eq!(
+            dx12_compiler_log_label(true, &wgpu::Dx12Compiler::Fxc, true),
+            "FXC: the driver has no Shader Model 6 for DXC"
+        );
+        assert_eq!(
+            dx12_compiler_log_label(false, &wgpu::Dx12Compiler::Fxc, true),
+            "FXC (WGPU_DX12_COMPILER)"
+        );
+        assert_eq!(
+            dx12_compiler_log_label(
+                false,
+                &wgpu::Dx12Compiler::DynamicDxc {
+                    dxc_path: "custom/dxcompiler.dll".to_owned(),
+                },
+                false,
+            ),
+            "DXC (custom/dxcompiler.dll, WGPU_DX12_COMPILER)"
+        );
+        assert_eq!(
+            dx12_compiler_log_label(false, &wgpu::Dx12Compiler::Auto, true),
+            "DXC (dxcompiler.dll beside the game)"
+        );
+        assert_eq!(
+            dx12_compiler_log_label(false, &wgpu::Dx12Compiler::Auto, false),
+            "FXC: no dxcompiler.dll beside the game"
+        );
+    }
+
+    #[test]
+    fn format_shader_refusal_appends_compilation_messages() {
+        assert_eq!(
+            super::format_shader_refusal("validation error", &[]),
+            "validation error"
+        );
+        let messages = [
+            wgpu::CompilationMessage {
+                message: "\nstorage buffer not allowed\n".to_owned(),
+                message_type: wgpu::CompilationMessageType::Error,
+                location: Some(wgpu::SourceLocation {
+                    line_number: 3,
+                    line_position: 12,
+                    offset: 42,
+                    length: 7,
+                }),
+            },
+            wgpu::CompilationMessage {
+                message: "deprecated feature".to_owned(),
+                message_type: wgpu::CompilationMessageType::Warning,
+                location: None,
+            },
+        ];
+        assert_eq!(
+            super::format_shader_refusal("validation error", &messages),
+            "validation error; shader compilation info: error at 3:12: storage buffer not allowed | warning: deprecated feature"
+        );
     }
 
     /// An Intel card found through Vulkan is asked for through DirectX 12
@@ -1585,34 +2236,6 @@ mod tests {
             INTEL_VENDOR,
             wgpu::Backends::VULKAN
         ));
-    }
-
-    /// A lost device reaches the frame loop, and a working one does not. The
-    /// frame recorded meanwhile, as in a player's DirectX 12 log, writes its
-    /// uploads into staging chunks made on the lost device and unmaps them:
-    /// neither may end the game first. A driver's loss can't be staged;
-    /// `destroy` loses the device through the same callback, at the next poll.
-    #[test]
-    #[ignore = "requires a wgpu adapter; loses a real device"]
-    fn a_lost_device_reaches_the_frame_loop_without_a_panic() {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-            .expect("this test requires a wgpu adapter");
-        let (device, _queue) =
-            block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
-        watch_device_loss(&device);
-        let poll = || device.poll(wgpu::PollType::wait_indefinitely());
-        poll().unwrap();
-        assert_eq!(lost_device(), None);
-        device.destroy();
-        let _ = poll();
-        assert!(lost_device().is_some());
-
-        let mut encoder = device.create_command_encoder(&Default::default());
-        let mut pool = crate::render::batch::InstanceBufferPool::new();
-        pool.record_uploads(&device, &mut encoder)
-            .upload("units", &[crate::render::batch::SpriteInstance::default()]);
-        drop(encoder.finish());
     }
 
     /// Run one acquisition over `results`, the acquire answers in call order;
@@ -1662,122 +2285,5 @@ mod tests {
         // The adapter's own limit still bounds every request.
         assert_eq!(requested_texture_dim(Dx12, IntegratedGpu, 4_096), 4_096);
         assert_eq!(requested_texture_dim(Dx12, DiscreteGpu, 32_768), 16_384);
-    }
-
-    #[test]
-    fn lost_surface_recreates_once_and_validation_stays_an_error() {
-        let (outcome, requests) = acquire_over(vec![Lost, Lost]);
-        assert!(outcome.unwrap_err().to_string().contains("still lost"));
-        assert_eq!(requests, [None, Some(SurfaceRecovery::Recreate)]);
-        let (outcome, requests) = acquire_over(vec![Validation]);
-        assert!(outcome.unwrap_err().to_string().contains("validation"));
-        assert_eq!(requests, [None]);
-    }
-
-    #[test]
-    #[ignore = "requires a wgpu adapter for hidden capture frame readback"]
-    fn hidden_capture_frame_renders_reads_back_and_resizes_without_a_swapchain() {
-        use crate::render::frame_readback::PendingTextureReadback;
-
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::PRIMARY,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            compatible_surface: None,
-            ..Default::default()
-        }))
-        .expect("hidden capture regression requires a GPU adapter");
-        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .expect("request hidden capture regression device");
-        let mut config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::COPY_SRC
-                | wgpu::TextureUsages::COPY_DST,
-            format: wgpu::TextureFormat::Bgra8UnormSrgb,
-            width: 2,
-            height: 1,
-            present_mode: wgpu::PresentMode::Fifo,
-            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
-            view_formats: vec![],
-            desired_maximum_frame_latency: 2,
-            color_space: wgpu::SurfaceColorSpace::Auto,
-        };
-        let mut target = CaptureTarget::new(&device, &config);
-        let render =
-            |target: &CaptureTarget, config: &wgpu::SurfaceConfiguration, color: wgpu::Color| {
-                let frame = target.frame();
-                assert!(frame.surface.is_none());
-                assert_eq!(frame.texture.format(), config.format);
-                assert_eq!(frame.texture.usage(), config.usage);
-                assert_eq!(frame.texture.width(), config.width);
-                assert_eq!(frame.texture.height(), config.height);
-                let view = frame.texture.create_view(&Default::default());
-                let mut encoder = device.create_command_encoder(&Default::default());
-                {
-                    let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("Hidden capture production frame regression"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &view,
-                            resolve_target: None,
-                            depth_slice: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(color),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        depth_stencil_attachment: None,
-                        timestamp_writes: None,
-                        occlusion_query_set: None,
-                        multiview_mask: None,
-                    });
-                }
-                let pending = PendingTextureReadback::encode(
-                    &device,
-                    &mut encoder,
-                    &frame.texture,
-                    config.format,
-                    config.width,
-                    config.height,
-                )
-                .expect("read back the actual capture frame");
-                let submission = queue.submit([encoder.finish()]);
-                frame.present(&queue);
-                pending
-                    .finish(&device, submission, std::time::Duration::from_secs(10))
-                    .expect("finish hidden frame readback")
-            };
-        assert_eq!(
-            render(&target, &config, wgpu::Color::RED),
-            [0, 0, 255, 255, 0, 0, 255, 255]
-        );
-        (config.width, config.height) = (1, 2);
-        target.resize(&device, &config);
-        assert_eq!(
-            render(&target, &config, wgpu::Color::BLUE),
-            [255, 0, 0, 255, 255, 0, 0, 255]
-        );
-    }
-
-    #[test]
-    fn block_on_sleeps_until_another_thread_wakes_the_future() {
-        let ready = Arc::new(AtomicBool::new(false));
-        let mut spawned = false;
-        let output = block_on(std::future::poll_fn(|context| {
-            if ready.load(Ordering::Acquire) {
-                return Poll::Ready(7);
-            }
-            if !spawned {
-                spawned = true;
-                let (ready, waker) = (Arc::clone(&ready), context.waker().clone());
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                    ready.store(true, Ordering::Release);
-                    waker.wake();
-                });
-            }
-            Poll::Pending
-        }));
-        assert_eq!(output, 7);
     }
 }

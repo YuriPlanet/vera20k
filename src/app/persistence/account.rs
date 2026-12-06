@@ -1,6 +1,6 @@
 //! VERA: `Account.json` beside VERA.INI, the online account this computer
 //! signs in to without its password after Remember password
-//! (docs/lobby-protocol.md "Accounts"). One per lobby origin, so a test lobby
+//! (docs/en/lobby-protocol.md "Accounts"). One per lobby origin, so a test lobby
 //! never receives another lobby's sign-in; on Unix only the owner may read
 //! the file.
 

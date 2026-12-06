@@ -15,10 +15,11 @@
 
 use crate::map::playfield::PlayfieldBounds;
 use crate::map::resolved_terrain::{
-    cliff_back_normal_reclass_applies, is_behind_cliff, overlay_reduced_zone_type,
+    is_behind_cliff, overlay_reduced_zone_type, recalc_land_decision,
     recalc_zone_type_for_wheel_block,
 };
 use crate::map::rmg::grid::{CellRef, RmgGrid};
+use crate::map::zone_build::build_base_zone_components;
 use crate::rules::overlay_types::{
     OverlayTypeFlags, OverlayTypeRegistry, uses_early_recalc_land_branch,
 };
@@ -32,7 +33,6 @@ pub const LAND_TYPES: usize = 16;
 const CLASS_CLEAR: u8 = 0;
 const CLASS_BEACH: u8 = 3;
 const CLASS_WATER: u8 = 4;
-const CLASS_WHEEL_BLOCKED: u8 = 6;
 const CLASS_OUTSIDE: u8 = 7;
 
 /// The land type the CliffBack reclass writes.
@@ -85,7 +85,7 @@ impl ZoneKind {
         }
     }
 
-    /// The passability-matrix row: which classes the kind can traverse.
+    /// The classes the binary passability row allows.
     fn passable(self, class: u8) -> bool {
         match self {
             Self::Amphibious => matches!(class, CLASS_CLEAR | CLASS_BEACH | CLASS_WATER),
@@ -108,19 +108,14 @@ pub struct ZoneParams<'a> {
     pub overlays: &'a [OverlayZoneFacts],
 }
 
-/// One zone record: class, level, base zone id (0 = unzoned).
-#[derive(Debug, Clone, Copy)]
-struct Record {
-    class: u8,
-    level: u8,
-    zone: u16,
-}
-
 /// The computed zone field the starts phase consumes.
 #[derive(Debug)]
 pub struct ZoneField {
     stride: usize,
-    records: Vec<Record>,
+    /// One passability class per linear cell, as the shared topology reads it.
+    classes: Vec<u8>,
+    /// Base zone per linear cell; 0 means unzoned.
+    zone_ids: Vec<u16>,
     /// Derived zone per base zone id; entry 0 is the 0xFFFF sentinel,
     /// impassable zones hold 1, merged passable groups 2..
     derived: Vec<u16>,
@@ -141,28 +136,24 @@ impl ZoneField {
         // The original's cell->record index clamps into the array instead of
         // rejecting out-of-range coordinates.
         let raw = y as i64 * self.stride as i64 + x as i64;
-        raw.clamp(0, self.records.len() as i64 - 1) as usize
+        raw.clamp(0, self.classes.len() as i64 - 1) as usize
     }
 
     /// Derived zone id for the active kind at a cell.
     pub fn zone(&self, x: i32, y: i32) -> u16 {
-        self.derived[usize::from(self.records[self.index(x, y)].zone)]
+        self.derived[usize::from(self.zone_ids[self.index(x, y)])]
     }
 
     /// Passability class at a cell.
     pub fn class(&self, x: i32, y: i32) -> u8 {
-        self.records[self.index(x, y)].class
+        self.classes[self.index(x, y)]
     }
 
     /// Base zone record at a cell, the derived table and the largest base
     /// zone, for native comparisons.
     #[cfg(test)]
     pub(crate) fn native_parts(&self, x: i32, y: i32) -> (u16, &[u16], u16) {
-        (
-            self.records[self.index(x, y)].zone,
-            &self.derived,
-            self.largest,
-        )
+        (self.zone_ids[self.index(x, y)], &self.derived, self.largest)
     }
 
     /// The start-region cell filter: plain clear ground in the reference
@@ -180,23 +171,21 @@ impl ZoneField {
         typed: impl Fn(i32, i32) -> bool,
         ground: impl Fn(i32, i32) -> bool,
     ) -> Self {
-        let records = (0..stride * stride)
-            .map(|index| {
-                let (x, y) = ((index % stride) as i32, (index / stride) as i32);
-                Record {
-                    class: if typed(x, y) {
-                        CLASS_BEACH
-                    } else {
-                        CLASS_CLEAR
-                    },
-                    level: 0,
-                    zone: if ground(x, y) { 1 } else { 2 },
-                }
-            })
-            .collect();
+        let mut classes = vec![CLASS_OUTSIDE; stride * stride];
+        let mut zone_ids = vec![0u16; stride * stride];
+        for index in 0..stride * stride {
+            let (x, y) = ((index % stride) as i32, (index / stride) as i32);
+            classes[index] = if typed(x, y) {
+                CLASS_BEACH
+            } else {
+                CLASS_CLEAR
+            };
+            zone_ids[index] = if ground(x, y) { 1 } else { 2 };
+        }
         Self {
             stride,
-            records,
+            classes,
+            zone_ids,
             derived: vec![0xFFFF, 2, 3],
             largest: 1,
             reference: 2,
@@ -205,18 +194,12 @@ impl ZoneField {
 }
 
 /// The land type `CellClass::RecalcAttributes @ 0x0047D2B0` leaves on a
-/// generated cell, which `RecalcZoneType @ 0x00483C80` and the tech-building
-/// foundation gate read: the sub-tile's TMP terrain byte through the fixed
-/// table, then the CliffBack reclass. Under `CliffBackImpassability=2`
-/// (retail) a Clear, Water, Beach or Ice cell behind a cliff becomes Rock
-/// (its final normal site; the sparse-subtile site is Clear-only, and
-/// missing block data reads Clear here). `early_land` is the land of an
-/// overlay on the early branch (every low-bridge deck: `Land=Road`,
-/// `NoUseTileLandType=yes`), which replaces the tile's, and whose CliffBack
-/// test (`0x0047D30E..`) turns any land behind a cliff into Rock. Only the
-/// zone classifier passes one: the tech and tree gates refuse overlay cells
-/// before reading land. This reads the levels current when the zone and tech
-/// stages ask, not a stored Recalc result.
+/// generated cell, read through the shared [`recalc_land_decision`] owner.
+///
+/// The grid supplies the terrain byte and the CliffBack neighbour test; the
+/// branch order (early overlay vs TMP terrain, then the CliffBack Rock
+/// reclass) lives in `cell_recalc`. This reads the levels current when the
+/// zone and tech stages ask, not a stored Recalc result.
 pub fn recalc_land(
     grid: &RmgGrid,
     blocks: &dyn TileBlocks,
@@ -228,12 +211,12 @@ pub fn recalc_land(
     let Some(cell) = grid.get(x, y) else {
         return 0;
     };
+    // Early overlay branch: native replaces the land before reading the tile
+    // block, so keep that read out of this path.
     if let Some(land) = early_land {
-        return if cliff_back_impassability == 2 && behind_cliff(grid, x, y) {
-            LAND_ROCK
-        } else {
-            land
-        };
+        return recalc_land_decision(0, Some(land), cliff_back_impassability, || {
+            behind_cliff(grid, x, y)
+        });
     }
     // Sub-tile terrain byte; unassigned/clear tiles and missing block data
     // read as terrain 0 (clear), matching the retail clear tiles.
@@ -247,15 +230,9 @@ pub fn recalc_land(
                 .flatten()
         })
         .map_or(0, |sub| sub.terrain);
-    let land = crate::rules::terrain_rules::tmp_terrain_to_land_type(terrain).as_index();
-    if cliff_back_impassability == 2
-        && cliff_back_normal_reclass_applies(land)
-        && behind_cliff(grid, x, y)
-    {
-        LAND_ROCK
-    } else {
-        land
-    }
+    recalc_land_decision(terrain, None, cliff_back_impassability, || {
+        behind_cliff(grid, x, y)
+    })
 }
 
 /// The CliffBack neighbour test on the generated grid; a missing neighbour
@@ -325,239 +302,46 @@ pub fn compute(
     kind: ZoneKind,
 ) -> ZoneField {
     let stride = grid.width();
-    let mut records = vec![
-        // Records allocate to class 7 / level 0; slots without a cell keep it.
-        Record {
-            class: CLASS_OUTSIDE,
-            level: 0,
-            zone: 0,
-        };
-        stride * stride
-    ];
+    // Slots without a cell stay class 7 / level 0.
+    let mut classes = vec![CLASS_OUTSIDE; stride * stride];
+    let mut levels = vec![0u8; stride * stride];
     for y in 0..stride as i32 {
         for x in 0..stride as i32 {
             if let Some(cell) = grid.get(x, y) {
-                let record = &mut records[y as usize * stride + x as usize];
-                record.class = classify(grid, blocks, params, x, y);
-                record.level = cell.level;
+                let index = y as usize * stride + x as usize;
+                classes[index] = classify(grid, blocks, params, x, y);
+                levels[index] = cell.level;
             }
         }
     }
 
-    // Base zones: linear-order scanline fill, ids from 1.
-    let mut fill = Fill {
-        records,
-        stride,
-        edges: Vec::new(),
-        edge_cache: 0,
-    };
-    let mut sizes: Vec<i32> = vec![0];
-    let mut classes: Vec<u8> = vec![CLASS_OUTSIDE];
-    let mut largest = (i32::MIN, 0u16);
-    let mut next_zone = 1u16;
-    let mut index = 0usize;
-    while index < fill.records.len() {
-        let record = fill.records[index];
-        if record.class == CLASS_OUTSIDE || record.zone != 0 {
-            index += 1;
-            continue;
-        }
-        fill.edge_cache = 0;
-        let (size, advance) = fill.run(index, next_zone);
-        if size > largest.0 {
-            largest = (size, next_zone);
-        }
-        sizes.push(size);
-        classes.push(record.class);
-        next_zone += 1;
-        index += advance.max(1) as usize;
-    }
-
-    // Derived table: passable zones grouped over the adjacency edges, ids
-    // from 2 in ascending seed order; impassable zones keep 1; entry 0 is
-    // the sentinel.
-    let zone_count = usize::from(next_zone);
-    let mut neighbors: Vec<Vec<u16>> = vec![Vec::new(); zone_count];
-    for &(a, b) in &fill.edges {
-        neighbors[usize::from(a)].push(b);
-        neighbors[usize::from(b)].push(a);
-    }
-    let mut derived: Vec<u16> = (0..zone_count)
-        .map(|zone| u16::from(!kind.passable(classes[zone])))
+    // `RebuildZoneConnectivity @ 0x0056C510` and its flood `0x0056CB90` own
+    // the scanline fill, adjacency and derived rows; the starts stage only
+    // supplies its classes, levels and MovementZone.
+    let components = build_base_zone_components(
+        &classes,
+        &levels,
+        stride as u16,
+        stride as u16,
+        |class| kind.passable(class),
+        0,
+    );
+    let zone_ids: Vec<u16> = components
+        .zone_ids
+        .iter()
+        .map(|&zone| zone as u16)
         .collect();
-    let mut next_group = 2u16;
-    for zone in 0..zone_count {
-        if derived[zone] != 0 {
-            continue;
-        }
-        derived[zone] = next_group;
-        let mut stack = vec![zone as u16];
-        while let Some(current) = stack.pop() {
-            // The original walks each neighbor list back-to-front; only the
-            // grouping matters, ids are compared for equality alone.
-            for &neighbor in neighbors[usize::from(current)].iter().rev() {
-                if kind.passable(classes[usize::from(neighbor)])
-                    && derived[usize::from(neighbor)] == 0
-                {
-                    derived[usize::from(neighbor)] = next_group;
-                    stack.push(neighbor);
-                }
-            }
-        }
-        next_group += 1;
-    }
+    let mut derived: Vec<u16> = components.derived.iter().map(|&zone| zone as u16).collect();
     derived[0] = 0xFFFF;
+    let largest = components.largest as u16;
 
     ZoneField {
         stride,
-        records: fill.records,
-        derived: derived.clone(),
-        largest: largest.1,
-        reference: derived[usize::from(largest.1)],
-    }
-}
-
-/// The scanline fill, ported instruction-faithfully: runs join on exact
-/// class equality with an asymmetric level rule (leftward and vertical steps
-/// tolerate one level, rightward steps three), and every contact with an
-/// already-zoned run registers an adjacency edge when levels are within one
-/// (or unconditionally for class-6 seeds).
-struct Fill {
-    records: Vec<Record>,
-    stride: usize,
-    /// Undirected edges as (older, newer) zone pairs, deduplicated.
-    edges: Vec<(u16, u16)>,
-    /// Last neighbor zone considered for registration — a redundant-work
-    /// skip in the original; kept because it is cheap and exact.
-    edge_cache: u16,
-}
-
-impl Fill {
-    fn level(&self, index: usize) -> i32 {
-        i32::from(self.records[index].level)
-    }
-
-    /// Register an edge between `neighbor_zone` and the active `zone`.
-    fn edge(&mut self, neighbor_index: usize, prev_level: i32, zone: u16, seed_class6: bool) {
-        let neighbor_zone = self.records[neighbor_index].zone;
-        if neighbor_zone == 0 {
-            return;
-        }
-        let level_ok = (self.level(neighbor_index) - prev_level).abs() < 2;
-        if (level_ok || seed_class6) && neighbor_zone != self.edge_cache && neighbor_zone != zone {
-            let pair = (neighbor_zone, zone);
-            if !self.edges.contains(&pair) {
-                self.edges.push(pair);
-            }
-            self.edge_cache = neighbor_zone;
-        }
-    }
-
-    /// Fill starting at `seed`; returns (cells filled, seed-run advance).
-    fn run(&mut self, seed: usize, zone: u16) -> (i32, i32) {
-        let class = self.records[seed].class;
-        let class6 = class == CLASS_WHEEL_BLOCKED;
-        let stride = self.stride;
-
-        // Leftward extension (seed inclusive): claim while class matches and
-        // each cell is within one level of the cell to its right.
-        let mut prev_level = self.level(seed);
-        let mut cursor = seed;
-        loop {
-            if (self.level(cursor) - prev_level).abs() >= 2 {
-                break;
-            }
-            self.records[cursor].zone = zone;
-            prev_level = self.level(cursor);
-            if cursor == 0 {
-                // Unreachable with the class-7 guard ring; stop rather than
-                // wrap.
-                debug_assert!(false, "run reached the array origin");
-                break;
-            }
-            cursor -= 1;
-            if self.records[cursor].class != class {
-                break;
-            }
-        }
-        let left_bound = cursor;
-        self.edge(left_bound, prev_level, zone, class6);
-
-        // Rightward extension: three levels of tolerance. The level chain
-        // deliberately carries over from the leftmost claimed cell.
-        let mut cursor = seed;
-        while self.records[cursor].class == class && (self.level(cursor) - prev_level).abs() < 4 {
-            self.records[cursor].zone = zone;
-            prev_level = self.level(cursor);
-            cursor += 1;
-            if cursor >= self.records.len() {
-                debug_assert!(false, "run reached the array end");
-                break;
-            }
-        }
-        let right_bound = cursor.min(self.records.len() - 1);
-        self.edge(right_bound, prev_level, zone, class6);
-
-        let mut count = (right_bound - left_bound) as i32 - 1;
-        let advance = (right_bound - seed) as i32 - 1;
-
-        // Vertical scans over the run plus its unclaimed flanks: the row
-        // above from left to right, then the row below. The level reference
-        // for each probed cell is the claimed cell diagonally toward the
-        // run's interior (the two right-end cells reference the rightmost
-        // claimed cell instead).
-        for row_below in [false, true] {
-            let (start, end) = if row_below {
-                (left_bound + stride, right_bound + stride)
-            } else {
-                (
-                    left_bound.wrapping_sub(stride),
-                    right_bound.wrapping_sub(stride),
-                )
-            };
-            if start >= self.records.len() || end >= self.records.len() {
-                // Unreachable with the guard rings (border rows are class 7
-                // and never host runs); skip rather than index out.
-                debug_assert!(false, "vertical scan left the array");
-                continue;
-            }
-            let mut probe = start;
-            while probe <= end {
-                let reference = if probe < end - 1 {
-                    if row_below {
-                        probe - stride + 1
-                    } else {
-                        probe + stride + 1
-                    }
-                } else if probe == end - 1 {
-                    if row_below {
-                        probe - stride
-                    } else {
-                        probe + stride
-                    }
-                } else if row_below {
-                    probe - stride - 1
-                } else {
-                    probe + stride - 1
-                };
-                let probe_zone = self.records[probe].zone;
-                if probe_zone != 0 {
-                    let prev = self.level(reference);
-                    self.edge(probe, prev, zone, class6);
-                    probe += 1;
-                    continue;
-                }
-                let level_ok = (self.level(probe) - self.level(reference)).abs() < 2;
-                if self.records[probe].class == class && level_ok {
-                    let (filled, run_advance) = self.run(probe, zone);
-                    count += filled;
-                    probe += run_advance.max(1) as usize;
-                } else {
-                    probe += 1;
-                }
-            }
-        }
-        (count, advance)
+        classes,
+        reference: derived[usize::from(largest)],
+        zone_ids,
+        derived,
+        largest,
     }
 }
 
@@ -735,34 +519,6 @@ mod tests {
             field.zone(land.0, land.1),
             "a 4-level cliff splits the derived zones"
         );
-    }
-
-    /// `RecalcAttributes @ 0x0047D2B0`'s final CliffBack site turns Clear and
-    /// Water behind a cliff into Rock under the retail
-    /// `CliffBackImpassability=2`; `RecalcZoneType @ 0x00483C80` then blocks
-    /// the Rock (Wheel 0%) instead of classing it ground or water.
-    #[test]
-    fn cells_behind_a_cliff_are_rock() {
-        let (mut grid, mut params) = world();
-        let cells = playable(&grid, &params);
-        let (x, y) = cells[cells.len() / 2];
-        let (wx, wy) = cells[cells.len() / 3];
-        grid.get_mut(wx, wy).unwrap().tile = 500;
-        // Three levels above is not a cliff; four is (the (x, y-1) probe).
-        grid.get_mut(x, y - 1).unwrap().level = 7;
-        let field = compute(&grid, &TerrainBlocks, &params, ZoneKind::Amphibious);
-        assert_eq!(field.class(x, y), CLASS_CLEAR);
-        grid.get_mut(x, y - 1).unwrap().level = 8;
-        // The water cell: the (x+2, y+2) probe reaches over a neighbour.
-        grid.get_mut(wx + 2, wy + 2).unwrap().level = 8;
-        let field = compute(&grid, &TerrainBlocks, &params, ZoneKind::Amphibious);
-        assert_eq!(field.class(x, y), CLASS_WHEEL_BLOCKED);
-        assert_eq!(field.class(wx, wy), CLASS_WHEEL_BLOCKED);
-        assert!(!field.is_reference_ground(x, y));
-        params.cliff_back_impassability = 1;
-        let field = compute(&grid, &TerrainBlocks, &params, ZoneKind::Amphibious);
-        assert_eq!(field.class(x, y), CLASS_CLEAR, "only 2 reclasses");
-        assert_eq!(field.class(wx, wy), CLASS_WATER);
     }
 
     #[test]

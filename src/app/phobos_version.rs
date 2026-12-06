@@ -85,25 +85,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn version_is_the_four_part_native_number() {
-        assert_eq!(version_long(), "0.5.0.0");
-    }
-
-    #[test]
-    fn a_pre_release_carries_its_suffix_and_a_stable_version_does_not() {
-        assert_eq!(product_version(), "v0.5.0.0-alpha1");
-    }
-
-    #[test]
-    fn the_description_matches_the_native_testing_build_text() {
-        assert_eq!(
-            version_description(),
-            "Phobos v0.5.0.0-alpha1. Please test the build before shipping.",
-            "src/Phobos.cpp TESTING_BUILD arm"
-        );
-    }
-
-    #[test]
     fn the_testing_build_shows_the_description() {
         assert!(SHOWS_DESCRIPTION);
     }

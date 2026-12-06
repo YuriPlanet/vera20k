@@ -2,11 +2,11 @@
 //! order, family lookup and allocation, type-data dispatch and the final receipt.
 
 use super::{
-    AresGlobalControls, EXPLICIT_RULE_TYPE_FAMILIES, GeneralTypeLists, NativeRulesRegistryState,
-    NativeTypeConstructionEvent, NativeTypeConstructionTrace, PROJECTED_RULE_TYPE_FAMILIES,
-    ProcessedType, RulesTypeFamily, SelectAnimRulesState, SideRegisteredTypes,
-    anim_type_runtime_key, ares_type_index_of_name, find_existing_type, find_or_construct_type,
-    house_type_index_of_name, super_weapon_index_of_name,
+    AresGlobalControls, AresSideState, EXPLICIT_RULE_TYPE_FAMILIES, GeneralTypeLists,
+    NativeRulesRegistryState, NativeTypeConstructionEvent, NativeTypeConstructionTrace,
+    PROJECTED_RULE_TYPE_FAMILIES, ProcessedType, RulesTypeFamily, SelectAnimRulesState,
+    SideRegisteredTypes, anim_type_runtime_key, ares_type_index_of_name, find_existing_type,
+    find_or_construct_type, house_type_index_of_name, super_weapon_index_of_name,
 };
 use crate::rules::ares_armor::ArmorCatalog;
 use crate::rules::ares_prerequisites::GenericPrerequisites;
@@ -138,6 +138,14 @@ pub(super) struct RulesPassProcessor {
     /// Phobos `[General] ArtImageSwap=` (default false): whether a
     /// TechnoType's own ART `Image=` names its visual files.
     pub(super) rules_art_image_swap: bool,
+    /// Whether the effective Phobos switch lets the image swap act. The rules
+    /// stack sets it before any pass from the launch setting and the final
+    /// `[General] Phobos=` master switch; the key alone never overrides either.
+    /// Set the effective Phobos switch for the image swap before the first
+    /// pass. The stack computes it from the launch setting and the final
+    /// `[General] Phobos=` master switch; a later layer cannot undo an image
+    /// swap already applied to a type, so the answer has to be known up front.
+    pub(super) phobos_art_image_swap: bool,
     pub(super) rules_mind_control_attack_line_frames: i32,
     pub(super) rules_drain_money_frame_delay: i32,
     pub(super) rules_drain_money_amount: i32,
@@ -161,6 +169,15 @@ pub(super) struct RulesPassProcessor {
     /// (`rules::ares_switch`). Not retained with the registry: each scenario
     /// Process reads every one of its layers again.
     pub(super) ares_reads: crate::rules::ares_switch::KeyReads,
+    /// Whether this Process call plays the NPatch NPExt fix chains. The
+    /// layer stack computes it from its final `[General] NPatch=` and launch
+    /// setting before the first pass; it is not retained with the registry.
+    pub(super) npatch_fixes: bool,
+    /// Whether NPatch's extra-Side layer applies in this Process call. The
+    /// layer stack decides it before the first pass; shared SideExt fields are
+    /// then read from each extra Side's Ares section, and NPatch's own keys
+    /// provide the gates, wall overlays and Country bound.
+    pub(super) npatch_side_extensions: bool,
 }
 
 impl Default for RulesPassProcessor {
@@ -173,11 +190,19 @@ impl Default for RulesPassProcessor {
 
 impl RulesPassProcessor {
     pub(super) fn with_registry_state(registry_state: NativeRulesRegistryState) -> Self {
+        Self::with_registry_and_image_swap(registry_state, false)
+    }
+
+    pub(super) fn with_registry_and_image_swap(
+        registry_state: NativeRulesRegistryState,
+        phobos_art_image_swap: bool,
+    ) -> Self {
         Self {
             rules_threat_coefficient_defaults: registry_state.rules_threat_coefficient_defaults,
             image_theater: ImageTheater::Uninitialized,
             compatibility: registry_state.compatibility,
             reads_ares_way: registry_state.reads_ares_way,
+            npatch_side_extensions: registry_state.npatch_side_extensions,
             ares_prerequisites: registry_state.ares_prerequisites,
             ares_armors: registry_state.ares_armors,
             phobos_radiation_types: registry_state.phobos_radiation_types,
@@ -233,6 +258,7 @@ impl RulesPassProcessor {
             #[cfg(feature = "phobos")]
             rules_missing_cameo: registry_state.rules_missing_cameo,
             rules_art_image_swap: false,
+            phobos_art_image_swap,
             rules_mind_control_attack_line_frames: registry_state
                 .rules_mind_control_attack_line_frames,
             rules_drain_money_frame_delay: registry_state.rules_drain_money_frame_delay,
@@ -260,6 +286,7 @@ impl RulesPassProcessor {
             powerups: registry_state.rules_powerups,
             native_type_construction_events: Vec::new(),
             ares_reads: Default::default(),
+            npatch_fixes: false,
         }
     }
 
@@ -277,6 +304,9 @@ impl RulesPassProcessor {
             self.process_pass(pass, fixed_art, fixed_eva, primary_rules, fixed_sounds)
         });
         self.ares_reads.absorb(reads);
+        if result.is_ok() && crate::util::ra2_launch::enabled() {
+            self.derive_ra2_base_defense_values();
+        }
         result
     }
 
@@ -1051,6 +1081,33 @@ impl RulesPassProcessor {
         Some(raw)
     }
 
+    /// The same SideExt reader for Ares and for NPatch's extra-Side layer.
+    /// NPatch records these reads under its own owner so KeyReads still names
+    /// the extension that supplied the answer.
+    #[allow(clippy::too_many_arguments)]
+    fn read_side_extension(
+        &self,
+        side: &mut AresSideState,
+        id: &str,
+        array_index: i32,
+        pass: &IniFile,
+        eva: &EvaRegistry,
+        types: &SideRegisteredTypes,
+        npatch: bool,
+    ) {
+        let read = |side: &mut AresSideState| {
+            side.read_pass(id, array_index, pass, eva, types, |name| {
+                self.loading_color_index(name)
+            });
+        };
+        if npatch {
+            let _npatch = crate::rules::ares_switch::npatch_reads();
+            read(side);
+        } else {
+            read(side);
+        }
+    }
+
     fn process_type_data(
         &mut self,
         pass: &IniFile,
@@ -1063,29 +1120,42 @@ impl RulesPassProcessor {
         // Country bodies. It does not require [Sides] or a Side section.
         // Country-only prepasses do not enter this hook. The live loop sees
         // only Sides allocated now, not any allocated by later Country reads.
-        if crate::rules::ares_switch::ares_way() {
+        //
+        // NPatch turns on the same reader for sides 3 and later when Ares is
+        // off. Those are Ares' own key names, so NPatch is not adding a second
+        // SideExt vocabulary; it only makes the existing one available.
+        let ares_way = crate::rules::ares_switch::ares_way();
+        let npatch_sides = !ares_way && self.npatch_side_extensions;
+        if ares_way || npatch_sides {
             let side_types = SideRegisteredTypes::collect(&self.families);
             let side_count = self
                 .families
                 .get(&RulesTypeFamily::Side)
                 .map_or(0, Vec::len);
             for array_index in 0..side_count {
+                if npatch_sides && array_index < 3 {
+                    continue;
+                }
                 // Move the extension out so the shared ColorScheme lookup can
                 // read the retained registry; it goes back to the same Side.
                 let member = &mut self.family_mut(RulesTypeFamily::Side)[array_index];
+                if member.ares_side.is_none() {
+                    member.ares_side = Some(AresSideState::default());
+                }
                 let id = member.native_stored_id.clone();
                 let mut side = member
                     .ares_side
                     .take()
                     .expect("allocated Side owns its Ares extension");
-                side.read_pass(
+                self.read_side_extension(
+                    &mut side,
                     &id,
                     i32::try_from(array_index)
                         .expect("SIDE_LIMIT keeps the Side registry within u8"),
                     pass,
                     _fixed_eva,
                     &side_types,
-                    |name| self.loading_color_index(name),
+                    npatch_sides,
                 );
                 self.family_mut(RulesTypeFamily::Side)[array_index].ares_side = Some(side);
             }
@@ -1250,6 +1320,7 @@ impl RulesPassProcessor {
                     rules_threat_coefficient_defaults: self.rules_threat_coefficient_defaults,
                     compatibility: self.compatibility,
                     reads_ares_way: self.reads_ares_way,
+                    npatch_side_extensions: self.npatch_side_extensions,
                     ares_prerequisites: self.ares_prerequisites,
                     ares_armors: self.ares_armors,
                     phobos_radiation_types: self.phobos_radiation_types,

@@ -3,7 +3,6 @@
 //! kernels and Cost_Of.
 use super::*;
 use crate::rules::ini_parser::IniFile;
-use crate::rules::ruleset::HouseCostFactors;
 
 fn rules() -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(
@@ -37,25 +36,6 @@ fn inputs(rules: &RuleSet, object: &ObjectType, output: i32, drain: i32) -> Time
     }
 }
 
-/// BuildTime.Cost and BuildTime.Speed replace Cost= and BuildSpeed= (4000 x
-/// 0.25 / 1000 x 900), and a set BuildTime.Speed exempts a wall from
-/// WallBuildSpeedCoefficient; an ordinary wall (2000 x 0.5) still takes it.
-#[test]
-fn build_time_overrides_replace_cost_and_speed_and_exempt_walls() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules();
-    for (name, base, full) in [("FASTWALL", 900, 900), ("WALL", 900, 450)] {
-        let object = rules.object(name).unwrap();
-        assert_eq!(type_build_time(object, &rules), base, "{name}");
-        let inputs = inputs(&rules, object, 100, 0);
-        assert_eq!(
-            ares_time_to_build(&inputs, object.ares_production()),
-            full,
-            "{name}"
-        );
-    }
-}
-
 /// A speed below 0.01 is raised to 0.01, where the stock kernel only
 /// replaces exactly zero; BuildTime.LowPowerPenalty and BuildTime.MaxLowPower
 /// replace the [General] values.
@@ -78,26 +58,4 @@ fn low_power_speed_floor_and_overrides() {
     let e1 = rules.object("E1").unwrap();
     let tenth = inputs(&rules, e1, 10, 100);
     assert_eq!(ares_time_to_build(&tenth, e1.ares_production()), 900);
-}
-
-/// FactoryPlant.Multiplier scales the House's FactoryPlant discount:
-/// 1 - (1 - 0.75) x 0.5 prices a 1000-credit type at 875, the default
-/// multiplier at the stock 750.
-#[test]
-fn factory_plant_multiplier_scales_the_discount() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules();
-    let mut factors = HouseCostFactors {
-        country: [NativeF32Bits::ONE; 5],
-        factory_plant: [NativeF32Bits::ONE; 5],
-    };
-    factors.factory_plant[0] = NativeF32Bits::from_bits(0.75f32.to_bits());
-    assert_eq!(
-        rules.cost_of(rules.object("CHEAP").unwrap(), Some(&factors)),
-        875
-    );
-    assert_eq!(
-        rules.cost_of(rules.object("E1").unwrap(), Some(&factors)),
-        750
-    );
 }

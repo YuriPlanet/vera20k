@@ -835,6 +835,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn some_rivers_cut_a_canyon_and_raise_the_base() {
         // The coin passes about 70% of the time and the arm has to succeed on
         // top of that, so this asserts over a spread of seeds rather than one.
@@ -862,6 +863,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_canyon_raises_the_terrain_outside_the_river() {
         // The valley stays low; everything else goes up by four. The first
         // port of this had it backwards (nothing raised, only the base bumped),

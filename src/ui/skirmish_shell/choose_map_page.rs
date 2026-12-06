@@ -8,7 +8,7 @@
 
 use vera20k_gui::{Gui, NodeId, NodeKind, NodeSpec, Prop, Value};
 
-use crate::ui::shell::geom::ShellAlign;
+use crate::ui::shell::geom::{ShellAlign, ShellScale};
 
 use super::layout::{ChooseMapModalButton, ChooseMapModalLayout, RectPx};
 use super::page::Pointer;
@@ -246,6 +246,47 @@ pub fn show_texts(
     {
         page::set(gui, root, id, Prop::Text, Value::Text(text));
     }
+}
+
+/// VERA: the headings and the author's name with their words
+/// ([`show_texts`]) and rects, and whether each is centred down its rect:
+/// what the wide page shades the picture behind.
+pub fn shown_texts<'a>(
+    controller: &'a DialogController,
+    layout: &ChooseMapModalLayout,
+) -> Vec<(&'a str, RectPx, bool)> {
+    let Some(root) = controller.root_in(DIALOG) else {
+        return Vec::new();
+    };
+    let gui = controller.gui();
+    HEADINGS
+        .map(|(id, ..)| (id, true))
+        .into_iter()
+        .chain([(AUTHOR, false)])
+        .filter_map(|(id, centred)| match page::get(gui, root, id, Prop::Text) {
+            Some(Value::Text(text)) if !text.is_empty() => {
+                Some((text.as_str(), layout.rect(id), centred))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// VERA: the ground behind a text `w` by `h` pixels, centred across `rect`
+/// and down it when `centred`, else at its top: a little larger than the
+/// text, which `rect` cuts to its own size.
+pub fn text_shade(
+    rect: RectPx,
+    (w, h): (i32, i32),
+    centred: bool,
+    scale: ShellScale,
+) -> RectPx {
+    let pad = |authored: f32| (authored * scale.factor()).round() as i32;
+    let (pad_x, pad_y) = (pad(8.0), pad(3.0));
+    let (w, h) = (w.min(rect.w), h.min(rect.h));
+    let x = rect.x + (rect.w - w) / 2;
+    let y = rect.y + if centred { (rect.h - h) / 2 } else { 0 };
+    RectPx::new(x - pad_x, y - pad_y, w + 2 * pad_x, h + 2 * pad_y)
 }
 
 /// Drops the chooser's dialog and any left above it.

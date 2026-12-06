@@ -10,7 +10,7 @@
 use crate::util::time::Instant;
 use std::collections::{BTreeMap, HashMap};
 
-use crate::app::process_assets::ProcessAssets;
+use crate::app::strings::Strings;
 use crate::map::houses::{HouseColorMap, HouseRoster};
 use crate::map::overlay::TerrainObject;
 use crate::map::terrain::TerrainGrid;
@@ -81,6 +81,8 @@ pub(crate) struct MatchPresentationState {
     pub(crate) outcome_banner_presentation:
         crate::app::presentation::outcome_banner::OutcomeBannerPresentation,
     pub(crate) software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
+    /// RA2's menu arrow belongs to the graphics device and survives match loads.
+    pub(crate) ra2_shell_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
     pub(crate) terrain_grid: Option<TerrainGrid>,
     /// Overlay entries from map for per-frame instance generation.
     pub(crate) overlays: crate::app::presentation::overlay_index::OverlayRenderIndex,
@@ -170,6 +172,9 @@ pub(crate) struct MatchPresentationState {
     pub(crate) super_timer_next_flip_ms: Option<u64>,
     /// Local timer-list folding and scroll state, independent of simulation.
     pub(crate) super_timer_dock: crate::app::presentation::super_timers::TimerDock,
+    /// The touch HUD's reported drawer, category dock, and safe-area rects
+    /// (`[x, y, w, h]` window fractions) used to keep superweapon timers clear.
+    pub(crate) touch_hud_rects: TouchHudRects,
     /// What the timer lines show this frame (`super_timers::update_super_timers`).
     pub(crate) super_timer_frame: crate::app::presentation::super_timers::TimerFrame,
     /// The outcome banner's drawing trees.
@@ -361,11 +366,31 @@ pub(crate) struct MatchPresentationState {
     /// values, the speed context and whether the Game Speed row shows.
     /// `game_speed` mirrors the world's speed, which BBB's init reads again
     /// (`app::input::in_game_options`); a moved Game Speed on the menu's Game
-    /// Controls page queues an authoritative transition on close.
+    /// Controls page queues an authoritative transition on close. VERA: under
+    /// the relay's clock it is the speed players set there, and a moved one
+    /// asks the relay (relay README "Speed").
     pub(crate) in_game_options: crate::ui::shell::in_game_options_state::InGameOptionsState,
 }
 
 impl MatchPresentationState {
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    pub(crate) fn radar_aperture(
+        &self,
+        frame: crate::ui::sidebar::SidebarFrame,
+    ) -> Option<crate::ui::sidebar::Rect> {
+        let view = self.sidebar_projection.view()?;
+        Some(frame.rect_to_frame(view.layout.minimap_rect(&self.sidebar_layout_spec)))
+    }
+
+    pub(crate) fn shell_cursor(&self) -> Option<&crate::app::presentation::render::SoftwareCursor> {
+        self.ra2_shell_cursor
+            .as_ref()
+            .or(self.software_cursor.as_ref())
+    }
+
     /// PALETTE.PAL in gamemd's converted form, for every per-frame reader:
     /// action lines, lasers, bolts and the selected building's brackets. A
     /// missing archive is not remembered, so a later draw can still find it.
@@ -704,12 +729,12 @@ pub(crate) struct StatusTexts {
 }
 
 impl StatusTexts {
-    pub(crate) fn resolve(process_assets: &ProcessAssets) -> Self {
+    pub(crate) fn resolve(strings: &Strings) -> Self {
         Self {
-            ready: process_assets.csf_label("TXT_READY", "Ready"),
-            hold: process_assets.csf_label("TXT_HOLD", "On Hold"),
-            charging: process_assets.csf_label("TXT_CHARGING", "Charging"),
-            active: process_assets.csf_label("TXT_FIRESTORM_ON", "Firestorm On"),
+            ready: strings.label("TXT_READY", "Ready"),
+            hold: strings.label("TXT_HOLD", "On Hold"),
+            charging: strings.label("TXT_CHARGING", "Charging"),
+            active: strings.label("TXT_FIRESTORM_ON", "Firestorm On"),
         }
     }
 }
@@ -723,5 +748,102 @@ impl Default for StatusTexts {
             charging: "Charging".to_owned(),
             active: "Firestorm On".to_owned(),
         }
+    }
+}
+
+/// Normalized `[x, y, w, h]` window-fraction rects reported by a touch HUD
+/// overlay so `super_timers` can stay clear of its drawer, dock, and safe area.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct TouchHudRects {
+    drawer: Option<[f32; 4]>,
+    dock: Option<[f32; 4]>,
+    safe: Option<[f32; 4]>,
+}
+
+impl TouchHudRects {
+    pub(crate) fn drawer(&self) -> Option<[f32; 4]> {
+        self.drawer
+    }
+
+    pub(crate) fn dock(&self) -> Option<[f32; 4]> {
+        self.dock
+    }
+
+    pub(crate) fn safe(&self) -> Option<[f32; 4]> {
+        self.safe
+    }
+
+    #[cfg(any(
+        test,
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.drawer.is_none() && self.dock.is_none() && self.safe.is_none()
+    }
+
+    #[cfg(any(
+        test,
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    fn normalize_rect(x: f32, y: f32, w: f32, h: f32) -> Option<[f32; 4]> {
+        if !(x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite())
+            || w <= 0.0
+            || h <= 0.0
+        {
+            return None;
+        }
+        let left = x.clamp(0.0, 1.0);
+        let top = y.clamp(0.0, 1.0);
+        let right = (x + w).clamp(0.0, 1.0);
+        let bottom = (y + h).clamp(0.0, 1.0);
+        (right > left && bottom > top).then_some([left, top, right - left, bottom - top])
+    }
+
+    #[cfg(any(
+        test,
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    pub(crate) fn set_drawer(&mut self, open: bool, x: f32, y: f32, w: f32, h: f32) {
+        if !open {
+            self.drawer = None;
+        } else if let Some(rect) = Self::normalize_rect(x, y, w, h) {
+            self.drawer = Some(rect);
+        }
+    }
+
+    #[cfg(any(
+        test,
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    pub(crate) fn set_dock(&mut self, open: bool, x: f32, y: f32, w: f32, h: f32) {
+        if !open {
+            self.dock = None;
+        } else if let Some(rect) = Self::normalize_rect(x, y, w, h) {
+            self.dock = Some(rect);
+        }
+    }
+
+    #[cfg(any(
+        test,
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    pub(crate) fn set_safe(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        if let Some(rect) = Self::normalize_rect(x, y, w, h) {
+            self.safe = Some(rect);
+        }
+    }
+
+    #[cfg(any(
+        test,
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
     }
 }

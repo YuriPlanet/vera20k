@@ -145,13 +145,9 @@ fn a_frame_lists_the_objects_that_can_draw_a_line() {
         );
         match id {
             7 => entity.seldom.selection.set_selected_for_test(true),
-            12 => {
-                entity.capture_manager = Some(Box::new(CaptureManagerState::with_victims_for_test(
-                    1,
-                    false,
-                    &[25],
-                )))
-            }
+            12 => entity.set_capture_manager_for_test(Box::new(
+                CaptureManagerState::with_victims_for_test(1, false, &[25]),
+            )),
             25 => entity.seldom.mind_control = MindControlLink::controlled_by_for_test(12),
             _ => {}
         }
@@ -172,7 +168,6 @@ fn a_frame_lists_the_objects_that_can_draw_a_line() {
     let origin = crate::sim::components::DriveCoord { x: 0, y: 0, z: 0 };
     designating.place.airstrike_designation = Some(AirstrikeDesignation {
         coords: [origin; 2],
-        #[cfg(feature = "phobos")]
         color: [0; 3],
     });
     assert!(designating.may_draw_a_line());
