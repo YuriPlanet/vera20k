@@ -56,6 +56,10 @@ available, plays, and lists its length in the music list. The installer check
 counts a track's `.opus` as present, and does not report the missing sound
 bank when the sounds ship as `.opus`.
 
+`python3 -m tools.opus_pack` makes such a copy of a game folder: every
+sound, track and taunt of both editions as `.opus` inside the archives the
+originals came from, and the files the game never opens left out.
+
 ## Custom music
 
 The player's own music in the profile's `musics/` folder (switched on by
