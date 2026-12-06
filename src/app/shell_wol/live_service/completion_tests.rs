@@ -320,3 +320,36 @@ fn host_options_need_one_map_start_per_playing_team() {
     room.map_metadata.player_capacity = 14;
     assert_eq!(check_map_capacity(&room).unwrap_err().0, 14);
 }
+
+/// A launcher's game finishes with its result and whether every opponent
+/// left, which a launcher's own game service may take. VERA20k Online's
+/// lobby refuses that field (docs/en/lobby-protocol.md), so the finish goes
+/// again without it, under the same request ID, and keeps the rest.
+#[test]
+fn a_launchers_game_finishes_again_without_what_the_lobby_refuses() {
+    let (mut service, _input, _output) = control_service(Some("m"));
+    service.spawned = true;
+    service.finish_result = Some("won");
+    service.finish_opponents_left = true;
+    service.network_quality = Some(json!({"frames": 1}));
+    let now = Instant::now();
+    service.begin_finish(now);
+    let sent = |service: &LiveService| {
+        let finish = service.finishing.as_ref().expect("a finish");
+        (finish.request_id, finish.payload.clone())
+    };
+    let (id, payload) = sent(&service);
+    assert_eq!(
+        payload,
+        json!({"match_id": "m", "network_quality": {"frames": 1}, "result": "won",
+               "opponents_left": true})
+    );
+    assert!(!service.finish_failed(id, http::CommandFailure::Rejected(0x8000_4005), now));
+    assert_eq!(
+        sent(&service),
+        (
+            id,
+            json!({"match_id": "m", "network_quality": {"frames": 1}, "result": "won"})
+        )
+    );
+}

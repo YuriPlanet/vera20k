@@ -368,7 +368,7 @@ impl TargetFacts<'_> {
 /// (`0x006F3970(-1)`) of a live object, through GetWeapon ([`get_weapon`],
 /// vt+0x3F8) as native reads it, so an occupied building answers with its
 /// occupant's weapon. GetFireError asks it through
-/// `FireSubject::weapon_damage_value`.
+/// `FireSubject::weapon_damage_value_with`.
 pub fn weapon_damage_value(
     entity: &GameEntity,
     obj: &ObjectType,

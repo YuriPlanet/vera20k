@@ -72,6 +72,7 @@ pub(crate) fn paint_page(
     };
     let style = GuiStyle {
         art_of: Some(&art),
+        in_game_menu: matches!(column, ColumnArt::Side(_)),
         side: match column {
             ColumnArt::Side(side) => Some(side),
             _ => None,
@@ -336,6 +337,7 @@ pub(crate) fn render_launcher_options<R>(
         strings,
         [heading, status],
         scale,
+        super::super::menu_page_render::family_status_strip(scale, width as i32, height as i32),
     );
     let status_texts = statics.split_off(heading_draws.min(statics.len()));
     texts.extend(statics);

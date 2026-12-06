@@ -222,8 +222,11 @@ pub(crate) const OPTIONS_PAGE: MenuPageSpec = MenuPageSpec {
 /// through the older column.
 pub(crate) fn launcher_slide_column(category: Category) -> Option<(u32, bool)> {
     match category {
-        Category::LauncherMain => Some((4, HAS_MODS)),
-        Category::Enhancements | Category::Experimental | Category::Extensions => Some((0, false)),
+        Category::LauncherMain => Some((5, HAS_MODS)),
+        Category::Enhancements
+        | Category::Experimental
+        | Category::Extensions
+        | Category::General => Some((0, false)),
         _ => None,
     }
 }
@@ -332,6 +335,10 @@ fn page_rows(
                 let face = RectPx::new(at.x, at.y + 16, OPTIONS_COMBO_W, COMBO_FACE_H);
                 out.push((control, px(face)));
                 top += LIST_PITCH;
+                // The Font popup has two rows below its face.
+                if setting == Setting::List(LauncherComboId::Font) {
+                    top += 30;
+                }
             }
             // Trackbar art exists for retail's windows only: 150 DLUs with
             // a value plaque (Generate Map's), 120 without (Visual Details').
@@ -1082,6 +1089,12 @@ impl OptionsDialogState {
                     E::DisplaySelected,
                 )
             }
+            LauncherComboId::Font => LauncherList::new(
+                super::ClientFont::CHOICES.to_vec(),
+                &v.font,
+                |font| crate::i18n::tr(font.label()),
+                E::FontSelected,
+            ),
             LauncherComboId::Language => {
                 let tags = self
                     .languages
@@ -1672,8 +1685,8 @@ mod tests {
 
         for (w, h) in [(800, 600), (1920, 1080)] {
             let layout = LauncherOptionsLayout::responsive(w, h, Category::Extensions);
-            let [ares, kratos, npatch, phobos, hd] = [Ares, Kratos, Npatch, Phobos, HdLook]
-                .map(|id| layout.combo_rect(id).unwrap());
+            let [ares, kratos, npatch, phobos, hd] =
+                [Ares, Kratos, Npatch, Phobos, HdLook].map(|id| layout.combo_rect(id).unwrap());
             assert_eq!((ares.x, ares.w), (npatch.x, npatch.w));
             assert_eq!((npatch.x, npatch.w), (phobos.x, phobos.w));
             assert_eq!((kratos.x, kratos.w), (hd.x, hd.w));
@@ -1898,6 +1911,48 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn general_font_fits_and_can_be_selected_at_640() {
+        use super::super::ClientFont;
+        let launcher = LauncherOptionsLayout::responsive(640, 480, Category::LauncherMain);
+        assert!(
+            launcher
+                .button_rect(LauncherButton::Category(Category::General))
+                .is_some()
+        );
+        for layout in [
+            LauncherOptionsLayout::responsive(640, 480, Category::General),
+            in_game((640, 480), Category::General, false),
+        ] {
+            let mut dialog = state();
+            dialog.select_category(Category::General);
+            let face = layout.combo_rect(LauncherComboId::Font).unwrap();
+            let language = layout.combo_rect(LauncherComboId::Language).unwrap();
+            assert!(language.y + language.h <= face.y);
+            dialog.shell_mouse_down(face.x + 5, face.y + 5, &layout);
+            let popup = dialog.shell_popup(&layout).unwrap();
+            let hd_label = layout
+                .rect(Control::Label(PageLabel::Caption(Setting::List(
+                    LauncherComboId::HdLook,
+                ))))
+                .unwrap();
+            assert_eq!((popup.combo, popup.rows), (LauncherComboId::Font, 2));
+            assert!(popup.rect.y + popup.rect.h <= hd_label.y);
+            if let Some(update) = layout.button_rect(LauncherButton::CheckForUpdates) {
+                assert!(update.y + update.h <= 448);
+            }
+            let noto = popup.row_rect(1);
+            dialog.shell_mouse_down(noto.x + 5, noto.y + 3, &layout);
+            assert_eq!(dialog.values.font, ClientFont::Noto);
+            assert!(
+                dialog
+                    .drain_output()
+                    .events
+                    .contains(&LauncherOptionsEvent::FontSelected(ClientFont::Noto))
+            );
         }
     }
 

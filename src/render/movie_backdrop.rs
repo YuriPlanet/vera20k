@@ -512,10 +512,10 @@ fn tiles_around(
 /// The opaque pixels of `folder`'s picture `name`; a file that is there but
 /// does not decode is logged.
 fn player_picture(folder: &Path, name: &str) -> Option<image::RgbaImage> {
-    let path = folder.join(name);
-    if !crate::util::file_system::is_file(&path) {
-        return None;
-    }
+    let (_, path) = crate::assets::picture_file::find_picture(name, |name| {
+        let path = folder.join(name);
+        crate::util::file_system::is_file(&path).then_some(path)
+    })?;
     let mut image = crate::render::shell_ui_style_assets::read_client_png(&path)?;
     for pixel in image.pixels_mut() {
         pixel.0[3] = 255;
@@ -685,6 +685,23 @@ fn box_blur(
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_png_name_reads_its_webp_twin_opaque() {
+        let folder =
+            crate::assets::asset_manager::test_support::TestDirectory::new("wide-webp-twin");
+        // A lossless 2x1 WebP (libwebp): a red pixel and a half-transparent
+        // blue one.
+        let webp: [u8; 40] = [
+            82, 73, 70, 70, 32, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 19, 0, 0, 0, 47, 1, 0, 0,
+            16, 15, 16, 251, 63, 255, 15, 252, 143, 10, 21, 136, 232, 127, 0, 0,
+        ];
+        std::fs::write(folder.path().join("MenuBackground.webp"), webp).unwrap();
+        let image = player_picture(folder.path(), "MenuBackground.png").expect("the twin");
+        assert_eq!(image.dimensions(), (2, 1));
+        assert_eq!(image.as_raw().as_slice(), [255, 0, 0, 255, 0, 0, 255, 255]);
+        assert!(player_picture(folder.path(), "MenuBackground-Options.png").is_none());
+    }
 
     #[test]
     fn rebuilt_graphics_drop_the_loaded_pictures_and_keep_the_folder() {

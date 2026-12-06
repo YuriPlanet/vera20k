@@ -236,7 +236,7 @@ impl ExpiryListeners {
             (&self.waves, ObjectKind::Wave),
             (&self.terrain, ObjectKind::Terrain),
         ] {
-            reached.extend(index.reaching(expired).into_iter().map(|id| (id, kind)));
+            index.extend_reaching(expired, kind, &mut reached);
         }
         // Object ids are unique across stores; an entity can be reached more
         // than one way.
@@ -483,6 +483,22 @@ impl StoreIndex {
         }
         reaching[every..].sort_unstable();
         reaching
+    }
+
+    /// [`Self::reaching`] onto the end of `reached`, each with `kind`,
+    /// without a list of its own.
+    fn extend_reaching(
+        &self,
+        expired: u64,
+        kind: ObjectKind,
+        reached: &mut Vec<(u64, ObjectKind)>,
+    ) {
+        reached.extend(self.every.iter().map(|&id| (id, kind)));
+        if let Some(named) = self.named_by.get(&expired) {
+            let every = reached.len();
+            reached.extend(named.iter().map(|id| (id, kind)));
+            reached[every..].sort_unstable_by_key(|&(id, _)| id);
+        }
     }
 
     /// Listener `listener` no longer names `named` in `named_by`.
@@ -830,6 +846,37 @@ mod tests {
         index.replace(5, None);
         assert_eq!(pairs(&index), [(20, 6)]);
         assert!(index.every.is_empty() && !index.holds.contains_key(&5));
+    }
+
+    /// The listeners an expiry reaches go onto the caller's list as
+    /// [`StoreIndex::reaching`] lists them: those any expiry reaches, then
+    /// those naming it, each part ascending.
+    #[test]
+    fn reaching_onto_a_list_lists_as_reaching() {
+        let mut index = StoreIndex::default();
+        let holds = |names: &[u64], every| {
+            Some(Holds {
+                names: names.to_vec(),
+                every,
+            })
+        };
+        index.replace(9, holds(&[20], true));
+        index.replace(7, holds(&[20], false));
+        index.replace(3, holds(&[20, 30], true));
+        index.replace(5, holds(&[30], false));
+        for expired in [20, 30, 40] {
+            let mut reached = vec![(1, ObjectKind::Entity)];
+            index.extend_reaching(expired, ObjectKind::Wave, &mut reached);
+            let listed: Vec<(u64, ObjectKind)> = std::iter::once((1, ObjectKind::Entity))
+                .chain(
+                    index
+                        .reaching(expired)
+                        .into_iter()
+                        .map(|id| (id, ObjectKind::Wave)),
+                )
+                .collect();
+            assert_eq!(reached, listed, "expired {expired}");
+        }
     }
 
     #[test]
