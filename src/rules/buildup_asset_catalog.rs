@@ -160,7 +160,7 @@ impl BuildupAssetCatalog {
                 continue;
             };
             let raw = if art.picture.is_some() {
-                // VERA-only (docs/picture-model-art.md): beside a declared
+                // VERA-only (docs/en/picture-model-art.md): beside a declared
                 // `Picture=`, `Buildup=` names a picture, whose frame count
                 // stands in for the SHP header's `+6`; the SHP is never
                 // opened, and a missing picture binds as a missing SHP.
@@ -345,7 +345,7 @@ mod tests {
 
     /// Beside a declared `Picture=`, `Buildup=` names a picture whose APNG
     /// frames bind as an SHP of as many frames does, and the type can be
-    /// sold; a missing picture binds as a missing SHP (docs/picture-model-art.md).
+    /// sold; a missing picture binds as a missing SHP (docs/en/picture-model-art.md).
     #[test]
     fn a_buildup_picture_binds_as_an_shp_of_its_frame_count() {
         let root =

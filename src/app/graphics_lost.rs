@@ -66,6 +66,14 @@ fn save_match(state: &mut AppState) -> Option<String> {
     if state.match_state.scenario_outcome.is_some() || state.match_state.scenario_exit.is_some() {
         return None;
     }
+    let runtime = state
+        .match_state
+        .sim_runtime
+        .write_sim(crate::app::match_runtime::sim_host::SimWrite::Tick)?;
+    if let Err(error) = runtime.finish_trigger_movie_for_recovery() {
+        log::error!("Could not finish the movie's frame for the recovery save: {error}");
+        return None;
+    }
     let description = App::current_save_description(&state.match_state, &state.strings);
     match crate::app::persistence::commands::save_game(
         &state.platform,

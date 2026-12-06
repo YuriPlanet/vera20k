@@ -1014,7 +1014,6 @@ pub struct ProjectilePayload {
     /// detonation keeps when the shot's invoker Techno is already gone
     /// (`WarheadTypeExt::DetonateAt`). Real bullets leave it unset and keep
     /// [`crate::sim::projectile::Projectile::phobos_firer_house`].
-    #[cfg(feature = "phobos")]
     #[serde(default)]
     source_house: Option<InternedId>,
     /// `BulletClass+0x150`, 1/256 units: `BulletClass::Construct` writes
@@ -1060,7 +1059,6 @@ impl ProjectilePayload {
             damage_multiplier: Self::UNSCALED,
             #[cfg(feature = "phobos")]
             firepower_multiplier: crate::util::native_x87::NativeF64Bits::ONE,
-            #[cfg(feature = "phobos")]
             source_house: None,
             ares_range: None,
         }
@@ -1131,12 +1129,10 @@ impl ProjectilePayload {
 
     /// The House a simulated detonation retains for its source-House
     /// fallback (`BulletExt::Detonate`'s `pFiringHouse`).
-    #[cfg(feature = "phobos")]
     pub fn source_house(&self) -> Option<InternedId> {
         self.source_house
     }
 
-    #[cfg(feature = "phobos")]
     pub fn with_source_house(mut self, house: Option<InternedId>) -> Self {
         self.source_house = house;
         self
@@ -1281,7 +1277,6 @@ pub struct Projectile {
     /// Written by [`Simulation::construct_bullet_scheme`].
     ///
     /// [`Simulation::construct_bullet_scheme`]: crate::sim::world::Simulation::construct_bullet_scheme
-    #[cfg(feature = "phobos")]
     #[serde(default)]
     phobos_firer_house: Option<InternedId>,
     /// Ares BulletExt `+0x8` NukeSW: the superweapon type whose nuke this
@@ -1508,7 +1503,6 @@ impl Projectile {
 
     /// Phobos `BulletExt::FirerHouse`: the owner's House retained at
     /// construction, independent of the palette-only `firer_house`.
-    #[cfg(feature = "phobos")]
     pub fn phobos_firer_house(&self) -> Option<InternedId> {
         self.phobos_firer_house
     }
@@ -1975,6 +1969,14 @@ impl ProjectileStore {
         })
     }
 
+    pub(crate) fn commit_pure_flight(&mut self, id: u64, updated: Projectile) {
+        let stored = self.projectiles.len();
+        if let Some(slot) = self.projectiles.get_mut(&id) {
+            *slot = updated;
+            self.touched.note(id, stored);
+        }
+    }
+
     pub fn get_mut(&mut self, id: u64) -> Option<&mut Projectile> {
         let stored = self.projectiles.len();
         let projectile = self.projectiles.get_mut(&id)?;
@@ -2129,7 +2131,6 @@ impl ProjectileStore {
                 collision: ProjectileCollisionPolicy::NONE,
                 on_bridge: false,
                 firer_house: None,
-                #[cfg(feature = "phobos")]
                 phobos_firer_house: None,
                 ares_nuke_sw: None,
                 awaiting_anim: false,
@@ -2189,6 +2190,13 @@ impl ProjectileStore {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_awaiting_anim_for_test(&mut self, id: u64, awaiting: bool) {
+        if let Some(projectile) = self.get_mut(id) {
+            projectile.awaiting_anim = awaiting;
+        }
+    }
+
     /// Bullet `+0x114` as `BulletClass::Construct` leaves it.
     pub(crate) fn set_firer_house(&mut self, id: u64, house: Option<InternedId>) {
         if let Some(projectile) = self.get_mut(id) {
@@ -2222,7 +2230,6 @@ impl ProjectileStore {
     }
 
     /// Phobos `BulletExt::FirerHouse` at bullet initialization.
-    #[cfg(feature = "phobos")]
     pub(crate) fn set_phobos_firer_house(&mut self, id: u64, house: Option<InternedId>) {
         if let Some(projectile) = self.get_mut(id) {
             projectile.phobos_firer_house = house;
@@ -2365,18 +2372,7 @@ impl ProjectileStore {
     /// liveness. PointerExpired4685BE clears it at the Anim's retirement.
     pub(crate) fn begin_ai_visit(&mut self, id: u64) -> Option<ProjectileAiHead> {
         let projectile = self.get_mut(id)?;
-        let phase = if projectile.awaiting_anim {
-            if projectile.awaited_anim.is_some() {
-                ProjectileAiPhase::Waiting
-            } else {
-                projectile.awaiting_anim = false;
-                ProjectileAiPhase::AnimEnded
-            }
-        } else {
-            projectile.visual.advance();
-            ProjectileAiPhase::Flight(projectile.position)
-        };
-        Some(ProjectileAiHead { id, phase })
+        Some(projectile.begin_ai_visit_local())
     }
 
     /// Test adapter joining the shared AI head and continuation without the
@@ -2459,6 +2455,70 @@ impl ProjectileStore {
         &mut self,
         head: ProjectileAiHead,
         binary_frame: u32,
+        resolve_target_position: impl FnMut(
+            ProjectileTarget,
+            ProjectileTargetQuery,
+        ) -> Option<ProjectileCoord>,
+        terrain: Option<&ResolvedTerrainGrid>,
+        shared_cell_dummy: &SharedCellDummy,
+        rules_gravity: i32,
+        source_is_jumpjet: bool,
+        target_is_aircraft: bool,
+        safety_altitude: i32,
+        degenerates: bool,
+        collides_at: impl FnMut(
+            &Projectile,
+            ProjectileCoord,
+            ProjectileCollisionPhase,
+        ) -> Option<ProjectileCollisionResponse>,
+        nuke: Option<&NukeImpactContext<'_>>,
+        module_motion: Option<ModuleMotion>,
+    ) -> Option<ProjectileAdvanceResult> {
+        let projectile = self.get_mut(head.id)?;
+        Some(projectile.advance_after_head_local(
+            head,
+            binary_frame,
+            resolve_target_position,
+            terrain,
+            shared_cell_dummy,
+            rules_gravity,
+            source_is_jumpjet,
+            target_is_aircraft,
+            safety_altitude,
+            degenerates,
+            collides_at,
+            nuke,
+            module_motion,
+        ))
+    }
+}
+
+impl Projectile {
+    /// Per-projectile head of `BulletClass::AI` (`0x00466705..0x00466822`),
+    /// shared by serial [`ProjectileStore::begin_ai_visit`] and parallel Phase 4a
+    /// flight evaluation.
+    pub(crate) fn begin_ai_visit_local(&mut self) -> ProjectileAiHead {
+        let phase = if self.awaiting_anim {
+            if self.awaited_anim.is_some() {
+                ProjectileAiPhase::Waiting
+            } else {
+                self.awaiting_anim = false;
+                ProjectileAiPhase::AnimEnded
+            }
+        } else {
+            self.visual.advance();
+            ProjectileAiPhase::Flight(self.position)
+        };
+        ProjectileAiHead { id: self.id, phase }
+    }
+
+    /// Per-projectile flight kinematics, collision probe, and proximity fuse
+    /// step shared by serial [`ProjectileStore::advance_after_head`] and
+    /// parallel Phase 4a flight evaluation.
+    pub(crate) fn advance_after_head_local(
+        &mut self,
+        head: ProjectileAiHead,
+        binary_frame: u32,
         mut resolve_target_position: impl FnMut(
             ProjectileTarget,
             ProjectileTargetQuery,
@@ -2477,13 +2537,12 @@ impl ProjectileStore {
         ) -> Option<ProjectileCollisionResponse>,
         nuke: Option<&NukeImpactContext<'_>>,
         module_motion: Option<ModuleMotion>,
-    ) -> Option<ProjectileAdvanceResult> {
+    ) -> ProjectileAdvanceResult {
         let mut result = ProjectileAdvanceResult::default();
-
         let id = head.id;
-        let projectile = self.get_mut(id)?;
+        let projectile = self;
         match head.phase {
-            ProjectileAiPhase::Waiting => return Some(result),
+            ProjectileAiPhase::Waiting => return result,
             ProjectileAiPhase::AnimEnded => {
                 result.detonations.push(ladder_detonation(
                     projectile,
@@ -2491,7 +2550,7 @@ impl ProjectileStore {
                     ProjectileDetonationReason::AnimEnded,
                     &mut collides_at,
                 ));
-                return Some(result);
+                return result;
             }
             ProjectileAiPhase::Flight(_) => {}
         }
@@ -2523,7 +2582,7 @@ impl ProjectileStore {
                     None => match projectile.target_expiry {
                         TargetExpiryPolicy::Expire => {
                             result.expired.push(id);
-                            return Some(result);
+                            return result;
                         }
                         // `Arm=` is NOT consulted here. The detonation
                         // admission at `BulletClass::AI 0x00467C70` tests only
@@ -2536,7 +2595,7 @@ impl ProjectileStore {
                                 projectile.last_target_position,
                                 ProjectileDetonationReason::TargetExpired,
                             ));
-                            return Some(result);
+                            return result;
                         }
                     },
                 }
@@ -2550,7 +2609,7 @@ impl ProjectileStore {
                     projectile.position,
                     ProjectileDetonationReason::Fuse,
                 ));
-                return Some(result);
+                return result;
             }
             *fuse -= 1;
         }
@@ -2714,7 +2773,7 @@ impl ProjectileStore {
 
         if left_the_map {
             result.expired.push(id);
-            return Some(result);
+            return result;
         }
 
         // 467B9E commits the selected candidate before the shared probe.
@@ -2754,7 +2813,7 @@ impl ProjectileStore {
         {
             result.ares_firestormed = true;
             result.expired.push(id);
-            return Some(result);
+            return result;
         }
         let collision_impact = (!impact_flag)
             .then(|| {
@@ -2816,7 +2875,7 @@ impl ProjectileStore {
             }
             projectile.position = candidate;
             projectile.previous_cell = ((candidate.x / 256) as i16, (candidate.y / 256) as i16);
-            return Some(result);
+            return result;
         }
 
         {
@@ -2872,7 +2931,7 @@ impl ProjectileStore {
         {
             result.nuke_impacts.push(nuke_impact);
             if nuke_impact.waits {
-                return Some(result);
+                return result;
             }
         }
         // `0x00467FA2`: the AI hands its impact flag to the resolution
@@ -2883,7 +2942,7 @@ impl ProjectileStore {
             reason,
             &mut collides_at,
         ));
-        Some(result)
+        result
     }
 }
 

@@ -63,7 +63,7 @@ pub struct ProjectileType {
     /// the shot is refused against a target that is not in the air.
     /// `TechnoStatus::CanFire_CheckBullet` runs it from the hook at `0x6FC339`.
     pub aa_only: bool,
-    /// Tiberian Sun's `AV=` (docs/ts-limpets.md): the projectile hunts only
+    /// Tiberian Sun's `AV=` (docs/en/ts-limpets.md): the projectile hunts only
     /// vehicles. Firestorm 2.0 reads it into BulletType+0x136 with ReadBool
     /// over the current value (`0x00448027..0x00448047`; the constructor
     /// zeroes it at `0x00447BB9`); gamemd has no such key. Its one reader is

@@ -657,6 +657,150 @@ fn place_ready_building_requires_base_normal_provider_within_adjacent_range() {
 }
 
 #[test]
+fn wall_preview_hides_the_connecting_line_when_the_origin_is_blocked() {
+    let ini = IniFile::from_str(
+        "[Countries]\n0=Americans\n[BuildingTypes]\n0=GACNST\n1=GAWALL\n\
+         [OverlayTypes]\n0=GAWALL\n[Clear]\nBuildable=yes\n\
+         [GACNST]\nOwner=Americans\nFactory=BuildingType\nStrength=1000\nBaseNormal=yes\n\
+         [GAWALL]\nOwner=Americans\nWall=yes\nGuardRange=5\nAdjacent=2\nStrength=300\n",
+    );
+    let art =
+        IniFile::from_str("[GACNST]\nFoundation=2x2\n[GAWALL]\nFoundation=1x1\nToOverlay=GAWALL\n");
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    let registry = OverlayTypeRegistry::from_ini(&ini, Some(&art));
+    let mut sim = placement_sim();
+    spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
+    ready_building(&mut sim, &rules, "Americans", "GAWALL");
+    let owner = sim.interner.get("Americans").unwrap();
+    let wall = registry.id_for_name("GAWALL").unwrap();
+    let mut overlays = crate::sim::overlay_grid::OverlayGrid::new(64, 64);
+    overlays.place_owned_wall(6, 10, wall, 0, owner);
+    *sim.map.overlay_grid = Some(overlays);
+
+    // Both cursor positions face the same wall across clear ground. The yard
+    // occupies (10, 10), one cell east of the valid placement.
+    for (x, valid) in [(9, true), (10, false), (9, true)] {
+        let preview = preview_at(
+            &sim,
+            &rules,
+            "Americans",
+            "GAWALL",
+            (x, 10),
+            Some(&registry),
+        );
+        assert!(preview.in_build_area);
+        assert_eq!(preview.valid, valid);
+        let [origin] = preview.cells.as_slice() else {
+            panic!("expected one wall marker")
+        };
+        assert_eq!((origin.coord, origin.valid), ((x, 10), valid));
+        let line: Vec<_> = preview
+            .wall_autofill_cells
+            .iter()
+            .map(|cell| (cell.coord, cell.valid))
+            .collect();
+        if valid {
+            assert_eq!(line, [((8, 10), true), ((7, 10), true)]);
+        } else {
+            assert_eq!(
+                preview.reason,
+                Some(BuildingPlacementError::OverlapsStructure)
+            );
+            assert!(line.is_empty());
+        }
+    }
+    assert!(!place_building(
+        &mut sim,
+        &rules,
+        "Americans",
+        "GAWALL",
+        (10, 10),
+        Some(&registry)
+    ));
+}
+
+#[test]
+fn shrouded_placement_markers_require_proximity_and_a_resolved_to_tile() {
+    let ini = IniFile::from_str(
+        "[Countries]\n0=Americans\n\
+         [BuildingTypes]\n0=GACNST\n1=MORPH\n2=UNRESOLVED\n3=GAPOWR\n4=UPGRADE\n\
+         [GACNST]\nOwner=Americans\nStrength=1000\nFactory=BuildingType\nBaseNormal=yes\n\
+         [MORPH]\nOwner=Americans\nStrength=100\nAdjacent=0\nToTile=SOURCE01\n\
+         [UNRESOLVED]\nOwner=Americans\nStrength=100\nAdjacent=0\nToTile=ABSENT\n\
+         [GAPOWR]\nOwner=Americans\nStrength=100\nAdjacent=0\nUpgrades=1\n\
+         [UPGRADE]\nOwner=Americans\nStrength=100\nAdjacent=0\nToTile=SOURCE01\n\
+         PowersUpBuilding=GAPOWR\nPowersUpToLevel=1\n\
+         [Clear]\nBuildable=yes\n",
+    );
+    let art = IniFile::from_str(
+        "[GACNST]\nFoundation=1x1\n[MORPH]\nFoundation=1x1\n\
+         [UNRESOLVED]\nFoundation=1x1\n[GAPOWR]\nFoundation=1x1\n[UPGRADE]\nFoundation=1x1\n",
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    let near = (11, 10);
+    let far = (20, 10);
+    let host = (40, 40);
+    for (type_id, cell, in_range, tile_resolved, upgrade_host) in [
+        ("MORPH", near, true, true, false),
+        ("MORPH", far, false, true, false),
+        ("UNRESOLVED", near, true, false, false),
+        ("GAPOWR", near, true, false, false),
+        ("UPGRADE", host, false, true, true),
+    ] {
+        let mut sim = placement_sim();
+        crate::map::resolved_terrain::install_clear_test_catalog(
+            sim.map.resolved_terrain.as_mut().unwrap(),
+            0,
+        );
+        spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
+        spawn_structure(&mut sim, &rules, 2, "Americans", "GAPOWR", host.0, host.1);
+        ready_building(&mut sim, &rules, "Americans", type_id);
+        let viewer = sim.interner.get("Americans").unwrap();
+        sim.session.set_current_house_for_test(Some(viewer));
+        *sim.fog = crate::sim::vision::FogState::new(64, 64);
+        sim.fog.ensure_viewer(viewer);
+        let query = crate::map::resolved_terrain::NativeCellQuery::isolated(
+            sim.resolved_terrain().unwrap(),
+        );
+        assert!(crate::sim::vision::cell_is_shrouded(
+            &sim.fog, &query, viewer, cell
+        ));
+
+        let preview = preview_at(&sim, &rules, "Americans", type_id, cell, None);
+        let obj = rules.object(type_id).unwrap();
+        assert_eq!(
+            sim.is_within_build_area(&rules, "Americans", obj, cell.0, cell.1),
+            in_range,
+            "{type_id} at {cell:?}"
+        );
+        assert_eq!(
+            preview.in_build_area,
+            in_range || upgrade_host,
+            "{type_id} at {cell:?}"
+        );
+        assert_eq!(
+            preview.foundation_visible, tile_resolved,
+            "{type_id} at {cell:?}"
+        );
+        assert_eq!(preview.cells.len(), 1);
+        assert_eq!(preview.cells[0].coord, cell);
+        assert_eq!(
+            preview.cells[0].valid,
+            in_range && tile_resolved,
+            "{type_id} at {cell:?}"
+        );
+        // The fixture's clear tile is non-Morphable. The green marker can
+        // bypass that check on shrouded ground while placement still blocks.
+        // A compatible upgrade host independently admits placement.
+        if upgrade_host {
+            assert!(preview.valid);
+        } else {
+            assert_eq!(preview.reason, Some(BuildingPlacementError::BlockedTerrain));
+        }
+    }
+}
+
+#[test]
 fn base_normal_false_structures_do_not_extend_build_area() {
     let mut sim = placement_sim();
     let rules = placement_radius_rules();

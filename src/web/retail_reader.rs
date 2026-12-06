@@ -1,5 +1,5 @@
 //! The retail files the page keeps in its origin private file system, read
-//! on demand (`mount_retail`, docs/wasm.md "Game files"). The reader is the
+//! on demand (`mount_retail`, docs/en/wasm.md "Game files"). The reader is the
 //! snippet beside this file: its worker holds the files open, and a read
 //! blocks the calling thread for the few milliseconds it takes, as a read of
 //! a memory-mapped page does on the desktop. `util::file_system` mounts each

@@ -727,7 +727,7 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
                         destination.parent.mkdir()
                         shutil.copy2(path, destination)
                         # Preserved games/tools can outlive their source checkout.
-                        terrain = root / 'Terrain'
+                        terrain = root / 'data' / 'Terrain'
                         if terrain.is_dir():
                             loose = destination.parent / terrain.name
                             loose.mkdir()

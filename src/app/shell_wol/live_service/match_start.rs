@@ -91,6 +91,12 @@ pub(super) fn begin_start(
                 .is_some_and(|request| request.submitted_request.is_some()),
         "host start was not submitted for this preparation"
     );
+    ensure!(
+        start.official_ruleset.is_some()
+            && start.official_ruleset.as_ref() == state.match_state.session.official_ruleset()
+            && state.match_state.session.verified_room_inis().is_some(),
+        StartDataMismatch("official online rules differ")
+    );
     let agreement = local_agreement(
         &state.frontend,
         state.config.game_config(),
@@ -193,7 +199,7 @@ pub(super) fn begin_start(
     )
 }
 
-/// The lobby's `watch_started` (docs/lobby-protocol.md "Watching"): this
+/// The lobby's `watch_started` (docs/en/lobby-protocol.md "Watching"): this
 /// game sets up the start every player's game set up, standing in the seat
 /// [`followed_user`] picks. The match's map then arrives as a guest's would,
 /// and [`poll_watch`] asks the relay to let this game in.
@@ -245,6 +251,9 @@ pub(super) fn prepare_watch(
             clan: false,
         },
     )?;
+    match_state
+        .session
+        .select_official_ruleset(started.official_ruleset)?;
     match_state.session.canonicalize_online_roster(&names)?;
     if let Some(room) = room {
         match_state
@@ -516,7 +525,7 @@ pub(super) fn bind_relay_roster(
     session.set_network_start_seed(seed)
 }
 
-/// Enter the match an external launcher formed (docs/spawn.md): the online
+/// Enter the match an external launcher formed (docs/en/spawn.md): the online
 /// visit and setup the lobby path holds right after `game_started`, with the
 /// launcher's session, grant and seed. Everything after it is the lobby's.
 pub(crate) fn begin_spawned_match(
@@ -533,7 +542,7 @@ pub(crate) fn begin_spawned_match(
         (Some(resume.pings), Some(resume.cursor))
     });
     if relay.watch {
-        // docs/spawn.md "Watching": the match is under way, so the relay's
+        // docs/en/spawn.md "Watching": the match is under way, so the relay's
         // admission is the start, as a lobby watcher's (`poll_watch`). The
         // timing vector only sets retry timing, which a watcher's sends
         // never use; no ping is measured or reported.
@@ -658,7 +667,7 @@ pub(super) fn poll_spawned_exit(
     if !std::mem::replace(&mut spawned.cleanup_begun, true) {
         if service.spawned_watch.is_some() {
             // A watch is no match of this player's: it finishes and leaves
-            // nothing (docs/spawn.md "Watching").
+            // nothing (docs/en/spawn.md "Watching").
         } else if service.match_id.is_some() {
             service.finish_result = Some(result.as_str());
             service.finish_opponents_left = opponents_left;

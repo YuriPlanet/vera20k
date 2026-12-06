@@ -19,9 +19,7 @@ use crate::net::lan_messages::{
     LanCompatibility, LanJoinRequest, LanMessage, LanMessageKind, LanNamedMessage, LanPayload,
     LanSessionProof, SessionScope,
 };
-use crate::net::reliable::{
-    Delivery, LAN_PRODUCT_ID, LanConnectionConfig, LanConnections, RetryTiming,
-};
+use crate::net::reliable::{Delivery, LAN_PRODUCT_ID, LanConnectionConfig, LanConnections, RetryTiming};
 use crate::net::udp::{DEFAULT_LAN_PORT, LanUdpTransport, UdpBindConfig};
 use crate::ui::lan_shell::LanSelectionChange;
 
@@ -190,7 +188,7 @@ pub(crate) struct LanService {
     deferred_setup: std::collections::VecDeque<super::shell_network_setup::NetworkSetupRequest>,
     /// VERA-only: who the host kicked and may not rejoin yet.
     kept_out: Vec<KeptOut>,
-    /// A direct spawn launch (docs/spawn.md): the launcher admitted the
+    /// A direct spawn launch (docs/en/spawn.md): the launcher admitted the
     /// roster and the map, so discovery, join/confirm and map transfer never
     /// run; scope, nonces and endpoints come from [`DirectAdmission`].
     preadmitted: bool,
@@ -1569,6 +1567,14 @@ pub(crate) fn report_ports_unavailable(
 /// Network_ServiceLoop48D080 runs across shell, loading, modal and gameplay
 /// waits. Its private receive queue is consumed only by the frame boundary.
 pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
+    // All network shell routes pass here, including the first frame after leaving.
+    state.process_assets.refresh_room_countries(
+        state.match_state.session.network_setup().is_some()
+            || state.match_state.match_diagnostics.is_replay_playback(),
+        &mut state.shell_rules,
+        &mut state.frontend.skirmish_shell_state,
+        &mut state.frontend.multiplayer_shell_runtime,
+    );
     let mode = state
         .match_state
         .session

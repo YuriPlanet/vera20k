@@ -1,4 +1,4 @@
-//! The client's owner of the simulation (docs/sim-thread.md, phase 1).
+//! The client's owner of the simulation (docs/en/sim-thread.md, phase 1).
 //!
 //! The host lives as long as the process, like the simulation thread it is
 //! meant to become. It holds the installed scenario's [`SimRuntime`], if
@@ -422,24 +422,32 @@ impl SimHost {
             .unwrap_or_default()
     }
 
-    /// The simulation's pending radar-terrain marks
-    /// (`SimRuntime::take_radar_terrain_dirty`), or `None` with none to take
-    /// or no world; asked read-only first, as [`Self::take_departed_senders`].
+    /// The simulation's pending radar terrain and visibility marks, or
+    /// `None` with none to take or no world. Check read-only first, as
+    /// [`Self::take_departed_senders`] does.
     /// The marks are hand-off state for the minimap that no frame records, so
     /// taking them keeps the frame: a lent tick comes back first, as for any
     /// write, but a frame captured since stands.
-    pub(crate) fn take_radar_terrain_marks(&mut self) -> Option<Vec<(u16, u16)>> {
+    pub(crate) fn take_radar_marks(
+        &mut self,
+    ) -> Option<(
+        Vec<(u16, u16)>,
+        crate::sim::dirty_cells::RadarVisibilityMarks,
+    )> {
         if !self.lent
             && !self
                 .runtime()
-                .is_some_and(SimRuntime::has_radar_terrain_dirty)
+                .is_some_and(|rt| rt.has_radar_terrain_dirty() || rt.has_radar_visibility_marks())
         {
             return None;
         }
         self.reclaim(true);
-        self.runtime
-            .as_mut()
-            .map(SimRuntime::take_radar_terrain_dirty)
+        self.runtime.as_mut().map(|rt| {
+            (
+                rt.take_radar_terrain_dirty(),
+                rt.take_radar_visibility_marks(),
+            )
+        })
     }
 
     /// The simulation's client outbox (`Simulation::take_client_outbox`):
@@ -660,7 +668,7 @@ impl SimHost {
 
 /// A question about the live world a draw asks every frame (a cursor's
 /// preview, a hover): answered while the world is home and the answer kept
-/// in `kept`, which the draws beside a lent tick read (docs/sim-thread.md).
+/// in `kept`, which the draws beside a lent tick read (docs/en/sim-thread.md).
 /// Each one is also asked before a tick leaves
 /// (`cursor::answer_kept_questions`), so a kept answer is one tick old at
 /// most even when every frame is lent. `kept` is a cell because the draws
@@ -718,7 +726,7 @@ impl SnapshotCosts {
 }
 
 /// The threaded browser build, whose main thread may never wait for the
-/// simulation thread (docs/sim-thread.md, "The browser").
+/// simulation thread (docs/en/sim-thread.md, "The browser").
 const BROWSER_THREADS: bool = cfg!(all(
     feature = "wasm-threads",
     target_arch = "wasm32",
@@ -946,7 +954,7 @@ pub(crate) fn sim_thread_always() -> bool {
     sim_thread_available() && browser_sim_thread() == Some("always")
 }
 
-// docs/sim-thread.md moves the host onto its own thread; it must stay Send.
+// docs/en/sim-thread.md moves the host onto its own thread; it must stay Send.
 const _: () = {
     const fn assert_send<T: Send>() {}
     assert_send::<SimHost>();

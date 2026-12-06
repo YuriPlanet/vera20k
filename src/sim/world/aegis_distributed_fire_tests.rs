@@ -35,6 +35,7 @@ fn eligible_air_target(sim: &Simulation, rules: &RuleSet, aegis: u64) -> Option<
             occupancy: &sim.substrate.occupancy,
             raw_occupation: &sim.substrate.raw_cell_occupation,
             entities: &sim.substrate.entities,
+            bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
             type_tech_levels: &sim.type_tech_levels,
@@ -120,8 +121,9 @@ impl GuardScene {
             MissionId::from_known(MissionType::Guard)
         );
         assert_eq!(source.attack_target.target(), None);
-        assert!(!source.passive_scan.acquired());
-        assert_eq!(source.passive_scan.last_scan_frame(), 0);
+        let scan = sim.substrate.entities.passive_scan(aegis).unwrap();
+        assert!(!scan.acquired());
+        assert_eq!(scan.last_scan_frame(), 0);
         // Supplied local visibility is map/session knowledge, not an installed
         // combat target or a replacement for the real scanner's eligibility gates.
         let owner = source.owner();
@@ -202,7 +204,13 @@ fn distributed_guard_normal_and_elite_cycle_live_targets_and_reset_only_burst() 
             assert_eq!(source.mission.current().known(), Some(MissionType::Guard));
             assert_eq!(source.attack_target.target(), None);
             assert!(
-                !source.passive_scan.acquired(),
+                !scene
+                    .sim
+                    .substrate
+                    .entities
+                    .passive_scan(scene.aegis)
+                    .unwrap()
+                    .acquired(),
                 "class NULL assignment clears passive acquisition"
             );
             // Ares TechnoClass_SetTarget_Burst (1005D320, hook 0x6FCF53)
@@ -327,7 +335,13 @@ fn distributed_list_only_expiry_uses_common_broadcast_and_first_removal() {
         },
     ]);
     source.remember_distributed_fire_target(shot.target);
-    let timer = source.passive_scan.timer();
+    let timer = scene
+        .sim
+        .substrate
+        .entities
+        .passive_scan(scene.aegis)
+        .unwrap()
+        .timer();
     let rng = scene.sim.scenario_rng.state();
     let main = scene.sim.main_rng.state();
     let mapgen = scene.sim.mapgen_rng.state();
@@ -357,7 +371,16 @@ fn distributed_list_only_expiry_uses_common_broadcast_and_first_removal() {
         }]
     );
     assert!(source.distributed_fire_history().is_empty());
-    assert_eq!(source.passive_scan.timer(), timer);
+    assert_eq!(
+        scene
+            .sim
+            .substrate
+            .entities
+            .passive_scan(scene.aegis)
+            .unwrap()
+            .timer(),
+        timer
+    );
     assert_eq!(source.attack_target.target(), None);
     assert_eq!(scene.sim.scenario_rng.state(), rng);
     assert_eq!(scene.sim.main_rng.state(), main);
@@ -541,6 +564,7 @@ fn distributed_scan_preserves_retained_bucket_order_across_reentry_and_movement(
             scene.sim.playfield_bounds(),
             scene.sim.playfield_size_height(),
             &mut scene.sim.substrate,
+            &scene.sim.bombs,
             &scene.sim.interner,
             &scene.sim.type_tech_levels,
             &scene.sim.terrain_objects,
@@ -687,11 +711,10 @@ fn distributed_failed_fireat_remembers_argument_but_unit_attack_bypasses_tail() 
         );
         sim.substrate
             .entities
-            .get_mut(tank)
+            .passive_scan_mut_for_test(tank)
             .unwrap()
-            .passive_scan
             .set_passively_acquired_target_for_test(true);
-        let before = sim.substrate.entities.get(tank).unwrap().last_fire_frame;
+        let before = sim.substrate.entities.last_fire_frame(tank).unwrap();
         sim.commit_fire_visit(
             FireVisit::Direct {
                 id: tank,
@@ -709,12 +732,17 @@ fn distributed_failed_fireat_remembers_argument_but_unit_attack_bypasses_tail() 
         );
         let source = sim.substrate.entities.get(tank).unwrap();
         assert_eq!(
-            source.last_fire_frame, before,
+            sim.substrate.entities.last_fire_frame(tank).unwrap(),
+            before,
             "failed launch skips successful firing state"
         );
         assert_eq!(source.attack_target.target(), None);
         assert_eq!(
-            source.passive_scan.acquired(),
+            sim.substrate
+                .entities
+                .passive_scan(tank)
+                .unwrap()
+                .acquired(),
             attack,
             "only the non-Attack tail calls the same-target NULL setter"
         );
@@ -799,6 +827,7 @@ fn distributed_collection_flat_entry_clears_but_class_early_return_preserves() {
         scene.sim.playfield_bounds(),
         scene.sim.playfield_size_height(),
         &mut scene.sim.substrate,
+        &scene.sim.bombs,
         &scene.sim.interner,
         &scene.sim.type_tech_levels,
         &scene.sim.terrain_objects,
@@ -888,6 +917,7 @@ fn distributed_collection_flat_entry_clears_but_class_early_return_preserves() {
             occupancy: &sim.substrate.occupancy,
             raw_occupation: &sim.substrate.raw_cell_occupation,
             entities: &sim.substrate.entities,
+            bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
             type_tech_levels: &sim.type_tech_levels,
@@ -915,6 +945,7 @@ fn distributed_collection_flat_entry_clears_but_class_early_return_preserves() {
             sim.playfield_bounds(),
             sim.playfield_size_height(),
             &mut sim.substrate,
+            &sim.bombs,
             &sim.interner,
             &sim.type_tech_levels,
             &sim.terrain_objects,

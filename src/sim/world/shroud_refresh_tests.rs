@@ -579,7 +579,7 @@ fn native_trigger_reveal_nearest_resident_and_diagonal_height_consumers_match_or
         }
         assert_eq!(rng_hashes(&sim), row["rng_after"]);
         if input["fresh"] == 0 {
-            assert!(sim.dirty_cells.radar().is_empty());
+            assert!(!sim.dirty_cells.has_radar_visibility());
         }
     }
 }
@@ -1090,7 +1090,12 @@ fn reveal_entire_map_walks_the_size_diamond_and_notifies_each_cell() {
             .copied()
             .collect::<std::collections::BTreeSet<_>>()
     );
-    assert_eq!(sim.dirty_cells.radar(), walk);
+    let (_, marks) = sim
+        .dirty_cells
+        .take_radar_visibility()
+        .take_for(Some(player));
+    assert!(sim.fog.take_radar_refreshes().contains(&player));
+    assert_eq!(marks, walk.iter().copied().collect());
     assert_eq!(discovery(&sim, resident), json!([0, 1, 0]));
 }
 

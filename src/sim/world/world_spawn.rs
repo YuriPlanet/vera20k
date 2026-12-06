@@ -28,6 +28,8 @@ use crate::sim::base_plan::pack_base_plan_cell;
 use crate::sim::base_plan_generation::{preflight_recalc, recalc_base_plan};
 use crate::sim::bomb::transfer_ivan_bomb;
 use crate::sim::building_art::finish_authored_building_enable;
+use crate::sim::building_power::set_building_offline;
+use crate::sim::building_power::set_building_online;
 use crate::sim::building_upgrades::try_install_building_upgrade;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -863,9 +865,44 @@ impl Simulation {
                         );
                     }
                     if map_ent.structure_online {
-                        self.go_building_online(stable_id, rules, &mut FrameEffects::default());
+                        if set_building_online(
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.session,
+                            &mut self.fog,
+                            &self.house_alliances,
+                            &mut self.lifecycle_outputs,
+                            &mut self.lighting_sources,
+                            &mut self.houses,
+                            &self.map,
+                            &mut self.power_states,
+                            stable_id,
+                            rules,
+                        ) {
+                            self.apply_call_follow_ups(rules, &mut FrameEffects::default());
+                        }
                     } else {
-                        self.go_building_offline(stable_id, rules, &mut FrameEffects::default());
+                        if set_building_offline(
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.session,
+                            &mut self.fog,
+                            &self.house_alliances,
+                            &mut self.lifecycle_outputs,
+                            &mut self.lighting_sources,
+                            &mut self.houses,
+                            &self.map,
+                            &mut self.power_states,
+                            stable_id,
+                            rules,
+                        ) {
+                            self.apply_call_follow_ups(rules, &mut FrameEffects::default());
+                        }
+                        if map_ent.structure_columns.derelict
+                            && let Some(building) = self.substrate.entities.get_mut(stable_id)
+                        {
+                            building.building.building_online.mark_derelict_if_offline();
+                        }
                     }
                 }
                 finish_authored_building_enable(
@@ -1716,7 +1753,7 @@ fn spawn_resolved_object_limbo_at_height_with_init(
         return Ok(None);
     };
 
-    let stable_id = Simulation::create_limbo(substrate, houses, ge);
+    let stable_id = Simulation::create_limbo(substrate, houses, ge, Some(obj));
     commit_constructor_owned_techno_children(
         substrate,
         interner,
@@ -2689,6 +2726,7 @@ impl Simulation {
         substrate: &mut ObjectSubstrate,
         houses: &mut Houses,
         mut ge: GameEntity,
+        obj: Option<&ObjectType>,
     ) -> u64 {
         let stable_id = ge.stable_id();
 
@@ -2707,7 +2745,14 @@ impl Simulation {
         ge.seldom.in_logic_vector.mark(false);
         ge.seldom.kill_record.reset_constructed();
 
-        substrate.entities.insert(ge);
+        let mut hot = crate::sim::entity_store::HotRow::constructed(
+            ge.construction_frame_hint(),
+            ge.health.current(),
+        );
+        if let Some(object) = obj {
+            hot.stamp_mover_facts(MoverFacts::stamp(object));
+        }
+        substrate.entities.insert_with_hot(ge, hot);
         substrate.import_capture_manager_cache(stable_id);
         substrate.import_spawn_manager_cache(stable_id);
         substrate.import_slave_manager_cache(stable_id);
@@ -2786,8 +2831,9 @@ impl Simulation {
         substrate: &mut ObjectSubstrate,
         houses: &mut Houses,
         ge: GameEntity,
+        obj: Option<&ObjectType>,
     ) -> u64 {
-        Self::store_spawned_limbo(substrate, houses, ge)
+        Self::store_spawned_limbo(substrate, houses, ge, obj)
     }
 
     /// Store a new object, then place it through active
@@ -2798,7 +2844,7 @@ impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn unlimbo(&mut self, ge: GameEntity) -> (u64, RevealOutcome) {
         let position = ge.position;
-        let stable_id = Self::store_spawned_limbo(&mut self.substrate, &mut self.houses, ge);
+        let stable_id = Self::store_spawned_limbo(&mut self.substrate, &mut self.houses, ge, None);
         let outcome = self.try_reveal_entity(
             stable_id,
             RevealRequest {
@@ -2859,7 +2905,8 @@ fn store_with_constructor_managers(
     frame_effects: &mut FrameEffects<'_>,
 ) -> (u64, RevealPosition) {
     let position = ge.position;
-    let stable_id = Simulation::store_spawned_limbo(substrate, houses, ge);
+    let obj = entity_object_type(interner, &ge, rules);
+    let stable_id = Simulation::store_spawned_limbo(substrate, houses, ge, obj);
     commit_constructor_owned_techno_children(
         substrate,
         interner,
@@ -3581,10 +3628,11 @@ pub(crate) fn refresh_ai_base_after_deploy(
         let country_name = house
             .country()
             .map(|country| interner.resolve(country).to_owned());
-        let (side_index, difficulty, profile, tech_level) = (
+        let (side_index, difficulty, profile, commander, tech_level) = (
             house.side_index(),
             house.difficulty(),
             house.ai_profile(),
+            house.plays_commander(),
             house.tech_level(),
         );
         match country_name {
@@ -3610,6 +3658,7 @@ pub(crate) fn refresh_ai_base_after_deploy(
                     side_index,
                     difficulty,
                     profile,
+                    commander,
                     tech_level,
                     session.game_options().super_weapons,
                     &mut *rng,
@@ -3674,7 +3723,12 @@ impl Simulation {
         }
         // Read deploy data from EntityStore before mutating.
         let deploy_data = self.substrate.entities.get(stable_id).and_then(|entity| {
-            let type_str = self.interner.resolve(entity.type_ref());
+            let unit_type = self.interner.object_type(entity.type_ref(), rules)?;
+            let deploy_sound = if rules.ra2() {
+                rules.general.building_drop.as_deref()
+            } else {
+                unit_type.deploy_sound.as_deref()
+            };
             let yard_obj = crate::sim::mcv_deploy::deploys_into(&self.interner, entity, rules)?;
             let origin = deploy_origin_from_unit_cell(
                 entity.position.rx(),
@@ -3696,24 +3750,17 @@ impl Simulation {
                 // Native rounds FacingClass::Current, including wrap at 0xff80.
                 entity.body_facing_dir(self.session.binary_frame()),
                 yard_obj.construction_yard,
-                // The MCV's Location for `0x00739A21..0x00739A54`, read now:
-                // VERA uninits the MCV before that cue.
-                rules
-                    .object(type_str)
-                    .and_then(|obj| obj.deploy_sound.clone())
-                    .filter(|sound| !sound.is_empty())
-                    .map(|sound| {
-                        (
-                            sound,
-                            crate::sim::movement::ground_pose::object_location(
-                                entity,
-                                self.map.resolved_terrain.as_ref(),
-                            ),
-                        )
-                    }),
-                rules
-                    .object(type_str)
-                    .is_some_and(|obj| obj.resource_gatherer),
+                // Both editions play at the source vehicle's Location.
+                deploy_sound.filter(|sound| !sound.is_empty()).map(|sound| {
+                    (
+                        sound,
+                        crate::sim::movement::ground_pose::object_location(
+                            entity,
+                            self.map.resolved_terrain.as_ref(),
+                        ),
+                    )
+                }),
+                unit_type.resource_gatherer,
             ))
         });
         let Some((
@@ -4078,7 +4125,7 @@ impl Simulation {
         // Conversion and construction admission precede Unlimbo's completed-
         // slot initialization. Otherwise full-health animations consume IDs/RNG
         // here and ActuallyPlaced suppresses the real completion callback.
-        converted_health.apply(&mut destination);
+        converted_health.apply_before_store(&mut destination);
         if let Some(source) = self.substrate.entities.get(stable_id) {
             crate::sim::limpet::carry(source, &mut destination);
         }
@@ -4208,6 +4255,19 @@ impl Simulation {
         // cache (`+0x13C`) stays the building's own.
         if let Some(building) = self.substrate.entities.get_mut(new_sid) {
             building.veterancy.inherit(&veterancy);
+        }
+        // RA2 game.exe 6FE393..6FE3BE plays BuildingDrop after the yard
+        // inherits veterancy. The positional sound's listener checks the
+        // deploying owner (House4F52B0), so peers keep identical simulation state.
+        if rules.ra2()
+            && let Some((sound, location)) = deploy_cue
+        {
+            self.sound_events
+                .emit(SimSoundEvent::voc_at_world_coord_for(
+                    rules.sound_name(sound),
+                    location.into(),
+                    Some([owner_id; 2]),
+                ));
         }
         // UnitClass::Deploy 0x007397E4..0x007397F4 calls House50B6F0 before
         // granting the repairable byte (+0x6CB). VERA uses the shared human
@@ -4362,8 +4422,10 @@ impl Simulation {
         // Unlimbo succeeded. This accompanies build-up; it is not a sound on
         // the turn request or an animation-completion cue. Stock MCVs use
         // PlaceBuilding -> uplace (RULESMD.INI / SOUNDMD.INI).
-        if let Some((sound, location)) = deploy_cue {
-            let deploy_sound_id = self.interner.intern(&sound);
+        if !rules.ra2()
+            && let Some((sound, location)) = deploy_cue
+        {
+            let deploy_sound_id = self.interner.intern(sound);
             self.sound_events.emit(SimSoundEvent::EntityDeployed {
                 deploy_sound_id,
                 world: location.into(),
@@ -4616,8 +4678,8 @@ impl Simulation {
             new_sid,
             rules,
         );
+        converted_health.apply_in_store(&mut self.substrate.entities, new_sid);
         if let Some(unit) = self.substrate.entities.get_mut(new_sid) {
-            converted_health.apply(unit);
             // RESIDUAL: native Selects the new unit (vt+0x14C, `0x0044A137`)
             // with the voice latch cleared (`0x0044A123`); this raw flag
             // skips its discovery/IsHumanPlayer gate, ObjectClass::Select and
@@ -4898,6 +4960,6 @@ mod techno_constructor_tests;
 #[path = "failed_yard_repack_tests.rs"]
 mod failed_yard_repack_tests;
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world_t_z))]
 #[path = "failed_undeploy_defeat_tests.rs"]
 mod failed_undeploy_defeat_tests;

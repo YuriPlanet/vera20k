@@ -33,6 +33,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 #[cfg(debug_assertions)]
 use crate::sim::houses::Houses;
+#[cfg(debug_assertions)]
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::SpeedRules;
 use crate::sim::world::idle_sleep::IdleSleep;
@@ -54,7 +55,10 @@ impl Simulation {
 /// every object side by side before it publishes the marks.
 pub(super) fn quiet_candidate(
     entities: &EntityStore,
-    interner: &StringInterner,
+    slot: crate::sim::entity_store::EntitySlot,
+    entity: &GameEntity,
+    object: &ObjectType,
+    bombs: &crate::sim::bomb::BombList,
     idle_sleep: &IdleSleep,
     binary_frame: u32,
     id: u64,
@@ -63,23 +67,30 @@ pub(super) fn quiet_candidate(
 ) -> Option<bool> {
     if extension_steps_unsorted(rules)
         || !idle_sleep.is_on()
-        || entities.category_of(id) != Some(EntityCategory::Unit)
-        || entities.is_quiet(id)
+        || entities.category_at(slot) != EntityCategory::Unit
+        || entities.is_quiet_at(slot)
     {
         return None;
     }
     let frame = binary_frame;
-    let entity = entities.get(id)?;
-    interner
-        .object_type(entity.type_ref(), rules)
-        .is_some_and(|object| rests(entity, object, speed, frame, rules.ares()))
-        .then(|| crate::sim::movement::motion_query::ground_process_rests(entity, frame))
+    rests(
+        entity,
+        entities,
+        slot,
+        object,
+        speed,
+        frame,
+        rules.ares(),
+        bombs.has_bomb(id),
+    )
+    .then(|| crate::sim::movement::motion_query::ground_process_rests(entity, frame))
 }
 
 /// Debug builds: a quiet unit still rests as [`rests`] asks.
 #[cfg(debug_assertions)]
 pub(super) fn check_quiet(
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     houses: &Houses,
     binary_frame: u32,
@@ -90,13 +101,24 @@ pub(super) fn check_quiet(
         return;
     }
     let frame = binary_frame;
-    let entity = entities.get(id).expect("a quiet unit is stored");
+    let (slot, entity) = entities
+        .get_in_hot_slot(id)
+        .expect("a quiet unit is stored");
     let object = interner
         .object_type(entity.type_ref(), rules)
         .expect("a quiet unit has its type");
     let speed = SpeedRules::new(rules, interner, houses);
     assert!(
-        rests(entity, object, speed, frame, rules.ares()),
+        rests(
+            entity,
+            entities,
+            slot,
+            object,
+            speed,
+            frame,
+            rules.ares(),
+            bombs.has_bomb(id)
+        ),
         "quiet unit {id} ({}) no longer rests on frame {frame}",
         interner.resolve(entity.type_ref())
     );
@@ -111,10 +133,13 @@ pub(super) fn check_quiet(
 /// term only reads, so the order changes no answer).
 pub(crate) fn rests(
     entity: &GameEntity,
+    entities: &EntityStore,
+    slot: crate::sim::entity_store::EntitySlot,
     object: &ObjectType,
     speed: SpeedRules<'_>,
     frame: u32,
     ares: bool,
+    bombed: bool,
 ) -> bool {
     entity.category() == EntityCategory::Unit
         // The fire visit (`UnitClass::AI @ 0x007365E1`, `0x007365E8`): no
@@ -133,7 +158,7 @@ pub(crate) fn rests(
         // The body counter again: the unit does not walk, so the move sound
         // sees no change, and it holds no move sound to count down.
         && !crate::sim::movement::motion_query::is_moving_now(entity, speed, frame)
-        && !entity.move_sound.is_active()
+        && !entities.move_sound_at(slot).is_active()
         && entity.lifecycle.object_alive()
         && !entity.lifecycle.in_limbo()
         && !entity.death.is_dying()
@@ -142,7 +167,7 @@ pub(crate) fn rests(
         // The tube tests (`UnitClass::AI @ 0x007360C0`) and the death count
         // (`0x0073635B`).
         && entity.active_tube().is_none()
-        && !entity.unit_death_counter.running()
+        && !entities.unit_death_counter_at(slot).running()
         // Both drain steps.
         && entity.drain.is_idle()
         // The tint step: no curtain, or a spent one at stage 0.
@@ -164,7 +189,7 @@ pub(crate) fn rests(
         // The locomotor's owed destination setter and the NavCom stop.
         && !entity.navigation.destination_setter_owed()
         // The bomb, the managers and the cloak steps.
-        && entity.bomb().is_none()
+        && !bombed
         && entity.slave_manager().is_none()
         && entity.capture_manager().is_none()
         && entity.spawn_manager().is_none()
@@ -180,5 +205,10 @@ pub(crate) fn rests(
         // UnitClass::AI's harvesting clear.
         && entity.miner().is_none_or(|miner| !miner.harvesting())
         // The fire visit's Facing slot has nothing to do.
-        && super::unit_post::facing_rests(entity, object.turret_rot, frame)
+        && super::unit_post::facing_rests(
+            entity,
+            entities.turret_rotation_latch_at(slot),
+            object.turret_rot,
+            frame,
+        )
 }

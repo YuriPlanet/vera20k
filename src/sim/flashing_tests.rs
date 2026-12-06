@@ -85,7 +85,7 @@ fn spawn(sim: &mut Simulation, rules: &RuleSet, kind: &str, owner: &str, rx: u16
 }
 
 fn flash(sim: &Simulation, id: u64) -> i32 {
-    sim.substrate.entities.get(id).unwrap().flashing.frames()
+    sim.substrate.entities.flashing(id).unwrap().frames()
 }
 
 fn order(
@@ -317,7 +317,7 @@ fn a_flashing_buildings_anims_follow_its_flash_phase() {
                 .building_art
                 .tint_sample()
                 .map(|sample| sample.flashed()),
-            building.flashing.flashed(),
+            sim.substrate.entities.flashing(power).unwrap().flashed(),
         )
     };
     tick(&mut sim);

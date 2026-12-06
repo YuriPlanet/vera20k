@@ -62,7 +62,6 @@ fn fixture(kind: LocomotorKind) -> Simulation {
     entity.lifecycle.set_in_limbo_for_test(false);
     entity.lifecycle.set_cell_marked_for_test(true);
     entity.locomotor = Some(LocomotorState::for_test_kind(kind));
-    entity.mover_facts.set_drive_accelerates_for_test(false);
     match kind {
         LocomotorKind::Drive => assert!(
             entity
@@ -81,7 +80,13 @@ fn fixture(kind: LocomotorKind) -> Simulation {
         LocomotorKind::Walk => {}
         _ => unreachable!(),
     }
+    let id = entity.stable_id();
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .mover_facts_mut_for_test(id)
+        .unwrap()
+        .set_drive_accelerates_for_test(false);
     *sim.substrate.occupancy = OccupancyGrid::rebuild(&sim.substrate.entities);
     sim
 }

@@ -267,7 +267,9 @@ pub(crate) fn team_type_can_recruit(
 /// (`+0x1CC`) or in a tank bunker (`+0x2E4`); a member of a team whose
 /// TeamType's `Priority=` is not lower (signed); an armed aircraft out
 /// of ammo (`+0x2FC`); one whose entry is full (signed); and one a
-/// Magnetron holds (`+0x2B0`, `0x006EA841`).
+/// Magnetron holds (`+0x2B0`, `0x006EA841`). Original RA2's (game.exe
+/// `0x006B8DC0`) refuses neither a seeker of a building's entry, nor one
+/// draining, in a tank bunker or held by a Magnetron.
 pub(crate) fn team_can_add(
     object_placement_scope_depth: u32,
     entities: &EntityStore,
@@ -323,11 +325,12 @@ pub(crate) fn team_can_add(
     {
         return None;
     }
+    let ra2 = rules.ra2();
     // `0x006EA79B..0x006EA7A4`: one seeking a building's entry.
-    if entity.seldom.building_entry.seeking() {
+    if !ra2 && entity.seldom.building_entry.seeking() {
         return None;
     }
-    if entity.drain.target().is_some() || entity.bunker.link().installed_in().is_some() {
+    if !ra2 && (entity.drain.target().is_some() || entity.bunker.link().installed_in().is_some()) {
         return None;
     }
     if let Some(current) = current_team.and_then(|id| vm.teams.get(&id))
@@ -346,7 +349,7 @@ pub(crate) fn team_can_add(
     if !constrained && team.slot_counts[slot] >= entries[slot].count {
         return None;
     }
-    if entity.lift.source().is_some() {
+    if !ra2 && entity.lift.source().is_some() {
         return None;
     }
     Some(slot)
@@ -809,12 +812,11 @@ pub(super) fn team_recruit(
     team_id: u64,
     slot: usize,
     walks: &mut RecruitWalks,
+    mut prep: Option<&mut super::parallel_team::TeamPassPrep>,
     rules: &RuleSet,
-) -> bool {
+) -> Option<u64> {
     let vm = &*teams;
-    let Some(team) = vm.teams.get(&team_id) else {
-        return false;
-    };
+    let team = vm.teams.get(&team_id)?;
     let waypoint = team
         .team_type_id
         .and_then(|id| vm.team_type_ini.get(&id))
@@ -840,11 +842,9 @@ pub(super) fn team_recruit(
         origin = [center.x, center.y];
     }
     let entries = vm.task_force_entries(team);
-    let Some(&entry) = entries.get(slot) else {
-        return false;
-    };
+    let &entry = entries.get(slot)?;
     if !entry_short(entry.count, team.slot_counts[slot]) {
-        return false;
+        return None;
     }
     let group = vm.team_group(team);
     let recruiter = team
@@ -853,7 +853,7 @@ pub(super) fn team_recruit(
         .is_some_and(|metadata| metadata.recruiter);
     let class = EntityCategory::from(entry.member_type.category);
     if class == EntityCategory::Structure {
-        return false;
+        return None;
     }
     // VERA walks only the team's house's objects of the class, in the
     // same order. Another house's object can neither win nor move the
@@ -909,7 +909,35 @@ pub(super) fn team_recruit(
         )
         .is_some()
     };
-    let winner = if let Some(typed) = walks.typed(class, owned) {
+    let winner = if let Some(preindexed) = prep.as_deref_mut().and_then(|prep| {
+        prep.recruit_candidates(
+            team.owner,
+            class,
+            entries,
+            entry.member_type,
+            entities,
+            occupancy,
+            raw_occupation,
+        )
+    }) {
+        debug_assert!(
+            !crate::sim::touch_log::live_read_check_enabled()
+                || preindexed
+                    .iter()
+                    .copied()
+                    .eq(owned.iter().filter_map(|&id| weigh(id, entities.get(id)?))),
+            "parallel recruit index disagrees with live owned_ids walk"
+        );
+        recruit_pick(
+            preindexed,
+            origin,
+            group,
+            recruiter,
+            can_add,
+            rules.ares(),
+            session.map_exceeds_original_size(),
+        )
+    } else if let Some(typed) = walks.typed(class, owned) {
         debug_assert!(
             !crate::sim::touch_log::live_read_check_enabled()
                 || typed.iter().copied().eq(entities
@@ -957,9 +985,7 @@ pub(super) fn team_recruit(
         }
         winner
     };
-    let Some(winner) = winner else {
-        return false;
-    };
+    let winner = winner?;
     team_member_clear_target(
         &*entity_store,
         &mut *call_follow_ups,
@@ -974,7 +1000,7 @@ pub(super) fn team_recruit(
         winner,
         rules,
     );
-    team_add_member(
+    let added = team_add_member(
         playfield_bounds,
         occupancy,
         raw_occupation,
@@ -999,7 +1025,7 @@ pub(super) fn team_recruit(
         false,
         rules,
     );
-    true
+    added.then_some(winner)
 }
 
 /// `TeamClass::~TeamClass @ 0x006E8DE0`, reached through the scalar

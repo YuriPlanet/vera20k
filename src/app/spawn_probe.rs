@@ -1,4 +1,4 @@
-//! Launch compatibility probe for external launchers (docs/spawn.md, "Probe").
+//! Launch compatibility probe for external launchers (docs/en/spawn.md, "Probe").
 //!
 //! `vera20k --probe` (desktop) and the browser's `probe()` report what a
 //! spawn.ini launch on this installation will be checked against: the build
@@ -29,7 +29,7 @@ use crate::assets::csf_file::CsfFile;
 pub(crate) struct ProbeGameMode {
     pub id: i32,
     pub rules_digest: String,
-    /// `rules_digest` in parts (docs/spawn.md, "Rules parts").
+    /// `rules_digest` in parts (docs/en/spawn.md, "Rules parts").
     pub rules_parts: RulesParts,
 }
 
@@ -44,7 +44,7 @@ pub(crate) struct ProbeReport {
     /// folder reports the base rules with no mode override. `ExpectedRulesDigest`.
     pub rules_digest: String,
     /// `rules_digest` in parts, which say what differs when two games'
-    /// digests do (docs/spawn.md, "Rules parts"). An older build's report
+    /// digests do (docs/en/spawn.md, "Rules parts"). An older build's report
     /// lacks the field.
     pub rules_parts: RulesParts,
     /// `GameMode=` values and each one's agreement: the digest covers the mode's
@@ -63,7 +63,7 @@ pub(crate) struct ProbeReport {
     /// name), in list order.
     pub campaigns: Vec<ProbeCampaign>,
     /// This build makes random-map files: `--generate-map` on the desktop,
-    /// `generate_map()` in the browser (docs/spawn.md, "Random maps"). An
+    /// `generate_map()` in the browser (docs/en/spawn.md, "Random maps"). An
     /// older build's report lacks the field, and that build would start the
     /// game for `--generate-map` instead.
     pub generate_map: bool,
@@ -72,7 +72,7 @@ pub(crate) struct ProbeReport {
     /// An older build's report lacks the field, and that build seats thirty.
     pub max_offline_houses: u8,
     /// This build reads players who share an explicit `[SpawnLocations]`
-    /// start as one House (docs/spawn.md, "Shared starts"). An older build's
+    /// start as one House (docs/en/spawn.md, "Shared starts"). An older build's
     /// report lacks the field, and that build refuses a shared start.
     pub shared_starts: bool,
 }
@@ -131,7 +131,7 @@ pub(crate) struct BuildIdentity {
     pub commit: Option<String>,
 }
 
-/// `vera20k --version` and the browser's `version()` (docs/spawn.md,
+/// `vera20k --version` and the browser's `version()` (docs/en/spawn.md,
 /// "Version"): the probe's `version` and `build_identity`, which need no game
 /// folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -268,6 +268,7 @@ pub(crate) fn load_process_sources(
     // The probe loads what the same start would: VERA.INI's NPatch setting
     // decides the features and fixes in the sources it reports.
     let npatch_setting = existing_profile(config.paths.settings_dir()).npatch();
+    let phobos_setting = existing_profile(config.paths.settings_dir()).phobos();
     let mut assets = AssetManager::with_mod_and_ares(
         &config.paths.ra2_dir,
         resources.mod_folder.as_deref(),
@@ -279,13 +280,15 @@ pub(crate) fn load_process_sources(
     .context("could not load the game archives")?;
     assets.set_kratos_setting(kratos_setting);
     assets.set_npatch_setting(npatch_setting);
+    assets.set_phobos_setting(phobos_setting);
     let mut process = ProcessAssets::new(media_archive_mode, load_audio_index)
         .with_resources(resources)
         .with_mod_name(active_mod.map(|active| active.folder))
         .with_personal_rules(personal_rules)
         .with_ares_setting(ares_setting)
         .with_kratos_setting(kratos_setting)
-        .with_npatch_setting(npatch_setting);
+        .with_npatch_setting(npatch_setting)
+        .with_phobos_setting(phobos_setting);
     // Startup reads this game's INIs as its launch does
     // (`rules::ares_switch::ares_way`); a caller that plays the game says so
     // after (`AssetManager::open_for_play`).
@@ -771,6 +774,7 @@ mod tests {
             profile.ares(),
             profile.kratos(),
             profile.npatch(),
+            profile.phobos(),
             profile.ra2_mode(),
             &existing_personal_rules(&profile),
         )
@@ -792,7 +796,7 @@ mod tests {
         let ini = agreed_ini_of(host.path());
         assert_eq!(
             serde_json::to_string(&ini).unwrap(),
-            r#"{"VERA":{"Ares":"On","Kratos":"On","NPatch":"On","RA2Mode":"no","SuperweaponLimit":"7","TerrainDeformation":"yes","WasmBudget":"5000"}}"#
+            r#"{"VERA":{"Ares":"On","Kratos":"On","NPatch":"On","Phobos":"Auto","RA2Mode":"no","SuperweaponLimit":"7","TerrainDeformation":"yes","WasmBudget":"5000"}}"#
         );
         let written: String = ini["VERA"]
             .iter()
@@ -917,7 +921,7 @@ mod tests {
                 "version"
             ]
         );
-        assert_eq!(value["rules_parts"]["v"], 1);
+        assert_eq!(value["rules_parts"]["v"], 2);
         assert_eq!(value["game_modes"][0]["rules_parts"], value["rules_parts"]);
         let map: Vec<_> = value["map"].as_object().unwrap().keys().cloned().collect();
         assert_eq!(

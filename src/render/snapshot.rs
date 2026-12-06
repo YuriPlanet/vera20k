@@ -1,5 +1,5 @@
 //! What render-layer drawers read of an object in the presentation frame
-//! (docs/sim-thread.md). The app owns the frame (`app::presentation::frame`)
+//! (docs/en/sim-thread.md). The app owns the frame (`app::presentation::frame`)
 //! and implements these views on it, so the render layer reads a snapshot
 //! without depending upward on the app.
 

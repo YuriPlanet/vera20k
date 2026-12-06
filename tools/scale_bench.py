@@ -8,7 +8,7 @@ Usage (from the checkout root, Python >= 3.12, `RA2_DIR` set):
     python -m tools.scale_bench hashes           # equal state hashes across thread counts and runs
     python -m tools.scale_bench --runs 5 --json target/scale/bench.json
 
-docs/scale-benchmark.md defines the battle and what is timed. In short: the
+docs/en/scale-benchmark.md defines the battle and what is timed. In short: the
 battle is a map (`tools.scale_map --battle`), played as an ordinary skirmish of
 one local house and 29 computer houses; `sim-bench --scenario battle` plays it
 without a window and times every simulation tick, and the game itself plays it

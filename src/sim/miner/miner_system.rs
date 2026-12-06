@@ -856,7 +856,7 @@ fn harvest_looking(
                 let range = super::ore_scan::scan_cells(super::ore_scan::harvester_value(
                     interner.object_type(snap.type_id, rules),
                     super::ore_scan::HarvesterKey::LongScan,
-                    rules.general.tiberium_long_scan,
+                    rules.tiberium_long_scan(),
                 ));
                 match search_for_tiberium(
                     playfield_bounds,
@@ -935,6 +935,36 @@ fn harvest_looking(
     }
 }
 
+/// VERA improvement (docs/en/vera-ai.md, "Harvesters from its war factory"):
+/// whether a VERA AI house leaves its no-ore latch (`House+0x242`, RA2
+/// `+0x189`) alone for a miss by miner `id`: one whose radio contact 0 is
+/// still the war factory it leaves, the test of the Unit setter's
+/// WeaponsFactory arm (`0x00742D46`, RA2 `0x00706601`; mission Harvest is
+/// never its Enter exception).
+///
+/// A new harvester starts Harvest at Unlimbo and scans in the same frame,
+/// already linked to its factory. The scan finds ore, but that arm only
+/// queues the ore Cell for after the exit and sets no NavCom, so the miss
+/// path latches with ore in reach. With no clearing writer, the house's
+/// Unit chooser never takes a harvester again. Out of the factory the miner
+/// scans again, and a miss there still latches. Original AI and human
+/// houses keep the original write.
+fn vera_ai_ignores_factory_miss(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    house: &crate::sim::house_state::HouseState,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    super::no_ore_rescan::vera_ai_computer(house)
+        && entities
+            .get(id)
+            .and_then(|miner| miner.seldom.radio_contacts.slot(0))
+            .is_some_and(|contact| {
+                crate::sim::production::is_weapons_factory(entities, interner, contact, rules)
+            })
+}
+
 /// State 0 after a search that did not answer true (`0x0073E8C3..`).
 /// `Mission_Harvest 0x0073E5E0` checks Techno+0x5A4 at `0x0073E8C3` only
 /// after its ore-search miss. An ArchiveTarget destination may have installed
@@ -976,7 +1006,9 @@ fn harvest_looking_missed(
             entity.set_useless(true);
         }
         snap.state = MinerState::WaitNoOre;
-        if let Some(house) = houses.get_mut(&snap.owner) {
+        if let Some(house) = houses.get_mut(&snap.owner).filter(|house| {
+            !vera_ai_ignores_factory_miss(&substrate.entities, interner, house, id, rules)
+        }) {
             // `MOV byte ptr [ECX+0x242], 1` at `0x0073E911`, gated on
             // `UnitType+0xE0E` (`Harvester=yes`) — true for every kind
             // dispatched here (slave hosts never reach this handler).
@@ -1143,7 +1175,7 @@ fn harvest_cutting(
                 let range = super::ore_scan::scan_cells(super::ore_scan::harvester_value(
                     interner.object_type(snap.type_id, rules),
                     super::ore_scan::HarvesterKey::ShortScan,
-                    rules.general.tiberium_short_scan,
+                    rules.tiberium_short_scan(),
                 ));
                 if snap.miner.cargo.len() == usize::from(snap.miner.capacity_bales) {
                     snap.state = MinerState::ReturnToRefinery;
@@ -2360,7 +2392,8 @@ pub(crate) fn counts_as_purifier(
 ///
 /// Native (`0x0073E3D5..0x0073E408`) reads the refinery owner's raw
 /// `House+0x1EC` human byte. The stock campaign disables the virtual bonus
-/// and skirmish enables it.
+/// and skirmish enables it. A Brutal VERA commander on player rules counts
+/// only the real purifiers its house owns.
 pub(crate) fn effective_purifier_count(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -2374,7 +2407,8 @@ pub(crate) fn effective_purifier_count(
     let Some(house) = houses.get(&refinery_owner) else {
         return real;
     };
-    if house.is_human() || !session.rule_policy().uses_ai_economy() {
+    let policy = session.rule_policy();
+    if house.is_human() || house.commander_uses_player_rules(policy) || !policy.uses_ai_economy() {
         return real;
     }
     let table = rules.general.ai_virtual_purifiers;

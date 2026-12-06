@@ -8,6 +8,7 @@ use crate::util::native_x87::NativeF64Bits;
 
 #[cfg(feature = "phobos")]
 use super::PhobosOreGathering;
+use super::SelfHealGainType;
 use super::WEAPON_SLOT_PRIMARY;
 #[cfg(any(test, feature = "test-support"))]
 use super::WEAPON_SLOT_SECONDARY;
@@ -15,6 +16,23 @@ use super::{BuildCategory, DOCK_CONTACT_LIMIT, FactoryType, HouseMasks, Infantry
 use super::{InfantryInfiltration, InfantryPips, ObjectCategory, ObjectType, PipScale};
 
 impl ObjectType {
+    /// Phobos `TechnoTypeExt::SelfHealGainType`, resolved to the stock arm it
+    /// replaces. An absent key keeps the original class default: Infantry and
+    /// organic Units use the infantry arm; other Units use the unit arm;
+    /// Buildings and Aircraft get no house self-heal. `NoHeal` refuses both.
+    pub fn self_heal_gain_type(&self) -> Option<SelfHealGainType> {
+        match self.self_heal_gain_type {
+            Some(SelfHealGainType::NoHeal) => None,
+            Some(kind @ (SelfHealGainType::Infantry | SelfHealGainType::Units)) => Some(kind),
+            None => match self.category {
+                ObjectCategory::Infantry => Some(SelfHealGainType::Infantry),
+                ObjectCategory::Vehicle if self.organic => Some(SelfHealGainType::Infantry),
+                ObjectCategory::Vehicle => Some(SelfHealGainType::Units),
+                ObjectCategory::Aircraft | ObjectCategory::Building => None,
+            },
+        }
+    }
+
     pub(crate) fn threat_coefficients(&self) -> super::threat_coefficients::ThreatCoefficients {
         self.threat_coefficients
     }
@@ -28,8 +46,8 @@ impl ObjectType {
 
     /// Phobos `AllowAirstrike` as the cursor and `CanFire` tests read it: an
     /// explicit value wins, a building otherwise follows `CanC4`, and every
-    /// other kind is targetable by default.
-    #[cfg(feature = "phobos")]
+    /// other kind is targetable by default. Callers also check
+    /// `RuleSet::phobos()`; the value is retained when Phobos is off.
     pub fn allows_airstrike(&self, is_building: bool) -> bool {
         self.allow_airstrike
             .unwrap_or(if is_building { self.can_c4 } else { true })
@@ -38,7 +56,7 @@ impl ObjectType {
     /// The weapon-choice reading of `AllowAirstrike`. Its vanilla default also
     /// refuses a building that is both a resource destination and a resource
     /// gatherer (`0x6F3477`), which the cursor test above does not apply.
-    #[cfg(feature = "phobos")]
+    /// Callers also check `RuleSet::phobos()`.
     pub fn allows_airstrike_weapon(&self, is_building: bool) -> bool {
         self.allow_airstrike.unwrap_or(if is_building {
             self.can_c4 && (!self.resource_destination || !self.resource_gatherer)
@@ -72,6 +90,43 @@ impl ObjectType {
     /// GetFLH6F3AF5: an open transport lends its zero-based cargo port.
     pub fn alternate_fire_flh(&self, port: usize) -> crate::rules::flh::Flh {
         self.weapon_offsets.alternate(port)
+    }
+
+    /// Phobos `AlternateFLH5=`, the sixth port; `None` keeps the stock five.
+    pub(crate) fn alternate_fire_flh_five(&self) -> Option<crate::rules::flh::Flh> {
+        self.weapon_offsets.alternate5()
+    }
+
+    /// Phobos UnitType `ExtraTurretCount=`.
+    pub(crate) fn extra_turret_count(&self) -> i32 {
+        self.weapon_offsets.extra_turret_count()
+    }
+
+    /// Phobos UnitType `ExtraTurretOffsetN=`.
+    pub(crate) fn extra_turret_offset(&self, index: usize) -> Option<crate::rules::flh::Flh> {
+        self.weapon_offsets.extra_turret_offset(index)
+    }
+
+    /// The numbered offsets actually read, for the simulation config digest.
+    pub(crate) fn extra_turret_offsets(&self) -> &[(usize, [i32; 3])] {
+        self.weapon_offsets.extra_turret_offsets()
+    }
+
+    /// Phobos UnitType `BurstPerTurret=`.
+    pub(crate) fn burst_per_turret(&self) -> i32 {
+        self.weapon_offsets.burst_per_turret()
+    }
+
+    /// Phobos ART `AlternateFLH.OnTurret=` (`Ext/TechnoType/Body.cpp:1365`);
+    /// `None` asks the `[General]` fallback.
+    pub(crate) fn alternate_flh_on_turret(&self) -> Option<bool> {
+        self.weapon_offsets.alternate_flh_on_turret()
+    }
+
+    /// Phobos ART `AlternateFLH.ApplyVehicle=` (`Ext/TechnoType/Body.cpp:1366`);
+    /// `None` asks the `[General]` fallback.
+    pub(crate) fn alternate_flh_apply_vehicle(&self) -> Option<bool> {
+        self.weapon_offsets.alternate_flh_apply_vehicle()
     }
 
     /// Native TechnoType `PitchSpeed` double used by the normal Fly draw gate.
@@ -837,13 +892,11 @@ impl ObjectType {
     }
 
     /// Phobos `TechnoTypeExt::LaserTargetColor`, unset when the key is absent.
-    #[cfg(feature = "phobos")]
     pub(crate) const fn laser_target_color(&self) -> Option<i32> {
         self.laser_target_color
     }
 
     /// Phobos `TechnoTypeExt::AirstrikeLineColor`, unset when the key is absent.
-    #[cfg(feature = "phobos")]
     pub(crate) const fn airstrike_line_color(&self) -> Option<[u8; 3]> {
         self.airstrike_line_color
     }
@@ -1100,7 +1153,7 @@ impl ObjectType {
         // only loads a custom foundation's `Foundation.X` as that width and
         // resumes at 0x0045ECED. Stock buildings draw no Tiberium pips
         // (DrawPipScalePips 0x00709B61), so the Tiberium arm shows only with
-        // Ares' storage pips (docs/ares-tiberium.md).
+        // Ares' storage pips (docs/en/ares-tiberium.md).
         if self.category == ObjectCategory::Building {
             let cap = i32::from(self.foundation.dimensions().0) * 60 / 8;
             match self.pip_scale {
@@ -1638,6 +1691,15 @@ impl ObjectType {
     /// ([`Self::ra2_occupy_fire`]). `IsOccupied` and GetFireError's B1 read it.
     pub(crate) fn occupants_fire(&self) -> bool {
         self.can_occupy_fire || self.ra2_occupy_fire
+    }
+
+    /// An infantry garrison built as a base defense. The stock YR rules
+    /// give this combination to the Soviet Battle Bunker.
+    pub(crate) fn is_battle_bunker(&self) -> bool {
+        self.is_base_defense
+            && self.can_be_occupied
+            && self.can_occupy_fire
+            && !self.ra2_occupy_fire
     }
 
     /// Store the type's `SiloDamage=` resolved in `art`.

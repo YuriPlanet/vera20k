@@ -1,24 +1,13 @@
+// The stand-alone engine APK: a thin application over :vera-activity, which
+// holds the activity, the resources and the native libraries. This module owns
+// what only an installable app has: the application id and version, the
+// launcher-icon aliases, signing and the ABI list.
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
-}
-
-kotlin {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
-    }
 }
 
 dependencies {
-    testImplementation("junit:junit:4.13.2")
-    // The GameActivity base class the app's activity extends. The version must
-    // match the GameActivity glue `android-activity` 0.6 compiles in
-    // (GAMEACTIVITY_PACKED_VERSION 2.0.2); a mismatch fails at class load or at
-    // the first native call, not at build time.
-    implementation("androidx.games:games-activity:2.0.2")
-    // GameActivity extends AppCompatActivity, so the activity needs an AppCompat
-    // theme and this library on the classpath.
-    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation(project(":vera-activity"))
 }
 
 // versionName reads the Cargo package version, so the APK and the binary inside
@@ -34,19 +23,17 @@ val veraVersionName: String = rootProject.file("../Cargo.toml")
 val veraVersionCode = 207
 
 android {
-    namespace = "org.vera20k"
+    // Not org.vera20k: the library owns that namespace (and its R class).
+    namespace = "org.vera20k.app"
     compileSdk = 36
     // Pinned to the installed version: AGP otherwise downloads the build-tools
     // release it prefers, which fails on a machine without network access to
     // dl.google.com in the middle of a build.
     buildToolsVersion = "36.1.0"
-    // NDK r28 aligns LOAD segments for Android 15's 16 KB pages by default;
-    // r27 and older need -Wl,-z,max-page-size=16384 instead (see P9).
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
         applicationId = "org.vera20k"
-        // cpal 0.17's Android backend is AAudio, which needs API 26.
         minSdk = 26
         targetSdk = 36
         versionCode = veraVersionCode
@@ -58,6 +45,11 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
+
+        // The stand-alone APK is one process: the game activity runs in the
+        // application's own process (its name is the application id). A launcher
+        // that embeds :vera-activity sets ":game" here instead.
+        manifestPlaceholders["veraGameProcess"] = "org.vera20k"
     }
 
     // The debug keystore AGP generates lives in the checkout, not in
@@ -85,11 +77,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-
-    // cargo-ndk writes libvera20k_android.so here; the directory is generated
-    // and git-ignored.
-    sourceSets.getByName("main").jniLibs.srcDir("src/main/jniLibs")
-    sourceSets.getByName("main").assets.srcDirs(rootProject.file("../maps"), rootProject.file("../Terrain"))
 
     packaging {
         // Keep the .so uncompressed and mapped from the APK

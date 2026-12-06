@@ -30,6 +30,7 @@ fn guard_pick(rules: &RuleSet) -> (Option<u64>, u64) {
             sim.playfield_bounds(),
             sim.playfield_size_height(),
             &mut sim.substrate,
+            &sim.bombs,
             &sim.interner,
             &sim.type_tech_levels,
             &sim.terrain_objects,

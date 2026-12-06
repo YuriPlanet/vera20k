@@ -64,7 +64,7 @@ pub(crate) fn find_naval_base_placement(
     let origin = house.base_origin();
 
     let resolved_terrain = terrain?;
-    let candidate = nearby_passable_cell(
+    if let Some(candidate) = nearby_passable_cell(
         playfield_bounds,
         playfield_size_height,
         occupancy,
@@ -89,13 +89,62 @@ pub(crate) fn find_naval_base_placement(
                 i32::from(height).wrapping_add(2),
             ),
         ),
-    )?;
-    if candidate == (0, 0) {
-        return None;
+    ) && candidate != (0, 0)
+        && first_yard_distance_accepts(entities, rules, house, candidate, resolved_terrain)
+    {
+        return Some(candidate);
     }
 
-    first_yard_distance_accepts(entities, rules, house, candidate, resolved_terrain)
-        .then_some(candidate)
+    // VERA commander (`ExpandBases=yes`): when the initial base origin cannot
+    // reach water, also check every live Construction Yard (e.g. a relocated
+    // or expansion yard deployed near a shoreline).
+    if !house.commander_expands_bases(rules) {
+        return None;
+    }
+    let footprint = NearbyFootprint::new(
+        i32::from(width).wrapping_add(2),
+        i32::from(height).wrapping_add(2),
+    );
+    for &yard_id in house.build_const_order() {
+        let Some(yard) = entities.get(yard_id) else {
+            continue;
+        };
+        if !live_build_const(yard) {
+            continue;
+        }
+        let yard_cell = (i32::from(yard.position.rx()), i32::from(yard.position.ry()));
+        let Some(candidate) = nearby_passable_cell(
+            playfield_bounds,
+            playfield_size_height,
+            occupancy,
+            raw_occupation,
+            entities,
+            terrain_objects,
+            zone_grid,
+            path_grid,
+            terrain,
+            overlays,
+            session.binary_frame(),
+            yard_cell,
+            NearbyArgs::plain(
+                PassabilityArgs {
+                    speed_type: SpeedType::Float,
+                    required_zone_id: None,
+                    movement_zone: MovementZone::Normal,
+                    bridge_aware_zone: false,
+                },
+                footprint,
+            ),
+        ) else {
+            continue;
+        };
+        if candidate != (0, 0)
+            && yard_distance_accepts(yard, rules, candidate, resolved_terrain)
+        {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 /// Exact `FirstBuildableFromArray` specialization used for `[General]
@@ -120,6 +169,35 @@ fn first_buildable_shipyard<'a>(
     )
 }
 
+fn live_build_const(yard: &crate::sim::game_entity::GameEntity) -> bool {
+    yard.category() == EntityCategory::Structure
+        && yard.seldom.type_facts.build_const_eligible()
+        && yard.lifecycle.object_alive()
+        && !yard.lifecycle.in_limbo()
+        && yard.lifecycle.cell_marked()
+}
+
+fn yard_distance_accepts(
+    yard: &crate::sim::game_entity::GameEntity,
+    rules: &RuleSet,
+    candidate: (u16, u16),
+    terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
+) -> bool {
+    let Some(cell) = terrain.cell(candidate.0, candidate.1) else {
+        return false;
+    };
+    let Some(center) = crate::sim::cell_rect::CellRef::Real(cell).center_coordinate() else {
+        return false;
+    };
+    let yard_coord = crate::sim::movement::ground_pose::object_get_coords(yard, Some(terrain));
+    let distance = crate::util::native_x87::distance_3d_leptons(
+        [center.x, center.y, center.z],
+        [yard_coord.x, yard_coord.y, yard_coord.z],
+    );
+    let cap = rules.ai_naval_yard_adjacency.wrapping_shl(8);
+    distance <= cap
+}
+
 /// Compare the chosen CellClass center against exactly the first acquired live
 /// BuildConst Building. An empty vector bypasses the cap; a stale first ID is an
 /// invariant failure and never silently advances to a later yard.
@@ -141,29 +219,10 @@ fn first_yard_distance_accepts(
     let Some(yard) = entities.get(yard_id) else {
         return false;
     };
-    if yard.category() != EntityCategory::Structure
-        || !yard.seldom.type_facts.build_const_eligible()
-        || !yard.lifecycle.object_alive()
-        || yard.lifecycle.in_limbo()
-        || !yard.lifecycle.cell_marked()
-    {
+    if !live_build_const(yard) {
         return false;
     }
-
-    let Some(cell) = terrain.cell(candidate.0, candidate.1) else {
-        return false;
-    };
-    let Some(center) = crate::sim::cell_rect::CellRef::Real(cell).center_coordinate() else {
-        return false;
-    };
-
-    let yard_coord = crate::sim::movement::ground_pose::object_get_coords(yard, Some(terrain));
-    let distance = crate::util::native_x87::distance_3d_leptons(
-        [center.x, center.y, center.z],
-        [yard_coord.x, yard_coord.y, yard_coord.z],
-    );
-    let cap = rules.ai_naval_yard_adjacency.wrapping_shl(8);
-    distance <= cap
+    yard_distance_accepts(yard, rules, candidate, terrain)
 }
 
 #[cfg(all(test, tests_sim_h_o))]

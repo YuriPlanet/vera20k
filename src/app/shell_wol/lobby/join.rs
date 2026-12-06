@@ -458,7 +458,7 @@ pub(crate) const KEPT_OUT_JOIN_ERROR: u32 = 0xA004_0072;
 pub(crate) const ROOM_NAME_TAKEN: u32 = 0xA004_0073;
 const ROOM_NAME_TAKEN_TEXT: &str = "VERA:RoomNameTaken";
 
-/// VERA's lobby refused a `watch` (docs/lobby-protocol.md "Watching"): 409
+/// VERA's lobby refused a `watch` (docs/en/lobby-protocol.md "Watching"): 409
 /// `unknown_match` (the match ended, or this player may not watch it),
 /// `match_active` (this player plays one) or `watchers_full`.
 pub(crate) const WATCH_UNKNOWN_MATCH: u32 = 0xA004_0074;

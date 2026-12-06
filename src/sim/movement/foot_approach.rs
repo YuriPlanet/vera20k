@@ -190,7 +190,9 @@ fn approach_crush(
         is_human: houses
             .get(&actor.owner())
             .is_some_and(|house| house.is_human()),
-        passive: actor.passive_scan.acquired(),
+        passive: entities
+            .passive_scan(id)
+            .is_some_and(|scan| scan.acquired()),
     };
     Some((facts, target))
 }
@@ -222,15 +224,18 @@ pub fn object_crushable_by_unit(
     target: u64,
     rules: &RuleSet,
 ) -> bool {
-    let (Some(actor), Some(victim)) = (entities.get(id), entities.get(target)) else {
+    let (Some(actor), Some((victim_slot, victim))) =
+        (entities.get(id), entities.get_in_hot_slot(target))
+    else {
         return false;
     };
+    let victim_mover_facts = entities.mover_facts_at(victim_slot);
     interner
         .object_type(actor.type_ref(), rules)
         .is_some_and(|object| {
             object_is_crushable_by(
                 object.omni_crusher,
-                CrushTarget::from_entity(victim, binary_frame),
+                CrushTarget::from_entity(victim, victim_mover_facts, binary_frame),
                 |owner| {
                     crate::sim::combat::combat_weapon::is_ally_by_object(
                         Some(alliances),
@@ -454,6 +459,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 self.playfield_size_height(),
                 &mut self.substrate,
+                &self.bombs,
                 &mut self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -506,6 +512,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 self.playfield_size_height(),
                 &mut self.substrate,
+                &self.bombs,
                 &mut self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -610,6 +617,7 @@ fn approach_infantry_deploy_arm(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     substrate: &mut ObjectSubstrate,
+    bombs: &crate::sim::bomb::BombList,
     interner: &mut StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -650,6 +658,7 @@ fn approach_infantry_deploy_arm(
         crate::sim::world::can_fire_at(
             &substrate.occupancy,
             &substrate.entities,
+            bombs,
             &substrate.voxel_anims,
             &*interner,
             terrain_objects,
@@ -969,7 +978,12 @@ impl Simulation {
         // Ares 3.0 FootClass_ApproachTarget_Passive (1005C9F0, hook
         // 0x4D5782): a passively acquired Target (`+0x50C`) is not chased
         // either.
-        let passive_target = rules.ares_form() && actor.passive_scan.acquired();
+        let passive_target = rules.ares_form()
+            && self
+                .substrate
+                .entities
+                .passive_scan(id)
+                .is_some_and(|scan| scan.acquired());
         let may_approach = object.can_approach_target
             && actor.drain.target().is_none()
             && actor.bunker.link().installed_in().is_none()

@@ -42,8 +42,9 @@
 //!   invoker on this branch).
 //! - `Crit.SuppressWhenIntercepted` is read but VERA tracks no intercepted
 //!   bullet, so the bullet's `false` value never suppresses.
-//! - `Crit.AffectsTarget` treats every building as a plain building; native's
-//!   `IsStrange` split has no VERA reader.
+//! - `Crit.AffectsTarget` treats every building as a plain building; the
+//!   `IsStrange` split is not applied there even though
+//!   [`crate::rules::object_type::ObjectType::is_1x1_with_undeploy`] answers it.
 //! - `ApplyPerTargetEffectsOnDetonate=no`: native skips this prefix and runs
 //!   `DetonateOnOneUnit` from `TechnoClass::ReceiveDamage` for every target
 //!   that receives non-zero damage, with the attacker's house. VERA keeps the
@@ -54,7 +55,7 @@ use super::combat_aoe::AreaDamageReceiver;
 use super::effects::DeathEffects;
 use super::receiver_call::EntityDamageEvent;
 use super::world_receiver::{
-    ReceiverRun, apply_area_damage_in_run_with_target, commit_entities, commit_projectiles,
+    ReceiverRun, apply_area_damage_in_run, commit_entities, commit_projectiles,
 };
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -684,7 +685,7 @@ fn crit_effects(
             // The pings follow the area's effects in `effects`, so they
             // gather apart first.
             let mut pings = Vec::new();
-            let (nested, _crit_active, _area_result) = apply_area_damage_in_run_with_target(
+            let (nested, _crit_active, _area_result) = apply_area_damage_in_run(
                 world,
                 run,
                 rules,

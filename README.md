@@ -1,22 +1,22 @@
 <img src="docs/images/new-conscirpt-hero-image.png" alt="VERA20K hero image" width="100%">
 
 <p align="center" dir="ltr">
-  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ja.md" lang="ja">日本語</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <strong>English</strong>
+  <a href="docs/readme/README.vi.md" lang="vi">Tiếng Việt</a> · <a href="docs/readme/README.sv.md" lang="sv">Svenska</a> · <a href="docs/readme/README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="docs/readme/README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="docs/readme/README.de.md" lang="de">Deutsch</a> · <a href="docs/readme/README.ar.md" lang="ar" dir="rtl"><img src="docs/images/readme-arabic.svg" height="24" align="top" alt="العربية"></a> · <a href="docs/readme/README.es.md" lang="es">Español</a> · <a href="docs/readme/README.ko.md" lang="ko">한국어</a> · <a href="docs/readme/README.ru.md" lang="ru">Русский</a> · <a href="docs/readme/README.th.md" lang="th">ไทย</a> · <a href="docs/readme/README.tr.md" lang="tr">Türkçe</a> · <strong>English</strong>
 </p>
 <p align="center" dir="ltr">
   <a href="https://discord.gg/kmjRUn5m5F"><img src="https://img.shields.io/badge/dynamic/xml?url=https://badgen.net/discord/online-members/kmjRUn5m5F&amp;query=substring-after%28/%2A/%40aria-label%2C%20%27%3A%20%27%29&amp;label=VERA20K%20Discord&amp;style=flat&amp;color=5865F2&amp;logo=discord&amp;logoColor=white&amp;cacheSeconds=3600" alt="Join Discord" height="23" align="middle"></a>
   <img src="https://img.shields.io/badge/VERA20K_QQ-1097193563-1EBAFC?style=flat&amp;logo=qq&amp;logoColor=white" alt="QQ group (VERA20K)" height="23" align="middle">
   <img src="https://img.shields.io/badge/RA20K.com_QQ-319832195-1EBAFC?style=flat&amp;logo=qq&amp;logoColor=white" alt="QQ group (RA20K.com)" height="23" align="middle">
-  <a href="https://space.bilibili.com/3747591147752186"><img src="https://img.shields.io/badge/Bilibili-VERA20K-00A1D6?style=flat&amp;logo=bilibili&amp;logoColor=white" alt="VERA20K on Bilibili" height="23" align="middle"></a>
+  <a href="https://space.bilibili.com/3747591147752186"><img src="https://img.shields.io/badge/Bilibili-VERA20K-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="VERA20K on Bilibili" height="23" align="middle"></a>
+  <a href="https://space.bilibili.com/24957695"><img src="https://img.shields.io/badge/Bilibili-Rust%E7%BA%A2%E8%AD%A6-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="Rust红警 on Bilibili" height="23" align="middle"></a>
 </p>
 
-<!-- Keep all translated READMEs in sync when changing the text below. -->
+<!-- Keep all translated READMEs (docs/readme/) in sync when changing the text below. -->
 
 # VERA20K
 
-VERA20K is a new engine for Red Alert 2: Yuri's Revenge. It plays like the original, with the same
-units, maps and look, and runs on Windows, macOS and Linux. It supports battles with up to
-20,000 units on one map. Offline Skirmish has up to 120 player slots. LAN and online matches have up to 30.
+VERA20K is a community-led open-source reimplementation of the Red Alert 2: Yuri's Revenge engine
+in Rust. Bring your own copy of the game to start developing or gaming.
 
 VERA20K is made by gamers, for gamers, and gamers have the final say in where it goes.
 
@@ -34,7 +34,7 @@ On a Nintendo Switch? Try the unofficial [homebrew port](https://gitee.com/chume
 
 ## Status
 
-Skirmish, LAN and online matches work, and VERA20K already has features the original never had, such as formation orders, terrain deformation and a Red Alert 2 mode. Mods and maps can also add their own code with [Wasm modules](docs/wasm-modules/guide.md). The campaigns aren't finished yet. Next we want to finish them, make big battles run well on older PCs and add new game modes and features. We also want to fix bugs, improve the random map generator and make the UI better, especially for multiplayer.
+Skirmish, LAN and online matches work, and VERA20K already has features the original never had, such as formation orders, terrain deformation and a Red Alert 2 mode. Mods and maps can also add their own code with [Wasm modules](docs/en/wasm-modules/guide.md). The campaigns aren't finished yet. Next we want to finish them, make big battles run well on older PCs and add new game modes and features. We also want to fix bugs, improve the random map generator and make the UI better, especially for multiplayer.
 
 ## Contributing
 
@@ -44,7 +44,7 @@ Contributors can take responsibility for engine areas, with broad freedom to mak
 move VERA20K forward.
 
 Maintainers will help with review, integration and merging. You'll keep full credit for your
-contribution.
+contribution. See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution terms.
 
 Admins: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
 
@@ -91,9 +91,10 @@ The game should now start up. Have fun developing and testing!
 
 ## How we work
 
-Most of the code is written by AI coding agents. They use Ghidra to study the original
-engine, then port its behavior to Rust and check it with [comparison tools](tools/native_oracle.md)
-and playtesting. Agents follow [AGENTS.md](AGENTS.md).
+Contributors build and maintain VERA20K with the help of AI coding agents under human direction
+and review. We study how the original game behaves, reimplement compatible mechanics and file
+formats in Rust, and verify compatibility with [comparison tools](tools/native_oracle.md) and
+playtesting. Agents follow [AGENTS.md](AGENTS.md).
 
 ## Customization
 
@@ -108,15 +109,15 @@ sound, graphics and controls or turn on VERA features. The game saves your prefe
 - **Mods:** in **Options → Mods**, **Add Mod** installs a mod you downloaded and **New Mod** starts your own. Each mod gets its own folder in `Mods`.
 - **Maps:** put `.map`, `.mpr` or `.yrm` files in `Maps` to play them in Skirmish. Maps you download online are saved there too.
 - **Music:** put WAV or AUD files in `musics` and add a `music.ini` there with `enable=yes` under `[Music]`. Your songs then play in matches alongside the game's music; `ExclusiveMode=yes` plays only yours.
-- **HD art:** an [HD art pack](docs/hd-art.md) is installed and picked like a mod. Then turn on **HD art** in **Options**.
+- **HD art:** an [HD art pack](docs/en/hd-art.md) is installed and picked like a mod. Then turn on **HD art** in **Options**.
 - **Languages:** a `vera20k.<language>.ini` file adds a language or changes the game's text. See [translating](src/i18n/README.md).
 
 Lobby settings, mods and maps can change the rules for a match. Mods and maps can enable supported
-[Ares](docs/ares.md), [Phobos](docs/phobos.md) and [Kratos](docs/kratos.md) features through their
+[Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) and [Kratos](docs/en/kratos.md) features through their
 INI files. A mod can also enable Ares by including `ares.mix`. Some Phobos features are not in the
 game yet: they still wait to be ported.
 
-To create a mod, start with the [modding guide](docs/modding.md).
+To create a mod, start with the [modding guide](docs/en/modding.md).
 
 ## Support
 
@@ -172,29 +173,37 @@ Command & Conquer and Red Alert, World-Altering Editor, Final Alert, YRpp, Ares,
 many others.
 
 Copyright © 2026 Halvor Nikolai Rusten and VERA20K contributors.
-Licensed under the [GPLv3](LICENSE-GPL) with [additional terms](LEGAL.md#additional-terms).
-Players supply their own Yuri's Revenge game files. Command &
-Conquer and Red Alert are trademarks of Electronic Arts Inc., and the screenshots and the app
-icon, Red Alert 2's red star, show game art owned by Electronic Arts. VERA20K is not affiliated
-with or endorsed by Electronic Arts.
+VERA20K is an independent Rust reimplementation built for compatibility with retail Red Alert 2:
+Yuri's Revenge game files. It does not distribute `gamemd.exe` or other retail Yuri's Revenge
+files. VERA20K's source code is licensed under the [GPLv3](LICENSE-GPL) with
+[additional terms](LEGAL.md#additional-terms) where applicable (see [LEGAL.md](LEGAL.md)). The
+project also includes third-party open-source components under their respective licenses, including
+those credited below. VERA20K's standalone branding artwork is All Rights Reserved (not licensed
+under the GPLv3), and the GPLv3 grants no trademark or branding rights (see
+[LEGAL.md](LEGAL.md#vera20k-branding)).
+
+Players supply their own Yuri's Revenge game files. Command & Conquer, Red Alert and Yuri's Revenge
+are trademarks of Electronic Arts Inc. The retail game files remain the property of Electronic Arts,
+and the screenshots and the app icon (Red Alert 2's red star) show game art owned by Electronic
+Arts. VERA20K is not affiliated with or endorsed by Electronic Arts.
 
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
-This product includes software developed by the [Phobos Developers](docs/phobos.md#original-project-and-authors).
+This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
 
-This product includes software developed by the [Kratos Authors](docs/kratos.md#original-project-and-authors).
+This product includes software developed by the [Kratos Authors](docs/en/kratos.md#original-project-and-authors).
 
 **Read the [legal notice](LEGAL.md) before you share, sell or fork VERA20K.**
 
 ## Documentation
 
-- [WebAssembly preview](docs/wasm.md): an opt-in single-player build that runs in a browser.
-- [Modding guide](docs/modding.md): what mods can and can't do, and how VERA20K differs from the original game.
-- [INI profiles](docs/ini-roots.md): choosing rules, art and AI files.
-- [Ares](docs/ares.md), [Phobos](docs/phobos.md), [Kratos](docs/kratos.md),
-  [NPatch](docs/npatch.md) and [VeraX](docs/verax.md): extension support and limitations.
-- [Engine overview](docs/index.md): code layout and how the engine fits together.
+- [Documentation Atlas](https://yuriplanet.github.io/vera20k/atlas/): browse all documentation in the browser by topic — gameplay, extensions, build, rules, interface and multiplayer.
+- [WebAssembly preview](docs/en/wasm.md): an opt-in single-player build that runs in a browser.
+- [Modding guide](docs/en/modding.md): what mods can and can't do, and how VERA20K differs from the original game.
+- [INI profiles](docs/en/ini-roots.md): choosing rules, art and AI files.
+- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [Kratos](docs/en/kratos.md),
+  [NPatch](docs/en/npatch.md) and [VeraX](docs/en/verax.md): extension support and limitations.
+- [Engine overview](docs/en/index.md): code layout and how the engine fits together.
 - [Developer tools](tools/README.md): builds, tests and asset inspection.
 - [Map testing](tools/map_observation.md): scripted scenarios, screenshots and match observations.
 - [Native comparisons](tools/native_oracle.md): comparing behavior with the original game.
-- [Ghidra workflow](docs/ghidra-workflow.md): inspecting the original engine.

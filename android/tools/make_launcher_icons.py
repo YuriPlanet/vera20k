@@ -9,13 +9,18 @@ once and checked in:
   .github/release/icon.png       the red star the release packages ship
   src/app/title_bar_logo@2x.png  the macOS title bar's logo, whose VERA emblem
                                  is drawn here on a radar: Android's default
-                                 icon, the one the VERA Icon box selects
+                                 icon, the one the VERA Icon box selects.
+                                 The generated standalone `ic_launcher_vera*`
+                                 PNGs are All Rights Reserved (not GPLv3), and
+                                 neither those nor `title_bar_logo@2x.png` grant
+                                 trademark or branding rights (see
+                                 `LEGAL.md#vera20k-branding`).
 
 Run from the repository root with Pillow available:
 
   python android/tools/make_launcher_icons.py
 
-`docs/android.md` records why the icons are generated rather than shipped as a
+`docs/en/android.md` records why the icons are generated rather than shipped as a
 single drawable.
 """
 
@@ -27,7 +32,7 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[2]
-RES = ROOT / "android/app/src/main/res"
+RES = ROOT / "android/vera-activity/src/main/res"
 
 # Android's launcher icon densities, in dp.
 DENSITIES = {

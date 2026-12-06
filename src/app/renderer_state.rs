@@ -88,7 +88,7 @@ impl DepthTarget {
 
     /// Draw against the zoom pass's `depth` until [`Self::end_zoomed_frame`]:
     /// the game draws its composition at the window's pixels with the depth
-    /// of the frame's rect in the window (`docs/zoom-one-pass.md`).
+    /// of the frame's rect in the window (`docs/en/zoom-one-pass.md`).
     pub(crate) fn begin_zoomed_frame(&mut self, depth: wgpu::TextureView) {
         self.zoomed = Some(depth);
     }
@@ -175,39 +175,19 @@ impl UnitFrameCaches {
 
 /// What the camera's zoom has done for HD art (`render::hd_switch`) this run.
 pub(crate) struct HdArtZoom {
-    /// Whether the camera has zoomed in during this run: voxels then keep
-    /// making their 2x pictures (`UnitAtlas::set_hd_voxels`,
+    /// Whether the camera has zoomed in, or HD art has been on, during this
+    /// run: voxels then keep making their 2x pictures (`UnitAtlas::set_hd_voxels`,
     /// `VxlPoseFrameCache::set_hd_switches`), so zooming in again shows them
     /// at once.
     voxels_seen: bool,
-    /// Set when a match is still to show its first frame: with HD art on, that
-    /// frame eases the wheel zoom to `render::hd_switch::DEFAULT_ZOOM`. A loaded
-    /// game keeps its saved zoom.
-    first_frame_ease: bool,
 }
 
 impl HdArtZoom {
-    /// Note whether the camera zooms in this frame; whether voxels make
-    /// their 2x pictures: once it has zoomed in during this run.
+    /// Note whether the camera zooms in (or HD art is on) this frame; whether
+    /// voxels make their 2x pictures: once either has happened in this run.
     pub(crate) fn note_camera_zoom(&mut self, zooms_in: bool) -> bool {
         self.voxels_seen |= zooms_in;
         self.voxels_seen
-    }
-
-    /// Whether this is a match's first frame, still to ease the wheel zoom
-    /// for HD art; asking takes the ease.
-    pub(crate) fn take_first_frame_ease(&mut self) -> bool {
-        std::mem::take(&mut self.first_frame_ease)
-    }
-
-    /// The next match's first frame eases the zoom again.
-    pub(crate) fn ease_next_match(&mut self) {
-        self.first_frame_ease = true;
-    }
-
-    /// This match keeps the zoom it has.
-    pub(crate) fn keep_match_zoom(&mut self) {
-        self.first_frame_ease = false;
     }
 }
 
@@ -357,10 +337,7 @@ impl RendererState {
             retail_screenshot_frame_cache: Default::default(),
             terrain_picture: Default::default(),
             native_z_seed: Default::default(),
-            hd_art_zoom: HdArtZoom {
-                voxels_seen: false,
-                first_frame_ease: true,
-            },
+            hd_art_zoom: HdArtZoom { voxels_seen: false },
             #[cfg(feature = "video")]
             video: Default::default(),
         }
@@ -450,7 +427,7 @@ impl RendererState {
 
     /// The match composition's size: the frame's rect in the window, which
     /// the battlefield and the frame's interface are drawn at
-    /// (`docs/zoom-one-pass.md`); the frame itself without a zoom.
+    /// (`docs/en/zoom-one-pass.md`); the frame itself without a zoom.
     pub(crate) fn composition_size(&self, screen: &GameScreen) -> (u32, u32) {
         self.tactical_zoom(screen)
             .map_or_else(|| self.render_size(screen), |zoom| zoom.frame_size())

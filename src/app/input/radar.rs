@@ -321,7 +321,7 @@ pub(crate) fn action(
     action
 }
 
-/// VERA minimap beacons (`[VERA] MinimapBeacons=`, `docs/minimap-beacons.md`).
+/// VERA minimap beacons (`[VERA] MinimapBeacons=`, `docs/en/minimap-beacons.md`).
 /// With nothing selected and no superweapon armed, gamemd's radar answers no
 /// action (`0x00653C6A` asks only the selection), so a press in Place Beacon
 /// mode just recentres the view. With the option on, that click answers the

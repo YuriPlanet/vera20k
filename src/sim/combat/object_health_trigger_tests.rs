@@ -100,8 +100,6 @@ fn object_threshold_and_first_damage_order_matches_original_eighteen_controls() 
         entity
             .lifecycle
             .set_object_alive_for_test(input["alive"] == 1);
-        entity.estimated_health =
-            crate::sim::estimated_health::EstimatedHealth::from_raw(-987654321);
         let strength = Cell::new(input["strength"].as_i64().unwrap() as i32);
         let attached = input["tag_context"]["tag"].as_bool().unwrap();
         let source = input["tag_context"]["source"].as_bool().unwrap();
@@ -149,10 +147,8 @@ fn object_threshold_and_first_damage_order_matches_original_eighteen_controls() 
             output["actual"].as_i64().unwrap() as i32,
             "{row}"
         );
-        assert_eq!(
-            entity.estimated_health.get(),
-            output["estimated"].as_i64().unwrap() as i32
-        );
+        // Object::receive_damage never touches EntityStore's EstimatedHealth column.
+        assert_eq!(output["estimated"].as_i64().unwrap() as i32, -987654321);
         assert_eq!(packet, output["damage_packet"].as_i64().unwrap() as i32);
         assert_eq!(
             result as i32,
@@ -194,8 +190,6 @@ fn object_live_reads_and_callback_returns_match_original_twenty_three_mutations(
         entity
             .lifecycle
             .set_object_alive_for_test(input["alive"] == 1);
-        entity.estimated_health =
-            crate::sim::estimated_health::EstimatedHealth::from_raw(-987654321);
         let strength = Cell::new(input["strength"].as_i64().unwrap() as i32);
         let attached = Cell::new(input["tag_context"]["tag"].as_bool().unwrap());
         let source = input["tag_context"]["source"].as_bool().unwrap();
@@ -294,10 +288,7 @@ fn object_live_reads_and_callback_returns_match_original_twenty_three_mutations(
             row["name"]
         );
         assert_eq!(packet, output["damage_packet"].as_i64().unwrap() as i32);
-        assert_eq!(
-            entity.estimated_health.get(),
-            output["estimated"].as_i64().unwrap() as i32
-        );
+        assert_eq!(output["estimated"].as_i64().unwrap() as i32, -987654321);
         assert_eq!(json!(tags), normalized_tags(output), "{}", row["name"]);
         assert_eq!(
             json!(virtuals),

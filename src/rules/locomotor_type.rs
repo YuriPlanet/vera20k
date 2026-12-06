@@ -431,6 +431,19 @@ impl MovementZone {
         }
     }
 
+    /// game.exe's reader (`0x0046A300`): its name table (`0x007D1A68`)
+    /// stops at WaterBeach, so `CrusherAll`, gamemd's twelfth row, reads as
+    /// the invalid row -1 there.
+    pub fn from_ra2_ini(value: &str) -> Self {
+        match Self::from_ini(value) {
+            Self::CrusherAll => {
+                log::warn!("Unknown RA2 MovementZone '{value}', preserving binary invalid row -1");
+                Self::Invalid
+            }
+            zone => zone,
+        }
+    }
+
     /// All MovementZone variants that need computed zone grids.
     /// gamemd rebuilds every binary movement-zone row, including Fly.
     pub fn all_ground() -> &'static [MovementZone] {

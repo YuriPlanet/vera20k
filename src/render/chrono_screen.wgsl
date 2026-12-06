@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 struct Params {
     width: u32, height: u32, mode: u32, weight: u32,
     amplitude: f32, pad: f32, white_width: u32, white_height: u32,

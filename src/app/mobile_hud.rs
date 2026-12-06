@@ -24,7 +24,7 @@ const PUBLISH_EVERY_MS: f64 = 150.0;
 /// must move with it: publish far more often than the rest of the state.
 const AIM_PUBLISH_EVERY_MS: f64 = 40.0;
 
-/// The built-in layout the overlay plays under (docs/interface-layout.md):
+/// The built-in layout the overlay plays under (docs/en/interface-layout.md):
 /// the radar alone at the top left over the battlefield, no command bar, and
 /// no tooltips (a touch has no hover).
 const LAYOUT: &str = "\
@@ -85,6 +85,23 @@ pub(crate) fn sidebar_percent(
     let window_px = RADAR_DESIGN_W * scale * dpr;
     let frame_px = window_px * f64::from(frame_width.max(1)) / f64::from(window.width.max(1));
     Some(((frame_px / RADAR_SIDEBAR_W * 100.0).round() as u32).max(50))
+}
+
+/// The bottom of the touch HUD's dock in frame pixels: the timer lines stack
+/// from the battlefield's bottom right and would otherwise sit under the dock
+/// (52 dp, its buttons and margin).
+pub(crate) fn dock_bottom_inset(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+) -> u32 {
+    if !active() {
+        return 0;
+    }
+    let dpr = platform.window.scale_factor().max(0.5);
+    let window_h = f64::from(platform.window.inner_size().height.max(1));
+    let frame_h = f64::from(renderer.render_size(screen).1.max(1));
+    (52.0 * dpr * frame_h / window_h).round() as u32
 }
 
 /// Whether an overlay plays: attached, and on for this battle
@@ -149,6 +166,41 @@ enum Command {
     Confirm,
     /// Stop aiming a building or a superweapon.
     CancelAim,
+    /// The category dock's window-fraction rect while it is shown.
+    Dock {
+        open: bool,
+        #[serde(default)]
+        x: f32,
+        #[serde(default)]
+        y: f32,
+        #[serde(default)]
+        w: f32,
+        #[serde(default)]
+        h: f32,
+    },
+    /// The safe area's window-fraction rect (cutout and rounded corners).
+    Safe {
+        #[serde(default)]
+        x: f32,
+        #[serde(default)]
+        y: f32,
+        #[serde(default)]
+        w: f32,
+        #[serde(default)]
+        h: f32,
+    },
+    /// The production drawer's window-fraction rect while it is open.
+    Drawer {
+        open: bool,
+        #[serde(default)]
+        x: f32,
+        #[serde(default)]
+        y: f32,
+        #[serde(default)]
+        w: f32,
+        #[serde(default)]
+        h: f32,
+    },
     CloseInfo,
     /// Every own unit of the info card's type, across the map.
     SelectAllType {
@@ -239,6 +291,7 @@ fn hud<T>(f: impl FnOnce(&mut Hud) -> T) -> T {
 /// per pass of the app's frame service.
 pub(crate) fn tick(state: &mut AppState) {
     if !active() {
+        state.match_state.match_presentation.touch_hud_rects.clear();
         return;
     }
     let in_game = state.frontend.screen == GameScreen::InGame
@@ -249,11 +302,16 @@ pub(crate) fn tick(state: &mut AppState) {
         if !in_game {
             continue;
         }
-        #[cfg(target_os = "android")]
-        if !gestures(state) {
-            continue;
-        }
         match serde_json::from_str::<Command>(&line) {
+            // Pure overlay geometry reports keep presentation rects in sync
+            // across menu opens and replays so Kotlin's dedup cache never goes stale.
+            Ok(
+                command @ (Command::Dock { .. } | Command::Drawer { .. } | Command::Safe { .. }),
+            ) => {
+                apply(state, command);
+            }
+            #[cfg(target_os = "android")]
+            Ok(_) if !gestures(state) => {}
             #[cfg(target_os = "android")]
             Ok(command)
                 if replay
@@ -273,6 +331,7 @@ pub(crate) fn tick(state: &mut AppState) {
         keep_modes(state);
     } else {
         hud(|hud| *hud = Hud::default());
+        state.match_state.match_presentation.touch_hud_rects.clear();
     }
     let now = crate::app::match_runtime::frame_pacer::wall_clock_ms() as f64;
     // Only Android's overlay moves its keys with `aimAt`; the browser page
@@ -479,6 +538,27 @@ fn apply(state: &mut AppState, command: Command) {
             if state.match_state.input.targeting_mode.is_some() {
                 click(state, winit::event::MouseButton::Left);
             }
+        }
+        Command::Drawer { open, x, y, w, h } => {
+            state
+                .match_state
+                .match_presentation
+                .touch_hud_rects
+                .set_drawer(open, x, y, w, h);
+        }
+        Command::Dock { open, x, y, w, h } => {
+            state
+                .match_state
+                .match_presentation
+                .touch_hud_rects
+                .set_dock(open, x, y, w, h);
+        }
+        Command::Safe { x, y, w, h } => {
+            state
+                .match_state
+                .match_presentation
+                .touch_hud_rects
+                .set_safe(x, y, w, h);
         }
         Command::CancelAim => {
             if state.match_state.input.targeting_mode.is_some() {
@@ -1013,7 +1093,6 @@ fn attack_fraction(state: &AppState) -> Option<[f32; 2]> {
 pub(crate) fn radar_fraction(state: &AppState) -> Option<[f32; 4]> {
     let presentation = &state.match_state.match_presentation;
     let spec = &presentation.sidebar_layout_spec;
-    let view = presentation.sidebar_projection.view()?;
     let frame = crate::app::state::sidebar_frame(
         &state.platform,
         &state.settings,
@@ -1021,7 +1100,7 @@ pub(crate) fn radar_fraction(state: &AppState) -> Option<[f32; 4]> {
         &state.frontend.screen,
         spec,
     );
-    let rect = frame.rect_to_frame(view.layout.minimap_rect(spec));
+    let rect = presentation.radar_aperture(frame)?;
     let (w, h) = frame.frame_size();
     let (w, h) = (w.max(1) as f32, h.max(1) as f32);
     Some([rect.x / w, rect.y / h, rect.w / w, rect.h / h])
@@ -1039,10 +1118,35 @@ pub(crate) fn column_copy_area(
     if !active() {
         return None;
     }
-    let presentation = &match_state.match_presentation;
-    let spec = &presentation.sidebar_layout_spec;
-    let view = presentation.sidebar_projection.view()?;
-    Some(frame.rect_to_frame(view.layout.minimap_rect(spec)))
+    match_state.match_presentation.radar_aperture(frame)
+}
+
+/// Resolve the software cursor id used to size a superweapon's `aimAt`
+/// rectangle. Prefer the live `shown_cursor()` (which includes Ares custom
+/// cursors and `NoForceShield`), falling back to the armed superweapon's
+/// `Action=` cursor when `targeting_mode` is still armed on a frame whose
+/// cursor feedback is momentarily absent or overridden.
+#[cfg(target_os = "android")]
+fn super_weapon_aim_cursor_id(
+    input: &crate::app::input::state::MatchInputState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> Option<crate::app::types::CursorId> {
+    if let Some(crate::app::types::CursorFeedbackKind::SuperWeaponTarget(id)) = input.shown_cursor()
+    {
+        return Some(id);
+    }
+    let Some(crate::app::types::TargetingMode::SuperWeapon(section)) =
+        input.targeting_mode.as_ref()
+    else {
+        return None;
+    };
+    Some(
+        rules
+            .and_then(|r| r.super_weapon(section))
+            .and_then(|sw| sw.action.as_deref())
+            .and_then(crate::app::input::cursor::super_weapon_cursor_id)
+            .unwrap_or(crate::app::types::CursorId::Default),
+    )
 }
 
 /// Where the building being placed shows on screen, as window fractions:
@@ -1054,7 +1158,7 @@ pub(crate) fn column_copy_area(
 fn aim_at(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
-    frontend: &crate::app::frontend::state::FrontendState,
+    screen: &GameScreen,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -1063,10 +1167,8 @@ fn aim_at(
 ) -> Option<Value> {
     let input = &match_state.input;
     let presentation = &match_state.match_presentation;
-    let frame_scale = renderer.frame_scale(&frontend.screen);
-    let rect = if let Some(crate::app::types::CursorFeedbackKind::SuperWeaponTarget(id)) =
-        input.shown_cursor()
-    {
+    let frame_scale = renderer.frame_scale(screen);
+    let rect = if let Some(id) = super_weapon_aim_cursor_id(input, rules) {
         // The superweapon targeting icon is the software cursor itself.
         let cursor = presentation.software_cursor.as_ref()?;
         let sequence = cursor.get(id)?;
@@ -1110,12 +1212,12 @@ fn aim_at(
             high_terrain,
         )?
     };
-    let (width, height) = renderer.composition_size(&frontend.screen);
+    let (width, height) = renderer.composition_size(screen);
     let (width, height) = (width.max(1), height.max(1));
     let (field_x, field_y, field_w, field_h) = crate::app::input::camera::tactical_viewport_px(
         platform,
         renderer,
-        &frontend.screen,
+        screen,
         presentation,
         settings,
     );
@@ -1139,6 +1241,14 @@ fn snapshot(state: &mut AppState) -> Value {
     let input = &match_state.input;
     let presentation = &match_state.match_presentation;
     let csf = state.strings.table();
+    let side = crate::app::presentation::sidebar_render::touch_hud_side(
+        match_state,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
+            &state.shell_rules,
+            &match_state.sim_runtime,
+        ),
+    );
 
     let aim = input.targeting_mode.as_ref().map(|mode| match mode {
         crate::app::types::TargetingMode::BuildingPlacement(_) => "building",
@@ -1150,6 +1260,7 @@ fn snapshot(state: &mut AppState) -> Value {
     });
     let mut out = json!({
         "v": crate::touch_hud::PROTOCOL,
+        "side": side,
         "inGame": true,
         "menu": presentation.in_game_menu.is_open(),
         "aim": aim,
@@ -1164,7 +1275,7 @@ fn snapshot(state: &mut AppState) -> Value {
         if let Some(aim_at) = aim_at(
             &state.platform,
             &state.renderer,
-            frontend,
+            &frontend.screen,
             match_state,
             &state.process_assets,
             crate::app::shell_rules::active_rules(

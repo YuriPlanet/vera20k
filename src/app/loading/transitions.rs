@@ -677,7 +677,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     // loading preserves the process Theme state until ThemeLoad721040.
     state.audio.cancel_scenario_theme_request();
     let startup = result.scenario.startup;
-    let returns_scenario_rng_to_multiplayer_shell = startup.launch_session().is_some();
+    let returns_scenario_rng_to_multiplayer_shell =
+        !state.frontend.replays.playing() && startup.launch_session().is_some();
     // A loaded world is not timed until the launch handoff reaches InGame.
     state.match_state.scenario_elapsed_clock.reset();
     #[cfg(feature = "telemetry-dashboard")]
@@ -690,20 +691,23 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
 
     // Close the outgoing diagnostic timeline before replacing its runtime.
     crate::app::match_runtime::sim_tick::close_replay_segment_for_new_timeline(state);
-    let npatch = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+    // VERA improvement (`[General] ResetScenarioScreenShake=`, default true)
+    // and NPatch (#2931): clear residual screen shake on scenario transitions.
+    let reset_screen_shake = crate::app::should_reset_scenario_screen_shake(
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
         ),
-        &state.shell_rules,
-        &state.match_state.sim_runtime,
-    )
-    .is_some_and(|rules| rules.npatch_fixes());
+    );
     crate::app::reset_scenario_exit_runtime(
         &mut state.frontend,
         &mut state.match_state,
         &mut state.audio,
-        npatch,
+        reset_screen_shake,
     );
     let incoming = result.scenario.simulation.zip(result.scenario.rules);
     if let Some(sfx) = state.audio.sfx_player.as_mut() {
@@ -1108,15 +1112,17 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 Ok(effects) => initial_replay_effects = effects,
                 Err(error) => {
                     log::error!("Replay startup failed: {error:#}");
-                    let message = if matches!(
-                        startup,
-                        crate::app::match_bootstrap::LoadingStartup::AuthoredCampaignReplay { .. }
-                    ) {
-                        crate::i18n::tr("VERA:CampaignReplayUnavailable")
-                    } else {
-                        format!("Replay startup failed: {error:#}")
-                    };
-                    state.external_launch.replace_failure(message);
+                    if !state.frontend.replays.playing() {
+                        let message = if matches!(
+                            startup,
+                            crate::app::match_bootstrap::LoadingStartup::AuthoredCampaignReplay { .. }
+                        ) {
+                            crate::i18n::tr("VERA:CampaignReplayUnavailable")
+                        } else {
+                            format!("Replay startup failed: {error:#}")
+                        };
+                        state.external_launch.replace_failure(message);
+                    }
                 }
             }
             // A rejected replay is a frozen inspection view, never a fresh
@@ -1139,6 +1145,19 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             // Main_Game 0x0048CE7E: State_Machine's admission latch.
             state.match_state.match_presentation.modal_latch = true;
             state.frontend.screen = GameScreen::InGame;
+            if state.frontend.replays.playing() {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                crate::app::match_runtime::watching::begin_replay_observer_view(
+                    &state.platform,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &mut state.audio.sfx_player,
+                );
+            }
             // The skirmish shell's chrome atlas draws nothing in a match until
             // the in-game menu or a network dialog opens: the menu's opening
             // (`App::enter_in_game_menu_state`) and the frame loop build it
@@ -1209,12 +1228,12 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     );
 }
 
-/// VERA watching (docs/Networking.md "Watching"): the live session that
+/// VERA watching (docs/en/Networking.md "Watching"): the live session that
 /// `install_gameplay` made says whether this game watches its match. Its world
 /// is then a watcher's before its first frame: it sends nothing, also in the
 /// seat of the player it follows, whose sight it starts with, and Tab may
 /// change its view (`match_runtime::watching`).
-/// A launcher's watcher (docs/spawn.md "Watching") stands in source 0's seat
+/// A launcher's watcher (docs/en/spawn.md "Watching") stands in source 0's seat
 /// only because a world needs a current House: it starts on the observer's
 /// sidebar (`watching::begin_on_observers_view`).
 fn install_watcher(

@@ -17,7 +17,7 @@ PRODUCERS = tuple('tools.projectile_oracle.' + name for name in (
      'tools.anim_oracle.boundary', 'tools.palette_oracle.oracle',
      'tools.ramp_height_oracle', 'tools.render_depth_oracle',
      'tools.ai_base_building_oracle', 'tools.ai_base_defense_oracle',
-     'tools.ai_strategy_oracle', 'tools.ai_team_oracle',
+     'tools.ai_strategy_oracle', 'tools.ai_team_oracle', 'tools.ai_nearest_enemy_oracle',
      'tools.control_group_text_oracle',
      'tools.spatial_oracle.rearm_timer', 'tools.spatial_oracle.distributed_fire',
      'tools.spatial_oracle.fly_landing_phase',
@@ -32,7 +32,10 @@ PRODUCERS = tuple('tools.projectile_oracle.' + name for name in (
      'tools.spatial_oracle.squid_grapple_light',
      'tools.spatial_oracle.flaming_guy',
      'tools.procedural_drawing_oracle.airstrike_beam',
-     'tools.storage_oracle.ini_crc')
+     'tools.storage_oracle.ini_crc') + tuple(
+    'tools.ra2_ai_oracle.' + path.stem
+    for path in sorted((ROOT / 'tools' / 'ra2_ai_oracle').glob('*.py'))
+    if path.stem not in ('__init__', 'emu', 'retail'))
 HELPERS = ('tools.native_slope', 'tools.projectile_oracle.collision_fixture',
            'tools.spatial_oracle.building_anim_translucency_setup',
            'tools.spatial_oracle.building_anim_detail_setup',

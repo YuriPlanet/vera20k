@@ -127,6 +127,7 @@ fn project_geometry(
     tracked_buildings: i32,
     buildings: &[ProjectionBuilding],
     alternate: (u16, u16),
+    ra2: bool,
 ) -> (Option<(u16, u16)>, i32) {
     if tracked_buildings <= 0 {
         return (None, 0);
@@ -145,7 +146,7 @@ fn project_geometry(
     let primary = if weight_total > 0 {
         let x = (sum_x / weight_total / 256) as i16;
         let y = (sum_y / weight_total / 256) as i16;
-        nearby_passable_cell(
+        let cell = nearby_passable_cell(
             playfield_bounds,
             playfield_size_height,
             occupancy,
@@ -167,8 +168,14 @@ fn project_geometry(
                 },
                 NearbyFootprint::SINGLE,
             ),
-        )
-        .filter(|&cell| cell != (0, 0))
+        );
+        if ra2 {
+            // game.exe 0x004E87E3..0x004E8804 stores the answer's centre,
+            // cell (0,0)'s for none, at height 0: never the empty centre.
+            Some(cell.unwrap_or((0, 0)))
+        } else {
+            cell.filter(|&cell| cell != (0, 0))
+        }
     } else {
         None
     };
@@ -184,7 +191,16 @@ fn project_geometry(
     for building in buildings {
         // 50DEF0 -> Map5657A0 -> Cell486840 runs for each entry. A null
         // packed cell instead reads NullCoord, not cell (0,0)'s centre.
-        let origin_coord = if origin == (0, 0) {
+        // game.exe 0x004E8812..: the distance to the centre just stored,
+        // at height 0 (`HouseState::ra2_center_coord`).
+        let origin_coord = if ra2 {
+            let (x, y) = primary.unwrap_or((0, 0));
+            DriveCoord {
+                x: i32::from(x) * 256 + 128,
+                y: i32::from(y) * 256 + 128,
+                z: 0,
+            }
+        } else if origin == (0, 0) {
             DriveCoord { x: 0, y: 0, z: 0 }
         } else {
             crate::sim::movement::target_cell_coord(
@@ -530,10 +546,11 @@ fn initialize_house_base_from_build_const(
         let Some(country) = house.country().map(|id| interner.resolve(id).to_owned()) else {
             return false;
         };
-        let (side, difficulty, profile, tech_level) = (
+        let (side, difficulty, profile, commander, tech_level) = (
             house.side_index(),
             house.difficulty(),
             house.ai_profile(),
+            house.plays_commander(),
             house.tech_level(),
         );
         if crate::sim::base_plan_generation::preflight_recalc(
@@ -559,6 +576,7 @@ fn initialize_house_base_from_build_const(
                 side,
                 difficulty,
                 profile,
+                commander,
                 tech_level,
                 session.game_options().super_weapons,
                 &mut *rng,
@@ -705,11 +723,20 @@ pub(super) fn move_ground_forces_to_base(
 /// House50DF30: the existing alternate/primary base-cell owner, followed
 /// by Map5657A0 and CellGetCoords486840. An empty base is CoordEmpty.
 /// WhichZone4FFB20 inlines the same query; Home731773 calls it directly.
+/// Original RA2 (`ra2`) reads its centre coordinate itself, at height 0
+/// ([`HouseState::ra2_center_coord`]; Which_Zone `0x004EAD40`,
+/// PickRandomCellInZone `0x004ECA50`).
 pub(crate) fn house_base_coordinate(
     houses: &Houses,
     owner: InternedId,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+    ra2: bool,
 ) -> [i32; 3] {
+    if ra2 {
+        return houses
+            .get(&owner)
+            .map_or([0, 0, 0], HouseState::ra2_center_coord);
+    }
     let origin = houses.get(&owner).map_or((0, 0), HouseState::base_origin);
     if origin == (0, 0) {
         return [0, 0, 0];
@@ -734,6 +761,7 @@ pub(crate) fn house_outside_zones(
     terrain: Option<&ResolvedTerrainGrid>,
     owner: InternedId,
     coord: [i32; 3],
+    ra2: bool,
 ) -> bool {
     if coord == [0, 0, 0] {
         return true;
@@ -742,7 +770,7 @@ pub(crate) fn house_outside_zones(
         return true;
     };
     let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-    let base = house_base_coordinate(houses, owner, cells.as_ref());
+    let base = house_base_coordinate(houses, owner, cells.as_ref(), ra2);
     let distance = crate::util::native_x87::distance_3d_leptons(base, coord);
     let radius = house.base_radius();
     distance > radius && radius.wrapping_shl(2) < distance
@@ -778,19 +806,25 @@ pub(crate) fn house_random_cell_in_zone(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     owner: InternedId,
     zone: i32,
+    ra2: bool,
 ) -> Option<(i32, i32)> {
     // The first facing of each zone's 0x4000-wide sector.
     const ZONE_FACING_START: [u16; 4] = [0xE000, 0x2000, 0x6000, 0xA000];
     let house = houses.get(&owner)?;
     let radius = house.base_radius().clamp(768, 2048);
-    let origin = house.base_origin();
+    // game.exe 0x004ECA50 reads its own centre's cell (`+0x53BC / 256`).
+    let origin = if ra2 {
+        house.base_center().unwrap_or((0, 0))
+    } else {
+        house.base_origin()
+    };
     let bounds = (playfield_bounds)?;
     let terrain = resolved_terrain?;
     let native_cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
     let coord = match zone {
         0 => {
             let magnitude = rng.next_range_i32_inclusive(0, radius);
-            let base = house_base_coordinate(houses, owner, Some(&native_cells));
+            let base = house_base_coordinate(houses, owner, Some(&native_cells), ra2);
             let (x, y) = crate::sim::combat::inviso_scatter::random_direction_coord(
                 cell_grid(playfield_bounds, playfield_size_height, resolved_terrain),
                 &mut *rng,
@@ -805,7 +839,7 @@ pub(crate) fn house_random_cell_in_zone(
             let magnitude = rng.next_range_i32_inclusive(radius, radius.wrapping_mul(2));
             let draw = rng.next_u32() as u16;
             let facing = (draw & 0x3FFF).wrapping_add(ZONE_FACING_START[(zone - 1) as usize]);
-            let base = house_base_coordinate(houses, owner, Some(&native_cells));
+            let base = house_base_coordinate(houses, owner, Some(&native_cells), ra2);
             let [x, y] = crate::util::native_trig::facing_step_world_xy(
                 [base[0], base[1]],
                 facing,
@@ -831,6 +865,7 @@ pub(crate) fn house_random_cell_in_zone(
             resolved_terrain,
             owner,
             0,
+            ra2,
         )?
     };
     let terrain = resolved_terrain?;
@@ -881,6 +916,7 @@ pub(crate) fn house_return_cell(
     binary_frame: u32,
     house: InternedId,
     actor_id: u64,
+    ra2: bool,
 ) -> Option<(u16, u16)> {
     let actor = entities.get(actor_id)?;
     if !matches!(
@@ -912,6 +948,7 @@ pub(crate) fn house_return_cell(
         resolved_terrain,
         house,
         0,
+        ra2,
     )?;
     let terrain = resolved_terrain?;
     let zones = zone_grid?;
@@ -1018,6 +1055,7 @@ pub(crate) fn recalculate_house_base_geometry(
         house.tracking().buildings(),
         &buildings,
         house.alternate_base_center(),
+        rules.ra2(),
     );
     houses
         .get_mut(&owner)
@@ -1917,6 +1955,7 @@ mod tests {
                     sim.session.binary_frame(),
                     owner,
                     id,
+                    false,
                 )
             });
             let cell = (
@@ -2125,7 +2164,8 @@ mod tests {
                     sim.session.binary_frame(),
                     tracked,
                     &admitted,
-                    alternate
+                    alternate,
+                    false
                 ),
                 expected,
                 "{input}"
@@ -2167,6 +2207,53 @@ mod tests {
             }
         }
         assert_eq!(production_rows, 16);
+    }
+
+    /// game.exe's RecalculateBase (`0x004E8640`) stores FNPC's answer as its
+    /// centre, cell (0,0)'s for none (`0x004E87E3..0x004E8804`), and measures
+    /// the radius from that centre at height 0; gamemd's (`0x004FD150`)
+    /// reads no answer as no centre and measures from the empty coordinate.
+    #[test]
+    fn ra2_projection_keeps_cell_zero_as_its_centre() {
+        let sim = Simulation::new();
+        let buildings = [(0, [1152, 640, 96]), (1000, [640, 1408, 0])].map(|(cost, [x, y, z])| {
+            ProjectionBuilding {
+                cost,
+                coord: DriveCoord { x, y, z },
+            }
+        });
+        let project = |ra2| {
+            project_geometry(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                None,
+                None,
+                None,
+                None,
+                0,
+                2,
+                &buildings,
+                (0, 0),
+                ra2,
+            )
+        };
+        let radius = |origin| {
+            let sum: i32 = buildings
+                .iter()
+                .map(|building| {
+                    let DriveCoord { x, y, z } = building.coord;
+                    crate::util::native_x87::object_distance([x, y, z], origin, None)
+                })
+                .sum();
+            (sum / 3).max(512)
+        };
+        assert_eq!(project(false), (None, radius([0, 0, 0])));
+        assert_eq!(project(true), (Some((0, 0)), radius([128, 128, 0])));
+        assert_ne!(radius([0, 0, 0]), radius([128, 128, 0]));
     }
 
     #[test]

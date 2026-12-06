@@ -645,7 +645,10 @@ fn reload_due_restores_actual_and_estimated_health_from_child_type() {
             .unwrap();
         let aircraft = sim.substrate.entities.get_mut(child).unwrap();
         aircraft.health.set_for_test(1);
-        aircraft.estimated_health = crate::sim::estimated_health::EstimatedHealth::from_raw(-123);
+        *sim.substrate
+            .entities
+            .estimated_health_mut_for_test(child)
+            .unwrap() = crate::sim::estimated_health::EstimatedHealth::from_raw(-123);
         let strength = rules.object("HORNET").unwrap().strength;
 
         spawn_manager_ai(
@@ -657,7 +660,14 @@ fn reload_due_restores_actual_and_estimated_health_from_child_type() {
 
         let aircraft = sim.substrate.entities.get(child).unwrap();
         assert_eq!(aircraft.health.current(), strength);
-        assert_eq!(aircraft.estimated_health.get(), strength);
+        assert_eq!(
+            sim.substrate
+                .entities
+                .estimated_health(child)
+                .unwrap()
+                .get(),
+            strength
+        );
         let manager = sim
             .substrate
             .entities

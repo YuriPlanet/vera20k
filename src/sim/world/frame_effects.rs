@@ -300,6 +300,7 @@ pub trait FrameClient {
 /// nested receiver context, a replay's own network owner) for one call.
 #[derive(Default)]
 pub struct FrameEffects<'a> {
+    hold_for_trigger_movie: bool,
     sound: Option<&'a mut dyn SoundBoundary>,
     tactical_radar: Option<&'a mut dyn TacticalRadarBoundary>,
     outcome_wait: Option<&'a mut dyn OutcomeWaitBoundary>,
@@ -328,6 +329,7 @@ impl<'a> FrameEffects<'a> {
 
     pub const fn empty() -> Self {
         Self {
+            hold_for_trigger_movie: false,
             sound: None,
             tactical_radar: None,
             outcome_wait: None,
@@ -347,6 +349,7 @@ impl<'a> FrameEffects<'a> {
     /// holds by value, or what a caller narrows with a `with_*` for one call.
     pub fn reborrow(&mut self) -> FrameEffects<'_> {
         FrameEffects {
+            hold_for_trigger_movie: self.hold_for_trigger_movie,
             sound: self.sound.as_deref_mut().map(|b| b as _),
             tactical_radar: self.tactical_radar.as_deref_mut().map(|b| b as _),
             outcome_wait: self.outcome_wait.as_deref_mut().map(|b| b as _),
@@ -362,6 +365,19 @@ impl<'a> FrameEffects<'a> {
                 .as_deref_mut()
                 .map(|f| f as _),
             client: self.client.as_deref_mut().map(|c| c as _),
+        }
+    }
+
+    pub(crate) fn holds_for_trigger_movie(&self) -> bool {
+        self.hold_for_trigger_movie
+    }
+
+    /// The frame's client can service action 10 and return to the same
+    /// simulation frame. Headless callers have no wait and play through.
+    pub fn with_trigger_movie_hold(self, enabled: bool) -> Self {
+        Self {
+            hold_for_trigger_movie: enabled,
+            ..self
         }
     }
 
@@ -385,6 +401,13 @@ impl<'a> FrameEffects<'a> {
             Some(sound) => Some(sound),
             None => self.client.as_deref_mut().and_then(FrameClient::sound),
         }
+    }
+
+    /// True when a direct sound boundary or client facade is bound for this
+    /// frame. Headless callers, sim-bench and servers leave both absent.
+    #[inline]
+    pub(crate) fn has_sound_boundary(&self) -> bool {
+        self.sound.is_some() || self.client.is_some()
     }
 
     fn tactical_radar(&mut self) -> Option<&mut dyn TacticalRadarBoundary> {

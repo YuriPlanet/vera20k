@@ -1,0 +1,223 @@
+{
+  "version": 2,
+  "description": "Reviewed pages for the docs Atlas (docs/atlas/index.html). Keys are paths relative to docs/; status is todo, ok, issue, or fixed; ai and human record who reviewed the page and may both be true. hash is the file hash at review time. Replace this file with the atlas Save review file output.",
+  "generated": "2026-12-06",
+  "files": {
+    "en/npatch.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "be1e2e84c13db3a00eafca44d45fa46f1099a125d7ba77089ba2b4763e045786",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "en/npatch-features.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "489d8645a4bd71241bee19135e10d6dd3462e3c5fc5f8d2f3b25b13863e1cd86",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "en/npatch-fixes-buildings.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "595bd2f96d7b7b7d839cef743b5d833b634c7580c86faa7ed6ec6f29650347e6",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "en/npatch-fixes-combat.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "ed53e1b856e9da0f251fbef98dc49827c9b8a77c4291ebe211e27ce5a9017480",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "en/npatch-fixes-movement-control.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "65ce19acae2b2d44a3fbd99e834edede072bb0f86ca47fabd3900e972c5d393c",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "en/npatch-fixes-rules-ai.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "7b55d2a7b8fe1bb94d9fe965927bfce802a43df4d3fb3f72874f48d40a9ebf02",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "en/npatch-fixes-ui.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "d6db9988831a316ed8df2e30b5aa31d27a4a676f8973b6311ed5ddcdc61fb7c6",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-airstrike-flare.md": {
+      "status": "ok",
+      "note": "AI review after migrating Phobos support status to front matter",
+      "hash": "7f7a54743acfc0ab1a5e88a4f87863b7af62f0fca1381e2cf2bb6bc825b5060e",
+      "updated": "2026-12-06T15:53:50Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-airstrike-targets.md": {
+      "status": "ok",
+      "note": "AI review after migrating Phobos support status to front matter",
+      "hash": "7168e55c692d93fe542b79ba90b24700be930e90b059641ab5f84cc3623ae379",
+      "updated": "2026-12-06T15:53:50Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/npatch.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "f07dfa9ae94f4d4954da389594cbeaecabd4cdb856b718548f8d0ab9f0d9cf8b",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/npatch-features.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "e77a495433f82fc337227df242487a5a014add08269d2a096b1f08c5b0555673",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/npatch-fixes-buildings.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "1a7578d99c1e142dc45b20a4627e6857bd6a5e0a7e3e68087b688b3b4c393f48",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/npatch-fixes-combat.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "3451a200c2eccfbd6c2307f070bb0f992d28f52427a467f5b31725d4e42b6bad",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/npatch-fixes-movement-control.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "c22a6df759dcda0d91c683b847adf6f64e6ec44b812f8927665ab64ee1841ff6",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/npatch-fixes-rules-ai.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "dc00ead460c9a67d126ad5f24b9203cb455020b2058b2ef7edbbf20ea117a917",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/npatch-fixes-ui.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "408a6ab71d59af7a5f6c26080f38fd67534f19d589e9bde07f7caf56b1b024cf",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "de/npatch.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "23ea2b6b53f77455b8b686e5db20075bad8ff3753eb0b324132b9dc9bcb736df",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "de/npatch-features.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "2db678b97dde81cf0d963fa4f15d6b70029ee6971bf7052cb1366d43d748c001",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "de/npatch-fixes-buildings.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "8bac126172033907f825a29c5d8e1715dfcf2dd31d25c790151fe99fdbcdad1d",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "de/npatch-fixes-combat.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "446f4cd5202b81678549a41e34678c5a1fe58d58b3e20d66b53eda99424647d0",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "de/npatch-fixes-movement-control.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "554997001d774441a923aedbae58c7a3e48aa42ea8f03d16fb9257b495568465",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "de/npatch-fixes-rules-ai.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "1e7f736c83f3f0a5baf4878ac71e494ca312dadea24a5bed19d6555b384c7b38",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "de/npatch-fixes-ui.md": {
+      "status": "ok",
+      "note": "AI review after NPatch split and main merge",
+      "hash": "103f6aea9f5e422664159a0ab0ec911f8a2cf9a878a47a1a39b052482e04c423",
+      "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-custom-radiation.md": {
+      "status": "ok",
+      "note": "AI review after Phobos custom radiation implementation and front matter support status",
+      "hash": "c31c0868b488a11091c9a98294a892d1384e8b3f30fecb576dbd0901743bd62c",
+      "updated": "2026-12-06T15:53:50Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-ai-dehardcode.md": {
+      "status": "ok",
+      "note": "AI review after Phobos AI dehardcoding implementation",
+      "hash": "f9f9b2dfe40ed26f384ae9fe62fbf7ab925cb6a1076760ab6230ab0153952d92",
+      "updated": "2026-12-06T16:01:13Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-parallel-ai-queues.md": {
+      "status": "ok",
+      "note": "AI review after Phobos per-category AI clone limits implementation",
+      "hash": "549439023a6c2cdb13c22c5a7f3905b7f442372d996b1aa918f6acb7876ebaf3",
+      "updated": "2026-12-06T16:08:54Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-self-heal.md": {
+      "status": "ok",
+      "note": "AI review after Phobos building-provided self-heal implementation",
+      "hash": "33adbd396873a8555ec0eabb59df2283582dbc3143fd91697d3f20b15f7b331c",
+      "updated": "2026-12-06T16:11:59Z",
+      "ai": true,
+      "human": false
+    }
+  }
+}

@@ -2,6 +2,86 @@
 //! keys through `ObjectType::from_ini_section` and `RuleSet`.
 
 #[test]
+fn self_heal_gain_type_parses_nullable_and_resolves_class_defaults() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [InfantryTypes]\n0=E1\n1=E2\n\
+         [VehicleTypes]\n0=ORGV\n1=MTNK\n\
+         [AircraftTypes]\n0=ORCA\n\
+         [BuildingTypes]\n0=BUILD\n\
+         [E1]\nStrength=100\nSelfHealGainType=noheal\n\
+         [E2]\nStrength=100\nSelfHealGainType=units\n\
+         [ORGV]\nStrength=200\nOrganic=yes\n\
+         [MTNK]\nStrength=200\nOrganic=no\n\
+         [ORCA]\nStrength=200\n\
+         [BUILD]\nStrength=1000\nFoundation=2x2\nSelfHealGainType=infantry\n",
+    ))
+    .expect("self-heal gain types");
+
+    assert_eq!(rules.object("E1").unwrap().self_heal_gain_type(), None);
+    assert_eq!(
+        rules.object("E2").unwrap().self_heal_gain_type(),
+        Some(super::SelfHealGainType::Units)
+    );
+    assert_eq!(
+        rules.object("ORGV").unwrap().self_heal_gain_type(),
+        Some(super::SelfHealGainType::Infantry),
+        "Organic=yes vehicle keeps the class default"
+    );
+    assert_eq!(
+        rules.object("MTNK").unwrap().self_heal_gain_type(),
+        Some(super::SelfHealGainType::Units)
+    );
+    assert_eq!(rules.object("ORCA").unwrap().self_heal_gain_type(), None);
+    assert_eq!(
+        rules.object("BUILD").unwrap().self_heal_gain_type(),
+        Some(super::SelfHealGainType::Infantry),
+        "an explicit arm reaches a class whose default is none"
+    );
+}
+
+#[test]
+fn self_heal_gain_type_nullable_tokens_clear_but_empty_keeps_the_current_value() {
+    use crate::rules::ini_parser::IniSection;
+
+    let section = |value: &str| {
+        let mut section = IniSection::new("MTNK".to_owned());
+        section.set("SelfHealGainType", value);
+        section
+    };
+    let base = Some(super::SelfHealGainType::NoHeal);
+
+    assert_eq!(
+        super::SelfHealGainType::read_ini(&section("<default>"), base),
+        None,
+        "<default> clears the override"
+    );
+    assert_eq!(
+        super::SelfHealGainType::read_ini(&section("none"), base),
+        None,
+        "Phobos Nullable treats none as an unset value"
+    );
+    assert_eq!(
+        super::SelfHealGainType::read_ini(&section("<none>"), base),
+        None,
+        "Phobos Nullable treats <none> as an unset value"
+    );
+    assert_eq!(
+        super::SelfHealGainType::read_ini(&section(""), base),
+        base,
+        "an empty value is never read by Phobos' INI_EX, so it retains the current value"
+    );
+    assert_eq!(
+        super::SelfHealGainType::read_ini(&section("bogus"), base),
+        base,
+        "an unparsed value retains the current value"
+    );
+}
+
+#[test]
 fn half_damage_smoke_location_retains_stock_battle_building_values() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;

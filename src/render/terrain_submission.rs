@@ -111,7 +111,7 @@ impl PassSubmission {
         self.timer.end(&mut completed);
         self.timer.begin(encoder);
         let started = Instant::now();
-        self.queue.submit([completed.finish()]);
+        let _ = self.queue.submit([completed.finish()]);
         self.submit_time += started.elapsed();
         self.pending_passes = 0;
         self.submissions += 1;

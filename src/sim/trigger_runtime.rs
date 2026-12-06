@@ -116,8 +116,7 @@ pub enum TriggerEffect {
         index: i32,
         pause_simulation: bool,
     },
-    /// Execute10's5BF260 full-screen movie. The app's existing movie owner
-    /// suspends its scenario visit and resumes that same session afterwards.
+    /// Full-screen movie in the running scenario, resolved and serviced by the client.
     FullscreenMovie {
         index: i32,
     },
@@ -473,6 +472,8 @@ pub struct TriggerRuntime {
     spring_depth: usize,
     #[serde(skip)]
     spring_actions_left: usize,
+    #[serde(skip)]
+    movie: dispatch::MovieDispatch,
     #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
     fixture_difficulty: Option<i32>,
@@ -847,7 +848,7 @@ pub(crate) enum TagNote {
     /// ([`Simulation::raise_house_attacked_tags`]).
     HouseAttacked(crate::sim::intern::InternedId),
     /// Ares' RaiseOwnerTagEvent on the owner's House Tags, then the modules'
-    /// ([`Simulation::raise_ares_super_event`]).
+    /// ([`raise_ares_super_event`]).
     AresSuper {
         owner: crate::sim::intern::InternedId,
         kind: i32,

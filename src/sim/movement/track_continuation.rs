@@ -149,6 +149,7 @@ pub(crate) fn begin_track_end_continuation(
             interner,
             terrain_objects,
             terrain,
+            alliances,
             session.binary_frame(),
             id,
             rules,
@@ -167,6 +168,7 @@ fn reaim_drive_infantry_navcom(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
+    alliances: &HouseAlliances,
     binary_frame: u32,
     id: u64,
     rules: &RuleSet,
@@ -196,9 +198,69 @@ fn reaim_drive_infantry_navcom(
         resolved_terrain,
         Some((rules, interner)),
     )?;
+    let coord = crush_pursuit_coordinate(
+        entities,
+        interner,
+        alliances,
+        binary_frame,
+        entity,
+        target,
+        coord,
+        rules,
+    );
     let terrain = resolved_terrain;
     if let Some(entity) = entity_store.get_mut(id) {
         super::navcom::refresh_drive_destination_coord(entity, coord, terrain, binary_frame);
     }
     Ok(())
+}
+
+/// Keep leading an infantry target until the tank actually reaches the
+/// predicted cell. If the soldier is still outside it, steer toward the
+/// soldier and let the next track completion check contact again.
+pub(super) fn crush_pursuit_coordinate(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    frame: u32,
+    mover: &crate::sim::game_entity::GameEntity,
+    target: NavTargetRef,
+    predicted: crate::sim::components::DriveCoord,
+    rules: &RuleSet,
+) -> crate::sim::components::DriveCoord {
+    let own_cell = (mover.position.rx(), mover.position.ry());
+    let mover_facts = entities.mover_facts(mover.stable_id()).unwrap_or_default();
+    if (predicted.x / 256, predicted.y / 256) != (i32::from(own_cell.0), i32::from(own_cell.1))
+        || mover.category() != EntityCategory::Unit
+        || mover.mission.effective().known() != Some(crate::sim::mission::MissionType::Move)
+        || !(mover_facts.regular_crusher() || mover_facts.omni_crusher())
+    {
+        return predicted;
+    }
+    let Some(victim) = target.object_id().and_then(|id| entities.get(id)) else {
+        return predicted;
+    };
+    if victim.category() == EntityCategory::Infantry
+        && victim.is_active()
+        && !victim.lifecycle.in_limbo()
+        && !victim.is_falling_down()
+        && victim.active_tube().is_none()
+        && victim.on_bridge() == mover.on_bridge()
+        && victim.locomotor.as_ref().is_some_and(|loco| {
+            loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Walk
+        })
+        && (victim.position.rx(), victim.position.ry()) != own_cell
+        && super::foot_approach::object_crushable_by_unit(
+            entities,
+            interner,
+            alliances,
+            frame,
+            mover.stable_id(),
+            victim.stable_id(),
+            rules,
+        )
+    {
+        return super::ground_pose::position_world_coord(&victim.position);
+    }
+    predicted
 }

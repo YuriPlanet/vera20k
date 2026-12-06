@@ -159,6 +159,7 @@ pub(crate) fn observe_fire_visit(world: &Simulation, id: u64, phase: &str) {
                 "phase": phase,
                 "id": id,
                 "actor": world.substrate.entities.get(id),
+                "passive_scan": world.substrate.entities.passive_scan(id),
                 "rng_streams": {
                     "main": world.main_rng.native_state_hex(),
                     "scenario": world.scenario_rng.native_state_hex(),
@@ -226,7 +227,7 @@ pub(crate) struct FixturePolicy {
     pub(crate) admitted_spawns: Vec<(u64, bool, crate::sim::projectile::ProjectileSpawn)>,
 }
 
-/// A world copy (the presentation frame, docs/sim-thread.md) never runs a
+/// A world copy (the presentation frame, docs/en/sim-thread.md) never runs a
 /// fixture frame: it keeps the policy and starts with no observations.
 impl Clone for FixturePolicy {
     fn clone(&self) -> Self {

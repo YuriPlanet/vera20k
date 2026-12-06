@@ -6,6 +6,7 @@ use anyhow::Context;
 
 use crate::app::frontend::startup_options::{RetailStartupOptions, ScreenSize};
 use crate::app::persistence::options_profile::{RetailOptionsLoad, RetailOptionsProfile};
+use crate::render::cursor_atlas::{build_ra2_shell_cursor, build_software_cursor};
 
 use super::{
     ActiveEventLoop, App, AppState, Arc, AssetManager, BTreeMap, BasicSection,
@@ -482,6 +483,15 @@ impl App {
                 npatch_setting.ini_value()
             );
         }
+        // The Phobos setting holds for the whole launch too; the rules the
+        // manager selects carry it into every game (`RuleSet::phobos`).
+        let phobos_setting = options_profile.phobos();
+        if phobos_setting != crate::util::phobos_launch::PhobosSetting::Auto {
+            log::info!(
+                "Phobos setting for this start: {}",
+                phobos_setting.ini_value()
+            );
+        }
         // Before the first CSF load below, which layers this language over it.
         crate::i18n::init(
             game_config
@@ -772,6 +782,7 @@ impl App {
                 ares_setting,
                 kratos_setting,
                 npatch_setting,
+                phobos_setting,
             )
         };
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -803,6 +814,7 @@ impl App {
         ares_setting: crate::util::ares_launch::AresSetting,
         kratos_setting: crate::util::kratos_launch::KratosSetting,
         npatch_setting: crate::util::npatch_launch::NpatchSetting,
+        phobos_setting: crate::util::phobos_launch::PhobosSetting,
     ) -> Result<InitializationStep> {
         let crate::app::renderer_state::RendererParts {
             batch_renderer,
@@ -838,6 +850,7 @@ impl App {
         if let Some(assets) = &mut startup_asset_manager {
             assets.set_kratos_setting(kratos_setting);
             assets.set_npatch_setting(npatch_setting);
+            assets.set_phobos_setting(phobos_setting);
             assets.open_for_play();
         }
         // Native process startup seeds Scenario before the MPModes loader. The
@@ -961,7 +974,8 @@ impl App {
             .with_personal_rules(personal_rules)
             .with_ares_setting(ares_setting)
             .with_kratos_setting(kratos_setting)
-            .with_npatch_setting(npatch_setting);
+            .with_npatch_setting(npatch_setting)
+            .with_phobos_setting(phobos_setting);
             let strings = crate::app::strings::Strings::new(startup_csf);
             let (startup_rules, startup_rules_projection) = startup_asset_manager
                 .as_ref()
@@ -1119,22 +1133,18 @@ impl App {
                 // Build the software cursor at startup so the main menu draws the SHP
                 // arrow and hides the OS cursor, matching the original which hides the
                 // OS cursor for the whole process and blits the cursor SHP every frame.
-                let startup_software_cursor = startup_asset_manager.as_ref().and_then(|assets| {
-                    // Before a match, `mouse.png`'s `PictureSize=` comes
-                    // from the process's fixed art INI.
-                    let sizes = process_assets.native_rules().map_or(
-                        crate::render::interface_picture::PictureSizes::None,
-                        |rules| {
-                            crate::render::interface_picture::PictureSizes::Ini(rules.fixed_art())
-                        },
-                    );
-                    crate::render::cursor_atlas::build_software_cursor(
-                        &gpu,
-                        &batch_renderer,
-                        assets,
-                        sizes,
-                    )
-                });
+                let sizes = process_assets.shell_cursor_picture_sizes();
+                let (software_cursor, ra2_shell_cursor) = match startup_asset_manager.as_ref() {
+                    Some(assets) if crate::util::ra2_launch::enabled() => (
+                        None,
+                        build_ra2_shell_cursor(&gpu, &batch_renderer, assets, sizes),
+                    ),
+                    Some(assets) => (
+                        build_software_cursor(&gpu, &batch_renderer, assets, sizes),
+                        None,
+                    ),
+                    None => (None, None),
+                };
                 let hotkey_bindings = game_config.as_ref().map_or_else(
                     || crate::app::input::hotkeys::HotkeyBindings::from_ini_bytes(None),
                     |config| {
@@ -1311,6 +1321,7 @@ impl App {
                                 super_timer_blinks: Default::default(),
                                 super_timer_next_flip_ms: None,
                                 super_timer_dock: Default::default(),
+                                touch_hud_rects: Default::default(),
                                 super_timer_frame: Default::default(),
                                 super_timer_hud: crate::app::presentation::text_hud::TextHud::named(
                                     "Timers",
@@ -1393,7 +1404,8 @@ impl App {
                                 status_texts: Default::default(),
                                 end_game_banner: None,
                                 outcome_banner_presentation: Default::default(),
-                                software_cursor: startup_software_cursor,
+                                software_cursor,
+                                ra2_shell_cursor,
                             },
                         match_audio: Default::default(),
                         match_diagnostics: Default::default(),
@@ -1482,6 +1494,7 @@ impl App {
                         wol_lobby_globals: Default::default(),
                         wol_preferences: Default::default(),
                         score_page: None,
+                        replays: Default::default(),
                         campaign_score_page: None,
                         coop_score_page: None,
                         score_art: None,

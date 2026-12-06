@@ -89,10 +89,15 @@ pub(crate) trait AoECellPrelude {
 }
 
 struct AoEWallDamageHost<'borrow, 'prelude> {
+    buildings: Option<crate::sim::cell_kernel::WallBuildings<'borrow>>,
     prelude: &'borrow mut Option<&'prelude mut dyn AoECellPrelude>,
 }
 
 impl WallDamageTransactionHost for AoEWallDamageHost<'_, '_> {
+    fn wall_buildings(&self) -> Option<crate::sim::cell_kernel::WallBuildings<'_>> {
+        self.buildings
+    }
+
     fn dirty_step(&mut self, step: WallDirtyStep, packed_coord: (u16, u16)) {
         if let Some(prelude) = self.prelude.as_deref_mut() {
             prelude.wall_dirty_step(step, packed_coord);
@@ -508,6 +513,9 @@ pub(crate) struct AoECollector {
     /// Whether Ares plays in this game, read once at the entry: the cells
     /// walked and the record limit must not change under the collector.
     ares: bool,
+    /// VERA improvement (`[General] CollapseIsolatedFences=`, default true):
+    /// post-destruction collapse of newly isolated crushable wall/fence posts.
+    collapse_isolated_fences: bool,
     /// [`crate::sim::scenario_session::ScenarioSession::truce_harvester_types`]:
     /// the `HarvesterUnit=` types while ScenarioFlags bit 0x800 is set.
     truce_harvesters: Vec<crate::sim::intern::InternedId>,
@@ -699,6 +707,7 @@ impl AoECollector {
             exact_impact,
             native_occupancy: native_occupancy.is_some(),
             ares: rules.ares(),
+            collapse_isolated_fences: rules.general.collapse_isolated_fences,
             truce_harvesters,
             result,
         })
@@ -709,6 +718,7 @@ impl AoECollector {
         dx: i16,
         dy: i16,
         warhead: &WarheadType,
+        buildings: Option<crate::sim::cell_kernel::WallBuildings<'_>>,
         layer_context: &mut AoELayerContext<'_>,
         cell_prelude: &mut Option<&mut dyn AoECellPrelude>,
     ) -> AoESpreadCell {
@@ -760,6 +770,8 @@ impl AoECollector {
             initial_wall,
             self.base_damage,
             warhead,
+            buildings,
+            self.collapse_isolated_fences,
             layer_context,
             cell_prelude,
             &mut self.result,
@@ -1027,7 +1039,23 @@ pub(crate) fn apply_aoe_damage_with_terrain_and_scenario<O: Into<AoEDamageOrigin
         return AoEDamageResult::default();
     };
     for (dx, dy) in cell_spread::area_damage_cells(warhead.cell_spread_f64, rules.ares()) {
-        let cell = collector.prepare_cell(dx, dy, warhead, &mut layer_context, &mut cell_prelude);
+        let buildings =
+            layer_context
+                .occupancy
+                .map(|occupancy| crate::sim::cell_kernel::WallBuildings {
+                    occupancy,
+                    entities,
+                    interner,
+                    rules,
+                });
+        let cell = collector.prepare_cell(
+            dx,
+            dy,
+            warhead,
+            buildings,
+            &mut layer_context,
+            &mut cell_prelude,
+        );
         collector.capture_cell(&cell, entities, &layer_context, terrain_objects);
     }
     collector.finish(entities, &layer_context, warhead)
@@ -1038,6 +1066,8 @@ fn route_wall_before_cell_objects(
     initial_wall: Option<(bool, bool)>,
     raw_damage: i32,
     warhead: &WarheadType,
+    buildings: Option<crate::sim::cell_kernel::WallBuildings<'_>>,
+    collapse_isolated_fences: bool,
     context: &mut AoELayerContext<'_>,
     cell_prelude: &mut Option<&mut dyn AoECellPrelude>,
     _result: &mut AoEDamageResult,
@@ -1065,6 +1095,7 @@ fn route_wall_before_cell_objects(
 
     let _wall_result = {
         let mut host = AoEWallDamageHost {
+            buildings,
             prelude: cell_prelude,
         };
         damage_wall_overlay_with_runtime_host(
@@ -1075,10 +1106,18 @@ fn route_wall_before_cell_objects(
             routed_damage,
             rng,
             Some(&mut host),
+            collapse_isolated_fences,
         )
     };
     #[cfg(any(test, feature = "test-support"))]
     _result.wall_mutations.extend(_wall_result.mutations);
+}
+
+pub(super) fn warhead_damages_wall(
+    warhead: &WarheadType,
+    wall_flags: &crate::rules::overlay_types::OverlayTypeFlags,
+) -> bool {
+    warhead.wall || warhead.wall_absolute_destroyer || (warhead.wood && wall_flags.armor_is_wood)
 }
 
 fn select_object_damage_layer(

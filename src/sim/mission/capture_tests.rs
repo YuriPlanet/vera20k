@@ -308,3 +308,40 @@ fn a_computer_capturer_without_a_target_hunts_unless_an_occupier() {
     assert_eq!(heading(&sim, occupier), Some(plant));
     assert_eq!(mission(&sim, occupier), (CAPTURE, MissionId::NONE));
 }
+
+/// A VERA AI commander-controlled engineer whose capture target disappears
+/// idles instead of falling into native `Mission_Hunt` (which ignores shroud
+/// and hijacks the engineer onto unrelated buildings across the map).
+#[test]
+fn a_vera_commander_capturer_without_a_target_does_not_auto_hunt() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &crate::sim::arena_fixture::clear_ground_ini(&format!(
+            "{RULES}\n\
+             [AI]\nBrutal=VeraAIBrain\n\
+             [VeraAIBrain]\nThinkFrames=30\nCommanderControl=yes\n"
+        )),
+        &IniFile::from_str("[GAPOWR]\nFoundation=2x2\n"),
+    )
+    .expect("capture rules with vera ai");
+    let (mut sim, plant) = arena(&rules);
+    let russians = sim.interner.get("Russians").unwrap();
+    {
+        let house = sim.houses.get_mut(&russians).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        assert!(house.commander_controls_units(&rules));
+    }
+    let engineer = capturer(&mut sim, &rules, "ENGINEER", "Russians", 10);
+    head_for(&mut sim, &rules, engineer, plant);
+
+    let _ = capture(&mut sim, &rules, engineer);
+
+    assert_ne!(
+        mission(&sim, engineer).1,
+        MissionId::from_known(MissionType::Hunt),
+        "VERA commander engineer must not be hijacked into native Hunt"
+    );
+}

@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Native Convert palette/A precedes 004984D0/004986D0/004988C0.
 // Translucent tinted slots forward to plain copies (instruction reading;
 // BlitPolicy::ors_colour_word). Use the untinted conversion even when an

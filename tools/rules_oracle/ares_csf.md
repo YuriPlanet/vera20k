@@ -1,7 +1,7 @@
 # Supplemental string tables
 
 A game that ships `ares.mix` (`AssetManager::ships_ares`,
-[Ares](../../docs/ares.md)) composes the process string table after loading
+[Ares](../../docs/en/ares.md)) composes the process string table after loading
 `ra2md.csf`, in every build. Any other game loads only that required base table. The game
 and the default `asset csf-get` / `csf-grep` route use the same
 `assets::csf_file::CsfFile::load_active` owner; `asset --ares On` opens the

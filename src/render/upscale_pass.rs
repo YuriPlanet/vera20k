@@ -7,7 +7,7 @@
 //! the size of the frame's rect in the window (`ZoomGeometry::frame_size`):
 //! the world camera's zoom is the wheel zoom times the Options scale, and the
 //! UI camera scales frame pixels by the Options scale
-//! (`BatchRenderer::update_match_camera`, `docs/zoom-one-pass.md`). This pass
+//! (`BatchRenderer::update_match_camera`, `docs/en/zoom-one-pass.md`). This pass
 //! holds that composition's depth ([`UpscalePass::depth_view`]) and puts the
 //! finished composition in the window, centred between black bars
 //! ([`UpscalePass::present`]). With the original 4:3 shape the frame is the

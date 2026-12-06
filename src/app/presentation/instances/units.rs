@@ -726,7 +726,7 @@ pub(crate) fn unit_visitor<'a>(
     let local_owner_id = local_owner.as_deref().and_then(|o| sim.interner().get(o));
     let ignore_visibility = match_state.sandbox_full_visibility;
     let art_reg: Option<&crate::rules::art_data::ArtRegistry> = rules.map(|rules| rules.art());
-    // VERA-only, experimental (docs/picture-model-art.md): the rules when a
+    // VERA-only, experimental (docs/en/picture-model-art.md): the rules when a
     // type declares a model, else None and no draw looks for one.
     let model_art = rules.filter(|rules| rules.declares_models());
     // VERA-only: HD art's pictures of voxel units, when the pack has any.
@@ -1041,9 +1041,14 @@ pub(crate) fn unit_visitor<'a>(
                 let model = *models
                     .entry((smol_str::SmolStr::new(type_str), turret_index))
                     .or_insert_with(|| {
-                        let turret_offset = art_reg
-                            .and_then(|art| art.get(type_str))
-                            .map_or(0, |entry| entry.turret_offset);
+                        let turret_offset =
+                            art_reg
+                                .and_then(|art| art.get(type_str))
+                                .map_or([0; 3], |entry| {
+                                    entry.effective_turret_offset(
+                                        rules.is_some_and(|rules| rules.phobos()),
+                                    )
+                                });
                         let voxel = hd_voxels.and_then(|_| rules?.loaded_voxel_model(type_str));
                         ModelFacts {
                             body_frames: body_frame_count(type_str, &atlas.frame_counts),
@@ -1681,7 +1686,7 @@ struct DrawnBody {
 #[derive(Clone, Copy)]
 struct ModelFacts {
     body_frames: u32,
-    turret_offset: i32,
+    turret_offset: [i32; 3],
     /// HD art's pictures of its body, and of its turret and barrel
     /// (`hd_units`).
     body_pictures: Option<usize>,
@@ -2102,7 +2107,7 @@ fn ground_pose_with_angles(
             entity.body_facing_current(binary_frame),
         ) * 8,
         slope_blend: slope_blend_for_render_state(slope),
-        turret_offset: 0,
+        turret_offset: [0; 3],
     })
 }
 
@@ -2258,7 +2263,7 @@ fn atlas_pool_bytes(presentation: &MatchPresentationState, key: &UnitSpriteKey) 
 /// the pivot is a point on the tilted hull, so it has to rise and fall with it
 /// rather than being nudged by a fixed screen-space vector.
 fn turret_screen_offset(
-    turret_offset: i32,
+    turret_offset: [i32; 3],
     body_facing: u8,
     slope_state: UnitRenderSlopeState,
 ) -> (f32, f32) {
@@ -2937,7 +2942,7 @@ fn emit_lifted_unit_shadow(
     );
 }
 
-/// VERA-only, experimental (docs/picture-model-art.md): where a declared
+/// VERA-only, experimental (docs/en/picture-model-art.md): where a declared
 /// model's shadow draws, under the admission its voxel shadow takes: none
 /// for a type the unit atlas draws no voxel shadow for (`ShadowModel`, of
 /// the drawn type, else the object's own `types[1]`); an aircraft's at its
@@ -3290,7 +3295,7 @@ fn emit_turret_unit_sprites(
     geometry: &VehicleGeometry,
     atlas: &crate::render::unit_atlas::UnitAtlas,
     drawer: VoxelDrawer,
-    art_offset: i32,
+    art_offset: [i32; 3],
     entity: &crate::app::presentation::frame::ObjectRecord,
     type_id: &str,
     body_facing: u8,
@@ -3379,7 +3384,7 @@ fn emit_turret_unit_sprites(
         gun_images_cached.then(|| VoxelImageKey {
             cache,
             sprite: turret_key.clone(),
-            extra: if art_offset != 0 {
+            extra: if art_offset != [0; 3] {
                 u32::from(canonical_unit_facing(body_facing))
             } else {
                 0
@@ -3939,7 +3944,6 @@ mod tests {
             let mut unit = GameEntity::test_default(1, "HTNK", "Russians", 10, 10);
             unit.berserk
                 .set_active_for_test(row["berzerk"].as_bool().unwrap());
-            unit.flashing.start(int(&row["flash"]));
             unit.deactivated
                 .set_for_test(row["deactivated"].as_bool().unwrap());
             unit.invulnerability = Some(
@@ -3950,6 +3954,8 @@ mod tests {
                     CdTimer::from_raw(int(&row["tint"][0]), int(&row["tint"][1])),
                 ),
             );
+            let record =
+                ObjectRecord::of_test(&unit).with_flashing_frames_for_test(int(&row["flash"]));
             let intensity = int(&row["intensity"]);
             let light =
                 crate::render::palette_light::PaletteLight::color_scheme([1000; 3], intensity)
@@ -3957,7 +3963,7 @@ mod tests {
             sim.session_mut_for_test()
                 .set_binary_frame_for_test(int(&row["frame"]) as u32);
             let (lit_tint, lit) = crate::app::presentation::lighting::techno_effect_light(
-                &ObjectRecord::of_test(&unit),
+                &record,
                 tint,
                 light,
                 &sim,
@@ -3965,7 +3971,7 @@ mod tests {
                 crate::app::presentation::lighting::TechnoDraw::Voxel,
             );
             let (lit_tint, lit) = crate::app::presentation::lighting::unit_voxel_effect_light(
-                &ObjectRecord::of_test(&unit),
+                &record,
                 lit_tint,
                 lit,
                 Some(&rules_by_iron_index[&int(&row["iron_color"])]),

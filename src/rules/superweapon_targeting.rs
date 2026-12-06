@@ -4,7 +4,7 @@
 //!
 //! The decision is pure: commands, AI and cursor queries pass observations
 //! from their existing world owners. It never spends charge or changes fog/RNG.
-//! Source mapping and intentional adaptations: docs/ares-generic-warhead.md.
+//! Source mapping and intentional adaptations: docs/en/ares-generic-warhead.md.
 //! The target and house masks are read with Ares's own readers, not the
 //! donor's alias parser.
 
