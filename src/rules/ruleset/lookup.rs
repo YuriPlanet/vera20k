@@ -1278,6 +1278,143 @@ impl RuleSet {
         self.npatch_fixes() || self.fixes_original_bugs()
     }
 
+    /// Whether the Stop key passes over a berserk object, as Ares's
+    /// `StopCommandClass_Execute_Berzerk` (`1005D110`, hook `0x730EE5`): when Ares plays, or under
+    /// [`Self::fixes_original_bugs`].
+    /// Natively every click-issued order refuses a berserk unit
+    /// (`0x006FFEC9`, `0x004D74E0`) but the Stop walk (`0x00730ECD..`) does
+    /// not, so Stop calms a unit the Chaos Drone turned.
+    #[inline]
+    pub fn stop_skips_berserk(&self) -> bool {
+        self.ares || self.fixes_original_bugs()
+    }
+
+    /// Whether a building's sale marks its survivors out (NoSurvivor) once
+    /// stage 1 has let them out, as Ares's `BuildingClass_Mi_Selling_Crew`
+    /// (`1005C530`, hook `0x44A8A2`): where the game takes
+    /// Ares's form ([`Self::ares_form`]), or under
+    /// [`Self::fixes_original_bugs`]. Natively the stage-1 tail
+    /// (`0x0044A8A2..0x0044A8B5`) leaves it clear, so a building destroyed
+    /// during the pack-up lets its crew out a second time.
+    #[inline]
+    pub fn marks_sold_building_survivors_out(&self) -> bool {
+        self.reads_ares_way || self.fixes_original_bugs()
+    }
+
+    /// Whether a Unit removed from the map (Limbo) lets go of its Tank
+    /// Bunker, as Ares's `UnitClass_Remove` (`1005D610`, hook `0x7440BD`): when Ares plays, or under
+    /// [`Self::fixes_original_bugs`].
+    /// Natively `UnitClass::Remove` keeps the bunker link, so a bunker whose
+    /// tank was chronoshifted or boarded stays occupied.
+    #[inline]
+    pub fn removed_unit_leaves_bunker(&self) -> bool {
+        self.ares || self.fixes_original_bugs()
+    }
+
+    /// Whether a `Teleporter=` man's Limbo clears his Teleport locomotor's
+    /// Marked coordinate, as Ares's `InfantryClass_Remove_Teleport`
+    /// (`1005CD50`, hook `0x51DF27`): when Ares plays, or under
+    /// [`Self::fixes_original_bugs`]. Natively
+    /// `InfantryClass::Remove` leaves it, so a Chrono Legionnaire who boards
+    /// mid-warp leaves the old Marked cell occupied.
+    #[inline]
+    pub fn limbo_forgets_teleport_mark(&self) -> bool {
+        self.ares || self.fixes_original_bugs()
+    }
+
+    /// Whether an Amphibious, AmphibiousCrusher, AmphibiousDestroyer or
+    /// WaterBeach MovementZone floats after a chrono warp onto water, as
+    /// Ares's `TeleportLocomotionClass_UnfreezeObject_SinkOrSwim` (`1005D420`,
+    /// hook `0x718871`): when Ares plays, or under
+    /// [`Self::fixes_original_bugs`]. Natively the post-warp test asks only
+    /// `Naval=` (and Hover), so an amphibious unit sinks.
+    #[inline]
+    pub fn chrono_floats_amphibious(&self) -> bool {
+        self.ares || self.fixes_original_bugs()
+    }
+
+    /// Whether a Foot's parasite takes its new Location when the Foot is set
+    /// elsewhere, as Ares's `FootClass_SetLocation_Parasite` (`1005CA50`,
+    /// hook `0x4DB87E`): where the game takes
+    /// Ares's form ([`Self::ares_form`]), or under
+    /// [`Self::fixes_original_bugs`]. Natively `FootClass::SetLocation`
+    /// leaves the parasite behind, so a Terror Drone stays at the old place
+    /// of a chronoshifted host.
+    #[inline]
+    pub fn parasite_follows_set_location(&self) -> bool {
+        self.reads_ares_way || self.fixes_original_bugs()
+    }
+
+    /// Whether an assaulter clearing a garrison is booked as the occupants'
+    /// killer, as Ares's `1005C510` (hook `0x004586D6`): where the game takes
+    /// Ares's form ([`Self::ares_form`]), or under
+    /// [`Self::fixes_original_bugs`]. Natively
+    /// `0x004586CA..0x004586D9` swaps the two: the assaulter is booked as
+    /// lost to each occupant he kills, and the occupant's house scores. Ares's
+    /// raid status (hook `0x4586CA`) is Ares's alone.
+    #[inline]
+    pub fn books_assault_kills_to_assaulter(&self) -> bool {
+        self.reads_ares_way || self.fixes_original_bugs()
+    }
+
+    /// Whether a unit seeking repair takes only a station that answers its
+    /// CAN_LOAD with ROGER, as Ares's `HouseClass_FindRepairBay` (`1005CB50`,
+    /// hook `0x455E4C`): when Ares plays, or under
+    /// [`Self::fixes_original_bugs`]. Natively `0x00455E4C` takes any nonzero
+    /// answer, so a computer's damaged tank takes a Naval Yard that refused
+    /// it (NEGATORY). Ares's type filter ahead of the query (BalloonHover,
+    /// the other Naval kind, aircraft pads) is Ares's alone: it also stops a
+    /// Kirov or Floating Disc from seeking the Service Depot.
+    #[inline]
+    pub fn repair_seek_takes_only_roger(&self) -> bool {
+        self.ares || self.fixes_original_bugs()
+    }
+
+    /// Whether a falling or warping-in Unit refuses to deploy, as Ares's
+    /// `TechnoClass_CanDeploySlashUnload_Immobile` (`1005D1C0`, hook
+    /// `0x700E47`): where the game takes
+    /// Ares's form ([`Self::ares_form`]), or under
+    /// [`Self::fixes_original_bugs`]. Natively `CanDeploySlashUnload` asks
+    /// neither, so an MCV can deploy in mid-air or mid-warp.
+    #[inline]
+    pub fn refuses_deploy_while_falling(&self) -> bool {
+        self.reads_ares_way || self.fixes_original_bugs()
+    }
+
+    /// Whether a deployed man's Unload, after undeploying to Guard, returns 1
+    /// as the function's other arms do, as Ares's
+    /// `InfantryClass_Mi_Unload_Undeploy` (`1005CD20`, hook `0x51F716`): when Ares plays, or under
+    /// [`Self::fixes_original_bugs`].
+    /// Natively this arm falls through to FootUnload's 450, so the man
+    /// stands idle for 450 frames.
+    #[inline]
+    pub fn undeploy_resumes_promptly(&self) -> bool {
+        self.ares || self.fixes_original_bugs()
+    }
+
+    /// Whether a wave (sonic) damages a wall only with a `Wall=yes`
+    /// warhead, as Ares's `WaveClass_DamageCell_Wall` (`1005D7A0`, hook
+    /// `0x75F46E`): when Ares plays, or under
+    /// [`Self::fixes_original_bugs`]. Natively `WaveClass::DamageCell` damages
+    /// the wall without asking `Wall=`, unlike every other damage path.
+    #[inline]
+    pub fn wave_wall_needs_wall_warhead(&self) -> bool {
+        self.ares || self.fixes_original_bugs()
+    }
+
+    /// Whether gas and fire particles name their system's Techno owner as
+    /// the attacker and its house as the source, as Ares's
+    /// `ParticleClass_Update_Gas` (`1005CFE0`, hook `0x62C2ED`) and
+    /// `ParticleClass_Update_Fire` (`1005CFA0`, hook `0x62CDE8`): where the game takes
+    /// Ares's form ([`Self::ares_form`]), or under
+    /// [`Self::fixes_original_bugs`].
+    /// Natively they pass no attacker, so their kills score no veterancy.
+    /// Ares's gas `DamageRange=` is Ares's alone.
+    #[inline]
+    pub fn particles_name_techno_attacker(&self) -> bool {
+        self.reads_ares_way || self.fixes_original_bugs()
+    }
+
     /// Test hook for chains whose fixture INI is a captured corpus: turn the
     /// per-game switch on after loading. `npatch_switch_tests` covers the
     /// data reading itself.

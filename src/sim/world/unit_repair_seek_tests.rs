@@ -1040,6 +1040,26 @@ fn a_refusing_naval_yard_nearer_than_the_depot_is_the_pick() {
         ),
         Some(expected)
     );
+    // Fix Original Gameplay Bugs plays Ares's ROGER half without Ares: the
+    // refusing yard is passed over (Ares's type filter is off here).
+    let mut fixed = rules.clone();
+    fixed.general.fix_original_bugs = true;
+    assert_eq!(
+        nearest_unit_repair_station(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            sim.session.binary_frame(),
+            tank,
+            &fixed
+        ),
+        Some(depot)
+    );
 
     // Beyond 7240 leptons of both, nothing is chosen.
     let far = damaged_tank(

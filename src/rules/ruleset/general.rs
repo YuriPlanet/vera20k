@@ -1384,7 +1384,8 @@ pub struct GeneralRules {
     /// engine's gameplay bugs that VERA fixes play fixed: the keyless
     /// `PrismSupportModifier=` re-read, the 32-bit distance overflow, the
     /// free reload of a cancelled burst, the archive of a building being sold,
-    /// an aircraft's free follow-up shot and a hovercraft's slide into a wall
+    /// an aircraft's free follow-up shot, a hovercraft's slide into a wall,
+    /// and the NPatch and Ares bug fixes the RuleSet predicates name
     /// ([docs/en/original-bug-fixes.md]).
     /// VERA's Fix Original Gameplay Bugs option sets it through the scenario
     /// root (`PersonalRules`), with the rules data fixes beside it.

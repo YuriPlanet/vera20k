@@ -724,3 +724,49 @@ fn fix_original_bugs_turns_on_npatch_ports() {
         }
     }
 }
+
+/// Fix Original Gameplay Bugs turns on the Ares bug fixes below without
+/// Ares: each predicate holds where Ares plays (or takes its form, for the
+/// code that follows [`RuleSet::ares_form`]) or under the switch
+/// (docs/en/original-bug-fixes.md).
+#[test]
+fn fix_original_bugs_turns_on_ares_ports() {
+    type Predicate = fn(&RuleSet) -> bool;
+    let when_ares: &[(&str, Predicate)] = &[
+        ("0x730EE5", RuleSet::stop_skips_berserk),
+        ("0x7440BD", RuleSet::removed_unit_leaves_bunker),
+        ("0x51DF27", RuleSet::limbo_forgets_teleport_mark),
+        ("0x718871", RuleSet::chrono_floats_amphibious),
+        ("0x455E4C", RuleSet::repair_seek_takes_only_roger),
+        ("0x51F716", RuleSet::undeploy_resumes_promptly),
+        ("0x75F46E", RuleSet::wave_wall_needs_wall_warhead),
+    ];
+    let in_ares_form: &[(&str, Predicate)] = &[
+        ("0x44A8A2", RuleSet::marks_sold_building_survivors_out),
+        ("0x4DB87E", RuleSet::parasite_follows_set_location),
+        ("0x4586D6", RuleSet::books_assault_kills_to_assaulter),
+        ("0x700E47", RuleSet::refuses_deploy_while_falling),
+        ("0x62C2ED", RuleSet::particles_name_techno_attacker),
+    ];
+    for fix in [false, true] {
+        for ares in [false, true] {
+            for form in [false, true] {
+                let mut rules = RuleSet::from_ini(&IniFile::from_str(if fix {
+                    "[General]\nFixOriginalBugs=yes\n"
+                } else {
+                    "[General]\nFixOriginalBugs=no\n"
+                }))
+                .unwrap();
+                rules.set_ares_for_test(ares);
+                rules.set_ares_form_for_test(form);
+                assert_eq!(rules.ares_form(), form);
+                for (hook, predicate) in when_ares {
+                    assert_eq!(predicate(&rules), ares || fix, "{hook} {fix} {ares} {form}");
+                }
+                for (hook, predicate) in in_ares_form {
+                    assert_eq!(predicate(&rules), form || fix, "{hook} {fix} {ares} {form}");
+                }
+            }
+        }
+    }
+}

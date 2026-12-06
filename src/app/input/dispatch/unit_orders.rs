@@ -101,7 +101,7 @@ pub(super) fn queue_stop_for_selected(
 /// or that is active (vt+0x9C, `0x00730ECD..0x00730EE3`), so an offline
 /// Robot Tank a click selected stays put. Ares 3.0
 /// StopCommandClass_Execute_Berzerk (1005D110, hook 0x730EE5) passes over a
-/// berserk one.
+/// berserk one, as Fix Original Gameplay Bugs does.
 fn stop_qualifies(
     sim: &crate::sim::world::Simulation,
     control: &ControlProjection<'_>,
@@ -110,7 +110,7 @@ fn stop_qualifies(
 ) -> bool {
     (sim.local_techno_controllable_with(control, id, rules)
         || sim.local_techno_is_active_with(control, id, rules))
-        && !(rules.ares()
+        && !(rules.stop_skips_berserk()
             && sim
                 .entities()
                 .get(id)

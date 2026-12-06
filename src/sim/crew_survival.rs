@@ -177,8 +177,9 @@ impl HasBeenCaptured {
 /// A building's NoSurvivor byte, `BuildingClass+0x6E0`. The constructor
 /// clears it (`0x0043B95A`) and DestructionEffects sets it from the killing
 /// ReceiveDamage's IgnoreDefenses (`0x00441EFC..0x00441F0B`, [`Self::mark`]).
-/// With Ares, Mission_Selling's stage-1 tail sets it once the sale's survivors
-/// are out (BuildingClass_Mi_Selling_Crew 1005C530, hook 0x44A8A2).
+/// With Ares, or under Fix Original Gameplay Bugs, Mission_Selling's stage-1
+/// tail sets it once the sale's survivors are out
+/// (BuildingClass_Mi_Selling_Crew 1005C530, hook 0x44A8A2).
 /// How_Many_Survivors (`0x00451334`), SpawnSurvivors' absorbed passengers
 /// (`0x00442F2A`) and Mission_Selling (`0x0044A4CA`) read it, and the frame CRC
 /// hashes it (`0x00454407`). A building that outlives its killing blow at

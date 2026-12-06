@@ -2091,10 +2091,11 @@ fn compute_track_fresh_accept(
     ready_directions: Option<&[i32]>,
     force_single: bool,
 ) -> MovePlan {
-    // OpenTopped riders and Ares parasites move with `foot_set_location`.
+    // OpenTopped riders and parasites (Ares form or Fix Original Gameplay
+    // Bugs, `parasite_follows_set_location`) move with `foot_set_location`.
     if cell.0 < 0
         || cell.1 < 0
-        || (view.rules.ares_form() && entity.parasite.eater().is_some())
+        || (view.rules.parasite_follows_set_location() && entity.parasite.eater().is_some())
         || entity
             .passenger_role()
             .cargo()
@@ -2417,8 +2418,9 @@ fn compute_active_track(
     family: TrackFamily,
     slope: Option<u8>,
 ) -> MovePlan {
-    // OpenTopped riders and Ares parasites move with `foot_set_location`.
-    if (view.rules.ares_form() && entity.parasite.eater().is_some())
+    // OpenTopped riders and parasites (Ares form or Fix Original Gameplay
+    // Bugs, `parasite_follows_set_location`) move with `foot_set_location`.
+    if (view.rules.parasite_follows_set_location() && entity.parasite.eater().is_some())
         || entity
             .passenger_role()
             .cargo()

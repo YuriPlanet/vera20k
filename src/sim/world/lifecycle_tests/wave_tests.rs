@@ -475,6 +475,17 @@ fn wave_shared_damage_passes_a_unit_inside_its_war_factory() {
 
 #[test]
 fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll() {
+    wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll_with(false);
+}
+
+/// Fix Original Gameplay Bugs leaves the wall to a `Wall=yes` warhead
+/// without Ares: no wall roll.
+#[test]
+fn fix_original_bugs_wave_tail_skips_the_wall_roll_of_a_non_wall_warhead() {
+    wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll_with(true);
+}
+
+fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll_with(fix: bool) {
     let ini = crate::rules::ini_parser::IniFile::from_str(
         "[CombatDamage]\nCollapseChance=0\n\
          [InfantryTypes]\n\
@@ -486,7 +497,8 @@ fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll() {
          [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
          [WALLX]\nWall=yes\nChainReaction=yes\nStrength=100\nDamageLevels=4\n",
     );
-    let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).expect("wall+cliff rules");
+    let mut rules = crate::rules::ruleset::RuleSet::from_ini(&ini).expect("wall+cliff rules");
+    rules.general.fix_original_bugs = fix;
     let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, None);
     let mut sim = Simulation::new();
     let firer_id = sim.substrate.allocate_stable_id();
@@ -551,7 +563,7 @@ fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll() {
     let mut expected = sim.scenario_rng.clone();
     // Ares WaveClass_DamageCell_Wall (1005D7A0, hook 0x75F46E) leaves the
     // wall to a `Wall=yes` warhead; WH is not one, so no wall roll.
-    if !rules.ares() {
+    if !rules.wave_wall_needs_wall_warhead() {
         let _wall_roll = expected.next_range_u32_inclusive(0, 100);
     }
     let _cliff_chance_roll = expected.next_range_u32_inclusive(0, 99);

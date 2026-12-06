@@ -656,7 +656,7 @@ pub(crate) fn foot_set_location(
         // Ares 3.0 FootClass_SetLocation_Parasite (1005CA50, hook 0x4DB87E),
         // ahead of the riders: the parasite eating this Foot takes the new
         // Location through its own SetLocation.
-        if rules.ares_form()
+        if rules.parasite_follows_set_location()
             && let Some(eater) = entities.get(id).and_then(|victim| victim.parasite.eater())
         {
             foot_set_location(entities, eater, coord, rules, interner);

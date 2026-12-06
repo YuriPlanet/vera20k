@@ -1618,7 +1618,7 @@ impl Simulation {
                     // (1005D420, hook 0x718871): an Amphibious,
                     // AmphibiousCrusher, AmphibiousDestroyer or WaterBeach
                     // MovementZone floats too, powered or not.
-                    rules.ares()
+                    rules.chrono_floats_amphibious()
                         && matches!(
                             object.movement_zone,
                             MovementZone::Amphibious

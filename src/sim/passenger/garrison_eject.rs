@@ -496,7 +496,8 @@ fn eject_garrison_passengers_at_edges(
 /// Record_The_Kill (vt+0xE0) with the occupant as the killer
 /// (`0x004586CA..0x004586D9`). gamemd swaps the two there: the assaulter is
 /// booked as lost to each occupant he kills, and the occupant earns the
-/// experience. Ares fixes the swap (`1005C510`, hook `0x004586D6`).
+/// experience. Ares fixes the swap (`1005C510`, hook `0x004586D6`), and so
+/// does Fix Original Gameplay Bugs.
 pub(crate) fn kill_building_occupants(
     sim: &mut Simulation,
     building_id: u64,
@@ -504,6 +505,7 @@ pub(crate) fn kill_building_occupants(
     mut context: UninitContext<'_>,
 ) {
     let ares = context.rules().ares_form();
+    let books_assaulter = context.rules().books_assault_kills_to_assaulter();
     let Some(building) = sim.substrate.entities.get_mut(building_id) else {
         return;
     };
@@ -550,6 +552,8 @@ pub(crate) fn kill_building_occupants(
                     building_id,
                 );
                 sim.apply_call_follow_ups(context.rules(), context.effects());
+            }
+            if books_assaulter {
                 // Ares 3.0 1005C510 (hook 0x4586D6) books the occupant as
                 // killed by the assaulter, as it is UnInit next.
                 sim.record_the_kill(
