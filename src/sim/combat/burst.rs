@@ -286,6 +286,116 @@ mod tests {
         }
     }
 
+    /// The Guard key between the two shots of a burst, then Attack again,
+    /// with the elite Rhino's weapon (`120mmE`, `Burst=2`, `ROF=65`) on a
+    /// rookie so `VeteranROF=` leaves the ROF as written: Guard's Area Guard
+    /// order first clears the target (`Assign_Target(NULL)`, whose
+    /// `0x006FCF5B` resets the burst index), so natively each shot after it
+    /// is a burst's first and GetROF (`0x006FD05A`) answers the mid-burst
+    /// `RandomRanged(3, 5)`: a unit given G and Attack between shots fires
+    /// every 3 to 5 frames. Under Fix Original Gameplay Bugs the index
+    /// survives (as NPatch's #2945), so the shot after the interruption ends
+    /// the burst and the full `ROF=` follows. The order is the payload the G
+    /// key sends (`area_guard_key_command`: Guard on the unit's navigation
+    /// cell), built here, as this fixture has no house to control it.
+    #[test]
+    fn fix_original_bugs_keeps_the_burst_across_the_guard_key() {
+        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+        use crate::sim::command::Command;
+        use crate::sim::movement::FacingClass;
+        use crate::sim::world::Simulation;
+
+        /// The frames on which the Rhino fires its first three shots, with
+        /// Guard and a new Attack after each of the first two.
+        fn shots(fix: bool) -> Vec<u64> {
+            let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\nFixOriginalBugs={}\n\
+                 [VehicleTypes]\n0=HTNK\n[InfantryTypes]\n[AircraftTypes]\n\
+                 [BuildingTypes]\n0=GAPILE\n\
+                 [HTNK]\nStrength=400\nArmor=heavy\nSpeed=5\nPrimary=120mmE\nROT=100\nTurret=yes\n\
+                 [GAPILE]\nStrength=100000\nArmor=heavy\n\
+                 [120mmE]\nDamage=1\nROF=65\nRange=6\nBurst=2\nWarhead=AP\n\
+                 [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,0%,0%\n",
+                if fix { "yes" } else { "no" }
+            )))
+            .unwrap();
+            assert_eq!(rules.keeps_interrupted_burst(), fix);
+            let mut sim = Simulation::new();
+            let mut rhino = GameEntity::test_default(1, "HTNK", "Americans", 5, 5);
+            rhino.barrel_facing = Some(FacingClass::new(0, 100));
+            sim.substrate.entities.insert(rhino);
+            sim.substrate
+                .entities
+                .insert(GameEntity::test_default(2, "GAPILE", "Soviet", 5, 8));
+            *sim.interner = crate::sim::intern::test_interner();
+            for id in [1, 2] {
+                assert!(matches!(
+                    sim.reveal(id),
+                    crate::sim::world::RevealOutcome::Revealed { .. }
+                ));
+            }
+            let attack = Command::Attack {
+                attacker_id: 1,
+                target_id: 2,
+            };
+            assert!(sim.apply_command("Americans", &attack, Some(&rules)));
+            let mut fired = Vec::new();
+            for _ in 0..300 {
+                sim.advance_tick(&[], Some(&rules), None, None, 67);
+                if sim.fire_events.take_for_test().is_empty() {
+                    continue;
+                }
+                fired.push(sim.session.tick());
+                if fired.len() == 3 {
+                    break;
+                }
+                // G, then Attack, before the next frame.
+                let index = sim
+                    .substrate
+                    .entities
+                    .get(1)
+                    .unwrap()
+                    .seldom
+                    .weapon_burst
+                    .index();
+                let guard = Command::Guard {
+                    entity_id: 1,
+                    target: Some(TargetKind::Cell(5, 5)),
+                };
+                assert!(sim.apply_command("Americans", &guard, Some(&rules)));
+                assert_eq!(
+                    sim.substrate
+                        .entities
+                        .get(1)
+                        .unwrap()
+                        .seldom
+                        .weapon_burst
+                        .index(),
+                    if fix { index } else { 0 },
+                    "fix={fix}: Guard after a shot that left index {index}"
+                );
+                assert!(sim.apply_command("Americans", &attack, Some(&rules)));
+            }
+            assert_eq!(fired.len(), 3, "fix={fix}: {fired:?}");
+            fired
+        }
+
+        let original = shots(false);
+        for gap in original.windows(2).map(|pair| pair[1] - pair[0]) {
+            assert!(
+                (3..=5).contains(&gap),
+                "every shot a burst's first: {original:?}"
+            );
+        }
+        let fixed = shots(true);
+        let gaps: Vec<u64> = fixed.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        assert!(
+            (3..=5).contains(&gaps[0]),
+            "the burst's second shot: {fixed:?}"
+        );
+        assert!(gaps[1] >= 65, "the full ROF after the burst: {fixed:?}");
+    }
+
     #[test]
     fn target_burst_reset_matches_original_setter_and_callers() {
         let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(

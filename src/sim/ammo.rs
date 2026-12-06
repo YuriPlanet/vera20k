@@ -202,6 +202,13 @@ impl TechnoAmmo {
         self.pending_release = true;
     }
 
+    /// VERA (Fix Original Gameplay Bugs): Mission_Attack state 5's shot
+    /// charges its round as [`Self::begin_release`] does. Returns whether one
+    /// was already pending.
+    pub(crate) fn mark_release(&mut self) -> bool {
+        std::mem::replace(&mut self.pending_release, true)
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) const fn release_pending(&self) -> bool {
         self.pending_release

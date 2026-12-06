@@ -972,6 +972,19 @@ impl RuleSet {
         self.ares || self.fixes_original_bugs()
     }
 
+    /// Whether an aircraft's follow-up shot (`AircraftClass::Mission_Attack`
+    /// state 5, `0x004186B6`) charges its round as state 4's release does
+    /// (`0x0041840E`), so state 1's entry spends it: under
+    /// [`Self::fixes_original_bugs`] alone, as neither Ares nor NPatch fixes
+    /// it. Natively the shot is free (aircraft `DecreaseAmmo @ 0x0041B900`
+    /// is a bare RET), so an aircraft that does not strafe, whose state-4
+    /// check sees its target out of range and whose state-5 check one frame
+    /// later sees it in range, fires twice on `Ammo=1`, the "double shot".
+    #[inline]
+    pub fn charges_follow_up_aircraft_shot(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Test hook for chains whose fixture INI is a captured corpus: turn the
     /// per-game switch on after loading. `npatch_switch_tests` covers the
     /// data reading itself.

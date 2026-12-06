@@ -495,3 +495,53 @@ fn an_aircraft_strike_scatters_the_target_cell_away_from_the_aircraft() {
         MissionId::from_known(MissionType::Move)
     );
 }
+
+/// The double shot through the production dispatch: a Harrier-like Fighter
+/// with one round in state 5, its target in range, as when state 4 saw it out
+/// of range one frame earlier (`0x00418544`). State 5 fires (`0x004186B6`)
+/// and goes to state 1 (CurleyShuffle, as retail). Natively the shot charges
+/// nothing, so state 1's entry spends nothing and the Harrier keeps its round
+/// for a second shot. Under Fix Original Gameplay Bugs the shot charges its
+/// round and state 1's entry spends it (`0x00418031`).
+#[test]
+fn fix_original_bugs_charges_a_fighters_follow_up_shot() {
+    for fix in [false, true] {
+        let (mut sim, rules) = fixture(&serde_json::json!({
+            "burst": 1,
+            "fighter": true,
+            "ammo": 1,
+            "extra_ini": format!("[General]\nCurleyShuffle=yes\nFixOriginalBugs={}\n", if fix { "yes" } else { "no" }),
+        }));
+        assert_eq!(rules.charges_follow_up_aircraft_shot(), fix);
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .mission
+            .set_handler_state(5);
+        assert_eq!(
+            dispatch(&mut sim, &rules).len(),
+            1,
+            "fix={fix}: state 5 fires"
+        );
+        let entity = sim.substrate.entities.get(1).unwrap();
+        assert_eq!(crate::sim::aircraft::attack_state(entity), Some(1));
+        assert_eq!(entity.ammo().unwrap().current(), 1, "fix={fix}");
+        assert_eq!(entity.ammo().unwrap().release_pending(), fix);
+
+        let delay = entity.mission.dispatch_timer().delay();
+        sim.session.set_binary_frame_for_test(delay as u32);
+        assert!(dispatch(&mut sim, &rules).is_empty());
+        let entity = sim.substrate.entities.get(1).unwrap();
+        assert!(!entity.ammo().unwrap().release_pending());
+        // This map-less fixture finds no firing position, so the Harrier
+        // with its round also ends its search (state 10); Ammo tells the
+        // two apart.
+        assert_eq!(crate::sim::aircraft::attack_state(entity), Some(10));
+        assert_eq!(
+            entity.ammo().unwrap().current(),
+            if fix { 0 } else { 1 },
+            "fix={fix}"
+        );
+    }
+}
