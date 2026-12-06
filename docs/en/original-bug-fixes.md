@@ -91,7 +91,7 @@ The same values stand in YR's `rulesmd.ini` and RA2's `rules.ini`; both are corr
 
 | Section | Key | Retail | Fixed | Evidence |
 | --- | --- | --- | --- | --- |
-| `[FlakGuyAAGunE]` (elite Flak Trooper, anti-air) | `Damage` | 8 (rulesmd.ini 24744, rules.ini 17724) | 15 | Balance: with `Burst=2` an elite trooper does less anti-air damage than a veteran (table below). |
+| `[FlakGuyAAGunE]` (elite Flak Trooper, anti-air) | `Damage` | 8 (rulesmd.ini 24744, rules.ini 17724) | 16 | Balance: with `Burst=2` an elite trooper does less anti-air damage than a veteran (table below). Retail's 8 looks like 16 with its × 2 left out. |
 | `[FlakTrackAAGunE]` (elite Flak Track, anti-air) | `Range` | 8 (24713, 17693) | 10 | Balance: a rookie's `[FlakTrackAAGun]` reaches 10, so an elite Flak Track's anti-air range fell by 2 cells. |
 | `[FlakWeaponE]` (elite Flak Cannon) | `Range` | 10 (24702, 17682) | 12 | Consistency: the rookie `[FlakWeapon]` reaches 12. The Flak Cannon is a building, which seldom gains veterancy. |
 | `[SquidPunchE]` (elite Giant Squid) | `Projectile` | `InvisibleAll` (25275, 18121) | `InvisibleLow` | `[SquidPunch]` says why it was changed for the rookie: `Projectile=InvisibleLow ;gs ! Dude! This gives the squid an anti-air weapon! --> was InvisibleAll`. The elite copy was missed, so a veteran squid chased aircraft. |
@@ -100,9 +100,10 @@ The Flak changes are a small balance correction of clearly unreasonable retail d
 restored original value: an elite Flak Trooper's anti-air gun does less than a veteran's, and an
 elite Flak Track's reaches less far than a rookie's. The rule: an elite weapon's burst neither hits
 less hard nor reaches less far than the rookie's shot, raised modestly. The elite Flak Trooper's
-Damage goes to 15, so that it also does more than a veteran in play, with the delays below
-counted. Each keeps `Burst=2` and its other values; the elite Flak Track keeps Damage 20. No
-Westwood comment or patch note gives a reason: RA2 and YR carry the same numbers.
+Damage goes to 16: retail's 8 may be 16 with its × 2 left out (a guess: nothing says so), and at
+16 the elite trooper does somewhat more than a veteran in play, with the delays below counted.
+Each keeps `Burst=2` and its other values; the elite Flak Track keeps Damage 20. No Westwood
+comment or patch note gives a reason: RA2 and YR carry the same numbers.
 
 Nominal anti-air damage per frame before the target's armour, `Damage × Burst × firepower / (ROF
 × ROF multiplier)` with `VeteranCombat=1.1` and `VeteranROF=0.6`. The Flak Trooper's veterancy
@@ -110,15 +111,15 @@ brings `FIREPOWER` and `ROF`; the Flak Track's brings `FIREPOWER` and, only when
 
 | Unit | Rookie | Veteran | Elite, retail | Elite, fixed |
 | --- | --- | --- | --- | --- |
-| Flak Trooper (`FLAKT`) | 0.80, range 8 | 1.47, range 8 | 1.17, range 8 | 2.20, range 8 |
+| Flak Trooper (`FLAKT`) | 0.80, range 8 | 1.47, range 8 | 1.17, range 8 | 2.35, range 8 |
 | Flak Track (`HTK`) | 1.40, range 10 | 1.54, range 10 | 2.93, range 8 | 2.93, range 10 |
 
 The nominal figures leave out two delays the game adds: the 3 to 5 frames between a burst's two
 shots (`TechnoClass::GetROF @ 0x006FCFA0`'s mid-burst `RandomRanged(3, 5)`) and the 0 to 2
 random frames added to `ROF=` before the veterancy multiplier. They also leave out that the
-veterancy firepower bonus rounds down to whole damage (8.8 to 8, 16.5 to 16). With all three the
-Flak Trooper plays about 0.77, 1.43, 0.83 and 1.66 and the Flak Track 1.35, 1.46, 2.28 and
-2.28, so a fixed elite Flak Trooper fires about a seventh more anti-air damage than a veteran one.
+veterancy firepower bonus rounds down to whole damage (8.8 to 8, 17.6 to 17). With all three the
+Flak Trooper plays about 0.77, 1.43, 0.83 and 1.76 and the Flak Track 1.35, 1.46, 2.28 and
+2.28, so a fixed elite Flak Trooper fires nearly a quarter more anti-air damage than a veteran one.
 
 Other retail elite anti-air weapons also hit less hard per shot than their rookie forms. Their
 intent is unclear, and they stay as they are: in YR, the Gattling Tank's (`YTNK`) second and third
