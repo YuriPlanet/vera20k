@@ -1408,7 +1408,13 @@ pub(crate) fn reveal_area(
     //5673A0's native House rejection567570..5D0 skips its border too.
     //Keep the admitted local XYZ captured before any synchronous callback;
     //a logical other-viewer projection is not another admitted native call.
-    local_origin.filter(|_| (network && !viewers.is_empty()) || notification_viewer.is_some())
+    // VERA-only: a Wasm module seat's map takes its borders in every
+    // topology, as a represented map does online.
+    local_origin.filter(|_| {
+        (network && !viewers.is_empty())
+            || notification_viewer.is_some()
+            || viewers.iter().any(|&viewer| houses.is_module_seat(viewer))
+    })
 }
 
 /// Whether a reveal's MapCell4A9CA0 discovery notification reaches
@@ -1424,7 +1430,10 @@ pub(crate) fn reveal_notifies_viewer(
     if session.execution_topology().is_lockstep() {
         houses.get(&viewer).is_some_and(|house| house.is_human())
     } else {
-        notification_viewer == Some(viewer)
+        // VERA-only: a Wasm module seat's map notifies nothing, also when
+        // a caller admits it as the notification viewer (fire disclosure,
+        // a RevealToAll walk).
+        notification_viewer == Some(viewer) && !computer_seat_map(session, houses, viewer)
     }
 }
 
@@ -3014,10 +3023,10 @@ pub(super) fn tick_fog_regrowth(
     }
 }
 
-/// The logical clients, in House order: the represented human maps in a
-/// network game, else the current House and every human one; then each
-/// Wasm module seat (RFC 0001 6i, [`Houses::module_seats`]) not already
-/// among them. The object pass asks them for every sight event, so it
+/// The logical clients: the represented human maps in a network game, else
+/// the current House and every human one, in House order; then each Wasm
+/// module seat (RFC 0001 6i, [`Houses::module_seats`]) not already among
+/// them, in House order. The object pass asks them for every sight event, so it
 /// remembers them ([`vision::RevealViewers::begin`]); debug builds check
 /// each answer against a fresh read.
 ///

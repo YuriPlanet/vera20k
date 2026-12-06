@@ -411,10 +411,19 @@ seat budgets are separate work).
   nothing (`reveal_notifies_viewer`, the 120-frame edge pass's
   `computer_seat_map`): discovery and its Tags stay with the players' maps
   (`represented_player_maps`). Its planes are kept out of the object pass's
-  deferred writes, since decisions may read them. Residuals: map trigger actions
-  that reveal or shroud for the player (16, 17, 51, 101, the waypoint zone) and
-  the initial scenario sight walk reach only the players' maps. Tests: `ext_modules_drive_tests.rs`
-  (`a_seat_*`, `a_house_claimed_during_the_match_sees_at_once`).
+  deferred writes, since decisions may read them. A claim made inside the object
+  pass (an atomic `SetProperty` at a safe point) seats the house at the pass's end
+  (`settle_module_seats`), since the pass keeps its viewers. Offline, a seat's map
+  notifies nothing even where a caller admits it as the notification viewer (fire
+  disclosure, RevealToAll), and it takes its sight borders as a represented map does
+  online. A house claimed during a match with a clear map (Spy Satellite, Reveal
+  crate) takes the whole map. The scenario's first sight walk visits the seats.
+  Residuals: trigger and script actions that reveal, shroud or grow the shroud for
+  the player (trigger 16, 17, 31, 51, 101, the waypoint zone; script 35, 36), the
+  timed shroud regrowth and the talk-bubble reveal reach only the players' maps;
+  in a campaign under fog of war the regrowth does not treat a seat's own objects
+  as its player's. Tests: `ext_modules_drive_tests.rs` (`a_seat_*`,
+  `a_house_claimed_during_the_match_sees_at_once`).
 - Native AI gates (`Simulation::module_claims`, one emptiness check without
   claims):
   - `Production`: the chooser block of `HouseClass::Update`

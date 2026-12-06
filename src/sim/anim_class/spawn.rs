@@ -1299,7 +1299,14 @@ pub(super) fn reveal_drop_zone_from_anim(
     let config = sight_reveal_config(playfield_bounds, playfield_size_height, &*houses, rules);
     for owner in owners {
         let clients = fog_viewers(session, &*houses, &*reveal_viewers);
-        let viewers = reveal_viewers.direct(alliances.as_map(), owner, &config, interner, &clients);
+        // A Wasm module seat reveals on its own map alone: the players'
+        // maps took their own reveal.
+        let viewers: std::sync::Arc<[_]> =
+            if houses.is_module_seat(owner) && session.current_house() != Some(owner) {
+                std::sync::Arc::from([owner])
+            } else {
+                reveal_viewers.direct(alliances.as_map(), owner, &config, interner, &clients)
+            };
         for final_pass in [false, true] {
             let _ = reveal_area(
                 object_placement_scope_depth,

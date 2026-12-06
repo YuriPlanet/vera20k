@@ -2567,6 +2567,9 @@ impl Simulation {
         }
         self.fog.settle_plane_writes();
         self.reveal_viewers.end();
+        // A module that claimed a house during the pass seats it now, with
+        // its sight (`ext_modules::claims`).
+        self.settle_module_seats(rules);
         self.civilian_house_memo.end();
         finish_batched_path_searches(&mut self.path_batch);
         finish_batched_scans(&mut self.scan_batch);

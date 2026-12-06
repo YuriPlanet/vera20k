@@ -323,7 +323,9 @@ pub(crate) fn initialize_scenario_sight(
     triggers: &TriggerRuntime,
     mut context: UninitContext<'_>,
 ) {
-    let viewers = represented_player_maps(session, &*houses);
+    let mut viewers = represented_player_maps(session, &*houses);
+    // VERA-only: the Wasm module seats' maps take the same first walk.
+    add_module_seats(&mut viewers, &*houses);
     for viewer in viewers {
         walk_map_sight(
             playfield_bounds,
@@ -726,8 +728,9 @@ impl Simulation {
     /// holds: the same `Map4ADCD0` walk a whole-map transition runs
     /// ([`walk_map_sight`] on that map alone), so its own objects, allies'
     /// buildings under `AllyReveal=`, `RevealToAll=` buildings and hostile
-    /// gaps reach it. Sources the map already holds take no part. Its cell
-    /// changes notify nothing ([`reveal_notifies_viewer`]).
+    /// gaps reach it, and the whole map when the house's map is clear.
+    /// Sources the map already holds take no part. Its cell changes notify
+    /// nothing ([`reveal_notifies_viewer`]).
     ///
     /// [`reveal_notifies_viewer`]: crate::sim::world::reveal_notifies_viewer
     pub(crate) fn admit_module_seat_sight(&mut self, seat: InternedId, rules: &RuleSet) {
@@ -756,6 +759,16 @@ impl Simulation {
             Some(&[seat]),
             false,
         );
+        // A house whose map is clear (a Spy Satellite online, a Reveal
+        // crate) takes the whole map as its seat map, as `MapClass::Reveal`
+        // gave a player's.
+        if self
+            .houses
+            .get(&seat)
+            .is_some_and(|house| house.map_is_clear())
+        {
+            self.reveal_map_for_owner(seat, rules);
+        }
     }
 }
 

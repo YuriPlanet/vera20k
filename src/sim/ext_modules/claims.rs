@@ -299,7 +299,7 @@ fn write_claim(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
     interner: &StringInterner,
-    houses: &mut Houses,
+    houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     ext_modules: &mut crate::sim::ext_modules::ExtModules,
     binary_frame: u32,
@@ -312,7 +312,6 @@ fn write_claim(
     let claims = &mut ext_modules.claims;
     let had_production = claims.mask(index as usize) & DOMAIN_PRODUCTION != 0;
     let status = claims.write(index, source, bits);
-    sync_module_seats(houses, claims);
     if !had_production && claims.mask(index as usize) & DOMAIN_PRODUCTION != 0 {
         crate::sim::mcv_deploy::yield_base_hunts(
             occupancy,
@@ -345,7 +344,7 @@ pub(crate) fn claim_for_test(
 ) -> Status {
     let owner = interner.get(name).expect("house");
     let index = houses.index_of(owner).expect("house index") as u32;
-    write_claim(
+    let status = write_claim(
         occupancy,
         entities,
         interner,
@@ -358,7 +357,9 @@ pub(crate) fn claim_for_test(
         ModuleSource::Mod,
         bits,
         rules,
-    )
+    );
+    sync_module_seats(houses, &ext_modules.claims);
+    status
 }
 
 /// "Mod AI" seats (module docs): each house named in `houses` starts
@@ -406,18 +407,37 @@ pub fn seat_mod_ai_houses(
 
 /// Derive [`Houses::module_seats`] from `claims`: the houses with a claim,
 /// in registration order. Every claim writer and release calls it, and so
-/// does a load (`Simulation::restore_module_seats`), so the seats always
+/// does a load (`restore_ext_modules`), so the seats always
 /// follow the saved claims.
-pub(crate) fn sync_module_seats(houses: &mut Houses, claims: &DomainClaims) {
+pub(crate) fn sync_module_seats(houses: &mut Houses, claims: &DomainClaims) -> Vec<InternedId> {
     if claims.is_empty() && houses.module_seats().is_empty() {
-        return;
+        return Vec::new();
     }
     let seats: Vec<InternedId> = claims
         .seat_indices()
         .filter_map(|index| houses.order().get(index).copied())
         .collect();
-    if seats.as_slice() != houses.module_seats() {
-        houses.set_module_seats(seats);
+    if seats.as_slice() == houses.module_seats() {
+        return Vec::new();
+    }
+    let added = seats
+        .iter()
+        .copied()
+        .filter(|&seat| !houses.is_module_seat(seat))
+        .collect();
+    houses.set_module_seats(seats);
+    added
+}
+
+impl Simulation {
+    /// [`sync_module_seats`], then each new seat's map takes its sight
+    /// ([`Simulation::admit_module_seat_sight`]). The object pass, whose
+    /// sight walks keep its viewers, runs it at its end for a claim made
+    /// inside it (an atomic `SetProperty` at an event's safe point).
+    pub(crate) fn settle_module_seats(&mut self, rules: &RuleSet) {
+        for seat in sync_module_seats(&mut self.houses, &self.ext_modules.claims) {
+            self.admit_module_seat_sight(seat, rules);
+        }
     }
 }
 
@@ -448,12 +468,11 @@ impl Host<'_, '_> {
         let Ok(index) = u32::try_from(index) else {
             return Ok(Status::Gone);
         };
-        let was_seat = self.sim.houses.is_module_seat(owner);
         let status = write_claim(
             &self.sim.substrate.occupancy,
             &mut self.sim.substrate.entities,
             &self.sim.interner,
-            &mut self.sim.houses,
+            &self.sim.houses,
             self.sim.map.resolved_terrain.as_ref(),
             &mut self.sim.ext_modules,
             self.sim.session.binary_frame(),
@@ -463,8 +482,10 @@ impl Host<'_, '_> {
             value as u8,
             self.rules,
         );
-        if !was_seat && self.sim.houses.is_module_seat(owner) {
-            self.sim.admit_module_seat_sight(owner, self.rules);
+        // Inside the object pass its sight walks keep their viewers; the
+        // pass seats the house at its end (`settle_module_seats`).
+        if self.sim.reveal_viewers.pass_clients().is_none() {
+            self.sim.settle_module_seats(self.rules);
         }
         Ok(status)
     }

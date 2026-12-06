@@ -749,6 +749,14 @@ fn a_seat_sees_what_its_own_sight_shows() {
     assert_eq!(counts[3], 0, "the player's start is not");
     assert!(sim.fog.is_cell_revealed(owner, near.0, near.1));
     assert!(!sim.fog.is_cell_revealed(owner, far.0, far.1));
+    // Its map notifies nothing, even admitted as the notification viewer
+    // (fire disclosure and RevealToAll admit their own house offline).
+    assert!(!crate::sim::world::reveal_notifies_viewer(
+        &sim.session,
+        &sim.houses,
+        owner,
+        Some(owner)
+    ));
 }
 
 /// A house claimed during the match takes its map at once: in the same
@@ -803,25 +811,112 @@ fn a_house_claimed_during_the_match_sees_at_once() {
     );
 }
 
-/// The seat's map changes nothing else: a run whose seat keeps no map
-/// (its seats cleared after the claim) plays the same frames, every state
-/// hash owner but the fog equal, while the seat's map follows its sight.
-/// A save keeps the seat and its map, and the loaded match plays on as the
-/// live one.
+/// The seat's map changes nothing else: a run without the claim (no
+/// module runs, so the claim itself is not hashed, and its `SuperWeapons`
+/// domain decides nothing this early) plays the same frames, every state
+/// hash owner but the fog equal, through a fight in which the player's
+/// tanks attack the seat's nearest object, while the seat's map follows its sight.
+/// A save keeps the seat and its map, and the loaded match's fog plays on
+/// as the live one's.
 #[test]
 #[ignore = "slow; CI runs it"]
 fn a_seat_map_changes_only_the_fog_and_survives_a_save() {
+    use crate::sim::command::{Command, CommandEnvelope};
     let Some(mut seen) = scenario_with_computer() else {
         return;
     };
     let mut blind = scenario_with_computer().expect("second load");
-    let (seat, _) = seat_and_player(&seen);
-    for scene in [&mut seen, &mut blind] {
-        install(scene, ModuleSource::Map, &seat_module(seat, ""));
-        scene.tick();
+    let (seat, player) = seat_and_player(&seen);
+    let (owner, player_house) = {
+        let sim = seen.sim();
+        (sim.houses.order()[seat], sim.houses.order()[player])
+    };
+    let (seat_start, player_start) = (start_cell(&seen, seat), start_cell(&seen, player));
+    // Eight cells from the seat's start toward the player's.
+    let staging = {
+        let step = |from: u16, to: u16| {
+            let d = i32::from(to) - i32::from(from);
+            (i32::from(from) + 8 * d.signum()) as u16
+        };
+        (
+            step(seat_start.0, player_start.0),
+            step(seat_start.1, player_start.1),
+        )
+    };
+    let bits = vera20k_wasm_ext::DOMAIN_SUPER_WEAPONS as u8;
+    {
+        let crate::sim::runtime::SimRuntime {
+            simulation: sim,
+            resources,
+        } = &mut seen.runtime;
+        let name = sim.interner.resolve(owner).to_string();
+        let status = super::claims::claim_for_test(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &mut sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.ext_modules,
+            sim.session.binary_frame(),
+            &name,
+            bits,
+            &resources.rules,
+        );
+        assert_eq!(status, Status::Ok);
+        sim.admit_module_seat_sight(owner, &resources.rules);
     }
-    blind.runtime.simulation.houses.set_module_seats(Vec::new());
-    let owner = seen.sim().houses.order()[seat];
+    assert_eq!(seen.sim().houses.module_seats(), [owner]);
+    assert!(blind.sim().houses.module_seats().is_empty());
+    // The player's tanks, and their attack on the seat's nearest object.
+    let mut orders = Vec::new();
+    for scene in [&mut seen, &mut blind] {
+        let tanks: Vec<u64> = (0..4)
+            .map(|_| {
+                let cell = tank_near(scene, player, staging);
+                scene
+                    .sim()
+                    .entities()
+                    .iter_sorted()
+                    .find(|(_, e)| {
+                        e.owner() == player_house && (e.position.rx(), e.position.ry()) == cell
+                    })
+                    .map(|(id, _)| id)
+                    .expect("the tank")
+            })
+            .collect();
+        let sim = scene.sim();
+        let target = sim
+            .entities()
+            .iter_sorted()
+            .filter(|(_, e)| {
+                e.owner() == owner && e.lifecycle.object_alive() && !e.lifecycle.in_limbo()
+            })
+            .min_by_key(|(_, e)| {
+                let (dx, dy) = (
+                    i32::from(e.position.rx()) - i32::from(staging.0),
+                    i32::from(e.position.ry()) - i32::from(staging.1),
+                );
+                dx * dx + dy * dy
+            })
+            .map(|(id, _)| id)
+            .expect("a seat object");
+        orders.push(
+            tanks
+                .into_iter()
+                .map(|tank| {
+                    CommandEnvelope::new(
+                        player_house,
+                        sim.session.tick() + 1,
+                        Command::clicked_mission(
+                            tank,
+                            crate::sim::mission::MissionType::Attack,
+                            crate::sim::combat::TargetKind::Entity(target),
+                        ),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        );
+    }
     let revealed = |scene: &HeadlessScenario| {
         let fog = &scene.sim().fog;
         (0..fog.width())
@@ -839,7 +934,19 @@ fn a_seat_map_changes_only_the_fog_and_survives_a_save() {
             .filter(|(name, _)| *name != "fog_alliances")
             .collect()
     };
-    for frame in 1..=1800 {
+    let mut orders = orders.into_iter();
+    for scene in [&mut seen, &mut blind] {
+        scene
+            .runtime
+            .advance_frame(
+                &orders.next().expect("the orders"),
+                crate::headless_scenario::SIM_TICK_MS,
+                crate::sim::world::TickLane::Ordinary,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .expect("frame advances");
+    }
+    for frame in 2..=1800 {
         seen.tick();
         blind.tick();
         if frame % 60 == 0 {
@@ -850,7 +957,17 @@ fn a_seat_map_changes_only_the_fog_and_survives_a_save() {
         revealed(&seen) > first,
         "the seat's map grew with its sight"
     );
-    assert_eq!(revealed(&blind), first, "the blind run's map stood still");
+    assert_eq!(revealed(&blind), 0, "the reference run keeps no map for it");
+    let seat_losses = |scene: &HeadlessScenario| {
+        scene.sim().houses[&owner].stats().units_lost()
+            + scene.sim().houses[&owner].stats().buildings_lost()
+    };
+    let player_losses =
+        |scene: &HeadlessScenario| scene.sim().houses[&player_house].stats().units_lost();
+    assert!(
+        seat_losses(&seen) + player_losses(&seen) > 0,
+        "the fight took place"
+    );
 
     // The load restores the seat and its map. This harness resumes the
     // world without the battle's own run state (its random streams and
