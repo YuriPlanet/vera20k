@@ -739,6 +739,7 @@ pub(crate) use shroud_refresh::reveal_notifies_viewer;
 pub(crate) use shroud_refresh::reveal_sight_to_current_house;
 pub(crate) use shroud_refresh::reveal_talk_bubble_actor;
 pub(crate) use shroud_refresh::reveal_uncached_object_sight;
+pub(crate) use shroud_refresh::seat_map_walk;
 pub(crate) use shroud_refresh::sight_height_grid;
 pub(crate) use shroud_refresh::sight_reveal_config;
 pub(crate) use shroud_refresh::trigger_conceal_area;

@@ -73,6 +73,12 @@ impl GapGeneratorRuntime {
     pub(crate) fn supercharged(&self) -> bool {
         self.supercharged
     }
+
+    /// Drop `viewer`'s deposit, as in a world without its map.
+    #[cfg(test)]
+    pub(crate) fn forget_viewer_for_test(&mut self, viewer: InternedId) {
+        self.viewers.remove(&viewer);
+    }
 }
 
 impl crate::sim::game_entity::GameEntity {
