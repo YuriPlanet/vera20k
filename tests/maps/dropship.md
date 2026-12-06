@@ -1,0 +1,47 @@
+# Dropship loadout test map
+
+`tests/maps/dropship.map` is the Tiberian Sun dropship loadout scene. Its
+`[Basic]` keys open the loadout screen before the first frame, and two timed
+triggers bring a dropship with each loadout. See
+[the mapper's guide](../../docs/en/dropship-loadout.md) for the keys.
+
+The map is generated, never hand-edited:
+
+```powershell
+python -m tools.scale_map tests/maps/dropship.map --size 80 --starts 2 --dropship
+```
+
+Run it:
+
+```powershell
+python -m tools.run_test_map dropship --interactive
+```
+
+## Scene
+
+| Key or object | Value |
+| --- | --- |
+| `StartingDropships` | `2` (ten slots) |
+| `AllowableUnits` | `E1,E2,GGI,MTNK,HTNK,FV` |
+| `AllowableUnitMaximums` | `3,3,2`: GI and Conscript 3, Guardian GI 2, the rest unlimited (padded) |
+| `DropshipLoadout.Money` | `6000`, a budget separate from the house's money |
+| `VDROP` | `IsDropship=yes`, `Passengers=5`, Black Eagle art |
+| `TTDS` | `<Player @ A>`'s team: one `VDROP`, script move to waypoint 2 then unload |
+| `RDS1`, `RDS2` | elapsed 3 s and 40 s: action 7, reinforce `TTDS` |
+| `AMCV` | the human player's, six cells left of start 0 |
+
+Waypoint 2, the landing cell, is six cells right of start 0; the team's own
+waypoint is start 1.
+
+## Expected result
+
+1. The loadout screen opens before the battlefield, with a visible cursor and
+   the credits at 6000. Only the listed units the player's country owns show.
+2. A third GI is refused, the Guardian GI stops at two, and credits never go
+   below 0. Clicking a filled slot sells it back.
+3. Space, Enter or Continue starts the match. The house's own money is
+   unchanged (the budget is separate).
+4. After 3 seconds a dropship flies in with the first five picks, lands at
+   waypoint 2, unloads them all and leaves; after 40 seconds the second one
+   brings picks six to ten. Units bought up to their maximum ride too.
+5. With fewer than six picks, the second trigger brings nothing.

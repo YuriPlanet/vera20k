@@ -1259,6 +1259,53 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 rules,
                 (state.config.game_config()).map(|config| config.paths.settings_dir()),
             );
+            // Start_Scenario -> Dropship_Screen (0x004B6C30), before the first
+            // simulation frame. Lockstep selection needs a later synced route.
+            if !state.frontend.replays.playing() {
+                let opening = state.match_state.sim_runtime.runtime().and_then(|runtime| {
+                    let sim = &runtime.simulation;
+                    let session = sim.session();
+                    let house = session.current_house()?;
+                    let loadouts = session.dropship_loadouts();
+                    (loadouts.starting_dropships() > 0
+                        && !session.execution_topology().is_lockstep()
+                        && !loadouts.has_committed(house))
+                    .then_some(house)
+                });
+                if let Some(house) = opening {
+                    let screen = state.match_state.sim_runtime.runtime().map(|runtime| {
+                        crate::app::dropship_screen::DropshipScreen::new(
+                            runtime,
+                            house,
+                            &state.renderer,
+                            state.process_assets.manager(),
+                        )
+                    });
+                    state.match_state.match_presentation.dropship_screen = screen;
+                    let source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
+                    );
+                    crate::app::App::enter_in_game_menu_state(
+                        &mut state.platform,
+                        &state.config,
+                        &state.renderer,
+                        &mut state.shell_art,
+                        &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &mut state.match_state,
+                        source,
+                        &state.shell_rules,
+                        &state.process_assets,
+                        &state.strings,
+                        &mut state.audio,
+                        &state.persistence,
+                        &mut state.settings,
+                        crate::ui::pause_menu::InGameMenuState::DropshipLoadout,
+                    );
+                }
+            }
             if !initial_replay_effects.is_empty() {
                 crate::app::match_runtime::sim_tick_driver::apply_trigger_effects(
                     state,

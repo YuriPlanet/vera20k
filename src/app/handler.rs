@@ -2135,6 +2135,36 @@ impl App {
         }
         let menu = state.match_state.menus.in_game_menu();
         match screen {
+            ScreenPage::InGameShell(InGameMenuState::DropshipLoadout) => {
+                if fresh_press
+                    && matches!(code, KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter)
+                {
+                    crate::app::dropship_screen::commit(&mut state.match_state);
+                    let source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
+                    );
+                    Self::enter_in_game_menu_state(
+                        &mut state.platform,
+                        &state.config,
+                        &state.renderer,
+                        &mut state.shell_art,
+                        &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &mut state.match_state,
+                        source,
+                        &state.shell_rules,
+                        &state.process_assets,
+                        &state.strings,
+                        &mut state.audio,
+                        &state.persistence,
+                        &mut state.settings,
+                        InGameMenuState::Closed,
+                    );
+                }
+                return;
+            }
             ScreenPage::Wol => {
                 let key = WolCall::Key {
                     code: Some(code),

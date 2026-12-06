@@ -1081,7 +1081,7 @@ fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
             SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
         let team_type = sim.interner().get("TT").unwrap();
         let placement_members = sim
-            .create_reinforcement_members(team_type, &rules, &mut FrameEffects::default())
+            .create_reinforcement_members(team_type, &[], &rules, &mut FrameEffects::default())
             .expect("original Full constructor result");
         let created: Vec<_> = sim
             .entities()
@@ -1777,4 +1777,57 @@ fn chrono_reinforcement_places_a_zero_speed_jumpjet_unit() {
         Some(LocomotorKind::Jumpjet),
         "the Foot keeps its constructed Jumpjet under the Teleport piggyback"
     );
+}
+
+/// Tiberian Sun `Do_Reinforcements`' dropship branch through 65D8E0: a lone
+/// dropship class carries its House's next loadout, and an empty next
+/// loadout refuses the reinforcement.
+#[test]
+fn a_lone_dropship_team_carries_its_house_loadout_once() {
+    use crate::sim::dropship_loadout::LoadoutType;
+    let patch = IniFile::from_str(
+        "[AircraftTypes]\n90=TDROP\n[TDROP]\nImage=BEAG\nStrength=200\nSpeed=12\n\
+         Passengers=5\nIsDropship=yes\nOwner=Americans\n",
+    );
+    let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(&patch)
+    else {
+        return;
+    };
+    let rules = battle.rules;
+    let terrain_rules = TerrainRules::from_ini(&battle.processed_rules);
+    let input = serde_json::json!({"entries":[["TDROP",1]],"origin":[87,50],"script":"3,4"});
+    let mut sim = reinforcement_world(&rules, &terrain_rules, &input);
+    let house = sim.interner().get("Americans").unwrap();
+    sim.session.read_map_dropship_loadouts(
+        &crate::map::basic::parse_basic_section(&IniFile::from_str(
+            "[Basic]\nStartingDropships=1\nDropshipLoadout.Money=5000\n",
+        )),
+        &rules,
+    );
+    let picks = [
+        LoadoutType {
+            category: crate::rules::object_type::ObjectCategory::Infantry,
+            id: "E1".into(),
+        },
+        LoadoutType {
+            category: crate::rules::object_type::ObjectCategory::Vehicle,
+            id: "MTNK".into(),
+        },
+    ];
+    assert_eq!(sim.commit_dropship_loadout(house, &picks, &rules), 2);
+    let team_type = sim.interner().get("TT").unwrap();
+    let mut spawn = |sim: &mut Simulation| {
+        sim.spawn_team_reinforcements(team_type, -1, &rules, None, &mut FrameEffects::default())
+            .0
+    };
+    assert!(spawn(&mut sim));
+    let dropship = sim
+        .entities()
+        .values()
+        .find(|entity| sim.interner().resolve(entity.type_ref()) == "TDROP")
+        .expect("the dropship");
+    assert_eq!(dropship.passenger_role().passenger_count(), 2);
+    let teams = sim.team_script_vm().vm().teams.len();
+    assert!(!spawn(&mut sim), "the second dropship is empty");
+    assert_eq!(sim.team_script_vm().vm().teams.len(), teams);
 }

@@ -113,6 +113,23 @@ pub struct BasicSection {
     pub post_score: Option<String>,
     /// Scenario+0x144C movie (`ReadMovie` at `0x0068A0C0`), before MapSelect.
     pub pre_map_select: Option<String>,
+    /// Scenario+0x34D0 `StartingDropships`: ReadInt (`0x005276D0`) with the
+    /// current value as default at `0x0068A2AD..0x0068A2C8`; `Set_Defaults`
+    /// clears it. Start_Scenario opens the dropship loadout screen when it is
+    /// positive ([`crate::sim::dropship_loadout`]).
+    pub starting_dropships: Option<i32>,
+    /// Scenario+0x34D4 `AllowableUnits`: the TechnoType list reader
+    /// `0x004764F0` at `0x0068A352..0x0068A375` (0x200 buffer, `strtok(",")`,
+    /// `strcmpi` against each TechnoType's ID; unknown names drop out). Kept
+    /// as the raw tokens; the loadout owner resolves them against the rules.
+    pub allowable_units: Option<Vec<String>>,
+    /// Scenario+0x34F8 `AllowableUnitMaximums`: `ReadINI_IntVector`
+    /// (`0x00475D70`) at `0x0068A4AD..0x0068A4CD`.
+    pub allowable_unit_maximums: Option<Vec<i32>>,
+    /// VERA: `DropshipLoadout.Money`, named after Phobos PR 2270's key. A
+    /// value of 0 or more is a separate loadout budget; negative or absent
+    /// spends the house's own money. gamemd reads no such key.
+    pub dropship_loadout_money: Option<i32>,
 }
 
 impl BasicSection {
@@ -286,6 +303,16 @@ pub fn parse_basic_section(ini: &IniFile) -> BasicSection {
         pre_map_select: section
             .is_present("PreMapSelect")
             .then(|| section.read_string("PreMapSelect", "", 128)),
+        starting_dropships: section
+            .is_present("StartingDropships")
+            .then(|| section.read_int("StartingDropships", 0)),
+        allowable_units: section
+            .read_list("AllowableUnits", 0x200)
+            .map(|tokens| tokens.into_iter().map(str::to_string).collect()),
+        allowable_unit_maximums: section.read_int_list("AllowableUnitMaximums"),
+        dropship_loadout_money: section
+            .is_present("DropshipLoadout.Money")
+            .then(|| section.read_int("DropshipLoadout.Money", -1)),
     }
 }
 

@@ -66,6 +66,7 @@ pub(crate) mod diagnostics;
 /// Which screen the game opens on: the Display list's own translation between
 /// VERA's profile value and the window system's monitors.
 pub(crate) use vera20k_app_leaf::app::display_target;
+pub(crate) mod dropship_screen;
 pub(crate) use vera20k_app_leaf::app::external_launch;
 mod frame;
 pub mod frontend;

@@ -1,0 +1,211 @@
+use super::*;
+use crate::map::basic::parse_basic_section;
+use crate::rules::ini_parser::IniFile;
+use crate::sim::house_state::HouseState;
+use crate::sim::world::Simulation;
+use crate::util::save_codec;
+
+const RULES: &str = "[Countries]\n0=Americans\n1=Russians\n\
+    [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+    [InfantryTypes]\n0=E1\n1=CIV1\n\
+    [VehicleTypes]\n0=MTNK\n1=HTNK\n2=TNK2\n\
+    [E1]\nCost=200\nTechLevel=1\nOwner=Americans\n\
+    [CIV1]\nCost=100\nTechLevel=1\nOwner=Americans\nCategory=Civilian\n\
+    [MTNK]\nCost=700\nTechLevel=2\nOwner=Americans\n\
+    [HTNK]\nCost=1000\nTechLevel=2\nOwner=Russians\n\
+    [TNK2]\nCost=500\nTechLevel=1\nOwner=Americans\nRequiredHouses=Russians\n";
+
+fn rules() -> RuleSet {
+    RuleSet::from_ini(&IniFile::from_str(RULES)).unwrap()
+}
+
+fn ty(category: ObjectCategory, id: &str) -> LoadoutType {
+    LoadoutType {
+        category,
+        id: id.to_string(),
+    }
+}
+
+fn e1() -> LoadoutType {
+    ty(ObjectCategory::Infantry, "E1")
+}
+
+fn mtnk() -> LoadoutType {
+    ty(ObjectCategory::Vehicle, "MTNK")
+}
+
+/// A world with one American House holding `credits`, and the map's keys.
+fn world(basic: &str, credits: i32) -> (Simulation, RuleSet, InternedId) {
+    let rules = rules();
+    let mut sim = Simulation::with_seed(7);
+    let house = sim.interner.intern("Americans");
+    sim.houses
+        .register(HouseState::new(house, 0, Some(house), true, credits, 10));
+    let basic = parse_basic_section(&IniFile::from_str(&format!("[Basic]\n{basic}")));
+    sim.session.read_map_dropship_loadouts(&basic, &rules);
+    (sim, rules, house)
+}
+
+#[test]
+fn keys_clamp_drop_unknown_names_and_pad_every_missing_maximum() {
+    let (sim, _, _) = world(
+        "StartingDropships=7\nAllowableUnits=E1,NOPE,MTNK,HTNK,CIV1\nAllowableUnitMaximums=2\n",
+        0,
+    );
+    let keys = sim.session.dropship_loadouts();
+    assert_eq!(keys.starting_dropships(), 3);
+    // gamemd's loop would stop after two -1s and leave CIV1 without one.
+    assert_eq!(keys.maximums, [2, -1, -1, -1]);
+    assert_eq!(keys.counts, [0; 4]);
+    assert_eq!(pad_maximums(&[5, 0, 3], 2), [5, 0, 3]);
+}
+
+#[test]
+fn candidates_follow_owner_required_houses_tech_level_civilian_and_zero_maximums() {
+    let (sim, rules, house) = world("StartingDropships=1\n", 0);
+    assert_eq!(sim.dropship_candidates(&rules, house), [e1(), mtnk()]);
+    let (sim, rules, house) = world(
+        "StartingDropships=1\nAllowableUnits=CIV1,MTNK,HTNK\nAllowableUnitMaximums=0,1\n",
+        0,
+    );
+    assert_eq!(sim.dropship_candidates(&rules, house), [mtnk()]);
+}
+
+#[test]
+fn units_bought_up_to_their_maximum_all_ride() {
+    let (mut sim, rules, house) = world(
+        "StartingDropships=1\nAllowableUnits=E1\nAllowableUnitMaximums=2\nDropshipLoadout.Money=6000\n",
+        0,
+    );
+    let keys = sim.session.dropship_loadouts().clone();
+    let mut draft = sim.dropship_draft(house);
+    assert!(draft.add(&keys, &rules, &e1()));
+    assert!(draft.add(&keys, &rules, &e1()));
+    assert!(
+        !draft.add(&keys, &rules, &e1()),
+        "third E1 is over its maximum"
+    );
+    // gamemd's accept counted both again and dropped them; both ride here.
+    assert_eq!(sim.commit_dropship_loadout(house, draft.picks(), &rules), 2);
+    assert_eq!(
+        sim.session_dropship_take_next(house),
+        DropshipDelivery::Cargo(vec![e1(), e1()])
+    );
+}
+
+#[test]
+fn money_never_goes_below_zero_and_remove_refunds() {
+    let (sim, rules, house) = world("StartingDropships=1\nDropshipLoadout.Money=1000\n", 0);
+    let keys = sim.session.dropship_loadouts().clone();
+    let mut draft = sim.dropship_draft(house);
+    assert!(draft.add(&keys, &rules, &mtnk()));
+    assert!(!draft.add(&keys, &rules, &mtnk()), "300 left");
+    assert_eq!(draft.money(), 300);
+    assert!(draft.remove(&keys, &rules, 0));
+    assert_eq!(draft.money(), 1000);
+    assert!(!draft.remove(&keys, &rules, 0));
+    // No money at all: nothing is bought and nothing fails.
+    let (sim, rules, house) = world("StartingDropships=1\n", 0);
+    let mut draft = sim.dropship_draft(house);
+    assert!(!draft.add(&keys, &rules, &e1()));
+    assert_eq!(draft.money(), 0);
+}
+
+#[test]
+fn commit_spends_the_house_money_once() {
+    let (mut sim, rules, house) = world("StartingDropships=1\n", 1000);
+    let picks = [e1(), e1(), mtnk()];
+    assert_eq!(
+        sim.commit_dropship_loadout(house, &picks, &rules),
+        2,
+        "MTNK unaffordable"
+    );
+    assert_eq!(credit_income::available_money(&sim.houses, house), 600);
+    assert_eq!(sim.commit_dropship_loadout(house, &picks, &rules), 0);
+    assert_eq!(credit_income::available_money(&sim.houses, house), 600);
+}
+
+#[test]
+fn delivery_takes_each_dropship_once_and_skips_an_empty_one() {
+    let (mut sim, rules, house) = world("StartingDropships=3\nDropshipLoadout.Money=99999\n", 0);
+    let mut picks = vec![e1(); 6];
+    picks.push(mtnk());
+    assert_eq!(sim.commit_dropship_loadout(house, &picks, &rules), 7);
+    let other = sim.interner.intern("Russians");
+    assert_eq!(
+        sim.session_dropship_take_next(other),
+        DropshipDelivery::Empty
+    );
+    assert_eq!(
+        sim.session_dropship_take_next(house),
+        DropshipDelivery::Cargo(vec![e1(); 5])
+    );
+    assert_eq!(
+        sim.session_dropship_take_next(house),
+        DropshipDelivery::Cargo(vec![e1(), mtnk()])
+    );
+    // The third dropship is empty: refused, and it stays the next one.
+    assert_eq!(
+        sim.session_dropship_take_next(house),
+        DropshipDelivery::Empty
+    );
+    assert_eq!(
+        sim.session_dropship_take_next(house),
+        DropshipDelivery::Empty
+    );
+}
+
+#[test]
+fn a_fourth_dropship_is_an_ordinary_team_and_off_maps_never_deliver() {
+    let (mut sim, rules, house) = world("StartingDropships=3\nDropshipLoadout.Money=99999\n", 0);
+    assert_eq!(
+        sim.commit_dropship_loadout(house, &vec![e1(); 15], &rules),
+        15
+    );
+    for _ in 0..3 {
+        assert!(matches!(
+            sim.session_dropship_take_next(house),
+            DropshipDelivery::Cargo(_)
+        ));
+    }
+    assert_eq!(
+        sim.session_dropship_take_next(house),
+        DropshipDelivery::Ordinary
+    );
+    let (mut sim, _, house) = world("", 0);
+    assert_eq!(
+        sim.session_dropship_take_next(house),
+        DropshipDelivery::Ordinary
+    );
+}
+
+#[test]
+fn a_save_in_the_middle_of_a_loadout_keeps_it_and_the_hash_sees_it() {
+    let (mut sim, rules, house) = world("StartingDropships=2\nDropshipLoadout.Money=5000\n", 0);
+    let before = sim.state_hash();
+    assert_eq!(
+        sim.commit_dropship_loadout(house, &vec![mtnk(); 6], &rules),
+        6
+    );
+    assert_ne!(sim.state_hash(), before);
+    assert!(matches!(
+        sim.session_dropship_take_next(house),
+        DropshipDelivery::Cargo(_)
+    ));
+    let session: crate::sim::scenario_session::ScenarioSession =
+        save_codec::deserialize(&save_codec::serialize(&*sim.session).unwrap()).unwrap();
+    let mut loaded = session.dropship_loadouts().clone();
+    assert_eq!(&loaded, sim.session.dropship_loadouts());
+    assert_eq!(
+        loaded.take_next(house),
+        DropshipDelivery::Cargo(vec![mtnk()])
+    );
+    // Tiberian Sun tests CurrentDropship < 3, not StartingDropships.
+    assert_eq!(loaded.take_next(house), DropshipDelivery::Empty);
+}
+
+impl Simulation {
+    fn session_dropship_take_next(&mut self, house: InternedId) -> DropshipDelivery {
+        self.session.dropship_loadouts_mut().take_next(house)
+    }
+}
