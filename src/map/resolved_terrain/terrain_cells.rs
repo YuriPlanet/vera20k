@@ -7,7 +7,9 @@
 //! already holds. [`TerrainCells::begin_shadow`] gives that recalc a private copy
 //! of its one cell: reads and writes of that index use the copy, and
 //! [`TerrainCells::end_shadow`] writes it back only if it differs, so an
-//! unchanged recalc marks nothing for the copy to take.
+//! unchanged recalc marks nothing for the copy to take. Until then the stored
+//! cell is the cell as the recalc found it ([`TerrainCells::before_recalc`]),
+//! and only the fields a recalc writes can differ ([`recalc_fields_eq`]).
 
 use std::ops::{Index, IndexMut};
 
@@ -89,13 +91,31 @@ impl TerrainCells {
         self.shadow = self.cells.get(index).cloned().map(|cell| (index, cell));
     }
 
+    /// The shadowed cell `index` as the recalc found it, which the stored
+    /// cell stays until [`Self::end_shadow`]; none out of range.
+    pub(super) fn before_recalc(&self, index: usize) -> Option<&ResolvedTerrainCell> {
+        debug_assert!(
+            matches!(&self.shadow, Some((shadowed, _)) if *shadowed == index)
+                || index >= self.cells.len(),
+            "cell {index} read as before a recalc outside its shadow"
+        );
+        self.cells.get(index)
+    }
+
     /// Write the recalc's copy back if it changed; an unchanged cell marks
     /// no chunk for the presentation copy to take.
     pub(super) fn end_shadow(&mut self) {
-        if let Some((index, cell)) = self.shadow.take()
-            && self.cells[index] != cell
-        {
-            self.cells[index] = cell;
+        if let Some((index, cell)) = self.shadow.take() {
+            let stored = &self.cells[index];
+            let unchanged = recalc_fields_eq(&cell, stored);
+            debug_assert_eq!(
+                unchanged,
+                cell == *stored,
+                "a recalc wrote a field recalc_fields_eq does not compare"
+            );
+            if !unchanged {
+                self.cells[index] = cell;
+            }
         }
     }
 
@@ -105,6 +125,91 @@ impl TerrainCells {
         self.cells.sync_into(&mut mirror.cells);
         mirror.shadow = None;
     }
+}
+
+/// Whether `a` and `b` agree on every field a shadowed recalc writes: the
+/// cell recalc (`cell_recalc`) and the overlay projection (`mutation`). The
+/// rest keep the stored value through the shadow, so for a shadow and its
+/// stored cell this is their equality with fewer compares. A field either
+/// comes to write must move to the compared list.
+fn recalc_fields_eq(a: &ResolvedTerrainCell, b: &ResolvedTerrainCell) -> bool {
+    let ResolvedTerrainCell {
+        // Never written by a recalc.
+        rx: _,
+        ry: _,
+        source_tile_index: _,
+        source_sub_tile: _,
+        legacy_ice_byte: _,
+        filled_clear: _,
+        render_offset_x: _,
+        render_offset_y: _,
+        variant: _,
+        terrain_object_blocks: _,
+        terrain_object_occupation: _,
+        bridge_facts: _,
+        radar_left: _,
+        radar_right: _,
+        has_damaged_data: _,
+        // Compared.
+        final_tile_index,
+        final_sub_tile,
+        is_wood_bridge_repair_tile,
+        level,
+        tileset_index,
+        land_type,
+        slope_type,
+        template_height,
+        height_in_pixels,
+        speed_costs,
+        accepts_smudge,
+        allows_tiberium,
+        has_ramp,
+        canonical_ramp,
+        ground_walk_blocked,
+        overlay_blocks,
+        overlay_zone_type,
+        outside_playfield,
+        zone_type,
+        base_ground_walk_blocked,
+        base_build_blocked,
+        base_land_type,
+        base_speed_costs,
+        has_bridge_deck,
+        bridge_walkable,
+        bridge_transition,
+        bridge_deck_level,
+        bridge_layer,
+        tube_index,
+    } = a;
+    *final_tile_index == b.final_tile_index
+        && *final_sub_tile == b.final_sub_tile
+        && *is_wood_bridge_repair_tile == b.is_wood_bridge_repair_tile
+        && *level == b.level
+        && *tileset_index == b.tileset_index
+        && *land_type == b.land_type
+        && *slope_type == b.slope_type
+        && *template_height == b.template_height
+        && *height_in_pixels == b.height_in_pixels
+        && *accepts_smudge == b.accepts_smudge
+        && *allows_tiberium == b.allows_tiberium
+        && *has_ramp == b.has_ramp
+        && *canonical_ramp == b.canonical_ramp
+        && *ground_walk_blocked == b.ground_walk_blocked
+        && *overlay_blocks == b.overlay_blocks
+        && *overlay_zone_type == b.overlay_zone_type
+        && *outside_playfield == b.outside_playfield
+        && *zone_type == b.zone_type
+        && *base_ground_walk_blocked == b.base_ground_walk_blocked
+        && *base_build_blocked == b.base_build_blocked
+        && *base_land_type == b.base_land_type
+        && *has_bridge_deck == b.has_bridge_deck
+        && *bridge_walkable == b.bridge_walkable
+        && *bridge_transition == b.bridge_transition
+        && *bridge_deck_level == b.bridge_deck_level
+        && *bridge_layer == b.bridge_layer
+        && *tube_index == b.tube_index
+        && *speed_costs == b.speed_costs
+        && *base_speed_costs == b.base_speed_costs
 }
 
 /// Equal cells.
@@ -164,6 +269,53 @@ mod tests {
         copy[2].level = 9;
         live.sync_into(&mut copy);
         assert_eq!(copy[2].level, 9, "the unchanged chunk was not copied");
+    }
+
+    /// A change to any field a recalc writes is a change to the cell.
+    #[test]
+    fn the_recalc_fields_compare_each_field_a_recalc_writes() {
+        use super::super::{BridgeLayer, RampDirection};
+        use crate::map::tube_facts::TubeId;
+        use crate::rules::terrain_rules::SpeedCostProfile;
+        let cell = super::super::test_flat_cell(3, 4);
+        let writes: [fn(&mut ResolvedTerrainCell); 29] = [
+            |c| c.final_tile_index = 7,
+            |c| c.final_sub_tile = 7,
+            |c| c.is_wood_bridge_repair_tile = true,
+            |c| c.level = 7,
+            |c| c.tileset_index = None,
+            |c| c.land_type = 7,
+            |c| c.slope_type = 7,
+            |c| c.template_height = 7,
+            |c| c.height_in_pixels = 7,
+            |c| c.speed_costs = SpeedCostProfile::ZERO,
+            |c| c.accepts_smudge = true,
+            |c| c.allows_tiberium = true,
+            |c| c.has_ramp = true,
+            |c| c.canonical_ramp = Some(RampDirection::West),
+            |c| c.ground_walk_blocked = true,
+            |c| c.overlay_blocks = true,
+            |c| c.overlay_zone_type = Some(0),
+            |c| c.outside_playfield = true,
+            |c| c.zone_type = 7,
+            |c| c.base_ground_walk_blocked = true,
+            |c| c.base_build_blocked = true,
+            |c| c.base_land_type = 7,
+            |c| c.base_speed_costs = SpeedCostProfile::ZERO,
+            |c| c.has_bridge_deck = true,
+            |c| c.bridge_walkable = true,
+            |c| c.bridge_transition = true,
+            |c| c.bridge_deck_level = 7,
+            |c| c.bridge_layer = Some(BridgeLayer::for_overlay(0x18, 0)),
+            |c| c.tube_index = Some(TubeId(0)),
+        ];
+        assert!(recalc_fields_eq(&cell, &cell.clone()));
+        for (field, write) in writes.into_iter().enumerate() {
+            let mut written = cell.clone();
+            write(&mut written);
+            assert_ne!(written, cell, "write {field} changes the cell");
+            assert!(!recalc_fields_eq(&written, &cell), "write {field}");
+        }
     }
 
     #[test]
