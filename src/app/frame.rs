@@ -1514,7 +1514,7 @@ impl App {
                 &state.renderer.gpu,
                 &state.renderer.batch_renderer,
                 &state.renderer.shell_surface_presenter,
-                state.renderer.depth_target.view(),
+                state.renderer.depth_target.surface_view(),
                 &state.renderer.performance_overlay,
                 &state.renderer.bit_font,
                 Some(splash),

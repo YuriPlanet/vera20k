@@ -1699,7 +1699,7 @@ pub(crate) fn draw_software_cursor(
     let Some(texture) = cursor.and_then(|draw| software_cursor_texture(presentation, draw)) else {
         return;
     };
-    let mut pass = begin_main_load_pass(encoder, view, renderer.depth_target.view());
+    let mut pass = begin_main_load_pass(encoder, view, renderer.depth_target.surface_view());
     pass.set_scissor_rect(
         0,
         0,

@@ -148,7 +148,7 @@ pub(super) fn encode_native_loading_frame(
     encode_native_loading_plan(
         &renderer.gpu,
         &renderer.shell_surface_presenter,
-        renderer.depth_target.view(),
+        renderer.depth_target.surface_view(),
         &renderer.batch_renderer,
         &renderer.bit_font,
         atlas,

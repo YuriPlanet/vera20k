@@ -262,6 +262,17 @@ impl App {
         renderer: &mut RendererState,
         profile: &RetailOptionsProfile,
     ) {
+        // The whole-map spectator composes the match in one target at its own
+        // 1080p size (`telemetry_map_view`); a zoom pass would compose it
+        // again against the window and hand the window passes frame-pixel
+        // rects. The stream never starts over one (`refresh`), and the paths
+        // that re-sync the pass mid-match (the pause menu, a resize) keep it
+        // off while the spectator holds the frame.
+        #[cfg(feature = "telemetry-dashboard")]
+        if renderer.spectator_view_size.is_some() {
+            renderer.upscale_pass = None;
+            return;
+        }
         let (width, height) = (renderer.gpu.config().width, renderer.gpu.config().height);
         let geometry = Self::match_zoom_geometry(platform, &renderer.gpu, profile);
         if geometry.is_whole_window(width, height) {

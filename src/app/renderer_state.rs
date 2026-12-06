@@ -76,14 +76,23 @@ pub(crate) struct RendererState {
     pub(crate) spectator_view_size: Option<(u32, u32)>,
 }
 
-/// The depth target the frame's draws test against: the window's, or while
+/// The depth target the frame's draws test against: the composition's, or while
 /// a zoomed match frame draws, the zoom pass's own.
+///
+/// The composition is the window's except for the telemetry spectator's
+/// whole-map picture, which draws at the map's own resolution; the window keeps
+/// its own target for the passes that draw at window pixels (the shells, the
+/// loading screens, the window UI), which then cannot share the composition's.
 pub(crate) struct DepthTarget {
-    /// The window-sized target. Recreated on window resize
+    /// The frame-sized target. Recreated on window resize
     /// ([`RendererState::resize_surface`]) and when a match draws at another
     /// resolution than the window's ([`RendererState::ensure_depth_target`]).
     window: wgpu::TextureView,
     window_size: (u32, u32),
+    /// The window's own target, for passes over a window-sized color target.
+    /// Only a resize touches it, so it stays the window's while a spectator
+    /// frame draws larger.
+    surface: wgpu::TextureView,
     /// The zoom pass's target, while a zoomed match frame draws.
     zoomed: Option<wgpu::TextureView>,
 }
@@ -92,6 +101,14 @@ impl DepthTarget {
     /// The target draws test against now.
     pub(crate) fn view(&self) -> &wgpu::TextureView {
         self.zoomed.as_ref().unwrap_or(&self.window)
+    }
+
+    /// The window-sized target, for a pass whose color attachment is the window
+    /// (or another window-sized target): the shells, the loading screens, the
+    /// window UI. The whole-map spectator draws its composition larger than the
+    /// window, so those passes cannot use [`Self::view`].
+    pub(crate) fn surface_view(&self) -> &wgpu::TextureView {
+        &self.surface
     }
 
     /// Draw against the zoom pass's `depth` until [`Self::end_zoomed_frame`]:
@@ -330,8 +347,9 @@ impl RendererState {
             pass_log: Default::default(),
             instance_pool: crate::render::batch::InstanceBufferPool::new(),
             depth_target: DepthTarget {
-                window: depth_view,
+                window: depth_view.clone(),
                 window_size,
+                surface: depth_view,
                 zoomed: None,
             },
             shell_surface_presenter,
@@ -361,6 +379,7 @@ impl RendererState {
         self.gpu.resize(width, height);
         self.depth_target.window = self.gpu.create_depth_texture();
         self.depth_target.window_size = (width.max(1), height.max(1));
+        self.depth_target.surface = self.gpu.create_depth_texture();
         self.shell_surface_presenter.resize(&self.gpu);
     }
 
@@ -432,6 +451,30 @@ impl RendererState {
 
     pub(crate) fn render_height(&self, screen: &GameScreen) -> u32 {
         self.render_size(screen).1
+    }
+
+    /// The pixels the shells and the window UI draw at: the window's own, or
+    /// the zoom pass's frame while it shows the match in the window
+    /// (`render_dimensions`). A whole-map spectator frame is larger than the
+    /// window and carries no window chrome — the shells, the loading screens
+    /// and the window UI draw into window-sized targets — so
+    /// `spectator_view_size` never applies to them.
+    pub(crate) fn window_chrome_size(&self, screen: &GameScreen) -> (u32, u32) {
+        render_dimensions(
+            screen,
+            (self.gpu.config().width, self.gpu.config().height),
+            self.upscale_pass
+                .as_ref()
+                .map(|up| (up.src_width(), up.src_height())),
+        )
+    }
+
+    pub(crate) fn window_chrome_width(&self, screen: &GameScreen) -> u32 {
+        self.window_chrome_size(screen).0
+    }
+
+    pub(crate) fn window_chrome_height(&self, screen: &GameScreen) -> u32 {
+        self.window_chrome_size(screen).1
     }
 
     /// The zoom pass a match frame goes through: the battlefield and the
