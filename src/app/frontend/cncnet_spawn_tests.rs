@@ -293,3 +293,108 @@ fn a_resume_names_the_agreed_timing_of_every_player() {
     let short = text.replacen("[Relay]\n", "[Relay]\nResumePings=12\nResumeCursor=2\n", 1);
     assert!(relay(&short).is_err());
 }
+
+/// docs/en/spawn.md "Online rooms": a new launch reads its launcher's
+/// session events after the launcher's own reading ended.
+#[test]
+fn a_launch_reads_the_session_events_after_the_launchers_cursor() {
+    let text = network_spawn(2, 1, &relay_section(1, 0b11));
+    let relay = |text: &str| {
+        let SpawnGame::Network(network) = SpawnRequest::parse(text)?.game else {
+            panic!("network spawn")
+        };
+        let SpawnTransport::Relay(relay) = network.transport else {
+            panic!("relay transport")
+        };
+        Ok::<_, anyhow::Error>(relay)
+    };
+    assert_eq!(relay(&text).unwrap().cursor, 0);
+    let read_on = text.replacen("[Relay]\n", "[Relay]\nCursor=4096\n", 1);
+    assert_eq!(relay(&read_on).unwrap().cursor, 4096);
+    for bad in [
+        "Cursor=-1\n",
+        "Cursor=x\n",
+        // A returning process reads from its own cursor.
+        "Cursor=5\nResumePings=12,30\nResumeCursor=2\n",
+    ] {
+        let text = text.replacen("[Relay]\n", &format!("[Relay]\n{bad}"), 1);
+        assert!(relay(&text).is_err(), "{bad}");
+    }
+}
+
+/// docs/en/spawn.md "Online rooms": `[Relay] Room` names the room's options
+/// beside the launch file, and the launch plays the room's rules that
+/// spawn.ini has no keys for, under the room's map name.
+#[test]
+fn a_room_file_puts_the_rooms_rules_in_the_launch() {
+    use crate::map::source::test_support::TestDirectory;
+    let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+        "tests/fixtures/lobby/official_ruleset.json",
+    ))
+    .unwrap();
+    let example: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/map_observation.command-bar.example.json",
+    ))
+    .unwrap();
+    let mut launch = example["launch"].clone();
+    launch["selected_map_file"] = "Room Map.map".into();
+    launch["options"]["host_rules"] = serde_json::json!({"terrain_deformation": true});
+    launch["options"]["no_harvester_auto_attack"] = true.into();
+    launch["options"]["bans"] =
+        serde_json::json!({"yuri": true, "france": false, "spy": false, "stolen_tech": true});
+    let room = serde_json::json!({
+        "official_ruleset": fixture["pin"],
+        "revision": 3,
+        "options": {"launch": launch},
+    });
+    let directory = TestDirectory::new("spawn-room");
+    directory.write("room.json", room.to_string().as_bytes());
+    directory.write("spawnmap.ini", b"[Basic]\nName=Test\n");
+    let text = network_spawn(2, 1, &relay_section(1, 0b11)).replacen(
+        "[Relay]\n",
+        "[Relay]\nRoom=room.json\n",
+        1,
+    );
+    directory.write("spawn.ini", text.as_bytes());
+    let request = SpawnRequest::read(&directory.path().join("spawn.ini")).unwrap();
+    request.check_room_read().unwrap();
+    let SpawnGame::Network(network) = request.game else {
+        panic!("network spawn")
+    };
+    assert!(network.plays_room());
+    let options = &network.session.options;
+    assert!(options.host_rules.terrain_deformation);
+    assert!(options.no_harvester_auto_attack);
+    assert!(options.bans.yuri && options.bans.stolen_tech);
+    // The launch's own map file, under the room's name.
+    assert!(
+        network
+            .session
+            .selected_map_file
+            .as_deref()
+            .is_some_and(|file| file.ends_with("spawnmap.ini"))
+    );
+    let SpawnTransport::Relay(relay) = network.transport else {
+        panic!("relay transport")
+    };
+    let room = relay.room.expect("the room was read");
+    assert_eq!(room.map_name(), Some("Room Map.map"));
+    assert_eq!(room.official_ruleset.version, "test-yr-1");
+
+    // Its text alone cannot play the room.
+    assert!(
+        SpawnRequest::parse(&text)
+            .unwrap()
+            .check_room_read()
+            .is_err()
+    );
+    // Only a file beside the launch file, and one that is there.
+    for bad in ["../room.json", "rooms/room.json", "missing.json"] {
+        let text = text.replacen("Room=room.json", &format!("Room={bad}"), 1);
+        directory.write("bad-spawn.ini", text.as_bytes());
+        assert!(
+            SpawnRequest::read(&directory.path().join("bad-spawn.ini")).is_err(),
+            "{bad}"
+        );
+    }
+}
