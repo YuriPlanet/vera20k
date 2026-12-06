@@ -23,7 +23,7 @@ fn main() {
     // Generate the expected lengths and hashes; the files travel separately.
     println!("cargo::rerun-if-changed=util/sha256.rs");
     println!("cargo::rerun-if-changed=ice_build.rs");
-    let files = ice_build::identities(std::path::Path::new("../Terrain"));
+    let files = ice_build::identities(std::path::Path::new("../data/Terrain"));
     let out =
         std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo output directory"));
     std::fs::write(out.join("ice_file_identities.rs"), format!("{files:?}"))

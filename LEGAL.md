@@ -165,7 +165,7 @@ This product includes software developed by the Kratos Authors.
 
 ## Game files
 
-The [bundled ice archive](Terrain/vera_ice.mix) uses the Yuri's Revenge tile size and snow palette.
+The [bundled ice archive](data/Terrain/vera_ice.mix) uses the Yuri's Revenge tile size and snow palette.
 VERA20K's code and art licenses grant no rights to reuse that artwork separately.
 EA has not endorsed and does not support this product.
 

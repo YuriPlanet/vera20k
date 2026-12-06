@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Dieser Artikel beschreibt die API und das Verhalten, die derzeit von `gui/` (Crate `vera20k-gui`) bereitgestellt werden. Siehe `docs/en/gui-library-api.md` für den Designentwurf (v6); in diesem Artikel werden die implementierten Teile und tatsächlichen Unterschiede aufgeführt. Die nicht implementierten Teile des Entwurfs sind in §9 aufgeführt.
+Dieser Artikel beschreibt die API und das Verhalten, die derzeit von `crates/gui/` (Crate `vera20k-gui`) bereitgestellt werden. Siehe `docs/en/gui-library-api.md` für den Designentwurf (v6); in diesem Artikel werden die implementierten Teile und tatsächlichen Unterschiede aufgeführt. Die nicht implementierten Teile des Entwurfs sind in §9 aufgeführt.
 
 Die Bibliothek ist nur für den Knotenbaum, das Eingaberouting, den Dialogstapel und den Steuerungsstatus verantwortlich. **Das Zeichnen erfolgt vollständig durch den Host**: Der Host liest den Baum (Eigenschaften, `list_view`, `combo_drop_down`, `caret_visible` usw.) und zeichnet ihn mit seinem eigenen Renderer. Gui hat keine `Renderer`, `Theme`, Ressourcen oder wörtlichen Maße.
 
@@ -29,7 +29,7 @@ Das Steuerungsverhalten wird von der Shell-Owner-Draw-Steuerung von gamemd über
 
 Das Layoutwissen des Yuri's Revenge-Frontends befindet sich nicht in der Bibliothek, sondern im `src/ui/shell/` der Engine: `geom` (800×600-Benchmark `SHELL_BASE_W/H`, `RETAIL_SCALE`, `shell_scale`, nur 800×600 und 640×480 behalten das ursprüngliche Layout bei `shell_scale_for_window` (`AllowModeToggle`), `fit_window`, DLU→Pixel, rechtes Feld mit SDBTNANM-Schaltflächenspalte), `checkbox` (`CheckboxFace`: `cue_i`/`cce_i*.pcx` Erscheinen des Kontrollkästchens mit `0x4E5` Zwei-Zustands-Regel), `descriptor` (Dialogressourcen-ID `DialogResourceId` und Verankerungsregeln), `layout` (Layoutprozess und Statuszeilen), `paging`, `static_reveal`, `warning_monitor`.
 
-Die Bibliothekstests verwenden nur Dinge in `gui/`. Testen nativer Ausführungsergebnisse mit `tools/storage_oracle/` (Dialog-Reflow, statische Timer und native Steuerelemente für Schaltflächenrahmen, Listenschiebereglerhöhen und Schieberegler) in der Gruppe `src/ui/shell/native_fixtures.rs` (`tests_ui`) der Engine.
+Die Bibliothekstests verwenden nur Dinge in `crates/gui/`. Testen nativer Ausführungsergebnisse mit `tools/storage_oracle/` (Dialog-Reflow, statische Timer und native Steuerelemente für Schaltflächenrahmen, Listenschiebereglerhöhen und Schieberegler) in der Gruppe `src/ui/shell/native_fixtures.rs` (`tests_ui`) der Engine.
 
 ## 2. Bäume und Knoten
 
