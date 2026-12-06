@@ -31,6 +31,13 @@ impl ThemeMusicOutput for MusicPlayer {
     }
 }
 
+/// Whether the score should sound. It follows the speaker, and stops while a
+/// dashboard plays this mix: a broadcast keeps the match's effects and EVA, and
+/// retail's soundtrack is the one part a streamer cannot carry.
+fn score_output_active(speaker_audible: bool, browser_listening: bool) -> bool {
+    speaker_audible && !browser_listening
+}
+
 /// Native order: a completed fade's Stop, PlayFile, then the new fade's
 /// SetTarget, which acts on the stream just started.
 fn apply_theme_action_to_output(
@@ -425,9 +432,26 @@ impl AppAudioRuntime {
     /// the pause state and the device queues.
     pub(crate) fn service_audio_outputs(&mut self, wall_ms: u64, paused: bool) {
         self.service_master_groups(wall_ms);
+        // Every pass re-answers both score edges, so the activation edge and a
+        // dashboard's subscription share this owner.
+        self.apply_score_output_gate();
         if let Some(sfx) = self.sfx_player.as_mut() {
             sfx.set_paused(paused, wall_ms);
             sfx.service_device_outputs(wall_ms);
+        }
+    }
+
+    /// Apply the score's gate: the soundtrack follows the speaker, and stops
+    /// while a dashboard plays this mix. Retail's soundtrack is the one part of
+    /// the mix a broadcast cannot keep, so the stream carries the match's
+    /// effects and EVA alone. Called on the activation edge and every pass.
+    pub(crate) fn apply_score_output_gate(&mut self) {
+        let audible = score_output_active(
+            crate::audio::tap_output::speaker_audible(),
+            crate::audio::tap_output::browser_listening(),
+        );
+        if let Some(music) = self.music_player.as_mut() {
+            music.set_focus_output_active(audible);
         }
     }
 
@@ -1129,5 +1153,17 @@ mod tests {
             ]
         );
         assert_eq!(format!("{:?}", theme), before);
+    }
+
+    /// The dashboard's stream carries the match, never retail's soundtrack:
+    /// a local speaker keeps the score, a listening dashboard takes it away.
+    #[test]
+    fn the_score_follows_the_speaker_and_never_rides_a_dashboard_stream() {
+        assert!(score_output_active(true, false));
+        assert!(!score_output_active(true, true));
+        assert!(!score_output_active(false, true));
+        // A deactivated window with nothing streaming: retail's primary output
+        // is gone, so the score is too.
+        assert!(!score_output_active(false, false));
     }
 }

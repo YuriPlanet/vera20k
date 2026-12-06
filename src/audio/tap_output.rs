@@ -80,6 +80,18 @@ pub fn set_local_audio_forced(forced: bool) {
     set_gate_bit(GATE_LOCAL_FORCED, forced);
 }
 
+/// Whether a dashboard is playing this mix right now. The score stays off
+/// while it is: the stream carries the match, not retail's soundtrack.
+pub fn browser_listening() -> bool {
+    GATE.load(Ordering::Relaxed) & GATE_BROWSER_LISTENING != 0
+}
+
+/// Whether the speaker is sounding: the window owns the foreground, or the
+/// player forced local audio, and no dashboard already carries the mix.
+pub fn speaker_audible() -> bool {
+    gate_gain(GATE.load(Ordering::Relaxed)) > 0.0
+}
+
 /// Speaker gain for a gate word. `1.0` only when the window owns the
 /// foreground — or the player asked for local audio regardless — and the
 /// browser is not already carrying the mix.
