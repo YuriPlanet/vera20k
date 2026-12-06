@@ -1302,7 +1302,7 @@ pub(super) fn reveal_drop_zone_from_anim(
         // A Wasm module seat reveals on its own map alone: the players'
         // maps took their own reveal.
         let viewers: std::sync::Arc<[_]> =
-            if houses.is_module_seat(owner) && session.current_house() != Some(owner) {
+            if crate::sim::world::computer_seat_map(session, &*houses, owner) {
                 std::sync::Arc::from([owner])
             } else {
                 reveal_viewers.direct(alliances.as_map(), owner, &config, interner, &clients)

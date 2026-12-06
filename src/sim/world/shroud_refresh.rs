@@ -184,6 +184,7 @@ mod object_sight;
 #[path = "sight_cadence_tests.rs"]
 mod sight_cadence_tests;
 pub(crate) use house_sight::admit_alliance_sight;
+pub(crate) use house_sight::admit_module_seat_sight;
 pub(crate) use house_sight::close_alliance_walks;
 pub(crate) use house_sight::initialize_scenario_sight;
 pub(crate) use house_sight::open_alliance_walks;
@@ -3078,10 +3079,18 @@ fn read_fog_viewers(
 }
 
 /// Whether `viewer`'s map is a Wasm module seat's (VERA-only,
-/// [`fog_viewers`]), none of whose cell changes notify. The current
-/// House's map is the player's, whoever controls it.
-fn computer_seat_map(session: &ScenarioSession, houses: &Houses, viewer: InternedId) -> bool {
-    session.current_house() != Some(viewer) && houses.is_module_seat(viewer)
+/// [`fog_viewers`]), none of whose cell changes notify. A represented
+/// player's map ([`each_represented_player_map`]) is the player's, whoever
+/// controls the House. Online the represented maps are the human Houses,
+/// the same on every peer, so every peer gives the same answer; the local
+/// House decides it only offline.
+pub(crate) fn computer_seat_map(
+    session: &ScenarioSession,
+    houses: &Houses,
+    viewer: InternedId,
+) -> bool {
+    houses.is_module_seat(viewer)
+        && !each_represented_player_map(session, houses).any(|map| map == viewer)
 }
 
 /// Append each module seat ([`Houses::module_seats`]) `viewers` does not

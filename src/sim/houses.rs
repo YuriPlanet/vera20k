@@ -164,10 +164,28 @@ impl Houses {
         self.module_seats.contains(&name)
     }
 
-    /// Replace the module seats; `ext_modules::claims::sync_module_seats`
-    /// derives them from the claims.
-    pub(crate) fn set_module_seats(&mut self, seats: Vec<InternedId>) {
+    /// The Houses at registration indices `indices` (ascending) become the
+    /// module seats, in place of any other ([`Self::module_seats`] field
+    /// docs; `ext_modules::claims::sync_module_seats` passes the claimed
+    /// ones). Returns those that were not seats before, in House order.
+    pub(crate) fn seat_module_houses(
+        &mut self,
+        indices: impl IntoIterator<Item = usize>,
+    ) -> Vec<InternedId> {
+        let seats: Vec<InternedId> = indices
+            .into_iter()
+            .filter_map(|index| self.order.get(index).copied())
+            .collect();
+        if seats == self.module_seats {
+            return Vec::new();
+        }
+        let added = seats
+            .iter()
+            .copied()
+            .filter(|seat| !self.module_seats.contains(seat))
+            .collect();
         self.module_seats = seats;
+        added
     }
 
     /// The native House id: the House's index in registration order.

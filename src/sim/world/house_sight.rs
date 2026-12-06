@@ -723,22 +723,9 @@ pub(super) fn walk_map_sight(
 }
 
 impl Simulation {
-    /// A House that just became a Wasm module seat (RFC 0001 6i,
-    /// `ext_modules::claims`) takes on its new map what a player's map
-    /// holds: the same `Map4ADCD0` walk a whole-map transition runs
-    /// ([`walk_map_sight`] on that map alone), so its own objects, allies'
-    /// buildings under `AllyReveal=`, `RevealToAll=` buildings and hostile
-    /// gaps reach it, and the whole map when the house's map is clear.
-    /// Sources the map already holds take no part. Its cell changes notify
-    /// nothing ([`reveal_notifies_viewer`]).
-    ///
-    /// [`reveal_notifies_viewer`]: crate::sim::world::reveal_notifies_viewer
+    /// [`admit_module_seat_sight`] on the world's owners.
     pub(crate) fn admit_module_seat_sight(&mut self, seat: InternedId, rules: &RuleSet) {
-        if self.fog.width() == 0 || self.fog.height() == 0 {
-            // No map yet: the objects placed later reveal as they unlimbo.
-            return;
-        }
-        walk_map_sight(
+        admit_module_seat_sight(
             self.playfield_bounds(),
             self.playfield_size_height(),
             self.object_placement_scope_depth(),
@@ -751,24 +738,96 @@ impl Simulation {
             &self.reveal_viewers,
             &self.map.path_grid,
             &self.map.resolved_terrain,
+            &mut self.map.native_allocated_cell_cursor,
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
-            UninitContext::new(rules),
-            false,
-            Some(&[seat]),
-            false,
+            seat,
+            rules,
+        )
+    }
+}
+
+/// A House that just became a Wasm module seat (RFC 0001 6i,
+/// `ext_modules::claims`) takes on its new map what a player's map holds:
+/// the same `Map4ADCD0` walk a whole-map transition runs ([`walk_map_sight`]
+/// on that map alone), so its own objects, allies' buildings under
+/// `AllyReveal=`, `RevealToAll=` buildings and hostile gaps reach it, and the
+/// whole map when the house's map is clear. Sources the map already holds
+/// take no part. Its cell changes notify nothing ([`reveal_notifies_viewer`]).
+///
+/// [`reveal_notifies_viewer`]: crate::sim::world::reveal_notifies_viewer
+pub(crate) fn admit_module_seat_sight(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    houses: &mut Houses,
+    reveal_viewers: &RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    native_allocated_cell_cursor_slot: &mut Option<
+        crate::map::resolved_terrain::NativeAllocatedCellCursor,
+    >,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    seat: InternedId,
+    rules: &RuleSet,
+) {
+    if fog.width() == 0 || fog.height() == 0 {
+        // No map yet: the objects placed later reveal as they unlimbo.
+        return;
+    }
+    walk_map_sight(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        session,
+        fog,
+        alliances,
+        houses,
+        reveal_viewers,
+        path_grid_slot,
+        resolved_terrain,
+        dirty_cells,
+        power_states,
+        triggers,
+        UninitContext::new(rules),
+        false,
+        Some(&[seat]),
+        false,
+    );
+    // A house whose map is clear (a Spy Satellite online, a Reveal crate)
+    // takes the whole map as its seat map, as `MapClass::Reveal` gave a
+    // player's.
+    if houses.get(&seat).is_some_and(|house| house.map_is_clear()) {
+        reveal_map_for_owner(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            session,
+            fog,
+            alliances,
+            houses,
+            reveal_viewers,
+            path_grid_slot,
+            resolved_terrain,
+            native_allocated_cell_cursor_slot,
+            dirty_cells,
+            power_states,
+            triggers,
+            seat,
+            rules,
         );
-        // A house whose map is clear (a Spy Satellite online, a Reveal
-        // crate) takes the whole map as its seat map, as `MapClass::Reveal`
-        // gave a player's.
-        if self
-            .houses
-            .get(&seat)
-            .is_some_and(|house| house.map_is_clear())
-        {
-            self.reveal_map_for_owner(seat, rules);
-        }
     }
 }
 

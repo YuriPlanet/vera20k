@@ -1002,7 +1002,7 @@ pub fn change_visible_map_area(
             // map alone, which no player's client shares.
             let seat = match &clients {
                 super::HumanPlayerClients::Own(house)
-                    if houses.is_module_seat(*house) && session.current_house() != Some(*house) =>
+                    if super::computer_seat_map(session, houses, *house) =>
                 {
                     Some(*house)
                 }

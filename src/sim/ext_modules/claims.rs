@@ -408,36 +408,87 @@ pub fn seat_mod_ai_houses(
 /// Derive [`Houses::module_seats`] from `claims`: the houses with a claim,
 /// in registration order. Every claim writer and release calls it, and so
 /// does a load (`restore_ext_modules`), so the seats always
-/// follow the saved claims.
+/// follow the saved claims. Returns the houses that became seats.
 pub(crate) fn sync_module_seats(houses: &mut Houses, claims: &DomainClaims) -> Vec<InternedId> {
     if claims.is_empty() && houses.module_seats().is_empty() {
         return Vec::new();
     }
-    let seats: Vec<InternedId> = claims
-        .seat_indices()
-        .filter_map(|index| houses.order().get(index).copied())
-        .collect();
-    if seats.as_slice() == houses.module_seats() {
-        return Vec::new();
-    }
-    let added = seats
-        .iter()
-        .copied()
-        .filter(|&seat| !houses.is_module_seat(seat))
-        .collect();
-    houses.set_module_seats(seats);
-    added
+    houses.seat_module_houses(claims.seat_indices())
 }
 
 impl Simulation {
-    /// [`sync_module_seats`], then each new seat's map takes its sight
-    /// ([`Simulation::admit_module_seat_sight`]). The object pass, whose
-    /// sight walks keep its viewers, runs it at its end for a claim made
-    /// inside it (an atomic `SetProperty` at an event's safe point).
+    /// [`settle_module_seats`] on the world's owners.
     pub(crate) fn settle_module_seats(&mut self, rules: &RuleSet) {
-        for seat in sync_module_seats(&mut self.houses, &self.ext_modules.claims) {
-            self.admit_module_seat_sight(seat, rules);
-        }
+        settle_module_seats(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.houses,
+            &self.reveal_viewers,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &mut self.map.native_allocated_cell_cursor,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            &self.ext_modules.claims,
+            rules,
+        )
+    }
+}
+
+/// [`sync_module_seats`], then each new seat's map takes its sight
+/// (`world::admit_module_seat_sight`). The object pass, whose sight walks
+/// keep its viewers, runs it at its end for a claim made inside it (an
+/// atomic `SetProperty` at an event's safe point).
+pub(crate) fn settle_module_seats(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    fog: &mut crate::sim::vision::FogState,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    houses: &mut Houses,
+    reveal_viewers: &crate::sim::vision::RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    native_allocated_cell_cursor_slot: &mut Option<
+        crate::map::resolved_terrain::NativeAllocatedCellCursor,
+    >,
+    dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
+    power_states: &mut crate::sim::power_system::PowerStates,
+    triggers: &crate::sim::trigger_runtime::TriggerRuntime,
+    claims: &DomainClaims,
+    rules: &RuleSet,
+) {
+    for seat in sync_module_seats(houses, claims) {
+        crate::sim::world::admit_module_seat_sight(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            session,
+            fog,
+            alliances,
+            houses,
+            reveal_viewers,
+            path_grid_slot,
+            resolved_terrain,
+            native_allocated_cell_cursor_slot,
+            dirty_cells,
+            power_states,
+            triggers,
+            seat,
+            rules,
+        );
     }
 }
 
