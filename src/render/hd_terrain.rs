@@ -81,10 +81,9 @@ pub(crate) fn dump_rgba<'a>(
             continue;
         }
         let name = format!("{:016x}", tile_hash(width, height, rgba));
-        if pack
-            .as_ref()
-            .is_some_and(|pack| pack.join(format!("{name}.png")).exists())
-        {
+        if pack.as_ref().is_some_and(|pack| {
+            super::hd_loader::resolve(&pack.join(format!("{name}.png"))).is_some()
+        }) {
             continue;
         }
         let path = dump.join(format!("{name}.{extension}"));
