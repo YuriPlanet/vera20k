@@ -367,6 +367,17 @@ pub(crate) struct TerrainPicture {
 }
 
 impl TerrainPicture {
+    /// Drop cached terrain textures and atlas bind groups when leaving or
+    /// replacing a match, while keeping the compiled depth-shift pipeline.
+    pub(crate) fn clear(&mut self) {
+        self.drawn = None;
+        self.drawn_draws = DrawnDraws::default();
+        self.kept = None;
+        self.valid = false;
+        self.ground = None;
+        self.frames_since_keep = 0;
+    }
+
     /// How this frame gets its layer. The WebGL fallback and a target that
     /// cannot be copied always draw it.
     pub(super) fn step(

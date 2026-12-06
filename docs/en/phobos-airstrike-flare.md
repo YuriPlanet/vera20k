@@ -1,3 +1,13 @@
+---
+layout: default
+title: "Optional Phobos airstrike flare"
+lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
 # Optional Phobos airstrike flare
 
 This Phobos feature is in every build, the release build too, and plays in a
