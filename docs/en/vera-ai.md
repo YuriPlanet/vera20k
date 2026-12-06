@@ -121,6 +121,22 @@ was ahead in 24. On six more maps (GoldSt, Kaliforn, PowdrKeg, Transylv,
 Tsunami and IsleLand) the extra war factories took it from 5 wins against 3 to
 12 against 3. Three war factories at most did better than four.
 
+### Harvesters from its war factory
+
+Once one of the original game's AI's harvesters finds no ore, the computer
+chooses no more harvesters for its war factories for the rest of the match,
+and its harvesters that stop on guard no longer go back to the ore by
+themselves. A harvester leaving the war factory, often its first, marks that
+with ore in reach: it looks for ore at once, while the factory still holds its
+orders, and the search counts as a miss. From then on the computer seldom
+replaces a harvester it loses, and each refinery it builds brings only the
+harvester that comes with it.
+
+A VERA AI computer ignores a miss by a harvester that is still leaving its
+war factory. Once out, the harvester looks again, so a computer with no ore in
+reach still stops building harvesters. Original AI keeps the original game's
+behavior.
+
 ## Brutal VERA AI's commander
 
 At Brutal, a VERA AI computer is played by VERA's own commander in place of
@@ -404,8 +420,9 @@ All eight undecided games against the previous VERA AI were played as Yuri.
 - The consumers: team creation (`ai_team_creation.rs`), base plans
   (`base_plan_generation.rs`), extra war factories (`vera_extra_factory` in
   `ai_base_building.rs`), superweapon defense (`superweapon/fire.rs`),
-  disguise detection (`combat/greatest_threat.rs`) and infantry auto-deploy
-  (`techno_ai/mission_handlers.rs`).
+  disguise detection (`combat/greatest_threat.rs`), infantry auto-deploy
+  (`techno_ai/mission_handlers.rs`) and the war factory harvester's no-ore
+  miss (`vera_ai_ignores_factory_miss` in `miner/miner_system.rs`).
 - `PersonalRules::original_ai` and `vera_ai::mod_scenario_root`: the Original AI
   box and the default for a mod's own rules (`AssetManager::mod_supplies`), both
   composed into the scenario's rules root.

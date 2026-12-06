@@ -31,6 +31,10 @@ mod pad_nudge_tests;
 mod no_ore_park_tests;
 
 #[cfg(all(test, tests_sim_h_o))]
+#[path = "factory_miss_tests.rs"]
+mod factory_miss_tests;
+
+#[cfg(all(test, tests_sim_h_o))]
 #[path = "refinery_reach_tests.rs"]
 mod refinery_reach_tests;
 
