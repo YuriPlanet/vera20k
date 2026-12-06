@@ -1575,6 +1575,10 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     outgoing.tile_atlas = None;
     outgoing.overlay_atlas = None;
     outgoing.bridge_atlas = None;
+    // Release any bind groups the kept terrain layer holds on those outgoing
+    // atlases and their HD twins so GPU memory actually frees before the new
+    // match allocates its own.
+    state.renderer.terrain_picture.clear();
     state.loading.begin(
         &mut state.match_state.startup,
         &mut state.process_assets,
