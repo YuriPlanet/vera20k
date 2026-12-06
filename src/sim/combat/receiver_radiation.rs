@@ -259,8 +259,11 @@ fn apply_radiation_site_damage(
             stable_id,
         )?;
         let impact = ProjectileCoord::new(coord.x, coord.y, coord.z);
-        let receipt = apply_area_damage_with_target(
+        let mut run = ReceiverRun::default().with_effects(effects);
+        let mut pings = Vec::new();
+        let (death, crit_active, area_result) = apply_area_damage_in_run(
             world,
+            &mut run,
             rules,
             overlay_registry,
             impact,
@@ -269,8 +272,16 @@ fn apply_radiation_site_damage(
             true,
             (attacker, source_house, warhead_id),
             Some(stable_id),
-            effects,
+            &mut pings,
         );
+        let navigation = run.finish();
+        let absorbed =
+            world.absorb_noncombat_damage_effects(rules, death, pings, navigation, effects);
+        let receipt = AreaDamageApply {
+            bridge_state_changed: absorbed.bridge_state_changed,
+            crit_active,
+            area_result,
+        };
         if effective.site_warhead_detonate_full {
             // `BulletExt::Detonate` reaches the same
             // `BulletClass_Logics_DamageAnimSelected` (`0x469C46`)

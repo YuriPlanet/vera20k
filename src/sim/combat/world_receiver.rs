@@ -483,38 +483,9 @@ pub(crate) fn apply_area_damage(
     origin: (u64, Option<InternedId>, InternedId),
     effects: &mut FrameEffects<'_>,
 ) -> AreaDamageApply {
-    apply_area_damage_with_target(
-        world,
-        rules,
-        overlay_registry,
-        impact,
-        damage,
-        warhead,
-        affects_tiberium,
-        origin,
-        None,
-        effects,
-    )
-}
-
-/// [`apply_area_damage`] carrying Phobos `WarheadTypeExt::DamageAreaWithTarget`'s
-/// intended target. Native stores it for the warhead's no-`CellSpread` pass,
-/// and `RadSiteWarhead.Detonate` without `.Full` passes the irradiated object.
-pub(crate) fn apply_area_damage_with_target(
-    world: &mut Simulation,
-    rules: &RuleSet,
-    overlay_registry: Option<&OverlayTypeRegistry>,
-    impact: ProjectileCoord,
-    damage: i32,
-    warhead: &WarheadType,
-    affects_tiberium: bool,
-    origin: (u64, Option<InternedId>, InternedId),
-    area_target: Option<u64>,
-    effects: &mut FrameEffects<'_>,
-) -> AreaDamageApply {
     let mut run = ReceiverRun::default().with_effects(effects);
     let mut pings = Vec::new();
-    let (death, crit_active, area_result) = apply_area_damage_in_run_with_target(
+    let (death, crit_active, area_result) = apply_area_damage_in_run(
         world,
         &mut run,
         rules,
@@ -524,7 +495,7 @@ pub(crate) fn apply_area_damage_with_target(
         warhead,
         affects_tiberium,
         origin,
-        area_target,
+        None,
         &mut pings,
     );
     let navigation = run.finish();
@@ -553,39 +524,11 @@ pub(crate) struct AreaDamageApply {
 /// C4 at `0x0071BABF`, a dying carrier's bomb at `0x0070267F`): the receivers
 /// commit in `run`, then area rocking and bridge damage. Their effects go
 /// back to the receiver that set the area off, their pings onto `pings` in
-/// order.
-pub(crate) fn apply_area_damage_in_run(
-    world: &mut Simulation,
-    run: &mut ReceiverRun,
-    rules: &RuleSet,
-    overlay_registry: Option<&OverlayTypeRegistry>,
-    impact: ProjectileCoord,
-    damage: i32,
-    warhead: &WarheadType,
-    affects_tiberium: bool,
-    origin: (u64, Option<InternedId>, InternedId),
-    pings: &mut Vec<UnderAttackEvent>,
-) -> (DeathEffects, bool, AreaDamageResult) {
-    apply_area_damage_in_run_with_target(
-        world,
-        run,
-        rules,
-        overlay_registry,
-        impact,
-        damage,
-        warhead,
-        affects_tiberium,
-        origin,
-        None,
-        pings,
-    )
-}
-
-/// [`apply_area_damage_in_run`] with Phobos `WarheadTypeExt::DamageAreaWithTarget`'s
+/// order. `area_target` is Phobos `WarheadTypeExt::DamageAreaWithTarget`'s
 /// `DamageAreaTarget` (`WarheadType/Body.cpp:137..146`): the target the
 /// per-target pass of a warhead without `CellSpread` visits. Stock never
 /// reads it.
-pub(crate) fn apply_area_damage_in_run_with_target(
+pub(crate) fn apply_area_damage_in_run(
     world: &mut Simulation,
     run: &mut ReceiverRun,
     rules: &RuleSet,
@@ -1237,6 +1180,7 @@ pub(crate) fn commit_terrain(
             c4_warhead,
             true,
             (RAD_NO_ATTACKER, None, c4_id),
+            None,
             pings,
         );
         effects.append(nested);
@@ -3383,6 +3327,7 @@ fn continue_area_damage(
                 c4,
                 true,
                 (RAD_NO_ATTACKER, context.source_house, reference),
+                None,
                 pings,
             );
             death.append(nested);
