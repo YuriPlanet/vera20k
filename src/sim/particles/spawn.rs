@@ -323,29 +323,43 @@ impl Simulation {
     /// Selfheal6FA75A has an additional Object GetHeight5F5F40 arm after a
     /// non-Greater health comparison. Read retained raw Object XYZ (not the
     /// building's foundation-center coordinate), then the live terrain surface.
+    /// Returns whether the shared health/height tail applied.
     pub(crate) fn retire_damage_smoke_after_self_heal(
         interner: &StringInterner,
         substrate: &mut ObjectSubstrate,
         resolved_terrain: &Option<ResolvedTerrainGrid>,
         stable_id: u64,
         rules: &RuleSet,
-    ) {
-        let retire = substrate.entities.get(stable_id).is_some_and(|entity| {
+    ) -> bool {
+        let tail =
+            Self::self_heal_tail_applies(interner, substrate, resolved_terrain, stable_id, rules);
+        if tail {
+            substrate.retire_attached_damage_smoke(stable_id);
+        }
+        tail
+    }
+
+    /// The `wasDamaged && (Health% > ConditionYellow || GetHeight() < -10)`
+    /// tail shared by the smoke retirement and Phobos' building animation
+    /// refresh. Health is sampled after the heal; callers gate it on the
+    /// pre-heal damage state.
+    pub(crate) fn self_heal_tail_applies(
+        interner: &StringInterner,
+        substrate: &ObjectSubstrate,
+        resolved_terrain: &Option<ResolvedTerrainGrid>,
+        stable_id: u64,
+        rules: &RuleSet,
+    ) -> bool {
+        substrate.entities.get(stable_id).is_some_and(|entity| {
             let Some(object) = interner.object_type(entity.type_ref(), rules) else {
                 return false;
             };
-            if entity
+            entity
                 .health
                 .compare_ratio(object.strength, rules.general.condition_yellow)
                 == crate::util::native_x87::MaskedX87Ordering::Greater
-            {
-                return true;
-            }
-            Self::damage_particle_owner_height(resolved_terrain, entity) < -10
-        });
-        if retire {
-            substrate.retire_attached_damage_smoke(stable_id);
-        }
+                || Self::damage_particle_owner_height(resolved_terrain, entity) < -10
+        })
     }
     /// Shared original Object5F5F40 adapter for the Smoke, destroy-smoke and
     /// Cyborg Spark gates.

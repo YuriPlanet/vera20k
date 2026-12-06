@@ -84,10 +84,12 @@ when `RuleSet::phobos()` is on.
 
 ## Pips
 
-The self-heal pip is drawn only when the beneficiary's counted contributors
-are greater than zero. The pip test does **not** apply the cap: a capped
-beneficiary with one contributing building still shows the pip. It also
-applies the passive gate first.
+The self-heal pip is drawn when the owner or any admitted contributing house
+has a **positive** counter (Phobos' `hasSelfHeal`), not when the signed sum is
+greater than zero. A negative contributor therefore cannot hide a positive
+owner or ally. The pip test does **not** apply the cap: a capped beneficiary
+with one contributing building still shows the pip. It also applies the
+passive gate first.
 
 `Pips.SelfHeal.Infantry`, `.Units` and `.Buildings` each hold a frame pair:
 X is the infantry arm and Y the vehicle arm. `Pips.SelfHeal.*.Offset` is the
@@ -112,11 +114,16 @@ period (`CurrentFrame % period <= 5`), using ordinary draw state otherwise.
 ## Native sites
 
 - `Ext/Techno/Body.Update.cpp`, `TechnoExt::ApplyGainedSelfHeal`, is the
-  healing body: arm selection, cap, contributor walk and the health clamp.
+  healing body: arm selection, cap, contributor walk, the health clamp and the
+  `ToggleDamagedAnims(false)` tail (`BuildingClass::ToggleDamagedAnims`,
+  `0x00451EE0`).
 - `Ext/Techno/Body.Visuals.cpp`, `TechnoExt::DrawSelfHealPips`, selects the
   frame pair, offsets and destination-halving selector.
 - `Ext/Techno/Hooks.cpp:146` hooks `0x6FA793` and resumes at `0x6FA941`,
   replacing both stock `TechnoClass::AI_Update` arms.
+- `Misc/Hooks.BugFixes.cpp:500` hooks `0x6FA781`, the stock `SelfHealing=yes`
+  per-object tail, and calls `Mark(Change)` and `ToggleDamagedAnims(false)` on
+  a building that reaches it, without a pre-heal damage gate.
 - `Ext/Techno/Hooks.Pips.cpp`, `TechnoClass_DrawPips_SelfHealGain`, hooks
   `0x70A4FB` and resumes at `0x70A6C0`, drawing the pip before the stock pips.
 - `Ext/Rules/Body.cpp` and `Ext/Rules/Body.h` read the `[General]` and
@@ -132,22 +139,35 @@ period (`CurrentFrame % period <= 5`), using ordinary draw state otherwise.
   `SelfHealGainType` enum, its nullable parser and the retained type field.
 - `rules/object_type/queries.rs` — `self_heal_gain_type()`, which resolves the
   explicit value or the class/organic default.
-- `sim/self_heal.rs` — `gain_arm`, the shared contributor walk, the passive
-  gate, campaign/ally sharing and the cap.
-- `sim/world/techno_ai/common_body.rs` — the Phobos pulse and the stock
-  two-arm fallback.
+- `sim/self_heal.rs` — `gain_arm`, the shared contributor walk, the
+  per-house positive pip test, the passive gate, campaign/ally sharing and
+  the cap.
+- `sim/world/techno_ai/common_body.rs` — the Phobos pulse, the stock two-arm
+  fallback and both building-art return paths.
+- `sim/particles/spawn.rs` — `self_heal_tail_applies`, shared by the smoke
+  retirement and the building art tail.
+- `sim/building_art.rs` — `set_building_damage_state(..., false, ...)`, the
+  explicit `0x00451EE0` arm.
 - `app/presentation/ui_overlays.rs` — the Phobos pip frame, offset, blinking
   selector and the building foundation/height position.
 - `rules/ruleset/config_hash.rs` — the caps, sharing switches and per-type
   `SelfHealGainType` in the Phobos rules digest.
 
-## Residual
+## Building art tail
 
-The healing tail retires the damage smoke through VERA's existing owner. Phobos
-also calls `Mark(Change)` and `ToggleDamagedAnims(false)` on a building whose
-self-heal crosses `ConditionYellow`; VERA leaves the building's damaged-animation
-state with its existing art owner rather than rebuilding that state from the
-self-heal step. Effect: a building restored above the threshold can keep its
-damaged artwork until another damage-state update; it is visual only, limited
-to buildings whose self-heal crosses the threshold. The smoke tail itself is
-ported.
+The healing tail retires the damage smoke through VERA's existing owner. Two
+Phobos building-art tails share that health/height gate:
+
+- `TechnoExt::ApplyGainedSelfHeal` only toggles a building that was damaged
+  before the pulse and now has `Health% > ConditionYellow` or
+  `GetHeight() < -10`.
+- The `0x6FA781` bugfix hook toggles any stock `SelfHealing=yes` building that
+  reaches the stock per-object tail; it has no pre-heal damage gate, matching
+  the hook.
+
+VERA calls `set_building_damage_state(..., false, ...)` on the `0x00451EE0`
+owner after either pulse, so an occupied damage arm is replaced even when the
+height arm keeps the health reading damaged. The renderer reads `building_art` every
+frame, so the native `Mark(Change)` needs no separate VERA operation. The
+earlier `ApplyGainedSelfHeal` residual is closed, and the stock
+`SelfHealing=yes` path is covered too.

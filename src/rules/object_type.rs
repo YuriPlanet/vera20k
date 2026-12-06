@@ -153,10 +153,11 @@ pub enum SelfHealGainType {
 }
 
 impl SelfHealGainType {
-    /// Phobos' `Nullable<SelfHealGainType>::Read` (`0x?` in
-    /// `TemplateDef.h`): a present `<default>` or blank clears the field;
-    /// other text matches `noheal`, `infantry` or `units` case-insensitively,
-    /// and unknown text keeps the prior value.
+    /// Phobos' `Nullable<SelfHealGainType>::Read` (`TemplateDef.h`): a present
+    /// `<default>`, `none` or `<none>` clears the field; an empty `Key=` keeps
+    /// the current value because Phobos' `ReadString` never sees it. Other
+    /// text matches `noheal`, `infantry` or `units` case-insensitively, and
+    /// unknown text keeps the prior value.
     fn read_ini(section: &IniSection, current: Option<Self>) -> Option<Self> {
         section.read_phobos_nullable_with("SelfHealGainType", current, |value| {
             if value.eq_ignore_ascii_case("noheal") {

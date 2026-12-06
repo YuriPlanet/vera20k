@@ -1,7 +1,8 @@
 //! A Building's animation art (`BuildingArt`) and the native functions that
 //! change it. Building+6E6 is retained state, independent of actual HP.
 //! Original451EE0/442A95/4508D7 write it before replacing occupied animation
-//! slots; selfheal never calls this owner.
+//! slots; damage transitions and the Phobos self-heal building-art tail call
+//! it through `set_building_damage_state`.
 
 use crate::rules::art_data::BuildingAnimConfig;
 use crate::rules::object_type::ObjectType;
