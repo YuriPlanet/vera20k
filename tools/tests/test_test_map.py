@@ -24,6 +24,7 @@ def regenerate(entry) -> bytes:
     ore_spawners = False
     power_plant_enhancers = False
     airburst_splits = False
+    dropship = False
     index = 0
     while index < len(command):
         if command[index] == "--size":
@@ -52,6 +53,8 @@ def regenerate(entry) -> bytes:
             index += 1
         elif command[index] == "--airburst-splits":
             airburst_splits = True
+        elif command[index] == "--dropship":
+            dropship = True
             index += 1
         else:
             index += 1
@@ -60,6 +63,7 @@ def regenerate(entry) -> bytes:
         sw_sidebar=sw_sidebar, ore_spawners=ore_spawners,
         power_plant_enhancers=power_plant_enhancers,
         airburst_splits=airburst_splits,
+        dropship=dropship,
     ).encode("ascii")
 
 

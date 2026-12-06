@@ -418,6 +418,31 @@ pub(crate) fn publish_transaction<T: Serialize>(
     frame: Option<&[u8]>,
     fault: PublishFault,
 ) -> Result<()> {
+    publish_transaction_with_artifacts(output_dir, manifest, frame, &[], fault)
+}
+
+pub(crate) fn publish_transaction_with_artifacts<T: Serialize>(
+    output_dir: &Path,
+    manifest: &T,
+    frame: Option<&[u8]>,
+    artifacts: &[(&str, &[u8])],
+    fault: PublishFault,
+) -> Result<()> {
+    ensure!(
+        artifacts
+            .iter()
+            .all(|(name, _)| matches!(*name, "dropship-open.bgra" | "dropship-picked.bgra")),
+        "unexpected tactical artifact name"
+    );
+    ensure!(
+        artifacts
+            .iter()
+            .map(|(name, _)| name)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            == artifacts.len(),
+        "duplicate tactical artifact name"
+    );
     validate_new_output_directory(output_dir)?;
     let parent = output_dir.parent().context("output has no parent")?;
     let stage = create_private_staging(parent, output_dir)?;
@@ -437,6 +462,14 @@ pub(crate) fn publish_transaction<T: Serialize>(
             file.write_all(frame)
                 .with_context(|| format!("cannot write {}", frame_path.display()))?;
             frame_file = Some(file);
+        }
+        let mut artifact_files = Vec::new();
+        for (name, bytes) in artifacts {
+            let path = stage.join(name);
+            let mut file = create_new_file(&path)?;
+            file.write_all(bytes)
+                .with_context(|| format!("cannot write {}", path.display()))?;
+            artifact_files.push((path, file));
         }
 
         injected(
@@ -459,6 +492,10 @@ pub(crate) fn publish_transaction<T: Serialize>(
             file.sync_all()
                 .with_context(|| format!("cannot sync {}", frame_path.display()))?;
         }
+        for (path, file) in &mut artifact_files {
+            file.sync_all()
+                .with_context(|| format!("cannot sync {}", path.display()))?;
+        }
         injected(
             fault,
             PublishFault::ManifestSync,
@@ -468,6 +505,7 @@ pub(crate) fn publish_transaction<T: Serialize>(
             .sync_all()
             .with_context(|| format!("cannot sync {}", manifest_path.display()))?;
         drop(frame_file);
+        drop(artifact_files);
         drop(manifest_file);
 
         injected(

@@ -3,6 +3,45 @@
 
 use super::*;
 
+fn read_dropship_screen(state: &mut AppState, width: u32, height: u32) -> Result<Vec<u8>> {
+    let texture = state
+        .renderer
+        .gpu
+        .device()
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("Map observation dropship screen"),
+            texture_binding_view_dimension: None,
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: state.renderer.gpu.config().format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+    let mut encoder = state
+        .renderer
+        .gpu
+        .device()
+        .create_command_encoder(&Default::default());
+    crate::app::dropship_screen::render(state, &mut encoder, &texture);
+    let gpu = &state.renderer.gpu;
+    let read = crate::render::frame_readback::PendingTextureReadback::encode(
+        gpu.device(),
+        &mut encoder,
+        &texture,
+        gpu.config().format,
+        width,
+        height,
+    )?;
+    let submission = gpu.queue().submit([encoder.finish()]);
+    Ok(read.finish(gpu.device(), submission, std::time::Duration::from_secs(20))?)
+}
+
 impl TacticalCaptureSession {
     fn set_map_audio_context(
         &self,
@@ -253,6 +292,8 @@ impl TacticalCaptureSession {
             let camera_cell = profile.camera_cell;
             let cursor_position = profile.cursor_position;
             let presentation = profile.presentation;
+            let dropship_loadout = profile.dropship_loadout.clone();
+            let capture_size = (profile.width, profile.height);
             let audio_config = profile.observe_audio.as_ref().map(MapAudioProfile::config);
             let allow_load_segments = profile.allow_load_segments == Some(true);
             let keyboard_bindings: Vec<_> = if profile.observes_local_input() {
@@ -298,6 +339,106 @@ impl TacticalCaptureSession {
             self.map_state_mut()?.sample_count += keyboard_bindings.len();
             self.map_state_mut()?.keyboard_bindings = keyboard_bindings;
             self.map_state_mut()?.allow_load_segments = allow_load_segments;
+            if let Some(loadout) = &dropship_loadout {
+                use crate::ui::pause_menu::InGameMenuState;
+                ensure!(
+                    state.match_state.menus.in_game_menu() == InGameMenuState::DropshipLoadout
+                        && state
+                            .match_state
+                            .match_presentation
+                            .dropship_screen
+                            .is_some(),
+                    "dropship_loadout requires the open dropship modal"
+                );
+                let open = read_dropship_screen(state, capture_size.0, capture_size.1)?;
+                let (candidates, visible_candidates, money_before, money_after, accepted, attempts) = {
+                    let runtime = state
+                        .match_state
+                        .sim_runtime
+                        .runtime()
+                        .context("dropship loadout simulation absent")?;
+                    let keys = runtime.simulation.session().dropship_loadouts();
+                    let rules = &runtime.resources.rules;
+                    let screen = state
+                        .match_state
+                        .match_presentation
+                        .dropship_screen
+                        .as_mut()
+                        .context("dropship screen disappeared")?;
+                    let candidates = screen
+                        .candidates
+                        .iter()
+                        .map(|ty| ty.id.clone())
+                        .collect::<Vec<_>>();
+                    let visible_candidates = screen
+                        .candidates
+                        .iter()
+                        .skip(screen.top)
+                        .take(8)
+                        .map(|ty| ty.id.clone())
+                        .collect::<Vec<_>>();
+                    let money_before = screen.draft.money();
+                    let mut accepted = Vec::new();
+                    let mut attempts = Vec::new();
+                    let choices = &screen.candidates;
+                    let draft = &mut screen.draft;
+                    for id in &loadout.picks {
+                        let did_add = choices
+                            .iter()
+                            .find(|ty| ty.id == *id)
+                            .is_some_and(|ty| draft.add(keys, rules, ty));
+                        if did_add {
+                            accepted.push(id.clone());
+                        }
+                        attempts.push(json!({"type_id": id, "accepted": did_add}));
+                    }
+                    (
+                        candidates,
+                        visible_candidates,
+                        money_before,
+                        screen.draft.money(),
+                        accepted,
+                        attempts,
+                    )
+                };
+                let picked = read_dropship_screen(state, capture_size.0, capture_size.1)?;
+                self.map_state_mut()?.dropship_loadout = Some(MapDropshipCapture {
+                    open,
+                    picked,
+                    receipt: json!({"candidates": candidates, "visible_candidates": visible_candidates,
+                        "money_before": money_before,
+                        "money_after": money_after, "picks_accepted": accepted, "attempts": attempts}),
+                });
+                crate::app::dropship_screen::commit(&mut state.match_state);
+                let source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
+                );
+                crate::app::App::enter_in_game_menu_state(
+                    &mut state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.match_state,
+                    source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.persistence,
+                    &mut state.settings,
+                    InGameMenuState::Closed,
+                );
+                ensure!(
+                    state.match_state.menus.in_game_menu() == InGameMenuState::Closed,
+                    "dropship modal did not close"
+                );
+            }
+            self.map_state_mut()?.initial =
+                Some(self.map_fingerprint(&state.match_state.sim_runtime)?);
             if let Some(config) = audio_config {
                 state
                     .audio
