@@ -1200,11 +1200,20 @@ pub(crate) fn prepare_sprite_atlas(
                 }
             }
             let mut hd_files = HashSet::new();
-            for (frame, _) in &new_frames {
+            for (frame, _source) in &new_frames {
                 let file = (frame.file.clone(), frame.size);
-                if hd_files.insert(file.clone())
-                    && let Some(hd) = hd_by_file.remove(&file)
+                if !hd_files.insert(file.clone()) {
+                    continue;
+                }
+                // The picture budget draws a frame again from its file once
+                // it emptied the frame's page (`sprite_atlas_budget.rs`).
+                #[cfg(picture_budget)]
+                if let Some(redraw) =
+                    crate::render::picture_atlas::redraw_source(&file, _source, asset_manager)
                 {
+                    prepared_pictures.redraw.push(redraw);
+                }
+                if let Some(hd) = hd_by_file.remove(&file) {
                     prepared_pictures.hd_sources.push((file, hd));
                 }
             }
