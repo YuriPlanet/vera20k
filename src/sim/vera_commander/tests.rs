@@ -3910,3 +3910,122 @@ fn siege_pressure_boosts_draining_flier_and_damps_non_building_support() {
         "SmartMacro=no preserves legacy RichInfantryCredits bypass"
     );
 }
+
+/// `witnesses_with_sight`'s one walk answers each witness as a walk of the
+/// objects for that witness alone did: a live object of its own outside
+/// limbo whose `Sight=` reaches the death cell, and nothing else.
+#[test]
+fn witnesses_with_sight_matches_a_walk_per_witness() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [VehicleTypes]\n0=MTNK\n1=BLND\n\
+         [MTNK]\nStrength=300\nCost=700\nSpeed=7\nSight=8\nOwner=Americans,Russians\n\
+         [BLND]\nStrength=300\nCost=700\nSpeed=7\nSight=0\nOwner=Americans,Russians\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 91, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let russians = sim.interner.get("Russians").unwrap();
+    let americans = sim.interner.get("Americans").unwrap();
+
+    // Russians: a tank eight cells north of (30, 30), its Sight= reaching it
+    // exactly, and a blind tank beside it. Americans: a dead tank and a tank
+    // in limbo beside (30, 30), a blind tank on it, and a live tank nine
+    // cells east.
+    let _ = sim
+        .spawn_object("MTNK", "Russians", 30, 22, 0, &rules)
+        .unwrap();
+    let _ = sim
+        .spawn_object("BLND", "Russians", 31, 30, 0, &rules)
+        .unwrap();
+    let dead = sim
+        .spawn_object("MTNK", "Americans", 29, 30, 0, &rules)
+        .unwrap();
+    let limbo = sim
+        .spawn_object("MTNK", "Americans", 30, 31, 0, &rules)
+        .unwrap();
+    let _ = sim
+        .spawn_object("BLND", "Americans", 30, 30, 0, &rules)
+        .unwrap();
+    let far = sim
+        .spawn_object("MTNK", "Americans", 39, 30, 0, &rules)
+        .unwrap();
+    sim.substrate
+        .entities
+        .get_mut(dead)
+        .unwrap()
+        .health
+        .set_for_test(0);
+    sim.substrate
+        .entities
+        .get_mut(limbo)
+        .unwrap()
+        .lifecycle
+        .set_in_limbo_for_test(true);
+
+    let sees_alone = |sim: &Simulation, owner: InternedId, cell: (u16, u16)| {
+        sim.substrate.entities.values().any(|entity| {
+            if !entity.is_alive() || entity.in_limbo() || entity.owner() != owner {
+                return false;
+            }
+            let sight = sim
+                .interner
+                .object_type(entity.type_ref(), &rules)
+                .map_or(0, |ty| ty.sight.max(0));
+            sight > 0
+                && model::distance_sq((entity.position.rx(), entity.position.ry()), cell)
+                    <= sight * sight
+        })
+    };
+    let check = |sim: &Simulation| {
+        for cell in [(30, 30), (39, 30), (47, 30), (30, 22), (5, 5)] {
+            for witnesses in [
+                vec![(russians, false), (americans, false)],
+                vec![(americans, true), (russians, false)],
+                vec![(americans, false)],
+            ] {
+                let sees = witnesses_with_sight(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &rules,
+                    &witnesses,
+                    cell,
+                );
+                let alone: Vec<bool> = witnesses
+                    .iter()
+                    .map(|&(owner, _)| sees_alone(sim, owner, cell))
+                    .collect();
+                assert_eq!(sees, alone, "cell {cell:?}, witnesses {witnesses:?}");
+            }
+        }
+    };
+    let both = |sim: &Simulation, cell| {
+        witnesses_with_sight(
+            &sim.substrate.entities,
+            &sim.interner,
+            &rules,
+            &[(americans, false), (russians, false)],
+            cell,
+        )
+    };
+    check(&sim);
+    // The cases are the ones meant: only the far tank sees for the
+    // Americans, at its own cell and eight cells east, and the Russians'
+    // tank sees (30, 30) at its Sight='s edge.
+    assert_eq!(both(&sim, (39, 30)), vec![true, false]);
+    assert_eq!(both(&sim, (47, 30)), vec![true, false]);
+    assert_eq!(both(&sim, (30, 30)), vec![false, true]);
+    sim.substrate
+        .entities
+        .get_mut(far)
+        .unwrap()
+        .health
+        .set_for_test(0);
+    check(&sim);
+    assert_eq!(both(&sim, (39, 30)), vec![false, false]);
+    assert_eq!(both(&sim, (30, 30)), vec![false, true]);
+}
